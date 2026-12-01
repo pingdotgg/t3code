@@ -17,7 +17,12 @@ import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useEffect, useState } from "react";
 
+import type {
+  ConnectMcpApprovalCall,
+  ScopedMcpApprovalHost,
+} from "@t3tools/client-runtime/state/connectMcpApproval";
 import { m, type MessageResolver } from "../../i18n/messages";
+import { runScopedMcpApproval } from "../../rpc/scopedMcpApproval";
 
 import { PrimaryEnvironmentHttpClient } from "~/environments/primary/httpClient";
 import { runPrimaryHttp } from "~/lib/runtime";
@@ -124,9 +129,36 @@ export function readAuthorizationRequest(): AuthMcpAuthorizationRequest {
   return decodeAuthorizationRequest(Object.fromEntries(new URL(window.location.href).searchParams));
 }
 
-export function ConnectAgentSurface() {
+function makeScopedTransport(host: ScopedMcpApprovalHost): McpApprovalTransport {
+  const run = async (
+    call: ConnectMcpApprovalCall,
+  ): Promise<McpApprovalAnswer<AuthMcpApprovalDetails>> => {
+    const result = await runScopedMcpApproval(host, call);
+    if (result._tag === "Failure") return { kind: "error", message: m(UNREACHABLE) };
+    const answer = result.value;
+    if (answer.kind === "refused") return { kind: "error", message: answer.message };
+    if (answer.kind === "redirect") return answer;
+    return { kind: "ok", value: answer.details };
+  };
+  return {
+    load: (payload) => run({ kind: "approval", payload }),
+    decide: (authorization, decision) =>
+      run({ kind: "decision", payload: { authorization, decision } }),
+  };
+}
+
+export function ConnectAgentSurface({ host }: { readonly host?: ScopedMcpApprovalHost }) {
   const [authorization] = useState(readAuthorizationRequest);
-  return <McpConsent authorization={authorization} transport={primaryTransport} acceptsCode />;
+  const [transport] = useState(() => (host ? makeScopedTransport(host) : primaryTransport));
+  return (
+    <McpConsent
+      authorization={authorization}
+      transport={transport}
+      environmentLabel={host?.label}
+      environmentAddress={host?.httpBaseUrl}
+      acceptsCode
+    />
+  );
 }
 
 /**
@@ -140,6 +172,7 @@ export function McpConsent({
   requireLevelChoice = false,
   variant = "default",
   environmentLabel,
+  environmentAddress,
   footer,
 }: {
   readonly authorization: AuthMcpAuthorizationRequest;
@@ -148,6 +181,7 @@ export function McpConsent({
   readonly requireLevelChoice?: boolean;
   readonly variant?: "default" | "silk";
   readonly environmentLabel?: string | undefined;
+  readonly environmentAddress?: string | undefined;
   readonly footer?: ReactNode;
 }) {
   const gt = useGT();
@@ -277,7 +311,7 @@ export function McpConsent({
               <span className="font-medium text-foreground">
                 <Var>{environmentLabel}</Var>
               </span>{" "}
-              (<Var>{details.environmentHost}</Var>).
+              (<Var>{environmentAddress ?? details.environmentHost}</Var>).
             </T>
           ) : (
             <T>

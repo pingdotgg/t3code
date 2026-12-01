@@ -36,9 +36,11 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
+import { parseY3ConnectUrl } from "@t3tools/contracts/y3Connect";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { buildPublicUrl } from "../requestUrl.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
 const PeerHttpApi = HttpApi.make(EnvironmentHttpApi.identifier)
@@ -170,11 +172,11 @@ const failStorage = (cause: unknown) =>
   );
 
 /**
- * The base URL a peer is reached at, normalised to its origin. The pairing
+ * The base URL a peer is reached at, without any route-local path. The pairing
  * code and then the link's token travel to it, so plain http is accepted only
  * where the network already encrypts: this machine, or a Tailscale address.
  */
-const peerOrigin = (url: string) => {
+const peerBaseUrl = (url: string) => {
   const parsed = URL.parse(url);
   if (parsed === null || (parsed.protocol !== "https:" && parsed.protocol !== "http:")) {
     return Effect.fail(
@@ -197,7 +199,12 @@ const peerOrigin = (url: string) => {
       }),
     );
   }
-  return Effect.succeed(parsed.origin);
+  const { path } = parseY3ConnectUrl(url);
+  return path.kind === "invalid"
+    ? Effect.fail(
+        new PeerLinkError({ reason: "unreachable", message: "Invalid Y3 Connect peer address." }),
+      )
+    : Effect.succeed(`${parsed.origin}${path.basePath}`);
 };
 
 /** The system error under a failed connection, such as ECONNREFUSED or ENOTFOUND. */
@@ -357,7 +364,7 @@ const make = Effect.gen(function* () {
         yield* digest.digest(Digest.sha256, new TextEncoder().encode(verifier)).pipe(Effect.orDie),
       );
       const state = Base64Url.encode(yield* random.randomBytes(16));
-      const resource = `${origin}/mcp`;
+      const resource = buildPublicUrl(origin, "/mcp");
       const decided = yield* client.mcpOAuth
         .decision({
           headers: {},
@@ -460,7 +467,7 @@ const make = Effect.gen(function* () {
       urls,
       (url) =>
         Effect.gen(function* () {
-          const origin = yield* peerOrigin(url);
+          const origin = yield* peerBaseUrl(url);
           // Loopback is this machine, where anything may answer as the one picked.
           if (isOwnLoopback(new URL(origin).hostname)) {
             return yield* new PeerLinkError({
@@ -495,14 +502,14 @@ const make = Effect.gen(function* () {
         ...(answeredAs === undefined ? {} : { answeredAs }),
       });
     }
-    // Each address is kept once, even when two spellings share an origin.
+    // Each address is kept once, even when two spellings share a base URL.
     const origins = [...new Set(matching.map((found) => found.origin))];
     return { primary: first.origin, peer: first.descriptor, origins };
   });
 
   /** The peer at `url`, with every address checked for credentials first. */
   const answeringAt = Effect.fn("PeerLinks.answeringAt")(function* (urls: ReadonlyArray<string>) {
-    const origins = yield* Effect.forEach(urls, peerOrigin);
+    const origins = yield* Effect.forEach(urls, peerBaseUrl);
     const primary = origins[0]!;
     return { primary, peer: yield* probe(primary), origins };
   });

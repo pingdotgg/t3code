@@ -13,7 +13,9 @@ import {
 } from "@t3tools/contracts/y3Connect";
 import * as Schema from "effect/Schema";
 
-import { proxyHttp, proxyUpgrade, rejectUpgrade } from "./proxy.ts";
+import { proxyHttp, proxyUpgrade, rejectUpgrade, stripPublicProxyClaims } from "./proxy.ts";
+import { makeRouteSelector, type ProxyRoute, type GatewayRoute } from "./routing.ts";
+import { serveWeb } from "./web.ts";
 import {
   maxStreamsPerHost,
   transport,
@@ -28,25 +30,44 @@ const maxActiveRequestsPerHost = Math.floor(maxStreamsPerHost / 2);
 const maxPendingRequestsPerHost = 256;
 const pendingRequestTimeoutMs = 10_000;
 
-export interface GatewayRoute {
-  readonly environmentId: EnvironmentId;
-  readonly origin: URL;
-}
+export type { GatewayRoute } from "./routing.ts";
 
 type Tunnel = {
   session: NodeHttp2.ClientHttp2Session;
+  readonly scopedRoutes: boolean;
   active: number;
   readonly pending: Set<() => void>;
 };
 
 export function createGateway(input: {
   routes: ReadonlyMap<string, GatewayRoute>;
+  webDistDir?: string;
+  forceGatewayWeb?: boolean;
   authorize: (hostToken: string) => Promise<Y3ConnectHost | null>;
   control: (req: NodeHttp.IncomingMessage, res: NodeHttp.ServerResponse) => void;
 }) {
   const live = new Map<EnvironmentId, Tunnel>();
   const acceptedSockets = new Set<NodeNet.Socket>();
-  const allowedHosts = new Set([...input.routes.values()].map((route) => route.environmentId));
+  const allowedHosts = new Map(
+    [...input.routes.values()].map((route) => [route.environmentId, route]),
+  );
+  const select = makeRouteSelector(input.routes.values(), input.forceGatewayWeb ?? false);
+  function isBound(host: Y3ConnectHost, route: GatewayRoute) {
+    return (
+      host.routeId === route.routeId &&
+      (host.publicBaseUrl === route.publicBaseUrl ||
+        (host.publicBaseUrl === undefined && route.routeId === undefined))
+    );
+  }
+  function tunnelFor(route: GatewayRoute) {
+    const tunnel = live.get(route.environmentId);
+    return tunnel &&
+      (route.routeId === undefined || tunnel.scopedRoutes) &&
+      !tunnel.session.closed &&
+      !tunnel.session.destroyed
+      ? tunnel
+      : undefined;
+  }
   const server = NodeHttp.createServer({
     headersTimeout: 15_000,
     requestTimeout: 300_000,
@@ -55,14 +76,22 @@ export function createGateway(input: {
   const wss = new NodeWS.WebSocketServer({ noServer: true, ...websocketLimits });
   let closed = false;
 
-  function register(host: Y3ConnectHost, credential: string, ws: NodeWS.WebSocket) {
+  function register(
+    route: GatewayRoute,
+    credential: string,
+    ws: NodeWS.WebSocket,
+    scopedRoutes: boolean,
+  ) {
     const socket = transport(ws);
     const session = NodeHttp2.connect("http://y3-tunnel.invalid", {
       createConnection: () => socket,
       maxSessionMemory: 16,
     });
-    const tunnel: Tunnel = { session, active: 0, pending: new Set() };
-    live.set(host.environmentId, tunnel);
+    const tunnel: Tunnel = { session, scopedRoutes, active: 0, pending: new Set() };
+    live.set(route.environmentId, tunnel);
+    const forget = () => {
+      if (live.get(route.environmentId) === tunnel) live.delete(route.environmentId);
+    };
     let awaitingCheck = false;
     // @effect-diagnostics-next-line globalTimers:off -- This native heartbeat closes with its HTTP/2 session.
     const timer = setInterval(() => {
@@ -75,7 +104,8 @@ export function createGateway(input: {
         .authorize(credential)
         .then((current) => {
           if (
-            current?.environmentId !== host.environmentId ||
+            current?.environmentId !== route.environmentId ||
+            !isBound(current, route) ||
             session.closed ||
             session.destroyed
           ) {
@@ -92,11 +122,14 @@ export function createGateway(input: {
     session.on("error", () => session.destroy());
     session.once("close", () => {
       clearInterval(timer);
-      if (live.get(host.environmentId) === tunnel) live.delete(host.environmentId);
+      forget();
       for (const resume of tunnel.pending) resume();
       ws.terminate();
     });
-    ws.once("close", () => session.destroy());
+    ws.once("close", () => {
+      forget();
+      session.destroy();
+    });
   }
 
   async function acceptTunnel(
@@ -116,19 +149,22 @@ export function createGateway(input: {
     }
     const host = await input.authorize(credential);
     if (socket.destroyed || socket.writableEnded || closed) return;
-    if (!host || !allowedHosts.has(host.environmentId)) {
+    const route = host && allowedHosts.get(host.environmentId);
+    if (!host || !route || !isBound(host, route)) {
       rejectUpgrade(socket, 401);
       return;
     }
-    if (live.has(host.environmentId)) {
+    const existing = live.get(host.environmentId)?.session;
+    if (existing && !existing.closed && !existing.destroyed) {
       rejectUpgrade(socket, 409);
       return;
     }
-    wss.handleUpgrade(req, socket, head, (ws) => register(host, credential, ws));
+    const advertised = req.headers["x-y3-connect-capabilities"];
+    const scopedRoutes =
+      typeof advertised === "string" &&
+      advertised.split(",").some((capability) => capability.trim() === "scoped-routes");
+    wss.handleUpgrade(req, socket, head, (ws) => register(route, credential, ws, scopedRoutes));
   }
-
-  const select = (req: NodeHttp.IncomingMessage) =>
-    req.headers.host === undefined ? undefined : input.routes.get(req.headers.host.toLowerCase());
 
   function reserve(tunnel: Tunnel | undefined) {
     if (
@@ -155,11 +191,11 @@ export function createGateway(input: {
     tunnel: Tunnel | undefined,
     req: NodeHttp.IncomingMessage,
     res: NodeHttp.ServerResponse,
-    origin: URL,
+    route: ProxyRoute,
   ) {
     const slot = reserve(tunnel);
     if (slot) {
-      proxyHttp(slot, req, res, origin);
+      proxyHttp(slot, req, res, route);
       return;
     }
     // Browser module preloads can exceed the tunnel's stream limit in a single burst.
@@ -184,7 +220,7 @@ export function createGateway(input: {
       cancel();
       if (res.destroyed) return;
       const next = reserve(tunnel);
-      if (next) proxyHttp(next, req, res, origin);
+      if (next) proxyHttp(next, req, res, route);
       else unavailable(res);
     }
     // @effect-diagnostics-next-line globalTimers:off -- The queue deadline follows the native response lifecycle.
@@ -201,20 +237,27 @@ export function createGateway(input: {
     value === Y3_CONNECT_PATHS.descriptor || value.startsWith(Y3_CONNECT_PATHS.descriptor + "/");
 
   server.on("request", (req, res) => {
+    stripPublicProxyClaims(req.headers);
     const pathname = path(req);
     if (pathname && isControlPath(pathname)) {
       input.control(req, res);
       return;
     }
-    const route = select(req);
-    if (!pathname?.startsWith("/") || pathname.startsWith("//") || !route) {
-      res.writeHead(404).end();
+    const selected = select(req, false);
+    if (!selected) {
+      res.writeHead(404, { "cache-control": "no-store" }).end();
       return;
     }
-    forwardRequest(live.get(route.environmentId), req, res, route.origin);
+    if (selected.kind === "web") {
+      if (selected.scopedHost && !tunnelFor(selected.scopedHost)) unavailable(res);
+      else void serveWeb(input.webDistDir, selected.asset, selected.origin, req, res);
+      return;
+    }
+    forwardRequest(tunnelFor(selected.route.host), req, res, selected.route);
   });
 
   server.on("upgrade", (req, socket, head) => {
+    stripPublicProxyClaims(req.headers);
     socket.on("error", () => socket.destroy());
     if (
       req.method !== "GET" ||
@@ -230,18 +273,13 @@ export function createGateway(input: {
       void acceptTunnel(req, socket, head).catch(() => rejectUpgrade(socket, 503));
       return;
     }
-    const route = select(req);
-    if (
-      !pathname?.startsWith("/") ||
-      pathname.startsWith("//") ||
-      isControlPath(pathname) ||
-      !route
-    ) {
+    const selected = pathname && !isControlPath(pathname) ? select(req, true) : null;
+    if (selected?.kind !== "proxy") {
       rejectUpgrade(socket, 404);
       return;
     }
-    const slot = reserve(live.get(route.environmentId));
-    if (slot) proxyUpgrade(slot, req, socket, head, route.origin);
+    const slot = reserve(tunnelFor(selected.route.host));
+    if (slot) proxyUpgrade(slot, req, socket, head, selected.route);
     else rejectUpgrade(socket, 503);
   });
 

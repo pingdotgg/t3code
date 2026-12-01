@@ -45,7 +45,7 @@ import {
   deriveAuthClientMetadata,
   timingSafeEqualBase64Url,
 } from "./utils.ts";
-import { requestUrl } from "../requestUrl.ts";
+import { buildPublicUrl, publicBaseUrl } from "../requestUrl.ts";
 
 // Request-derived origins support loopback, Tailscale and tunnels.
 // Signed client metadata keeps unauthenticated registration stateless.
@@ -71,12 +71,12 @@ export interface McpOAuthUrls {
   readonly resource: string;
 }
 
-export const requestUrls = (request: HttpServerRequest.HttpServerRequest): McpOAuthUrls => {
-  const origin = Option.match(requestUrl(request), {
-    onNone: () => "http://localhost",
-    onSome: (url) => url.origin,
-  });
-  return { issuer: origin, resource: `${origin}/mcp` };
+export const requestUrls = (
+  request: HttpServerRequest.HttpServerRequest,
+  proxySecret: string | undefined,
+): McpOAuthUrls => {
+  const issuer = Option.getOrElse(publicBaseUrl(request, proxySecret), () => "http://localhost");
+  return { issuer, resource: buildPublicUrl(issuer, "/mcp") };
 };
 
 export const protectedResourceMetadata = (
@@ -93,10 +93,10 @@ export const authorizationServerMetadata = (
   urls: McpOAuthUrls,
 ): AuthMcpAuthorizationServerMetadata => ({
   issuer: urls.issuer,
-  authorization_endpoint: `${urls.issuer}/oauth/mcp/authorize`,
-  token_endpoint: `${urls.issuer}/oauth/mcp/token`,
-  registration_endpoint: `${urls.issuer}/oauth/mcp/register`,
-  revocation_endpoint: `${urls.issuer}/oauth/mcp/revoke`,
+  authorization_endpoint: buildPublicUrl(urls.issuer, "/oauth/mcp/authorize"),
+  token_endpoint: buildPublicUrl(urls.issuer, "/oauth/mcp/token"),
+  registration_endpoint: buildPublicUrl(urls.issuer, "/oauth/mcp/register"),
+  revocation_endpoint: buildPublicUrl(urls.issuer, "/oauth/mcp/revoke"),
   response_types_supported: ["code"],
   grant_types_supported: ["authorization_code"],
   code_challenge_methods_supported: ["S256"],

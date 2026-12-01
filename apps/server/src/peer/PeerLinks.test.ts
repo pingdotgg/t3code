@@ -41,6 +41,7 @@ import {
   type ServedPeer,
 } from "./PeerLinks.testkit.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
+import { proxyHeaders, testProxySecret } from "../requestUrl.testkit.ts";
 
 import { layerReaderDatabase, traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
 
@@ -122,6 +123,43 @@ const serveApart = (descriptor: ExecutionEnvironmentDescriptor) =>
   Layer.build(Layer.fresh(NodeHttpServer.layerTest)).pipe(
     Effect.flatMap((server) => serveB(descriptor).pipe(Effect.provideContext(server))),
   );
+
+it.effect("links and calls the right peer under a scoped public base", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* servePeer(
+        box,
+        McpHttpServer.toolkitRegistration(ProbeToolkit, probeHandlers),
+        Layer.empty,
+        testProxySecret,
+      );
+      const a = yield* makeA(laptop);
+      const base = `https://code.example.com/e/${"b".repeat(32)}`;
+      const gateway: typeof fetch = (input, init) => {
+        const url = String(input);
+        if (!url.startsWith(`${base}/`)) throw new Error("Expected the scoped peer base");
+        const target = url.slice(base.length);
+        const headers = new Headers(init?.headers);
+        for (const [key, value] of Object.entries(proxyHeaders(base, target, init?.method))) {
+          headers.set(key, value);
+        }
+        // @effect-diagnostics-next-line globalFetch:off -- The fixture implements the injected Fetch transport.
+        return fetch(`${b.url}${target}`, { ...init, headers });
+      };
+      yield* Effect.gen(function* () {
+        const pairing = yield* b.auth.issuePairingCredential();
+        const linked = yield* a.links.link({
+          url: `${base}/`,
+          expectedEnvironmentId: box.environmentId,
+          pairingCode: pairing.credential,
+          access: "auto",
+        });
+        expect(linked.urls).toEqual([base]);
+        expect(yield* probe(a)).toEqual({ caller: "T3 Code · Laptop", modes: "auto/default" });
+      }).pipe(Effect.provideService(FetchHttpClient.Fetch, gateway));
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
 
 it.effect("routes peer reads to readers and sees uncommitted link updates", () =>
   Effect.gen(function* () {

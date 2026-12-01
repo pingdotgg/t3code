@@ -48,6 +48,26 @@ describe("extractPairingUrlFromQrPayload", () => {
 });
 
 describe("parsePairingUrl", () => {
+  it("preserves scope in a scanned, pasted or reconstructed pairing URL", () => {
+    const base = "https://connect.example.com/e/desk";
+    const raw = `${base}/pair#token=fixture%2Bcode`;
+    const qr = `y3code://pair?${new URLSearchParams({ pairingUrl: raw })}`;
+    expect(extractPairingUrlFromQrPayload(qr)).toBe(raw);
+    expect(parsePairingUrl(qr)).toEqual({ host: base, code: "fixture+code" });
+    expect(buildPairingUrl(base, "fixture+code")).toBe(`${base}#token=fixture%2Bcode`);
+  });
+
+  it.each(["/e/", "/e//desk/pair", "/e/%64esk/pair", "/e/desk/../pair", "/e/desk/other"])(
+    "rejects malformed scoped URLs instead of pairing at root: %s",
+    (path) => {
+      const base = `https://connect.example.com${path}`;
+      expect(() => parsePairingUrl(`${base}#token=code`)).toThrow("Invalid pairing link.");
+      expect(() => extractPairingUrlFromQrPayload(`${base}#token=code`)).toThrow(
+        "Invalid pairing link.",
+      );
+    },
+  );
+
   it("reads hosted pairing links into backend host fields", () => {
     expect(
       parsePairingUrl(

@@ -17,7 +17,7 @@ import {
   type ServerAuthInternalError,
 } from "./EnvironmentAuth.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
-import { requestUrl } from "../requestUrl.ts";
+import { publicRequestUrl } from "../requestUrl.ts";
 
 export const DPOP_REPLAY_MARKER_PREFIX = "dpop-proof-";
 
@@ -56,13 +56,14 @@ export const mapDpopReplayStoreError = (
 /** Checks a proof without recording it; `consume` records its jti so it cannot be replayed. */
 export const checkRequestDpopProof = Effect.fn("dpop.checkRequestDpopProof")(function* (input: {
   readonly request: HttpServerRequest.HttpServerRequest;
+  readonly proxySecret?: string | undefined;
   /** Overrides the `DPoP` header for requests that cannot carry one, such as a WebSocket upgrade. */
   readonly proof?: string;
   readonly expectedThumbprint?: string;
   readonly expectedAccessToken?: string;
 }) {
   const proof = input.proof ?? input.request.headers.dpop;
-  const url = requestUrl(input.request);
+  const url = publicRequestUrl(input.request, input.proxySecret);
   if (Option.isNone(url)) {
     return yield* new ServerAuthInvalidCredentialError({
       diagnostic: "Invalid DPoP request URL.",

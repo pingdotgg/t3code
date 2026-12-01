@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
-import { act } from "react";
+import { act, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
+import { AsyncResult } from "effect/reactivity";
 
 const { Children, harness } = vi.hoisted(() => ({
   Children: ({ children }: { children?: ReactNode }) => <>{children}</>,
@@ -14,6 +15,8 @@ const { Children, harness } = vi.hoisted(() => ({
     scan: null as ((event: { data: string }) => void) | null,
     submit: null as (() => void) | null,
     cameraAllowed: false,
+    descriptorAvailable: true,
+    descriptorListeners: new Set<() => void>(),
   },
 }));
 
@@ -42,7 +45,30 @@ vi.mock("@react-navigation/native", () => ({
   }),
   useRoute: () => ({ name: "ConnectionsNew" }),
 }));
-vi.mock("@effect/atom-react", () => ({ useAtomValue: () => null }));
+vi.mock("../../connection/onboarding", () => ({
+  pairingHostDescriptor: (host: string | null) => ({ pairingHost: host }),
+}));
+function subscribeDescriptor(listener: () => void) {
+  harness.descriptorListeners.add(listener);
+  return () => {
+    harness.descriptorListeners.delete(listener);
+  };
+}
+
+vi.mock("@effect/atom-react", () => ({
+  useAtomValue: (atom: { pairingHost?: string | null } | null) => {
+    const available = useSyncExternalStore(subscribeDescriptor, () => harness.descriptorAvailable);
+    if (atom === null || !("pairingHost" in atom)) return null;
+    if (!available) return AsyncResult.initial();
+    const host = atom.pairingHost;
+    const route = host?.split("/e/")[1];
+    return AsyncResult.success(
+      host
+        ? { environmentId: `environment-${route ?? "root"}`, label: `Host ${route ?? "root"}` }
+        : null,
+    );
+  },
+}));
 vi.mock("@clerk/expo", () => ({ useAuth: () => ({ isLoaded: false, isSignedIn: false }) }));
 vi.mock("expo-camera", () => ({
   CameraView: ({ onBarcodeScanned }: { onBarcodeScanned: (event: { data: string }) => void }) => {
@@ -134,9 +160,9 @@ import {
 } from "./pairingAppLink";
 import type { NavigationState } from "@react-navigation/native";
 
-function routeForInvite(code: string) {
+function routeForInvite(code: string, base = "https://connect.example.com:8443") {
   const query = new URLSearchParams({
-    pairingUrl: `https://connect.example.com:8443/pair#token=${code}`,
+    pairingUrl: `${base}/pair#token=${code}`,
   });
   const { state } = parsePairingAppLinkNavigation(`pair?${query}`, () => ({
     routes: [{ name: PAIRING_APP_LINK_ROUTE }],
@@ -183,17 +209,27 @@ it("reviews the linked destination without starting or saving a pairing until co
     await act(async () => harness.submit?.());
     expect(harness.connectPress).not.toHaveBeenCalled();
 
-    const route = routeForInvite("fixture-only");
+    const base = "https://connect.example.com:8443/e/desk";
+    const route = routeForInvite("fixture-only", base);
+    harness.descriptorAvailable = false;
     act(() => root.render(<PairingAppLinkRouteScreen route={route} />));
-    expect(container.textContent).toContain("https://connect.example.com:8443");
+    await act(async () => harness.submit?.());
+    expect(harness.connectPress).not.toHaveBeenCalled();
+    act(() => {
+      harness.descriptorAvailable = true;
+      harness.descriptorListeners.forEach((listener) => listener());
+    });
+    expect(container.textContent).toContain(base);
+    expect(container.textContent).toContain("Host desk");
     expect(container.textContent).not.toContain("fixture-only");
     expect(harness.connectPress).not.toHaveBeenCalled();
     expect(harness.changePairingUrl).not.toHaveBeenCalled();
 
     await act(async () => harness.submit?.());
     expect(harness.connectPress).toHaveBeenCalledExactlyOnceWith(
-      "https://connect.example.com:8443/#token=fixture-only",
+      `${base}#token=fixture-only`,
       undefined,
+      "environment-desk",
     );
     expect(harness.changePairingUrl).not.toHaveBeenCalled();
   } finally {
@@ -259,6 +295,7 @@ it.each([
         2,
         "https://connect.example.com:8443/#token=newer-fixture",
         undefined,
+        "environment-root",
       );
 
       await act(async () => oldPairing.resolve(olderResult));
@@ -325,6 +362,13 @@ it("splits a pasted pairing link and preserves the code during address edits", (
       expect(address.value).toBe(value);
       expect(code.value).toBe("replacement-code");
     }
+
+    enter(address, "https://connect.example.com/e/desk/pair#token=desk-code");
+    expect(code.value).toBe("desk-code");
+    enter(address, "https://connect.example.com/e/studio");
+    expect(code.value).toBe("");
+    enter(address, "https://connect.example.com/e/studio/../pair#token=bad");
+    expect(container.textContent).toContain("Invalid pairing link.");
   } finally {
     act(() => root.unmount());
   }
@@ -339,7 +383,7 @@ it("fills the native form from a Y3 Connect QR and submits the public gateway fo
   const root = createRoot(container);
   try {
     act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
-    const address = "https://connect.example.com";
+    const address = "https://connect.example.com/e/desk";
     const code = "one-time-pairing-code";
     const data = `${address}/pair#token=${code}`;
     act(() => harness.scan?.({ data }));
@@ -347,8 +391,13 @@ it("fills the native form from a Y3 Connect QR and submits the public gateway fo
       address,
     );
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Code"]')?.value).toBe(code);
+    expect(container.textContent).toContain("Host desk");
     await act(async () => harness.submit?.());
-    expect(harness.connectPress).toHaveBeenLastCalledWith(`${address}/#token=${code}`, undefined);
+    expect(harness.connectPress).toHaveBeenLastCalledWith(
+      `${address}#token=${code}`,
+      undefined,
+      "environment-desk",
+    );
   } finally {
     act(() => root.unmount());
     harness.cameraAllowed = false;

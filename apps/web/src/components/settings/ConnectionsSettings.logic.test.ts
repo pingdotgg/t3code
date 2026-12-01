@@ -4,6 +4,7 @@ import {
   applyWslEnableSelection,
   isServerNetworkAccessible,
   parseManualDesktopSshTarget,
+  parsePairingUrlFields,
   resolveAccessEnvironmentId,
   resolveCurrentOriginPairingUrl,
   resolveTailscaleServeBaseUrl,
@@ -51,6 +52,16 @@ describe("parseManualDesktopSshTarget", () => {
     expect(() => parseManualDesktopSshTarget({ host: "devbox", username: "", port })).toThrow(
       "SSH port must be between 1 and 65535.",
     );
+  });
+});
+
+describe("parsePairingUrlFields", () => {
+  it("keeps a scoped host from a pasted pairing link and never strips an invalid scope to root", () => {
+    expect(parsePairingUrlFields("https://gateway.example.test/e/studio/pair?code=abc")).toEqual({
+      host: "https://gateway.example.test/e/studio",
+      pairingCode: "abc",
+    });
+    expect(parsePairingUrlFields("https://gateway.example.test/e/../pair#token=abc")).toBeNull();
   });
 });
 

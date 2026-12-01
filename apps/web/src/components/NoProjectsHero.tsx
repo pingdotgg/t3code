@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { T, useGT } from "gt-react";
 import { MessageSquareDashedIcon, PlusIcon } from "lucide-react";
@@ -11,12 +12,21 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 
-export function NoProjectsHero() {
+export function NoProjectsHero({
+  environmentId,
+}: {
+  readonly environmentId?: EnvironmentId | undefined;
+}) {
   const gt = useGT();
   const contentArea = workspaceAreaProps("home", 1, gt("Home"));
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const { scratchEnvironmentId, startScratchThread } = useScratchProject();
-  const scratchTargetEnvironmentId = scratchEnvironmentId(primaryEnvironmentId);
+  const { scratchEnvironmentId, scratchWorkspaceRootFor, startScratchThread } = useScratchProject();
+  const scratchTargetEnvironmentId =
+    environmentId === undefined
+      ? scratchEnvironmentId(primaryEnvironmentId)
+      : scratchWorkspaceRootFor(environmentId) === null
+        ? null
+        : environmentId;
 
   return (
     <SidebarInset

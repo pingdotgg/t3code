@@ -337,7 +337,7 @@ function RouteRow(props: {
             ) : null}
           </View>
           {address !== null ? (
-            <Text numberOfLines={1} className="text-sm text-foreground-muted">
+            <Text className="text-sm text-foreground-muted">
               {isLearned(route) ? gt("{address} · found automatically", { address }) : address}
             </Text>
           ) : null}

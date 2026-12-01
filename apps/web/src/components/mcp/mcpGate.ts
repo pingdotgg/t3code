@@ -1,5 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import type { Y3ConnectState } from "@t3tools/contracts/y3Connect";
+import { parseY3ConnectPublicBaseUrl, type Y3ConnectState } from "@t3tools/contracts/y3Connect";
+import { environmentEndpointUrl } from "@t3tools/shared/advertisedEndpoint";
 
 export function resolveMcpGate(input: {
   readonly environmentId: EnvironmentId;
@@ -19,5 +20,10 @@ export function resolveMcpGate(input: {
     return { kind: "turn-on" } as const;
   }
   if (!state.online || state.serverOrigin === null) return { kind: "offline" } as const;
-  return { kind: "open", mcpUrl: new URL("/mcp", state.serverOrigin).href } as const;
+  const gateway = parseY3ConnectPublicBaseUrl(state.serverOrigin);
+  const base = parseY3ConnectPublicBaseUrl(state.publicBaseUrl ?? state.serverOrigin);
+  if (gateway?.kind !== "root" || base === null || base.origin !== gateway.origin) {
+    return { kind: "error" } as const;
+  }
+  return { kind: "open", mcpUrl: environmentEndpointUrl(base.baseUrl, "/mcp") } as const;
 }

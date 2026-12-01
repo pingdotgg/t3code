@@ -3,6 +3,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { describe, it, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as HostBindings from "./HostBindings.ts";
@@ -38,6 +39,38 @@ describe("Y3 Connect host enrollment", () => {
         environmentId: winner.environmentId,
       });
     }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("migrates the legacy tables without changing a preexisting root host token", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE y3_binding_codes (digest TEXT PRIMARY KEY NOT NULL, expires_at INTEGER NOT NULL) STRICT`;
+      yield* sql`CREATE TABLE y3_hosts (environment_id TEXT PRIMARY KEY NOT NULL, token_digest TEXT NOT NULL UNIQUE) STRICT`;
+      const token = "a".repeat(64);
+      const digest = yield* Effect.promise(async () =>
+        new Uint8Array(
+          await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)),
+        ).toHex(),
+      );
+      yield* sql`INSERT INTO y3_hosts VALUES ('legacy', ${digest})`;
+      yield* Effect.gen(function* () {
+        const bindings = yield* HostBindings.HostBindings;
+        expect(yield* bindings.findHost(token)).toEqual({ environmentId: "legacy" });
+        expect(
+          yield* bindings.bind(
+            {
+              environmentId: EnvironmentId.make("legacy"),
+              hostToken: token,
+              bindingCode: "b".repeat(32),
+            },
+            {
+              environmentId: EnvironmentId.make("legacy"),
+              publicBaseUrl: "https://code.example.test",
+            },
+          ),
+        ).toEqual({ environmentId: "legacy" });
+      }).pipe(Effect.provide(HostBindings.layer));
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
   it.effect("does not accept an expired code or let another code replace an enrolled host", () =>

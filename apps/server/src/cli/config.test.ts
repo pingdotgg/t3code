@@ -371,6 +371,25 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
     }),
   );
 
+  it.effect("reads the connector secret from the server environment", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-y3-connect-" });
+      const secret = "proxy-test-secret";
+      const config = yield* resolveServerConfig(minimalDesktopFlags(baseDir), Option.none()).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({ env: { T3CODE_Y3_CONNECT_PROXY_SECRET: secret } }),
+            ),
+            NetService.layer,
+          ),
+        ),
+      );
+      expect(config.y3ConnectProxySecret).toBe(secret);
+    }),
+  );
+
   it.effect("does not expose an invalid reusable auth token", () =>
     Effect.gen(function* () {
       const secret = "short-secret";

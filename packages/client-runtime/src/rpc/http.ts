@@ -19,6 +19,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
+import { environmentEndpointUrl } from "../environment/endpoint.ts";
 
 const isEnvironmentHttpCommonError = Schema.is(EnvironmentHttpCommonError);
 
@@ -105,16 +106,26 @@ export const layerRemoteHttpClient = (
     HttpObservability.layer,
   );
 
-const remoteApiBaseUrl = (httpBaseUrl: string): string => {
-  const url = new URL(httpBaseUrl);
-  url.pathname = "/";
-  url.search = "";
-  url.hash = "";
-  return url.toString();
-};
+// HttpApiClient appends its contract paths to this base, including a gateway's route prefix.
+const remoteApiBaseUrl = (httpBaseUrl: string) => environmentEndpointUrl(httpBaseUrl, "/");
+
+const withFetchPolicy = (client: HttpClient.HttpClient, credentials?: RequestCredentials) =>
+  HttpClient.transform(client, (execute) =>
+    Effect.gen(function* () {
+      const init = yield* Effect.serviceOption(FetchHttpClient.RequestInit);
+      return yield* execute.pipe(
+        Effect.provideService(FetchHttpClient.RequestInit, {
+          ...(credentials === undefined ? {} : { credentials }),
+          ...Option.getOrUndefined(init),
+          redirect: "error",
+        }),
+      );
+    }),
+  );
 
 export const makeEnvironmentHttpApiClient = (httpBaseUrl: string) =>
   HttpApiClient.make(EnvironmentHttpApi, {
+    transformClient: withFetchPolicy,
     baseUrl: remoteApiBaseUrl(httpBaseUrl),
   });
 
@@ -126,7 +137,7 @@ export const makeEnvironmentHttpApiGroupClient = <
 ) =>
   Effect.flatMap(HttpClient.HttpClient, (httpClient) =>
     HttpApiClient.group(EnvironmentHttpApi, {
-      httpClient,
+      httpClient: withFetchPolicy(httpClient, "omit"),
       group,
       baseUrl: remoteApiBaseUrl(httpBaseUrl),
     }),

@@ -1,7 +1,8 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { createFileRoute, useRouter } from "@tanstack/react-router";
+import { EnvironmentId } from "@t3tools/contracts";
+import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
@@ -21,23 +22,32 @@ import {
   useVisibleThreadShells,
 } from "../state/entities";
 import { useEnvironments } from "../state/environments";
+import { useEnvironmentShellHasSnapshot } from "../state/shell";
+import { isY3ConnectGatewayApp } from "../y3ConnectEntry";
 
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
   const { environments, isReady } = useEnvironments();
+  const { machine } = Route.useSearch();
+  const focused = environments.find(({ environmentId }) => environmentId === machine);
 
   if (authGateState.status === "hosted-static") {
     if (!isReady) return null;
     if (environments.length === 0) return <HostedEmptyState />;
   }
 
-  return <IndexDraftLanding />;
+  return <IndexDraftLanding key={focused?.environmentId ?? ""} focused={focused} />;
 }
 
-function IndexDraftLanding() {
+function IndexDraftLanding({
+  focused,
+}: {
+  readonly focused?: ReturnType<typeof useEnvironments>["environments"][number] | undefined;
+}) {
   const projects = useProjects();
   const threads = useVisibleThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
+  const focusedReady = useEnvironmentShellHasSnapshot(focused?.environmentId ?? null);
   const handleNewThread = useNewThreadHandler();
   const router = useRouter();
   // Read at effect time; this page can stay mounted while the router is already navigating away.
@@ -47,7 +57,11 @@ function IndexDraftLanding() {
 
   const mostRecentProject =
     sortScopedProjectsForSidebar(
-      projects.filter((project) => project.archivedAt == null),
+      projects.filter(
+        (project) =>
+          project.archivedAt == null &&
+          (focused === undefined || project.environmentId === focused.environmentId),
+      ),
       threads,
       "updated_at",
     )[0] ?? null;
@@ -88,7 +102,28 @@ function IndexDraftLanding() {
     ) : null;
   }
   // A pending environment cannot prove the workspace is empty.
-  return bootstrapped ? <NoProjectsHero /> : null;
+  if (focused && !focusedReady) {
+    return (
+      <SidebarInset className="h-dvh min-h-0 overflow-hidden">
+        <Empty className="flex-1">
+          <EmptyHeader>
+            <EmptyTitle>{focused.label}</EmptyTitle>
+            <EmptyDescription>
+              {focused.connection.phase === "offline" ? <T>Offline</T> : <T>Connecting…</T>}
+            </EmptyDescription>
+            <div className="mt-5">
+              <Button size="sm" render={<Link to="/settings/connections" />}>
+                <T>Open Environments</T>
+              </Button>
+            </div>
+          </EmptyHeader>
+        </Empty>
+      </SidebarInset>
+    );
+  }
+  return bootstrapped || focusedReady ? (
+    <NoProjectsHero environmentId={focused?.environmentId} />
+  ) : null;
 }
 
 function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {
@@ -122,5 +157,9 @@ function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {
 }
 
 export const Route = createFileRoute("/_chat/")({
+  validateSearch: (search: Record<string, unknown>) =>
+    isY3ConnectGatewayApp && typeof search.machine === "string" && search.machine
+      ? { machine: EnvironmentId.make(search.machine) }
+      : {},
   component: ChatIndexRouteView,
 });

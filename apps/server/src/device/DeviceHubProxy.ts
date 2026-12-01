@@ -68,6 +68,8 @@ const DROPPED_REQUEST_HEADERS = new Set([
   "accept-encoding",
   // The client's HTTPS hop makes the hub reject our loopback Origin over T3 Connect.
   "x-forwarded-proto",
+  "x-y3-connect-public-base-url",
+  "x-y3-connect-proxy-sig",
 ]);
 
 const isWebSocketUpgrade = (request: HttpServerRequest.HttpServerRequest) =>

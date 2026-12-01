@@ -17,6 +17,7 @@ import {
   type RelayManagedEndpointProviderKind,
 } from "@t3tools/contracts/relay";
 import { EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
+import { deriveWsBaseUrl } from "@t3tools/client-runtime/environment";
 import { findErrorTraceId } from "@t3tools/client-runtime/errors";
 import { ManagedRelay, relayRequestFailureDetail } from "@t3tools/client-runtime/relay";
 
@@ -231,9 +232,7 @@ export const linkEnvironmentToCloudWithPreference = Effect.fn(
   }
   const { environmentId, httpBaseUrl, target } = prepared.value;
   const wsBaseUrl =
-    target._tag === "PrimaryConnectionTarget"
-      ? target.wsBaseUrl
-      : httpBaseUrl.replace(/^http/, "ws");
+    target._tag === "PrimaryConnectionTarget" ? target.wsBaseUrl : deriveWsBaseUrl(httpBaseUrl);
   const relayUrl = yield* requireRelayUrl();
   // Publishing is a host-local setting, so enable it before committing a link a retry would skip.
   yield* executeConnectedEnvironmentHttpRequest({

@@ -85,9 +85,14 @@ export const layer = HttpApiBuilder.group(
 
       const headers: Record<string, string> = {};
       for (const [name, value] of Object.entries(request.headers)) {
-        // Webhook senders do not use cookies, so the request a task reads carries none.
-        if (typeof value === "string" && name.toLowerCase() !== "cookie") {
-          headers[name.toLowerCase()] = value;
+        // Tasks don't need browser cookies or connector authentication headers.
+        if (
+          typeof value === "string" &&
+          name !== "cookie" &&
+          name !== "x-y3-connect-public-base-url" &&
+          name !== "x-y3-connect-proxy-sig"
+        ) {
+          headers[name] = value;
         }
       }
       const queryIndex = request.url.indexOf("?");

@@ -19,6 +19,7 @@ import { QrCodeIcon } from "lucide-react";
 import { useId, useState } from "react";
 
 import type { ServerClientSessionRecord } from "~/environments/primary";
+import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useNowSecond } from "~/hooks/useNowSecond";
 import { authEnvironment } from "~/state/auth";
 import { refreshY3ConnectState, useY3ConnectState } from "~/state/desktopY3Connect";
@@ -82,6 +83,8 @@ export function Y3ConnectRow({
   const [error, setError] = useState<Y3ConnectProblem | "ipc" | null>(null);
   const setting = useSearchableSetting()("y3-connect");
   const address = state?.serverOrigin ?? null;
+  const publicAddress = state?.publicBaseUrl ?? address;
+  const { copyToClipboard, isCopied } = useCopyToClipboard();
   const isBoundHere = state?.environmentId === environmentId;
   const enabled = state?.enabled === true && isBoundHere;
   const online = enabled && state.online;
@@ -141,7 +144,14 @@ export function Y3ConnectRow({
     >
       {address !== null && (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="break-all text-xs text-muted-foreground">{address}</span>
+          <span className="break-all text-xs text-muted-foreground">
+            {publicAddress !== address ? (
+              <>
+                <T>Gateway address</T>:{" "}
+              </>
+            ) : null}
+            {address}
+          </span>
           {!state?.enabled && state?.problem !== "policy" ? (
             <Button size="xs" variant="outline" disabled={saving} onClick={openSetup}>
               <T>Change server</T>
@@ -149,12 +159,22 @@ export function Y3ConnectRow({
           ) : null}
         </div>
       )}
+      {publicAddress !== null && publicAddress !== address && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="break-all text-xs text-muted-foreground">
+            <T>Public URL</T>: {publicAddress}
+          </span>
+          <Button size="xs" variant="outline" onClick={() => copyToClipboard(publicAddress)}>
+            {isCopied ? gt("Copied") : gt("Copy address")}
+          </Button>
+        </div>
+      )}
       {isBoundHere && sessions !== null ? <DeviceSummary sessions={sessions} /> : null}
-      {online && address && canPair && pairScopes.length > 0 ? (
+      {online && publicAddress && canPair && pairScopes.length > 0 ? (
         <PairingQr
-          key={JSON.stringify([address, lanAddress])}
+          key={JSON.stringify([publicAddress, lanAddress])}
           environmentId={environmentId}
-          address={address}
+          address={publicAddress}
           lanAddress={lanAddress}
           scopes={pairScopes}
         />

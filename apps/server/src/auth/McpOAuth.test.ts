@@ -1,7 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  AuthAccessTokenType,
+  AuthEnvironmentBootstrapTokenType,
   AuthMcpClientAccess,
+  AuthTokenExchangeGrantType,
   AuthStandardClientScopes,
   type AuthCreatePairingCredentialInput,
   type EnvironmentCloudLinkStateResult,
@@ -37,19 +40,12 @@ import * as McpOAuthHttp from "./mcpOAuthHttp.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as AuthHttp from "./http.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { testProxySecret, viaProxy } from "../requestUrl.testkit.ts";
 
 class AuthTestApi extends HttpApi.make("environment")
   .add(EnvironmentHttpApi.groups.auth)
   .add(EnvironmentHttpApi.groups.mcpOAuth) {}
 
-const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-oauth-test-" });
-const layerEnvironmentAuth = EnvironmentAuth.layer.pipe(
-  Layer.provide(ManagedPolicy.layerTest()),
-  Layer.provide(Sqlite.layerMemory),
-  Layer.provideMerge(ServerSecretStore.layer),
-  Layer.provideMerge(ServerEnvironment.layerIdentity),
-  Layer.provide(layerConfig),
-);
 const notLinked: EnvironmentCloudLinkStateResult = {
   linked: false,
   cloudUserId: null,
@@ -60,8 +56,20 @@ const notLinked: EnvironmentCloudLinkStateResult = {
 const makeLayerRoutes = (
   capture: (auth: EnvironmentAuth.EnvironmentAuth["Service"]) => void,
   linkState: EnvironmentCloudLinkStateResult,
-) =>
-  Layer.mergeAll(
+  y3ConnectProxySecret: string | undefined,
+) => {
+  const layerConfig = Layer.effect(
+    ServerConfig.ServerConfig,
+    Effect.map(ServerConfig.ServerConfig, (config) => ({ ...config, y3ConnectProxySecret })),
+  ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-oauth-test-" })));
+  const layerEnvironmentAuth = EnvironmentAuth.layer.pipe(
+    Layer.provide(ManagedPolicy.layerTest()),
+    Layer.provide(Layer.fresh(Sqlite.layerMemory)),
+    Layer.provideMerge(ServerSecretStore.layer),
+    Layer.provideMerge(ServerEnvironment.layerIdentity),
+    Layer.provide(layerConfig),
+  );
+  return Layer.mergeAll(
     Layer.effectDiscard(
       EnvironmentAuth.EnvironmentAuth.pipe(Effect.tap((auth) => Effect.sync(() => capture(auth)))),
     ),
@@ -90,6 +98,7 @@ const makeLayerRoutes = (
     ),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
+};
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const ORIGIN = "https://box.example.ts.net";
@@ -114,14 +123,19 @@ const withRoutes = <A, E>(
   use: (handler: Handler, auth: EnvironmentAuth.EnvironmentAuth["Service"]) => Effect.Effect<A, E>,
   linkState = notLinked,
   env: Readonly<Record<string, string>> = {},
+  y3ConnectProxySecret?: string,
 ) =>
   Effect.gen(function* () {
     const random = yield* SecureRandom.SecureRandom;
     const context = Context.make(SecureRandom.SecureRandom, random);
     let routerAuth: EnvironmentAuth.EnvironmentAuth["Service"] | undefined;
-    const layerRoutes = makeLayerRoutes((auth) => {
-      routerAuth = auth;
-    }, linkState).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))));
+    const layerRoutes = makeLayerRoutes(
+      (auth) => {
+        routerAuth = auth;
+      },
+      linkState,
+      y3ConnectProxySecret,
+    ).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))));
     return yield* Effect.acquireUseRelease(
       Effect.sync(() => HttpRouter.toWebHandler(layerRoutes, { disableLogger: true })),
       (web) =>
@@ -686,6 +700,213 @@ it.live(
         expect(readOnlyClient.access).toBe("read-only");
       }),
     ),
+);
+
+const scopedA = `https://code.example.com/e/${"a".repeat(32)}`;
+const scopedB = `https://code.example.com/e/${"b".repeat(32)}`;
+
+it.live("scopes OAuth discovery metadata and the approval-page redirect", () =>
+  withRoutes(
+    (handler) =>
+      Effect.gen(function* () {
+        const routed: Handler = (request) => handler(viaProxy(request, scopedA));
+        const resource = yield* routed(at("/.well-known/oauth-protected-resource"));
+        expect(yield* json<unknown>(resource)).toMatchObject({
+          resource: `${scopedA}/mcp`,
+          authorization_servers: [scopedA],
+        });
+        const server = yield* routed(at("/.well-known/oauth-authorization-server"));
+        expect(yield* json<unknown>(server)).toMatchObject({
+          issuer: scopedA,
+          authorization_endpoint: `${scopedA}/oauth/mcp/authorize`,
+          token_endpoint: `${scopedA}/oauth/mcp/token`,
+          registration_endpoint: `${scopedA}/oauth/mcp/register`,
+          revocation_endpoint: `${scopedA}/oauth/mcp/revoke`,
+        });
+        const params = {
+          ...authorizeParams(yield* registeredClientId(routed)),
+          resource: `${scopedA}/mcp`,
+        };
+        const query = new URLSearchParams(params).toString();
+        const handoff = yield* routed(at(`/oauth/mcp/authorize?${query}`));
+        expect(handoff.headers.get("location")).toBe(`${scopedA}/connect-agent?${query}`);
+      }),
+    notLinked,
+    {},
+    testProxySecret,
+  ),
+);
+
+it.live("binds scoped HTTP and WebSocket proofs and isolates credentials across environments", () =>
+  withRoutes(
+    (handlerA, authA) =>
+      withRoutes(
+        (handlerB, authB) =>
+          Effect.gen(function* () {
+            const a: Handler = (request) => handlerA(viaProxy(request, scopedA));
+            const b: Handler = (request) => handlerB(viaProxy(request, scopedB));
+            const key = makeDpopKey();
+            const iat = Math.floor((yield* Clock.currentTimeMillis) / 1000);
+            const dpop = (method: string, url: string, token: string) =>
+              key.sign({ method, url, token, iat });
+            const exchange = (credential: string, proof?: string) =>
+              at("/oauth/token", {
+                ...form({
+                  grant_type: AuthTokenExchangeGrantType,
+                  subject_token_type: AuthEnvironmentBootstrapTokenType,
+                  requested_token_type: AuthAccessTokenType,
+                  subject_token: credential,
+                }),
+                headers: {
+                  "content-type": "application/x-www-form-urlencoded",
+                  ...(proof === undefined ? {} : { dpop: proof }),
+                },
+              });
+            const pairing = yield* authA.issuePairingCredential();
+            expect((yield* b(exchange(pairing.credential))).status).toBe(401);
+            expect(
+              (yield* a(
+                exchange(
+                  pairing.credential,
+                  dpop("POST", `${ORIGIN}/oauth/token`, pairing.credential),
+                ),
+              )).status,
+            ).toBe(401);
+            const issued = yield* a(
+              exchange(
+                pairing.credential,
+                dpop("POST", `${scopedA}/oauth/token`, pairing.credential),
+              ),
+            );
+            expect(issued.status).toBe(200);
+            const { access_token: token, token_type: tokenType } = yield* json<{
+              access_token: string;
+              token_type: string;
+            }>(issued);
+            expect(tokenType).toBe("DPoP");
+
+            const browserPairing = yield* authA.issuePairingCredential();
+            const browserSession = () =>
+              postJson("/api/auth/browser-session", { credential: browserPairing.credential });
+            expect((yield* a(browserSession())).status).toBe(401);
+            const browser = yield* handlerA(browserSession());
+            const cookie = browser.headers.get("set-cookie")!.split(";", 1)[0]!;
+            const session = (handler: Handler, headers: Record<string, string>) =>
+              handler(at("/api/auth/session?probe=1", { headers })).pipe(
+                Effect.flatMap(json<{ authenticated: boolean; sessionId?: string }>),
+              );
+            expect((yield* session(handlerA, { cookie })).authenticated).toBe(true);
+            expect((yield* session(handlerB, { cookie })).authenticated).toBe(false);
+            expect((yield* session(a, { cookie })).authenticated).toBe(false);
+            expect((yield* session(b, { cookie })).authenticated).toBe(false);
+
+            const bearer = yield* authA.issueSession();
+            const authorization = `Bearer ${bearer.token}`;
+            expect((yield* session(a, { authorization, cookie })).sessionId).toBe(bearer.sessionId);
+            expect((yield* session(b, { authorization })).authenticated).toBe(false);
+            const proofHeaders = (method: string, url: string) => ({
+              authorization: `DPoP ${token}`,
+              dpop: dpop(method, url, token),
+            });
+            expect(
+              (yield* session(a, proofHeaders("GET", `${ORIGIN}/api/auth/session`))).authenticated,
+            ).toBe(false);
+            expect(
+              (yield* session(a, proofHeaders("GET", `${scopedA}/api/auth/session`))).authenticated,
+            ).toBe(true);
+            expect(
+              (yield* session(b, proofHeaders("GET", `${scopedB}/api/auth/session`))).authenticated,
+            ).toBe(false);
+
+            const ticketPath = "/api/auth/websocket-ticket/rpc";
+            const mintTicket = (htu: string) =>
+              a(at(ticketPath, { method: "POST", headers: proofHeaders("POST", htu) }));
+            expect((yield* mintTicket(`${ORIGIN}${ticketPath}`)).status).toBe(401);
+            const ticketResponse = yield* mintTicket(`${scopedA}${ticketPath}`);
+            expect(ticketResponse.status).toBe(200);
+            const { ticket } = yield* json<{ ticket: string }>(ticketResponse);
+            const upgrade = (base: string, htu: string) =>
+              HttpServerRequest.fromWeb(
+                viaProxy(
+                  at(
+                    `/ws?${new URLSearchParams({ wsTicket: ticket, dpop: dpop("GET", htu, ticket) })}`,
+                  ),
+                  base,
+                ),
+              );
+            const wrongHtu = yield* authA
+              .authenticateWebSocketUpgrade(upgrade(scopedA, `${ORIGIN}/ws`), "rpc")
+              .pipe(Effect.flip);
+            expect(wrongHtu).toMatchObject({ dpopFailureReason: "request_mismatch" });
+            const wrongEnvironment = yield* authB
+              .authenticateWebSocketUpgrade(upgrade(scopedB, `${scopedB}/ws`), "rpc")
+              .pipe(Effect.flip);
+            expect(wrongEnvironment._tag).toBe("ServerAuthInvalidCredentialError");
+            const socket = yield* authA.authenticateWebSocketUpgrade(
+              upgrade(scopedA, `${scopedA}/ws`),
+              "rpc",
+            );
+            expect(socket.proofKeyThumbprint).toBe(key.thumbprint);
+
+            const defaultTicketPath = "/api/auth/websocket-ticket";
+            const defaultResponse = yield* a(
+              at(defaultTicketPath, {
+                method: "POST",
+                headers: proofHeaders("POST", `${scopedA}${defaultTicketPath}`),
+              }),
+            );
+            expect(defaultResponse.status).toBe(200);
+            const defaultTicket = yield* json<{ ticket: string }>(defaultResponse);
+            const noProof = HttpServerRequest.fromWeb(
+              viaProxy(
+                at(`/ws?${new URLSearchParams({ wsTicket: defaultTicket.ticket })}`),
+                scopedA,
+              ),
+            );
+            expect(
+              yield* authA.authenticateWebSocketUpgrade(noProof, "rpc").pipe(Effect.flip),
+            ).toMatchObject({ dpopFailureReason: "invalid_proof" });
+
+            const clientId = yield* registeredClientId(a);
+            const params = { ...authorizeParams(clientId), resource: `${scopedA}/mcp` };
+            const approval = yield* decide(a, params, {
+              _tag: "pairing-code",
+              access: "read-only",
+              code: (yield* authA.issuePairingCredential()).credential,
+            });
+            const callback = new URL(approval.redirectTo!);
+            expect(callback.searchParams.get("iss")).toBe(scopedA);
+            expect(callback.searchParams.get("state")).toBe(params.state);
+            const redeem = (handler: Handler, resource: string, client_id: string) =>
+              handler(
+                at(
+                  "/oauth/mcp/token",
+                  form({
+                    grant_type: "authorization_code",
+                    code: callback.searchParams.get("code")!,
+                    code_verifier: verifier,
+                    redirect_uri: params.redirect_uri,
+                    client_id,
+                    resource,
+                  }),
+                ),
+              );
+            const rejected = yield* redeem(b, `${scopedB}/mcp`, clientId);
+            expect(rejected.status).toBe(400);
+            expect(yield* json<unknown>(rejected)).toMatchObject({ error: "invalid_client" });
+            const unknown = yield* redeem(b, `${scopedB}/mcp`, yield* registeredClientId(b));
+            expect(unknown.status).toBe(400);
+            expect(yield* json<unknown>(unknown)).toMatchObject({ error: "invalid_grant" });
+            expect((yield* redeem(a, `${scopedA}/mcp`, clientId)).status).toBe(200);
+          }),
+        notLinked,
+        {},
+        testProxySecret,
+      ),
+    notLinked,
+    {},
+    testProxySecret,
+  ),
 );
 
 it.live("a code minted with an access level's scopes approves that access", () =>

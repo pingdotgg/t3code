@@ -251,6 +251,10 @@ describe("DesktopBackendConfiguration", () => {
         assert.isUndefined(first.env.T3CODE_PORT);
         assert.isUndefined(first.env.T3CODE_MODE);
         assert.isUndefined(first.env.T3CODE_DESKTOP_LAN_HOST);
+        const proxySecret = first.env.T3CODE_Y3_CONNECT_PROXY_SECRET ?? "";
+        assert.match(proxySecret, /^[0-9a-f]{64}$/u);
+        assert.notEqual(proxySecret, second.env.T3CODE_Y3_CONNECT_PROXY_SECRET);
+        assert.notInclude(first.args.join(" "), proxySecret);
 
         assert.equal(first.bootstrap.mode, "desktop");
         assert.equal(first.bootstrap.noBrowser, true);
@@ -842,9 +846,12 @@ describe("DesktopBackendConfiguration", () => {
         assert.equal(config.env.OPENAI_API_KEY, "openai-key");
         assert.equal(config.env.ANTHROPIC_API_KEY, "anthropic-key");
         assert.equal(config.env.T3CODE_OTLP_PROTOCOL, "http/protobuf");
+        const proxySecret = config.env.T3CODE_Y3_CONNECT_PROXY_SECRET ?? "";
+        assert.match(proxySecret, /^[0-9a-f]{64}$/u);
+        assert.notInclude(config.args.join(" "), proxySecret);
         assert.equal(
           config.env.WSLENV,
-          "GOPATH/p:OPENAI_API_KEY/u:EMPTY::AZURE_DEVOPS_EXT_PAT/u:T3CODE_DESKTOP_HOST_SCOPE:ANTHROPIC_API_KEY:T3CODE_OTLP_HEADERS:T3CODE_OTLP_PROTOCOL",
+          "GOPATH/p:OPENAI_API_KEY/u:EMPTY::AZURE_DEVOPS_EXT_PAT/u:T3CODE_DESKTOP_HOST_SCOPE:T3CODE_Y3_CONNECT_PROXY_SECRET:ANTHROPIC_API_KEY:T3CODE_OTLP_HEADERS:T3CODE_OTLP_PROTOCOL",
         );
       }).pipe(
         Effect.provide(

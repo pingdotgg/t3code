@@ -1,6 +1,7 @@
 import {
   AuthStandardClientScopes,
   EnvironmentId,
+  ORCHESTRATION_PROTOCOL_VERSION,
   type ServerConfig,
   type ServerConfigStreamEvent,
 } from "@t3tools/contracts";
@@ -36,6 +37,7 @@ import { fetchEnvironmentSessionState } from "../state/session.ts";
 import type { ConnectionCatalogEntry, ConnectionRoute } from "./catalog.ts";
 import * as Connectivity from "./connectivity.ts";
 import * as ConnectionDriver from "./driver.ts";
+import * as ConnectionResolver from "./resolver.ts";
 import { BearerConnectionProfile } from "./catalog.ts";
 import {
   BearerConnectionTarget,
@@ -108,6 +110,25 @@ const LAN_ROUTE = {
     }),
   ),
 } satisfies ConnectionRoute;
+function gatewayRoute(environmentId: EnvironmentId, name: string) {
+  const httpBaseUrl = `https://gateway.example.test/e/${name}`;
+  const metadata = {
+    environmentId,
+    label: name,
+    connectionId: `bearer:${environmentId}:${httpBaseUrl}`,
+  };
+  return {
+    target: new BearerConnectionTarget(metadata),
+    profile: Option.some(
+      new BearerConnectionProfile({
+        ...metadata,
+        httpBaseUrl,
+        wsBaseUrl: `wss://gateway.example.test/e/${name}/ws`,
+      }),
+    ),
+  };
+}
+
 const LAN_THEN_RELAY_ENTRY: ConnectionCatalogEntry = {
   target: LAN_ROUTE.target,
   profile: LAN_ROUTE.profile,
@@ -2702,6 +2723,128 @@ describe("EnvironmentSupervisor routes", () => {
     }),
   );
 
+  it.effect(
+    "falls back only to the same scoped host and returns to LAN after identity recovers",
+    () =>
+      Effect.gen(function* () {
+        const gateway = gatewayRoute(TARGET.environmentId, "alpha");
+        const otherId = EnvironmentId.make("environment-beta");
+        const otherGateway = gatewayRoute(otherId, "beta");
+        const entry = { ...LAN_ENTRY, alternateRoutes: [otherGateway, gateway] };
+        let lanId = otherId;
+        const credentialRequests: Array<{ url: string; authorization: string | null }> = [];
+        const http = RpcHttp.layerRemoteHttpClient(async (input, init) => {
+          const url = new URL(String(input));
+          const id = url.pathname.startsWith("/e/alpha/") ? TARGET.environmentId : lanId;
+          expect(url.pathname).not.toMatch(/^\/e\/beta\//u);
+          if (url.pathname.endsWith("/.well-known/t3/environment")) {
+            expect(new Headers(init?.headers).get("authorization")).toBeNull();
+            return Response.json({
+              environmentId: id,
+              label: id,
+              platform: { os: "linux", arch: "x64" },
+              serverVersion: "0.0.0-test",
+              orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+              capabilities: { repositoryIdentity: true },
+            });
+          }
+          credentialRequests.push({
+            url: url.href,
+            authorization: new Headers(init?.headers).get("authorization"),
+          });
+          return Response.json({ ticket: "ws-ticket", expiresAt: "2026-09-04T01:00:00.000Z" });
+        });
+        const remote = yield* RemoteEnvironmentAuthorization.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              http,
+              Layer.mock(ManagedRelay.ManagedRelayDpopSigner)({}),
+              Layer.mock(ManagedRelay.ManagedRelayClient)({
+                relayUrl: "https://relay.example.test",
+              }),
+              Layer.mock(ClientCapabilities.CloudSession)({ identity: Effect.succeedNone }),
+              Layer.mock(ClientCapabilities.RelayDeviceIdentity)({}),
+              Layer.succeed(ClientCapabilities.ClientPresentation, {
+                metadata: { label: "Test client", deviceType: "mobile" },
+              }),
+              Layer.mock(TokenStore.RemoteDpopAccessTokenStore)({}),
+              ConnectionCredentialStore.layerMemory(),
+            ),
+          ),
+        );
+        const driver = yield* ConnectionDriver.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              http,
+              Layer.succeed(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization, remote),
+              Layer.mock(ConnectionResolver.ConnectionResolver)({
+                prepare: (route) => {
+                  const profile = Option.getOrThrow(route.profile);
+                  if (profile._tag !== "BearerConnectionProfile")
+                    return Effect.die("Expected a bearer route");
+                  return remote
+                    .authorizeBearer({
+                      expectedEnvironmentId: route.target.environmentId,
+                      httpBaseUrl: profile.httpBaseUrl,
+                      wsBaseUrl: profile.wsBaseUrl,
+                      bearerToken: route.target === LAN_TARGET ? "lan-token" : "alpha-token",
+                      connectionMethod: "direct",
+                    })
+                    .pipe(Effect.map((prepared) => ({ ...prepared, target: route.target })));
+                },
+              }),
+              Layer.mock(RpcSession.RpcSessionFactory)({
+                connect: () =>
+                  Effect.succeed({
+                    client: TEST_RPC_CLIENT,
+                    initialConfig: Effect.never,
+                    subscribeServerConfig: () => Stream.never,
+                    ready: Effect.void,
+                    probe: Effect.void,
+                    inboundFrames: Effect.succeed(0),
+                    closed: Effect.never,
+                  }),
+              }),
+            ),
+          ),
+        );
+        const harness = yield* makeHarness();
+        const supervisor = yield* EnvironmentSupervisor.make(entry, {
+          initiallyDesired: true,
+        }).pipe(
+          Effect.provideService(ConnectionDriver.ConnectionDriver, driver),
+          Effect.provide(harness.dependencies),
+        );
+        const current = () =>
+          SubscriptionRef.get(supervisor.prepared).pipe(Effect.map(Option.getOrThrow));
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        expect((yield* current()).target).toBe(gateway.target);
+        expect(credentialRequests).toEqual([
+          {
+            url: "https://gateway.example.test/e/alpha/api/auth/websocket-ticket/rpc",
+            authorization: "Bearer alpha-token",
+          },
+        ]);
+        lanId = TARGET.environmentId;
+        yield* harness.wake("network-changed");
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 2,
+        );
+        expect((yield* current()).target).toBe(LAN_TARGET);
+        expect(credentialRequests.slice(1)).toEqual([
+          {
+            url: "http://192.168.1.10:3773/api/auth/websocket-ticket/rpc",
+            authorization: "Bearer lan-token",
+          },
+          {
+            url: "http://192.168.1.10:3773/api/auth/websocket-ticket/rpc",
+            authorization: "Bearer lan-token",
+          },
+        ]);
+      }),
+  );
+
   it.effect("checks a dead LAN route less often until the network changes", () =>
     Effect.gen(function* () {
       const lanReachable = yield* Ref.make(false);
@@ -2829,46 +2972,53 @@ describe("EnvironmentSupervisor routes", () => {
     }),
   );
 
-  it.effect("moves off a dead LAN socket when the phone switches to cellular", () =>
-    Effect.gen(function* () {
-      const lanReachable = yield* Ref.make(true);
-      const harness = yield* makeHarness({
-        checkRoute: (route) =>
-          route.target._tag === "BearerConnectionTarget"
-            ? Ref.get(lanReachable).pipe(
-                Effect.map((reachable) => (reachable ? "answered" : "silent")),
-              )
-            : Effect.succeed("unchecked"),
-        prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
-        probe: () =>
-          Ref.get(lanReachable).pipe(
-            Effect.flatMap((reachable) => (reachable ? Effect.void : Effect.never)),
-          ),
-      });
-      const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
-        initiallyDesired: true,
-      }).pipe(Effect.provide(harness.dependencies));
+  it.effect.each(["relay", "gateway"] as const)(
+    "moves from a dead LAN socket to %s when the phone switches to cellular",
+    (fallback) =>
+      Effect.gen(function* () {
+        const lanReachable = yield* Ref.make(true);
+        const harness = yield* makeHarness({
+          checkRoute: (route) =>
+            route.target === LAN_TARGET
+              ? Ref.get(lanReachable).pipe(
+                  Effect.map((reachable) => (reachable ? "answered" : "silent")),
+                )
+              : Effect.succeed("unchecked"),
+          prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+          probe: () =>
+            Ref.get(lanReachable).pipe(
+              Effect.flatMap((reachable) => (reachable ? Effect.void : Effect.never)),
+            ),
+        });
+        const fallbackRoute =
+          fallback === "relay"
+            ? { target: RELAY_TARGET, profile: Option.none() }
+            : gatewayRoute(TARGET.environmentId, "alpha");
+        const entry = { ...LAN_ENTRY, alternateRoutes: [fallbackRoute] };
+        const supervisor = yield* EnvironmentSupervisor.make(entry, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
 
-      yield* awaitState(
-        supervisor.state,
-        (state) => state.phase === "connected" && state.generation === 1,
-      );
-      expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target._tag).toBe(
-        "BearerConnectionTarget",
-      );
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 1,
+        );
+        expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target).toBe(
+          LAN_TARGET,
+        );
 
-      yield* Ref.set(lanReachable, false);
-      yield* harness.wake("network-changed");
-      yield* TestClock.adjust("3 seconds");
+        yield* Ref.set(lanReachable, false);
+        yield* harness.wake("network-changed");
+        yield* TestClock.adjust("3 seconds");
 
-      yield* awaitState(
-        supervisor.state,
-        (state) => state.phase === "connected" && state.generation === 2,
-      );
-      expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target._tag).toBe(
-        "RelayConnectionTarget",
-      );
-    }),
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 2,
+        );
+        expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target).toBe(
+          fallbackRoute.target,
+        );
+      }),
   );
 
   it.effect.each(["initial", "late", "withdrawn", "withdrawn-upgrade", "omitted"] as const)(

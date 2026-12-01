@@ -16,6 +16,7 @@ import {
   credentialConnectionId,
   insertRoute,
   entryWithRoutes,
+  findRouteToSameAddress,
   isNearbyAddress,
   mergeLearnedRoutes,
   pendingRouteOrder,
@@ -102,6 +103,34 @@ describe("connection routes", () => {
     expect(routeKeepsItsHost(LAN)).toBe(false);
     expect(routeKeepsItsHost(direct("http", "http://desk.example.com/"))).toBe(false);
     expect(routeKeepsItsHost(RELAY)).toBe(false);
+  });
+
+  it("distinguishes routes of one gateway and requires a separately paired LAN route", () => {
+    const alpha = direct("gateway-alpha", "https://gateway.example.test/e/alpha");
+    const beta = direct("gateway-beta", "https://gateway.example.test/e/beta");
+    expect(findRouteToSameAddress([alpha], beta)).toBeUndefined();
+    expect(
+      findRouteToSameAddress([alpha], direct("same", "https://gateway.example.test/e/alpha/")),
+    ).toBe(alpha);
+    expect(insertRoute([alpha], LAN)).toEqual([LAN, alpha]);
+    const learnedLan = learned(
+      "learned:environment-1:lan@gateway-alpha",
+      "http://192.168.1.10:3773/",
+    );
+    const entry = { ...alpha, enabled: true, alternateRoutes: [learnedLan] };
+    expect(usableRoutes(entry)).toEqual([alpha]);
+    expect(usableRoutes({ ...entry, alternateRoutes: [LAN] })).toEqual([alpha, LAN]);
+    expect(
+      mergeLearnedRoutes({
+        entry: { ...alpha, enabled: true },
+        activeRoute: alpha,
+        reported: [
+          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
+          { kind: "lan", httpBaseUrl: "https://gateway.example.test/e/beta" },
+        ],
+        allowInsecure: true,
+      }),
+    ).toBeNull();
   });
 
   it("treats only loopback and LAN addresses as nearby", () => {

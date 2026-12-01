@@ -65,7 +65,6 @@ export function ConnectionEnvironmentRow(props: {
   const gt = useGT();
   const m = useMessages();
   const [label, setLabel] = useState(props.environment.environmentLabel);
-  const [url, setUrl] = useState(props.environment.displayUrl);
   const serverConfig = useAtomValue(
     serverEnvironment.configValueAtom(props.environment.environmentId),
   );
@@ -92,7 +91,7 @@ export function ConnectionEnvironmentRow(props: {
   const handleSave = async () => {
     const result = await props.onUpdate(props.environment.environmentId, {
       label: label.trim(),
-      displayUrl: url.trim(),
+      displayUrl: props.environment.displayUrl,
     });
     if (AsyncResult.isSuccess(result)) {
       props.onToggle();
@@ -145,9 +144,7 @@ export function ConnectionEnvironmentRow(props: {
             </Text>
           </View>
           {!props.environment.isRelayManaged && props.environment.displayUrl.trim() ? (
-            <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-              {props.environment.displayUrl}
-            </Text>
+            <Text className="text-xs text-foreground-muted">{props.environment.displayUrl}</Text>
           ) : null}
           {diagnosis ? (
             <>
@@ -237,26 +234,14 @@ export function ConnectionEnvironmentRow(props: {
               })}
             </Text>
           ) : (
-            <>
-              <ConnectionFormField
-                label={gt("Label", { $context: "noun, environment name field" })}
-                autoCapitalize="words"
-                autoCorrect={false}
-                placeholder={gt("My MacBook")}
-                value={label}
-                onChangeText={setLabel}
-              />
-
-              <ConnectionFormField
-                label="URL"
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="url"
-                placeholder="192.168.1.100:8080"
-                value={url}
-                onChangeText={setUrl}
-              />
-            </>
+            <ConnectionFormField
+              label={gt("Label", { $context: "noun, environment name field" })}
+              autoCapitalize="words"
+              autoCorrect={false}
+              placeholder={gt("My MacBook")}
+              value={label}
+              onChangeText={setLabel}
+            />
           )}
 
           {Platform.OS === "android" ? (

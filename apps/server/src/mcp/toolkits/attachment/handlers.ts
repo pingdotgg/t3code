@@ -15,6 +15,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { isThreadManagementError, threadManagementFailure } from "../../OrchestratorMcpService.ts";
 import { dispatchFailure, newCommandId, readThread, unavailable } from "../../threadAccess.ts";
 import { AttachmentToolkit } from "./tools.ts";
+import { buildPublicUrl } from "../../../requestUrl.ts";
 
 export function resolveAttachmentReferences(
   requested: ReadonlyArray<ChatAttachment>,
@@ -63,10 +64,10 @@ export const layer = McpToolAccess.toLayer(
               if (now - entry.issuedAt > UPLOAD_OWNER_TTL_MS) uploadOwners.delete(id);
             }
             uploadOwners.set(result.attachmentId, { owner: yield* uploadOwner, issuedAt: now });
-            const { origin } = yield* McpInvocationContext.McpInvocationContext;
-            return origin === undefined
+            const { publicBaseUrl } = yield* McpInvocationContext.McpInvocationContext;
+            return publicBaseUrl === undefined
               ? result
-              : { ...result, uploadUrl: `${origin}${result.relativeUrl}` };
+              : { ...result, uploadUrl: buildPublicUrl(publicBaseUrl, result.relativeUrl) };
           }),
         { linkedCallers: "allowed" },
       ),

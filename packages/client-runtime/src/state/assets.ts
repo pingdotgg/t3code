@@ -24,6 +24,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { request } from "../rpc/client.ts";
+import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import type { ProjectFaviconCache, ProjectFaviconTarget } from "../projectFaviconCache.ts";
 import { createEnvironmentQueryAtomFamily } from "./runtime.ts";
 
@@ -59,7 +60,15 @@ function parseAssetCollectionKey(
 
 export function resolveAssetUrl(httpBaseUrl: string, relativeUrl: string): string | null {
   try {
-    return new URL(relativeUrl, httpBaseUrl).toString();
+    // Absolute URLs already name the environment that minted the asset.
+    if (/^[a-z][a-z\d+.-]*:/iu.test(relativeUrl)) return new URL(relativeUrl).href;
+    const { origin } = new URL(httpBaseUrl);
+    const route = new URL(relativeUrl, origin);
+    if (route.origin !== origin) return null;
+    const url = new URL(environmentEndpointUrl(httpBaseUrl, route.pathname));
+    url.search = route.search;
+    url.hash = route.hash;
+    return url.href;
   } catch {
     return null;
   }
@@ -285,7 +294,8 @@ export function createAssetEnvironmentAtoms<R, E>(
     const asset = yield* registry
       .run(local.environmentId, mint(local.environmentId, input))
       .pipe(Effect.catchCause((cause) => Effect.failCause(Cause.map(cause, () => error))));
-    return { ...asset, relativeUrl: new URL(asset.relativeUrl, local.httpBaseUrl).href };
+    const relativeUrl = resolveAssetUrl(local.httpBaseUrl, asset.relativeUrl);
+    return relativeUrl === null ? yield* error : { ...asset, relativeUrl };
   });
   const createUrl = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:assets:create-url",

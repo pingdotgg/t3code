@@ -44,12 +44,15 @@ describe("project favicon URL cache", () => {
     );
     const favicon = createProjectFaviconUrlAtomFamily({
       createUrl: () => result,
-      preparedConnection: () => Atom.make(Option.some({ httpBaseUrl: "https://remote.test" })),
+      preparedConnection: () =>
+        Atom.make(Option.some({ httpBaseUrl: "https://remote.test/e/desk" })),
     });
     const target = { environmentId: EnvironmentId.make("remote"), cwd: "/workspace" };
     const unmount = registry.mount(favicon(target));
     try {
-      expect(registry.get(favicon(target))).toBe("https://remote.test/api/assets/token/icon.svg");
+      expect(registry.get(favicon(target))).toBe(
+        "https://remote.test/e/desk/api/assets/token/icon.svg",
+      );
       registry.set(result, AsyncResult.failure(Cause.die("disconnected")));
       expect(
         registry.get(favicon({ ...target, environmentId: EnvironmentId.make("other") })),
@@ -57,7 +60,7 @@ describe("project favicon URL cache", () => {
       expect(registry.get(favicon({ ...target, cwd: "/other" }))).toBeNull();
       expect(registry.get(favicon({ ...target, faviconPath: "brand.svg" }))).toBeNull();
       expect(registry.get(favicon({ ...target, faviconPath: null }))).toBe(
-        "https://remote.test/api/assets/token/icon.svg",
+        "https://remote.test/e/desk/api/assets/token/icon.svg",
       );
     } finally {
       unmount();

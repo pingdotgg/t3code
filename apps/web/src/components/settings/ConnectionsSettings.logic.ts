@@ -3,8 +3,8 @@ import * as DateTime from "effect/DateTime";
 import { msg } from "gt-react";
 
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
-import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
-import { readHostedPairingRequest } from "../../hostedPairing";
+import { resolveRemotePairingTarget, setPairingTokenOnUrl } from "@t3tools/shared/remote";
+import { environmentAddressKey } from "@t3tools/client-runtime/environment";
 import { m, type MessageResolver } from "../../i18n/messages";
 import {
   isLoopbackHostname,
@@ -253,25 +253,13 @@ export function parsePairingUrlFields(
   if (!trimmed) return null;
 
   try {
-    const urlLikeInput =
-      /^[a-zA-Z][a-zA-Z\d+.-]*:\/\//u.test(trimmed) || trimmed.startsWith("//")
-        ? trimmed
+    const pairingUrl = /^[a-zA-Z][a-zA-Z\d+.-]*:\/\//u.test(trimmed)
+      ? trimmed
+      : trimmed.startsWith("//")
+        ? `https:${trimmed}`
         : `https://${trimmed}`;
-    const url = new URL(urlLikeInput, window.location.origin);
-    const hostedPairingRequest = readHostedPairingRequest(url);
-    if (hostedPairingRequest) {
-      return {
-        host: hostedPairingRequest.host,
-        pairingCode: hostedPairingRequest.token,
-      };
-    }
-
-    const pairingCode = getPairingTokenFromUrl(url);
-    if (!pairingCode) return null;
-    return {
-      host: url.origin,
-      pairingCode,
-    };
+    const target = resolveRemotePairingTarget({ pairingUrl });
+    return { host: environmentAddressKey(target.httpBaseUrl), pairingCode: target.credential };
   } catch {
     return null;
   }

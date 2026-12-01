@@ -1,4 +1,6 @@
 import { ConnectionOnboarding } from "@t3tools/client-runtime/connection";
+import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/environment";
+import { Atom } from "effect/reactivity";
 import {
   createAtomCommandScheduler,
   createRuntimeCommand,
@@ -10,19 +12,34 @@ import { connectionAtomRuntime } from "./runtime";
 
 const onboardingScheduler = createAtomCommandScheduler();
 
+interface PairingInput {
+  readonly pairingUrl: string;
+  readonly expectedEnvironmentId?: EnvironmentId;
+  readonly confirmedEnvironmentId?: EnvironmentId;
+}
+
+export const pairingHostDescriptor = Atom.family((httpBaseUrl: string | null) =>
+  connectionAtomRuntime.atom(
+    Effect.gen(function* () {
+      return httpBaseUrl === null ? null : yield* fetchRemoteEnvironmentDescriptor({ httpBaseUrl });
+    }),
+  ),
+);
+
 export const connectPairingUrl = createRuntimeCommand(connectionAtomRuntime, {
   label: "mobile:connection:connect-pairing-url",
   scheduler: onboardingScheduler,
   concurrency: {
     mode: "singleFlight",
     // The same link used for another machine needs its own expected-machine check.
-    key: (input: { readonly pairingUrl: string; readonly expectedEnvironmentId?: EnvironmentId }) =>
-      JSON.stringify([input.pairingUrl, input.expectedEnvironmentId ?? null]),
+    key: (input: PairingInput) =>
+      JSON.stringify([
+        input.pairingUrl,
+        input.expectedEnvironmentId ?? null,
+        input.confirmedEnvironmentId ?? null,
+      ]),
   },
-  execute: (input: {
-    readonly pairingUrl: string;
-    readonly expectedEnvironmentId?: EnvironmentId;
-  }) =>
+  execute: (input: PairingInput) =>
     ConnectionOnboarding.ConnectionOnboarding.pipe(
       Effect.flatMap((onboarding) => onboarding.registerPairing(input)),
     ),

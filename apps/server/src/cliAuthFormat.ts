@@ -8,6 +8,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 
 import type { IssuedBearerSession, IssuedPairingLink } from "./auth/EnvironmentAuth.ts";
+import { buildPairingUrl } from "./auth/utils.ts";
 
 const newline = "\n";
 
@@ -40,10 +41,9 @@ export function formatIssuedPairingCredential(
   const pairUrl =
     options?.baseUrl != null && options.baseUrl.length > 0
       ? (() => {
-          const url = new URL("/pair", options.baseUrl);
-          url.searchParams.delete("token");
-          url.hash = new URLSearchParams([["token", credential.credential]]).toString();
-          return url.toString();
+          const baseUrl = new URL(options.baseUrl);
+          baseUrl.search = "";
+          return buildPairingUrl(baseUrl.href, credential.credential);
         })()
       : undefined;
 

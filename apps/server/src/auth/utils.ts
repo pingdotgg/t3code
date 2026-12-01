@@ -8,11 +8,23 @@ import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as NodeCrypto from "node:crypto";
 import * as NodeNet from "node:net";
 import { normalizeHostname } from "@t3tools/shared/hostClassification";
+import { parseY3ConnectPublicBaseUrl } from "@t3tools/contracts/y3Connect";
+import { buildPublicUrl } from "../requestUrl.ts";
 import * as Mac from "effect/crypto/Mac";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
 
 const SESSION_COOKIE_NAME = "t3_session";
+
+export const buildPairingUrl = (baseUrl: string, token: string): string => {
+  const input = new URL(baseUrl);
+  const base = parseY3ConnectPublicBaseUrl(`${input.origin}${input.pathname}`);
+  const url = new URL(buildPublicUrl(base?.baseUrl ?? input.origin, "/pair"));
+  url.search = input.search;
+  url.searchParams.delete("token");
+  url.hash = new URLSearchParams([["token", token]]).toString();
+  return url.href;
+};
 
 /** Cookies span ports; use separate names for servers sharing a hostname. */
 export function resolveSessionCookieName(input: {

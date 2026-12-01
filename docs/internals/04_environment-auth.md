@@ -24,7 +24,9 @@ model.
   DPoP binds tokens to a client proof key; an invalid proof must fail rather than fall back to
   bearer auth. Plain paired DPoP sessions renew in place so live sockets and Sharing & access rows
   stay stable; T3 Connect, CLI, and desktop sessions never self-renew so revoking/unlinking cuts
-  them off.
+  them off. On a scoped Y3 Connect route, DPoP proofs and MCP OAuth URLs include the public
+  route path. The server reconstructs it only from a signed claim from its connector, not a
+  client-supplied forwarding header. Browser cookie auth is reserved for the legacy root.
 - **WebSocket tickets and per-RPC authorization.** Bearer and DPoP clients mint short-lived tickets
   over authenticated HTTP so long-lived tokens never appear in socket URLs. DPoP RPC tickets stay
   proof-key bound at upgrade. A successful handshake grants no extra authority: every RPC declares

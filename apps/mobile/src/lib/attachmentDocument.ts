@@ -53,6 +53,7 @@ async function readAttachmentText(key: AttachmentTextKey, signal: AbortSignal) {
   }
   const response = await fetch(target, {
     signal,
+    redirect: "error",
     headers: {
       ...(key.sizeBytes > 0 ? { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } : {}),
       ...(key.revision > 0 ? { "Cache-Control": "no-cache" } : {}),

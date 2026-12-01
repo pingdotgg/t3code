@@ -4,6 +4,7 @@ import {
   Outlet,
   Link,
   redirect,
+  notFound,
   createRootRoute,
   type ErrorComponentProps,
   useLocation,
@@ -54,6 +55,7 @@ import { configureClientTracing } from "../observability/clientTracing";
 import { resolveInitialServerAuthGateState } from "../environments/primary";
 import { GUEST_PAGE_PATH } from "../guestPage";
 import { hasHostedPairingRequest, isHostedStaticApp } from "../hostedPairing";
+import { isY3ConnectGatewayApp, resolveY3ConnectEntry } from "../y3ConnectEntry";
 import { useHostedPromptLinkLanding } from "../components/promptLinks/HostedPromptLinkLanding";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useAtomValue } from "@effect/atom-react";
@@ -66,6 +68,12 @@ import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
 
 export const Route = createRootRoute({
   beforeLoad: async ({ location }) => {
+    const entry = resolveY3ConnectEntry(window.location.origin, location.pathname);
+    if (entry.kind === "invalid") throw notFound();
+    if (entry.kind !== "unscoped") {
+      return { scopedEntry: entry, authGateState: { status: "hosted-static" } as const };
+    }
+
     // Guest links open on the owner's tunnel host in a browser with no T3 session, and must
     // not trigger pairing or an environment connection.
     if (location.pathname === GUEST_PAGE_PATH) {
@@ -84,7 +92,12 @@ export const Route = createRootRoute({
       };
     }
 
-    if (isLocalEnvironmentDisabled() || isHostedStaticApp(new URL(window.location.href))) {
+    // A shared gateway can have saved hosts even when nobody serves its root API.
+    if (
+      (isY3ConnectGatewayApp && location.pathname.replace(/\/+$/u, "") !== "/pair") ||
+      isLocalEnvironmentDisabled() ||
+      isHostedStaticApp(new URL(window.location.href))
+    ) {
       return {
         authGateState: {
           status: "hosted-static",
@@ -156,7 +169,7 @@ function RootRouteView() {
 
 function RootRouteBranch() {
   const pathname = useLocation({ select: (location) => location.pathname });
-  const { authGateState } = Route.useRouteContext();
+  const { authGateState, scopedEntry } = Route.useRouteContext();
   const primaryEnvironmentAuthenticated = authGateState.status === "authenticated";
   // A sync IPC read; the setting only changes across a relaunch.
   const [localEnvironmentDisabled] = useState(isLocalEnvironmentDisabled);
@@ -167,7 +180,7 @@ function RootRouteBranch() {
     authGateState.status === "hosted-static",
   );
 
-  if (pathname === GUEST_PAGE_PATH) return <Outlet />;
+  if (scopedEntry || pathname === GUEST_PAGE_PATH) return <Outlet />;
 
   if (pathname === "/tv" || pathname.startsWith("/tv/")) {
     return (
@@ -285,6 +298,11 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
         <Button size="sm" variant="outline" onClick={() => window.location.reload()}>
           <T>Reload app</T>
         </Button>
+        {isY3ConnectGatewayApp ? (
+          <Button size="sm" variant="outline" render={<Link to="/" replace />}>
+            <T>Open app</T>
+          </Button>
+        ) : null}
         <CopyErrorButton report={report} />
       </div>
 

@@ -59,6 +59,7 @@ import { OverlayPortalHost } from "./components/ui/OverlayPortal";
 import { appLinkPrefixes, shouldHandleAppLink, restoreDraftLinkState } from "./lib/appLinking";
 import {
   parsePairingAppLinkNavigation,
+  wrapUniversalPairingLink,
   trackPairingAppLinkNavigation,
 } from "./features/connection/pairingAppLink";
 import { hasCloudPublicConfig } from "./features/cloud/publicConfig";
@@ -146,11 +147,25 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
   );
 }
 
+const linkPrefixes = appLinkPrefixes(
+  Linking.createURL("/"),
+  Constants.expoConfig?.extra?.hostedAppOrigin,
+);
+
 const appLinking = {
-  prefixes: appLinkPrefixes(Linking.createURL("/"), Constants.expoConfig?.extra?.hostedAppOrigin),
+  prefixes: linkPrefixes,
   config: { initialRouteName: "Home" },
   filter: (url: string) => shouldHandleAppLink(url, hasCloudPublicConfig()),
-  getInitialURL: async () => (await Linking.getInitialURL()) ?? (await launchWorkspaceURL()),
+  getInitialURL: async () => {
+    const url = (await Linking.getInitialURL()) ?? (await launchWorkspaceURL());
+    return url === null ? null : wrapUniversalPairingLink(url, linkPrefixes);
+  },
+  subscribe: (listener: (url: string) => void) => {
+    const subscription = Linking.addEventListener("url", ({ url }) =>
+      listener(wrapUniversalPairingLink(url, linkPrefixes)),
+    );
+    return () => subscription.remove();
+  },
   getActionFromState: (
     state: Parameters<typeof getActionFromState>[0],
     options: Parameters<typeof getActionFromState>[1],
