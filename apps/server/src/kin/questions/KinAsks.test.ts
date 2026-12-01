@@ -18,12 +18,14 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import { turnAudience } from "../lead/Audience.ts";
 import { wakeEvent } from "../lead/ChatWake.ts";
 import { keySentClientId } from "../chat/keySent.ts";
 import { DAY_MS } from "../durations.ts";
+import { closeSubject } from "../open/closeSubject.ts";
 import { laneFor } from "../reply/replyLane.ts";
 import type { CardDraw, PaymentPlan } from "../widgets/cardPlans.ts";
 import { askTurnText, inheritAskPrivacy, type KinAsks, openAskLines } from "./KinAsks.ts";
@@ -2245,6 +2247,55 @@ it.effect(
       assert.include(
         (yield* words(stale.askId, home, "stale")) ?? "",
         "nothing was done: it changed before the tap",
+      );
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "an agent's own ask with a Done on a task a person closes ends moot, and its agent is told",
+  () =>
+    Effect.gen(function* () {
+      const { open, records, chat, sql } = yield* seed();
+      yield* records.attachClosing({
+        subject: (subject) =>
+          closeSubject(subject, chat).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+        savedFacts: () => Effect.void,
+        mootAsks: ({ key, state }) =>
+          chat.mootAsks({ orgId, reason: { kind: "record", key, state } }).pipe(Effect.asVoid),
+      });
+      const { row } = yield* records.create(orgId, writer, {
+        title: "Chase the deposit",
+        originKey: "agent-done-closed",
+        owner: { _tag: "person", personId: rhea.personId },
+      });
+      const asked = yield* open({
+        to: rhea.personId,
+        about: [row.key],
+        question: "Is the deposit chase done?",
+        options: [{ label: "Done" }, { label: "Not yet" }],
+        plans: [
+          {
+            plan: {
+              kind: "done" as const,
+              draw,
+              recordId: row.recordId,
+              key: row.key,
+              title: row.title,
+              rev: row.rev,
+            },
+            label: "Done",
+            line: `Mark ${row.key} done`,
+          },
+        ],
+      });
+      yield* records.update(orgId, writer, row.key, { state: "done" }, row.rev);
+      const [ask] = yield* sql<{ ending: string | null }>`SELECT ending FROM kin_asks
+      WHERE ask_id = ${asked.askId}`;
+      const told = yield* sql<{ key: string }>`SELECT dedupe_key AS key FROM kin_events
+      WHERE org_id = ${orgId} AND dedupe_key LIKE ${`ask:${asked.askId}:%`} ORDER BY rowid`;
+      assert.deepStrictEqual(
+        { ending: ask?.ending, told: told.map((one) => one.key.split(":").slice(2).join(":")) },
+        { ending: "moot", told: ["moot", "moot:receipt"] },
       );
     }).pipe(Effect.provide(layer)),
 );

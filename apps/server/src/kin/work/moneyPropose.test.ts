@@ -891,7 +891,7 @@ it.effect("a stale bill ask ends as stale, not answered", () =>
 );
 
 // Voiding the invoice a payment ask would pay closes its card with the invoice: its ask ends too.
-it.effect("a card closed with its record ends its ask too, waking no agent", () =>
+it.effect("a card closed with its record ends its ask too, and its agent is told once", () =>
   Effect.gen(function* () {
     const { direct, chat, records, sql } = yield* seed();
     const writer = {
@@ -955,11 +955,13 @@ it.effect("a card closed with its record ends its ask too, waking no agent", () 
       },
       { cardClosed: true, askEnding: "moot", agentStillSeesItWaiting: false },
     );
-    // Ended with its record, as the host's own ending is: no agent is woken by it.
+    // The agent asked it, so it hears the ending once, as when its ask's own record closes.
     assert.deepStrictEqual(
-      yield* sql`SELECT dedupe_key FROM kin_events WHERE org_id = ${orgId}
-        AND dedupe_key LIKE ${`ask:${opened.askId}:%`}`,
-      [],
+      (yield* sql<{ key: string }>`SELECT dedupe_key AS key FROM kin_events
+        WHERE org_id = ${orgId} AND dedupe_key LIKE ${`ask:${opened.askId}:%`}`).map(
+        (one) => one.key,
+      ),
+      [`ask:${opened.askId}:moot`],
     );
   }).pipe(Effect.provide(layer)),
 );
