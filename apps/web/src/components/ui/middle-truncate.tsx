@@ -162,6 +162,12 @@ export function splitForMiddleTruncate(
     if (snapped > 0) cut = snapped;
   }
   const offset = chars.slice(0, cut).join("").length;
-  const boundary = graphemes.segment(value).containing(offset)?.index ?? offset;
+  const cluster = graphemes.segment(value).containing(offset);
+  let boundary = cluster?.index ?? offset;
+  if (tail === undefined && cluster && boundary < offset) {
+    const earliest = value.length - chars.slice(-MAX_SEGMENT_TAIL).join("").length;
+    // Keep an oversized cluster in the shrinkable head so it cannot hide the suffix.
+    if (boundary < earliest) boundary += cluster.segment.length;
+  }
   return { head: value.slice(0, boundary), tail: value.slice(boundary) };
 }
