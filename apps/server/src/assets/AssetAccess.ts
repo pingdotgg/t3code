@@ -57,6 +57,7 @@ import { findThemeBackground } from "../environmentTheme.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
+import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
@@ -549,6 +550,19 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
       ),
     );
     if (!canonicalFile) {
+      // A link out of the root gets the single-file grant an absolute path would.
+      const linkedFile = yield* resolveCanonicalFile(resolved.absolutePath).pipe(
+        Effect.mapError(
+          (cause) => new AssetWorkspaceAssetInspectionError({ resource: input.resource, cause }),
+        ),
+      );
+      if (linkedFile) {
+        return yield* finalizeAbsoluteMediaFileAsset({
+          ...input,
+          requestedPath: linkedFile,
+          expectedCanonicalPath: linkedFile,
+        });
+      }
       return yield* new AssetWorkspaceAssetNotFoundError({
         resource: input.resource,
       });
@@ -933,7 +947,16 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
     }
     case SOURCE_CONTROL_MEDIA_ASSET: {
       const media = sourceControlDefinitions.mediaUrl(input.resource.url);
-      if (media === null) {
+      const drivers = yield* BuiltInDrivers.SourceControlDrivers;
+      // A host whose driver is off cannot serve the signed URL; failing here lets clients load
+      // the original URL directly.
+      if (
+        media === null ||
+        !drivers.some(
+          ({ driver, instance }) =>
+            driver.kind === media.definition.kind && instance.fetchMedia !== undefined,
+        )
+      ) {
         return yield* new AssetSourceControlMediaUrlValidationError({});
       }
       const { _tag, ...resource } = input.resource;

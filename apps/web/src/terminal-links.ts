@@ -9,8 +9,10 @@ export interface TerminalLinkMatch {
   start: number;
   end: number;
   /**
-   * `text` cut after its `:line:col`. Only the filesystem can tell grep's `./a.js:1:function`
-   * from a name with colons in it, so this stands in when `text` as a whole is not a file.
+   * `text` cut after its `:line:col` or after the `(line)` of a pdb frame, or with its closing
+   * `(line,col)`, `:[line,col]` or `:line` and its number, each read as a position. Only the
+   * filesystem can tell grep's `./a.js:1:function` or MSBuild's `/a.cs(1,2)` from a name that
+   * holds those characters, so this stands in when `text` as a whole is not a file.
    */
   fallback?: { text: string; end: number };
 }
@@ -40,12 +42,23 @@ const POWERSHELL_PROMPT_PATH_PATTERN = /^PS ((?:[A-Za-z]:[\\/]|\\\\|\/)[^>\r\n]*
 // Parenthesized path segments need a following slash to distinguish compiler locations.
 // A bare `name.ext` needs `:line:col` or a TS location after it, so prose and `host:port` stay text.
 const FILE_PATH_PATTERN =
-  /(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)[^\s"'`<>]+|(?<![\p{L}\p{M}\p{N}._$+@-])[\p{L}\p{M}\p{N}._$+@-]+(?:(?:[\\/](?:[\p{L}\p{M}\p{N}._$+@-]|\[{1,2}[\p{L}\p{M}\p{N}._-]+\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|\(\d+,\d+\):\s+(?:error|warning) TS\d+:))(?:(?::\d+){1,2}|\(\d+,\d+\)(?=:\s+(?:error|warning) TS\d+:))?/gu;
+  /(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)[^\s"'`<>]+|(?<![\p{L}\p{M}\p{N}._$+@-])[\p{L}\p{M}\p{N}._$+@-]+(?:(?:[\\/](?:[\p{L}\p{M}\p{N}._$+@-]|\[{1,2}[\p{L}\p{M}\p{N}._-]+\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|\(\d+,\d+\):\s+(?:error|warning) TS\d+:))(?:(?::\d+){1,2}|\(\d+,\d+\)(?=:\s+(?:error|warning) (?:TS|CS)\d+:))?/gu;
 const QUOTED_FILE_PATH_PATTERN =
   /(["'`])(?<path>(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\|[\p{L}\p{M}\p{N}._ -]+[\\/])[^\r\n]*?|[\p{L}\p{M}\p{N}._ -]+\.[\p{L}\p{M}\p{N}_-]+(?::\d+){0,2})\1(?<position>(?::\d+){0,2})/gu;
 // The `:line` or `:line:col` that grep, ripgrep and Ruby backtraces follow with a colon and text.
 const POSITION_BEFORE_TEXT_PATTERN = /^.+?(?::\d+){1,2}(?=:)/u;
 const POSITIONS_ONLY_PATTERN = /^(?::\d+)+$/u;
+// The `(line)` or `(line,col)` that MSBuild, MSVC and PHP stack frames put right after a file name.
+const PARENTHESIZED_POSITION_PATTERN = /(?<![\\/])\((\d+)(?:,(\d+))?\)$/u;
+// The `:[line]` or `:[line,col]` that Maven's compiler plugin puts there instead.
+const BRACKETED_POSITION_PATTERN = /(?<![\\/]):\[(\d+)(?:,(\d+))?\]$/u;
+// The `:line 29` that .NET stack frames put there; the candidate stops at the space, so the
+// number is read from the text after it.
+const LINE_WORD_PATTERN = /(?<![\\/]):line$/u;
+const NUMBER_AFTER_LINE_WORD_PATTERN = /^ (\d+)\b/u;
+// The `(line)` that pdb follows with the function name, as in `/a.py(3)f()` or `/a.py(3)f()->None`;
+// the candidate stops at the `>`.
+const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;
 const TRAILING_PUNCTUATION_PATTERN = /[.,;!?]+$/;
 // Paths also drop a trailing colon: compilers end `file:line:col:` with one.
 const TRAILING_PATH_PUNCTUATION_PATTERN = /[.,;:!?]+$/;
@@ -60,26 +73,32 @@ const SCHEME_URL_PATTERN = /(?<![A-Za-z\d+.-])[+-]?[A-Za-z][A-Za-z\d+.-]+:\/\/[^
 const SCP_REMOTE_PATTERN = /(?<![\w.@-])[\w.-]+@[\w.-]+:[^\s"'`<>]+/gu;
 
 function trimClosingDelimiters(value: string, kind: TerminalLinkKind): string {
-  const output = value.replace(
-    kind === "path" ? TRAILING_PATH_PUNCTUATION_PATTERN : TRAILING_PUNCTUATION_PATTERN,
-    "",
-  );
+  const trailingPunctuation =
+    kind === "path" ? TRAILING_PATH_PUNCTUATION_PATTERN : TRAILING_PUNCTUATION_PATTERN;
+  const output = value.replace(trailingPunctuation, "");
   if (output.length === 0) return output;
+  const excess = new Map<string, number>(
+    (
+      [
+        ["(", ")"],
+        ["[", "]"],
+        ["{", "}"],
+      ] as const
+    ).map(([open, close]) => [close, output.split(close).length - output.split(open).length]),
+  );
   let end = output.length;
+  // Walk the suffix in order so mixed wrappers such as `[(url)]` peel from the outside in.
+  for (let close = output.charAt(end - 1); (excess.get(close) ?? 0) > 0;) {
+    excess.set(close, (excess.get(close) ?? 0) - 1);
+    end -= 1;
+    close = output.charAt(end - 1);
+  }
+  // Peeling a closer can expose sentence punctuation, as in `(see https://example.com/docs.)`.
+  return output.slice(0, end).replace(trailingPunctuation, "");
+}
 
-  const trimUnbalanced = (open: string, close: string) => {
-    if (output[end - 1] !== close) return;
-    let excess = output.split(close).length - output.split(open).length;
-    while (excess > 0 && output[end - 1] === close) {
-      end -= 1;
-      excess -= 1;
-    }
-  };
-
-  trimUnbalanced("(", ")");
-  trimUnbalanced("[", "]");
-  trimUnbalanced("{", "}");
-  return output.slice(0, end);
+function toPosition(_: string, row: string, column?: string): string {
+  return column === undefined ? `:${row}` : `:${row}:${column}`;
 }
 
 function overlaps(a: { start: number; end: number }, b: { start: number; end: number }): boolean {
@@ -115,18 +134,42 @@ function collectMatches(
       cut !== undefined && !POSITIONS_ONLY_PATTERN.test(trimmed.slice(cut.length))
         ? cut
         : undefined;
+    const text =
+      kind === "path" && /^:\s+(?:error|warning) TS\d+:/u.test(line.slice(start + trimmed.length))
+        ? trimmed.replace(/\((\d+),(\d+)\)$/, ":$1:$2")
+        : trimmed;
+    const located =
+      kind === "path" && quotedPath === undefined
+        ? text
+            .replace(PARENTHESIZED_POSITION_PATTERN, toPosition)
+            .replace(BRACKETED_POSITION_PATTERN, toPosition)
+            .replace(LINE_WORD_PATTERN, (word) => {
+              const row = NUMBER_AFTER_LINE_WORD_PATTERN.exec(line.slice(start + trimmed.length));
+              return row ? `:${row[1]}` : word;
+            })
+        : text;
+    const frame =
+      kind === "path" && quotedPath === undefined
+        ? POSITION_BEFORE_FUNCTION_PATTERN.exec(text)?.[0]
+        : undefined;
     const candidate: TerminalLinkMatch = {
       kind,
-      text:
-        kind === "path" && /^:\s+(?:error|warning) TS\d+:/u.test(line.slice(start + trimmed.length))
-          ? trimmed.replace(/\((\d+),(\d+)\)$/, ":$1:$2")
-          : trimmed,
+      text,
       start,
       // A position outside quotes spans the closing quote in the terminal buffer.
       end: start + trimmed.length + (rawMatch.groups?.position ? 1 : 0),
-      ...(fallback === undefined
-        ? {}
-        : { fallback: { text: fallback, end: start + fallback.length } }),
+      ...(fallback !== undefined
+        ? { fallback: { text: fallback, end: start + fallback.length } }
+        : located !== text
+          ? { fallback: { text: located, end: start + trimmed.length } }
+          : frame !== undefined
+            ? {
+                fallback: {
+                  text: frame.replace(PARENTHESIZED_POSITION_PATTERN, toPosition),
+                  end: start + frame.length,
+                },
+              }
+            : {}),
     };
 
     const collides = [...existing, ...matches].some((other) => overlaps(candidate, other));
