@@ -3894,7 +3894,7 @@ describe("KinPulse", () => {
             type, revision, state_json, awaiting_json, updated_at)
           VALUES ('card-draft', ${orgId}, 'c', 'm-card-draft', 'native', 'choice', 1,
             '{"question":"Send this reply?","options":[],"answer":null}', '[]',
-            ${new Date(at - 2 * DAY).toISOString()})`;
+            ${DateTime.formatIso(DateTime.makeUnsafe(at - 2 * DAY))})`;
         assert.notMatch(String(yield* overdueLine), /a reply waits on the owner's Confirm/);
       }).pipe(Effect.provide(layer)),
   );
