@@ -539,6 +539,23 @@ describe("threadLinkContextReferences", () => {
     ]);
   });
 
+  it("keeps pasted thread URLs inside HTML attributes and other autolinks literal", () => {
+    const url = "https://app.t3.codes/threads/local/t1";
+    const span = "Use `example\n2. item\nend`";
+    for (const text of [
+      `${span}\n<span title="${url} \`">`,
+      `1. \`x\`\nhttps://example.com/\`${url}\``,
+    ]) {
+      expect(threadLinkContextReferences(text, [], () => "Title")).toEqual({ text, records: [] });
+    }
+
+    const external = `${span}\nhttps://example.com/\`${url}\``;
+    expect(threadLinkContextReferences(`${external}\n${url}`, [], () => "Title")).toEqual({
+      text: `${external}\n${reference("local", "t1", "Title")}`,
+      records: [threadContextRecord(thread("local", "t1"), "Title")],
+    });
+  });
+
   it("names a chip from a written label's text when the thread is unknown here", () => {
     const pasted = threadLinkContextReferences(
       "[snake\\_case \\*notes\\*](t3-thread://v2/env-1/t1) [first\\\nsecond](t3-thread://v2/env-1/t2)",

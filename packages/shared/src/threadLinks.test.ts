@@ -190,6 +190,25 @@ describe("thread links", () => {
     ).toBe("Note [x `a](b)` see [New](t3-thread://v2/local/t1) in `src/app.ts`");
   });
 
+  it("keeps multiline code literal across non-interrupting list markers", () => {
+    for (const markdown of [
+      ["Use `example", "2. item"],
+      ["> Use `example", "> 10) item"],
+      ["Use `example", "+ "],
+      ["Use `example", "* "],
+    ]) {
+      const source = [...markdown, "<t3-thread://v2/local/t1> end`"].join("\n");
+      expect(threadLinkRefs(source, local)).toEqual([]);
+      expect(relabelThreadLinks(source, local, () => "New")).toBe(source);
+    }
+
+    const nextItem = "1. Use `example\n2. See <t3-thread://v2/env-1/t1> and `code`";
+    expect(threadLinkRefs(nextItem, local)).toEqual([ref("env-1", "t1")]);
+    expect(relabelThreadLinks(nextItem, local, () => "New")).toBe(
+      nextItem.replace("<t3-thread://v2/env-1/t1>", "[New](t3-thread://v2/env-1/t1)"),
+    );
+  });
+
   it("reads fences next to lists as Markdown does", () => {
     const link = (id: string) => `<t3-thread://v2/local/${id}>`;
     const refs = (lines: string[]) =>

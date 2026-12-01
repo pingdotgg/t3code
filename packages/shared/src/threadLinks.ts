@@ -437,6 +437,7 @@ let commonMarkParser: ReturnType<typeof createCommonMarkParser> | undefined;
 const INDENTED_CODE_LINE = /^[ \t>*+\-\d.)]*(?: {4}|\t)/m;
 const FENCE_LIKE_LINE = /^[ \t>*+\-\d.)]*(?:`{3}|~{3})/m;
 const LIST_ITEM_LINE = /^[ \t>]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|\r?$)/m;
+const MAY_CONTINUE_ITEM_LINE = /^[ \t>]*(?:\d{1,9}[.)][ \t]|[-*+][ \t]+\r?$)/m;
 
 function mayHaveComplexLabel(markdown: string) {
   if (!markdown.includes("](")) return false;
@@ -480,8 +481,9 @@ function parseMarkdown(markdown: string) {
 // An HTML tag's attribute may hold a backtick, which must not open a code span, or a thread URL,
 // which must stay literal. As in CommonMark, escapes and code are read left to right first, so
 // only real tags are masked.
+const HTML_TAG = String.raw`<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>\`]+|'[^']*'|"[^"]*"))?)*\s*\/?>`;
 const HTML_TAG_SCAN = new RegExp(
-  String.raw`${ESCAPED_CHARACTER}|${fencedCode("`", "bt")}|${fencedCode("~", "tl")}|(?<ticks>\`+)|<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>\`]+|'[^']*'|"[^"]*"))?)*\s*\/?>`,
+  String.raw`${ESCAPED_CHARACTER}|${fencedCode("`", "bt")}|${fencedCode("~", "tl")}|(?<ticks>\`+)|${HTML_TAG}`,
   "gm",
 );
 
@@ -509,6 +511,14 @@ function maskHtmlTags(markdown: string) {
   return masked + markdown.slice(cursor);
 }
 
+function spanMayCrossListMarker(markdown: string) {
+  // A numbered or empty marker between backticks may continue a paragraph or start a new item.
+  const first = markdown.indexOf("`");
+  return (
+    first !== -1 && MAY_CONTINUE_ITEM_LINE.test(markdown.slice(first, markdown.lastIndexOf("`")))
+  );
+}
+
 function listMayAffectCode(markdown: string) {
   // Column-one fences cannot belong to list items. Keep the parser for nested fences,
   // code spans that may cross a list boundary, and HTML blocks that may absorb a fence.
@@ -518,13 +528,12 @@ function listMayAffectCode(markdown: string) {
 
 function parsedLinkSource(markdown: string) {
   const text = maskHtmlTags(markdown);
-  // Parse only when an indented line could be code, when a list could end an unclosed fence,
-  // when a footnote or link reference definition may appear, or when a label may exceed the flat scanner.
   const scanCode =
     markdown.includes("]:") ||
     INDENTED_CODE_LINE.test(markdown) ||
-    (FENCE_LIKE_LINE.test(markdown) &&
-      (text !== markdown || (LIST_ITEM_LINE.test(markdown) && listMayAffectCode(markdown))));
+    (FENCE_LIKE_LINE.test(markdown)
+      ? text !== markdown || (LIST_ITEM_LINE.test(markdown) && listMayAffectCode(markdown))
+      : spanMayCrossListMarker(markdown));
   const scanLabels = mayHaveComplexLabel(markdown);
   const source = threadLinkSource(text);
   const links = new Map<number, { end: number; href: string | undefined; label: string }>();
@@ -551,21 +560,35 @@ function parsedLinkSource(markdown: string) {
       if (start !== undefined && end !== undefined) skippedRanges?.push({ start, end });
       continue;
     }
+    if (
+      node.type === "link" &&
+      !resourceStarts.has(node) &&
+      start !== undefined &&
+      end !== undefined
+    ) {
+      // An autolink can itself be a thread link, but a URL inside it cannot.
+      skippedRanges?.push({ start: start + 1, end });
+      continue;
+    }
     if (node.type === "html" && skippedRanges && start !== undefined && end !== undefined) {
       // A raw HTML block has no inlineCode nodes; keep the flat scanner's code spans inside it.
       lines ??= codeSpanLines(text);
       // Bounded to the node: a span never leaves its block, and later blocks are not rescanned.
       const block = text.slice(0, end);
-      const ticks = new RegExp(String.raw`${ESCAPED_CHARACTER}|\`+`, "g");
-      ticks.lastIndex = start;
-      for (let match = ticks.exec(block); match; match = ticks.exec(block)) {
+      const tokens = new RegExp(String.raw`${ESCAPED_CHARACTER}|${HTML_TAG}|\`+`, "g");
+      tokens.lastIndex = start;
+      for (let match = tokens.exec(block); match; match = tokens.exec(block)) {
+        if (match[0][0] === "<") {
+          skippedRanges.push({ start: match.index, end: tokens.lastIndex });
+          continue;
+        }
         if (match[0][0] !== "`") continue;
         while (lineIndex + 1 < lines.length && lines[lineIndex + 1]!.start <= match.index)
           lineIndex++;
         const spanEnd = findCodeSpanEnd(block, match.index, match[0].length, lines, lineIndex);
         if (spanEnd === -1) continue;
         skippedRanges.push({ start: match.index, end: spanEnd });
-        ticks.lastIndex = spanEnd;
+        tokens.lastIndex = spanEnd;
       }
       continue;
     }
