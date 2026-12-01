@@ -28,19 +28,9 @@ test(
     await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();
     await screen.getByRole("button", "Files F", { exact: true }).tap();
     for (const name of names) {
-      await browser.evaluate(async (name) => {
-        for (let frame = 0; frame < 120; frame++) {
-          for (const host of document.querySelectorAll("*")) {
-            const row = host.shadowRoot?.querySelector<HTMLElement>(`[data-item-path="${name}"]`);
-            if (row && row.getBoundingClientRect().width > 0) {
-              row.click();
-              return null;
-            }
-          }
-          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-        }
-        throw new Error(`The file browser did not show ${name}`);
-      }, name);
+      await browser.keyboard.press("Control+p");
+      await screen.getByPlaceholder("Search files…").fill(name);
+      await screen.getByRole("option", name, { exact: false }).tap();
       await screen
         .getByRole("button", `Close ${name}`, { exact: true })
         .waitFor({ state: "attached" });
