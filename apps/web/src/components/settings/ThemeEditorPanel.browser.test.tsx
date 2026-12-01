@@ -12,6 +12,7 @@ import {
   parseThemeFile,
   removeCustomTheme,
   THEME_FILE_VERSION,
+  themeIdFromName,
 } from "../../themePalette";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { ThemeEditorPanel } from "./ThemeEditorPanel";
@@ -156,9 +157,10 @@ async function editorElement(selector: string) {
 }
 
 describe("ThemeEditorPanel", () => {
-  it.each([{ keyword: { color: "#4422cc" } }, undefined])(
-    "previews the draft syntax %j and restores the active syntax on close",
-    async (syntax) => {
+  it.each(["light", "dark"] as const)(
+    "previews and saves matching light syntax when copying a %s-only theme",
+    async (seedAppearance) => {
+      const copyName = "Draft preview copy";
       const active = installCustomTheme(
         parseThemeFile({
           version: THEME_FILE_VERSION,
@@ -170,33 +172,45 @@ describe("ThemeEditorPanel", () => {
       );
       using _active = {
         [Symbol.dispose]() {
+          removeCustomTheme(themeIdFromName(copyName));
           removeCustomTheme(active.id);
           applyThemePalette("light");
         },
       };
+      const syntax = { keyword: { color: "#4422cc" } };
       const draft = parseThemeFile({
         version: THEME_FILE_VERSION,
         name: "Draft preview theme",
-        appearance: "light",
-        colors: { canvas: "#fafafa" },
+        appearance: seedAppearance,
+        colors: { canvas: seedAppearance === "light" ? "#fafafa" : "#101010" },
         syntax: { light: syntax },
       });
       const restoreTheme = () => applyThemePalette(active.id);
       restoreTheme();
 
       {
-        await using _screen = await render(
+        await using screen = await render(
           <ThemeEditorPanel
             open
             onOpenChange={() => {}}
             onSaved={() => true}
             editingTheme={null}
             seedTheme={draft}
+            seedName={copyName}
             initialAppearance="light"
             restoreTheme={restoreTheme}
           />,
         );
-        expect(getAppliedThemeSyntax("light")).toEqual(syntax);
+        if (seedAppearance === "dark") {
+          await userEvent.click(screen.getByRole("button", { name: "Light", exact: true }));
+        }
+        const expectedSyntax = seedAppearance === "light" ? syntax : undefined;
+        expect(getAppliedThemeSyntax("light")).toEqual(expectedSyntax);
+
+        await userEvent.click(screen.getByRole("button", { name: "Create theme", exact: true }));
+        const copy = getCustomThemes().find((theme) => theme.label === copyName);
+        expect(copy?.appearance).toBe("light");
+        expect(copy?.syntax?.light).toEqual(expectedSyntax);
       }
 
       expect(getAppliedThemeSyntax("light")).toEqual(active.syntax?.light);

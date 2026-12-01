@@ -812,8 +812,7 @@ export function ThemeEditorPanel({
           }
         : colorsByAppearance;
 
-      // A copy keeps the code colors it was made from, like its palette and CSS.
-      const seedSyntax = { [activeAppearance]: seedTheme?.syntax?.[activeAppearance] };
+      const seedSyntax = { [activeAppearance]: previewSyntax?.[activeAppearance] };
       let savedTheme: ThemeDefinition;
       let mergedAppearance: ThemeAppearance | null = null;
       let retiredTheme: ThemeDefinition | null = null;
