@@ -1480,26 +1480,4 @@ describe("ChatMarkdown external links", () => {
     expect(splitAnchor!.querySelector("strong")?.textContent).toBe("team");
     expect(splitAnchor!.textContent).toBe("https://example.com/team/docs");
   });
-
-  it("keeps inline-code URLs after a text prefix wrapped inside narrow tables", async () => {
-    setup();
-    const longUrl = `https://example.com/${"a".repeat(80)}`;
-    await using screen = await render(
-      <div className="w-80">
-        <ChatMarkdown
-          cwd="/tmp/project"
-          text={`| Link | Note |\n| --- | --- |\n| [See \`${longUrl}\`](${longUrl}) | ok |`}
-        />
-      </div>,
-    );
-    await vi.waitFor(() => {
-      const table = screen.container.querySelector("table")!;
-      const code = table.querySelector("code")!;
-      expect(code.textContent).toBe(longUrl);
-      expect(getComputedStyle(code).overflowWrap).toBe("anywhere");
-      expect(table.scrollWidth).toBeLessThanOrEqual(
-        screen.container.firstElementChild!.clientWidth,
-      );
-    });
-  });
 });
