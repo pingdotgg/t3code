@@ -93,7 +93,11 @@ import JSZip from "jszip";
 import { boundedZip } from "@t3tools/client-runtime/zip/bounded-zip";
 import BinaryViewer from "./BinaryViewer";
 import { decodeImagePreview } from "./decodeImagePreview";
-import { formatArchiveModifiedDate, type BinaryWorkerResult } from "./binaryPreviewProtocol";
+import {
+  ARCHIVE_ENTRY_MAX_BYTES,
+  formatArchiveModifiedDate,
+  type BinaryWorkerResult,
+} from "./binaryPreviewProtocol";
 import type { TextPreviewResult } from "./largeTextProtocol";
 import type { ReactElement } from "react";
 import type { OfficeWorkerRequest, OfficeWorkerResult } from "./officePreviewProtocol";
@@ -289,6 +293,63 @@ describe("bounded binary previews", () => {
       await act(() => parent().click());
       expect(parent().disabled).toBe(true);
       expect(rows()).toEqual(["a"]);
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  });
+
+  it("keeps the archive listing after a dismissed member fails to open", async () => {
+    const size = ARCHIVE_ENTRY_MAX_BYTES + 512;
+    const header = new Uint8Array(512);
+    const encode = (value: string) => new TextEncoder().encode(value);
+    header.set(encode("large.txt"));
+    header.set(encode(size.toString(8).padStart(11, "0") + "\0"), 124);
+    header.fill(32, 148, 156);
+    header.set(encode("0"), 156);
+    const checksum = header.reduce((sum, byte) => sum + byte, 0);
+    header.set(encode(checksum.toString(8).padStart(6, "0") + "\0 "), 148);
+    const src = URL.createObjectURL(new Blob([header, new Uint8Array(size + 1024)]));
+    try {
+      await using screen = await render(<BinaryViewer src={src} name="large.tar" kind="archive" />);
+      const member = screen.getByRole("button", { name: "large.txt" });
+      await expect.element(member).toBeVisible();
+      const postMessage = Worker.prototype.postMessage;
+      let openMember: (() => Promise<BinaryWorkerResult>) | undefined;
+      using _hold = vi.spyOn(Worker.prototype, "postMessage").mockImplementation(function (
+        this: Worker,
+        message: { type: string },
+        options?: Transferable[] | StructuredSerializeOptions,
+      ) {
+        if (message.type !== "entry") {
+          Reflect.apply(postMessage, this, [message, options]);
+          return;
+        }
+        openMember = () =>
+          new Promise((resolve) => {
+            this.addEventListener("message", (event) => resolve(event.data), { once: true });
+            Reflect.apply(postMessage, this, [message, options]);
+          });
+      });
+
+      await member.click();
+      await screen.getByRole("button", { name: "Back to archive" }).click();
+      if (!openMember) throw new Error("Missing archive member request");
+      expect(await act(openMember)).toMatchObject({ code: "archive-entry-too-large" });
+      expect(screen.getByRole("alert").query()?.textContent ?? "").not.toContain(
+        "Entry previews are limited to 10 MB.",
+      );
+      expect(screen.getByRole("table", { name: "Archive entries" }).query()).not.toBeNull();
+      const back = screen.getByRole("button", { name: "Back to archive" });
+      await member.click();
+      await act(async () => {
+        await openMember?.();
+        back.element().dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+      await member.click();
+      await act(openMember);
+      await expect
+        .element(screen.getByRole("alert"))
+        .toHaveTextContent("Entry previews are limited to 10 MB.");
     } finally {
       URL.revokeObjectURL(src);
     }
