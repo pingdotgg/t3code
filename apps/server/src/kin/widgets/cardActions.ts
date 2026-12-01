@@ -8,7 +8,6 @@ import {
   KinChoiceCardState,
   KinDeferralCard,
   KinEventId,
-  type KinChoiceOutcome,
   type KinMemberId,
   KinMemoryItemId,
   type KinOrgId,
@@ -98,6 +97,7 @@ import {
   isQuiet,
   isFactCard,
   isTaken,
+  markStalePlan,
   plansOf,
   sealPlans,
   takesAsDefault,
@@ -118,6 +118,7 @@ const notAllowed = (message: string) => new KinChatError({ reason: "not_allowed"
 const PENDING_RUNS = ["heads_up", "asked", "grace"];
 const decodeDeferralCard = Schema.decodeOption(Schema.fromJsonString(KinDeferralCard));
 const decodeChoice = Schema.decodeUnknownOption(Schema.fromJsonString(KinChoiceCardState));
+const decodeChoiceState = Schema.decodeUnknownOption(KinChoiceCardState);
 const decodeAwaiting = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(Schema.String)),
 );
@@ -653,10 +654,11 @@ const deferralCard = Effect.fn("KinCardActions.deferralCard")(function* (
 
 const NOTHING_DONE = "Nothing was done";
 /** What a tap left undone, and why: the card closes with it. */
-const nothingDone = (why: string): KinChoiceOutcome => ({
-  title: NOTHING_DONE,
-  text: `${why.charAt(0).toUpperCase()}${why.slice(1)}, so nothing was done.`,
-});
+const nothingDone = (why: string) =>
+  markStalePlan({
+    title: NOTHING_DONE,
+    text: `${why.charAt(0).toUpperCase()}${why.slice(1)}, so nothing was done.`,
+  });
 
 /** Whether whoever drew the plan could still do it: the lead is live, its people still may. */
 const drawHolds = Effect.fn("KinCardActions.drawHolds")(function* (orgId: KinOrgId, d: CardDraw) {
@@ -688,7 +690,7 @@ export type ActionTap = {
   readonly orgId: KinOrgId;
   readonly widget: KinWidget;
   readonly personId: KinPersonId;
-  readonly memberId: KinMemberId;
+  readonly memberId: KinMemberId | undefined;
   readonly now: number;
 };
 
@@ -917,7 +919,11 @@ const runOne = Effect.fn("KinCardActions.runOne")(function* (
   alsoAnswering: ReadonlyArray<string> = [],
 ) {
   const { orgId, personId } = tap;
-  const draws = [plan.draw, ...also];
+  const ownerLevelAsk = Option.exists(
+    decodeChoiceState(tap.widget.state),
+    (card) => card.askId !== undefined && card.addressedTo?.kind === "owner_level",
+  );
+  const draws = [ownerLevelAsk ? { ...plan.draw, people: [personId] } : plan.draw, ...also];
   const owner = yield* ownerLevel(orgId, personId);
   switch (plan.kind) {
     case "done":
@@ -952,7 +958,8 @@ const runOne = Effect.fn("KinCardActions.runOne")(function* (
         : { title: "Dropped", text: `Dropped ${row.key} ${quoted(row.title)}.` };
     }
     case "start": {
-      if (!owner) return yield* notAllowed("Only an owner can start this.");
+      if (!owner || tap.memberId === undefined)
+        return yield* notAllowed("Only an owner can start this.");
       const sql = yield* SqlClient.SqlClient;
       const [runRow] = yield* sql<{ state: string; dueAt: number | null }>`SELECT state,
           due_at AS "dueAt" FROM kin_deferral_runs
@@ -1036,7 +1043,7 @@ const runOne = Effect.fn("KinCardActions.runOne")(function* (
         tap.widget.widgetId,
         records,
       ).pipe(Effect.provideService(KinRecords, records));
-      return done ?? paymentChanged(plan.bankKey, plan.key);
+      return done ?? markStalePlan(paymentChanged(plan.bankKey, plan.key));
     }
     case "apply_credit": {
       if (!owner)

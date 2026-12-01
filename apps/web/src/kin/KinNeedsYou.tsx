@@ -9,7 +9,7 @@ import {
 import { selectKinInboxView } from "@t3tools/client-runtime/kin/kinInboxModel";
 import type { KinListOpen } from "@t3tools/client-runtime/kin/kinMoney";
 import { kinOpenNeeds } from "@t3tools/client-runtime/kin/kinOpenList";
-import { kinDirectory } from "@t3tools/client-runtime/kin/kinScreenState";
+import { kinDirectory, kinMeIn } from "@t3tools/client-runtime/kin/kinScreenState";
 import {
   KIN_WORK_HOME,
   kinNeedsPane,
@@ -17,7 +17,7 @@ import {
   type KinNeedsYouOpen,
   type KinNeedsYouRow,
 } from "@t3tools/client-runtime/kin/kinWorkHome";
-import type { KinRecord, KinRecordKey } from "@t3tools/contracts";
+import type { KinAskId, KinRecord, KinRecordKey } from "@t3tools/contracts";
 import type { KinWorkNames } from "@t3tools/client-runtime/kin/kinWork";
 import { useNavigate } from "@tanstack/react-router";
 import { BanknoteIcon, CircleAlertIcon, CircleCheckIcon, type LucideIcon } from "lucide-react";
@@ -31,6 +31,7 @@ import {
   kinAttentionNames,
   KinAttentionNotListed,
 } from "./KinAttention";
+import { KinAskDialog } from "./KinWaitingAsk";
 import { KinWaitsForFolds } from "./KinWaitsFor";
 import { KinWorkSection } from "./KinWorkParts";
 import {
@@ -139,6 +140,8 @@ function useKinNeedsRows(
     }),
     chats: ready?.inbox.value.chats ?? [],
     inboxDirectory: kinDirectory(inbox.host),
+    // Who answers an ask opened here: the viewer, not always the row's person.
+    viewerPersonId: kinMeIn(inbox.host, orgId),
     hidden: listed === null ? split.hidden : listed.hidden,
     handled: attention.handled,
     asides: attention.asides,
@@ -200,6 +203,7 @@ function KinNeedsBlock(
 ) {
   const { environmentId, orgId, handler, expanded, setExpanded, total } = props;
   const navigate = useNavigate();
+  const [ask, setAsk] = useState<KinAskId | null>(null);
   const rows: ReadonlyArray<KinNeedsYouRow> = props.needs;
   const attentionRows: ReadonlyArray<KinAttentionRow> = props.attention;
   const openAttention = (to: KinAttentionOpen) => {
@@ -210,6 +214,7 @@ function KinNeedsBlock(
     if (to.type === "task") props.onOpenTask(to.key);
     else if (to.type === "list") props.onOpenList(to.open);
     else if (to.type === "money") props.onOpenMoney();
+    else if (to.type === "ask") setAsk(to.askId);
     else
       void navigate({
         to: "/kin/$environmentId/$orgId/$chatId",
@@ -290,6 +295,21 @@ function KinNeedsBlock(
         chats={props.chats}
         directory={props.inboxDirectory}
       />
+      {ask === null ? null : (
+        <KinAskDialog
+          askId={ask}
+          environmentId={environmentId}
+          orgId={orgId}
+          viewerPersonId={props.viewerPersonId}
+          label={
+            rows.find((row) => row.open.type === "ask" && row.open.askId === ask)?.detail ?? ""
+          }
+          open
+          onOpenChange={(open) => {
+            if (!open) setAsk(null);
+          }}
+        />
+      )}
       <KinAttentionHandled rows={props.handled} asides={props.asides} handler={handler} />
       {handler.problem === null ? null : (
         <p role="alert" className="px-2 text-xs text-destructive-foreground">

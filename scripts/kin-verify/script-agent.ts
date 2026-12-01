@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalFetch:off globalDate:off globalTimers:off - an ACP agent process, spoken over stdio.
 /**
- * A Kin lead with no model: `[kv:<id>]` runs the calls in `<verify dir>/turns/<id>.json` (plus
- * local `shell` and `sleep`) on the session's Kin MCP endpoint and replies with its `reply`.
- * T3's finished-task notice runs `turns/notice.json`, with "$task" for the task it names. A
- * question whose day came unanswered runs `turns/due.json`.
+ * A Kin lead with no model: `[kv:<id>]` runs `<verify dir>/turns/<id>.json`'s calls (plus `shell`
+ * and `sleep`) on the session's Kin MCP endpoint and replies with its `reply`. A T3 task notice
+ * runs `turns/notice.json` ("$task" names it), an unanswered ask's day `turns/due.json`, and the
+ * manual check-in its schedule's script, once.
  */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -279,9 +279,9 @@ async function teamTurn(server: McpServer | undefined, prompt: string): Promise<
   return { reply: "Said." };
 }
 
-/** The pulse this turn answers, if it is one: a check-in, or an ordinary pulse. */
-function pulseOf(prompt: string): "checkIn" | "pulse" | undefined {
-  let pulse: "checkIn" | "pulse" | undefined;
+/** Only a manual pulse for this schedule can consume its fixture. */
+function pulseOf(prompt: string): { scheduleId?: string } | undefined {
+  let pulse: { scheduleId?: string } | undefined;
   for (const match of prompt.matchAll(
     /^> BEGIN QUOTE: event data\n> (\{[^\n]*\})\n> END QUOTE$/gm,
   )) {
@@ -289,9 +289,19 @@ function pulseOf(prompt: string): "checkIn" | "pulse" | undefined {
       const event: unknown = JSON.parse(match[1]!);
       if (typeof event !== "object" || event === null || !("type" in event)) continue;
       if (event.type !== "pulse") continue;
-      if ("checkIn" in event && event.checkIn !== null && typeof event.checkIn === "object")
-        return "checkIn";
-      pulse = "pulse";
+      pulse = {};
+      if (!("checkIn" in event) || typeof event.checkIn !== "object" || event.checkIn === null)
+        continue;
+      const { checkIn } = event;
+      if (
+        "slot" in checkIn &&
+        typeof checkIn.slot === "string" &&
+        checkIn.slot.endsWith(":manual") &&
+        "scheduleId" in checkIn &&
+        typeof checkIn.scheduleId === "string" &&
+        /^checkin-[a-zA-Z0-9_-]+$/.test(checkIn.scheduleId)
+      )
+        return { scheduleId: checkIn.scheduleId };
     } catch {
       continue;
     }
@@ -307,34 +317,35 @@ async function runTurn(
   await capture(server, prompt).catch(() => undefined);
   const team = await teamTurn(server, prompt);
   if (team !== undefined) return team;
-  // A due turn's chat history quotes the ask's marker, so it is checked first.
-  const due = DUE.test(prompt);
-  // The prompt may quote earlier messages; the newest marker is this turn's.
-  const marked = due ? undefined : [...prompt.matchAll(MARKER)].at(-1)?.[1];
-  const notice = marked === undefined && !due ? NOTICE.exec(prompt) : null;
-  const id = due ? "due" : (marked ?? (notice === null ? undefined : "notice"));
-  // A check-in (Run now) answers with `<verify dir>/checkin-reply.md` once, to show a brief.
-  const brief = NodePath.join(verifyDir, "checkin-reply.md");
+  const trigger = /^This turn was started by .+, not by a person[.,]/m.test(prompt);
   const pulse = pulseOf(prompt);
-  if (pulse === "checkIn" && NodeFS.existsSync(brief)) {
-    const reply = NodeFS.readFileSync(brief, "utf8");
-    NodeFS.rmSync(brief);
-    return { reply };
-  }
-  // A pulse quotes the chat, so a marker in it is someone's message, not this turn's script.
-  if (pulse !== undefined) return { reply: "Noted." };
-  if (id === undefined) return { reply: "Noted." };
+  const checkIn = pulse?.scheduleId;
+  // A trigger or pulse quotes old messages; a marker there is not this turn's script.
+  const due = pulse === undefined && DUE.test(prompt);
+  const marked =
+    due || trigger || pulse !== undefined ? undefined : [...prompt.matchAll(MARKER)].at(-1)?.[1];
+  const notice = marked === undefined && !due && pulse === undefined ? NOTICE.exec(prompt) : null;
+  const id = checkIn ?? (due ? "due" : (marked ?? (notice === null ? undefined : "notice")));
+  const idle = async () => {
+    if (!trigger) return { reply: "Noted." };
+    if (server !== undefined) await (await mcpClient(server)).call("kin_skip", {});
+    return { reply: "" };
+  };
+  if (id === undefined) return idle();
   const task = notice?.[1] ?? notice?.[2];
   const scriptPath = NodePath.join(verifyDir, "turns", `${id}.json`);
   const resultPath = NodePath.join(verifyDir, "turns", `${id}.result.json`);
   // A turn re-run after a restart must not repeat its tool calls; every notice and due turn is its own.
-  if (notice === null && !due && NodeFS.existsSync(resultPath)) return { reply: "Done." };
+  if (notice === null && !due && checkIn === undefined && NodeFS.existsSync(resultPath))
+    return { reply: "Done." };
   let script: TurnScript;
   try {
     script = JSON.parse(NodeFS.readFileSync(scriptPath, "utf8")) as TurnScript;
-  } catch {
+  } catch (error) {
+    if (checkIn !== undefined && (error as NodeJS.ErrnoException).code === "ENOENT") return idle();
     return { reply: `No script for ${id}.` };
   }
+  if (checkIn !== undefined) NodeFS.rmSync(scriptPath);
   NodeFS.writeFileSync(NodePath.join(verifyDir, "turns", `${id}.prompt.txt`), prompt);
   // A real agent copies the event it answers and the chat it replies to from its prompt;
   // "$event" and "$chat" ask for those.
@@ -371,9 +382,11 @@ async function runTurn(
     results.push({ name: "error", error: String(error) });
   }
   if (script.holdMs !== undefined) await new Promise((done) => setTimeout(done, script.holdMs));
-  NodeFS.writeFileSync(resultPath, JSON.stringify({ results }, null, 2));
+  const pendingResult = `${resultPath}.${process.pid}.tmp`;
+  NodeFS.writeFileSync(pendingResult, JSON.stringify({ results }, null, 2));
+  NodeFS.renameSync(pendingResult, resultPath);
   if (script.fail === true) throw new Error("kin-verify: this turn fails on purpose");
-  return { reply: script.reply ?? "Done." };
+  return { reply: script.reply ?? (checkIn === undefined ? "Done." : "") };
 }
 
 function main(): void {
@@ -418,16 +431,17 @@ function main(): void {
         const sessionId = String(params.sessionId);
         const session = sessions.get(sessionId);
         const turn = await runTurn(session?.server, promptText(params), session?.cwd);
-        send({
-          method: "session/update",
-          params: {
-            sessionId,
-            update: {
-              sessionUpdate: "agent_message_chunk",
-              content: { type: "text", text: turn.reply },
+        if (turn.reply !== "")
+          send({
+            method: "session/update",
+            params: {
+              sessionId,
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: turn.reply },
+              },
             },
-          },
-        });
+          });
         return { stopReason: "end_turn" };
       }
       case "session/close":

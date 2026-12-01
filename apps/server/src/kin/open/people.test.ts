@@ -7,6 +7,7 @@ import {
   KinOrgId,
   KinPersonId,
   KinWaitingId,
+  KinWidgetId,
   type KinOpenEvent,
   type KinOpenRead,
   kinOpenApply,
@@ -170,6 +171,89 @@ it.effect("a card that starts waiting on her reaches her stream as only what mov
       assert.isFalse(mentions(fresh, "W-1"));
     }),
   ).pipe(Effect.provide(layer)),
+);
+
+// Finance asks the owners to record a bill: Rhea's row, and Meera's to answer as co-owner.
+it.effect(
+  "an owner-level ask moves a co-owner's list live; a named one or a teammate's don't",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* seed;
+        const sql = yield* SqlClient.SqlClient;
+        const zoya = KinPersonId.make("zoya");
+        yield* sql`UPDATE kin_people SET access = 'co_owner' WHERE person_id = ${meera}`;
+        yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at, access)
+        VALUES (${zoya}, ${orgId}, ${zoya}, ${zoya}, ${stamp}, 'member')`;
+        yield* sql`INSERT INTO kin_chats (chat_id, org_id, kind, last_seq, created_at)
+        VALUES ('chat-finance', ${orgId}, 'team_group', 0, ${stamp})`;
+        yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind,
+          person_id, role, joined_at)
+        VALUES ('member-rhea', ${orgId}, 'chat-finance', 'person', ${rhea}, 'owner', ${stamp})`;
+        const ask = (n: string, recipient: "owner_level" | "person") =>
+          Effect.gen(function* () {
+            yield* sql`INSERT INTO kin_asks (org_id, ask_id, serial, agent_id, asker_chat_id,
+              person_id, recipient, chat_id, widget_id, request_key, about_json, question, due_at,
+              expires_at, asked_at, agent_name, person_name, chat_name, buttons_json, protected)
+            VALUES (${orgId}, ${`ask-${n}`}, ${n === "a" ? 1 : 2}, 'finance', 'chat-finance',
+              ${rhea}, ${recipient}, 'chat-finance', ${`choice:${n}`}, ${n}, '[]',
+              'Record the Nimbus Hosting bill?', ${NOW + DAY}, ${NOW + 7 * DAY}, ${NOW},
+              'Finance', 'Rhea', 'Finance', '[]', 1)`;
+            return {
+              waitingId: KinWaitingId.make(`wait-${n}`),
+              orgId,
+              personId: rhea,
+              chatId: KinChatId.make("chat-finance"),
+              messageId: null,
+              widgetId: KinWidgetId.make(`choice:${n}`),
+              reason: "question" as const,
+              createdAt: DateTime.formatIso(DateTime.makeUnsafe(NOW)),
+              resolvedAt: null,
+              resolution: null,
+            };
+          });
+        const owners = yield* ask("a", "owner_level");
+        const named = yield* ask("b", "person");
+        // Only a co-owner, and only for the ask to the owner level; never for her own row.
+        assert.deepStrictEqual(
+          [
+            yield* Open.answersOwnersAsk(as(meera)[0]!, owners),
+            yield* Open.answersOwnersAsk(as(meera)[0]!, named),
+            yield* Open.answersOwnersAsk(as(zoya)[0]!, owners),
+            yield* Open.answersOwnersAsk(as(rhea)[0]!, owners),
+          ],
+          [true, false, false, false],
+        );
+
+        const events = yield* follow(as(meera));
+        const first = yield* snapshotOf(events);
+        assert.isFalse(mentions(first, "wait-a"));
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            // Its card isn't drawn here: the row as stored, the change as the host publishes it.
+            yield* sql`INSERT INTO kin_waiting (waiting_id, org_id, person_id, chat_id, reason,
+              created_at)
+            VALUES (${owners.waitingId}, ${orgId}, ${rhea}, ${owners.chatId}, 'question',
+              ${owners.createdAt})`;
+            yield* (yield* KinChatHub.KinChatHub).publish({
+              type: "waiting.updated",
+              orgId,
+              item: owners,
+            });
+          }),
+        );
+        const change = yield* changeOf(events);
+        assert.include(
+          change.updated.map((row) => row.id),
+          "waiting:wait-a",
+        );
+        const fresh = yield* Open.read(as(meera), { orgId });
+        assert.deepStrictEqual<unknown>(
+          { ...kinOpenApply(first, change), asOf: fresh.asOf },
+          fresh,
+        );
+      }),
+    ).pipe(Effect.provide(layer)),
 );
 
 it.effect("a session for another company's person ends not_found", () =>

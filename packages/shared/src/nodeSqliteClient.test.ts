@@ -197,6 +197,24 @@ const makeTempDatabase = Effect.gen(function* () {
   return { filename, other };
 });
 
+it.effect.each([false, true])("binds boolean flags as SQLite integers (workers=%s)", (workers) =>
+  Effect.gen(function* () {
+    const { filename } = yield* makeTempDatabase;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO counters VALUES (2, 2)`;
+      yield* sql`UPDATE counters SET value = ${true} WHERE id = 1`;
+      const rows = yield* sql`SELECT value, typeof(value) AS storage FROM counters
+        WHERE ${false} OR id = 1`.pipe(SqliteClient.readOnly);
+      assert.deepEqual(rows, [{ value: 1, storage: "integer" }]);
+    }).pipe(
+      Effect.provide(
+        SqliteClient.layer({ filename, writerWorker: workers, readerWorker: workers }),
+      ),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect.each([false, true])("batches worker results without losing rows (reader=%s)", (reader) =>
   Effect.gen(function* () {
     const { filename } = yield* makeTempDatabase;

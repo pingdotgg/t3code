@@ -429,6 +429,10 @@ function kinSendView(send: KinSendCard, now: Date, confirmId: string | null): Ki
 
 const decode = Schema.decodeUnknownOption(KinChoiceCardState);
 
+/** A choice card's state as sent, for its blocks (`kinAskView`); null for any other card. */
+export const kinChoiceCardState = (widget: Pick<KinWidget, "state">): KinChoiceCardState | null =>
+  Option.getOrNull(decode(widget.state));
+
 const sentTitle = (send: KinSendCard) =>
   send.outcome?.state === "failed"
     ? "Not sent"

@@ -62,7 +62,7 @@ import { toolAdmitted } from "./SharedTools.ts";
 import { LEAD_T3_TOOLS } from "./t3Tools.ts";
 import { workFor } from "./workFor.ts";
 import * as Memory from "../memory/Memory.ts";
-import { closeQuestion, recordTextQuestion, settleDue } from "../questions/openQuestions.ts";
+import { closeQuestion, recordTextQuestion } from "../questions/openQuestions.ts";
 import { askPerson } from "../questions/askPerson.ts";
 import * as Team from "../team/KinTeam.ts";
 import { DECLINED_WINDOW_MS, declinedRequests } from "./declinedSection.ts";
@@ -2952,7 +2952,9 @@ it.effect("a teammate's words passed on still show", () =>
   ),
 );
 
-it.effect("a question withdrawn before it arrives leaves no arrival note", () =>
+// Asked in Rhea's quiet hours, each card is in her chat at once and only its ring waits: no
+// "it arrives at" note is written, so a withdrawal has none to take back.
+it.effect("a question asked in someone's quiet hours posts at once, with no arrival note", () =>
   runTeammate(({ ctx, mate }) =>
     Effect.gen(function* () {
       const { sql, orgId, owner, chats, services } = ctx;
@@ -2988,82 +2990,30 @@ it.effect("a question withdrawn before it arrives leaves no arrival note", () =>
         );
       const withdrew = yield* ask("When should Tidewater Freight collect the sample?");
       const delivered = yield* ask("When should Tidewater Freight collect the order?");
-      assert.equal(withdrew.state, "held");
-      assert.equal(delivered.state, "held");
-      const withdrawnNote = KinMessageId.make(`kin-arrives:${withdrew.questionId}`);
-      const deliveredNote = KinMessageId.make(`kin-arrives:${delivered.questionId}`);
+      assert.equal(withdrew.state, "posted");
+      assert.equal(delivered.state, "posted");
       const notes = Effect.map(history(), (page) =>
-        page.messages
-          .filter((message) => message.body.includes("it arrives at"))
-          .map((message) => message.messageId),
+        page.messages.filter((message) => message.body.includes("it arrives at")),
       );
-      assert.deepStrictEqual(yield* notes, [withdrawnNote, deliveredNote]);
-      const backlog = Option.getOrThrow(
-        yield* Stream.runHead(chats.subscribe(mate.meera, { chatId: mate.direct })),
+      assert.deepStrictEqual(yield* notes, []);
+      for (const { questionId } of [withdrew, delivered]) {
+        const [row] = yield* sql<{ widgetId: string | null }>`SELECT widget_id AS "widgetId"
+          FROM kin_questions WHERE org_id = ${orgId} AND question_id = ${questionId}`;
+        assert.isString(row?.widgetId);
+      }
+      yield* sql.withTransaction(
+        closeQuestion(
+          {
+            ...lead,
+            questionId: withdrew.questionId,
+            now: Date.UTC(1970, 0, 1, 23),
+            outcome: "withdrawn",
+          },
+          chats,
+          queue,
+        ),
       );
-      if (backlog._tag !== "backlog") return assert.fail("Expected chat backlog");
-      const hub = Context.get(services, KinChatHub);
-      const close = (questionId: string, now: number) =>
-        sql.withTransaction(
-          closeQuestion({ ...lead, questionId, now, outcome: "withdrawn" }, chats, queue),
-        );
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const feed = yield* hub.subscribeForViewer(mate.meera, mate.direct);
-          yield* close(withdrew.questionId, Date.UTC(1970, 0, 1, 23));
-          assert.deepStrictEqual(yield* notes, [deliveredNote]);
-          const page = yield* history();
-          assert.notInclude(
-            page.messages.map((message) => message.messageId),
-            withdrawnNote,
-          );
-          const resumed = Option.getOrThrow(
-            yield* Stream.runHead(
-              chats.subscribe(mate.meera, {
-                chatId: mate.direct,
-                afterSeq: backlog.lastSeq,
-                afterChangeSeq: backlog.lastChangeSeq,
-              }),
-            ),
-          );
-          if (resumed._tag !== "backlog") return assert.fail("Expected chat backlog");
-          assert.deepInclude(resumed.messages[0], {
-            messageId: withdrawnNote,
-            body: "",
-            status: "dismissed",
-          });
-          const { message: marker } = yield* chats.notice({
-            orgId,
-            chatId: mate.direct,
-            audience: "chat",
-            body: "Order dates are on file.",
-            messageId: KinMessageId.make("arrival-stream-marker"),
-          });
-          const event = Option.getOrThrow(
-            yield* Stream.runHead(
-              feed.pipe(
-                Stream.filter(
-                  (item) => item.type === "message.changed" || item.type === "message.posted",
-                ),
-              ),
-            ),
-          );
-          assert.equal(
-            event.message.messageId,
-            withdrawnNote,
-            `before the next post (${marker.messageId})`,
-          );
-          assert.equal(event.message.status, "dismissed");
-        }),
-      );
-      const now = delivered.at!;
-      yield* TestClock.setTime(now);
-      yield* settleDue(orgId, now, { chat: chats, queue });
-      const [row] = yield* sql<{ widgetId: string | null }>`SELECT widget_id AS "widgetId"
-      FROM kin_questions WHERE org_id = ${orgId} AND question_id = ${delivered.questionId}`;
-      assert.isString(row?.widgetId);
-      yield* close(delivered.questionId, now);
-      assert.deepStrictEqual(yield* notes, [deliveredNote]);
+      assert.deepStrictEqual(yield* notes, []);
     }),
   ),
 );

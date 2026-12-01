@@ -355,6 +355,13 @@ export const makeKinChatHandlers = Effect.fn("makeKinChatHandlers")(function* (
         Effect.mapError(mapError),
         Effect.catchDefect(defect),
       ),
+    "kin.asks.get": (input) =>
+      viewer.pipe(
+        Effect.flatMap(({ chat, people }) => chat.readAsk(people, input.askId)),
+        Effect.tapError(logInfra),
+        Effect.mapError(mapError),
+        Effect.catchDefect(defect),
+      ),
     "kin.widgets.act": (input) =>
       viewer.pipe(
         Effect.flatMap(({ chat, people }) => chat.act(people, input)),

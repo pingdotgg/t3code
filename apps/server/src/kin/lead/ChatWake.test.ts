@@ -13,6 +13,7 @@ import {
   KinOrgId,
   KinPersonId,
   KinWakeupId,
+  KinWidgetId,
   type KinReactionEmoji,
 } from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -202,6 +203,44 @@ const post = (org: string, messageId: string, options: Parameters<typeof message
   });
 
 describe("ChatWake", () => {
+  it.effect("does not wake the chat's lead from a one-ask tap", () =>
+    Effect.gen(function* () {
+      yield* seed("a");
+      const anchor = message("a", "ask-anchor", { agent: true });
+      yield* storeMessage(anchor);
+      const repo = yield* Repository.KinChatRepository;
+      const widget = {
+        orgId: anchor.orgId,
+        chatId: anchor.chatId,
+        widgetId: KinWidgetId.make("widget"),
+        messageId: anchor.messageId,
+        widgetClass: "native" as const,
+        type: "choice",
+        revision: 1,
+        state: { askId: "ASK-1" },
+        source: null,
+        feed: null,
+        awaiting: [],
+        pinnedAt: null,
+        closedAt: createdAt,
+        updatedAt: createdAt,
+      };
+      yield* repo.insertWidget({ ...widget, audience: "chat" });
+      const { attempts, settle } = yield* start();
+      const tap = {
+        ...message("a", "ask-tap", { tap: "choose", seq: 2 }),
+        widgetId: widget.widgetId,
+      };
+      yield* (yield* Hub.KinChatHub).publish({
+        type: "message.posted",
+        orgId: tap.orgId,
+        message: tap,
+      });
+      yield* settle;
+      assert.deepStrictEqual(attempts, []);
+    }).pipe(Effect.provide(services)),
+  );
+
   it.effect(
     "wakes the lead once for each owner message, widget tap and soft reaction in its chat",
     () =>

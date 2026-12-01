@@ -29,7 +29,7 @@ export type OutsideToolPolicy = "allowed" | "refused" | Condition;
 
 /** The default refusal after outside text. */
 export const OUTSIDE_REFUSAL =
-  "This turn read text from a connected service, so it can't do this now. Offer it to the owner with kin_ask instead; their tap starts it in a fresh turn. Next time, start the work before you read it.";
+  "This turn read text from a connected service, so it can't do this now. Finish what you can here and say what you'd do; a later turn can, if the person's own message asks for it. Next time, start the work before you read it.";
 
 export const OUTSIDE_SCHEDULE_REFUSAL =
   "This turn read text from a connected service, so it can't set up a schedule now. Say what you would set up and ask the owner to type a go-ahead. Don't offer a kin_ask card: a tap can't set up a schedule. The owner's next message can.";
@@ -119,11 +119,9 @@ const defersHere: Condition = (_turn, args) => {
 export const OUTSIDE_TOOLS = {
   kin_chat_post: "allowed",
   kin_widget_upsert: "allowed",
+  // Both tools restrict the recipient to this turn's own direct chat and stamp the outcome.
   kin_ask: "allowed",
-  kin_ask_close: "allowed",
-  // The question carries the turn's stamp, so the turn its answer wakes reads as outside.
-  // A question to one person of the company, checked for what they may read; no action rides on it.
-  kin_ask_person: "allowed",
+  money_propose: "allowed",
   kin_react: "allowed",
   // Outside text could have it unsay what it said: it says what changed in a new message.
   message_withdraw: "refused",
@@ -453,6 +451,9 @@ export const renderSource = (stamp: string, detailed: boolean, reader?: string) 
   return text.length <= RENDERED_MAX ? text : `${text.slice(0, RENDERED_MAX - 1)}…`;
 };
 
+/** Why an ask from a turn that read outside text is refused, by every path that asks. */
+export const OUTSIDE_ASK = "An ask can't carry information from outside the company.";
+
 /**
  * Where the turn's outside text came from, or `undefined` while it has read none. Sticky: once
  * read, it stays read until the turn ends. Events the turn makes carry it as their stamp.
@@ -757,6 +758,7 @@ export const pageSeen = (turn: Pick<Turn, "orgId" | "wakeupId">, address: string
 const REPO_READ_TOOLS: ReadonlySet<string> = new Set([
   // Only to the chat the turn answers (`SharedTools` inTurnChat).
   "kin_chat_post",
+  "kin_ask",
   // An emoji on a message there; no text.
   "kin_react",
   // Numbers the agent writes, drawn in the turn's own chat.

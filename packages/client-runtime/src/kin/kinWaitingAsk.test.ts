@@ -60,6 +60,23 @@ describe("an open question in Waiting on you", () => {
     expect(kinWaitingAskView(item(undefined), now)).toBeNull();
   });
 
+  it("a waiting row carries the host's status line", () => {
+    const now = new Date(2026, 10, 16, 11, 30).getTime();
+    const by = new Date(2026, 10, 16, 8, 0).toISOString();
+    const row = {
+      ...item({ agent: "Finance", default: null, by, revision: 1, options }),
+      askId: "ask-14",
+      status: "Owner or co-owner",
+    } as KinWaitingItem;
+    expect(kinWaitingAskView(row, now)?.status).toBe("Owner or co-owner");
+    expect(kinWaitingAskView(item(undefined), now)).toBeNull();
+    const plain = kinWaitingAskView(
+      item({ agent: "Finance", default: null, by, revision: 1, options }),
+      now,
+    );
+    expect(plain?.status).toBeNull();
+  });
+
   it("posts an answer as the card's own tap, and Dismiss as the card's Dismiss", () => {
     const target = { widgetId: "widget-1", revision: 2 } as const;
     expect(kinWaitingAskInput(target as never, "option-1", "tap-1")).toMatchObject({

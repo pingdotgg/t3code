@@ -144,6 +144,7 @@ import {
   redraftsSection,
   undoneTurnText,
 } from "../questions/openQuestions.ts";
+import { askTurnText, inheritAskPrivacy, openAskLines } from "../questions/KinAsks.ts";
 import { approvedTurnText } from "../questions/sentUpDraft.ts";
 import { asksUndo, recentChanges, UNDO_RULE } from "./undoSection.ts";
 import { encoded, encodedCappedText, quote, quoteLines } from "./quote.ts";
@@ -1049,6 +1050,24 @@ export class KinLeadPrompt extends Context.Service<
             );
             continue;
           }
+          if (event._tag === "deferral.due" && event.subject.type === "ask") {
+            if (event.chatId === undefined || event.chatId !== input.laneChatId) continue;
+            const text = yield* askTurnText({
+              orgId,
+              agentId,
+              chatId: event.chatId,
+              askId: event.subject.askId,
+              ending: event.subject.ending,
+            }).pipe(
+              Effect.provideService(SqlClient.SqlClient, sql),
+              Effect.orElseSucceed(() => undefined),
+            );
+            if (text !== undefined) {
+              fromOwner = false;
+              events.push(quote(QUOTE_LABELS.eventData, { event: event.eventId, ask: text }, true));
+            }
+            continue;
+          }
           if (event._tag === "deferral.due" && event.subject.type === "question") {
             fromOwner = false;
             const due = yield* dueTurnText(
@@ -1777,7 +1796,8 @@ export class KinLeadPrompt extends Context.Service<
           if (
             event._tag !== "deferral.due" ||
             event.subject.type === "question" ||
-            event.subject.type === "country"
+            event.subject.type === "country" ||
+            event.subject.type === "ask"
           )
             continue;
           if (event.subject.type === "scheduled_task") {
@@ -1790,6 +1810,17 @@ export class KinLeadPrompt extends Context.Service<
           if (Option.isSome(item) && item.value.head.source_event !== undefined)
             sources.push(item.value.head.source_event);
         }
+        yield* inheritAskPrivacy(
+          input,
+          input.events.flatMap((event) =>
+            event._tag === "deferral.due" && event.subject.type === "ask" ? [event.eventId] : [],
+          ),
+        ).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.mapError(
+            (cause) => new KinLeadPromptError({ orgId, reason: "Could not read the turn", cause }),
+          ),
+        );
         yield* inheritPrivacy(input, sources).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),
           Effect.mapError(
@@ -2409,6 +2440,13 @@ export class KinLeadPrompt extends Context.Service<
                 Effect.provideService(SqlClient.SqlClient, sql),
                 Effect.catch(readFailed("Kin open questions unavailable")),
               );
+        const askLines =
+          input.lane === undefined
+            ? []
+            : yield* openAskLines({ orgId, agentId, chatId: input.lane.chatId }).pipe(
+                Effect.provideService(SqlClient.SqlClient, sql),
+                Effect.orElseSucceed(() => []),
+              );
         const askedFor =
           input.lane === undefined
             ? undefined
@@ -2843,6 +2881,17 @@ export class KinLeadPrompt extends Context.Service<
                   sharedPart(questionSectionPlaces.askedHere, askedFor.heading),
                   sharedPart(questionSectionPlaces.askedHere, askedFor.body),
                 ]),
+          ...(askLines.length === 0
+            ? []
+            : [
+                ...(askedFor == null
+                  ? [sharedPart(questionSectionPlaces.askedHere, OPEN_QUESTION_HEADINGS.askedHere)]
+                  : []),
+                sharedPart(
+                  questionSectionPlaces.askedHere,
+                  quote(QUOTE_LABELS.eventData, { openAsks: askLines }, true),
+                ),
+              ]),
           ...(unread === null
             ? [
                 sharedPart(promptSectionPlaces.unread, PROMPT_HEADINGS.unread),

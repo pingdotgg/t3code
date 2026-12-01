@@ -180,7 +180,8 @@ features:
     web: [home, section:Waiting on you, chat, card:Choice]
     phone: [tab:chats, KinWaiting, card:Choice]
     roles: { owner: both, co_owner: both, lead: both, member: both }
-    tools: [kin_ask, kin_ask_close, kin_ask_person]
+    tools: [kin_ask]
+    rpcs: [kin.asks.get]
     note: >-
       Stored only for a direct chat with one person. A repeat (same intent about a shared record)
       is refused; at its day Kin takes the default once, or raises a question with no safe default
@@ -658,7 +659,7 @@ features:
     note: >-
       Record payment is an invoice's one main button and the only way to mark it paid; it starts at
       what is still owed. A draft invoice takes no payment until it is issued, and says what Issue does.
-    tools: [payment_record]
+    tools: [payment_record, money_propose]
     proof:
       - apps/server/src/kin/work/money.test.ts
       - .agents/skills/verify-kin/scripts/quote-invoice-loop.sh

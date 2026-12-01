@@ -55,6 +55,18 @@ export const answerChoice = Effect.fn("KinCardAnswers.answer")(function* (
           Effect.logWarning(message, { widgetId: input.widget.widgetId, cause }),
         ),
       );
+  if (
+    typeof input.widget.state === "object" &&
+    input.widget.state !== null &&
+    "askId" in input.widget.state
+  ) {
+    if (input.plan === undefined || input.via !== "tap")
+      return yield* new KinChatError({ reason: "not_allowed", message: "Answer it on the card." });
+    return yield* CardActions.run(input, input.plan, {
+      records: yield* KinRecords,
+      chat: yield* KinChatService,
+    });
+  }
   // Kin's own route, suggestion, sender, leaver, quiet-run and fact cards: no decision to remember.
   if (
     input.plan?.kind === "let_talk" ||

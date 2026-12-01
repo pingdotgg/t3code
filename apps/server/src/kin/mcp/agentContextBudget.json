@@ -2,21 +2,21 @@
   "mcpToolListJsonBytes": 64826,
   "kinToolListJsonBytes": 3103,
   "kinInstructionsBytes": {
-    "owner": 47712,
-    "confined": 47660
+    "owner": 33376,
+    "confined": 33324
   },
-  "kinSharedInstructionsHash": "d7280b5517aebdd7cfcd318bf1b745c901036200d11c3f82934434ab3a9a679c",
+  "kinSharedInstructionsHash": "3d1a882d0a792ff86e93240857bff3f69253677890246643d0dbe57d886c083a",
   "kinLeadToolListJsonBytes": {
-    "engineering": 148077,
-    "engineeringBesideFinanceAndSales": 128605,
-    "finance": 127255,
-    "shared": 75686,
-    "social": 129984,
-    "socialBesideFinanceAndSales": 110512,
-    "support": 127255
+    "engineering": 146195,
+    "engineeringBesideFinanceAndSales": 126257,
+    "finance": 125373,
+    "shared": 71954,
+    "social": 128102,
+    "socialBesideFinanceAndSales": 108164,
+    "support": 125373
   },
   "kinLeadOwnerNativeTools": ["Bash", "Read", "Edit", "Write", "WebSearch"],
-  "kinLeadAlwaysLoadedToolBytes": 32029,
+  "kinLeadAlwaysLoadedToolBytes": 28323,
   "kinLeadToolBytes": {
     "agent_update": {
       "desc": 91,
@@ -111,16 +111,8 @@
       "schema": 422
     },
     "kin_ask": {
-      "desc": 2702,
-      "schema": 769
-    },
-    "kin_ask_close": {
-      "desc": 244,
-      "schema": 182
-    },
-    "kin_ask_person": {
-      "desc": 819,
-      "schema": 825
+      "desc": 721,
+      "schema": 757
     },
     "kin_cancel": {
       "desc": 297,
@@ -143,7 +135,7 @@
       "schema": 46
     },
     "kin_connection_call": {
-      "desc": 812,
+      "desc": 1040,
       "schema": 178
     },
     "kin_connection_note": {
@@ -199,7 +191,7 @@
       "schema": 294
     },
     "kin_issue": {
-      "desc": 945,
+      "desc": 1227,
       "schema": 405
     },
     "kin_journal": {
@@ -235,11 +227,11 @@
       "schema": 199
     },
     "kin_relay": {
-      "desc": 882,
+      "desc": 875,
       "schema": 291
     },
     "kin_schedule": {
-      "desc": 520,
+      "desc": 745,
       "schema": 907
     },
     "kin_send": {
@@ -295,8 +287,12 @@
       "schema": 117
     },
     "money_in_check": {
-      "desc": 624,
+      "desc": 734,
       "schema": 280
+    },
+    "money_propose": {
+      "desc": 753,
+      "schema": 292
     },
     "money_query": {
       "desc": 938,
@@ -403,7 +399,7 @@
       "schema": 105
     },
     "statement_read": {
-      "desc": 1009,
+      "desc": 1365,
       "schema": 1956
     },
     "statement_rows": {
@@ -430,11 +426,11 @@
   "kinLeadPromptBytes": {
     "ownerReply": 1588,
     "setUp": 3175,
-    "checkIn": 3181,
-    "pulse": 3221,
-    "scheduled": 3469,
-    "reminder": 3640,
-    "groupReply": 3113,
-    "teamRoom": 2751
+    "checkIn": 3168,
+    "pulse": 3208,
+    "scheduled": 3456,
+    "reminder": 3627,
+    "groupReply": 3100,
+    "teamRoom": 2745
   }
 }

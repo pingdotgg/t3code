@@ -6,9 +6,19 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { agentOf, database, describeResult, personIdOf, rpcAs, runTurn } from "./actors.ts";
-import { type Instance, ORG, readSeed, sleep } from "./instance.ts";
-import { VerifyError } from "./rpc.ts";
+import { passiveAsk } from "../../apps/server/src/kin/lead/passiveAsk.ts";
+
+import {
+  agentOf,
+  database,
+  describeResult,
+  directChat,
+  personIdOf,
+  rpcAs,
+  runTurn,
+} from "./actors.ts";
+import { type Instance, ORG, OWNER_PERSON, readSeed, serverCli, sleep } from "./instance.ts";
+import { type RpcConnection, VerifyError } from "./rpc.ts";
 
 /** The check-in's answer, as Chief of staff writes the owner's morning brief. */
 export const LOOKBOOK_BRIEF = `Good morning Rhea. One thing needs you before lunch.
@@ -49,14 +59,49 @@ const LONG = `Here is where the Lumen Grove booking app stands.
  */
 const nextMinute = () => sleep(60_000 - (Date.now() % 60_000) + 1000);
 
-/** One scripted turn, waited out: a turn's card posts before its reply, which must land first. */
-async function turn(instance: Instance, input: Parameters<typeof runTurn>[1]) {
-  await nextMinute();
-  for (const result of await runTurn(instance, input)) {
+type TurnResult = Awaited<ReturnType<typeof runTurn>>[number];
+type Calls = Parameters<typeof runTurn>[1]["calls"];
+
+function checkResults(results: ReadonlyArray<TurnResult>) {
+  for (const result of results) {
     const line = describeResult(result);
     if (!/^[^:]+: ok/.test(line)) throw new VerifyError(`lookbook seed: ${line}`);
   }
+}
+
+/** One scripted turn, waited out: a turn's card posts before its reply, which must land first. */
+async function turn(instance: Instance, input: Parameters<typeof runTurn>[1]) {
+  await nextMinute();
+  const results = await runTurn(instance, input);
+  checkResults(results);
   await lookbookSettle(instance);
+  return results;
+}
+
+async function checkInTurn(
+  instance: Instance,
+  owner: RpcConnection,
+  scheduleId: string,
+  calls: Calls,
+) {
+  await nextMinute();
+  const turns = NodePath.join(instance.meta, "turns");
+  NodeFS.mkdirSync(turns, { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(turns, `${scheduleId}.json`), JSON.stringify({ calls }));
+  await owner.call("kin.checkIns.act", { orgId: ORG, scheduleId, action: "run_now" });
+  const resultPath = NodePath.join(turns, `${scheduleId}.result.json`);
+  const deadline = performance.now() + 120_000;
+  while (!NodeFS.existsSync(resultPath)) {
+    if (performance.now() >= deadline)
+      throw new VerifyError(`lookbook seed: check-in ${scheduleId} did not run`);
+    await sleep(250);
+  }
+  const { results } = JSON.parse(NodeFS.readFileSync(resultPath, "utf8")) as {
+    results: Array<TurnResult>;
+  };
+  checkResults(results);
+  await lookbookSettle(instance);
+  return results;
 }
 
 /**
@@ -74,8 +119,8 @@ export async function lookbookSettle(instance: Instance, quietMs = 12_000, timeo
       const row = db
         .prepare(
           `SELECT (SELECT COUNT(*) FROM kin_wakeups WHERE status = 'running')
-              + (SELECT COUNT(*) FROM kin_events WHERE state = 'queued'
-                  AND COALESCE(not_before, 0) <= ?) AS working,
+              + (SELECT COUNT(*) FROM kin_events e WHERE state = 'queued'
+                  AND NOT ${passiveAsk("e")} AND COALESCE(not_before, 0) <= ?) AS working,
             (SELECT COUNT(*) FROM kin_messages) AS messages`,
         )
         .get(Date.now() + 5 * 60_000) as { working: number; messages: number };
@@ -109,28 +154,28 @@ export async function lookbookTurns(instance: Instance) {
     })) as { checkIns: ReadonlyArray<{ scheduleId: string; title: string }> };
     const scheduleId = saved.checkIns.find((one) => one.title === "Morning brief")?.scheduleId;
     if (scheduleId === undefined) throw new VerifyError("lookbook seed: the check-in wasn't saved");
+    const [sent] = await checkInTurn(instance, owner, scheduleId, [
+      { name: "kin_send", arguments: { level: "now", text: LOOKBOOK_BRIEF } },
+    ]);
+    const response = sent?.response as
+      | { result?: { structuredContent?: { sent?: boolean; messageId?: string } } }
+      | undefined;
+    const posted = response?.result?.structuredContent;
+    if (posted?.sent !== true || posted.messageId === undefined)
+      throw new VerifyError("lookbook seed: the brief was not sent");
     const db = database(instance);
     try {
-      const replies = () =>
-        (
-          db
-            .prepare(
-              "SELECT COUNT(*) AS n FROM kin_messages WHERE chat_id = ? AND author_kind = 'agent'",
-            )
-            .get(chiefChat) as { n: number }
-        ).n;
-      const before = replies();
-      NodeFS.writeFileSync(NodePath.join(instance.meta, "checkin-reply.md"), LOOKBOOK_BRIEF);
-      await nextMinute();
-      await owner.call("kin.checkIns.act", { orgId: ORG, scheduleId, action: "run_now" });
-      for (let waited = 0; replies() === before; waited += 250) {
-        if (waited > 120_000) throw new VerifyError("lookbook seed: the brief never posted");
-        await sleep(250);
-      }
+      const brief = db
+        .prepare(
+          `SELECT 1 FROM kin_messages WHERE chat_id = ? AND message_id = ?
+            AND author_kind = 'agent' AND form = 'brief' AND status = 'posted'`,
+        )
+        .get(chiefChat, posted.messageId);
+      if (brief === undefined)
+        throw new VerifyError("lookbook seed: the send did not post a brief");
     } finally {
       db.close();
     }
-    await lookbookSettle(instance);
     await turn(instance, {
       agent: "chief",
       person: "owner",
@@ -146,7 +191,8 @@ export async function lookbookTurns(instance: Instance) {
       reply: "Glad to help. I'll look again on Friday.",
     });
 
-    // Finance: a question with a default, then a mail ready for the owner's Confirm.
+    // Finance: an open question, one the owner answers, one Finance withdraws, then a mail
+    // ready for the owner's Confirm.
     await turn(instance, {
       agent: "finance",
       person: "owner",
@@ -156,14 +202,45 @@ export async function lookbookTurns(instance: Instance) {
           name: "kin_ask",
           arguments: {
             question: "W-4 has had no update in two weeks. Shall I move it to next Friday?",
-            options: [{ label: "Move it" }, { label: "Keep the date" }],
-            default: "Move it",
+            answers: [{ label: "Move it" }, { label: "Keep the date" }],
             about: ["W-4"],
-            intent: "move W-4 to next Friday",
           },
         },
       ],
       reply: "One question for you.",
+    });
+    const [asked] = await turn(instance, {
+      agent: "finance",
+      person: "owner",
+      say: "Orbit Dental wants to split INV-1",
+      calls: [
+        {
+          name: "kin_ask",
+          arguments: {
+            question: "Orbit Dental asked to pay INV-1 in two parts this month. Shall I agree?",
+            answers: [{ label: "Agree to two parts" }, { label: "Ask for it whole" }],
+          },
+        },
+      ],
+      reply: "Your call on this one.",
+    });
+    await answerAsk(owner, askIdOf(asked), "lookbook-answer-1");
+    await lookbookSettle(instance);
+    await turn(instance, {
+      agent: "finance",
+      person: "owner",
+      say: "never mind the Harbourline credit note",
+      calls: [
+        {
+          name: "kin_ask",
+          arguments: {
+            question: "Shall I raise a credit note for Harbourline's duplicate courier charge?",
+            answers: [{ label: "Raise it" }, { label: "Leave it" }],
+          },
+        },
+        { name: "kin_ask", arguments: { close: "$from:0:askId" } },
+      ],
+      reply: "Dropped that question.",
     });
     await turn(instance, {
       agent: "finance",
@@ -213,7 +290,177 @@ export async function lookbookTurns(instance: Instance) {
       zoya.close();
     }
     await lookbookSettle(instance);
+
+    await draftReview(instance, chief.agentId, chiefChat);
+
+    // A Finance check-in with no person behind it proposes a bill: an ask for either owner.
+    await ownerLevelAsk(instance, owner);
   } finally {
     owner.close();
+  }
+}
+
+async function draftReview(instance: Instance, agentId: string, ownerChatId: string) {
+  const [filed] = await turn(instance, {
+    agent: "chief",
+    person: "zoya",
+    say: "draft my note to Lumen Grove so I can send it up to Rhea",
+    calls: [
+      {
+        name: "doc_create",
+        arguments: {
+          title: "Lumen Grove booking screens",
+          client: "Lumen Grove Clinics",
+          draft: { kind: "mail" },
+          body: "Hi Priya,\n\nThe booking flow screens are drawn and ready for your clinic leads to try. Could two of them walk through it on Thursday?\n\nThanks,\nZoya",
+        },
+      },
+    ],
+    reply: "The draft is here to send to Rhea.",
+  });
+  const result = filed?.response as
+    | { result?: { structuredContent?: { key?: string } } }
+    | undefined;
+  const key = result?.result?.structuredContent?.key;
+  if (!key) throw new VerifyError("lookbook seed: no key for Zoya's draft");
+  const zoya = await rpcAs(instance, "zoya");
+  try {
+    const chatId = await directChat(zoya, agentId);
+    const db = database(instance);
+    try {
+      const card = db
+        .prepare(
+          `SELECT widget_id AS widgetId FROM kin_widgets
+            WHERE org_id = ? AND chat_id = ? AND type = 'doc' AND json_extract(state_json, '$.key') = ?`,
+        )
+        .get(ORG, chatId, key) as { widgetId: string } | undefined;
+      if (card === undefined) throw new VerifyError("lookbook seed: no card for Zoya's draft");
+      await zoya.call("kin.docs.sendUp", { orgId: ORG, chatId, widgetId: card.widgetId });
+      const review = db
+        .prepare(
+          `SELECT 1 FROM kin_questions WHERE org_id = ? AND agent_id = ? AND chat_id = ?
+            AND for_chat_id = ? AND about = ? AND state = 'open' AND widget_id IS NOT NULL
+            AND json_extract(draft_json, '$.kind') = 'mail'`,
+        )
+        .get(ORG, agentId, ownerChatId, chatId, key);
+      if (review === undefined)
+        throw new VerifyError("lookbook seed: Rhea's draft review did not post");
+    } finally {
+      db.close();
+    }
+  } finally {
+    zoya.close();
+  }
+}
+
+const day = (offset: number) => {
+  const date = new Date();
+  date.setDate(date.getDate() + offset);
+  return date.toLocaleDateString("en-CA");
+};
+
+/** An open bill an agent suggested, for the owner-level ask to propose recording. */
+export function lookbookImport(instance: Instance) {
+  const file = NodePath.join(instance.meta, "lookbook-import.jsonl");
+  const rows = [
+    {
+      format: "kin-import",
+      version: 1,
+      batch: "kin-verify-lookbook",
+      source: "kin-verify lookbook seed",
+      lists: [{ list: "expenses", template: "expenses" }],
+    },
+    {
+      entry: {
+        source: "lb-bill-1",
+        list: "expenses",
+        title: "Cloud hosting, this month",
+        state: "open",
+        category: "software",
+        due: day(6),
+        amount: "18400.00",
+        fields: { vendor: "Nimbus Hosting" },
+        suggested: true,
+      },
+    },
+  ];
+  NodeFS.writeFileSync(file, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+  const imported = serverCli(instance, [
+    "kin",
+    "import",
+    "--file",
+    file,
+    "--apply",
+    "--person",
+    OWNER_PERSON,
+  ]);
+  if (imported.status !== 0)
+    throw new VerifyError(
+      `lookbook import failed: ${(imported.stderr || imported.stdout).trim().split("\n").at(-1)}`,
+    );
+}
+
+function askIdOf(result: TurnResult | undefined): string {
+  const response = result?.response as {
+    result?: { structuredContent?: { askId?: string }; content?: ReadonlyArray<{ text?: string }> };
+  };
+  const text = response?.result?.content?.map((part) => part.text ?? "").join("") ?? "";
+  const askId =
+    response?.result?.structuredContent?.askId ?? /"askId":\s*"([^"]+)"/.exec(text)?.[1];
+  if (askId === undefined)
+    throw new VerifyError(`lookbook seed: no ask id in ${text.slice(0, 200)}`);
+  return askId;
+}
+
+/** The owner taps an ask's first answer, as her card does. */
+async function answerAsk(owner: RpcConnection, askId: string, clientActionId: string) {
+  const { widget } = (await owner.call("kin.asks.get", { askId })) as {
+    widget: { widgetId: string; revision: number };
+  };
+  await owner.call("kin.widgets.act", {
+    widgetId: widget.widgetId,
+    revision: widget.revision,
+    actionId: "choose",
+    value: "option-1",
+    clientActionId,
+  });
+}
+
+/**
+ * A money proposal is the one ask addressed to the owner level, and only in a turn no person
+ * asked for: Finance's check-in, run now, calls `money_propose`.
+ */
+async function ownerLevelAsk(instance: Instance, owner: RpcConnection) {
+  const finance = agentOf(instance, "finance");
+  const db = database(instance);
+  try {
+    const bill = db
+      .prepare(
+        `SELECT key FROM kin_records WHERE org_id = ? AND register_id = 'expenses'
+          AND title = 'Cloud hosting, this month'`,
+      )
+      .get(ORG) as { key: string } | undefined;
+    if (bill === undefined)
+      throw new VerifyError("lookbook seed: the suggested bill wasn't imported");
+    const saved = (await owner.call("kin.checkIns.save", {
+      orgId: ORG,
+      agentId: finance.agentId,
+      title: "Bills to record",
+      what: "Look for suggested bills I should record.",
+      at: "09:00",
+      days: [1, 2, 3, 4, 5],
+    })) as { checkIns: ReadonlyArray<{ scheduleId: string; title: string }> };
+    const scheduleId = saved.checkIns.find((one) => one.title === "Bills to record")?.scheduleId;
+    if (scheduleId === undefined) throw new VerifyError("lookbook seed: the check-in wasn't saved");
+    await checkInTurn(instance, owner, scheduleId, [
+      { name: "money_propose", arguments: { kind: "record_bill", target: bill.key } },
+      { name: "kin_skip", arguments: {} },
+    ]);
+    const ask = db
+      .prepare("SELECT 1 FROM kin_asks WHERE org_id = ? AND recipient = 'owner_level'")
+      .get(ORG);
+    if (ask === undefined) throw new VerifyError("lookbook seed: no owner-level ask");
+  } finally {
+    db.close();
   }
 }

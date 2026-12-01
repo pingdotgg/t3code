@@ -1,5 +1,6 @@
 import {
   KinChatError,
+  type KinWaitingItem,
   type KinOpenRead,
   type KinOpenReadInput,
   type KinOpenSubscribeInput,
@@ -20,6 +21,7 @@ import { coalesced, hashedLive, viewHash } from "../hashedLive.ts";
 import * as KinPulse from "../pulse/KinPulse.ts";
 import { viewerIn } from "../pulse/people.ts";
 import type { SensedFact } from "../pulse/senses/shared.ts";
+import { accessSql } from "../people/KinAccess.ts";
 import { KinRecords } from "../work/KinRecords.ts";
 import * as KinOpen from "./KinOpen.ts";
 import { HOUR_MS } from "../durations.ts";
@@ -57,6 +59,24 @@ export const read = Effect.fn("KinOpenPeople.read")(function* (
       PersistenceDecodeError: unavailable,
     }),
   );
+});
+
+/**
+ * Whether a change to someone else's waiting row may move this person's list: an ask to the
+ * owner level, for a co-owner, who answers it too. A co-owner's chat events never carry it, since
+ * the row is the owner's; nothing of it is forwarded. Per waiting change, so untraced.
+ */
+export const answersOwnersAsk = Effect.fnUntraced(function* (
+  person: PersonIdentity,
+  item: KinWaitingItem,
+) {
+  if (item.personId === person.personId || item.widgetId === null) return false;
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql`SELECT 1 FROM kin_asks a JOIN kin_people v ON v.org_id = a.org_id
+    WHERE a.org_id = ${person.orgId} AND a.widget_id = ${item.widgetId}
+      AND a.recipient = 'owner_level' AND v.person_id = ${person.personId}
+      AND v.removed_at IS NULL AND ${sql.literal(accessSql("v"))} = 'co_owner' LIMIT 1`;
+  return rows.length > 0;
 });
 
 /** When the first approval waiting on this person after `at` lapses, the only row time alone ends. */
@@ -117,11 +137,25 @@ export const subscribe = (people: ReadonlyArray<PersonIdentity>, input: KinOpenS
         Stream.map(() => -1),
       );
       const chats = yield* KinChatHub;
+      const sql = yield* SqlClient.SqlClient;
       // Behind or failed, it builds once and listens again: the build reads what it missed.
       const waiting: Stream.Stream<number> = Stream.unwrap(chats.subscribeForViewer(person)).pipe(
         Stream.filter((event) => WAITING_EVENTS.has(event.type)),
         Stream.map(() => -2),
         Stream.catch(() => Stream.make(-2).pipe(Stream.concat(Stream.suspend(() => waiting)))),
+      );
+      // A teammate never hears of them, and the owner's arrive as the owner's own events above.
+      const owners: Stream.Stream<number> = Stream.unwrap(chats.subscribeWaiting(input.orgId)).pipe(
+        Stream.filterEffect((item) =>
+          member
+            ? Effect.succeed(false)
+            : answersOwnersAsk(person, item).pipe(
+                Effect.provideService(SqlClient.SqlClient, sql),
+                Effect.orElseSucceed(() => false),
+              ),
+        ),
+        Stream.map(() => -2),
+        Stream.catch(() => Stream.make(-2).pipe(Stream.concat(Stream.suspend(() => owners)))),
       );
       const dayTurns = Stream.fromEffectRepeat(
         Effect.gen(function* () {
@@ -159,7 +193,7 @@ export const subscribe = (people: ReadonlyArray<PersonIdentity>, input: KinOpenS
       // change or a day's turn is sensed afresh, so it shows at once.
       let shownAt: number | undefined;
       return coalesced(
-        Stream.mergeAll([pulse, work, waiting, dayTurns, lapsed], { concurrency: 5 }),
+        Stream.mergeAll([pulse, work, waiting, owners, dayTurns, lapsed], { concurrency: 6 }),
         (asked) =>
           Effect.gen(function* () {
             const at = yield* Clock.currentTimeMillis;

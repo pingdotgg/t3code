@@ -17,6 +17,7 @@ import {
   type KinReplyButton,
 } from "@t3tools/client-runtime/kin/kinReplyButtons";
 import { kinCardDraws, KIN_CARD_COPY } from "@t3tools/client-runtime/kin/kinCardPresentation";
+import { kinAskInPlace, kinAskRefStatus } from "@t3tools/client-runtime/kin/kinAskBlocks";
 import {
   kinDraftMarkdown,
   kinMessageLayout,
@@ -56,7 +57,10 @@ import {
   type KinWidget,
   kinWhenFormat,
 } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import { FileTextIcon, MessagesSquareIcon, ReplyIcon, SmilePlusIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -68,6 +72,8 @@ import { Menu, MenuCheckboxItem, MenuPopup, MenuTrigger } from "../components/ui
 import { cn } from "../lib/utils";
 import { KinCard } from "./KinCards";
 import { KinCardGroup } from "./KinCardGroup";
+import { kinClient } from "./kinClient";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { KinMessageAttachments } from "./KinMessageAttachments";
 import { KinLinkedMarkdown, KinMessagePage } from "./KinMessagePage";
 import { KinTurnReceipt } from "./KinTurnReceipt";
@@ -224,6 +230,9 @@ export function KinMessageRow(props: {
     !deleted &&
     message.widgetId !== null &&
     kinCardDraws(props.widget, props.environmentId, hasBody);
+  // A private ask's line: the asked person reads the card here, by id; everyone else the line.
+  const inPlace = kinAskInPlace(message, { personId: props.viewerPersonId });
+  const askStatus = deleted ? null : kinAskRefStatus(message);
   const attachments = deleted ? [] : (message.attachments ?? []);
   const refs = deleted ? [] : (message.refs ?? []);
   // Files alone need no bubble; a deleted or edited message still says so in one.
@@ -341,12 +350,26 @@ export function KinMessageRow(props: {
                 {suggested ? KIN_CHAT_COPY.suggestion : changed}
               </p>
             ) : null}
+            {askStatus === null ? null : (
+              <p className="pt-0.5 text-xs font-medium text-muted-foreground">{askStatus}</p>
+            )}
           </div>
         ) : null}
         {canReact && (hasBubble || !hasCard) ? (
           <KinReactMenu mine={mine} onReact={onReact} />
         ) : null}
       </div>
+      {inPlace.kind === "card" && !deleted ? (
+        <div className="min-w-0 w-full max-w-[85%]">
+          <KinAskInPlaceCard
+            askId={inPlace.askId}
+            ended={message.askRef?.ended?.ending ?? null}
+            environmentId={props.environmentId}
+            orgId={props.orgId}
+            viewerPersonId={props.viewerPersonId}
+          />
+        </div>
+      ) : null}
       {hasCard && !onPage ? (
         <div className="flex w-full items-start gap-1">
           <div className="min-w-0 max-w-[85%] flex-1">{card}</div>
@@ -383,6 +406,34 @@ export function KinMessageRow(props: {
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** A private ask drawn where its group line is, read once from the host for the asked person. */
+function KinAskInPlaceCard(props: {
+  readonly askId: string;
+  /** How the line says the ask ended; a change reads the card again, so it drops its buttons. */
+  readonly ended: string | null;
+  readonly environmentId: EnvironmentId;
+  readonly orgId: string;
+  readonly viewerPersonId: KinPersonId | null;
+}) {
+  const read = kinClient.askCard({
+    environmentId: props.environmentId,
+    input:
+      props.ended === null ? { askId: props.askId } : { askId: props.askId, ended: props.ended },
+  });
+  const card = Option.getOrNull(AsyncResult.value(useAtomValue(read)));
+  if (card?.kind !== "card") return null;
+  return (
+    <KinCard
+      widget={card.ask.widget}
+      environmentId={props.environmentId}
+      orgId={props.orgId}
+      viewerPersonId={props.viewerPersonId}
+      heldFor={null}
+      onTapped={() => appAtomRegistry.refresh(read)}
+    />
   );
 }
 

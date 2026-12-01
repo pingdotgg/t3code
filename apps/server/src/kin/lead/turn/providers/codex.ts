@@ -82,7 +82,6 @@ export const CODEX_ALWAYS_LOADED = [
   "kin_react",
   "kin_hand_off",
   "kin_relay",
-  "kin_ask_person",
   "memory_search",
   "memory_read",
   "memory_write",

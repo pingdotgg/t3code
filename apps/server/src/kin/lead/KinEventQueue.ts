@@ -38,6 +38,7 @@ import { ownerLevelSql } from "../people/KinAccess.ts";
 import { fillAskedChats, settleReviews, settleTriage } from "../github/askedFor.ts";
 import { PREPARE_EVENT_SQL, PREPARES_PER_TURN } from "../pulse/prepareSenses.ts";
 import * as Reach from "./Reach.ts";
+import { passiveAsk } from "./passiveAsk.ts";
 
 const EventJson = Schema.fromJsonString(KinEvent);
 const encodeEvent = Schema.encodeEffect(EventJson);
@@ -103,6 +104,8 @@ const LANE_OF = `CASE WHEN e.tag = 'bills.read' THEN 'bills:' || e.event_id
   THEN 'github:' || json_extract(e.json, '$.trigger.key')
   WHEN e.tag = 'deferral.due' AND json_extract(e.json, '$.subject.approved') IS NOT NULL
   THEN 'approved:' || json_extract(e.json, '$.subject.questionId')
+  WHEN e.tag = 'deferral.due' AND json_extract(e.json, '$.subject.type') = 'ask'
+  THEN json_extract(e.json, '$.chatId')
   WHEN e.tag IN ('chat.message', 'widget.action', 'chat.reaction')
   THEN json_extract(e.json, '$.chatId')
   WHEN e.tag IN ('record.changed', 'task.finished')
@@ -658,7 +661,16 @@ const make = Effect.gen(function* () {
                   AND (attempts > 0 OR ${retryAlone}) AND budget_deferred = 0 AND not_before > ${now}
                   AND tag IN ('chat.message', 'widget.action', 'chat.reaction')
                   AND json_extract(json, '$.chatId') = ${event.chatId}`;
-            yield* sql.afterCommit(notify(event.orgId));
+            if (
+              !(
+                event._tag === "deferral.due" &&
+                event.subject.type === "ask" &&
+                (event.subject.receipt === true ||
+                  event.subject.ending === "withdrawn" ||
+                  event.subject.ending === "replaced")
+              )
+            )
+              yield* sql.afterCommit(notify(event.orgId));
             return { event, duplicate: false };
           }
           const rows = yield* sql<{ json: string }>`SELECT json FROM kin_events
@@ -761,7 +773,7 @@ const make = Effect.gen(function* () {
               AND json_extract(json, '$.provenance._tag') = 'human'))
           AND due_at <= ${now} THEN queued_at END) AS urgent_at,
         MIN(CASE WHEN due_at > ${now} THEN due_at END) AS deferred_at
-      FROM (${dueEvents(input, now)})
+      FROM (${dueEvents(input, now)}) e WHERE NOT ${sql.literal(passiveAsk("e"))}
     `;
     const readyAt =
       window?.first_at != null && window.last_at !== null
@@ -879,13 +891,14 @@ const make = Effect.gen(function* () {
                       }>`
                 WITH eligible AS (
                   SELECT e.event_id, e.priority, e.received_at, e.lane,
+                    ${sql.literal(passiveAsk("e"))} AS passive,
                     ${retryAlone} AS solo, ${sql.literal(CHECK_IN_PAGE)} AS page,
                     e.tag IN ('chat.message', 'widget.action', 'chat.reaction') AS asked,
                     MAX(e.queued_at, e.released_at) AS due
                   FROM (${dueEvents(input, now, true)}) e
                   WHERE e.due_at <= ${now}
                 ), first AS (
-                  SELECT event_id, lane, solo FROM eligible ORDER BY priority, received_at, event_id LIMIT 1
+                  SELECT event_id, lane, solo FROM eligible WHERE NOT passive ORDER BY priority, received_at, event_id LIMIT 1
                 ), selected AS (
                   SELECT e.* FROM eligible e JOIN first f
                     ON CASE WHEN f.solo THEN e.event_id = f.event_id ELSE e.lane = f.lane AND NOT e.solo END
@@ -900,7 +913,7 @@ const make = Effect.gen(function* () {
                 WHERE org_id = ${input.orgId} AND event_id IN (
                   SELECT event_id FROM selected o
                   WHERE CASE WHEN (SELECT alone FROM brief) THEN o.asked = 0 ELSE o.page IS NOT 1 END
-                  ORDER BY priority, received_at, event_id
+                  ORDER BY passive, priority, received_at, event_id
                   LIMIT (SELECT CASE WHEN lane LIKE 'prepare:%' THEN ${PREPARES_PER_TURN} ELSE 50 END
                     FROM first)
                 ) RETURNING json, priority, received_at, queued_at, event_id`;
@@ -1265,7 +1278,7 @@ const make = Effect.gen(function* () {
       const rows = yield* sql<{ agent_id: string }>`SELECT e.agent_id
         FROM kin_events e JOIN kin_agents a ON a.org_id = e.org_id AND a.agent_id = e.agent_id
         WHERE e.org_id = ${orgId} AND e.state = 'queued' AND a.retired_at IS NULL
-          AND a.paused_at IS NULL
+          AND NOT ${sql.literal(passiveAsk("e"))} AND a.paused_at IS NULL
           AND NOT EXISTS (SELECT 1 FROM kin_leads l
             WHERE l.org_id = e.org_id AND l.agent_id = e.agent_id AND ${leadThreadBusy(sql, "l")})
         GROUP BY e.agent_id ORDER BY e.agent_id`;

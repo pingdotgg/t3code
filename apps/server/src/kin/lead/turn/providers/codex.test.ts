@@ -189,9 +189,9 @@ it.effect(
         assert.deepStrictEqual(read, { method: "config/read", params: { cwd: memory } });
         for (const thread of [start, resume]) {
           const params = thread!.params;
-          expect(yield* pinnedParams(params, stateDir)).toMatchSnapshot(
-            `${model} ${thread!.method}`,
-          );
+          expect
+            .soft(yield* pinnedParams(params, stateDir))
+            .toMatchSnapshot(`${model} ${thread!.method}`);
           // Raw, so `environments` survives the stable schema.
           assert.oneOf(thread!.method, ["thread/start", "thread/resume"]);
           assert.deepStrictEqual(params.environments, []);
@@ -264,12 +264,12 @@ it.effect(
     Effect.gen(function* () {
       const { stateDir } = yield* ServerConfig.ServerConfig;
       const [, delegated, resumed] = yield* session("task-from-lead", "/work/scratch");
-      expect(yield* pinnedParams(delegated?.params, stateDir)).toMatchSnapshot(
-        "delegated thread/start",
-      );
-      expect(yield* pinnedParams(resumed?.params, stateDir)).toMatchSnapshot(
-        "delegated thread/resume",
-      );
+      expect
+        .soft(yield* pinnedParams(delegated?.params, stateDir))
+        .toMatchSnapshot("delegated thread/start");
+      expect
+        .soft(yield* pinnedParams(resumed?.params, stateDir))
+        .toMatchSnapshot("delegated thread/resume");
       assert.deepInclude(delegated?.params.config, {
         ...t3ThreadStart.config,
         "shell_environment_policy.inherit": "all",
@@ -414,7 +414,7 @@ it.effect(
         .filter(({ method }) => method === "thread/start")
         .map(({ params }) => params);
       assert.deepStrictEqual(plainStart, startOf("thread-plain", "/work/project"));
-      expect(yield* pinnedParams(ownerStart, stateDir)).toMatchSnapshot("owner thread/start");
+      expect.soft(yield* pinnedParams(ownerStart, stateDir)).toMatchSnapshot("owner thread/start");
       assert.notProperty(ownerStart, "environments");
       assert.strictEqual(ownerStart?.approvalPolicy, "untrusted");
       assert.strictEqual(ownerStart?.approvalsReviewer, "user");

@@ -1,11 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 
 import * as Kin from "./kinChat.ts";
 import { KIN_FIGURE_SCHEME, KIN_MESSAGE_PAGES_MAX } from "./kinEmbed.ts";
 import { KinCheckRun } from "./kinApprovals.ts";
 import { KinListUpdateInput } from "./kinFinance.ts";
 import { KinPushRegisterDeviceInput } from "./kinPush.ts";
+import { AuthKinChatScope, AuthKinTasksScope, sessionGrantsScope } from "./auth.ts";
+import { KIN_RPC_AGGREGATES, kinRpcAccess } from "./kinRpcs.ts";
 import { IsoDateTime, KinText, KinTrimmedText } from "./baseSchemas.ts";
 
 const at = "2026-11-07T00:00:00.000Z";
@@ -80,6 +83,13 @@ const message = {
   editedAt: null,
 };
 const decodeMessage = Schema.decodeUnknownSync(Kin.KinMessage);
+const decodeChoiceCard = Schema.decodeUnknownSync(Kin.KinChoiceCardState);
+const decodeWaitingNew = Schema.decodeUnknownSync(Kin.KinWaitingItem);
+const decodePersonalRef = Schema.decodeUnknownSync(
+  Schema.Struct({ askId: Kin.KinAskId, personId: Kin.KinPersonId }),
+);
+const decodeAskReadInput = Schema.decodeSync(Kin.KinAsksGetRpc.payloadSchema);
+const decodeAskReadResult = Schema.decodeUnknownSync(Kin.KinAsksGetRpc.successSchema);
 const visualEmbed = {
   _tag: "visual",
   title: "This week",
@@ -250,6 +260,11 @@ const samples = {
   KinOrgId: ["org-1"],
   KinPersonId: ["person-1"],
   KinAgentId: ["agent-1"],
+  KinAskId: ["ASK-1"],
+  KinAskRefEnded: [
+    { ending: "answered", at: "2026-12-01T09:00:00.000Z" },
+    { ending: "expired", at: "2026-12-09T00:00:00.000Z" },
+  ],
   KinChatId: ["chat-1"],
   KinMemberId: ["member-1"],
   KinMessageId: ["message-1"],
@@ -733,17 +748,76 @@ describe("Kin chat contracts", () => {
     ).toBe("kin-chat://org-1/chat-1/message-1");
   });
 
-  // A phone in the field decodes with the schemas as they were before `waitsFor` and `decidedBy`.
   it("an older client still reads a waiting row and a card with the newer fields", () => {
-    expect(decodeWaitingBefore({ ...waitsForRow, ordinaryTurnAsk: activeWakeup })).toStrictEqual(
+    const askId = "ask-1";
+    const waitingFields = { askId, status: "Waiting" };
+    const waitingWithAsk = { ...waitsForRow, ordinaryTurnAsk: activeWakeup, ...waitingFields };
+    expect(decodeWaitingBefore(waitingWithAsk)).toStrictEqual(
       decodeWaitingBefore({ ...waiting, widgetId: "widget-1" }),
     );
-    const { decidedBy: _decided, replacedBy: _replaced, ...before } = decidedCard;
-    expect(decodeCardBefore(decidedCard)).toStrictEqual(decodeCardBefore(before));
+
+    const blocks = {
+      v: 1,
+      show: [],
+      ask: [],
+      buttons: [{ id: "yes", label: "Ship it", does: "answer" }],
+    };
+    const card = {
+      ...decidedCard,
+      detail: "The shipment is ready.",
+      options: [choiceOptions[0], { optionId: "other", label: "Reply in words" }],
+    };
+    const { decidedBy: _decided, replacedBy: _replaced, ...before } = card;
+    expect(decodeCardBefore({ ...card, blocks, askId })).toStrictEqual(before);
+
+    const line = { ...message, body: "Asked Rhea in a private chat." };
+    const askRef = { askId, personId: "person-1" };
+    const lineWithRef = { ...line, askRef };
+    expect(decodeMessageBefore(lineWithRef)).toStrictEqual(line);
+    const ownerRef = { ...line, askRef: { askId, personId: "person-1", ownerLevel: true } };
+    expect(decodeMessageBefore(ownerRef)).toStrictEqual(line);
+    expect(decodeMessage(ownerRef)).toStrictEqual(ownerRef);
+    expect(decodePersonalRef(ownerRef.askRef)).toStrictEqual(askRef);
+    const ownerCard = { ...card, blocks, askId, addressedTo: { kind: "owner_level" } };
+    expect(decodeCardBefore(ownerCard)).toStrictEqual(before);
+    expect(decodeChoiceCard(ownerCard)).toStrictEqual(ownerCard);
+
+    expect
+      .soft(decodeChoiceCard({ ...card, blocks, askId }))
+      .toStrictEqual({ ...card, blocks, askId });
+    expect.soft(decodeWaitingNew(waitingWithAsk)).toStrictEqual(waitingWithAsk);
+    expect.soft(decodeMessage(lineWithRef)).toStrictEqual(lineWithRef);
+  });
+
+  it("assigns every chat RPC a scope and reserves person access for the private ask read", () => {
+    const method = "kin.asks.get";
+    for (const rpc of Kin.KinChatRpcs) {
+      expect(Kin.KIN_CHAT_RPC_SCOPES[rpc._tag]).toBe(AuthKinChatScope);
+    }
+    expect(Kin.KIN_CHAT_WS_METHODS).toHaveProperty("asksGet", method);
+    expect(Kin.KinAsksGetRpc._tag).toBe(method);
+    expect(Kin.KinChatRpcs).toContain(Kin.KinAsksGetRpc);
+    expect(Kin.KIN_CHAT_RPC_SCOPES[method]).toBe(AuthKinChatScope);
+    expect(
+      sessionGrantsScope(
+        { authenticated: true, scopes: [AuthKinTasksScope] },
+        Kin.KIN_CHAT_RPC_SCOPES[method],
+      ),
+    ).toBe(false);
+    expect(kinRpcAccess(method)).toBe("person");
+    expect(KIN_RPC_AGGREGATES[method]).toBe("kin-chat");
+    expect(decodeAskReadInput({ askId: "ask-1" })).toStrictEqual({
+      askId: "ask-1",
+    });
+    const result = { askId: "ask-1", chatId: widget.chatId, widget };
+    expect(decodeAskReadResult(result)).toStrictEqual(result);
   });
 });
 
-// The two schemas as they stood before this change, copied as they were.
+const decodeMessageBefore = Schema.decodeUnknownSync(
+  Kin.KinMessage.mapFields(Struct.omit(["askRef"])),
+);
+// The waiting and choice schemas before waitsFor and decidedBy.
 const KinWaitingItemBefore = Schema.Struct({
   waitingId: Kin.KinWaitingId,
   orgId: Kin.KinOrgId,

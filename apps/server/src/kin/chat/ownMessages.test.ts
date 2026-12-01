@@ -1,3 +1,4 @@
+import { legacyAskCall } from "../questions/legacyAsk.testkit.ts";
 import { pairSession } from "../auth/ProofKeySessions.testkit.ts";
 import { kinSecretsTest } from "../lead/layer.testkit.ts";
 import { assert, it } from "@effect/vitest";
@@ -124,6 +125,13 @@ const callAs = Effect.fn("test.callAs")(function* (
   name: string,
   args: Record<string, unknown>,
 ) {
+  if (name.startsWith("legacy_")) {
+    const services = Option.getOrThrow((yield* Kin.KinServer).services);
+    const legacy = yield* legacyAskCall(scopeOf(agent), name, args).pipe(
+      Effect.provideContext(services),
+    );
+    if (legacy !== undefined) return legacy;
+  }
   const server = yield* McpServer.McpServer;
   const identity = Context.get(Option.getOrThrow((yield* Kin.KinServer).services), KinIdentity);
   const answer = yield* server.callTool({ name, arguments: args }).pipe(
@@ -452,7 +460,7 @@ it.effect("a question card goes with its message, and Waiting on you lets it go"
         clientMessageId: "m1",
       });
       yield* wake("finance", viom);
-      const asked = yield* callAs("finance", "kin_ask", {
+      const asked = yield* callAs("finance", "legacy_ask", {
         question: "Shall I draft VIOM's payment reminder for INV-8?",
         options: [{ label: "Draft it" }, { label: "Leave it" }],
         default: "Draft it",

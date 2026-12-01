@@ -610,7 +610,7 @@ it("lets the run override Kin's default effort", () => {
   assert.equal(ownerFirstRequest("low").output_config.effort, "low");
 });
 
-it("uses the fourteen-tool Claude owner core, keeps WebSearch deferred, and drops WebFetch", () => {
+it("uses the thirteen-tool Claude owner core, keeps WebSearch deferred, and drops WebFetch", () => {
   const { tools, messages } = ownerFirstRequest();
   assert.sameMembers(
     tools
@@ -619,7 +619,6 @@ it("uses the fourteen-tool Claude owner core, keeps WebSearch deferred, and drop
     [
       "record_update",
       "record_assign",
-      "kin_ask_person",
       "kin_relay",
       "kin_defer",
       "records_query",

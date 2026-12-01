@@ -38,8 +38,35 @@ const fixture = vi.hoisted(() => {
     waiting: [
       waiting("w-post", "msg-post", "Approve this post?", "2026-11-20T06:23:00.000Z"),
       waiting("w-proposal", "msg-proposal", "Approve this proposal?", "2026-11-20T06:25:00.000Z"),
+      // Finance's owner-level ask, its card in Finance's chat with the owner, not one of Rhea's.
+      {
+        ...waiting(
+          "w-bill",
+          "msg-bill",
+          "Record the Nimbus Hosting bill?",
+          "2026-11-20T06:27:00.000Z",
+        ),
+        chatId: "chat-finance-owner",
+        askId: "ask-bill",
+      },
     ],
+    askReads: [] as Array<string>,
   };
+});
+vi.mock(import("./kinClient"), async (importOriginal) => {
+  const actual = await importOriginal();
+  const { Atom, AsyncResult } = await import("effect/reactivity");
+  return {
+    ...actual,
+    kinClient: {
+      ...actual.kinClient,
+      askCard: (target: { readonly input: { readonly askId: string } }) =>
+        Atom.make(() => {
+          fixture.askReads.push(target.input.askId);
+          return AsyncResult.success({ kind: "line" });
+        }),
+    },
+  } as never;
 });
 vi.mock(import("./useKinHost"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -76,29 +103,41 @@ import "~/index.css";
 import { render } from "../../test/render";
 import { KinNeedsYou } from "./KinNeedsYou";
 
+const needsYou = () => (
+  <KinNeedsYou
+    environmentId={EnvironmentId.make("env-ambermill")}
+    orgId={KinOrgId.make("org-ambermill")}
+    directory={
+      {
+        names: {
+          people: new Map(),
+          agents: new Map(),
+          me: KinPersonId.make("rhea"),
+          owner: KinPersonId.make("rhea"),
+          zone: "UTC",
+        },
+      } as never
+    }
+    mine={[]}
+    onOpenTask={() => {}}
+    onOpenList={() => {}}
+    onOpenMoney={() => {}}
+  />
+);
+
 describe("Needs you on the web", () => {
+  it("opens an ask whose chat isn't one of the viewer's in place, by its id", async () => {
+    fixture.askReads.length = 0;
+    await using screen = await render(needsYou());
+    await userEvent.click(page.getByRole("button", { name: /Record the Nimbus Hosting bill\?/ }));
+    const dialog = page.getByRole("dialog", { name: "Record the Nimbus Hosting bill?" });
+    await expect.element(dialog).toBeVisible();
+    expect(fixture.askReads).toContain("ask-bill");
+    expect(screen.router!.state.location.href).not.toContain("chat-finance-owner");
+  });
+
   it("opens the chat on the waiting row's own card, not the chat's newest", async () => {
-    await using screen = await render(
-      <KinNeedsYou
-        environmentId={EnvironmentId.make("env-ambermill")}
-        orgId={KinOrgId.make("org-ambermill")}
-        directory={
-          {
-            names: {
-              people: new Map(),
-              agents: new Map(),
-              me: KinPersonId.make("rhea"),
-              owner: KinPersonId.make("rhea"),
-              zone: "UTC",
-            },
-          } as never
-        }
-        mine={[]}
-        onOpenTask={() => {}}
-        onOpenList={() => {}}
-        onOpenMoney={() => {}}
-      />,
-    );
+    await using screen = await render(needsYou());
     await userEvent.click(page.getByRole("button", { name: /Approve this post\?/ }));
     await vi.waitFor(() =>
       expect(screen.router!.state.location.href).toBe(

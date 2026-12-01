@@ -286,13 +286,17 @@ const {
   sourceWakeupId: _sourceWakeupId,
   lapsedQuestion: _lapsedQuestion,
   ordinaryTurnAsk: _ordinaryTurnAsk,
+  askRef: _askRef,
   ...messageRowFields
 } = KinMessage.fields;
 const encodeRelay = Schema.encodeEffect(Schema.fromJsonString(KinMessageRelay));
 const encodeOrigin = Schema.encodeEffect(Schema.fromJsonString(KinMessageOrigin));
 const encodeWhen = Schema.encodeEffect(Schema.fromJsonString(KinMessageWhen));
+const AskRefJson = Schema.fromJsonString(KinMessage.fields.askRef.schema);
+const encodeAskRef = Schema.encodeEffect(AskRefJson);
 const MessageRow = Schema.Struct({
   ...messageRowFields,
+  storedAskRef: Schema.NullOr(AskRefJson),
   storedDiscussionId: Schema.NullOr(KinDiscussionId),
   storedDiscussionOpen: Schema.NullOr(Schema.Number),
   storedRelay: Schema.NullOr(Schema.fromJsonString(KinMessageRelay)),
@@ -317,6 +321,7 @@ const MessageRow = Schema.Struct({
     SchemaTransformation.transform({
       decode: ({
         storedClientMessageId,
+        storedAskRef,
         storedOrdinaryTurnAsk,
         storedAttachments,
         storedRefs,
@@ -333,6 +338,7 @@ const MessageRow = Schema.Struct({
         ...message
       }): KinMessage => ({
         ...message,
+        ...(storedAskRef === null ? {} : { askRef: storedAskRef }),
         ...(storedSourceWakeupId === null ? {} : { sourceWakeupId: storedSourceWakeupId }),
         ...(storedWhen === null ? {} : { when: storedWhen }),
         ...(storedWithdrawn === null ? {} : { withdrawn: storedWithdrawn }),
@@ -371,9 +377,11 @@ const MessageRow = Schema.Struct({
         embeds,
         sourceWakeupId,
         ordinaryTurnAsk: _ask,
+        askRef,
         ...message
       }) => ({
         ...message,
+        storedAskRef: askRef ?? null,
         storedWhen: when ?? null,
         storedSourceWakeupId: sourceWakeupId ?? null,
         storedWithdrawn: withdrawn === undefined ? null : { why: withdrawn.why, at: withdrawn.at },
@@ -420,7 +428,7 @@ export const latestOwnTextAtSql = (
       AND created_at > ${since} AND created_at <= ${through}
     ORDER BY created_at DESC LIMIT 1`;
 
-const messageColumns = `org_id AS "orgId", chat_id AS "chatId", message_id AS "messageId", seq AS "seq", change_seq AS "changeSeq", client_message_id AS "storedClientMessageId", author_role AS "authorRole", kind AS "kind", body AS "body", attachments_json AS "storedAttachments", refs_json AS "storedRefs", form AS "storedForm", embeds_json AS "storedEmbeds", intent AS "intent", mentions_json AS "mentions", reply_to AS "replyTo", widget_id AS "widgetId", floor_run_id AS "floorRunId", status AS "status", sent_by AS "sentBy", created_at AS "createdAt", edited_at AS "editedAt", discussion_id AS "storedDiscussionId", (SELECT 1 - final FROM kin_discussions d WHERE d.org_id = kin_messages.org_id AND d.discussion_id = kin_messages.discussion_id) AS "storedDiscussionOpen", relay_json AS "storedRelay", origin_json AS "storedOrigin", when_json AS "storedWhen", withdrawn_json AS "storedWithdrawn", lapsed_question_json AS "storedLapsedQuestion", CASE author_kind WHEN 'human' THEN json_object('_tag', 'human', 'personId', author_person_id, 'memberId', author_member_id)
+const messageColumns = `ask_ref_json AS "storedAskRef", org_id AS "orgId", chat_id AS "chatId", message_id AS "messageId", seq AS "seq", change_seq AS "changeSeq", client_message_id AS "storedClientMessageId", author_role AS "authorRole", kind AS "kind", body AS "body", attachments_json AS "storedAttachments", refs_json AS "storedRefs", form AS "storedForm", embeds_json AS "storedEmbeds", intent AS "intent", mentions_json AS "mentions", reply_to AS "replyTo", widget_id AS "widgetId", floor_run_id AS "floorRunId", status AS "status", sent_by AS "sentBy", created_at AS "createdAt", edited_at AS "editedAt", discussion_id AS "storedDiscussionId", (SELECT 1 - final FROM kin_discussions d WHERE d.org_id = kin_messages.org_id AND d.discussion_id = kin_messages.discussion_id) AS "storedDiscussionOpen", relay_json AS "storedRelay", origin_json AS "storedOrigin", when_json AS "storedWhen", withdrawn_json AS "storedWithdrawn", lapsed_question_json AS "storedLapsedQuestion", CASE author_kind WHEN 'human' THEN json_object('_tag', 'human', 'personId', author_person_id, 'memberId', author_member_id)
  WHEN 'agent' THEN json_object('_tag', 'agent', 'agentId', author_agent_id, 'memberId', author_member_id,
  'ownerPersonId', author_owner_person_id, 'threadId', author_thread_id)
  ELSE json_object('_tag', author_kind) END AS author, source_wakeup_id AS "storedSourceWakeupId",
@@ -440,8 +448,13 @@ const WaitingRow = KinWaitingItem;
 const waitingBaseColumns = `waiting_id AS "waitingId", org_id AS "orgId", person_id AS "personId", chat_id AS "chatId", message_id AS "messageId", widget_id AS "widgetId", reason AS "reason", created_at AS "createdAt", resolved_at AS "resolvedAt", resolution AS "resolution"`;
 // A card's question names what is waiting, as its message (a card's body is empty) cannot.
 // An agent's open question on the card adds what it does on which day unless answered.
-const waitingColumns = `${waitingBaseColumns}, (SELECT json_extract(g.state_json, '$.question') FROM kin_widgets g WHERE g.widget_id = kin_waiting.widget_id) AS "question",
- (SELECT json_object('agent', COALESCE(l.name, a.display_name, q.agent_id),
+const waitingColumns = `${waitingBaseColumns},
+ (SELECT a.ask_id FROM kin_asks a WHERE a.org_id = kin_waiting.org_id
+    AND a.widget_id = kin_waiting.widget_id) AS "askId",
+ (SELECT CASE WHEN a.recipient = 'owner_level' THEN 'Owner or co-owner'
+    WHEN a.due_woken_at IS NOT NULL THEN 'Due' ELSE 'Waiting' END FROM kin_asks a
+    WHERE a.org_id = kin_waiting.org_id AND a.widget_id = kin_waiting.widget_id) AS "status", (SELECT json_extract(g.state_json, '$.question') FROM kin_widgets g WHERE g.widget_id = kin_waiting.widget_id) AS "question",
+ COALESCE((SELECT json_object('agent', COALESCE(l.name, a.display_name, q.agent_id),
    'default', CASE WHEN q.safe = 1 THEN q.default_label END,
    'by', strftime('%Y-%m-%dT%H:%M:%fZ', q.due_at / 1000.0, 'unixepoch'),
    'revision', g.revision,
@@ -452,7 +465,15 @@ const waitingColumns = `${waitingBaseColumns}, (SELECT json_extract(g.state_json
   LEFT JOIN kin_leads l ON l.org_id = q.org_id AND l.agent_id = q.agent_id
   LEFT JOIN kin_agents a ON a.org_id = q.org_id AND a.agent_id = q.agent_id
   WHERE q.org_id = kin_waiting.org_id AND q.state = 'open'
-    AND (q.widget_id = kin_waiting.widget_id OR q.raise_widget_id = kin_waiting.widget_id)) AS "ask",
+    AND (q.widget_id = kin_waiting.widget_id OR q.raise_widget_id = kin_waiting.widget_id)),
+ (SELECT json_object('agent', a.agent_name, 'default', NULL,
+   'by', strftime('%Y-%m-%dT%H:%M:%fZ', a.due_at / 1000.0, 'unixepoch'),
+   'revision', g.revision,
+   'options', json((SELECT json_group_array(json_object('optionId', json_extract(o.value, '$.optionId'),
+     'label', json_extract(o.value, '$.label'))) FROM json_each(g.state_json, '$.options') o)))
+  FROM kin_asks a JOIN kin_widgets g ON g.org_id = a.org_id AND g.widget_id = a.widget_id
+  WHERE a.org_id = kin_waiting.org_id AND a.widget_id = kin_waiting.widget_id
+    AND a.ending IS NULL)) AS "ask",
  (SELECT json_object('agentId', author_agent_id, 'wakeupId', source_wakeup_id)
   FROM kin_messages WHERE org_id = kin_waiting.org_id AND chat_id = kin_waiting.chat_id
     AND message_id = kin_waiting.message_id AND widget_id = kin_waiting.widget_id
@@ -467,6 +488,8 @@ const waitingColumns = `${waitingBaseColumns}, (SELECT json_extract(g.state_json
     AND json_extract(g.state_json, '$.send') IS NULL) AS "about"`;
 const WaitingAskRow = Schema.Struct({
   ...KinWaitingItem.fields,
+  askId: Schema.optional(Schema.NullOr(KinWaitingItem.fields.askId.schema)),
+  status: Schema.optional(Schema.NullOr(KinWaitingItem.fields.status.schema)),
   ordinaryTurnAsk: Schema.NullOr(
     Schema.fromJsonString(KinWaitingItem.fields.ordinaryTurnAsk.schema),
   ),
@@ -512,6 +535,8 @@ const withoutNoQuestion = ({
   card,
   about,
   waitsForName,
+  askId,
+  status,
   ...item
 }: typeof WaitingAskRow.Type): KinWaitingItem => {
   const excerpt = about == null ? undefined : excerptOf(about);
@@ -522,6 +547,8 @@ const withoutNoQuestion = ({
     ...(ordinaryTurnAsk === null ? {} : { ordinaryTurnAsk }),
     ...(card == null ? {} : { card }),
     ...(excerpt === undefined ? {} : { excerpt }),
+    ...(askId == null ? {} : { askId }),
+    ...(status == null ? {} : { status }),
     ...(waitsForName == null ? {} : { waitsFor: { personId: item.personId, name: waitsForName } }),
   };
 };
@@ -1077,15 +1104,21 @@ const make = Effect.gen(function* () {
   /**
    * The one rule for seeing what waits on someone else: a co-owner, not removed, sees the owner's
    * open asks in chats he is still in, to look at only. A mention is between people, and a card
-   * already waiting on her shows once, as hers. Nobody else gets a row.
+   * already waiting on her shows once, as hers. Nobody else gets a row. An ask addressed to the
+   * owner level is hers to answer too, so it comes without `waitsFor`.
    */
   const ownersWaiting = (input: Scope & { readonly personId: KinPersonId }) =>
     sql`SELECT ${sql.literal(waitingColumns)},
         (SELECT p.display_name FROM kin_people p WHERE p.org_id = kin_waiting.org_id
-          AND p.person_id = kin_waiting.person_id) AS "waitsForName"
+          AND p.person_id = kin_waiting.person_id
+          AND NOT EXISTS (SELECT 1 FROM kin_asks a WHERE a.org_id = kin_waiting.org_id
+            AND a.widget_id = kin_waiting.widget_id AND a.recipient = 'owner_level'))
+          AS "waitsForName"
       FROM kin_waiting
       WHERE org_id = ${input.orgId} AND resolved_at IS NULL AND reason <> 'mention'
         AND person_id <> ${input.personId} AND ${coOwnerViewer(input)}
+        AND NOT EXISTS (SELECT 1 FROM kin_asks a WHERE a.org_id = kin_waiting.org_id
+          AND a.widget_id = kin_waiting.widget_id AND a.recipient = 'person')
         AND EXISTS (SELECT 1 FROM kin_people o WHERE o.org_id = kin_waiting.org_id
           AND o.person_id = kin_waiting.person_id AND o.removed_at IS NULL
           AND ${sql.literal(accessSql("o"))} = 'owner')
@@ -2497,7 +2530,7 @@ const make = Effect.gen(function* () {
             const inserted =
               yield* sql`INSERT INTO kin_messages (message_id, org_id, chat_id, seq, author_kind, author_person_id, author_agent_id,
  author_owner_person_id, author_thread_id, author_member_id, author_role, kind, body, attachments_json, refs_json, intent, mentions_json, reply_to,
- widget_id, floor_run_id, status, sent_by, client_message_id, created_at, edited_at, silent, form, discussion_id, relay_json, origin_json, when_json, embeds_json, source_wakeup_id)
+ widget_id, floor_run_id, status, sent_by, client_message_id, created_at, edited_at, silent, form, discussion_id, relay_json, origin_json, when_json, embeds_json, source_wakeup_id, ask_ref_json)
  VALUES (${input.messageId}, ${input.orgId}, ${input.chatId}, ${seq}, ${author._tag},
  ${member?.principal._tag === "person" ? member.principal.personId : null}, ${member?.principal._tag === "agent" ? member.principal.agentId : null},
  ${agent?.ownerPersonId ?? null}, ${author._tag === "agent" ? author.threadId : null},
@@ -2507,7 +2540,8 @@ const make = Effect.gen(function* () {
  ${input.relay === undefined ? null : yield* encodeRelay(input.relay)},
  ${input.origin === undefined ? null : yield* encodeOrigin(input.origin)},
  ${input.when === undefined ? null : yield* encodeWhen(input.when)},
- ${placed.embeds.length === 0 ? null : yield* encodeEmbeds(placed.embeds)}, ${(input.body === "" || input.placeReplyFigures !== undefined || input.recordWakeup === true) && author._tag === "agent" ? (input.wakeupId ?? null) : null})
+ ${placed.embeds.length === 0 ? null : yield* encodeEmbeds(placed.embeds)}, ${(input.body === "" || input.placeReplyFigures !== undefined || input.recordWakeup === true) && author._tag === "agent" ? (input.wakeupId ?? null) : null},
+ ${input.askRef === undefined ? null : yield* encodeAskRef(input.askRef)})
  ON CONFLICT DO NOTHING RETURNING message_id`;
             if (inserted.length === 0)
               return yield* new KinChatError({

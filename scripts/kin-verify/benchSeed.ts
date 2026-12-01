@@ -299,7 +299,7 @@ const askCall = (index: number) => ({
   name: "kin_ask",
   arguments: {
     question: `Which build goes to the pilot clinics this week (${index + 1})?`,
-    options: [{ label: "Tuesday's build" }, { label: "Thursday's build" }],
+    answers: [{ label: "Tuesday's build" }, { label: "Thursday's build" }],
   },
 });
 

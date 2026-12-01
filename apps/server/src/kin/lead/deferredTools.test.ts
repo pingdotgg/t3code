@@ -21,6 +21,8 @@ import { KIN_ALWAYS_LOADED, KIN_CLAUDE_ALWAYS_LOADED, withAlwaysLoaded } from ".
 import { KIN_SEARCH_HINTS } from "./searchHints.ts";
 import { KinLeadToolkit } from "./mcp/tools.ts";
 
+import { CODEX_ALWAYS_LOADED } from "./turn/providers/codex.ts";
+
 const kinTools = [
   KinChatToolkit,
   KinLeadToolkit,
@@ -47,7 +49,7 @@ it("one set decides which Kin tools load up front: no tool marks itself, and eve
   );
   assert.sameMembers(
     [...KIN_ALWAYS_LOADED],
-    ["record_update", "record_assign", "kin_ask_person", "kin_relay", "kin_defer", "records_query"],
+    ["record_update", "record_assign", "kin_ask", "kin_relay", "kin_defer", "records_query"],
   );
   assert.includeMembers(
     kinTools.map((tool) => tool.name),
@@ -60,6 +62,26 @@ it("one set decides which Kin tools load up front: no tool marks itself, and eve
     marked,
     Object.keys(KinLeadToolkit.tools).filter((name) => KIN_CLAUDE_ALWAYS_LOADED.has(name)),
   );
+});
+
+it("only kin_ask is loaded for asking, and money_propose is deferred on Claude and Codex", () => {
+  for (const names of [KIN_CLAUDE_ALWAYS_LOADED, CODEX_ALWAYS_LOADED]) {
+    assert.deepStrictEqual(
+      [...names].filter((name) => name.startsWith("kin_ask")),
+      ["kin_ask"],
+    );
+    assert.notInclude([...names], "money_propose");
+  }
+  assert.isTrue(Object.hasOwn(KinWorkToolkit.tools, "money_propose"));
+});
+
+it("exposes answers, a recipient and close on the one ask tool, not defaults or actions", () => {
+  const schema = advertisedJsonSchema(KinLeadToolkit.tools.kin_ask, { kin: true });
+  expect(Object.keys(schema.properties ?? {})).toEqual(
+    expect.arrayContaining(["to", "answers", "close", "draft"]),
+  );
+  expect(schema.properties).not.toHaveProperty("default");
+  expect(schema.properties).not.toHaveProperty("options");
 });
 
 const utf8 = (text: string) => Buffer.byteLength(text, "utf8");
@@ -137,7 +159,7 @@ it("advertises every memory write key except the filled-in source event, with a 
   });
 });
 
-it("adds eight everyday tools to Claude's owner core without moving the Codex partition", () => {
+it("adds seven everyday tools to Claude's owner core without moving the Codex partition", () => {
   const actual = Object.values(withAlwaysLoaded(Toolkit.make(...kinTools)).tools)
     .filter((tool) => alwaysLoads(tool) === true)
     .map((tool) => tool.name);
@@ -148,7 +170,6 @@ it("adds eight everyday tools to Claude's owner core without moving the Codex pa
     "client_read",
     "doc_create",
     "record_create",
-    "kin_ask",
     "kin_send",
     "kin_skip",
   ]);

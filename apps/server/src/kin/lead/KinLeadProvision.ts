@@ -775,6 +775,10 @@ export const retire = Effect.fn("KinLeadProvision.retire")(function* (input: {
       if (changed.length === 0)
         return yield* refuse("conflict", `Agent ${lead.agentId} changed while retiring.`);
       yield* leadsChanged(lead.orgId);
+      yield* chats.mootAsks({
+        orgId: lead.orgId,
+        reason: { kind: "agent_retired", agentId: lead.agentId },
+      });
       const stopped = yield* Retirement.retire(
         { orgId: lead.orgId, agentId: lead.agentId, retiredAt, now: DateTime.toEpochMillis(now) },
         chats,

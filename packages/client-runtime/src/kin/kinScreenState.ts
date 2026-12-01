@@ -8,6 +8,7 @@ import {
   type KinChatId,
   type KinAgentId,
   type KinChatSummary,
+  type KinPersonId,
   type KinWaitingItem,
   type KinWaitingReason,
   kinWhenFormat,
@@ -240,6 +241,17 @@ export function kinDirectory(host: KinHost | KinRouteHost): KinDirectory {
     me: new Set(probe.orgs.me.map((me) => me.personId)),
     retiredAgents: kinRetiredAgentIds(probe.orgs),
   };
+}
+
+/**
+ * The viewer's own person in a company, as the host knows them; null before it says. A co-owner's
+ * owner-level ask waits on the owner's row, but she answers it as herself.
+ */
+export function kinMeIn(host: KinHost | KinRouteHost, orgId: string): KinPersonId | null {
+  if (host._tag !== "host") return null;
+  const { probe } = host;
+  if (probe._tag !== "ready" && probe._tag !== "noIdentity") return null;
+  return probe.orgs.me.find((me) => me.orgId === orgId)?.personId ?? null;
 }
 
 export interface KinChatRowView {
@@ -604,6 +616,8 @@ export interface KinWaitingRowView {
   readonly excerpt: string | null;
   /** "Waits for Rhea Rao" on what waits on someone else: shown read-only, never answered here. */
   readonly waitsFor: string | null;
+  /** Whether the row's chat is one the viewer is in; an owner-level ask a co-owner answers isn't. */
+  readonly opensChat: boolean;
   readonly createdAt: string;
 }
 
@@ -628,6 +642,7 @@ export function kinWaitingRowView(
     asking: kinWaitingAskHeld(item, chat?.activeWakeups) ? "Asking now…" : null,
     excerpt: item.excerpt ?? null,
     waitsFor: item.waitsFor === undefined ? null : KIN_WAITS_FOR_COPY.row(item.waitsFor.name),
+    opensChat: chat !== undefined,
     createdAt: item.createdAt,
   };
 }

@@ -5,6 +5,7 @@ import {
   KinPersonId,
   type KinConnectionSaveEditedInput,
   type KinConnectionSendEditedInput,
+  type KinWaitingItem,
   type KinWidget,
   type KinWidgetsActInput,
 } from "@t3tools/contracts";
@@ -18,10 +19,12 @@ import {
   kinSendEditHeldKey,
   kinSendEditHold,
 } from "@t3tools/client-runtime/kin/kinChoicePresentation";
+import { kinWaitingAskView } from "@t3tools/client-runtime/kin/kinWaitingAsk";
 
 import { fakeTimers, render } from "../../test/render";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
 import { KinCard } from "./KinCards";
+import { KinWaitingAsk } from "./KinWaitingAsk";
 
 const POSTED = Date.parse("2026-11-19T09:00:00.000Z");
 const state = vi.hoisted(() => ({
@@ -43,6 +46,9 @@ const state = vi.hoisted(() => ({
   kept: [] as Array<Record<string, unknown>>,
   keepAnswers: [] as Array<"kept" | "changed" | "refused">,
   keepGate: null as Promise<void> | null,
+  /** What `kin.asks.get` gives this reader, by ask id; any other id is a line. */
+  asks: new Map<string, { readonly chatId: string; readonly widget: KinWidget }>(),
+  askReads: [] as Array<string>,
 }));
 
 vi.mock(import("~/state/use-atom-command"), async () => {
@@ -92,8 +98,17 @@ vi.mock(import("~/state/use-atom-command"), async () => {
   };
 });
 vi.mock(import("./kinClient"), async () => {
-  const { Atom } = await import("effect/reactivity");
+  const { Atom, AsyncResult } = await import("effect/reactivity");
   const allowed = Atom.make(true);
+  const people = Atom.make(
+    AsyncResult.success({
+      people: [
+        { personId: "rhea", displayName: "Rhea Kapoor" },
+        { personId: "meera", displayName: "Meera Shah" },
+      ],
+    }),
+  );
+  const askCards = new Map<string, Atom.Atom<unknown>>();
   state.canEdit = Atom.make(true).pipe(Atom.keepAlive);
   const canEdit = state.canEdit;
   return {
@@ -104,6 +119,21 @@ vi.mock(import("./kinClient"), async () => {
       connectionSendEdited: { label: "kin:connection:sendEdited", permissionAtom: () => canEdit },
       connectionSaveEdited: { label: "kin:connection:saveEdited", permissionAtom: () => canEdit },
       billsKeepRead: { label: "kin:bills:keepRead", permissionAtom: () => allowed },
+      people: () => people,
+      askCard: (target: { readonly input: { readonly askId: string } }) => {
+        const id = target.input.askId;
+        const known =
+          askCards.get(id) ??
+          Atom.make(() => {
+            state.askReads.push(id);
+            const ask = state.asks.get(id);
+            return AsyncResult.success(
+              ask === undefined ? { kind: "line" } : { kind: "card", ask: { askId: id, ...ask } },
+            );
+          });
+        askCards.set(id, known);
+        return known;
+      },
     },
     // Imported by the pages a card can open; no test here reaches them.
     refreshKinAgents: () => {},
@@ -135,6 +165,8 @@ function setup() {
   state.kept.length = 0;
   state.keepAnswers.length = 0;
   state.keepGate = null;
+  state.asks.clear();
+  state.askReads.length = 0;
   kinSendEditHold(kinSendEditHeldKey("env-1", KinPersonId.make("rhea"), "choice:m1"), null);
 }
 
@@ -842,5 +874,279 @@ describe("the bills card's Keep", () => {
     await expect
       .element(page.getByRole("button", { name: /that read cleanly$/ }))
       .not.toBeInTheDocument();
+  });
+});
+
+// Finance asks the owners to correct an invented client's payment: a protected, sealed action.
+const PAYMENT_LINE =
+  "Takes back the ₹1,18,000 payment and records ₹1,16,820 with the fee, in one step.";
+const paymentBlocks = {
+  v: 1,
+  show: [
+    {
+      type: "text",
+      text: "The bank shows ₹1,16,820 arrived, not ₹1,18,000.",
+      fallback: "The bank shows ₹1,16,820 arrived.",
+    },
+    {
+      type: "table",
+      rows: [
+        { label: "Invoice", value: "INV/26-27/004 · Juniper Cold Chain" },
+        { label: "Received", value: "₹1,16,820.00", was: "₹1,18,000.00" },
+        { label: "Platform fee", value: "₹1,180.00" },
+      ],
+      fallback: "Received ₹1,16,820.00 (was ₹1,18,000.00).",
+    },
+  ],
+  ask: [],
+  buttons: [
+    { id: "leave", label: "Leave it as recorded", does: "answer" },
+    {
+      id: "record",
+      label: "Record correction",
+      main: true,
+      does: { action: "payment.correct" },
+      protected: true,
+      line: PAYMENT_LINE,
+    },
+  ],
+  status: { text: "Owner or co-owner · due today" },
+};
+const oneAsk = (blocks: unknown, change: Record<string, unknown> = {}): KinWidget =>
+  asked({
+    chatId: "finance-rhea",
+    widgetId: "choice:a1",
+    messageId: "a1",
+    awaiting: [],
+    state: {
+      question: "Correct the Juniper Cold Chain payment?",
+      detail: "The bank shows ₹1,16,820 arrived, not ₹1,18,000.",
+      options: [
+        { optionId: "record", label: "Record correction" },
+        { optionId: "leave", label: "Leave it as recorded" },
+      ],
+      askId: "ask-1",
+      addressedTo: { kind: "owner_level" },
+      blocks,
+      answer: null,
+      ...change,
+    },
+  });
+
+describe("an ask card", () => {
+  it("an ask with a protected button draws one primary button, first in one row, with its facts line above it", async () => {
+    setup();
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1280, 800);
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+    };
+    await using screen = await render(view(oneAsk(paymentBlocks)));
+    await expect.element(screen.getByText("For owner or co-owner")).toBeVisible();
+    await expect.element(screen.getByText("Owner or co-owner · due today")).toBeVisible();
+    const record = page.getByRole("button", { name: "Record correction" });
+    const leave = page.getByRole("button", { name: "Leave it as recorded" });
+    await expect.element(record).toHaveClass("bg-primary");
+    await expect.element(leave).not.toHaveClass("bg-primary");
+    await expect.element(record).toHaveAccessibleDescription(PAYMENT_LINE);
+    const [main, quiet] = [record.element(), leave.element()].map((one) =>
+      one.getBoundingClientRect(),
+    );
+    const line = screen.getByText(PAYMENT_LINE).element().getBoundingClientRect();
+    // Main first, in one row with the quiet one, and the facts line read before either.
+    expect(main!.left).toBeLessThan(quiet!.left);
+    expect(main!.top).toBe(quiet!.top);
+    expect(line.bottom).toBeLessThanOrEqual(main!.top);
+    // The table's before and after are both there; the legacy detail is not drawn twice.
+    await expect.element(screen.getByText("₹1,18,000.00")).toBeVisible();
+    await expect.element(screen.getByText("₹1,16,820.00")).toBeVisible();
+    await userEvent.click(record);
+    expect(state.acted).toMatchObject([
+      { widgetId: "choice:a1", revision: 1, actionId: "choose", value: "record" },
+    ]);
+  });
+
+  it("a fill ask submits Rhea's typed amount", async () => {
+    setup();
+    const fill = {
+      v: 1,
+      show: [{ type: "text", text: "From their signed order.", fallback: "Signed order." }],
+      ask: [
+        {
+          type: "value",
+          id: "amount",
+          label: "Amount received",
+          value: "1,18,000",
+          format: "amount",
+          fallback: "Amount received",
+        },
+        { type: "value", id: "terms", label: "Payment terms", value: "30 days", fallback: "Terms" },
+      ],
+      buttons: [
+        { id: "save", label: "Save to Juniper Cold Chain", does: "submit", main: true },
+        { id: "not-now", label: "Not now", does: "answer" },
+      ],
+    };
+    await using _screen = await render(
+      view(
+        oneAsk(fill, {
+          addressedTo: { kind: "person", personId: "rhea" },
+          askedBy: "Finance asks",
+        }),
+      ),
+    );
+    await expect.element(page.getByText("For Rhea Kapoor")).toBeVisible();
+    const amount = page.getByLabelText("Amount received");
+    await expect.element(amount).toHaveValue("1,18,000");
+    await userEvent.clear(amount);
+    await userEvent.type(amount, "1,16,820");
+    await userEvent.click(page.getByRole("button", { name: "Save to Juniper Cold Chain" }));
+    expect(state.acted).toMatchObject([
+      {
+        widgetId: "choice:a1",
+        actionId: "submit",
+        value: { button: "save", values: { amount: "1,16,820", terms: "30 days" } },
+      },
+    ]);
+    await expect.element(page.getByLabelText("Amount received")).not.toBeInTheDocument();
+  });
+
+  it("a card with malformed blocks draws its legacy question and options", async () => {
+    setup();
+    // The same card with blocks this build draws them; malformed, it is today's card.
+    await using screen = await render(view(oneAsk(paymentBlocks)));
+    await expect.element(screen.getByText("For owner or co-owner")).toBeVisible();
+    await screen.rerender(view(oneAsk({ v: 1, show: "not blocks", buttons: [] })));
+    await expect.element(screen.getByText("Correct the Juniper Cold Chain payment?")).toBeVisible();
+    await expect
+      .element(screen.getByText("The bank shows ₹1,16,820 arrived, not ₹1,18,000."))
+      .toBeVisible();
+    for (const name of ["Record correction", "Leave it as recorded"])
+      await expect.element(page.getByRole("button", { name })).not.toHaveClass("bg-primary");
+    await expect.element(screen.getByText("For owner or co-owner")).not.toBeInTheDocument();
+  });
+});
+
+describe("an ended ask card", () => {
+  const closed = (change: Record<string, unknown>) => ({
+    ...oneAsk(paymentBlocks, change),
+    revision: 2,
+    closedAt: "2026-11-19T09:30:00.000Z",
+  });
+
+  it("keeps what was asked and says who chose it, and who is told, in two quiet lines", async () => {
+    setup();
+    await using screen = await render(
+      view(
+        closed({
+          answer: {
+            optionId: "record",
+            personId: "meera",
+            via: "tap",
+            emoji: null,
+            answeredAt: "2026-11-19T09:30:00.000Z",
+          },
+          decidedBy: { personId: "meera", name: "Meera Shah" },
+          outcome: { title: "Payment corrected", text: "Recorded ₹1,16,820 with the fee." },
+          toldTo: "Dispatch",
+        }),
+      ),
+    );
+    const question = page.getByRole("button", { name: "Correct the Juniper Cold Chain payment?" });
+    await expect.element(question).toHaveAttribute("aria-expanded", "false");
+    await expect
+      .element(
+        screen.getByText("Meera Shah chose “Record correction”. Recorded ₹1,16,820 with the fee."),
+      )
+      .toBeVisible();
+    await expect.element(screen.getByText("Dispatch is told Meera Shah answered.")).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Leave it as recorded" }))
+      .not.toBeInTheDocument();
+    await expect.element(screen.getByText("₹1,18,000.00")).not.toBeInTheDocument();
+    await userEvent.click(question);
+    await expect.element(question).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("an answer in words keeps the person's own words", async () => {
+    setup();
+    await using screen = await render(
+      view(
+        closed({
+          decidedBy: { personId: "rhea", name: "Rhea Kapoor" },
+          answerWords: "Leave it, the fee is theirs to cover.",
+          outcome: { title: "Answered", text: "Replied in words" },
+        }),
+      ),
+    );
+    await expect
+      .element(screen.getByRole("button", { name: "Correct the Juniper Cold Chain payment?" }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByText("You replied: “Leave it, the fee is theirs to cover.”"))
+      .toBeVisible();
+    await expect.element(screen.getByText("Replied in words")).not.toBeInTheDocument();
+  });
+});
+
+describe("an ask in Waiting on you", () => {
+  it("Waiting on you shows the ask's status, its main button and Open", async () => {
+    setup();
+    const widget = oneAsk(paymentBlocks);
+    state.asks.set("ask-1", { chatId: "finance-rhea", widget });
+    const item = {
+      waitingId: "waiting-1",
+      orgId: "org-1",
+      personId: "rhea",
+      chatId: "finance-rhea",
+      messageId: "a1",
+      widgetId: "choice:a1",
+      reason: "question",
+      createdAt: "2026-11-19T02:30:00.000Z",
+      resolvedAt: null,
+      resolution: null,
+      question: "Correct the Juniper Cold Chain payment?",
+      askId: "ask-1",
+      status: "Owner or co-owner",
+      ask: {
+        agent: "Finance",
+        default: null,
+        by: "2026-11-26T09:00:00.000Z",
+        revision: 1,
+        options: [
+          { optionId: "record", label: "Record correction" },
+          { optionId: "leave", label: "Leave it as recorded" },
+        ],
+      },
+    } as unknown as KinWaitingItem;
+    const ask = kinWaitingAskView(item, POSTED)!;
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <KinWaitingAsk
+          ask={ask}
+          item={item}
+          viewerPersonId={item.personId}
+          environmentId={EnvironmentId.make("env-1")}
+          onReread={() => {}}
+        />
+      </AppAtomRegistryProvider>,
+    );
+    await expect.element(screen.getByText("Owner or co-owner", { exact: true })).toBeVisible();
+    expect(screen.container.textContent).not.toContain("Told at");
+    // Short: the main button with its facts line, and Open for the whole card.
+    await expect.element(screen.getByText(PAYMENT_LINE)).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Record correction" }))
+      .toHaveClass("bg-primary");
+    await expect
+      .element(page.getByRole("button", { name: "Leave it as recorded" }))
+      .not.toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Open" }));
+    const dialog = page.getByRole("dialog");
+    await expect.element(dialog.getByText("For owner or co-owner")).toBeVisible();
+    await expect
+      .element(dialog.getByRole("button", { name: "Leave it as recorded" }))
+      .toBeVisible();
+    expect(state.askReads).toEqual(["ask-1"]);
   });
 });

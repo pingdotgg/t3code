@@ -24,6 +24,7 @@ import {
 import {
   formatKinTime,
   kinDirectory,
+  kinMeIn,
   kinWaitingBannerView,
   kinWaitingRowView,
   type KinDirectory,
@@ -43,6 +44,7 @@ import type {
   KinChatSummary,
   KinLeadsListResult,
   KinOrgId,
+  KinPersonId,
   KinWaitingItem,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -171,6 +173,7 @@ export function KinChatList() {
         <KinStandInLine className="px-2 py-1 text-xs text-muted-foreground" />
       )}
       <KinWaiting
+        meIn={(orgId) => kinMeIn(host, orgId)}
         waiting={view.waiting}
         waitsFor={view.waitsFor}
         chats={inbox.chats}
@@ -636,6 +639,8 @@ function KinRoomLine(props: {
  * that the viewer may see, to look at only.
  */
 function KinWaiting(props: {
+  /** The viewer's person in a company: who answers, which for an owner-level ask isn't the row's. */
+  readonly meIn: (orgId: string) => KinPersonId | null;
   readonly waiting: ReadonlyArray<KinWaitingItem>;
   readonly waitsFor: ReadonlyArray<KinWaitsForGroup>;
   readonly chats: ReadonlyArray<KinChatSummary>;
@@ -673,38 +678,51 @@ function KinWaiting(props: {
           {props.waiting.map((item) => {
             const row = kinWaitingRowView(item, props.chats, props.directory.agentNames);
             const ask = row.asking === null ? kinWaitingAskView(item, nowMs) : null;
-            return (
-              <li key={item.waitingId}>
-                <Link
-                  to="/kin/$environmentId/$orgId/$chatId"
-                  params={{
-                    environmentId: props.environmentId,
-                    orgId: item.orgId,
-                    chatId: item.chatId,
-                  }}
-                  search={item.messageId === null ? {} : { message: item.messageId }}
-                  className="flex flex-col gap-0.5 rounded-md px-2 py-1.5 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                >
-                  <span className="text-xs font-medium text-foreground">
-                    {row.label} · {row.chatTitle}
-                  </span>
+            const body = (
+              <>
+                <span className="text-xs font-medium text-foreground">
+                  {row.label} · {row.chatTitle}
+                </span>
+                {row.text === null && !row.opensChat ? null : (
                   <span className="line-clamp-2 text-xs text-muted-foreground">
                     {row.text ?? KIN_CHAT_COPY.openChatWith(row.chatTitle)}
                   </span>
-                  {row.excerpt === null ? null : (
-                    <span className="line-clamp-3 whitespace-pre-line text-xs text-foreground">
-                      {row.excerpt}
-                    </span>
-                  )}
-                  {row.asking === null ? null : (
-                    <span className="text-xs text-muted-foreground">{row.asking}</span>
-                  )}
-                  {item.reason === "approval" ? <ApproveOnPhone /> : null}
-                </Link>
+                )}
+                {row.excerpt === null ? null : (
+                  <span className="line-clamp-3 whitespace-pre-line text-xs text-foreground">
+                    {row.excerpt}
+                  </span>
+                )}
+                {row.asking === null ? null : (
+                  <span className="text-xs text-muted-foreground">{row.asking}</span>
+                )}
+                {item.reason === "approval" ? <ApproveOnPhone /> : null}
+              </>
+            );
+            return (
+              <li key={item.waitingId}>
+                {row.opensChat ? (
+                  <Link
+                    to="/kin/$environmentId/$orgId/$chatId"
+                    params={{
+                      environmentId: props.environmentId,
+                      orgId: item.orgId,
+                      chatId: item.chatId,
+                    }}
+                    search={item.messageId === null ? {} : { message: item.messageId }}
+                    className="flex flex-col gap-0.5 rounded-md px-2 py-1.5 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  >
+                    {body}
+                  </Link>
+                ) : (
+                  // A co-owner's owner-level ask lives in the owner's chat: answered here, not opened.
+                  <div className="flex flex-col gap-0.5 px-2 py-1.5">{body}</div>
+                )}
                 {ask === null ? null : (
                   <KinWaitingAsk
                     ask={ask}
                     item={item}
+                    viewerPersonId={props.meIn(item.orgId)}
                     environmentId={props.environmentId}
                     onReread={props.onReread}
                   />

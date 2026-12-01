@@ -137,7 +137,13 @@ it.effect(
           question, safe, asked_at, due_at, act_at, state)
         VALUES ('q-1', ${orgId}, ${finance}, ${rhea.personId}, ${chatId}, 'text',
           'Invented: which month?', 0, 0, 0, 0, 'open')`;
-      const question = { questionId: "q-1", widgetId: null, chatId, askedAt: 0 } as const;
+      const question = {
+        questionId: "q-1",
+        widgetId: null,
+        raiseWidgetId: null,
+        chatId,
+        askedAt: 0,
+      } as const;
 
       let turns = 0;
       const turn = Effect.fn("test.turn")(function* () {
@@ -247,7 +253,7 @@ it("every other check that a person said it themselves leaves out what a key sen
     ["team/KinTeam.ts", 1],
     ["pictures/picture.ts", 1],
     ["work/teamView.ts", 1],
-    ["questions/openQuestions.ts", 1],
+    ["questions/answerFromWords.ts", 1],
     ["questions/askPerson.ts", 1],
     ["connections/privateTurn.ts", 1],
   ] as const)

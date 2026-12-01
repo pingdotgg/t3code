@@ -25,7 +25,7 @@ import { turnChat } from "../lead/Audience.ts";
 import * as LeadAccess from "../lead/LeadAccess.ts";
 import * as Reach from "../lead/Reach.ts";
 import { MINUTE_MS } from "../durations.ts";
-import { awayBackOn, heldUntil, holdFor, holdLine } from "../triggers/quietHold.ts";
+import { awayBackOn, holdFor, holdLine } from "../triggers/quietHold.ts";
 import { textLocale, type TextClock } from "./companyProfile.ts";
 import { fieldList, parseFields } from "./lists.ts";
 import { canHearRecord } from "./recordComments.ts";
@@ -553,7 +553,10 @@ export const tellHolding = Effect.fn("KinAssignNotices.tell")(function* (
   notices: ReadonlyArray<AssignNotice>,
 ) {
   const told = new Set<string>();
-  const waits = new Map<string, Parameters<typeof heldUntil>[1]>();
+  const waits = new Map<
+    string,
+    { readonly at: number; readonly zone: string; readonly why: "quiet" | "off" | "away" }
+  >();
   if (notices.length === 0) return { told, waits };
   const sql = yield* SqlClient.SqlClient;
   const repo = yield* Effect.serviceOption(KinChatRepository);

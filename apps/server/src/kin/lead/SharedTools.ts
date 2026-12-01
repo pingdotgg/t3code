@@ -131,12 +131,7 @@ export const MONEY_IN_CHECK_REFUSAL =
 export const SHARED_TOOLS = {
   kin_chat_post: inTurnChat,
   kin_widget_upsert: inTurnChat,
-  // These three take no chat: they go to the turn's own chat, and `destination` checks it.
   kin_ask: "allowed",
-  // Closes a question to the person in the turn's chat; only its asker withdraws one.
-  kin_ask_close: "allowed",
-  // Checked against everyone behind the turn, in its own transaction (`askPerson`).
-  kin_ask_person: "allowed",
   kin_send: "allowed",
   kin_skip: "allowed",
   kin_react: "allowed",
@@ -233,6 +228,7 @@ export const SHARED_TOOLS = {
   // Defining a list, payments and the company profile are the owner's (design 9.3, 4.9).
   list_define: "refused",
   payment_record: "refused",
+  money_propose: "refused",
   // Figures and dates of the money lines every person behind the turn sees, such as their
   // project's; the bank, budgets and the company's own figures stay the owner's.
   // The company's stage names: no deal, figure or client in them.

@@ -1,9 +1,11 @@
 // Loaded first: the chat and trigger modules import each other.
-import "../chat/KinChatService.ts";
+import * as ChatService from "../chat/KinChatService.ts";
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
+  KIN_CHOICE_CARD_ACTION,
+  KinWidgetId,
   KinAgentId,
   KinChatError,
   KinOrgId,
@@ -23,6 +25,9 @@ import * as TestClock from "effect/testing/TestClock";
 import { ServerConfig } from "../../config.ts";
 import type { McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
+import * as ChatHub from "../chat/KinChatHub.ts";
+import * as ChatRepository from "../chat/KinChatRepository.ts";
+import * as ChoiceCard from "../widgets/choiceCard.ts";
 import { KinIdentity } from "../chat/KinIdentity.ts";
 import * as KinEventQueue from "../lead/KinEventQueue.ts";
 import { KinLevelGate } from "../lead/LevelGate.ts";
@@ -70,21 +75,21 @@ const identity = Layer.mock(KinIdentity)({
       threadId: ThreadId.make("lead-thread"),
     }),
 });
-// Kin's card for one person, stored and bound in one transaction, as the chat service does; held
-// with nothing posted while the company has quiet hours set.
+// Kin's card for one person, stored and bound in one transaction, as the chat service does.
 const gate = Layer.unwrap(
-  Effect.map(SqlClient.SqlClient, (sql) =>
+  Effect.map(Effect.all([SqlClient.SqlClient, ChatService.KinChatService]), ([sql, chat]) =>
     Layer.mock(KinLevelGate)({
       askTo: (_agent, personId, input, bind) =>
         Effect.gen(function* () {
-          const [quiet] = yield* sql<{ on: number }>`SELECT quiet_hours_json != '{}' AS "on"
-            FROM kin_trigger_settings WHERE org_id = ${orgId}`;
-          if (quiet?.on === 1) {
-            yield* bind(null);
-            return { _tag: "held" } as never;
-          }
+          if (input.revise !== undefined)
+            return yield* chat.reviseChoice({
+              orgId,
+              ...input.revise,
+              state: ChoiceCard.choiceCardState(input),
+              rebind: bind,
+            });
           const widgetId = `choice:${input.clientMessageId}`;
-          const state = { question: input.question, detail: input.detail ?? null, answer: null };
+          const state = ChoiceCard.choiceCardState(input);
           const [{ seq }] = (yield* sql<{ seq: number }>`SELECT 1000 + COUNT(*) AS seq
             FROM kin_widgets`) as [{ seq: number }];
           yield* sql`INSERT INTO kin_messages (message_id, org_id, chat_id, seq, author_kind,
@@ -99,8 +104,8 @@ const gate = Layer.unwrap(
             VALUES (${widgetId}, ${orgId}, ${input.chatId}, ${`card-${widgetId}`}, 'native',
               'choice', 1, ${JSON.stringify(state)}, ${JSON.stringify([personId])}, ${at})
             ON CONFLICT DO NOTHING`;
-          yield* bind({ widgetId } as never);
-          return { widgetId } as never;
+          yield* bind({ widgetId, revision: 1 } as never);
+          return { widgetId, revision: 1 } as never;
         }).pipe(sql.withTransaction, Effect.orDie),
       closeReplaced: (_agent, widgetIds) =>
         Effect.forEach(
@@ -110,7 +115,12 @@ const gate = Layer.unwrap(
     }),
   ),
 );
-const layer = Layer.mergeAll(KinRecords.layer, identity, gate).pipe(
+const layer = Layer.mergeAll(
+  KinRecords.layer,
+  gate.pipe(Layer.provideMerge(ChatService.layer)),
+).pipe(
+  Layer.provideMerge(identity),
+  Layer.provideMerge(ChatHub.layer.pipe(Layer.provideMerge(ChatRepository.layer))),
   Layer.provideMerge(KinEventQueue.layer),
   Layer.provideMerge(KinPersistence.layer),
   Layer.provideMerge(Sqlite.layerMemory),
@@ -179,14 +189,20 @@ type Road = {
   readonly outside?: true;
 };
 /** A turn woken by one person's message, or (`body` null) by Kin's own pulse; returns its event. */
-const turn = (body: string | null, who: "owner" | "mate" = "owner", how: Road = {}) =>
+const turn = (
+  body: string | null,
+  who: "owner" | "mate" | "mate alone" = "owner",
+  how: Road = {},
+) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const n = ++turns;
     const [personId, chatId, memberId, audience] =
       who === "owner"
         ? [ownerId, "lead-chat", "lead-chat-owner", "owner_only"]
-        : [mateId, "team-chat", "team-chat-mate", "shared"];
+        : who === "mate"
+          ? [mateId, "team-chat", "team-chat-mate", "shared"]
+          : [mateId, "mate-chat", "mate-chat-mate", "owner_only"];
     yield* sql`UPDATE kin_wakeups SET status = 'completed' WHERE status = 'running'`;
     yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, thread_id, model, started_at,
         status, event_ids, audience)
@@ -242,8 +258,9 @@ const cards = Effect.gen(function* () {
   }>`
     SELECT w.widget_id AS "widgetId", w.chat_id AS "chatId", w.awaiting_json AS awaiting,
       json_extract(w.state_json, '$.detail') AS detail,
-      json_extract(c.patch_json, '$.recordId') AS "recordId"
-    FROM kin_profile_changes c JOIN kin_widgets w ON w.widget_id = c.widget_id
+      json_extract(e.value, '$.recordId') AS "recordId"
+    FROM kin_profile_changes c JOIN kin_widgets w ON w.widget_id = c.widget_id,
+      json_each(COALESCE(json_extract(c.patch_json, '$.entries'), json_array(json(c.patch_json)))) e
     WHERE substr(c.change_id, 1, 3) = 'uf_' AND w.closed_at IS NULL AND c.applied_at IS NULL
       AND c.declined_at IS NULL
     ORDER BY c.rowid`;
@@ -259,6 +276,82 @@ const answer = (widgetId: string, personId: KinPersonId, confirmed: boolean) =>
   Effect.flatMap(Clock.currentTimeMillis, (now) =>
     answerUnconfirmed({ orgId, widgetId, personId, confirmed, via: "tap", now }),
   );
+
+it.effect("ten clients in one wake share a revisioned card", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const records = yield* KinRecords.KinRecords;
+    const sql = yield* SqlClient.SqlClient;
+    const chat = yield* ChatService.KinChatService;
+    const clients = yield* Effect.forEach(
+      Array.from({ length: 10 }, (_, i) => i + 1),
+      (i) =>
+        records.create(
+          orgId,
+          { actor: { _tag: "person", personId: ownerId }, via: "owner" },
+          {
+            list: "clients",
+            originKey: `batch-${i}`,
+            owner: { _tag: "person", personId: ownerId },
+            title: `Invented Client ${i}`,
+          },
+        ),
+    );
+    const sourceEventId = yield* turn(null);
+    for (const [
+      index,
+      {
+        row: { key },
+      },
+    ] of clients.entries())
+      yield* LeadWork.update(scope, { key, sourceEventId, terms: `Net ${index + 10}` });
+    const [batch, ...otherCards] = yield* sql<{
+      widgetId: string;
+      revision: number;
+      detail: string;
+    }>`
+      SELECT widget_id AS "widgetId", revision, json_extract(state_json, '$.detail') AS detail
+      FROM kin_widgets WHERE type = 'choice' AND closed_at IS NULL`;
+    assert.lengthOf(otherCards, 0);
+    assert.lengthOf(
+      yield* sql<{ revision: number }>`SELECT base_rev AS revision
+          FROM kin_profile_changes, json_each(patch_json, '$.entries')
+          WHERE widget_id = ${batch!.widgetId} AND base_rev = ${batch!.revision}`,
+      10,
+    );
+    for (const [
+      index,
+      {
+        row: { key },
+      },
+    ] of clients.entries()) {
+      assert.include(batch!.detail, key);
+      assert.include(batch!.detail, `Terms: Net ${index + 10}`);
+    }
+    const old = yield* chat
+      .act([{ _tag: "person", orgId, personId: ownerId }], {
+        widgetId: KinWidgetId.make(batch!.widgetId),
+        revision: 1,
+        clientActionId: "stale-use-it",
+        actionId: KIN_CHOICE_CARD_ACTION,
+        value: "option-1",
+      })
+      .pipe(Effect.flip);
+    assert.isTrue(isChatError(old) && old.reason === "widget_changed");
+    for (const {
+      row: { key },
+    } of clients)
+      assert.isNull((yield* stored(key)).field("terms"));
+    assert.strictEqual((yield* answer(batch!.widgetId, ownerId, true))?.title, "Saved");
+    for (const [
+      index,
+      {
+        row: { key },
+      },
+    ] of clients.entries())
+      assert.strictEqual((yield* stored(key)).field("terms"), `Net ${index + 10}`);
+  }).pipe(Effect.provide(layer)),
+);
 
 it.effect("an agent's printed client detail goes straight in only as a person typed it", () =>
   Effect.gen(function* () {
@@ -379,7 +472,7 @@ it.effect("an agent's printed client detail goes straight in only as a person ty
     });
     assert.isDefined(later.unconfirmed);
     assert.strictEqual((yield* stored("C-2")).gstin, OLD);
-    // The same change to two clients in one wake-up waits on each, on its own card.
+    // The same change to two clients in one wake-up waits on one card.
     const both = yield* LeadWork.updateMany(scope, {
       keys: ["C-1", "C-4"],
       sourceEventId: yield* turn(null),
@@ -387,13 +480,16 @@ it.effect("an agent's printed client detail goes straight in only as a person ty
       heardFrom: "their group mail of 3 Nov",
     });
     assert.lengthOf(both.entries ?? [], 2);
+    const bothIds = new Set<string>();
     for (const key of ["C-1", "C-4"]) {
       const { row } = yield* stored(key);
       const mine = (yield* cards).filter((card) => card.recordId === row.recordId);
       assert.lengthOf(mine, 1, key);
+      bothIds.add(mine[0]!.widgetId);
       assert.include(mine[0]?.detail, "Terms: Net 30", key);
       assert.isDefined((yield* LeadWork.get(scope, { key })).unconfirmed, key);
     }
+    assert.lengthOf([...bothIds], 1);
     // record_create on an existing client proposes its untyped tax number and leaves the field.
     const existing = yield* LeadWork.create(scope, {
       sourceEventId: yield* turn("Add the client from that mail"),
@@ -429,7 +525,7 @@ it.effect(
       });
       assert.strictEqual(
         first.unconfirmed,
-        `Not saved, and nothing on Invented Harbourline changed: no one here typed GSTIN "${NEW}", so Rhea confirms it on a card Kin showed them. Until they tap Use it, invoices and quotes print what they had. Say in one line that it needs Rhea's confirmation; never say it is added or on the record, or give it as Invented Harbourline's.`,
+        `On the card Kin showed Rhea: C-1. Not saved: GSTIN "${NEW}". Until Rhea taps Use it, invoices and quotes print what they had; never say it is added or on the record, or give it as Invented Harbourline's.`,
       );
       // The same value again, in a later turn, asks nothing more.
       yield* LeadWork.update(scope, {
@@ -584,20 +680,6 @@ it.effect(
         assert.notStrictEqual(anew?.widgetId, gone?.widgetId);
         assert.deepStrictEqual(JSON.parse(anew!.awaiting), [ownerId]);
       }
-      // A newer value that can't be shown now waits with no card; the person keeps the card they had.
-      const [shown] = yield* open;
-      yield* sql`UPDATE kin_trigger_settings SET quiet_hours_json = '{"weekdays":"22:00-07:00"}'`;
-      yield* LeadWork.update(scope, {
-        key: "C-3",
-        sourceEventId: yield* turn(null),
-        terms: "Net 60",
-      });
-      yield* sql`UPDATE kin_trigger_settings SET quiet_hours_json = '{}'`;
-      assert.deepStrictEqual(
-        (yield* open).map((one) => one.widgetId),
-        [shown!.widgetId],
-      );
-      assert.include((yield* LeadWork.get(scope, { key: "C-3" })).unconfirmed?.[0], '"Net 60"');
       // Only the exact value is the card's: 15% since 1.5% was asked is a change, so it refuses.
       yield* LeadWork.update(scope, {
         key: "C-2",
@@ -810,5 +892,123 @@ it.effect(
       // A teammate's turn reads no waiting values.
       yield* turn("What is Saltmarsh's GSTIN?", "mate");
       assert.isUndefined((yield* LeadWork.get(scope, { key: "C-4" })).unconfirmed);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "after reading outside text, a value for a co-owner's card in another chat is kept nowhere",
+  () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      // Saltmarsh is Meera's, now a co-owner: she confirms it, in her own chat with the lead.
+      yield* sql`UPDATE kin_people SET access = 'co_owner' WHERE person_id = ${mateId}`;
+      const rows = sql`SELECT 1 FROM kin_profile_changes WHERE org_id = ${orgId}`;
+      for (const set of [{ gstin: NEW }, { address: `Unit 9, ${"Long Quay Road ".repeat(50)}` }]) {
+        const result = yield* LeadWork.update(scope, {
+          key: "C-4",
+          sourceEventId: yield* turn("Use the details from their mail", "owner", {
+            outside: true,
+          }),
+          ...set,
+        });
+        assert.lengthOf(yield* rows, 0);
+        assert.lengthOf(yield* cards, 0);
+        assert.include(result.unconfirmed ?? "", "can't carry information from outside");
+      }
+      assert.strictEqual((yield* stored("C-4")).gstin, OLD);
+      // Nor does a later turn read a value from it.
+      yield* turn(null);
+      assert.isUndefined((yield* LeadWork.get(scope, { key: "C-4" })).unconfirmed);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "a value proposed after reading outside text is read only in the chat it was proposed in",
+  () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      // Meera is a co-owner now, with her own chat with the lead that only she reads.
+      yield* sql`UPDATE kin_people SET access = 'co_owner' WHERE person_id = ${mateId}`;
+      yield* sql`INSERT INTO kin_chats (chat_id, org_id, kind, direct_key, last_seq, created_at)
+        VALUES ('mate-chat', ${orgId}, 'direct', 'mate:lead', 0, ${at})`;
+      yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind,
+          person_id, role, joined_at)
+        VALUES ('mate-chat-mate', ${orgId}, 'mate-chat', 'person', ${mateId}, 'owner', ${at})`;
+      yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind,
+          agent_id, role, joined_at)
+        VALUES ('mate-chat-lead', ${orgId}, 'mate-chat', 'agent', ${lead}, 'member', ${at})`;
+      // In Rhea's own chat, after reading the web: proposed to her there, on a card and not.
+      yield* LeadWork.update(scope, {
+        key: "C-1",
+        sourceEventId: yield* turn("Use the details from their site", "owner", { outside: true }),
+        gstin: NEW,
+        address: `Unit 9, ${"Long Quay Road ".repeat(50)}`,
+      });
+      assert.lengthOf(yield* cards, 1);
+      const lines = (who: "owner" | "mate alone") =>
+        Effect.gen(function* () {
+          yield* turn("What does Harbourline have?", who);
+          return (yield* LeadWork.get(scope, { key: "C-1" })).unconfirmed ?? [];
+        });
+      assert.isTrue((yield* lines("owner")).some((line) => line.includes(NEW)));
+      // Meera's own chat, owner-level too, reads none of it.
+      assert.deepStrictEqual(yield* lines("mate alone"), []);
+      // Nor once Rhea says no to it.
+      const [card] = yield* cards;
+      yield* answer(card!.widgetId, ownerId, false);
+      assert.isTrue(
+        (yield* lines("owner")).some((line) => line.startsWith("Declined") && line.includes(NEW)),
+      );
+      assert.deepStrictEqual(yield* lines("mate alone"), []);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "a value proposed after an outside read stays where it was made when a later card copies it",
+  () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE kin_people SET access = 'co_owner' WHERE person_id = ${mateId}`;
+      yield* sql`INSERT INTO kin_chats (chat_id, org_id, kind, direct_key, last_seq, created_at)
+        VALUES ('mate-chat', ${orgId}, 'direct', 'mate:lead', 0, ${at})`;
+      yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind,
+          person_id, role, joined_at)
+        VALUES ('mate-chat-mate', ${orgId}, 'mate-chat', 'person', ${mateId}, 'owner', ${at})`;
+      yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind,
+          agent_id, role, joined_at)
+        VALUES ('mate-chat-lead', ${orgId}, 'mate-chat', 'agent', ${lead}, 'member', ${at})`;
+      // After reading the web, a GSTIN for Rhea's card; then, in a turn that read nothing, an
+      // address, and the new card carries the GSTIN along.
+      yield* LeadWork.update(scope, {
+        key: "C-1",
+        sourceEventId: yield* turn("Use the number from their site", "owner", { outside: true }),
+        gstin: NEW,
+      });
+      const dock = "Invented 7 Dock Road";
+      yield* LeadWork.update(scope, {
+        key: "C-1",
+        sourceEventId: yield* turn(null),
+        address: dock,
+      });
+      const [card, ...others] = yield* cards;
+      assert.lengthOf(others, 0);
+      assert.include(card!.detail, NEW);
+      const lines = (who: "owner" | "mate alone") =>
+        Effect.gen(function* () {
+          yield* turn("What does Harbourline have?", who);
+          return (yield* LeadWork.get(scope, { key: "C-1" })).unconfirmed ?? [];
+        });
+      // Meera's own chat reads neither the copied value nor the one it rode with.
+      assert.deepStrictEqual(yield* lines("mate alone"), []);
+      const rhea = yield* lines("owner");
+      assert.isTrue(rhea.some((line) => line.includes(NEW)));
+      assert.isTrue(rhea.some((line) => line.includes(dock)));
+      // Rhea's tap still writes both.
+      yield* answer(card!.widgetId, ownerId, true);
+      assert.strictEqual((yield* stored("C-1")).gstin, NEW);
+      assert.strictEqual((yield* stored("C-1")).field("address"), dock);
     }).pipe(Effect.provide(layer)),
 );
