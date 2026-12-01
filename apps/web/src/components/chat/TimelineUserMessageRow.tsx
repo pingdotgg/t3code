@@ -562,19 +562,21 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     senderRef !== null &&
     (row.message.linkedSender === undefined || linkedSenderEnvironment !== null);
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
-  const annotationScreenshotIds = new Set(
+  const annotationImages = new Map(
     resolvedContext.records.flatMap((candidate) => {
       const record = asKnownContextRecord(candidate);
-      const image =
-        record?.kind === "preview-annotation"
-          ? resolvePreviewAnnotationImage({
-              record,
-              recordsById: resolvedContext.recordsById,
-              userImages,
-            })
-          : null;
-      return image ? [image.id] : [];
+      if (record?.kind !== "preview-annotation") return [];
+      const image = resolvePreviewAnnotationImage({
+        record,
+        recordsById: resolvedContext.recordsById,
+        userImages,
+        legacy: row.message.context === undefined,
+      });
+      return image ? [[record.contextId, image] as const] : [];
     }),
+  );
+  const annotationScreenshotIds = new Set(
+    Array.from(annotationImages.values(), (image) => image.id),
   );
   const isAnnotationScreenshot = (image: { readonly id: string }) =>
     annotationScreenshotIds.has(image.id);
@@ -756,11 +758,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       return null;
     const annotationImage =
       record?.kind === "preview-annotation"
-        ? resolvePreviewAnnotationImage({
-            record,
-            recordsById: resolvedContext.recordsById,
-            userImages,
-          })
+        ? (annotationImages.get(record.contextId) ?? null)
         : null;
     const attachment =
       record?.kind === "image"

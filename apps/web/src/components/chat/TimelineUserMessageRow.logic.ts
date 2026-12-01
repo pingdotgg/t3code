@@ -11,11 +11,12 @@ export function userMessageFileLabel(
   return file.source?._tag === "pasted-text" ? resolve(msg("Pasted text")) : file.name;
 }
 
-/** An annotation owns only the screenshot its record names, or, for older records, its own file name. */
+/** An annotation owns only the screenshot its record names; messages from before structured context matched by file name. */
 export function resolvePreviewAnnotationImage(input: {
   record: Extract<KnownComposerContextRecord, { kind: "preview-annotation" }>;
   recordsById: ReadonlyMap<string, ComposerContextRecord>;
   userImages: ReadonlyArray<ChatImageAttachment>;
+  legacy: boolean;
 }): ChatImageAttachment | null {
   if (input.record.screenshotContextId) {
     const screenshotRecord = asKnownContextRecord(
@@ -25,6 +26,7 @@ export function resolvePreviewAnnotationImage(input: {
       ? (input.userImages.find((image) => image.id === screenshotRecord.attachmentId) ?? null)
       : null;
   }
+  if (!input.legacy) return null;
   return (
     input.userImages.find(
       (image) => image.name === `preview-annotation-${input.record.annotationId}.png`,
