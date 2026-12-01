@@ -5168,7 +5168,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
                 AND json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
                 AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
-                -- Existing scheduler arms use limit-arm IDs. Honor explicit recovery choices.
+                -- A workflow step keeps explicit recovery choices; scheduler arms carry limit-arm IDs.
                 AND (
                   json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1
                   OR json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE 'limit-arm:%'

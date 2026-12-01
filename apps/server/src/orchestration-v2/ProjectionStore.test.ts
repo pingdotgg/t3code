@@ -9215,159 +9215,6 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
-  it.effect("keeps workflow-owned failed steps out of thread-level automatic recovery", () =>
-    Effect.gen(function* () {
-      const store = yield* ProjectionStore.ProjectionStoreV2;
-      const now = yield* DateTime.now;
-      const reset = DateTime.add(now, { minutes: 10 });
-      const resetAt = DateTime.formatIso(reset);
-      const results = [];
-
-      for (const owner of ["standalone", "workflow"] as const) {
-        const threadId = yield* addRolledBackRecoveryCandidate(`limit-owner:${owner}`);
-        const {
-          thread,
-          runs: [run],
-        } = yield* store.getThreadProjection(threadId);
-        if (!run) return yield* Effect.die("Missing fixture run");
-        const ownedThread =
-          owner === "standalone"
-            ? thread
-            : {
-                ...thread,
-                createdBy: "system" as const,
-                creationSource: "server" as const,
-                lineage: { ...thread.lineage, workflowStep: true },
-                workflowRun: {
-                  environmentId: EnvironmentId.make("environment:workflow-fixture"),
-                  runId: "workflow-run-fixture",
-                  workflow: "fixture",
-                  step: "agent",
-                },
-              };
-        yield* store.apply({
-          id: EventId.make(`limit-owner:${owner}:metadata`),
-          type: "thread.metadata-updated",
-          threadId,
-          occurredAt: now,
-          payload: ownedThread,
-        });
-        yield* store.apply({
-          id: EventId.make(`limit-owner:${owner}:failed`),
-          type: "run.updated",
-          threadId,
-          occurredAt: now,
-          payload: { ...run, status: "failed", completedAt: now },
-        });
-        yield* store.apply({
-          id: EventId.make(`limit-owner:${owner}:error`),
-          type: "turn-item.updated",
-          threadId,
-          occurredAt: now,
-          payload: {
-            id: TurnItemId.make(`limit-owner:${owner}:error`),
-            threadId,
-            runId: run.id,
-            nodeId: run.rootNodeId,
-            providerThreadId: null,
-            providerTurnId: null,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: 2,
-            status: "failed",
-            title: "Usage limit reached",
-            startedAt: now,
-            completedAt: now,
-            updatedAt: now,
-            type: "error",
-            failure: {
-              class: "usage_limit",
-              message: "Limit reached",
-              resetAt,
-              code: null,
-              retryable: null,
-            },
-          },
-        });
-        const fresh = (yield* store.getLimitRecoveryCandidates({
-          now,
-          autoResume: true,
-          snooze: false,
-        })).find((candidate) => candidate.id === threadId);
-        const arm = fresh ? limitRecoveryCommand(fresh, true, DateTime.toEpochMillis(now)) : null;
-        // Represent a durable arm from a previously running server, even if now filtered.
-        const before = (yield* store.getThreadProjection(threadId)).thread;
-        yield* store.apply({
-          id: EventId.make(`limit-owner:${owner}:armed`),
-          type: "thread.metadata-updated",
-          threadId,
-          occurredAt: now,
-          payload: {
-            ...before,
-            limitRecovery: {
-              runId: run.id,
-              resetAt,
-              autoResume: true,
-              snooze: false,
-              requestId: CommandId.make(
-                `limit-arm:${threadId}:${run.id}:${DateTime.toEpochMillis(reset)}`,
-              ),
-            },
-          },
-        });
-        const due = (yield* store.getLimitRecoveryCandidates({
-          now: reset,
-          autoResume: true,
-          snooze: false,
-        })).find((candidate) => candidate.id === threadId);
-        const resume = due ? limitRecoveryCommand(due, true, DateTime.toEpochMillis(reset)) : null;
-        const afterArm = (yield* store.getThreadProjection(threadId)).thread;
-        const explicitRecovery = afterArm.limitRecovery;
-        if (!explicitRecovery) return yield* Effect.die("Missing durable arm");
-        yield* store.apply({
-          id: EventId.make(`limit-owner:${owner}:explicit`),
-          type: "thread.metadata-updated",
-          threadId,
-          occurredAt: now,
-          payload: {
-            ...afterArm,
-            limitRecovery: { ...explicitRecovery, requestId: CommandId.make(`explicit:${owner}`) },
-          },
-        });
-        const manualDue = (yield* store.getLimitRecoveryCandidates({
-          now: reset,
-          autoResume: false,
-          snooze: false,
-        })).find((candidate) => candidate.id === threadId);
-        const manual = manualDue
-          ? limitRecoveryCommand(manualDue, false, DateTime.toEpochMillis(reset))
-          : null;
-        results.push({
-          owner,
-          arm: arm?.type ?? null,
-          resume: resume?.type ?? null,
-          manual: manual?.type ?? null,
-        });
-        yield* store.apply({
-          id: EventId.make(`limit-owner:${owner}:cleanup`),
-          type: "thread.deleted",
-          threadId,
-          occurredAt: now,
-          payload: { ...afterArm, deletedAt: now },
-        });
-      }
-
-      assert.deepEqual(results, [
-        {
-          owner: "standalone",
-          arm: "thread.metadata.update",
-          resume: "message.dispatch",
-          manual: "message.dispatch",
-        },
-        { owner: "workflow", arm: null, resume: null, manual: "message.dispatch" },
-      ]);
-    }),
-  );
   it.effect("projects only the latest failed root turn's limit into SQL and memory shells", () =>
     Effect.gen(function* () {
       const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -9644,6 +9491,37 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         now: reset,
       })).find((row) => row.id === threadId)!;
       assert.deepEqual(due.limitRecovery, recovery);
+      // A workflow step resumes through its workflow: only an explicit choice recovers it.
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.lineage.workflowStep', json('true'))
+        WHERE thread_id = ${threadId}`;
+      assert.strictEqual(yield* store.getLimitRecoveryWakeAt(now), DateTime.toEpochMillis(reset));
+      assert.isDefined(
+        (yield* store.getLimitRecoveryCandidates({ ...recoveryOptions, now: reset })).find(
+          (row) => row.id === threadId,
+        ),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.limitRecovery.requestId', 'limit-arm:legacy')
+        WHERE thread_id = ${threadId}`;
+      assert.isNull(yield* store.getLimitRecoveryWakeAt(now));
+      assert.isUndefined(
+        (yield* store.getLimitRecoveryCandidates({ ...recoveryOptions, now: reset })).find(
+          (row) => row.id === threadId,
+        ),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_remove(payload_json, '$.limitRecovery')
+        WHERE thread_id = ${threadId}`;
+      assert.isUndefined(
+        (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: true })).find(
+          (row) => row.id === threadId,
+        ),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(json_remove(payload_json, '$.lineage.workflowStep'),
+          '$.limitRecovery', json(${encodeUnknownJsonString(recovery)}))
+        WHERE thread_id = ${threadId}`;
       yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
         (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
         VALUES ('limit-shell:pending-request', ${threadId}, ${original.rootNodeId}, 'approval', 'pending', ${DateTime.formatIso(now)}, '{}')`;
