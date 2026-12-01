@@ -10,7 +10,7 @@
           "name": "Text",
           "position": {
             "scale": 8.5,
-            "translation-in-points": [0, 0]
+            "translation-in-points": [0, -34]
           }
         }
       ],
@@ -21,6 +21,27 @@
       "translucency": {
         "enabled": true,
         "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "glass": false,
+          "image-name": "team-badge.svg",
+          "name": "Team Badge",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [0, 354]
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
       }
     }
   ],
