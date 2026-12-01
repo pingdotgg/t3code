@@ -156,8 +156,12 @@ function writeJsonRpcNotification(method: string, params: unknown): void {
   process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", method, params })}\n`);
 }
 
+// SIGINT and `_test/exit` still end the process when T3_ACP_IGNORE_SIGTERM disables the exit below.
+const exitProcess = process.exit.bind(process);
+
 if (ignoreSigterm) {
-  // Also outlive stdin EOF, as a busy agent does, so only SIGKILL ends it.
+  // Also outlive stdin EOF, as a busy agent does: the runtime's exit when the program ends (and
+  // the SIGTERM it would handle) does nothing, so only SIGKILL, SIGINT or `_test/exit` end it.
   process.on("SIGTERM", () => {});
   process.exit = (() => undefined) as typeof process.exit;
   // @effect-diagnostics-next-line globalTimers:off - Only keeps the process alive; no Effect runs here.
@@ -169,7 +173,7 @@ if (ignoreSigterm) {
 }
 
 process.once("SIGINT", () => {
-  process.exit(0);
+  exitProcess(0);
 });
 
 function configOptions(): ReadonlyArray<AcpSchema.SessionConfigOption> {
@@ -2135,7 +2139,7 @@ const program = Effect.gen(function* () {
       ? Effect.sync(() => {
           const code =
             typeof params === "object" && params !== null ? Reflect.get(params, "code") : undefined;
-          process.exit(typeof code === "number" ? code : 19);
+          exitProcess(typeof code === "number" ? code : 19);
         })
       : Effect.void,
   );
