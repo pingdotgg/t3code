@@ -421,21 +421,28 @@ const drawAgain = Effect.fn("KinCardAnswers.drawAgain")(function* (
 ) {
   if (fresh === undefined) return;
   const chat = yield* KinChatService;
-  const again = yield* (yield* KinConnections).freshAsk(orgId, fresh, now);
-  if (again === undefined) return;
-  if (again.open !== undefined) return yield* again.open;
-  const drawn = yield* chat.ask(again.agent, {
-    chatId: again.chatId,
-    clientMessageId: `kin-connection-ask:${again.askId}`,
-    question: again.card.question,
-    detail: again.card.detail,
-    options: [
-      { label: "Confirm", kind: "yes" },
-      { label: "Cancel", kind: "no" },
-    ],
-    send: again.card.send,
-  });
-  yield* again.bind(drawn.widgetId);
+  const connections = yield* KinConnections;
+  const sql = yield* SqlClient.SqlClient;
+  // The fresh proposal and its card commit together, or neither does.
+  return yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const again = yield* connections.freshAsk(orgId, fresh, now);
+      if (again === undefined) return;
+      if (again.open !== undefined) return yield* again.open;
+      const drawn = yield* chat.ask(again.agent, {
+        chatId: again.chatId,
+        clientMessageId: `kin-connection-ask:${again.askId}`,
+        question: again.card.question,
+        detail: again.card.detail,
+        options: [
+          { label: "Confirm", kind: "yes" },
+          { label: "Cancel", kind: "no" },
+        ],
+        send: again.card.send,
+      });
+      yield* again.bind(drawn.widgetId);
+    }),
+  );
 });
 
 /**

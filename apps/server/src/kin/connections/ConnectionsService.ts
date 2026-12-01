@@ -5459,7 +5459,16 @@ const make = Effect.gen(function* () {
               about: [],
               ...(stale.row.outsideFrom === null ? {} : { outside: stale.row.outsideFrom }),
               card,
-            }).pipe(Effect.andThen(settled(orgId, stale.row.askId)), sql.withTransaction, settle),
+            }).pipe(
+              Effect.andThen(settled(orgId, stale.row.askId)),
+              sql.withTransaction,
+              // A card that can't open takes its fresh proposal with it.
+              Effect.tapError(() =>
+                sql`DELETE FROM kin_connection_asks WHERE org_id = ${orgId} AND ask_id = ${askId}
+                    AND widget_id IS NULL AND state = 'open'`.pipe(Effect.orDie),
+              ),
+              settle,
+            ),
           }),
     };
   }, settle);

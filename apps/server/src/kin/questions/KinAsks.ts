@@ -758,8 +758,10 @@ const make = Effect.gen(function* () {
     // A confined turn learns nothing of asks in chats it can't read: it sees only its own chat's.
     const confined = outside !== undefined || privatePerson !== null;
     const seen = confined ? sql`AND chat_id = ${asked}` : sql``;
-    // Only an agent's own asks count against its five: Kin's and the host's never do.
-    const counted = sql`AND ${sql.literal(madeByAgent)}`;
+    // Kin's own cards never count against an agent's five, nor a connection's Confirm card.
+    const counted = sql`AND ${sql.literal(agentsOwn)} AND NOT EXISTS (SELECT 1 FROM kin_card_plans p
+      WHERE p.org_id = kin_asks.org_id AND p.widget_id = kin_asks.widget_id
+        AND json_extract(p.plan_json, '$.kind') = 'mail_send')`;
     // An ask replaces only asks made the same way: no agent's ask replaces a host-made card.
     const sameMaker = kin
       ? sql`AND json_extract(request_key, '$[0]') IN ('kin', 'kin-told')`
@@ -778,9 +780,10 @@ const make = Effect.gen(function* () {
           `This ask was dismissed. Ask again on or after ${day(dismissed.until)}.`,
         );
     }
-    const existing = kin
-      ? []
-      : yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
+    const existing =
+      kin || sendsMail(card)
+        ? []
+        : yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
       WHERE org_id = ${orgId} AND agent_id = ${agentId} AND recipient = ${recipient}
         AND person_id = ${personId} ${seen} ${counted} AND ending IS NULL ORDER BY serial`;
     const openOn = (list: ReadonlyArray<string>) =>

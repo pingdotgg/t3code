@@ -1250,3 +1250,50 @@ it.effect("an agent's message outside the Team room wakes no other agent", () =>
     }).pipe(Effect.provide(layer)),
   ),
 );
+
+// A Team-room escalation is the agent's own choice: it writes the question, the positions and both
+// options. The host makes its card, but it is that agent's ask, and counts against its five.
+it.effect("an agent's Team-room escalations still count toward its five open asks", () =>
+  Effect.andThen(
+    TestClock.setTime(Date.UTC(2026, 10, 16, 6)),
+    Effect.gen(function* () {
+      const { sql, orgId, owner, wake } = yield* ambermill;
+      yield* sql`INSERT INTO kin_trigger_settings VALUES (${orgId}, 'Asia/Kolkata', '08:00', '18:00',
+          '02:00', 0, 1, '09:00', '{}')
+        ON CONFLICT (org_id) DO UPDATE SET time_zone = 'Asia/Kolkata'`;
+      const team = yield* Team.KinTeam;
+      const lanes = ["Kochi", "Chennai", "Vizag", "Tuticorin", "Mundra", "Haldia"];
+      for (const lane of lanes) {
+        yield* wake("growth");
+        const opened = yield* callAs("growth", "team_open", {
+          topic: `${lane} lane terms`,
+          question: `Net 30 or net 60 for the ${lane} lane?`,
+          decider: "Finance",
+          text: `Tidewater asks for net 60 on ${lane}.`,
+        });
+        assert.isTrue(opened.ok, JSON.stringify(opened.value));
+        yield* wake("finance");
+        const brought = yield* callAs("finance", "team_say", {
+          discussion: opened.value.discussion,
+          text: "Payment terms are Rhea's to set.",
+          intent: "decision",
+          end: "bring",
+          outcome: `Growth and Finance split on the ${lane} lane's terms.`,
+          positions: [
+            { agent: "Growth", position: "Net 60 wins the lane." },
+            { agent: "Finance", position: "Net 30 keeps cash in hand." },
+          ],
+          lean: "Net 30.",
+          options: ["Net 30", "Net 60"],
+        });
+        assert.isTrue(brought.ok, JSON.stringify(brought.value));
+        yield* team.sweep();
+      }
+      yield* team.sweep();
+      const [open] = yield* sql<{ n: number }>`SELECT COUNT(*) AS n FROM kin_asks
+        WHERE org_id = ${orgId} AND agent_id = 'finance' AND person_id = ${owner.personId}
+          AND ending IS NULL`;
+      assert.isAtMost(open!.n, 5, "Finance's open asks to Rhea");
+    }).pipe(Effect.provide(layer)),
+  ),
+);

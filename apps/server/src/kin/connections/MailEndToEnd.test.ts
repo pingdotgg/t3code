@@ -9363,4 +9363,123 @@ describe("one ask: a company mailbox's Confirm card is an ask to the owners", ()
       }),
     ),
   );
+  describe("lifted from adversarial pass 2", () => {
+    it.effect("a company mail whose card expired no longer shows as waiting on its Tasks row", () =>
+      withTaps((fake, { chat, latest }) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, created_at)
+              VALUES (${orgId}, 'work', 'Work', 'W', 0)`;
+          yield* sql`INSERT INTO kin_records (org_id, record_id, register_id, key, title,
+                owner_kind, owner_id, created_by_kind, origin_key, created_at, updated_at,
+                fields_json, state)
+              VALUES (${orgId}, 'rec_w1', 'work', 'W-1', 'Hold reefer slots', 'person', ${owner},
+                'person', 'w1', 0, 0, '{}', 'open')`;
+          yield* teamTurn([owner, coOwner], "Mail Brightwell about W-1.");
+          yield* callTool(ACCOUNTS, "mail_send", {
+            to: ["ops@brightwell.example"],
+            subject: "Reefer slots for Thursday",
+            body: "Held.",
+          });
+          const card = yield* latest;
+          const rows = (personId: KinPersonId) =>
+            waitingCards(orgId, personId, [{ recordId: "rec_w1", key: "W-1" }]).pipe(
+              Effect.map((found) => found.get("rec_w1")),
+            );
+          // While the card waits, Rhea's Tasks row offers it.
+          assert.strictEqual((yield* rows(owner))?.widgetId, card.widgetId);
+          const [ask] = yield* sql<{ expiresAt: number }>`SELECT expires_at AS "expiresAt"
+              FROM kin_asks WHERE widget_id = ${card.widgetId}`;
+          yield* TestClock.setTime(ask!.expiresAt);
+          yield* chat.sweepAsks(orgId, ask!.expiresAt);
+          const closed = Option.getOrThrow(
+            yield* (yield* Chat.KinChatRepository).getWidget({ orgId, widgetId: card.widgetId }),
+          );
+          assert.isNotNull(closed.closedAt);
+          // The card expired: neither owner's Tasks row still offers its Confirm and Cancel.
+          const rhea = yield* rows(owner);
+          const meera = yield* rows(coOwner);
+          assert.deepStrictEqual(
+            {
+              rhea: rhea === undefined ? null : rhea.options.map((one) => one.label),
+              meera: meera === undefined ? null : meera.options.map((one) => one.label),
+            },
+            { rhea: null, meera: null },
+          );
+          assert.lengthOf(fake.sent(), 0);
+        }),
+      ),
+    );
+    it.effect(
+      "a Confirm that comes back stale never leaves its fresh proposal without a card",
+      () =>
+        withTaps((fake, { latest, press, ended }) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const connections = yield* KinConnections;
+            yield* teamTurn([owner, coOwner]);
+            yield* callTool(ACCOUNTS, "mail_send", {
+              to: ["ops@brightwell.example"],
+              subject: "Slots",
+              body: "Held.",
+            });
+            const card = yield* latest;
+            assert.strictEqual(card.chatId, "cos-owner");
+            const [first] = yield* sql<{ askId: string }>`SELECT ask_id AS "askId"
+              FROM kin_connection_asks WHERE widget_id = ${card.widgetId}`;
+            // The Chief of staff leaves the team chat it was asked in; the mailbox is signed in again.
+            yield* sql`UPDATE kin_chat_members SET left_at = ${stamp} WHERE member_id = 'team-cos'`;
+            yield* sql`UPDATE kin_connections SET sign_in_gen = sign_in_gen + 1`;
+            yield* press(owner, card, "rhea-confirm");
+            assert.strictEqual(yield* ended(card.widgetId), "failed");
+            // What the tap's follow-on does next (cardAnswers drawAgain): the fresh proposal, then its card.
+            const stale = yield* connections.confirmed(orgId, first!.askId);
+            assert.strictEqual(stale?._tag, "stale");
+            const fresh = stale?._tag === "stale" ? stale.fresh : undefined;
+            assert.isDefined(fresh);
+            const again = yield* connections.freshAsk(orgId, fresh!, NOW);
+            if (again?.open !== undefined) yield* again.open.pipe(Effect.result);
+            const cardless = yield* sql<{ askId: string }>`SELECT ask_id AS "askId"
+              FROM kin_connection_asks WHERE state = 'open' AND widget_id IS NULL`;
+            assert.deepStrictEqual(cardless, []);
+            assert.lengthOf(fake.sent(), 0);
+          }),
+        ),
+    );
+    it.effect(
+      "five open money asks the agent made to the owners don't stop its mail's Confirm card",
+      () =>
+        withTaps((fake, { turn, latest }) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            // Five of the agent's own owner-level asks are open (as money_propose leaves them).
+            for (const n of [1, 2, 3, 4, 5])
+              yield* sql`INSERT INTO kin_asks (org_id, ask_id, serial, agent_id, asker_chat_id,
+                  person_id, recipient, chat_id, widget_id, request_key, about_json, question, due_at,
+                  expires_at, asked_at, agent_name, person_name, chat_name, buttons_json, protected)
+                VALUES (${orgId}, ${`ASK-MONY${n}`}, ${1000 + n}, ${lead}, 'cos-owner', ${owner},
+                  'owner_level', 'cos-owner', ${`money-card-${n}`},
+                  ${JSON.stringify(["agent", "wake-x", `money-${n}`, `h${n}`])}, '[]',
+                  ${`Record Juniper Cold Chain's payment ${n}?`}, ${NOW + 86_400_000}, ${NOW + 8 * 86_400_000},
+                  ${NOW}, 'Chief of staff', 'the owners', 'Chief of staff', '["Record","Not now"]', 1)`;
+            yield* turn;
+            const drafted = yield* callTool(ACCOUNTS, "mail_send", {
+              to: ["ops@brightwell.example"],
+              subject: "Slots",
+              body: "Held.",
+            }).pipe(Effect.result);
+            assert.strictEqual(
+              drafted._tag,
+              "Success",
+              drafted._tag === "Failure"
+                ? String((drafted.failure as { message?: string }).message)
+                : "",
+            );
+            const card = yield* latest;
+            assert.strictEqual(card.chatId, "cos-owner");
+            assert.lengthOf(fake.sent(), 0);
+          }),
+        ),
+    );
+  });
 });

@@ -22,6 +22,7 @@ import {
   type KinRecordChange,
   type KinWorkPrincipal,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -489,14 +490,18 @@ export const waitingCards = Effect.fn("KinRecordComments.waitingCards")(function
   // A proposal's card is where it opens and who reads it: the chat it is in, or, for an ask to
   // the owners, any owner or co-owner.
   const owner = yield* ownerLevel(orgId, personId);
+  const now = yield* Clock.currentTimeMillis;
   const asks = yield* sql<Found & { recordId: string; payload: string }>`SELECT
       k.entry_record_id AS "recordId", w.chat_id AS "chatId", w.message_id AS "messageId",
       k.widget_id AS "widgetId", w.revision, w.state_json AS state,
       k.payload_json AS payload, k.proposed_at AS at
     FROM kin_connection_asks k
     JOIN kin_widgets w ON w.org_id = k.org_id AND w.widget_id = k.widget_id
-    WHERE k.org_id = ${orgId} AND k.state = 'open'
+    WHERE k.org_id = ${orgId} AND k.state = 'open' AND w.closed_at IS NULL
       AND k.entry_record_id IN ${sql.in(records.map((record) => record.recordId))}
+      -- An ask's card offers nothing once its ask ended or is past its expiry.
+      AND NOT EXISTS (SELECT 1 FROM kin_asks e WHERE e.org_id = w.org_id
+        AND e.widget_id = w.widget_id AND (e.ending IS NOT NULL OR e.expires_at <= ${now}))
       AND (${reads("w")} OR (${owner ? 1 : 0} = 1 AND EXISTS (SELECT 1 FROM kin_asks a
         WHERE a.org_id = w.org_id AND a.widget_id = w.widget_id
           AND a.recipient = 'owner_level' AND a.ending IS NULL)))
