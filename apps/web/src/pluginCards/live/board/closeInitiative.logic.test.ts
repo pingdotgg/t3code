@@ -1,4 +1,5 @@
 import {
+  initiativeCloseArgs,
   PluginCardError,
   type PluginInitiativeCloseInput,
   type PluginLiveInitiative,
@@ -117,6 +118,48 @@ describe("closeCommandLines", () => {
     ).toEqual([`dp initiative close checkout-retries '--dropped=-x it'\\''s moot'`]);
   });
 
+  it("shows an evidence placeholder after --verified= while the note is blank and drops it once typed", () => {
+    const line = (note: string) => closeCommandLines({ ...baseInput, note }, false)[0];
+    expect(line("")).toBe(
+      "dp initiative close checkout-retries --verified=<evidence> --dir=/repo/checkout",
+    );
+    expect(line("tests green")).toBe(
+      "dp initiative close checkout-retries '--verified=tests green' --dir=/repo/checkout",
+    );
+  });
+
+  it("shows a reason placeholder after --dropped= while the note is blank and drops it once typed", () => {
+    const line = (note: string) =>
+      closeCommandLines({ ...baseInput, outcome: "dropped", note }, false)[0];
+    expect(line("")).toBe(
+      "dp initiative close checkout-retries --dropped=<reason> --dir=/repo/checkout",
+    );
+    expect(line("moot")).toBe(
+      "dp initiative close checkout-retries --dropped=moot --dir=/repo/checkout",
+    );
+  });
+
+  it("treats a whitespace-only note in the dialog as blank", () => {
+    const t = target({ kind: "dropped" });
+    const state = run(initialCloseState(t), { type: "note", value: "   " });
+    expect(closeCommandLines(closeInput(t, state), false)).toEqual([
+      "dp initiative close checkout-retries --dropped=<reason> --dir=/repo/checkout",
+    ]);
+  });
+
+  it("keeps the placeholder out of the real argv", () => {
+    expect(initiativeCloseArgs({ ...baseInput, note: "" })).toEqual([
+      "initiative",
+      "close",
+      "checkout-retries",
+      "--verified=",
+      "--dir=/repo/checkout",
+    ]);
+    expect(initiativeCloseArgs({ ...baseInput, outcome: "dropped", note: "" })).toContain(
+      "--dropped=",
+    );
+  });
+
   it("appends the review-skip reason after --dir", () => {
     expect(
       closeCommandLines({ ...baseInput, consultSkipReason: "reviewed by hand" }, false),
@@ -131,7 +174,7 @@ describe("closeInput", () => {
     const t = target();
     const start = initialCloseState(t);
     expect(closeCommandLines(closeInput(t, start), false)).toEqual([
-      "dp initiative close checkout-retries --verified= --dir=/repo/checkout",
+      "dp initiative close checkout-retries --verified=<evidence> --dir=/repo/checkout",
     ]);
     const typed = run(start, { type: "note", value: "  all green  " });
     expect(closeCommandLines(closeInput(t, typed), false)).toEqual([
