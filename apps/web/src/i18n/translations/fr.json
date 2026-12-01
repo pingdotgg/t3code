@@ -3904,6 +3904,8 @@
   "60f6d357c1931589": "Sous-agent de",
   "0e22e485a6f4865c": "Ouvrir le fil parent",
   "8dc9cb559533afef": "Charger les tours précédents",
+  "d149ada86af5b474": "Chargement des tours ignorés…",
+  "10eae1717513e34e": "Charger les tours ignorés",
   "b7a2793bd723a6b5": "Chargement des tours précédents…",
   "5b7dfaf95a5da994": "{title} {before} → {after} jetons",
   "9f53a68da14181e5": "Impossible de charger le travail. Cliquez pour réessayer.",
@@ -12759,6 +12761,7 @@
   "8eeb9cb07d7c59e1": "Type de question",
   "e4d1316c85ed7066": "Aucune question de ce type ne vous attend.",
   "e2131cbec8accfe3": "Tous les types",
+  "38705c4188d2be27": "Questions par type",
   "46d614fa7b4bf1e5": "Exécutions de workflow",
   "1c635faa2fb45b8b": "Pas encore exécuté.",
   "156ff7b625287a1e": "Masquer les éléments ignorés",
@@ -13281,5 +13284,8 @@
   "bd9130b2a7ca2500": "{count, plural, =1 {Tentative de recherche de pull requests} other {{count} tentatives de recherche de pull requests}}",
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Recherche de pull requests} completed {Pull requests recherchées} failed {Échec de la recherche de pull requests} declined {Recherche de pull requests refusée} stopped {Recherche de pull requests arrêtée} other {Recherche de pull requests}}",
   "0ab16faca23d31b4": "Joindre au chat",
-  "5fa1bf9356566f49": "Ouvrez le chat d’où provient cette capture, puis réessayez."
+  "5fa1bf9356566f49": "Ouvrez le chat d’où provient cette capture, puis réessayez.",
+  "fe58cbefbe807434": "Réessayez ou supprimez les téléversements de fichiers échoués avant de mettre ce prompt de côté",
+  "987dc6b9898eff50": "Exécution du workflow",
+  "cc33fdbe7deb587e": "Sélectionnez d’abord une exécution"
 }

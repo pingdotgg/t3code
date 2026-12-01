@@ -3905,6 +3905,8 @@
   "60f6d357c1931589": "Subagent of",
   "0e22e485a6f4865c": "Open parent thread",
   "8dc9cb559533afef": "Load earlier turns",
+  "d149ada86af5b474": "Loading skipped turns…",
+  "10eae1717513e34e": "Load skipped turns",
   "b7a2793bd723a6b5": "Loading earlier turns…",
   "5b7dfaf95a5da994": "{title} {before} → {after} tokens",
   "9f53a68da14181e5": "Couldn't load work. Click to retry.",
@@ -12768,6 +12770,7 @@
   "8eeb9cb07d7c59e1": "Kind of question",
   "e4d1316c85ed7066": "No questions of this kind wait on you.",
   "e2131cbec8accfe3": "All kinds",
+  "38705c4188d2be27": "Questions by kind",
   "46d614fa7b4bf1e5": "Workflow runs",
   "1c635faa2fb45b8b": "Has not run yet.",
   "156ff7b625287a1e": "Hide skipped",
@@ -13289,5 +13292,8 @@
   "bd9130b2a7ca2500": "{count, plural, =1 {Tried to search pull requests} other {Tried to search pull requests {count} times}}",
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}",
   "0ab16faca23d31b4": "Attach to chat",
-  "5fa1bf9356566f49": "Open the chat this capture came from and try again."
+  "5fa1bf9356566f49": "Open the chat this capture came from and try again.",
+  "fe58cbefbe807434": "Retry or remove failed file uploads before stashing this prompt",
+  "987dc6b9898eff50": "Workflow run",
+  "cc33fdbe7deb587e": "Select a run first"
 }

@@ -3904,6 +3904,8 @@
   "60f6d357c1931589": "Subagent till",
   "0e22e485a6f4865c": "Öppna överordnad tråd",
   "8dc9cb559533afef": "Läs in tidigare omgångar",
+  "d149ada86af5b474": "Läser in överhoppade omgångar…",
+  "10eae1717513e34e": "Läs in överhoppade omgångar",
   "b7a2793bd723a6b5": "Läser in tidigare omgångar…",
   "5b7dfaf95a5da994": "{title} {before} → {after} token",
   "9f53a68da14181e5": "Kunde inte läsa in arbetet. Klicka för att försöka igen.",
@@ -12767,6 +12769,7 @@
   "8eeb9cb07d7c59e1": "Typ av fråga",
   "e4d1316c85ed7066": "Inga frågor av den här typen väntar på dig.",
   "e2131cbec8accfe3": "Alla typer",
+  "38705c4188d2be27": "Frågor efter typ",
   "46d614fa7b4bf1e5": "Arbetsflödeskörningar",
   "1c635faa2fb45b8b": "Har inte körts än.",
   "156ff7b625287a1e": "Dölj överhoppade",
@@ -13288,5 +13291,8 @@
   "bd9130b2a7ca2500": "{count, plural, =1 {Försökte söka efter pull requests} other {Försökte söka efter pull requests {count} gånger}}",
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Söker efter pull requests} completed {Sökte efter pull requests} failed {Det gick inte att söka efter pull requests} declined {Sökning efter pull requests nekades} stopped {Sökning efter pull requests stoppades} other {Söker efter pull requests}}",
   "0ab16faca23d31b4": "Bifoga i chatten",
-  "5fa1bf9356566f49": "Öppna chatten som den här skärmbilden eller inspelningen kommer från och försök igen."
+  "5fa1bf9356566f49": "Öppna chatten som den här skärmbilden eller inspelningen kommer från och försök igen.",
+  "fe58cbefbe807434": "Försök igen eller ta bort misslyckade filuppladdningar innan du sparar denna prompt",
+  "987dc6b9898eff50": "Arbetsflödeskörning",
+  "cc33fdbe7deb587e": "Välj en körning först"
 }

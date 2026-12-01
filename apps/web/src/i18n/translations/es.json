@@ -3903,6 +3903,8 @@
   "60f6d357c1931589": "Subagente de",
   "0e22e485a6f4865c": "Abrir el hilo principal",
   "8dc9cb559533afef": "Cargar turnos anteriores",
+  "d149ada86af5b474": "Cargando turnos omitidos…",
+  "10eae1717513e34e": "Cargar turnos omitidos",
   "b7a2793bd723a6b5": "Cargando turnos anteriores…",
   "5b7dfaf95a5da994": "{title} {before} → {after} tokens",
   "9f53a68da14181e5": "No se pudo cargar el trabajo. Haz clic para reintentarlo.",
@@ -12754,6 +12756,7 @@
   "8eeb9cb07d7c59e1": "Tipo de pregunta",
   "e4d1316c85ed7066": "No hay preguntas de este tipo esperándote.",
   "e2131cbec8accfe3": "Todos los tipos",
+  "38705c4188d2be27": "Preguntas por tipo",
   "46d614fa7b4bf1e5": "Ejecuciones de flujos de trabajo",
   "1c635faa2fb45b8b": "Aún no se ha ejecutado.",
   "156ff7b625287a1e": "Ocultar omitidos",
@@ -13276,5 +13279,8 @@
   "bd9130b2a7ca2500": "{count, plural, =1 {Se intentó buscar pull requests} other {Se intentó buscar pull requests {count} veces}}",
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}",
   "0ab16faca23d31b4": "Adjuntar al chat",
-  "5fa1bf9356566f49": "Abre el chat del que procede esta captura e inténtalo de nuevo."
+  "5fa1bf9356566f49": "Abre el chat del que procede esta captura e inténtalo de nuevo.",
+  "fe58cbefbe807434": "Reintenta o elimina las cargas de archivos fallidas antes de guardar este prompt",
+  "987dc6b9898eff50": "Ejecución del flujo de trabajo",
+  "cc33fdbe7deb587e": "Selecciona primero una ejecución"
 }

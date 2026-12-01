@@ -3906,6 +3906,8 @@
   "60f6d357c1931589": "Subagent von",
   "0e22e485a6f4865c": "Übergeordneten Thread öffnen",
   "8dc9cb559533afef": "Frühere Runden laden",
+  "d149ada86af5b474": "Übersprungene Runden werden geladen…",
+  "10eae1717513e34e": "Übersprungene Runden laden",
   "b7a2793bd723a6b5": "Frühere Runden werden geladen…",
   "5b7dfaf95a5da994": "{title} {before} → {after} Tokens",
   "9f53a68da14181e5": "Arbeit konnte nicht geladen werden. Klicke zum Wiederholen.",
@@ -12761,6 +12763,7 @@
   "8eeb9cb07d7c59e1": "Art der Frage",
   "e4d1316c85ed7066": "Keine Fragen dieser Art warten auf dich.",
   "e2131cbec8accfe3": "Alle Arten",
+  "38705c4188d2be27": "Fragen nach Art",
   "46d614fa7b4bf1e5": "Workflow-Ausführungen",
   "1c635faa2fb45b8b": "Noch nie gelaufen.",
   "156ff7b625287a1e": "Übersprungene ausblenden",
@@ -13281,5 +13284,8 @@
   "bd9130b2a7ca2500": "{count, plural, =1 {Versucht, nach Pull Requests zu suchen} other {{count}-mal versucht, nach Pull Requests zu suchen}}",
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Pull Requests werden gesucht} completed {Pull Requests gesucht} failed {Suche nach Pull Requests fehlgeschlagen} declined {Suche nach Pull Requests abgelehnt} stopped {Suche nach Pull Requests beendet} other {Pull Requests werden gesucht}}",
   "0ab16faca23d31b4": "An Chat anhängen",
-  "5fa1bf9356566f49": "Öffne den Chat, aus dem diese Aufnahme stammt, und versuche es erneut."
+  "5fa1bf9356566f49": "Öffne den Chat, aus dem diese Aufnahme stammt, und versuche es erneut.",
+  "fe58cbefbe807434": "Versuche fehlgeschlagene Datei-Uploads erneut oder entferne sie, bevor du diesen Prompt ablegst",
+  "987dc6b9898eff50": "Workflow-Lauf",
+  "cc33fdbe7deb587e": "Wähle zuerst einen Lauf aus"
 }
