@@ -254,6 +254,7 @@ export default function PdfViewer(props: {
   initialView?: PdfViewState;
   onViewChange?: (view: PdfViewState) => void;
   onOpenLink?: (url: string, event: MouseEvent) => void;
+  onRetry?: () => void;
   actions?: ReactNode;
 }) {
   const gt = useGT();
@@ -615,6 +616,7 @@ export default function PdfViewer(props: {
               setError(null);
               setPdf(null);
               setRevision((value) => value + 1);
+              props.onRetry?.();
             }}
           />
         ) : incorrectPassword !== null ? (
