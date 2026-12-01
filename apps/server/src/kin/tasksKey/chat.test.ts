@@ -253,7 +253,7 @@ it("every other check that a person said it themselves leaves out what a key sen
     ["team/KinTeam.ts", 1],
     ["pictures/picture.ts", 1],
     ["work/teamView.ts", 1],
-    ["questions/openQuestions.ts", 1],
+    ["questions/answerFromWords.ts", 1],
     ["questions/askPerson.ts", 1],
     ["connections/privateTurn.ts", 1],
   ] as const)

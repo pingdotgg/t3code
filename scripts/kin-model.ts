@@ -108,6 +108,15 @@ export const MODEL_COVERS: Readonly<Record<string, ReadonlyArray<string>>> = {
     "apps/server/src/kin/work/teamView.ts",
     "apps/server/src/kin/pulse/senses/work.ts",
   ],
+  questions: [
+    "apps/server/src/kin/questions/openQuestions.ts",
+    "apps/server/src/kin/questions/askPerson.ts",
+    "apps/server/src/kin/questions/rules.ts",
+    "apps/server/src/kin/widgets/choiceCard.ts",
+    "apps/server/src/kin/work/cardAnswers.ts",
+    "apps/server/src/kin/lead/mcp/handlers.ts",
+    "apps/server/src/kin/triggers/deferralFlow.ts",
+  ],
   discussion: [
     "apps/server/src/kin/team/turns.ts",
     "apps/server/src/kin/team/KinTeam.ts",

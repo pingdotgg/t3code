@@ -35,7 +35,7 @@ Written before the code (one-ask C1, C2, F1, F2), as what that code may never do
 - The about record closing, a hand save to a field, the asker retired, a connection removed: each is one more `moot` ending in the same transaction, the shape `MootGone` already has.
 - Blocks, layout, the always-read text, the cap of five open asks per person, Waiting on you's rows, the statement and signed-approval cards, mail's own send record (the send model), and money beyond one transfer (the money model).
 
-**Covers** (written before the code; C1 adds `questions/KinAsks.ts` and F1 adds `widgets/actionCatalogue.ts` here when they land): `apps/server/src/kin/questions/openQuestions.ts` (the legacy due pass, fenced to version 0), `apps/server/src/kin/widgets/cardPlans.ts` (sealed plans), `apps/server/src/kin/widgets/cardActions.ts` (the runs).
+**Covers** (written before the code; F1 adds `widgets/actionCatalogue.ts` here when it lands): `apps/server/src/kin/questions/KinAsks.ts` (the ask record and its life), `apps/server/src/kin/questions/openQuestions.ts` (the legacy due pass, fenced to version 0), `apps/server/src/kin/widgets/cardPlans.ts` (sealed plans), `apps/server/src/kin/widgets/cardActions.ts` (the runs).
 
 **Fixed** (in the design, before any code):
 
