@@ -22,7 +22,7 @@ const asKinError = (error: unknown) => (isKinChatError(error) ? error : unavaila
  * A person's own tap: a signed-in browser or a device bound to its key. An issued API key (a
  * plain bearer token) acts as its person but can never widen who sees a file or empty Trash.
  */
-const ownTapOf = (session: AuthenticatedSession) => session.method !== "bearer-access-token";
+export const ownTapOf = (session: AuthenticatedSession) => session.method !== "bearer-access-token";
 
 /** Thin transport: the session's person in the asked company, then one `KinFiles` call. */
 export const makeKinFilesHandlers = Effect.fn("makeKinFilesHandlers")(function* (
