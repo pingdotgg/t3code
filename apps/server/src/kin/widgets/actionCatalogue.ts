@@ -23,8 +23,10 @@ import { teammatesIn } from "../chat/memberAccess.ts";
 import {
   cardLines,
   confirmCorrection,
+  correctionFigures,
   correctQuestion,
   correctionStale,
+  dayText,
   proposeReceipt,
 } from "../gendocs/receiptProposals.ts";
 import { SHARED_REFUSAL, aborted, peopleBehind, turnChat } from "../lead/Audience.ts";
@@ -844,9 +846,12 @@ const CorrectInput = Schema.Struct({
   day: Schema.optionalKey(KinDay),
   invoice: Schema.optionalKey(KinTrimmedText.check(Schema.isMaxLength(80))),
 });
+const paidText = (one: CorrectPlan["was"]) => `${formatMoney(one)} paid ${dayText(one.paidOn)}`;
 const correctShown = (plan: CorrectPlan) => ({
   button: "Correct this payment",
-  line: `Take back the payment on ${plan.key} and record it as corrected above`,
+  line: `${plan.was.key}: ${paidText(plan.was)} becomes ${paidText(plan.now)}${
+    plan.now.key === plan.was.key ? "" : ` on ${plan.now.key}`
+  }`.slice(0, 200),
 });
 
 /**
@@ -894,6 +899,9 @@ const correctPaymentEntry = define({
         reason: "not_found",
         message: `No payment ${paymentId.slice(0, 40)} on ${invoice.slice(0, 40)}.`,
       });
+    const figures = correctionFigures(snapshot, correct);
+    if (figures === undefined)
+      return yield* refuse("This payment can no longer be corrected. Nothing was put to anyone.");
     const chat = yield* turnChat(live);
     if (chat === undefined) return yield* refuse("This turn has no chat to ask in.");
     const asked = { ...request, version: 2 as const };
@@ -912,6 +920,7 @@ const correctPaymentEntry = define({
       proposalId,
       key: correct.from.key,
       paymentId,
+      ...figures,
       draw: ctx.turn.drawn,
     };
     const lines = [

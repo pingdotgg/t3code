@@ -281,11 +281,20 @@ export type BillPaidPlan = typeof BillPaidPlan.Type;
  * A recorded payment corrected on one card: release one's receipt proposal (`receiptProposals.ts`)
  * holds the request and the figures the card showed; the tap runs that proposal's correction.
  */
+const CorrectFigure = Schema.Struct({
+  minor: Schema.Number,
+  currency: Schema.String,
+  paidOn: Schema.String,
+  key: Schema.String,
+});
 const CorrectPlan = Schema.Struct({
   kind: Schema.Literal("correct_payment"),
   proposalId: Schema.String,
   key: Schema.String,
   paymentId: Schema.String,
+  /** The old payment from Kin's records and its replacement, as the card states them. */
+  was: CorrectFigure,
+  now: CorrectFigure,
   draw: CardDraw,
 });
 export type CorrectPlan = typeof CorrectPlan.Type;
