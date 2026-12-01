@@ -237,6 +237,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                   isActive={props.activeItemId === item.id}
                   descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
                   onHighlight={props.onHighlightedItemChange}
+                  onHoverChange={(hovered) => setDescriptionDismissed(!hovered)}
                   onSelect={props.onSelect}
                 />
               ))}
@@ -273,6 +274,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   isActive: boolean;
   descriptionDismissed: boolean;
   onHighlight: (itemId: string | null) => void;
+  onHoverChange: (hovered: boolean) => void;
   onSelect: (item: ComposerCommandItem) => void;
 }) {
   const m = useMessages();
@@ -301,6 +303,12 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
       active={props.isActive}
       onMouseMove={() => {
         if (!props.isActive) props.onHighlight(props.item.id);
+      }}
+      onMouseEnter={() => {
+        if (props.isActive) props.onHoverChange(true);
+      }}
+      onMouseLeave={() => {
+        if (props.isActive) props.onHoverChange(false);
       }}
       onMouseDown={(event) => {
         event.preventDefault();

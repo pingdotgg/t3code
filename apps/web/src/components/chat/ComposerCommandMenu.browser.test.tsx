@@ -56,6 +56,24 @@ it("keeps the tooltip open when highlighting scrolls a row into view", async () 
   expect(tooltipText()).toBe(`${LONG} 25`);
 });
 
+it("closes the highlighted row's description tooltip when the pointer leaves it", async () => {
+  await using screen = await render(
+    <>
+      <Menu activeItemId="command:0" />
+      <div>Outside</div>
+    </>,
+  );
+  const row = screen.getByText("/command-0", { exact: true });
+  await userEvent.hover(row);
+  await vi.waitFor(() => expect(tooltipText()).toBe(`${LONG} 0`));
+
+  await userEvent.hover(screen.getByText("Outside"));
+  await vi.waitFor(() => expect(tooltipText()).toBeNull());
+
+  await userEvent.hover(row);
+  await vi.waitFor(() => expect(tooltipText()).toBe(`${LONG} 0`));
+});
+
 it("closes the highlighted row's description tooltip when a modal dialog opens over the menu", async () => {
   await using screen = await render(<Menu activeItemId="command:0" />);
   await vi.waitFor(() => expect(tooltipText()).toBe(`${LONG} 0`));
