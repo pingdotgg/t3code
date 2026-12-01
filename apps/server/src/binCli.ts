@@ -43,6 +43,50 @@ import { traceCommand } from "./cli/trace.ts";
 import { triageCommand } from "./cli/triage.ts";
 import { connectCommand, statusCommand, upCommand } from "./cli/up.ts";
 
+// rocc fork: these commands download an upstream t3 release from GitHub and run it in place of
+// this build, so a background service or update would silently swap the fork for upstream.
+const refuseUpstreamRuntime = <Name extends string, Input, ContextInput, E, R>(
+  command: Command.Command<Name, Input, ContextInput, E, R>,
+  path: string,
+) => {
+  const message = `\`rocc ${path}\` is disabled in this fork: it downloads an upstream pingdotgg/t3code release and runs that instead of this build. Run this build with \`rocc serve\`.`;
+  // Avoid writing `t3 ` here: the generated rebrand turns CLI hints like it into `rocc `.
+  const disabled =
+    "Disabled in this fork: it would run an upstream t3code release. Use `rocc serve`.";
+  return command.pipe(
+    Command.withShortDescription(disabled),
+    Command.withDescription(disabled),
+    Command.withHandler(() =>
+      Effect.fail(new CliError.UserError({ cause: message, userMessage: message })),
+    ),
+  );
+};
+
+// Rebuilt from `serviceCommand` so subcommands upstream adds later carry over; the rebuild loses
+// their static types, which are upstream's plus the refusal's error.
+type RoccServiceCommand =
+  typeof serviceCommand extends Command.Command<
+    infer Name,
+    infer Input,
+    infer Ctx,
+    infer E,
+    infer R
+  >
+    ? Command.Command<Name, Input, Ctx, E | CliError.UserError, R>
+    : never;
+const roccServiceCommand = Command.make("service").pipe(
+  Command.withDescription(serviceCommand.description ?? ""),
+  Command.withSubcommands(
+    serviceCommand.subcommands
+      .flatMap(({ commands }) => commands)
+      .map((command) =>
+        command.name === "install" || command.name === "update"
+          ? refuseUpstreamRuntime(command, `service ${command.name}`)
+          : command,
+      ),
+  ),
+) as unknown as RoccServiceCommand;
+
 const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer);
 
 const connectPublicConfigMissingMessage =
@@ -95,10 +139,10 @@ export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
       threadCommand,
       feedbackCommand,
       workflowCommand,
-      upCommand,
+      refuseUpstreamRuntime(upCommand, "up"),
       statusCommand,
-      serviceCommand,
-      updateCommand,
+      roccServiceCommand,
+      refuseUpstreamRuntime(updateCommand, "update"),
       installCommand,
       uninstallCommand,
       // bin.ts runs the bare service invocation; this keeps flags and help working like other commands.
