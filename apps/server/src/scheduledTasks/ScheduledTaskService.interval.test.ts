@@ -315,3 +315,37 @@ it.effect("reports the stored task when the row was replaced during the run", ()
     Effect.provide(SqlitePersistence.layerMemory),
   ),
 );
+
+it.effect(
+  "keeps the pending run when an edit saves a legacy interval at the one-minute minimum",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-12-01T10:00:00.000Z"));
+      const sql = yield* SqlClient.SqlClient;
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const interval = { type: "interval", everyMs: 60_000 } as const;
+        const created = yield* service.upsert(yield* decodeInput({ ...input, schedule: interval }));
+        expect(created.task.nextRunAt).toBe("2026-12-01T10:01:00.000Z");
+        yield* sql`UPDATE scheduled_tasks SET schedule_json = ${JSON.stringify({ type: "interval", everyMs: 30_000 })}`;
+
+        yield* TestClock.setTime(Date.parse("2026-12-01T10:00:30.000Z"));
+        const renamed = yield* service.upsert(
+          yield* decodeInput({
+            ...input,
+            commandId: "legacy-interval-rename",
+            id: created.task.id,
+            title: "Renamed",
+            schedule: interval,
+          }),
+        );
+        expect(renamed.task.title).toBe("Renamed");
+        expect(renamed.task.schedule).toEqual(interval);
+        expect(renamed.task.nextRunAt).toBe("2026-12-01T10:01:00.000Z");
+        expect((yield* service.list()).tasks[0]?.nextRunAt).toBe("2026-12-01T10:01:00.000Z");
+      }).pipe(Effect.provide(serviceLayer));
+    }).pipe(
+      Effect.provideService(ServerActivation, Effect.never),
+      Effect.provide(SqlitePersistence.layerMemory),
+    ),
+);
