@@ -57,7 +57,7 @@ import { Switch } from "./ui/switch";
 import { Textarea } from "./ui/textarea";
 
 const SCRIPT_ICONS: Array<{ id: ProjectScriptIcon; label: string }> = [
-  { id: "play", label: msg("Play") },
+  { id: "play", label: msg("Play", { $context: "icon name, play symbol" }) },
   { id: "test", label: msg("Test") },
   { id: "lint", label: msg("Lint") },
   { id: "configure", label: msg("Configure") },
@@ -331,19 +331,12 @@ function ProjectScriptEditorForm({
     if (!readEnvironmentScope(environmentId, AuthSettingsWriteScope)) return;
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Tab") return;
+    const hasModifier = event.shiftKey || event.altKey || event.ctrlKey || event.metaKey;
     // Leave bare Escape unhandled so it keeps dismissing the dialog.
-    if (
-      event.key === "Escape" &&
-      !event.shiftKey &&
-      !event.altKey &&
-      !event.ctrlKey &&
-      !event.metaKey
-    ) {
-      return;
-    }
+    if (event.key === "Escape" && !hasModifier) return;
     event.preventDefault();
     event.stopPropagation();
-    if (event.key === "Backspace" || event.key === "Delete") {
+    if ((event.key === "Backspace" || event.key === "Delete") && !hasModifier) {
       setKeybinding("");
       return;
     }

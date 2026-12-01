@@ -145,7 +145,10 @@ export function ImageAnnotationOverlay({
 
   const showStrokes = (next: ReadonlyArray<DrawnStroke>) => {
     setStrokes(next);
-    onStatusChange({ dirty: next.length > 0, saving });
+    onStatusChange({
+      dirty: next.length > 0 || activeStrokeRef.current !== null,
+      saving,
+    });
   };
 
   const commit = (next: ReadonlyArray<DrawnStroke>) => {
@@ -218,6 +221,7 @@ export function ImageAnnotationOverlay({
 
   const onPointerDown = (event: PointerEvent<SVGSVGElement>) => {
     if (event.button !== 0 || saving || activeStrokeRef.current) return;
+    doneButtonRef.current?.focus({ preventScroll: true });
     event.preventDefault();
     const { x, y, scale } = toViewPoint(event);
     if (tool === "erase") {
@@ -250,6 +254,7 @@ export function ImageAnnotationOverlay({
       group,
       path,
     };
+    onStatusChange({ dirty: true, saving });
   };
 
   // Strokes paint straight into the SVG on pointer input, so drawing never re-renders React.
@@ -271,7 +276,10 @@ export function ImageAnnotationOverlay({
     if (!active || active.pointerId !== event.pointerId) return;
     activeStrokeRef.current = null;
     active.group.remove();
-    if (active.geometry.points.length < 2) return;
+    if (active.geometry.points.length < 2) {
+      onStatusChange({ dirty: strokes.length > 0, saving });
+      return;
+    }
     nextStrokeIdRef.current += 1;
     commit([
       ...strokes,
@@ -312,6 +320,9 @@ export function ImageAnnotationOverlay({
         onPointerMove={onPointerMove}
         onPointerUp={finishStroke}
         onPointerCancel={finishStroke}
+        onLostPointerCapture={(event) => {
+          if (event.target === event.currentTarget) finishStroke(event);
+        }}
       >
         {strokes.map((stroke) => (
           <path key={stroke.id} d={stroke.path} stroke={stroke.color} strokeWidth={stroke.width} />
