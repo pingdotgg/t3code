@@ -9,6 +9,7 @@ import type {
   SourceControlProviderInfo,
   SourceControlProviderKind,
   SourceControlRepositoryCloneUrls,
+  SourceControlRepositorySummary,
   SourceControlRepositoryVisibility,
 } from "@t3tools/contracts";
 
@@ -228,6 +229,17 @@ export class SourceControlProvider extends Context.Service<
       /** The host the repository is on. Without it, the checkout's host. */
       readonly host?: string;
     }) => Effect.Effect<SourceControlRepositoryCloneUrls, SourceControlProviderError>;
+    /**
+     * Repositories the signed-in account can clone. Absent for hosts that cannot list them,
+     * which leaves a repository picker to ask for an `owner/name` instead.
+     */
+    readonly listRepositories?: (input: {
+      readonly cwd: string;
+      readonly context?: SourceControlProviderContext;
+      /** The host to list from. Without it, the provider's default host. */
+      readonly host?: string;
+      readonly limit?: number;
+    }) => Effect.Effect<ReadonlyArray<SourceControlRepositorySummary>, SourceControlProviderError>;
     readonly createRepository: (input: {
       readonly cwd: string;
       readonly repository: string;

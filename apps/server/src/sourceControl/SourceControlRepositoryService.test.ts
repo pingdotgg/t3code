@@ -989,3 +989,40 @@ it.effect("publish succeeds with status remote_added when the local repo has no 
     ),
   );
 });
+
+const LISTED_REPOSITORY = {
+  provider: SourceControlProviderKind.make("github"),
+  nameWithOwner: "octocat/t3code",
+  url: "https://github.com/octocat/t3code",
+  sshUrl: "git@github.com:octocat/t3code.git",
+  visibility: "private" as const,
+  description: "A repository",
+  updatedAt: "2026-01-01T00:00:00Z",
+};
+
+it.effect("lists the repositories a host's account can clone", () =>
+  Effect.gen(function* () {
+    const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+    const result = yield* service.listRepositories({
+      provider: SourceControlProviderKind.make("github"),
+    });
+    assert.deepStrictEqual(result.repositories, [LISTED_REPOSITORY]);
+  }).pipe(
+    Effect.provide(
+      layer({
+        provider: makeProvider({ listRepositories: () => Effect.succeed([LISTED_REPOSITORY]) }),
+      }),
+    ),
+  ),
+);
+
+it.effect("explains when a host cannot list repositories", () =>
+  Effect.gen(function* () {
+    const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+    const error = yield* service
+      .listRepositories({ provider: SourceControlProviderKind.make("github") })
+      .pipe(Effect.flip);
+    assert.strictEqual(error.operation, "listRepositories");
+    assert.strictEqual(error.detail, "This source control provider does not list repositories.");
+  }).pipe(Effect.provide(layer({ provider: makeProvider() }))),
+);

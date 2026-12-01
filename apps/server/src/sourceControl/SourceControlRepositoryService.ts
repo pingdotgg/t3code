@@ -15,6 +15,8 @@ import {
   type SourceControlCloneRepositoryInput,
   type SourceControlCloneRepositoryResult,
   type SourceControlCloneProtocol,
+  type SourceControlListRepositoriesInput,
+  type SourceControlListRepositoriesResult,
   SourceControlProviderKind,
   type SourceControlPublishRepositoryInput,
   type SourceControlPublishRepositoryResult,
@@ -47,6 +49,9 @@ export class SourceControlRepositoryService extends Context.Service<
     readonly lookupRepository: (
       input: SourceControlRepositoryLookupInput,
     ) => Effect.Effect<SourceControlRepositoryInfo, SourceControlRepositoryError>;
+    readonly listRepositories: (
+      input: SourceControlListRepositoriesInput,
+    ) => Effect.Effect<SourceControlListRepositoriesResult, SourceControlRepositoryError>;
     readonly prepareClone: (
       input: SourceControlCloneRepositoryInput,
     ) => Effect.Effect<SourceControlPreparedClone, SourceControlRepositoryError>;
@@ -239,6 +244,30 @@ export const make = Effect.gen(function* () {
     },
     // Someone adding or cloning a repository is waiting, so a background rate-limit pause must not
     // refuse the lookup.
+    Effect.provideService(SourceControlRateLimit.Interactive, true),
+  );
+
+  const listRepositories = Effect.fn("SourceControlRepositoryService.listRepositories")(
+    function* (input: SourceControlListRepositoriesInput) {
+      const providerKind = yield* ensureConcreteProvider({
+        operation: "listRepositories",
+        provider: input.provider,
+      });
+      const provider = yield* providers.get(providerKind);
+      if (provider.listRepositories === undefined) {
+        return yield* new SourceControlRepositoryError({
+          operation: "listRepositories",
+          provider: providerKind,
+          detail: "This source control provider does not list repositories.",
+        });
+      }
+      const repositories = yield* provider.listRepositories({
+        cwd: input.cwd ?? config.cwd,
+        ...(input.limit === undefined ? {} : { limit: input.limit }),
+      });
+      return { repositories };
+    },
+    // The picker is waiting on the list, so a background rate-limit pause must not refuse it.
     Effect.provideService(SourceControlRateLimit.Interactive, true),
   );
 
@@ -622,6 +651,11 @@ export const make = Effect.gen(function* () {
     lookupRepository: Effect.fnUntraced(function* (input) {
       return yield* lookupRepository(input).pipe(
         mapRepositoryError("lookupRepository", input.provider),
+      );
+    }),
+    listRepositories: Effect.fnUntraced(function* (input) {
+      return yield* listRepositories(input).pipe(
+        mapRepositoryError("listRepositories", input.provider),
       );
     }),
     prepareClone: Effect.fnUntraced(function* (input) {
