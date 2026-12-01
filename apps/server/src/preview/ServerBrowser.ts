@@ -131,7 +131,7 @@ const DESKTOP_VIEWPORT_READ_TIMEOUT = "1 second";
  * longer than this. Twice this plus the 10 second snapshot deadline fits the broker's
  * 15 second budget.
  */
-const SCREENCAST_SETTLE_TIMEOUT = "2 seconds";
+const SCREENCAST_SETTLE_TIMEOUT_MS = 2000;
 /** A desktop page that keeps its size draws nothing on a resize, so the wait gives up. */
 const DESKTOP_RESIZE_WAIT_MS = 1000;
 /** Answered only once the guest paints a frame; one pixel keeps it cheap. */
@@ -2577,12 +2577,17 @@ const make = Effect.gen(function* () {
   };
 
   // A stalled viewer or recording keeps its own late answer; the capture goes on without it.
-  const settleScreencasts = (pending: ReadonlyArray<Promise<unknown> | undefined>) =>
-    runPromise(
-      Effect.promise(() => Promise.all(pending)).pipe(
-        Effect.timeoutOption(SCREENCAST_SETTLE_TIMEOUT),
-      ),
-    );
+  const settleScreencasts = async (pending: ReadonlyArray<Promise<unknown> | undefined>) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const settled = await Promise.race([
+      Promise.all(pending).then(() => true),
+      new Promise<false>((resolve) => {
+        timer = setTimeout(() => resolve(false), SCREENCAST_SETTLE_TIMEOUT_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+    return settled;
+  };
 
   const withScreencastsPaused = <A>(tab: ServerTab, capture: () => Promise<A>): Promise<A> =>
     withCaptureLock(tab, async () => {
@@ -2616,9 +2621,7 @@ const make = Effect.gen(function* () {
         });
       }
       try {
-        if (
-          Option.isNone(await settleScreencasts([setRecordingScreencast(tab, recording, true)]))
-        ) {
+        if (!(await settleScreencasts([setRecordingScreencast(tab, recording, true)]))) {
           throw new ServerBrowserPage.ServerBrowserOperationError({
             tag: "PreviewAutomationExecutionError",
             message: "The recording's screencast stop timed out; the recording was discarded.",

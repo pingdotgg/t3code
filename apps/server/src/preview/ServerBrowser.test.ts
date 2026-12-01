@@ -1659,6 +1659,8 @@ it.effect.each([
     Effect.scoped(
       Effect.gen(function* () {
         const { browser, broker, tabId } = yield* ready;
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
         const viewerScope = yield* Scope.fork(yield* Effect.scope);
         const encoder = makeEncoderPage();
         if (kind === "viewer") {
@@ -1712,10 +1714,10 @@ it.effect.each([
         yield* Queue.take(stops);
         expect(captures()).toBe(0);
         // The pause gives up on the stalled session and the snapshot captures without it.
-        yield* TestClock.adjust("2 seconds");
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_000));
         expect(captures()).toBe(1);
         // Its resume waits behind the stalled stop and gives up too, releasing the tab.
-        yield* TestClock.adjust("2 seconds");
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_000));
         expect((yield* Fiber.join(first)).accessibilityTree).toEqual(expect.any(String));
         expect(startsBeforeStop).toBe(0);
         expect(yield* Queue.size(resumes)).toBe(0);
@@ -1765,11 +1767,11 @@ it.effect.each([
             })
             .pipe(Effect.flip, Effect.forkScoped);
           yield* Queue.take(started);
-          yield* TestClock.adjust("2 seconds");
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_000));
           expect(session.detach).toHaveBeenCalledTimes(1);
           expect(encoder.close).toHaveBeenCalledTimes(1);
           const queued = yield* snapshot.pipe(Effect.forkScoped);
-          yield* TestClock.adjust("2 seconds");
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_000));
           expect(yield* Fiber.join(stopping)).toMatchObject({
             _tag: "PreviewAutomationExecutionError",
             cause: {
