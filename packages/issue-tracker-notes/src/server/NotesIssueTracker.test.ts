@@ -73,7 +73,10 @@ const nodeFileSystem = FileSystem.makeNoop({
   readFileString: (path) => node("readFileString", path, () => NodeFs.readFileSync(path, "utf8")),
   remove: (path, options) =>
     node("remove", path, () =>
-      NodeFs.rmSync(path, { recursive: options?.recursive ?? false, force: options?.force ?? false }),
+      NodeFs.rmSync(path, {
+        recursive: options?.recursive ?? false,
+        force: options?.force ?? false,
+      }),
     ),
   rename: (from, to) => node("rename", from, () => NodeFs.renameSync(from, to)),
   stat: (path) => node("stat", path, () => toInfo(NodeFs.statSync(path))),
@@ -346,8 +349,7 @@ describe("NotesIssueTracker", () => {
       const api = yield* tracker;
       yield* api.create({ ...createInput, title: "Cycle" });
       const file = NodePath.join(notes, `${KEY_A}.md`);
-      const summary = () =>
-        api.listIssues(listInput).pipe(Effect.map((page) => page.items[0]!));
+      const summary = () => api.listIssues(listInput).pipe(Effect.map((page) => page.items[0]!));
 
       clock.current = new Date(T1);
       yield* api.setState({ ...target, key: KEY_A, state: "In progress" });
@@ -514,7 +516,10 @@ describe("NotesIssueTracker", () => {
       writeNote(notes, "readme.txt", "# Not a note\n");
       writeNote(notes, "padded .md", "# Padded\n");
       writeNote(notes, "broken.md", "---\ntitle: [unclosed\n---\nBody\n");
-      NodeFs.symlinkSync(NodePath.join(notes, "missing-target.md"), NodePath.join(notes, "gone.md"));
+      NodeFs.symlinkSync(
+        NodePath.join(notes, "missing-target.md"),
+        NodePath.join(notes, "gone.md"),
+      );
       NodeFs.mkdirSync(NodePath.join(notes, "folder.md"));
 
       const page = yield* api.listIssues({ ...listInput, sort: "created" });
@@ -537,9 +542,7 @@ describe("NotesIssueTracker", () => {
 
       yield* api.create({ ...createInput, title: "First" });
       expect(NodeFs.existsSync(NodePath.join(notes, `${KEY_A}.md`))).toBe(true);
-      expect((yield* api.listIssues(listInput)).items.map((item) => item.title)).toEqual([
-        "First",
-      ]);
+      expect((yield* api.listIssues(listInput)).items.map((item) => item.title)).toEqual(["First"]);
     }),
   );
 
@@ -591,9 +594,7 @@ describe("NotesIssueTracker", () => {
         KEY_A,
         KEY_B,
       ]);
-      expect(keys(yield* api.listIssues({ ...listInput, labels: ["bug", "ui"] }))).toEqual([
-        KEY_B,
-      ]);
+      expect(keys(yield* api.listIssues({ ...listInput, labels: ["bug", "ui"] }))).toEqual([KEY_B]);
       expect(keys(yield* api.listIssues({ ...listInput, query: "needle" }))).toEqual([
         KEY_A,
         KEY_C,

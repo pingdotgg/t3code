@@ -63,12 +63,11 @@ const CAPABILITIES: IssueCapabilities = {
 /** Notes have no accounts: whoever runs this server wrote every one of them. */
 const VIEWER: IssueActor = { login: "you", name: null, avatarUrl: null };
 
-const NOTE_STATES: ReadonlyArray<{ readonly value: NoteStateValue; readonly state: IssueState }> =
-  [
-    { value: "open", state: { category: "open", name: "Open" } },
-    { value: "in-progress", state: { category: "open", name: "In progress" } },
-    { value: "done", state: { category: "closed", name: "Done" } },
-  ];
+const NOTE_STATES: ReadonlyArray<{ readonly value: NoteStateValue; readonly state: IssueState }> = [
+  { value: "open", state: { category: "open", name: "Open" } },
+  { value: "in-progress", state: { category: "open", name: "In progress" } },
+  { value: "done", state: { category: "closed", name: "Done" } },
+];
 
 const ATTACHMENTS_FOLDER = "attachments";
 const MAX_KEY_ATTEMPTS = 8;
@@ -135,7 +134,8 @@ const fail = (
 
 const isNotFound = (error: PlatformError.PlatformError) => error.reason._tag === "NotFound";
 
-const notFound = (operation: string) => fail(operation, "not-found", "There is no note by that key.");
+const notFound = (operation: string) =>
+  fail(operation, "not-found", "There is no note by that key.");
 
 const failedOn =
   (operation: string) =>
@@ -407,8 +407,7 @@ export const make = (
           .map((note) => note.summary)
           .toSorted(
             (a, b) =>
-              Date.parse(at(b)) - Date.parse(at(a)) ||
-              (a.key < b.key ? 1 : a.key > b.key ? -1 : 0),
+              Date.parse(at(b)) - Date.parse(at(a)) || (a.key < b.key ? 1 : a.key > b.key ? -1 : 0),
           );
         const start = /^\d+$/u.test(input.cursor ?? "") ? Number(input.cursor) : 0;
         const end = start + input.limit;
@@ -494,7 +493,9 @@ export const make = (
           ...(input.body === undefined ? {} : { body: input.body }),
           ...(input.labels === undefined
             ? {}
-            : { labels: input.labels.map((label) => label.trim()).filter((label) => label !== "") }),
+            : {
+                labels: input.labels.map((label) => label.trim()).filter((label) => label !== ""),
+              }),
           ...(input.repository === undefined ? {} : { repository: input.repository }),
         });
       }),
