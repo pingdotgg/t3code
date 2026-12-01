@@ -6055,6 +6055,7 @@
   "fd93f4720ff70aaf": "Nenhuma",
   "b6a29fff7c7c0808": "Ninguém",
   "54420465784bb1bd": "Carregar comentários mais antigos",
+  "a315f1af55e1949b": "Não foi possível carregar os comentários.",
   "9d82ebf35bfb4043": "Nada aconteceu aqui ainda.",
   "b5ddadeb0810688c": "Estado",
   "93c1fc19d9bf1db0": "Envolvimento",
@@ -6556,7 +6557,6 @@
   "849af2fa824fea55": "Não foi possível iniciar a gravação",
   "a271b4b0bc0bba8e": "Captura de tela salva",
   "796eb1e3dbd2359e": "Não foi possível copiar o caminho da captura de tela",
-  "ae32c462968b0f93": "Não foi possível copiar a captura de tela",
   "d96a16d699f1a6df": "Não foi possível fazer a captura de tela",
   "b18dda39d9585f3e": "Não foi possível capturar o elemento escolhido",
   "cd312dae87fc794f": "A anotação foi mantida sem a captura de tela.",
@@ -9626,7 +9626,7 @@
   "0e6c155d1fa85649": "Diminuir o intervalo de verificação dos provedores",
   "aca42a9ff5f0242d": "Intervalo de verificação dos provedores em segundos",
   "6d23b21d23259063": "Aumentar o intervalo de verificação dos provedores",
-  "8188ba79577edefb": "Conta do Cursor",
+  "83913345842665dd": "Conta do Grok Build",
   "bf587581b2a3d24d": "Usando CURSOR_API_KEY. Remova-a do ambiente deste provedor para entrar pelo navegador.",
   "b0481e41f335f1d2": "Redefinir as configurações do provedor {provider} para o padrão",
   "1a0c999db1e9896a": "Adicionar provedor",
@@ -12219,7 +12219,6 @@
   "5c3e33c17a1c7cf2": "Despertar",
   "f8fec76a8dea38d4": "Rascunho não enviado",
   "b0b811c800c8af57": "Desafixar thread",
-  "461acc49f173eb0b": "Fixar thread",
   "4fca00950ff1db87": "Regenerando título",
   "6bf3499c98fc67f2": "Despertou",
   "4851fe12e61ec84b": "Dispensar notificação de despertar",
@@ -13152,10 +13151,9 @@
   "c23c1f8ee3808edb": "Permitir",
   "53d6f3510e1d2505": "Traga seus projetos",
   "f38cfff76578bff1": "Encontrar meus projetos",
-  "845c5d64893a2cd1": "Lê o histórico de sessões e o login para consultar na xAI seus créditos.",
   "693a46777fff9c2c": "Lê o banco de dados de uso e a chave do Go para consultar na OpenCode seus limites do Go.",
   "53e3445f40979e50": "Lê o histórico de conversas.",
-  "a7990527035b13c7": "Consulta na Cursor o uso da sua conta com a chave de API que você deu ao T3 Code.",
+  "c28218a21b0c1bc4": "Consulta no Grok Build o uso da sua conta com a chave de API que você deu ao T3 Code.",
   "dd05e52097323d6a": "Lê o histórico de sessões.",
   "1c90379ba4454864": "Mostrar também minhas estatísticas de uso desses agentes, o que pode ler o login deles para verificar limites",
   "16d657e5243b12c1": [
@@ -13281,5 +13279,7 @@
   "38785e57e9d383b9": "Adicionar projeto e mover",
   "47d674b1232b75b5": "{count, plural, =1 {Pull requests buscados} other {Pull requests buscados {count} vezes}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tentou buscar pull requests} other {Tentou buscar pull requests {count} vezes}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Pull requests buscados} failed {Falha ao buscar pull requests} declined {Busca de pull requests recusada} stopped {Busca de pull requests interrompida} other {Buscando pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Pull requests buscados} failed {Falha ao buscar pull requests} declined {Busca de pull requests recusada} stopped {Busca de pull requests interrompida} other {Buscando pull requests}}",
+  "0ab16faca23d31b4": "Anexar ao chat",
+  "5fa1bf9356566f49": "Abra o chat de onde veio esta captura e tente novamente."
 }

@@ -6056,6 +6056,7 @@
   "fd93f4720ff70aaf": "Keine",
   "b6a29fff7c7c0808": "Niemand",
   "54420465784bb1bd": "Ältere Kommentare laden",
+  "a315f1af55e1949b": "Kommentare konnten nicht geladen werden.",
   "9d82ebf35bfb4043": "Hier ist noch nichts passiert.",
   "b5ddadeb0810688c": "Status",
   "93c1fc19d9bf1db0": "Beteiligung",
@@ -6555,7 +6556,6 @@
   "849af2fa824fea55": "Aufnahme kann nicht gestartet werden",
   "a271b4b0bc0bba8e": "Screenshot gespeichert",
   "796eb1e3dbd2359e": "Screenshot-Pfad kann nicht kopiert werden",
-  "ae32c462968b0f93": "Screenshot kann nicht kopiert werden",
   "d96a16d699f1a6df": "Screenshot kann nicht erstellt werden",
   "b18dda39d9585f3e": "Das ausgewählte Element konnte nicht erfasst werden",
   "cd312dae87fc794f": "Die Anmerkung wurde ohne Screenshot behalten.",
@@ -9626,7 +9626,7 @@
   "0e6c155d1fa85649": "Intervall der Anbieter-Zustandsprüfung verringern",
   "aca42a9ff5f0242d": "Intervall der Anbieter-Zustandsprüfung in Sekunden",
   "6d23b21d23259063": "Intervall der Anbieter-Zustandsprüfung erhöhen",
-  "8188ba79577edefb": "Cursor-Konto",
+  "83913345842665dd": "Grok Build-Konto",
   "bf587581b2a3d24d": "CURSOR_API_KEY wird verwendet. Entferne ihn aus der Umgebung dieses Anbieters, um die Browser-Anmeldung zu nutzen.",
   "b0481e41f335f1d2": "Anbietereinstellungen für {provider} auf Standard zurücksetzen",
   "1a0c999db1e9896a": "Anbieter hinzufügen",
@@ -12221,7 +12221,6 @@
   "5c3e33c17a1c7cf2": "Aufwecken",
   "f8fec76a8dea38d4": "Nicht gesendeter Entwurf",
   "b0b811c800c8af57": "Thread loslösen",
-  "461acc49f173eb0b": "Thread anheften",
   "4fca00950ff1db87": "Titel wird neu generiert",
   "6bf3499c98fc67f2": "Aufgeweckt",
   "4851fe12e61ec84b": "Aufgeweckt-Hinweis schließen",
@@ -13152,10 +13151,9 @@
   "c23c1f8ee3808edb": "Erlauben",
   "53d6f3510e1d2505": "Bring deine Projekte mit",
   "f38cfff76578bff1": "Meine Projekte finden",
-  "845c5d64893a2cd1": "Liest den Sitzungsverlauf und die Anmeldung, um bei xAI dein Guthaben abzufragen.",
   "693a46777fff9c2c": "Liest die Nutzungsdatenbank und den Go-Schlüssel, um bei OpenCode deine Go-Limits abzufragen.",
   "53e3445f40979e50": "Liest den Gesprächsverlauf.",
-  "a7990527035b13c7": "Fragt bei Cursor die Nutzung deines Kontos ab, mit dem API-Schlüssel, den du T3 Code gegeben hast.",
+  "c28218a21b0c1bc4": "Fragt bei Grok Build die Nutzung deines Kontos ab, mit dem API-Schlüssel, den du T3 Code gegeben hast.",
   "dd05e52097323d6a": "Liest den Sitzungsverlauf.",
   "1c90379ba4454864": "Auch meine Nutzungsstatistiken dieser Agents anzeigen, wofür ihre Anmeldung gelesen werden kann, um Limits abzufragen",
   "16d657e5243b12c1": [
@@ -13281,5 +13279,7 @@
   "38785e57e9d383b9": "Projekt hinzufügen und verschieben",
   "47d674b1232b75b5": "{count, plural, =1 {Pull Requests gesucht} other {{count}-mal nach Pull Requests gesucht}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Versucht, nach Pull Requests zu suchen} other {{count}-mal versucht, nach Pull Requests zu suchen}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Pull Requests werden gesucht} completed {Pull Requests gesucht} failed {Suche nach Pull Requests fehlgeschlagen} declined {Suche nach Pull Requests abgelehnt} stopped {Suche nach Pull Requests beendet} other {Pull Requests werden gesucht}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Pull Requests werden gesucht} completed {Pull Requests gesucht} failed {Suche nach Pull Requests fehlgeschlagen} declined {Suche nach Pull Requests abgelehnt} stopped {Suche nach Pull Requests beendet} other {Pull Requests werden gesucht}}",
+  "0ab16faca23d31b4": "An Chat anhängen",
+  "5fa1bf9356566f49": "Öffne den Chat, aus dem diese Aufnahme stammt, und versuche es erneut."
 }
