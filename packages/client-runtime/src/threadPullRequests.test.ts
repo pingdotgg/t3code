@@ -487,17 +487,20 @@ describe("threadSearchPullRequests", () => {
   });
 
   it("keeps a branch PR whose repository and number match a link on another host", () => {
-    expect(
-      threadSearchPullRequests({
-        branchPullRequest,
-        pullRequests: [
-          link(42, {
-            host: "gitlab.com",
-            url: "https://gitlab.com/pingdotgg/t3code/-/merge_requests/42",
-          }),
-        ],
-      }).flatMap((entry) => entry.references),
-    ).toContain(branchPullRequest.url);
+    for (const source of ["manual", "stack-dismissed"] as const) {
+      expect(
+        threadSearchPullRequests({
+          branchPullRequest,
+          pullRequests: [
+            link(42, {
+              host: "gitlab.com",
+              source,
+              url: "https://gitlab.com/pingdotgg/t3code/-/merge_requests/42",
+            }),
+          ],
+        }).flatMap((entry) => entry.references),
+      ).toContain(branchPullRequest.url);
+    }
   });
 
   it("keeps a branch PR the links do not include", () => {
@@ -521,18 +524,18 @@ describe("threadSearchPullRequests", () => {
     ).toEqual([7]);
   });
 
-  it("drops a branch PR the user unlinked through a comment link", () => {
-    expect(
-      threadSearchPullRequests({
-        branchPullRequest,
-        pullRequests: [
-          link(42, {
-            source: "stack-dismissed",
-            url: "https://github.com/pingdotgg/t3code/pull/42#issuecomment-42",
-          }),
-        ],
-      }),
-    ).toEqual([]);
+  it("drops a branch PR the user unlinked through a comment or files-tab link", () => {
+    for (const url of [
+      "https://github.com/pingdotgg/t3code/pull/42#issuecomment-42",
+      "https://github.com/pingdotgg/t3code/pull/42/files#r123",
+    ]) {
+      expect(
+        threadSearchPullRequests({
+          branchPullRequest,
+          pullRequests: [link(42, { source: "stack-dismissed", url })],
+        }),
+      ).toEqual([]);
+    }
   });
 
   it("finds a pasted PR link while a comment link to that PR stays linked", () => {
