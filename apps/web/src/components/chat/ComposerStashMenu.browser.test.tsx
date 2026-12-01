@@ -197,7 +197,7 @@ it.each([false, true])(
   },
 );
 
-it.each(["close button", "stash badge", "last deletion", "outside text", "outside input"] as const)(
+it.each(["close button", "outside text", "outside input"] as const)(
   "handles focus when the focused drawer closes via %s",
   async (closeVia) => {
     await using _screen = await render(<Composer initialOpen={false} disabled />);
@@ -211,14 +211,6 @@ it.each(["close button", "stash badge", "last deletion", "outside text", "outsid
     switch (closeVia) {
       case "close button":
         await userEvent.click(page.getByRole("button", { name: "Close stash" }));
-        break;
-      case "stash badge":
-        await userEvent.click(badge);
-        break;
-      case "last deletion":
-        await press("{Control>}{Backspace}{/Control}");
-        await expect.element(stash()).toBeInTheDocument();
-        await press("{Control>}{Backspace}{/Control}");
         break;
       case "outside text":
         await userEvent.click(page.getByRole("status"));

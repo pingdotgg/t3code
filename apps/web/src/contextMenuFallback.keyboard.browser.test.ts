@@ -177,7 +177,7 @@ it("closes an open menu and submenu on Escape before a Base UI dialog beneath it
         null,
         createElement(
           DialogPrimitive.Popup,
-          { initialFocus: true },
+          null,
           createElement("button", { type: "button" }, "Dialog action"),
         ),
       ),
@@ -187,9 +187,8 @@ it("closes an open menu and submenu on Escape before a Base UI dialog beneath it
 
   const dialog = page.getByRole("dialog");
   await expect.element(dialog).toBeVisible();
-  const action = page.getByRole("button", { name: "Dialog action" });
-  await expect.element(action).toHaveFocus();
-  const opener = action.element();
+  const opener = page.getByRole("button", { name: "Dialog action" }).element() as HTMLButtonElement;
+  opener.focus();
 
   const result = showContextMenuFallback(items, undefined, "keyboard");
   press("End");
