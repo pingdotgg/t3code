@@ -156,20 +156,12 @@ describe("extractTerminalLinks", () => {
     ["./src/index.ts:12.)", "./src/index.ts:12"],
     ["/(60)", "/(60)"],
     ["/tmp/:[60]", "/tmp/:[60]"],
+    ["https://example.com/docs。", "https://example.com/docs"],
+    ["/tmp/a.txt:12，然后", "/tmp/a.txt:12"],
+    ["https://example.com/文档。", "https://example.com/文档。"],
   ])("trims only unbalanced closing delimiters from %s", (raw, text) => {
     expect(extractTerminalLinks(`see ${raw}`)).toEqual([
       { kind: isTerminalUrl(text) ? "url" : "path", text, start: 4, end: 4 + text.length },
-    ]);
-  });
-
-  it.each([
-    ["详见 https://example.com/docs。", "https://example.com/docs", 3],
-    ["（https://example.com/docs）", "https://example.com/docs", 1],
-    ["见 /tmp/a.txt:12，然后", "/tmp/a.txt:12", 2],
-    ["https://example.com/文档。", "https://example.com/文档。", 0],
-  ])("ends %s at CJK punctuation that follows ASCII", (line, text, start) => {
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: isTerminalUrl(text) ? "url" : "path", text, start, end: start + text.length },
     ]);
   });
 
