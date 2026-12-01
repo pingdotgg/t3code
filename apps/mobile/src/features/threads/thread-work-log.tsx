@@ -58,7 +58,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import * as DateTime from "effect/DateTime";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
+import {
+  workspacePreparationCanWorkLocally,
+  workspacePreparationRetryRunIds,
+} from "@t3tools/client-runtime/state/turn-item-presentation";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
@@ -797,37 +800,55 @@ function WorkspacePreparationRetryButton(props: {
 }) {
   const retryable = useAtomValue(
     environmentThreadDetails.threadAtom(scopeThreadRef(props.environmentId, props.threadId)),
-    (thread) => {
+    (thread): "no" | "retry" | "retry-or-local" => {
       const projection = thread?.projection;
       const run = projection?.runs.find((candidate) => candidate.id === props.runId);
-      return (
-        projection !== undefined &&
-        run !== undefined &&
-        workspacePreparationRetryRunIds([run], projection.turnItems).has(run.id)
-      );
+      if (
+        projection === undefined ||
+        run === undefined ||
+        !workspacePreparationRetryRunIds([run], projection.turnItems).has(run.id)
+      ) {
+        return "no";
+      }
+      return workspacePreparationCanWorkLocally(run, projection.thread.worktreePath)
+        ? "retry-or-local"
+        : "retry";
     },
   );
   const gt = useGT();
   const retry = useAtomCommand(threadEnvironment.retryWorkspacePreparation, "retry setup");
   const [busy, setBusy] = useState(false);
-  if (!retryable) return null;
+  if (retryable === "no") return null;
+  const press = (workLocally: boolean) => {
+    setBusy(true);
+    void Haptics.selectionAsync();
+    void retry({
+      environmentId: props.environmentId,
+      input: {
+        threadId: props.threadId,
+        runId: props.runId,
+        ...(workLocally ? { workLocally } : {}),
+      },
+    }).finally(() => setBusy(false));
+  };
   return (
-    <View className={props.inline ? "shrink-0" : "ml-7 mt-2"}>
+    <View className={props.inline ? "shrink-0 flex-row gap-2" : "ml-7 mt-2 flex-row gap-2"}>
       <Button
         label={gt("Retry")}
         tone="secondary"
         accessibilityLabel={gt("Retry workspace preparation")}
         disabled={busy}
-        onPress={() => {
-          setBusy(true);
-          void Haptics.selectionAsync();
-          void retry({
-            environmentId: props.environmentId,
-            input: { threadId: props.threadId, runId: props.runId },
-          }).finally(() => setBusy(false));
-        }}
+        onPress={() => press(false)}
         icon="arrow.clockwise"
       />
+      {retryable === "retry-or-local" ? (
+        <Button
+          label={gt("Work locally")}
+          tone="secondary"
+          disabled={busy}
+          onPress={() => press(true)}
+        />
+      ) : null}
     </View>
   );
 }

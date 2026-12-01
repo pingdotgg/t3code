@@ -148,6 +148,7 @@ export interface ThreadLaunchPreparationInput {
   readonly commandId: CommandId;
   readonly threadId: ThreadId;
   readonly runId: RunId;
+  readonly workLocally?: boolean | undefined;
 }
 
 export interface ThreadLaunchResult {
@@ -304,6 +305,15 @@ function failureDetail(error: unknown): string {
 const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const setupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+  const untrackedSetup: Pick<
+    WorktreeSetupTracker.WorktreeSetupTracker["Service"],
+    "update" | "stageStatus" | "markUncancellable" | "finish"
+  > = {
+    update: () => Effect.void,
+    stageStatus: () => Effect.void,
+    markUncancellable: () => Effect.void,
+    finish: () => Effect.succeed(null),
+  };
   const cloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
   const terminals = yield* TerminalManager.TerminalManager;
   const git = yield* GitWorkflow.GitWorkflowService;
@@ -642,6 +652,8 @@ const make = Effect.gen(function* () {
 
     const reused = input.reusedWorktree;
     const tracked = input.workspaceStrategy.type === "worktree" || reused !== undefined;
+    // A preparation that began no setup (Work locally) must not rewrite an earlier, retained one.
+    const trackedSetup: typeof untrackedSetup = tracked ? setupTracker : untrackedSetup;
     let createdWorktreePath: string | null = null;
     let createdBranch: string | null = null;
     let createdTaskFolder: string | null = null;
@@ -1125,7 +1137,7 @@ const make = Effect.gen(function* () {
           })
           .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
       }
-      yield* setupTracker.stageStatus(threadId, "setup-script", "running");
+      yield* trackedSetup.stageStatus(threadId, "setup-script", "running");
       // The saved setup script is the project's code too.
       const setup =
         worktreePath === null || (yield* projectCommandsNow) === "agent-below-full-access"
@@ -1155,7 +1167,7 @@ const make = Effect.gen(function* () {
       let awaitAsyncSetup = Effect.void;
       if (setup.status === "started") {
         setupTerminalId = setup.terminalId;
-        yield* setupTracker.update(threadId, (snapshot) => ({
+        yield* trackedSetup.update(threadId, (snapshot) => ({
           ...snapshot,
           setupScript: {
             name: setup.scriptName,
@@ -1166,7 +1178,7 @@ const make = Effect.gen(function* () {
         if (setup.completion) {
           const awaitCompletion = Effect.gen(function* () {
             const completion = yield* setup.completion!;
-            yield* setupTracker.stageStatus(
+            yield* trackedSetup.stageStatus(
               threadId,
               "setup-script",
               completion.exitCode === 0 ? "done" : "failed",
@@ -1183,7 +1195,7 @@ const make = Effect.gen(function* () {
             // Record the result when the script ends, not after the agent starts.
             const asyncSetup = yield* awaitCompletion.pipe(
               Effect.catchCause((cause) =>
-                setupTracker.stageStatus(
+                trackedSetup.stageStatus(
                   threadId,
                   "setup-script",
                   "failed",
@@ -1197,15 +1209,15 @@ const make = Effect.gen(function* () {
             yield* awaitCompletion;
           }
         } else {
-          yield* setupTracker.stageStatus(threadId, "setup-script", "done");
+          yield* trackedSetup.stageStatus(threadId, "setup-script", "done");
         }
       } else {
-        yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
+        yield* trackedSetup.stageStatus(threadId, "setup-script", "skipped");
       }
       // The agent must start on the branch name the thread will show.
       if (branchRename !== null) yield* Fiber.join(branchRename);
-      yield* setupTracker.markUncancellable(threadId);
-      yield* setupTracker.stageStatus(threadId, "agent", "running");
+      yield* trackedSetup.markUncancellable(threadId);
+      yield* trackedSetup.stageStatus(threadId, "agent", "running");
       yield* Effect.gen(function* () {
         if (runId !== null) {
           yield* threads
@@ -1220,16 +1232,16 @@ const make = Effect.gen(function* () {
         workspaceReleased = true;
         yield* releaseWorkspace;
       }).pipe(Effect.uninterruptible);
-      yield* setupTracker.stageStatus(threadId, "agent", "done");
+      yield* trackedSetup.stageStatus(threadId, "agent", "done");
       yield* awaitAsyncSetup;
-      yield* setupTracker.finish(threadId, "done");
+      yield* trackedSetup.finish(threadId, "done");
     }).pipe(
       Effect.onError((cause) =>
         Effect.gen(function* () {
           const cancelled = Cause.hasInterruptsOnly(cause);
           // Not yet handed to a rename, so nothing will use the name.
           if (branchRename === null) yield* stopBranchName;
-          yield* setupTracker.finish(
+          yield* trackedSetup.finish(
             threadId,
             cancelled ? "cancelled" : "failed",
             cancelled ? null : failureDetail(Cause.squash(cause)),
@@ -1832,6 +1844,7 @@ const make = Effect.gen(function* () {
           commandId: input.commandId,
           threadId: input.threadId,
           runId: input.runId,
+          ...(input.workLocally ? { workLocally: true } : {}),
         })
         .pipe(Effect.provideService(WorktreeSetupTracker.WorkspaceRetryStopped, retry.isStopped));
       yield* prepareRun(input);

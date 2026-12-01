@@ -67,3 +67,11 @@ export function workspacePreparationRetryRunIds(
   }
   return retryable;
 }
+
+/** A retryable preparation that never bound its worktree can run in the project folder instead. */
+export function workspacePreparationCanWorkLocally(
+  run: Pick<OrchestrationV2Run, "workspacePreparation">,
+  threadWorktreePath: string | null,
+): boolean {
+  return run.workspacePreparation?.type === "worktree" && threadWorktreePath === null;
+}

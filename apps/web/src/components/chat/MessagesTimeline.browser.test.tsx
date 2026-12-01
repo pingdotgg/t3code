@@ -19,6 +19,7 @@ import {
   ThreadId,
   type OrchestrationV2Subagent,
   type ServerProvider,
+  type WorktreeSetupSnapshot,
 } from "@t3tools/contracts";
 import { type LegendListRef } from "@legendapp/list/react";
 import {
@@ -3748,4 +3749,41 @@ it("opens adjacent subagent previews without repeating the hover delay", async (
   await userEvent.hover(second);
   await act(() => vi.advanceTimersByTime(1));
   expect(second.element()).toHaveAttribute("data-popup-open");
+});
+
+describe("MessagesTimeline worktree setup", () => {
+  const failedSetup = (phase: "failed" | "cancelled"): WorktreeSetupSnapshot => ({
+    threadId: ThreadId.make("thread-1"),
+    phase,
+    startedAt: CREATED_AT,
+    endedAt: CREATED_AT,
+    branch: "t3/feature",
+    baseRef: "main",
+    worktreePath: null,
+    setupScript: null,
+    stages: [
+      {
+        id: "fetch",
+        status: phase === "failed" ? "failed" : "skipped",
+        startedAt: CREATED_AT,
+        endedAt: CREATED_AT,
+        percent: null,
+        detail: null,
+        tail: [],
+      },
+    ],
+    error: phase === "failed" ? "Git could not authenticate with the remote." : null,
+    sequence: 2,
+  });
+
+  it.each(["failed", "cancelled"] as const)(
+    "still offers Work locally after the setup %s",
+    async (phase) => {
+      await using screen = await renderTimeline([message("reply ok")], {
+        worktreeSetup: failedSetup(phase),
+        onWorktreeSetupWorkLocally: () => {},
+      });
+      expect(screen.buttons("Work locally")).toHaveLength(1);
+    },
+  );
 });

@@ -1749,6 +1749,7 @@ export default function ChatView(props: ChatViewProps) {
     isPreparingWorktree,
     blocksSend: worktreeSetupBlocksSend,
     retryableRunIds: retryableWorkspacePreparationRunIds,
+    localRetryRunId: localRetryWorkspacePreparationRunId,
     begin: beginWorktreeSetup,
     cancel: cancelWorktreeSetup,
     retryPreparation: onRetryWorkspacePreparationStable,
@@ -3260,10 +3261,20 @@ export default function ChatView(props: ChatViewProps) {
     linkCheckoutPullRequest,
   });
 
+  // Running setup is cancelled and the draft resent; ended setup retries its run in the project folder.
+  const worktreeSetupWorkLocallyAvailable =
+    worktreeSetup?.phase === "running"
+      ? draftId !== null
+      : localRetryWorkspacePreparationRunId !== null;
   const onWorktreeSetupWorkLocally = () => {
-    if (!worktreeSetup || worktreeSetup.phase !== "running" || !draftId) {
+    if (!worktreeSetup) return;
+    if (worktreeSetup.phase !== "running") {
+      if (localRetryWorkspacePreparationRunId !== null) {
+        onRetryWorkspacePreparationStable(localRetryWorkspacePreparationRunId, true);
+      }
       return;
     }
+    if (!draftId) return;
     void cancelWorktreeSetup().then((cancelled) => {
       if (cancelled) setWorkLocallyResendDraftId(draftId);
     });
@@ -3752,7 +3763,8 @@ export default function ChatView(props: ChatViewProps) {
                   onCancelWorktreeSetup={onCancelWorktreeSetupStable}
                   retryableWorkspacePreparationRunIds={retryableWorkspacePreparationRunIds}
                   onRetryWorkspacePreparation={onRetryWorkspacePreparationStable}
-                  {...(draftId
+                  localRetryWorkspacePreparationRunId={localRetryWorkspacePreparationRunId}
+                  {...(worktreeSetupWorkLocallyAvailable
                     ? { onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocallyStable }
                     : {})}
                   {...(onOpenWorktreeSetupTerminal ? { onOpenWorktreeSetupTerminal } : {})}

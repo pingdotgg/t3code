@@ -13,8 +13,10 @@ export function resolveVisibleWorktreeSetup(input: {
   if (!snapshot) return null;
   if (snapshot.phase === "running") return snapshot;
   if (input.followUpSent) return null;
-  if (snapshot.phase !== "done") return snapshot;
-  if (!input.runs.some((run) => run.startedAt !== null)) return snapshot;
+  const runStarted = input.runs.some((run) => run.startedAt !== null);
+  // A run that started after a failed or cancelled setup (Work locally) went on without it.
+  if (snapshot.phase !== "done") return runStarted ? null : snapshot;
+  if (!runStarted) return snapshot;
   return snapshot.stages.some((stage) => stage.status === "failed") ? snapshot : null;
 }
 
