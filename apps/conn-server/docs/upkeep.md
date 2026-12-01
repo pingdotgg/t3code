@@ -64,7 +64,7 @@ CONN_T3_CHECKOUT="$(tools/t3-checkout.sh --install)" && export CONN_T3_CHECKOUT
 tools/audit.sh
 ```
 
-For source inspection alone, omit `--install`. You can also set `CONN_T3_CHECKOUT` to an existing, dedicated upstream checkout. Run individual comparison commands from `tools/audit.sh` for focused changes. The kit writes temporary adapter tests in that checkout. Its path is printed on stdout, and you can remove it after the review. The native build and CI use the checked-in Conn fixtures. Run a focused comparator against both the checkpoint and the new upstream commit with the same Conn binary. A difference at the checkpoint can already exist. Review observable differences before porting a change.
+For source inspection alone, omit `--install`. You can also set `CONN_T3_CHECKOUT` to an existing, clean checkout with `pingdotgg/t3code` as its `origin` and the selected commit in its fetched `origin/main` history. Run individual comparison commands from `tools/audit.sh` for focused changes. The kit writes temporary adapter tests in that checkout. Its path is printed on stdout, and you can remove it after the review. The native build and CI use the checked-in Conn fixtures. Run a focused comparator against both the checkpoint and the new upstream commit with the same Conn binary. A difference at the checkpoint can already exist. Review observable differences before porting a change.
 
 An in-scope change that cannot be ported yet becomes a known difference with its reason, in
 the tool's known list and in `docs/status.md`. A tool is never weakened to pass.

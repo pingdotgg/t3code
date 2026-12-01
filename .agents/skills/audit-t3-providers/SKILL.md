@@ -18,7 +18,7 @@ CONN_T3_CHECKOUT="$(tools/t3-checkout.sh --rev tip)" && export CONN_T3_CHECKOUT
 git -C "$CONN_T3_CHECKOUT" rev-parse HEAD
 ```
 
-Use `--rev checkpoint` or `--rev <full upstream SHA>` to inspect another commit. Add `--install` for runtime comparisons, or run `vp i --frozen-lockfile` inside the existing upstream checkout. Fetch and inspect upstream read-only. Verify the baseline with `git -C "$CONN_T3_CHECKOUT" merge-base --is-ancestor BASE HEAD`. Read the commit range inside that checkout. Record both upstream SHAs and the Conn SHA under review.
+Use `--rev checkpoint` or `--rev <full upstream SHA>` to inspect another commit. Add `--install` for runtime comparisons, or run `vp i --frozen-lockfile` inside the existing upstream checkout. An existing checkout must be clean, have the official upstream as `origin`, and contain the selected commit in its fetched `origin/main` history. Fetch and inspect upstream read-only. Verify the baseline with `git -C "$CONN_T3_CHECKOUT" merge-base --is-ancestor BASE HEAD`. Read the commit range inside that checkout. Record both upstream SHAs and the Conn SHA under review.
 
 For runtime proof, run the affected comparator from `tools/audit.sh`. Install the server's SDK helper with `(cd helpers/sdk-host && npm ci)` for Claude. Run `tools/audit.sh --from BASE --to TIP` in Conn Server for all comparisons and the change report. The external tree owns its own dependencies and any temporary adapter tests. Remove the disposable checkout after the audit.
 

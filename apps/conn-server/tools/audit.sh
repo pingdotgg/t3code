@@ -32,8 +32,10 @@ if [ -n "$from$to" ] && { [ -z "$from" ] || [ -z "$to" ]; }; then
   exit 2
 fi
 here="$(cd "$(dirname "$0")" && pwd)"
+unset CONN_T3_AUDIT_VERIFIED_ROOT
 CONN_T3_CHECKOUT="$(node "$here/t3.mjs")" || exit 2
 export CONN_T3_CHECKOUT
+export CONN_T3_AUDIT_VERIFIED_ROOT="$CONN_T3_CHECKOUT"
 if [ ! -d "$CONN_T3_CHECKOUT/node_modules" ]; then
   echo "Install the upstream checkout with vp i --frozen-lockfile before running the comparisons." >&2
   exit 2
