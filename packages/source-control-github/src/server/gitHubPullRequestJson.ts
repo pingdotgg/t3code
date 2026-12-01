@@ -200,9 +200,16 @@ export function gitHubReactionContent(
   return GITHUB_REACTION_BY_CONTENT[content];
 }
 
-/** Keep the viewer in counts, not actors, to avoid duplicating 'You'. */
+/**
+ * Keep the viewer in counts, not actors, to avoid duplicating 'You'. Where GitHub does not say
+ * whether the viewer reacted, they did if they are among the reactors read; past the first ten, a
+ * viewer who reacted is missed and reads as not having reacted.
+ */
 export function toReactions(
-  groups: ReadonlyArray<ReactionGroup> | null | undefined,
+  groups:
+    | ReadonlyArray<ReactionGroup & { readonly viewerHasReacted?: boolean | undefined }>
+    | null
+    | undefined,
   viewer: string | null,
 ): ReadonlyArray<PullRequestReaction> {
   const normalizedViewer = viewer?.toLowerCase() ?? null;
@@ -219,7 +226,12 @@ export function toReactions(
       normalizedViewer === null
         ? logins
         : logins.filter((login) => login.toLowerCase() !== normalizedViewer);
-    reactions.push({ content, count, actors, viewerHasReacted: group.viewerHasReacted });
+    reactions.push({
+      content,
+      count,
+      actors,
+      viewerHasReacted: group.viewerHasReacted ?? actors.length < logins.length,
+    });
   }
   return reactions;
 }
@@ -1092,7 +1104,8 @@ type CoreRequestedReviewer = NonNullable<
 /** The reader's own standing on a pull request, read apart from its shared detail. */
 export type PullRequestViewerStandingFields = NonNullable<
   PullRequestViewerStanding.Result["repository"]
->;
+> &
+  Pick<PullRequestViewerStanding.Result, "viewer">;
 
 export function toPullRequestCore(
   result: PullRequestCore.Result,
@@ -1490,20 +1503,22 @@ function collectActors(raws: ReadonlyArray<ActorFields | null | undefined>) {
 
 export function toLaterReviewThreadPage(
   result: ReviewThreadPages.Result,
+  viewer: string | null,
 ): Pick<GitHubReviewThreadPage, "threads" | "nextCursor" | "avatarsByLogin" | "botLogins"> | null {
   const threads = result.repository?.pullRequest?.reviewThreads;
   if (threads === undefined) return null;
-  const { entries, nextCursor, authors } = toReviewThreadEntries(
-    threads,
-    trimmed(result.viewer.login),
-  );
+  const { entries, nextCursor, authors } = toReviewThreadEntries(threads, viewer);
   return { threads: entries, nextCursor, ...collectActors(authors) };
 }
 
-export function toReviewThreadPage(result: ReviewThreads.Result): GitHubReviewThreadPage | null {
+/** The reader's login and what they may do come from their own standing; the rest is shared. */
+export function toReviewThreadPage(
+  result: ReviewThreads.Result,
+  standing: PullRequestViewerStandingFields,
+): GitHubReviewThreadPage | null {
   const pullRequest = result.repository?.pullRequest;
   if (pullRequest == null) return null;
-  const viewer = trimmed(result.viewer.login);
+  const viewer = trimmed(standing.viewer.login);
   const page = toReviewThreadEntries(pullRequest.reviewThreads, viewer);
   const requestedReviewers = nodesOf(pullRequest.reviewRequests).map(
     (node): ActorFields | null => node.requestedReviewer,
@@ -1558,19 +1573,21 @@ export function toReviewThreadPage(result: ReviewThreads.Result): GitHubReviewTh
     avatarsByLogin,
     botLogins,
     commits,
-    viewer: toPullRequestViewerFields(pullRequest),
+    viewer: toPullRequestViewerFields(standing.pullRequest),
     dismissalsByReviewId: toDismissalEntries(pullRequest.reviewDismissals),
     nextDismissalCursor: nextCursorOf(pullRequest.reviewDismissals.pageInfo),
   };
 }
 
-export function toReviewThreadCommentsPage(result: ReviewThreadComments.Result): {
+export function toReviewThreadCommentsPage(
+  result: ReviewThreadComments.Result,
+  viewer: string | null,
+): {
   readonly belongsToPullRequest: boolean;
   readonly comments: ReadonlyArray<PullRequestThreadComment>;
   readonly hiddenCount: number;
   readonly nextCursor: string | null;
 } {
-  const viewer = trimmed(result.viewer.login);
   const thread = result.node?.__typename === "PullRequestReviewThread" ? result.node : null;
   const pullRequestId = result.repository?.pullRequest?.id;
   const loaded = nodesOf(thread?.comments);

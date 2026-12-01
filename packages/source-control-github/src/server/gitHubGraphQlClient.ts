@@ -60,9 +60,19 @@ function queryHash(query: string): string {
 const SHAREABLE_ROOTS: ReadonlySet<string> = new Set(["repository", "node", "nodes"]);
 
 /**
+ * Whether a query asks for a pull request's `reviews` without a `states` list that leaves out
+ * PENDING: a pending review is there only for its author.
+ */
+export const readsPendingReviews = (query: string): boolean =>
+  Array.from(query.matchAll(/\breviews\b(\([^)]*\))?/g)).some(([, args]) => {
+    const states = args?.match(/\bstates:\s*\[([^\]]*)\]/)?.[1];
+    return states === undefined || /\bPENDING\b/.test(states);
+  });
+
+/**
  * Whether every reader that can see what a request names gets the same answer: a query read only
  * through those roots that never asks for the viewer's own standing (`viewerPermission`,
- * `isReadByViewer`) or a pull request's `reviews`, which hold a pending review only for its author.
+ * `isReadByViewer`) or a pending review.
  */
 function isShareable(operation: GraphQL.Any, request: GraphQLProtocol.GraphQLRequest): boolean {
   return (
@@ -71,7 +81,8 @@ function isShareable(operation: GraphQL.Any, request: GraphQLProtocol.GraphQLReq
     operation.template.selections.every(
       (selection) => selection.name !== undefined && SHAREABLE_ROOTS.has(selection.name),
     ) &&
-    !/\bviewer|[a-z]Viewer|\breviews\b/.test(request.query)
+    !/\bviewer|[a-z]Viewer/.test(request.query) &&
+    !readsPendingReviews(request.query)
   );
 }
 

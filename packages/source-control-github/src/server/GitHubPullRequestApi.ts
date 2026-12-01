@@ -11,7 +11,9 @@ import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
+import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { GraphQLClient, GraphQLClientError, GraphQLGroup, GraphQLResolver } from "effect/graphql";
@@ -390,6 +392,34 @@ const toleratingMissingPullRef =
     );
 const decodePullRequestCore = Schema.decodeUnknownEffect(PullRequestCore.result);
 const STANDING_TTL_MS = 10 * 60_000;
+interface StandingInput {
+  readonly cwd: string;
+  readonly host: string;
+  readonly repository: string;
+  readonly number: number;
+}
+const viewerLoginOf = (standing: PullRequestViewerStandingFields) =>
+  standing.viewer.login.trim() || null;
+/** One standing read, keyed by reader and pull request alone, so concurrent readers share it. */
+class StandingRead {
+  readonly key: string;
+  readonly lookup: Effect.Effect<PullRequestViewerStandingFields | null, GitHubPullRequestApiError>;
+
+  constructor(
+    key: string,
+    lookup: Effect.Effect<PullRequestViewerStandingFields | null, GitHubPullRequestApiError>,
+  ) {
+    this.key = key;
+    this.lookup = lookup;
+  }
+
+  [Equal.symbol](that: unknown): boolean {
+    return that instanceof StandingRead && that.key === this.key;
+  }
+  [Hash.symbol](): number {
+    return Hash.string(this.key);
+  }
+}
 /** What `viewerCanUpdateBranch` follows besides permission: an open, behind, unconflicted branch. */
 const branchStateOf = (result: PullRequestCore.Result) => {
   const pr = result.repository?.pullRequest;
@@ -1649,29 +1679,99 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  // The detail is the same for every reader, so a read App answers it; what this reader may do with
-  // it is read on their own credential, and kept until it ages out or the branch state it was read
-  // beside changes.
+  // The detail and the review reads are the same for every reader, so a read App answers them; who
+  // the reader is and what they may do is read on their own credential, and kept until it ages out
+  // or the branch state it was read beside changes. A standing the detail did not read has no
+  // branch state, so the detail reads it again.
   const standings = new Map<
     string,
     {
       readonly at: number;
-      readonly branch: string;
+      readonly branch: string | null;
       readonly value: PullRequestViewerStandingFields;
     }
   >();
+  // Reads of one standing at once (the detail, activity and threads load together) share a request.
+  const standingReads = yield* Cache.makeWith((read: StandingRead) => read.lookup, {
+    capacity: 512,
+    timeToLive: () => Duration.zero,
+  });
   const readStanding = Effect.fn("GitHubPullRequestApi.readViewerStanding")(function* (
-    input: Parameters<GitHubPullRequestApi["Service"]["getPullRequestDetail"]>[0],
+    input: StandingInput,
+    operation: string,
     key: string,
     allowReserve: boolean,
   ) {
     // Dropped first, so a read that fails or finds nothing leaves no standing to fall back on.
     standings.delete(key);
     const { owner, name } = parseRepositorySelector(input.repository);
-    const { repository } = yield* client
-      .PullRequestViewerStanding({ owner, name, number: input.number })
-      .pipe(graphql({ ...input, operation: "getPullRequestDetail", allowReserve }));
-    return repository?.pullRequest == null ? null : repository;
+    const lookup = client.PullRequestViewerStanding({ owner, name, number: input.number }).pipe(
+      graphql({ ...input, operation, allowReserve }),
+      Effect.map(({ viewer, repository }) =>
+        repository?.pullRequest == null ? null : { ...repository, viewer },
+      ),
+    );
+    return yield* Cache.get(standingReads, new StandingRead(key, lookup));
+  });
+  const keepStanding = Effect.fnUntraced(function* (
+    key: string,
+    branch: string | null,
+    value: PullRequestViewerStandingFields,
+  ) {
+    if (standings.size >= 512) standings.delete(standings.keys().next().value!);
+    standings.set(key, { at: yield* Clock.currentTimeMillis, branch, value });
+  });
+
+  /**
+   * Runs `read` on a read App, despite a pinned credential, beside the reader's own standing: the
+   * cached one, or one read alongside. A null standing means the reader cannot see the pull
+   * request, and the App's answer must be dropped.
+   */
+  const readBesideStanding = Effect.fnUntraced(function* <A, E, R>(
+    input: StandingInput,
+    operation: string,
+    allowReserve: boolean,
+    read: Effect.Effect<A, E, R>,
+  ) {
+    const host = normalizeHost(input.host);
+    const { fingerprint } = yield* api.credential(host);
+    const key = `${fingerprint}\0${host}\0${input.repository.toLowerCase()}\0${input.number}`;
+    const now = yield* Clock.currentTimeMillis;
+    const kept = standings.get(key);
+    const cached = kept !== undefined && now - kept.at < STANDING_TTL_MS ? kept : undefined;
+    const [result, standing] = yield* Effect.all(
+      [
+        read.pipe(graphql({ ...input, operation, allowReserve, readerChecked: true })),
+        cached === undefined
+          ? readStanding(input, operation, key, allowReserve)
+          : Effect.succeed(cached.value),
+      ],
+      { concurrency: 2 },
+    );
+    return { key, cached, result, standing };
+  });
+
+  /** A review read on a read App, failing as not found where the reader cannot see it. */
+  const readReview = Effect.fnUntraced(function* <A, E, R>(
+    input: StandingInput,
+    operation: string,
+    read: Effect.Effect<A, E, R>,
+  ) {
+    const allowReserve = yield* SourceControlRateLimit.Interactive;
+    const { key, cached, result, standing } = yield* readBesideStanding(
+      input,
+      operation,
+      allowReserve,
+      read,
+    );
+    if (standing === null) {
+      return yield* new GitHubRequestPolicy.GitHubApiNotFoundError({
+        host: normalizeHost(input.host),
+        operation,
+      });
+    }
+    if (cached === undefined && !standings.has(key)) yield* keepStanding(key, null, standing);
+    return { result, standing, allowReserve };
   });
 
   const getPullRequestDetail: GitHubPullRequestApi["Service"]["getPullRequestDetail"] = (input) => {
@@ -1690,33 +1790,18 @@ export const make = Effect.gen(function* () {
         })
         .pipe(toleratingMissingPullRef(decodePullRequestCore));
     const readShared = Effect.fnUntraced(function* (allowReserve: boolean) {
-      const host = normalizeHost(input.host);
-      const { fingerprint } = yield* api.credential(host);
-      const key = `${fingerprint}\0${host}\0${input.repository.toLowerCase()}\0${input.number}`;
-      const now = yield* Clock.currentTimeMillis;
-      const kept = standings.get(key);
-      const cached = kept !== undefined && now - kept.at < STANDING_TTL_MS ? kept : undefined;
-      // The App's answer is kept only when the reader's own read finds the pull request.
-      const [result, standing] = yield* Effect.all(
-        [
-          readRequestedReviewers(input, 100, read).pipe(
-            graphql({ ...input, operation, allowReserve, readerChecked: true }),
-          ),
-          cached === undefined
-            ? readStanding(input, key, allowReserve)
-            : Effect.succeed(cached.value),
-        ],
-        { concurrency: 2 },
+      const { key, cached, result, standing } = yield* readBesideStanding(
+        input,
+        operation,
+        allowReserve,
+        readRequestedReviewers(input, 100, read),
       );
       const branch = branchStateOf(result);
       const current =
         cached !== undefined && cached.branch !== branch
-          ? yield* readStanding(input, key, allowReserve)
+          ? yield* readStanding(input, operation, key, allowReserve)
           : standing;
-      if (current !== null && current !== cached?.value) {
-        if (standings.size >= 512) standings.delete(standings.keys().next().value!);
-        standings.set(key, { at: yield* Clock.currentTimeMillis, branch, value: current });
-      }
+      if (current !== null && current !== cached?.value) yield* keepStanding(key, branch, current);
       return { result, core: current === null ? null : toPullRequestCore(result, current) };
     });
     return SourceControlRateLimit.Interactive.pipe(
@@ -2362,26 +2447,31 @@ export const make = Effect.gen(function* () {
         let reviewsAfter: string | null = null;
         let withComments = true;
         let withReviews = true;
-        const target = { ...input, operation: "getPullRequestActivity" };
+        const operation = "getPullRequestActivity";
+        const pageQuery = (page: number) =>
+          client.PullRequestActivity({
+            owner,
+            name,
+            number: input.number,
+            head: page === 0,
+            withComments,
+            commentsAfter,
+            withReviews,
+            reviewsAfter,
+          });
+        // The first page proves the reader can see the pull request; the rest lean on that.
+        const { result: firstPage, allowReserve } = yield* readReview(
+          input,
+          operation,
+          pageQuery(0),
+        );
+        const target = { ...input, operation, allowReserve, readerChecked: true };
         const readPage = Effect.fn("GitHubPullRequestApi.readActivityPage")(function* (
           page: number,
         ) {
-          const read: GitHubPullRequestActivityPage = yield* client
-            .PullRequestActivity({
-              owner,
-              name,
-              number: input.number,
-              head: page === 0,
-              withComments,
-              commentsAfter,
-              withReviews,
-              reviewsAfter,
-            })
-            .pipe(
-              graphql(target),
-              Effect.map(toPullRequestActivityPage),
-              Effect.flatMap(found(target)),
-            );
+          const read: GitHubPullRequestActivityPage = yield* (
+            page === 0 ? Effect.succeed(firstPage) : pageQuery(page).pipe(graphql(target))
+          ).pipe(Effect.map(toPullRequestActivityPage), Effect.flatMap(found(target)));
           if (page === 0) {
             author = read.author ?? null;
             commits = read.commits ?? [];
@@ -2515,41 +2605,51 @@ export const make = Effect.gen(function* () {
     getReviewThreadComments: Effect.fn("GitHubPullRequestApi.getReviewThreadComments")(
       function (input) {
         const { owner, name } = parseRepositorySelector(input.repository);
-        return client
-          .ReviewThreadComments({
+        return readReview(
+          input,
+          "getReviewThreadComments",
+          client.ReviewThreadComments({
             owner,
             name,
             number: input.number,
             threadId: input.threadId,
             after: input.cursor,
-          })
-          .pipe(
-            graphql({ ...input, operation: "getReviewThreadComments" }),
-            Effect.map(toReviewThreadCommentsPage),
-            Effect.flatMap(({ belongsToPullRequest, ...page }) =>
-              belongsToPullRequest
-                ? Effect.succeed(page)
-                : Effect.fail(
-                    new GitHubSubjectScopeError({
-                      cwd: input.cwd,
-                      operation: "getReviewThreadComments",
-                    }),
-                  ),
-            ),
-          );
+          }),
+        ).pipe(
+          Effect.map(({ result, standing }) =>
+            toReviewThreadCommentsPage(result, viewerLoginOf(standing)),
+          ),
+          Effect.flatMap(({ belongsToPullRequest, ...page }) =>
+            belongsToPullRequest
+              ? Effect.succeed(page)
+              : Effect.fail(
+                  new GitHubSubjectScopeError({
+                    cwd: input.cwd,
+                    operation: "getReviewThreadComments",
+                  }),
+                ),
+          ),
+        );
       },
     ),
 
     listReviewThreadComments: Effect.fn("GitHubPullRequestApi.listReviewThreadComments")(
       function* (input) {
         const { owner, name } = parseRepositorySelector(input.repository);
-        const target = { ...input, operation: "listReviewThreadComments" };
-        const first: GitHubReviewThreadPage = yield* readRequestedReviewers(
+        const operation = "listReviewThreadComments";
+        const { result, standing, allowReserve } = yield* readReview(
           input,
-          50,
-          (requestedReviewers) =>
+          operation,
+          readRequestedReviewers(input, 50, (requestedReviewers) =>
             client.ReviewThreads({ owner, name, number: input.number, requestedReviewers }),
-        ).pipe(graphql(target), Effect.map(toReviewThreadPage), Effect.flatMap(found(target)));
+          ),
+        );
+        // Later reads lean on the standing the first page was read beside.
+        const target = { ...input, operation, allowReserve, readerChecked: true };
+        const viewerLogin = viewerLoginOf(standing);
+        const first: GitHubReviewThreadPage = yield* found(target)(
+          toReviewThreadPage(result, standing),
+        );
         const entries: GitHubReviewThreadEntry[] = [...first.threads];
         const avatarsByLogin = new Map(first.avatarsByLogin);
         const botLogins = new Set(first.botLogins);
@@ -2567,7 +2667,7 @@ export const make = Effect.gen(function* () {
             .ReviewThreadPages({ owner, name, number: input.number, after: cursor })
             .pipe(
               graphql(target),
-              Effect.map(toLaterReviewThreadPage),
+              Effect.map((page) => toLaterReviewThreadPage(page, viewerLogin)),
               Effect.flatMap(found(target)),
             );
           entries.push(...later.threads);

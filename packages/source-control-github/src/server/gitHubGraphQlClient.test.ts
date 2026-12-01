@@ -27,6 +27,7 @@ import { PullRequestBatchesGraphQLGroup } from "./pullRequestBatches.graphql.ts"
 import { PullRequestListingsGraphQLGroup } from "./pullRequestListings.graphql.ts";
 import { PullRequestMutationsGraphQLGroup } from "./pullRequestMutations.graphql.ts";
 import { PullRequestReadsGraphQLGroup } from "./pullRequestReads.graphql.ts";
+import { PullRequestReviewsGraphQLGroup } from "./pullRequestReviews.graphql.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 
 const appSignedOut = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
@@ -390,20 +391,37 @@ const searchPullRequests = Effect.gen(function* () {
     .PullRequestSearch({ q: "is:pr repo:acme/web", first: 10, stacks: false, stats: false })
     .pipe(GitHubGraphQlClient.call(github));
 });
-const pullRequestReviews = Effect.gen(function* () {
-  const client = yield* GraphQLClient.make(
-    PullRequestReadsGraphQLGroup.middleware(GitHubGraphQlClient.GitHubGraphQlAuth),
-  ).pipe(Effect.provide(GitHubGraphQlClient.layer));
+const reviewsClient = GraphQLClient.make(
+  PullRequestReviewsGraphQLGroup.middleware(GitHubGraphQlClient.GitHubGraphQlAuth),
+).pipe(Effect.provide(GitHubGraphQlClient.layer));
+const pullRequest = { owner: "acme", name: "web", number: 7 };
+const pullRequestActivity = Effect.gen(function* () {
+  const client = yield* readsClient;
   return yield* client
-    .PullRequestActivity({
-      owner: "acme",
-      name: "web",
-      number: 7,
-      head: false,
-      withComments: false,
-      withReviews: true,
-    })
+    .PullRequestActivity({ ...pullRequest, head: true, withComments: true, withReviews: true })
     .pipe(GitHubGraphQlClient.call(github));
+});
+const reviewThreads = Effect.gen(function* () {
+  const client = yield* reviewsClient;
+  return yield* client
+    .ReviewThreads({ ...pullRequest, requestedReviewers: 50 })
+    .pipe(GitHubGraphQlClient.call(github));
+});
+const reviewThreadPages = Effect.gen(function* () {
+  const client = yield* reviewsClient;
+  return yield* client
+    .ReviewThreadPages({ ...pullRequest, after: "cursor" })
+    .pipe(GitHubGraphQlClient.call(github));
+});
+const reviewThreadComments = Effect.gen(function* () {
+  const client = yield* reviewsClient;
+  return yield* client
+    .ReviewThreadComments({ ...pullRequest, threadId: "PRRT_1" })
+    .pipe(GitHubGraphQlClient.call(github));
+});
+const reviewDismissals = Effect.gen(function* () {
+  const client = yield* reviewsClient;
+  return yield* client.ReviewDismissals(pullRequest).pipe(GitHubGraphQlClient.call(github));
 });
 const readUser = Effect.gen(function* () {
   const api = yield* GitHubRest.GitHubRest;
@@ -437,7 +455,6 @@ describe("GitHubGraphQlAuth with an installation read token", () => {
     { name: "a pull request's viewer standing", call: viewerStanding },
     { name: "a write", call: addReaction },
     { name: "a search, which leaves out what the reader cannot see", call: searchPullRequests },
-    { name: "reviews, which hold a pending review only for its author", call: pullRequestReviews },
     { name: "a REST read of the viewer", call: readUser },
     {
       name: "a REST write",
@@ -519,6 +536,35 @@ describe("GitHubGraphQlAuth with an installation read token", () => {
       yield* Effect.ignore(pullRequestCore);
       expect(authorizations(requests)).toEqual([INSTALLATION]);
     }).pipe(Effect.provide(layer));
+  });
+
+  it.effect.each([
+    { name: "activity", call: pullRequestActivity },
+    { name: "review threads", call: reviewThreads },
+    { name: "later review thread pages", call: reviewThreadPages },
+    { name: "a thread's later comments", call: reviewThreadComments },
+    { name: "review dismissals", call: reviewDismissals },
+  ])("answers a pull request's $name, which leave the viewer out, with the token", ({ call }) => {
+    const { layer, requests } = harness(answered, { readTokens: ["installation-token"] });
+    return Effect.gen(function* () {
+      yield* Effect.ignore(call);
+      expect(authorizations(requests)).toEqual([INSTALLATION]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it("keeps reviews on the user's credential unless their states leave a pending review out", () => {
+    expect(GitHubGraphQlClient.readsPendingReviews("{reviews(first:100){nodes{id}}}")).toBe(true);
+    expect(
+      GitHubGraphQlClient.readsPendingReviews("{reviews(first:100 states:[PENDING APPROVED]){id}}"),
+    ).toBe(true);
+    expect(GitHubGraphQlClient.readsPendingReviews("{reviews(first:100 states:$states){id}}")).toBe(
+      true,
+    );
+    expect(
+      GitHubGraphQlClient.readsPendingReviews(
+        "{reviews(first:100 states:[APPROVED COMMENTED]){id}latestReviews(first:1){id}}",
+      ),
+    ).toBe(false);
   });
 
   it.effect("answers a REST read of a repository with the token", () => {
