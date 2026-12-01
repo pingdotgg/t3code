@@ -753,24 +753,21 @@ function heredocBodyEnd(
   let cursor = start;
   for (const heredoc of heredocs) {
     let foundDelimiter = false;
-    let continuedPrefix = "";
+    let continued = "";
     while (cursor <= command.length) {
       const newlineIndex = command.indexOf("\n", cursor);
       const lineEnd = newlineIndex === -1 ? command.length : newlineIndex;
       const rawLine = command.slice(cursor, lineEnd);
-      const line = rawLine.replace(/\r$/u, "");
+      // bash and zsh drop a backslash-newline in an unquoted body and compare the
+      // joined line with the delimiter, so a physical line alone does not end it.
+      const line = continued + rawLine.replace(/\r$/u, "");
       const comparableLine = heredoc.stripTabs ? line.replace(/^\t+/u, "") : line;
       cursor = newlineIndex === -1 ? command.length : newlineIndex + 1;
-      if (continuedPrefix === "" && comparableLine === heredoc.delimiter) {
+      if (comparableLine === heredoc.delimiter) {
         foundDelimiter = true;
         break;
       }
-      // bash, zsh, and dash join a backslash-newline in an unquoted body before the
-      // next line is checked, so it ends the heredoc only if nothing precedes it.
-      continuedPrefix =
-        !heredoc.quoted && /(?<!\\)(?:\\\\)*\\$/u.test(rawLine)
-          ? continuedPrefix + comparableLine.slice(0, -1)
-          : "";
+      continued = !heredoc.quoted && /(?<!\\)(?:\\\\)*\\$/u.test(rawLine) ? line.slice(0, -1) : "";
       if (newlineIndex === -1) break;
     }
     if (!foundDelimiter) return null;
