@@ -296,10 +296,9 @@ describe("derivePairFlags", () => {
   it.each([
     ["now", 0, []],
     ["exactly twice the cadence", minutes(60), []],
-    ["one millisecond past twice the cadence", minutes(60) + 1, ["heartbeat-late-60m"]],
-    ["61 minutes after", minutes(61), ["heartbeat-late-61m"]],
-    ["a whole minute short of the next", minutes(62) - 1, ["heartbeat-late-61m"]],
-    ["five hours after", minutes(300), ["heartbeat-late-300m"]],
+    ["one millisecond past twice the cadence", minutes(60) + 1, ["heartbeat-late"]],
+    ["61 minutes after", minutes(61), ["heartbeat-late"]],
+    ["five hours after", minutes(300), ["heartbeat-late"]],
   ])("flags a running pair's heartbeat %s", (_, elapsed, expected) => {
     expect(raws(record(), HEARTBEAT_MS + elapsed)).toEqual(expected);
   });
@@ -307,13 +306,19 @@ describe("derivePairFlags", () => {
   it("scales the threshold with the cadence", () => {
     const pair = record({ heartbeatMinutes: 10 });
     expect(raws(pair, HEARTBEAT_MS + minutes(20))).toEqual([]);
-    expect(raws(pair, HEARTBEAT_MS + minutes(21))).toEqual(["heartbeat-late-21m"]);
+    expect(raws(pair, HEARTBEAT_MS + minutes(21))).toEqual(["heartbeat-late"]);
   });
 
-  it("classifies the late flag as heartbeat-late and keeps dp's spelling", () => {
+  it("classifies the late flag as heartbeat-late", () => {
     expect(derivePairFlags(record(), HEARTBEAT_MS + minutes(75))).toEqual([
-      { kind: "heartbeat-late", raw: "heartbeat-late-75m" },
+      { kind: "heartbeat-late", raw: "heartbeat-late" },
     ]);
+  });
+
+  it("gives the same flags however long the heartbeat has been late", () => {
+    expect(derivePairFlags(record(), HEARTBEAT_MS + minutes(61))).toEqual(
+      derivePairFlags(record(), HEARTBEAT_MS + minutes(62)),
+    );
   });
 
   it.each([
@@ -382,10 +387,8 @@ describe("nextPairFlagChangeMs", () => {
     );
   });
 
-  it("is the next whole minute of lateness once the heartbeat is late", () => {
-    expect(nextPairFlagChangeMs(running(), HEARTBEAT_MS + 61 * 60_000 + 5_000)).toBe(
-      HEARTBEAT_MS + 62 * 60_000,
-    );
+  it("is null once the heartbeat is late, since the flag no longer changes", () => {
+    expect(nextPairFlagChangeMs(running(), HEARTBEAT_MS + 61 * 60_000 + 5_000)).toBeNull();
   });
 
   it("is the first late millisecond when asked exactly at the threshold", () => {
@@ -409,6 +412,7 @@ it.each([
   ["needs-person-12", "needs-person"],
   ["driver-waiting-5m", "driver-waiting"],
   ["status-stale-4404m", "status-stale"],
+  ["heartbeat-late", "heartbeat-late"],
   ["heartbeat-late-31m", "heartbeat-late"],
   ["spend-near-ceiling", "spend-near-ceiling"],
   ["run-done", "run-done"],

@@ -63,6 +63,8 @@ export function readLedgerActivity(contents: string): LedgerActivity {
       title = text(row.title) ?? title;
     } else if (row.type === "initiative-closed") {
       closure = closureOf(row) ?? closure;
+    } else if (row.type === "initiative-reopened") {
+      closure = null;
     }
   }
   return { title, lastEventAt: isoOf(lastEventMillis), closure };

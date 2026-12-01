@@ -186,6 +186,13 @@ const byId =
   (left: A, right: A) =>
     compareStrings(id(left), id(right));
 
+const withoutReadFailureTime = (state: Omit<PluginLiveState, "asOf" | "readAt">) => {
+  const { readFailure, ...rest } = state;
+  return readFailure === undefined
+    ? rest
+    : { ...rest, readFailure: readFailure === null ? null : readFailure.detail };
+};
+
 const placementAt = (card: PluginCard) => (card.placement.type === "time" ? card.placement.at : "");
 
 /** Anchored cards in turn item order, then time-placed cards in time order. */
@@ -576,9 +583,12 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
         };
         const current = yield* SubscriptionRef.get(live);
         if (current !== null) {
-          // Every successful dispatch read moves readAt, so it alone must not republish.
+          // Every dispatch read moves readAt and a failing one moves readFailure.at, so neither
+          // alone may republish.
           const { asOf: _asOf, readAt: _readAt, ...previous } = current;
-          if (Equal.equals(previous, content)) return;
+          if (Equal.equals(withoutReadFailureTime(previous), withoutReadFailureTime(content))) {
+            return;
+          }
         }
         const asOf = DateTime.formatIso(yield* DateTime.now);
         yield* SubscriptionRef.set(live, {

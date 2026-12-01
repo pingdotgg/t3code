@@ -57,6 +57,8 @@ const setup = Effect.fn("InitiativeCloseTest.setup")(function* (
     readonly pairRecordDir?: string;
     readonly liveCwd?: string;
     readonly beforeRun?: (input: ProcessRunner.ProcessRunInput) => Effect.Effect<void>;
+    /** A call for which this returns true times out instead of reaching dp. */
+    readonly timeOutOn?: (input: ProcessRunner.ProcessRunInput) => boolean;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -111,7 +113,19 @@ const setup = Effect.fn("InitiativeCloseTest.setup")(function* (
       }),
       Effect.provideService(ProcessRunner.ProcessRunner, {
         run: (request) =>
-          (options.beforeRun?.(request) ?? Effect.void).pipe(Effect.andThen(runner.run(request))),
+          (options.beforeRun?.(request) ?? Effect.void).pipe(
+            Effect.andThen(
+              options.timeOutOn?.(request) === true
+                ? Effect.fail(
+                    new ProcessRunner.ProcessTimeoutError({
+                      command: request.command,
+                      argumentCount: request.args.length,
+                      timeoutMs: 120_000,
+                    }),
+                  )
+                : runner.run(request),
+            ),
+          ),
       }),
     );
   const pairClose = yield* provide(
@@ -159,7 +173,7 @@ it.layer(services)("initiative close", (it) => {
   );
 
   it.effect.each(["running", "degraded", "maintenance"])(
-    "abandons a %s pair with the note before closing the initiative",
+    "abandons a %s pair with the note only after dp accepted the initiative close",
     (state) =>
       Effect.gen(function* () {
         const { close, calls } = yield* setup({
@@ -175,10 +189,129 @@ it.layer(services)("initiative close", (it) => {
         expect(yield* calls).toEqual([
           showCall,
           statusCall,
-          pairCloseCall,
           `initiative\tclose\t${slug}\t--unverified=${note}\t--dir=${checkout}`,
+          pairCloseCall,
         ]);
       }),
+  );
+
+  it.effect.each(["consult_missing", "design_sweep_open"])(
+    "leaves an open pair alone when dp refuses the close with %s",
+    (refusal) =>
+      Effect.gen(function* () {
+        const { close, calls } = yield* setup({
+          dp: { FAKE_DP_PAIR: "running", FAKE_DP_CLOSE: refusal },
+        });
+        yield* Effect.flip(close(input()));
+        expect(yield* calls).toEqual([
+          showCall,
+          statusCall,
+          `initiative\tclose\t${slug}\t--unverified=${note}`,
+        ]);
+      }),
+  );
+
+  it.effect(
+    "tells the person a design sweep refusal changed nothing and cannot be accepted here",
+    () =>
+      Effect.gen(function* () {
+        const { close } = yield* setup({
+          dp: { FAKE_DP_PAIR: "running", FAKE_DP_CLOSE: "design_sweep_open" },
+        });
+        const error = yield* Effect.flip(close(input()));
+        expect(error.reason).toBe("close-refused");
+        expect(error.detail).toContain(`design sweep for ${slug} is still open`);
+        expect(error.detail).toContain("Nothing was changed");
+        expect(error.detail).toContain("--accept-design");
+      }),
+  );
+
+  it.effect("reports the close, not an error, when the pair cannot be abandoned afterwards", () =>
+    Effect.gen(function* () {
+      const { close, calls } = yield* setup({
+        dp: { FAKE_DP_PAIR: "running", FAKE_DP_PAIR_CLOSE: "refused" },
+      });
+      expect(yield* close(input())).toEqual({
+        slug,
+        outcome: "unverified",
+        closedAt,
+        pair: "open",
+      });
+      expect(yield* calls).toEqual([
+        showCall,
+        statusCall,
+        `initiative\tclose\t${slug}\t--unverified=${note}`,
+        pairCloseCall,
+      ]);
+    }),
+  );
+
+  it.effect(
+    "refuses a note over 500 characters before changing anything while a pair is open",
+    () =>
+      Effect.gen(function* () {
+        const longNote = "x".repeat(501);
+        const { close, calls } = yield* setup({ dp: { FAKE_DP_PAIR: "running" } });
+        const error = yield* Effect.flip(close(input({ note: longNote })));
+        expect(error.reason).toBe("close-refused");
+        expect(error.detail).toContain("500");
+        expect(error.detail).toContain("501");
+        expect(yield* calls).toEqual([showCall, statusCall]);
+      }),
+  );
+
+  it.effect("accepts a note of exactly 500 characters while a pair is open", () =>
+    Effect.gen(function* () {
+      const edge = "x".repeat(500);
+      const { close, calls } = yield* setup({ dp: { FAKE_DP_PAIR: "running" } });
+      expect((yield* close(input({ note: edge }))).pair).toBe("closed");
+      expect((yield* calls).at(-2)).toBe(`initiative\tclose\t${slug}\t--unverified=${edge}`);
+    }),
+  );
+
+  it.effect("passes the full note to dp when no pair needs it as a reason", () =>
+    Effect.gen(function* () {
+      const longNote = "y".repeat(700);
+      const { close, calls } = yield* setup();
+      expect((yield* close(input({ note: longNote }))).pair).toBe("none");
+      expect((yield* calls).at(-1)).toBe(`initiative\tclose\t${slug}\t--unverified=${longNote}`);
+    }),
+  );
+
+  it.effect.each(["--help", "-x", "a/b", "a b", ".hidden", ""])(
+    "refuses the slug %j without running dp",
+    (badSlug) =>
+      Effect.gen(function* () {
+        const { close, calls } = yield* setup();
+        expect(yield* Effect.flip(close(input({ slug: badSlug })))).toMatchObject({
+          reason: "close-refused",
+        });
+        expect(yield* calls).toEqual([]);
+      }),
+  );
+
+  it.effect(
+    "marks a dp timeout during the close as an unknown outcome and leaves the pair alone",
+    () =>
+      Effect.gen(function* () {
+        const { close, calls } = yield* setup({
+          dp: { FAKE_DP_PAIR: "running" },
+          timeOutOn: ({ args }) => args[0] === "initiative" && args[1] === "close",
+        });
+        expect(yield* Effect.flip(close(input()))).toMatchObject({
+          reason: "close-outcome-unknown",
+        });
+        expect(yield* calls).toEqual([showCall, statusCall]);
+      }),
+  );
+
+  it.effect("keeps a timeout of a read-only dp call a plain failure", () =>
+    Effect.gen(function* () {
+      const { close } = yield* setup({
+        timeOutOn: ({ args }) => args[0] === "initiative" && args[1] === "show",
+      });
+      expect(yield* Effect.flip(close(input()))).toMatchObject({ reason: "dp-failed" });
+    }),
   );
 
   it.effect.each(["closing", "closed"] as const)(
@@ -193,19 +326,6 @@ it.layer(services)("initiative close", (it) => {
           `initiative\tclose\t${slug}\t--unverified=${note}`,
         ]);
       }),
-  );
-
-  it.effect("stops before the initiative close when dp refuses the pair close", () =>
-    Effect.gen(function* () {
-      const { close, calls } = yield* setup({
-        dp: { FAKE_DP_PAIR: "running", FAKE_DP_PAIR_CLOSE: "refused" },
-      });
-      expect(yield* Effect.flip(close(input()))).toMatchObject({
-        reason: "pair-close-refused",
-        detail: `pair ${slug} refused to close: supervisor lease held`,
-      });
-      expect(yield* calls).toEqual([showCall, statusCall, pairCloseCall]);
-    }),
   );
 
   it.effect("stops before the initiative close when the pair status cannot be read", () =>
@@ -229,10 +349,9 @@ it.layer(services)("initiative close", (it) => {
   it.effect("returns close-refused with dp's message for any other refusal", () =>
     Effect.gen(function* () {
       const { close } = yield* setup({ dp: { FAKE_DP_CLOSE: "design_sweep_open" } });
-      expect(yield* Effect.flip(close(input()))).toMatchObject({
-        reason: "close-refused",
-        detail: `dp: design sweep for ${slug} is still open`,
-      });
+      const error = yield* Effect.flip(close(input()));
+      expect(error.reason).toBe("close-refused");
+      expect(error.detail).toContain(`dp: design sweep for ${slug} is still open`);
     }),
   );
 

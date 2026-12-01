@@ -22,7 +22,9 @@ import * as Schema from "effect/Schema";
 import * as ProcessRunner from "../../processRunner.ts";
 import { resolveInitiativeCheckout } from "../dispatch/initiativeCheckout.ts";
 import { dispatchInitiativesRoot, listLiveInitiatives } from "../dispatch/liveRegistry.ts";
+import { isInitiativeSlug } from "../live/dispatchLiveSummary.ts";
 import { decodeVersionedDpJson, type DpJsonRead, locateDp, runDpJson } from "./dpCommand.ts";
+import { MAX_REASON } from "./pairClose.ts";
 
 type PairCloseService = {
   readonly close: (
@@ -46,7 +48,8 @@ const PairStatus = Schema.Struct({
   ),
 });
 
-// `dp initiative close` neither refuses nor closes an open pair, so these are abandoned first.
+// `dp initiative close` neither refuses nor closes an open pair, so these are abandoned once the
+// close has landed: dp's own gates (consult, design sweep) can still refuse it before that.
 const OPEN_PAIR_STATES: ReadonlySet<PluginRunPairState> = new Set([
   "running",
   "degraded",
@@ -64,12 +67,26 @@ function dpReadError(read: Exclude<DpJsonRead<unknown>, { kind: "ok" }>): Plugin
   }
 }
 
+const DESIGN_SWEEP_HINT =
+  "Nothing was changed. RuCode cannot pass --accept-design, so finish the design sweep or close it from a terminal.";
+
 function closeFailure(read: Exclude<DpJsonRead<unknown>, { kind: "ok" }>): PluginCardError {
-  if (read.kind !== "failed" || read.exitCode === null) return dpReadError(read);
-  return new PluginCardError({
-    reason: read.code === "consult_missing" ? "consult-missing" : "close-refused",
-    detail: read.detail,
-  });
+  if (read.kind !== "failed") return dpReadError(read);
+  // dp appends the ledger line before it finishes, so a timeout or crash may follow a close.
+  if (read.exitCode === null) {
+    return new PluginCardError({ reason: "close-outcome-unknown", detail: read.detail });
+  }
+  switch (read.code) {
+    case "consult_missing":
+      return new PluginCardError({ reason: "consult-missing", detail: read.detail });
+    case "design_sweep_open":
+      return new PluginCardError({
+        reason: "close-refused",
+        detail: `${read.detail} ${DESIGN_SWEEP_HINT}`,
+      });
+    default:
+      return new PluginCardError({ reason: "close-refused", detail: read.detail });
+  }
 }
 
 export const makeInitiativeClose = Effect.fn("DispatchRuns.makeInitiativeClose")(
@@ -92,6 +109,12 @@ export const makeInitiativeClose = Effect.fn("DispatchRuns.makeInitiativeClose")
       input: PluginInitiativeCloseInput,
     ) {
       const { slug } = input;
+      if (!isInitiativeSlug(slug)) {
+        return yield* new PluginCardError({
+          reason: "close-refused",
+          detail: "That is not a valid initiative name.",
+        });
+      }
       if (
         input.consultSkipReason !== undefined &&
         !consultSkipReasonIsValid(input.consultSkipReason)
@@ -145,18 +168,24 @@ export const makeInitiativeClose = Effect.fn("DispatchRuns.makeInitiativeClose")
               decodeVersionedDpJson(stdout, "pair-status", PairStatus),
             );
             let pair: PluginInitiativeCloseResult["pair"] = "none";
+            let abandonPair = false;
             if (status.kind === "ok") {
               const state = (status.value.pairs ?? []).find(
                 (entry) => entry.initiative === slug,
               )?.state;
               if (state !== undefined && OPEN_PAIR_STATES.has(state)) {
-                pair = (yield* options.pairClose.close({ slug, abandon: true, reason: input.note }))
-                  .state;
+                abandonPair = true;
               } else if (state === "closing" || state === "closed") {
                 pair = state;
               }
             } else if (!(status.kind === "failed" && status.code === "pair_not_found")) {
               return yield* dpReadError(status);
+            }
+            if (abandonPair && input.note.length > MAX_REASON) {
+              return yield* new PluginCardError({
+                reason: "close-refused",
+                detail: `While a pair is running the note is also the reason the pair is abandoned, which allows ${MAX_REASON} characters at most; this note has ${input.note.length}.`,
+              });
             }
 
             const closed = yield* runDpJson(
@@ -166,6 +195,20 @@ export const makeInitiativeClose = Effect.fn("DispatchRuns.makeInitiativeClose")
               { timeout: Duration.seconds(120) },
             );
             if (closed.kind !== "ok") return yield* closeFailure(closed);
+            if (abandonPair) {
+              // The close has landed, so a failed abandon is reported as an open pair, not an error.
+              pair = yield* options.pairClose
+                .close({ slug, abandon: true, reason: input.note })
+                .pipe(
+                  Effect.map((result) => result.state),
+                  Effect.catch((cause) =>
+                    Effect.logWarning("The initiative closed but its pair could not be abandoned", {
+                      slug,
+                      cause,
+                    }).pipe(Effect.as("open" as const)),
+                  ),
+                );
+            }
             const closedAt = DateTime.formatIso(yield* DateTime.now);
             return {
               slug,

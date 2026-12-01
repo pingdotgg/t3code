@@ -154,4 +154,43 @@ describe("ledger activity", () => {
     );
     expect(activity.closure).toBeNull();
   });
+
+  it("clears the closure when the initiative is reopened", () => {
+    const activity = readLedgerActivity(
+      created("Reopened") +
+        line({
+          type: "initiative-closed",
+          at: "2026-11-05T08:00:00Z",
+          outcome: "completed",
+          verified: "shipped",
+        }) +
+        line({ type: "initiative-reopened", at: "2026-11-06T08:00:00Z", reason: "more to do" }),
+    );
+    expect(activity.closure).toBeNull();
+    expect(activity.lastEventAt).toBe("2026-11-06T08:00:00.000Z");
+  });
+
+  it("reports the closure that follows a reopen", () => {
+    const activity = readLedgerActivity(
+      created("Closed again") +
+        line({
+          type: "initiative-closed",
+          at: "2026-11-05T08:00:00Z",
+          outcome: "dropped",
+          reason: "first",
+        }) +
+        line({ type: "initiative-reopened", at: "2026-11-06T08:00:00Z" }) +
+        line({
+          type: "initiative-closed",
+          at: "2026-11-07T08:00:00Z",
+          outcome: "completed",
+          verified: "second",
+        }),
+    );
+    expect(activity.closure).toEqual({
+      outcome: "verified",
+      at: "2026-11-07T08:00:00.000Z",
+      note: "second",
+    });
+  });
 });

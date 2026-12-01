@@ -131,6 +131,9 @@ function settle(state: CloseDialogState, result: CloseSubmitOutcome): CloseDialo
       return { ...state, phase: { tag: "unknown" } };
     case "error": {
       const { error } = result;
+      if (error.reason === "close-outcome-unknown") {
+        return { ...state, phase: { tag: "unknown" } };
+      }
       if (error.reason === "consult-missing") {
         return {
           ...state,

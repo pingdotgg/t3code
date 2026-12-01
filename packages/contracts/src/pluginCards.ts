@@ -69,6 +69,7 @@ export const PluginCardErrorReason = Schema.Literals([
   "consult-missing",
   "close-refused",
   "close-target-changed",
+  "close-outcome-unknown",
   "placement-conflict",
   "placement-unreadable",
   "source-failed",
@@ -106,6 +107,7 @@ const PLUGIN_CARD_ERROR_MESSAGES = {
   "consult-missing": "Dispatch found no consult covering this checkout.",
   "close-refused": "Dispatch refused to close this initiative.",
   "close-target-changed": "This initiative's checkout changed since you opened the close dialog.",
+  "close-outcome-unknown": "RuCode could not confirm whether dispatch closed this initiative.",
   "placement-conflict": "The board changed since you last loaded it.",
   "placement-unreadable": "The board's saved placements could not be read.",
   "source-failed": "The plugin data for this card could not be read.",
@@ -957,7 +959,7 @@ export const PluginInitiativeCloseResult = Schema.Struct({
   slug: Schema.String,
   outcome: PluginInitiativeOutcome,
   closedAt: IsoDateTime,
-  pair: Schema.Literals(["none", "closing", "closed"]),
+  pair: Schema.Literals(["none", "open", "closing", "closed"]),
 });
 export type PluginInitiativeCloseResult = typeof PluginInitiativeCloseResult.Type;
 

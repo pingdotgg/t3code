@@ -374,37 +374,49 @@ it.layer(services)("runs source", (it) => {
       }),
   );
 
-  it.effect(
-    "flags a late heartbeat when the clock passes the threshold, then recounts each minute",
-    () =>
-      Effect.gen(function* () {
-        const fixture = yield* setup();
-        const alpha = withHeartbeat("alpha", 59);
-        yield* fixture.seedPair(alpha);
-        yield* fixture.reply(statusReply(alpha));
-        const source = yield* fixture.source;
-        const published = yield* observe(source);
-        const flagsOf = ({ runs }: Effect.Success<RunsSource["snapshot"]>) =>
-          runs[0] && [runs[0].flags, runs[0].flagsAt];
-        expect(flagsOf(yield* source.snapshot)).toEqual([[], NOW]);
+  it.effect("flags a late heartbeat when the clock passes the threshold, and only then", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup();
+      const alpha = withHeartbeat("alpha", 59);
+      yield* fixture.seedPair(alpha);
+      yield* fixture.reply(statusReply(alpha));
+      const source = yield* fixture.source;
+      const published = yield* observe(source);
+      const flagsOf = ({ runs }: Effect.Success<RunsSource["snapshot"]>) =>
+        runs[0] && [runs[0].flags, runs[0].flagsAt];
+      expect(flagsOf(yield* source.snapshot)).toEqual([[], NOW]);
 
-        yield* TestClock.adjust("60 seconds");
-        expect(yield* Queue.size(published)).toBe(0);
-        yield* TestClock.adjust("1 millis");
-        expect(flagsOf(yield* Queue.take(published))).toEqual([
-          [{ kind: "heartbeat-late", raw: "heartbeat-late-60m" }],
-          "2026-11-28T21:01:00.001Z",
-        ]);
+      yield* TestClock.adjust("60 seconds");
+      expect(yield* Queue.size(published)).toBe(0);
+      yield* TestClock.adjust("1 millis");
+      expect(flagsOf(yield* Queue.take(published))).toEqual([
+        [{ kind: "heartbeat-late", raw: "heartbeat-late" }],
+        "2026-11-28T21:01:00.001Z",
+      ]);
 
-        yield* TestClock.adjust("59998 millis");
-        expect(yield* Queue.size(published)).toBe(0);
-        yield* TestClock.adjust("1 millis");
-        expect(flagsOf(yield* Queue.take(published))).toEqual([
-          [{ kind: "heartbeat-late", raw: "heartbeat-late-61m" }],
-          "2026-11-28T21:02:00.000Z",
-        ]);
-        expect(yield* fixture.calls).toEqual([STATUS]);
-      }),
+      yield* TestClock.adjust("10 minutes");
+      expect(yield* Queue.size(published)).toBe(0);
+      expect(flagsOf(yield* source.snapshot)).toEqual([
+        [{ kind: "heartbeat-late", raw: "heartbeat-late" }],
+        "2026-11-28T21:01:00.001Z",
+      ]);
+      expect(yield* fixture.calls).toEqual([STATUS]);
+    }),
+  );
+
+  it.effect("reads the same runs a minute apart while a heartbeat stays late", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup();
+      const alpha = withHeartbeat("alpha", 90);
+      yield* fixture.seedPair(alpha);
+      yield* fixture.reply(statusReply(alpha));
+      const source = yield* fixture.source;
+      const first = yield* source.snapshot;
+      yield* TestClock.adjust("1 minute");
+      const second = yield* source.snapshot;
+      expect(first.runs[0]?.flags).toEqual([{ kind: "heartbeat-late", raw: "heartbeat-late" }]);
+      expect(second.runs).toEqual(first.runs);
+    }),
   );
 
   it.effect(
@@ -418,7 +430,7 @@ it.layer(services)("runs source", (it) => {
         const source = yield* fixture.source;
         const published = yield* observe(source);
         expect((yield* source.snapshot).runs[0]?.flags).toEqual([
-          { kind: "heartbeat-late", raw: "heartbeat-late-90m" },
+          { kind: "heartbeat-late", raw: "heartbeat-late" },
         ]);
 
         const fresh = pair("alpha", {
@@ -439,7 +451,7 @@ it.layer(services)("runs source", (it) => {
         expect(yield* Queue.size(published)).toBe(0);
         yield* TestClock.adjust("751 millis");
         expect((yield* Queue.take(published)).runs[0]?.flags).toEqual([
-          { kind: "heartbeat-late", raw: "heartbeat-late-60m" },
+          { kind: "heartbeat-late", raw: "heartbeat-late" },
         ]);
         expect(yield* fixture.calls).toEqual([STATUS, STATUS]);
       }),
@@ -490,7 +502,7 @@ it.layer(services)("runs source", (it) => {
       expect(yield* Queue.size(published)).toBe(0);
       yield* TestClock.adjust("1 millis");
       expect((yield* Queue.take(published)).runs[0]?.flags).toEqual([
-        { kind: "heartbeat-late", raw: "heartbeat-late-60m" },
+        { kind: "heartbeat-late", raw: "heartbeat-late" },
       ]);
       expect(yield* fixture.calls).toEqual([STATUS, STATUS]);
     }),

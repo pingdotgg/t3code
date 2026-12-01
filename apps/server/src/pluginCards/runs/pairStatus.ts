@@ -147,7 +147,7 @@ const FLAG_PREFIXES: ReadonlyArray<readonly [string, PluginRunFlagKind]> = [
   ["needs-person-", "needs-person"],
   ["driver-waiting-", "driver-waiting"],
   ["status-stale-", "status-stale"],
-  ["heartbeat-late-", "heartbeat-late"],
+  ["heartbeat-late", "heartbeat-late"],
   ["spend-near-ceiling", "spend-near-ceiling"],
   ["run-done", "run-done"],
   ["arm-missing", "arm-missing"],
@@ -170,8 +170,9 @@ const heartbeatTiming = (record: PairRecord, nowMs: number) => {
 };
 
 /**
- * The flags dp's digest would print for what the pair record alone shows, in dp's spelling. The
- * digest verb itself writes `digest-state.json`, so this server never runs it.
+ * The flags dp's digest would print for what the pair record alone shows. The late-heartbeat flag
+ * drops dp's elapsed minutes: they would change the published state every minute. The digest
+ * verb itself writes `digest-state.json`, so this server never runs it.
  */
 export function derivePairFlags(record: PairRecord, nowMs: number): ReadonlyArray<PluginRunFlag> {
   const raws: Array<string> = [];
@@ -180,20 +181,19 @@ export function derivePairFlags(record: PairRecord, nowMs: number): ReadonlyArra
   }
   const heartbeat = heartbeatTiming(record, nowMs);
   if (heartbeat !== null && heartbeat.age > heartbeat.thresholdMs) {
-    raws.push(`heartbeat-late-${Math.floor(heartbeat.age / MINUTE_MS)}m`);
+    raws.push("heartbeat-late");
   }
   return raws.map((raw) => ({ kind: classifyFlag(raw), raw }));
 }
 
 /**
  * The next instant `derivePairFlags` can answer differently with the record unchanged: when a
- * running pair's heartbeat turns late, then each whole minute after, as the flag counts them.
+ * running pair's heartbeat turns late. A late heartbeat stays late, so nothing follows.
  */
 export function nextPairFlagChangeMs(record: PairRecord, nowMs: number): number | null {
   const heartbeat = heartbeatTiming(record, nowMs);
-  if (heartbeat === null) return null;
-  if (heartbeat.age <= heartbeat.thresholdMs) return heartbeat.last + heartbeat.thresholdMs + 1;
-  return heartbeat.last + (Math.floor(heartbeat.age / MINUTE_MS) + 1) * MINUTE_MS;
+  if (heartbeat === null || heartbeat.age > heartbeat.thresholdMs) return null;
+  return heartbeat.last + heartbeat.thresholdMs + 1;
 }
 
 const CHECK_IN_LINE = /^- (\d{4}-\d{2}-\d{2}T\S+) (.*\S)\s*$/;
