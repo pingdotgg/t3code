@@ -97,8 +97,7 @@ describe("PullRequestsColumn find shortcut", () => {
     const menu = page.getByRole("menu");
     await expect.element(menu).toHaveFocus();
 
-    const modF = await act(() => dispatchFindShortcut(menu.element()));
-    await vi.waitFor(() => expect(modF.defaultPrevented).toBe(false));
+    expect(dispatchFindShortcut(menu.element()).defaultPrevented).toBe(false);
     await expect.element(menu).toHaveFocus();
     await expect
       .element(screen.getByRole("textbox", { name: "Search pull requests" }))
