@@ -786,6 +786,7 @@ function permissionRuleEquals(
 /**
  * Children inherit only deny/external-directory rules; restore parent policy while retaining agent restrictions.
  * `previousParentRules` are the parent rules already written into `childRules`.
+ * The last matching rule wins, so a child keeps only its own denies: anything else could widen the parent policy.
  */
 export function openCodeChildPermissionRules(
   parentRules: PermissionRuleset,
@@ -800,6 +801,7 @@ export function openCodeChildPermissionRules(
   ];
   const childSpecificRules = childRules.filter(
     (childRule) =>
+      childRule.action === "deny" &&
       !inheritedRules.some((inheritedRule) => permissionRuleEquals(childRule, inheritedRule)),
   );
   return [...parentRules, ...childSpecificRules];

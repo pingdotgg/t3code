@@ -5346,6 +5346,50 @@ describe("OpenCodeAdapterV2", () => {
     assert.equal(permissionAction(reappliedRules, "task"), "deny");
   });
 
+  it("keeps a child's own rules from loosening the parent's policy", () => {
+    const supervised = openCodePermissionRules(runtimePolicy("approval-required"));
+    const readOnly = openCodePermissionRules(
+      runtimePolicy("approval-required", {
+        approvalPolicy: "never",
+        sandboxPolicy: { type: "readOnly" },
+      }),
+    );
+    // OpenCode adds project-configured allows (experimental.primary_tools) to a new child.
+    const childAllows = [
+      { permission: "bash", pattern: "*", action: "allow" as const },
+      { permission: "edit", pattern: "*", action: "allow" as const },
+      { permission: "*", pattern: "*", action: "allow" as const },
+    ];
+    const taskDeny = { permission: "task", pattern: "*", action: "deny" as const };
+
+    const supervisedChild = openCodeChildPermissionRules(supervised, [...childAllows, taskDeny]);
+    assert.equal(permissionAction(supervisedChild, "bash"), "ask");
+    assert.equal(permissionAction(supervisedChild, "edit"), "ask");
+    assert.equal(permissionAction(supervisedChild, "unknown_plugin_tool"), "ask");
+    assert.equal(permissionAction(supervisedChild, "task"), "deny");
+
+    const readOnlyChild = openCodeChildPermissionRules(readOnly, [...childAllows, taskDeny]);
+    assert.equal(permissionAction(readOnlyChild, "bash"), "deny");
+    assert.equal(permissionAction(readOnlyChild, "edit"), "deny");
+    assert.equal(permissionAction(readOnlyChild, "task"), "deny");
+  });
+
+  it("drops a resumed child's full-access rules when the parent rules it got are unknown", () => {
+    const fullAccess = openCodePermissionRules(runtimePolicy("full-access"));
+    const supervised = openCodePermissionRules(runtimePolicy("approval-required"));
+    const taskDeny = { permission: "task", pattern: "*", action: "deny" as const };
+    // Written while the thread ran in full access, then read back after a restart.
+    const persisted = openCodeChildPermissionRules(fullAccess, [taskDeny]);
+
+    for (const previousParentRules of [[], supervised]) {
+      const resumed = openCodeChildPermissionRules(supervised, persisted, previousParentRules);
+      assert.equal(permissionAction(resumed, "bash"), "ask");
+      assert.equal(permissionAction(resumed, "edit"), "ask");
+      assert.equal(permissionAction(resumed, "external_directory"), "ask");
+      assert.equal(permissionAction(resumed, "task"), "deny");
+    }
+  });
+
   it("uses the next native user message as the exclusive fork and revert boundary", () => {
     const first = providerTurn({ id: "turn:first", ordinal: 1, nativeId: "msg-user-1" });
     const synthetic = providerTurn({ id: "turn:synthetic", ordinal: 2, nativeId: null });
