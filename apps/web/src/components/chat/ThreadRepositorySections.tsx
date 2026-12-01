@@ -227,6 +227,12 @@ function OtherRepositoryItems(props: {
  * the worktrees in its task folder. Folded sections are not rendered, so they hold no subscription.
  */
 export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
+  return (
+    <ThreadRepositorySectionsBody key={`${props.environmentId}:${props.threadId}`} {...props} />
+  );
+}
+
+function ThreadRepositorySectionsBody(props: ThreadRepositorySectionsProps) {
   const threadRef: ScopedThreadRef = {
     environmentId: props.environmentId,
     threadId: props.threadId,

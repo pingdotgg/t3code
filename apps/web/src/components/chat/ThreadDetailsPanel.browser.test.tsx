@@ -19,6 +19,7 @@ const SCRATCH_ROOT = "/home/user/.t3/scratch";
 const state = vi.hoisted(() => ({
   workspaceRoot: "",
   folder: "",
+  trackedFolders: [] as string[],
   pullRequests: [] as unknown[],
   configLoaded: true,
   hasServerThread: true,
@@ -90,6 +91,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
             environmentId: "environment",
             title: state.workspaceRoot === SCRATCH_ROOT ? "No project" : "plain",
             workspaceRoot: state.workspaceRoot,
+            trackedFolders: state.trackedFolders,
             scripts: [],
           }) as never,
     useProjects: (() => []) as never,
@@ -173,6 +175,7 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
 import { render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useRightPanelStore } from "../../rightPanelStore";
+import { useThreadRepositoryPinsStore } from "../../threadRepositoryPinsStore";
 import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
@@ -198,6 +201,7 @@ const linkedPullRequest: ThreadPullRequestLink = {
 function setup(input: {
   workspaceRoot: string;
   folder: string;
+  trackedFolders?: string[];
   pullRequests?: ThreadPullRequestLink[];
   configLoaded?: boolean;
   hasServerThread?: boolean;
@@ -207,6 +211,7 @@ function setup(input: {
   state.configLoaded = input.configLoaded ?? true;
   state.workspaceRoot = input.workspaceRoot;
   state.folder = input.folder;
+  state.trackedFolders = input.trackedFolders ?? [];
   state.pullRequests = input.pullRequests ?? [];
   state.hasServerThread = input.hasServerThread ?? true;
   state.statusAtom = input.repo
@@ -238,6 +243,7 @@ function setup(input: {
       )
     : null;
   useRightPanelStore.setState({ threadPanelVisibilityByThreadKey: {} });
+  useThreadRepositoryPinsStore.setState({ pinsByThread: {} });
   const anchor = document.createElement("div");
   document.body.append(anchor);
   return {
@@ -260,6 +266,7 @@ const machines = (["This Mac", "Server"] as const).map((label, index) => ({
 
 function Panel({
   fixture,
+  threadId = threadRef.threadId,
   draftId,
   draftEnvMode,
   worktreePath,
@@ -270,6 +277,7 @@ function Panel({
   withScripts = false,
 }: {
   fixture: ReturnType<typeof setup>;
+  threadId?: ThreadId;
   draftId?: DraftId;
   /** Renders an unsent draft in this mode instead of a started thread. */
   draftEnvMode?: "local" | "worktree";
@@ -282,6 +290,7 @@ function Panel({
 }) {
   const noop = () => {};
   const scriptResult = async () => ({ ok: true }) as never;
+  const activeThreadRef: ScopedThreadRef = { environmentId: threadRef.environmentId, threadId };
   return (
     <ChatCanvasContext
       value={{
@@ -299,11 +308,11 @@ function Panel({
       <ThreadDetailsPanel
         anchor={fixture.anchor}
         handle={fixture.handle}
-        environmentId={threadRef.environmentId}
-        threadId={threadRef.threadId}
+        environmentId={activeThreadRef.environmentId}
+        threadId={activeThreadRef.threadId}
         projectId={ProjectId.make("project")}
         {...(draftId ? { draftId } : {})}
-        composerDraftTarget={draftId ?? threadRef}
+        composerDraftTarget={draftId ?? activeThreadRef}
         worktreePath={
           worktreePath !== undefined
             ? worktreePath
@@ -470,4 +479,50 @@ it("updates the draft base branch instead of checking out a previous worktree wh
     worktreePath: null,
     envMode: "worktree",
   });
+});
+
+it("resets expanded repository sections and overflow when switching threads", async () => {
+  const threadA: ScopedThreadRef = {
+    environmentId: threadRef.environmentId,
+    threadId: ThreadId.make("thread-a"),
+  };
+  const threadB: ScopedThreadRef = {
+    environmentId: threadRef.environmentId,
+    threadId: ThreadId.make("thread-b"),
+  };
+  using fixture = setup({
+    workspaceRoot: "/work/repos",
+    folder: "/work/repos",
+    trackedFolders: ["repo-1", "repo-2", "repo-3", "repo-4", "repo-5"],
+  });
+  const pinsStore = useThreadRepositoryPinsStore.getState();
+  for (const target of [threadA, threadB]) {
+    for (let index = 1; index <= 5; index++) {
+      pinsStore.pin(target, {
+        repositoryPath: `/work/repos/repo-${index}`,
+        name: `repo-${index}`,
+      });
+    }
+  }
+
+  await using screen = await render(
+    <Panel fixture={fixture} threadId={threadA.threadId} worktreePath={null} />,
+  );
+  const repo1Toggle = () =>
+    page.getByRole("group", { name: "Repository repo-1" }).getByRole("button").first();
+
+  await repo1Toggle().click();
+  await expect.element(repo1Toggle()).toHaveAttribute("aria-expanded", "true");
+  await page.getByRole("button", { name: "Show 1 more" }).click();
+  await expect.element(page.getByRole("group", { name: "Repository repo-5" })).toBeVisible();
+
+  await screen.rerender(
+    <Panel fixture={fixture} threadId={threadB.threadId} worktreePath={null} />,
+  );
+
+  await expect.element(repo1Toggle()).toHaveAttribute("aria-expanded", "false");
+  await expect.element(page.getByRole("button", { name: "Show 1 more" })).toBeVisible();
+  await expect
+    .element(page.getByRole("group", { name: "Repository repo-5" }))
+    .not.toBeInTheDocument();
 });
