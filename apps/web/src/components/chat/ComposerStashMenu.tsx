@@ -147,7 +147,17 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       return;
     }
     if (event.key === "Enter") {
-      if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return;
+      if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) {
+        // A focused restore button would otherwise fire its native click.
+        if (
+          target instanceof Element &&
+          drawer.contains(target) &&
+          target.closest("[data-stash-restore]")
+        ) {
+          event.preventDefault();
+        }
+        return;
+      }
       // Enter on a restore button follows the highlight, which can move without focus.
       if (
         drawer.contains(target) &&

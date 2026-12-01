@@ -5292,7 +5292,7 @@
   "be755794314f7b37": "Cachad indata",
   "5d177ec0d4e89cde": "{share} av observerad indata",
   "1c69c1b0ae721e62": "Ej cachad indata",
-  "032c2af56f844329": "{tokens} cacheskrivningar",
+  "4ab74446797722c5": "{n, plural, one {{tokens} token skriven till cachen} other {{tokens} token skrivna till cachen}}",
   "a35786495a908d4a": "Utdata",
   "9d2acf4bdab6d880": "inkl. {tokens} resonerande",
   "4a71eca9a6fe0137": "Utan pris",

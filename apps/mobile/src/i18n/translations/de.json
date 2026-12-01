@@ -5292,7 +5292,7 @@
   "be755794314f7b37": "Gecachte Eingabe",
   "5d177ec0d4e89cde": "{share} der beobachteten Eingabe",
   "1c69c1b0ae721e62": "Nicht gecachte Eingabe",
-  "032c2af56f844329": "{tokens} Cache-Schreibvorgänge",
+  "4ab74446797722c5": "{n, plural, one {{tokens} Token in den Cache geschrieben} other {{tokens} Tokens in den Cache geschrieben}}",
   "a35786495a908d4a": "Ausgabe",
   "9d2acf4bdab6d880": "inkl. {tokens} Reasoning",
   "4a71eca9a6fe0137": "Ohne Preis",

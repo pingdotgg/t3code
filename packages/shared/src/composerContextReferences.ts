@@ -203,6 +203,11 @@ function codeRanges(markdown: string, inline = false) {
   return ranges;
 }
 
+/** Completion stays out of Markdown code, as the web editor's code check does for its rich text. */
+export function isInsideMarkdownCode(markdown: string, cursor: number): boolean {
+  return codeRanges(markdown, true).some(({ start, end }) => start < cursor && cursor < end);
+}
+
 export function collectComposerContextReferences(
   text: string,
 ): ComposerContextReferenceOccurrence[] {

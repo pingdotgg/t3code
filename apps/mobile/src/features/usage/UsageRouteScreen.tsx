@@ -699,7 +699,10 @@ function TotalsSection(props: {
           columns={props.columns}
           label={gt("Uncached input")}
           value={formatTokens(merged.uncachedInputTokens)}
-          detail={gt("{tokens} cache writes", { tokens: formatTokens(merged.cacheCreationTokens) })}
+          detail={gt(
+            "{n, plural, one {{tokens} token written to cache} other {{tokens} tokens written to cache}}",
+            { n: merged.cacheCreationTokens, tokens: formatTokens(merged.cacheCreationTokens) },
+          )}
         />
         <MetricCell
           columns={props.columns}
