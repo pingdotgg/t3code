@@ -53,8 +53,10 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
         : (pr?.body ?? null);
   const [draft, setDraft] = useState<string | null>(null);
   const value = draft ?? original ?? "";
+  const maxLength = params.field === "title" ? 1024 : 65536;
   const completions = usePullRequestCompletions({
     environmentId: params.environmentId,
+    maxLength,
     projectId: params.projectId,
     value: value,
     onChangeValue: setDraft,
@@ -176,7 +178,7 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
             : gt("Write in Markdown…")
         }
         placeholderTextColorClassName="accent-foreground-muted"
-        maxLength={params.field === "title" ? 1024 : 65536}
+        maxLength={maxLength}
         value={value}
         onChangeText={setDraft}
         returnKeyType={params.field === "title" ? "done" : undefined}

@@ -89,3 +89,26 @@ it("Escape cancels a diff comment without closing the right panel sheet", async 
   await userEvent.keyboard("{Escape}");
   expect(onCloseSheet).toHaveBeenCalledOnce();
 });
+
+it("keeps a comment over its length limit in the editor", async () => {
+  const onComment = vi.fn();
+  await using screen = await render(
+    <DiffCommentAnnotation
+      kind="draft"
+      rangeLabel="3"
+      text=""
+      submitLabel="Add to review"
+      commentMaxLength={4}
+      onCancel={() => {}}
+      onComment={onComment}
+    />,
+  );
+  const draft = screen.getByRole("textbox", { name: "Comment on lines 3" });
+  await draft.fill("\n12345");
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  expect(onComment).not.toHaveBeenCalled();
+  await expect.element(screen.getByRole("button", { name: "Add to review" })).toBeDisabled();
+  await draft.fill("\n1234 ");
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  expect(onComment).toHaveBeenCalledExactlyOnceWith("1234");
+});

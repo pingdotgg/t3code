@@ -39,6 +39,7 @@ interface DiffCommentAnnotationProps {
   onDelete?: () => void;
   placeholder?: string;
   submitLabel?: string;
+  commentMaxLength?: number | undefined;
   pending?: boolean;
   secondaryAction?: DiffCommentSecondaryAction;
   focusOnMount?: boolean;
@@ -59,6 +60,7 @@ export function DiffCommentAnnotation({
   onDelete,
   placeholder,
   submitLabel,
+  commentMaxLength = Infinity,
   pending = false,
   secondaryAction,
   focusOnMount = true,
@@ -69,6 +71,8 @@ export function DiffCommentAnnotation({
   const [localDraftText, setLocalDraftText] = useState("");
   const displayedText = kind === "draft" && !onTextChange ? localDraftText : text;
   const trimmedText = displayedText.trim();
+  const commentText = trimmedText.length > commentMaxLength ? "" : trimmedText;
+  const comment = (body: string) => body.length <= commentMaxLength && onComment(body);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the draft textarea on the next animation frame after mount
@@ -162,7 +166,7 @@ export function DiffCommentAnnotation({
           }
           if (isCommentSubmitShortcut(event, trimmedText, pending, speech?.blocksSubmission)) {
             event.preventDefault();
-            submit(speech, onComment);
+            submit(speech, comment);
           }
         }}
       />
@@ -191,8 +195,8 @@ export function DiffCommentAnnotation({
         ) : null}
         <Button
           size="xs"
-          disabled={speech?.preparing || pending || (!speech?.blocksSubmission && !trimmedText)}
-          onClick={() => submit(speech, onComment)}
+          disabled={speech?.preparing || pending || (!speech?.blocksSubmission && !commentText)}
+          onClick={() => submit(speech, comment)}
         >
           {submitLabel ?? gt("Comment", { $context: "verb, submit button" })}
         </Button>

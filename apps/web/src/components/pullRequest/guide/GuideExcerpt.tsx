@@ -385,6 +385,7 @@ export function GuideCommentDraft({
         commenting.canComment ? gt("Add a comment…") : gt("Ask the agent about these lines…")
       }
       submitLabel={commenting.canComment ? gt("Add to review") : gt("Ask agent")}
+      commentMaxLength={commenting.canComment ? 65_536 : undefined}
       {...(commenting.canComment && onAskAgent !== null
         ? {
             secondaryAction: {
