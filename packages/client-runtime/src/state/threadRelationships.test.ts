@@ -440,7 +440,7 @@ describe("web thread lineage ordering", () => {
     ).toEqual([dated, missingTransfer, undated]);
   });
 
-  it("prefers a newer pending follow-up over a completed task, but keeps a running task over a queued follow-up", () => {
+  it("prefers a newer pending follow-up over a completed task, but keeps a running task over a queued follow-up stamped later", () => {
     const childA = ThreadId.make("thread-child-followup");
     const childB = ThreadId.make("thread-child-running");
     const earlier = DateTime.makeUnsafe("2026-06-01T10:00:00.000Z");
@@ -465,7 +465,7 @@ describe("web thread lineage ordering", () => {
         id: "queued-behind-running",
         childThreadId: childB,
         status: "pending",
-        startedAt: null,
+        startedAt: later,
         updatedAt: later,
       },
       {
@@ -504,7 +504,7 @@ describe("web thread lineage ordering", () => {
           {
             childThreadId: childB,
             status: "pending",
-            startedAt: null,
+            startedAt: later,
             updatedAt: later,
           },
           {

@@ -55,8 +55,9 @@ export function selectLatestSubagentsByChildThread<
     readonly updatedAt: DateTime.Utc;
   },
 >(subagents: ReadonlyArray<Subagent>): Map<ThreadId, Subagent> {
+  // A queued follow-up is stamped startedAt while still pending; only its status says it waits.
   const isRunning = (subagent: Subagent) =>
-    subagent.startedAt !== null && isOrchestrationV2WorkActive(subagent.status);
+    subagent.status !== "pending" && isOrchestrationV2WorkActive(subagent.status);
   const orderMs = (subagent: Subagent) =>
     DateTime.toEpochMillis(subagent.startedAt ?? subagent.updatedAt);
   const latestByChildId = new Map<ThreadId, Subagent>();
