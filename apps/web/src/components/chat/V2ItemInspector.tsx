@@ -18,7 +18,7 @@ import {
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { ExternalLinkIcon } from "lucide-react";
-import { memo, type ReactNode, Suspense, use } from "react";
+import { memo, type ReactNode, type RefCallback, Suspense, use } from "react";
 
 import { canOpenLinksInApp, resolveLinkTarget } from "../../browser/browserLinkTarget";
 import { useOpenLink } from "../../browser/useOpenLink";
@@ -48,6 +48,7 @@ interface V2ItemInspectorProps {
   readonly onOpenToolDiff?: ((target: ToolCallDiffTarget) => void) | undefined;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
   readonly source?: TurnItemSource | undefined;
+  readonly onCommandOutputMount?: RefCallback<HTMLDivElement> | undefined;
 }
 
 function jsonWithWrapPoints(text: string): ReactNode {
@@ -258,17 +259,21 @@ function WebSearchResultLink(props: {
   );
 }
 
-function ToolCallBody(
-  props: ToolOutputState & {
-    readonly command?: string;
-    readonly args?: unknown;
-    readonly tool?: Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>;
-    readonly exitCode?: number | undefined;
-    /** Replaces fetched output. */
-    readonly outputSlot?: ReactNode;
-  },
-) {
+function ToolCallBody({
+  onOutputMount,
+  outputSlot,
+  ...props
+}: ToolOutputState & {
+  readonly command?: string;
+  readonly args?: unknown;
+  readonly tool?: Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>;
+  readonly exitCode?: number | undefined;
+  /** Replaces fetched output. */
+  readonly outputSlot?: ReactNode;
+  readonly onOutputMount?: RefCallback<HTMLDivElement> | undefined;
+}) {
   const call = toolCallLines({ command: props.command, args: props.args });
+  const output = outputSlot ?? <ToolOutput {...props} />;
   return (
     <div className={cn("space-y-1.5", monoClassName)}>
       <ToolOutputImages {...props} />
@@ -292,7 +297,7 @@ function ToolCallBody(
         </div>
       ) : null}
       {call.argsText ? <StructuredValue value={call.argsText} highlightJson /> : null}
-      {props.outputSlot ?? <ToolOutput {...props} />}
+      {onOutputMount ? <div ref={onOutputMount}>{output}</div> : output}
       {props.exitCode !== undefined && props.exitCode !== 0 ? (
         <div className="text-destructive">
           <T>
@@ -348,6 +353,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
           exitCode={item.exitCode}
           {...outputState}
           onImageExpand={props.onImageExpand}
+          onOutputMount={props.onCommandOutputMount}
           outputSlot={
             streamsOutput ? (
               <CommandOutputPanel

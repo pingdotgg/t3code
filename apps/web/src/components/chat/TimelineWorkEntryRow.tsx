@@ -49,6 +49,7 @@ import {
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
 import { useAssetUrls } from "../../assets/assetUrls";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { observeResize } from "../../lib/observeResize";
 import { useThreadShell } from "../../state/entities";
 import { useAtomValue } from "@effect/atom-react";
@@ -369,9 +370,34 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const [expanded, setExpanded] = useState(
     () => groupView?.state.expandedEntries.has(workEntry.id) ?? false,
   );
+  const revealOutputOnMount = useRef(false);
+  const attachCommandOutput = useStableCallback((output: HTMLDivElement | null) => {
+    if (!output || !revealOutputOnMount.current) return;
+    revealOutputOnMount.current = false;
+    // Let LegendList lay out the expanded row and settle its disclosure anchor.
+    const frame = requestAnimationFrame(() => {
+      const list = ctx.listRef.current;
+      const viewport = list?.getScrollableNode();
+      if (!list || !(viewport instanceof HTMLElement) || !viewport.contains(output)) return;
+      const composer = viewport
+        .closest("[data-chat-canvas]")
+        ?.querySelector("[data-chat-composer-overlay]");
+      const bottom = Math.min(
+        viewport.getBoundingClientRect().bottom,
+        composer?.getBoundingClientRect().top ?? Infinity,
+      );
+      // Allow for a truncation notice above the first output line, even while output is pending.
+      const lineHeight = Number.parseFloat(getComputedStyle(output).lineHeight);
+      const offset = Math.ceil(output.getBoundingClientRect().top + 2 * lineHeight - bottom);
+      if (offset > 0)
+        void list.scrollToOffset({ offset: viewport.scrollTop + offset, animated: false });
+    });
+    return () => cancelAnimationFrame(frame);
+  });
   const syncLayout = useSyncLayout();
   const toggleExpanded = () => {
     const next = !expanded;
+    revealOutputOnMount.current = next;
     if (groupView) {
       groupView.onToggleEntry();
       if (next) groupView.state.expandedEntries.add(workEntry.id);
@@ -800,6 +826,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               onOpenToolDiff={ctx.onOpenToolDiff}
               onImageExpand={expandImage}
               source={ctx.turnItemSource}
+              onCommandOutputMount={attachCommandOutput}
             />
           ) : (
             <>
