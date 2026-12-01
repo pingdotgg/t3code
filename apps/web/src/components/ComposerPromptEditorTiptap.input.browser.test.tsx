@@ -96,7 +96,7 @@ function Composer({
       cursor={prompt.cursor}
       richTextEnabled={richTextEnabled}
       contextRecords={new Map()}
-      noteContexts={noteContexts}
+      {...(noteContexts ? { noteContexts } : {})}
       skills={skills}
       disabled={disabled}
       placeholder={placeholder}
