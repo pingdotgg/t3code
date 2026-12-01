@@ -44,6 +44,17 @@ fi
 cd "$WORK"
 git fetch --quiet origin "$REF"
 git checkout --quiet --force --detach FETCH_HEAD
+# A build that lacks commits of main would roll the phones back: a build queued at 14:04 with main's sha of
+# then waited for the lock behind a crash fix, built after it and put the crashing app back on both phones
+# (t3code#254). So the ref must contain the current main; T3_APK_ALLOW_BEHIND_MAIN=1 builds it anyway.
+git fetch --quiet origin main
+behind=$(git rev-list --count HEAD..FETCH_HEAD)
+if [ "$behind" != 0 ] && [ "${T3_APK_ALLOW_BEHIND_MAIN:-}" != 1 ]; then
+  echo "refusing: $REF lacks $behind commit(s) of main; installing it would undo them on the phones." >&2
+  echo "Merge main into the branch, or build main. T3_APK_ALLOW_BEHIND_MAIN=1 overrides." >&2
+  git log --oneline HEAD..FETCH_HEAD | head -n 10 >&2
+  exit 3
+fi
 git clean -fdxq -e node_modules
 COMMIT=$(git rev-parse --short HEAD)
 git log -1 --format='BUILD %h %cI %s'
