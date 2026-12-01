@@ -1397,7 +1397,7 @@ const layerSharedApplicationDataPlaneTest = Layer.mergeAll(
   Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
+  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerGitWorkflowTest),
   Layer.provide(layerPlatformTest),
@@ -12466,7 +12466,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 it.layer(
   Layer.fresh(Layer.mergeAll(layerSharedApplicationDataPlaneTest, ThreadCommandExecutor.layer)),
 )("workflow restart deadlines", (it) => {
-  it.effect.each(["pending", "published", "failed before retry"] as const)(
+  it.effect.each(["pending", "published", "failed before retry", "retry settled"] as const)(
     "enforces a local workflow deadline when the restart is %s",
     (restart) =>
       Effect.gen(function* () {
@@ -12587,7 +12587,7 @@ it.layer(
           );
         });
         const outcome =
-          restart === "failed before retry"
+          restart === "failed before retry" || restart === "retry settled"
             ? yield* Effect.gen(function* () {
                 yield* publish;
                 const continuation = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
@@ -12673,6 +12673,18 @@ it.layer(
                     ],
                   });
                   yield* Deferred.await(held);
+                  if (restart === "retry settled") {
+                    yield* Deferred.succeed(resume, undefined);
+                    yield* released;
+                    assert.isTrue(yield* orchestrator.restartContinuationPending(continuation));
+                    const settings = yield* ServerSettings.ServerSettingsService;
+                    yield* settings.updateSettings({ continueThreadsAfterServerUpdate: false });
+                    yield* TestClock.adjust("61 seconds");
+                    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+                    yield* worker.drain();
+                    assert.isFalse(yield* orchestrator.restartContinuationPending(continuation));
+                    return yield* settle;
+                  }
                   const result = yield* settle;
                   yield* Deferred.succeed(resume, undefined);
                   yield* released;
@@ -12688,12 +12700,23 @@ it.layer(
         const { runs } = yield* orchestrator.getThreadProjection(threadId);
         assert.deepEqual(
           runs.slice(1).map((run) => run.status),
-          { pending: [], published: ["interrupted"], "failed before retry": ["failed", "queued"] }[
-            restart
-          ],
+          {
+            pending: [],
+            published: ["interrupted"],
+            "failed before retry": ["failed", "queued"],
+            "retry settled": ["failed", "queued"],
+          }[restart],
         );
-        assert.nestedPropertyVal(outcome, "result.ending", "stopped");
-        assert.nestedPropertyVal(outcome, "result.detail", "it was not done after 1m");
+        assert.nestedPropertyVal(
+          outcome,
+          "result.ending",
+          restart === "retry settled" ? "failed" : "stopped",
+        );
+        assert.nestedPropertyVal(
+          outcome,
+          "result.detail",
+          restart === "retry settled" ? "failed" : "it was not done after 1m",
+        );
       }),
   );
 });

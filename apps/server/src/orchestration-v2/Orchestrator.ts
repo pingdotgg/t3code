@@ -15613,14 +15613,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const getRestartContinuation = (run: OrchestrationV2Run) =>
+    effectOutbox.get(`effect:restart-continuation:${run.id}`);
+
+  const isPendingRestartContinuation = (effect: EffectOutbox.OrchestrationEffectV2) =>
+    effect.status === "pending" || effect.status === "running";
+
   const awaitsRestartContinuation = (run: OrchestrationV2Run) =>
-    effectOutbox
-      .get(`effect:restart-continuation:${run.id}`)
-      .pipe(
-        Effect.map(
-          Option.exists((effect) => effect.status === "pending" || effect.status === "running"),
-        ),
-      );
+    getRestartContinuation(run).pipe(Effect.map(Option.exists(isPendingRestartContinuation)));
 
   const childAwaitsRestartContinuation = (
     runs: ReadonlyArray<OrchestrationV2Run>,
@@ -17594,14 +17594,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const dispatch = yield* dispatchWithReceiptEffect(target);
             return { run, dispatch };
           }
+          const continuation = yield* getRestartContinuation(run).pipe(mapDispatchError(command));
           // The failure reactor may not have acquired this lock to queue its retry yet.
-          const owesContinuation =
-            (yield* awaitsRestartContinuation(run).pipe(mapDispatchError(command))) ||
-            (run.status === "failed" &&
+          const owesContinuation = Option.isSome(continuation)
+            ? isPendingRestartContinuation(continuation.value)
+            : run.status === "failed" &&
               run.restartContinuationOfRunId !== undefined &&
               (yield* readContinuationStartRetry(command.threadId, run.id).pipe(
                 mapDispatchError(command),
-              )) !== undefined);
+              )) !== undefined;
           if (!owesContinuation) return { run };
           if (run.rootNodeId === null || run.providerThreadId === null) {
             return yield* new OrchestratorDispatchError({
