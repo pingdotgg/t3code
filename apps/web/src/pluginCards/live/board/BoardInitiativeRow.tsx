@@ -4,9 +4,10 @@ import { CSS } from "@dnd-kit/utilities";
 import type { PluginBoardColumn, PluginBoardState } from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { CloudOffIcon, EllipsisIcon } from "lucide-react";
+import { CloudOffIcon, EllipsisIcon, HandIcon } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
   Menu,
@@ -110,19 +111,41 @@ export function BoardInitiativeRow({
 
   const meta: MetaItem[] = [];
   if (closed !== null) {
-    meta.push({
-      key: "outcome",
-      node:
-        closed.outcome === "verified"
+    const hasNote = closed.note !== null && closed.note !== "";
+    const outcomeBadge = (
+      <Badge
+        variant={
+          closed.outcome === "verified"
+            ? "success"
+            : closed.outcome === "unverified"
+              ? "warning"
+              : "secondary"
+        }
+      >
+        {closed.outcome === "verified"
           ? gt("Verified")
           : closed.outcome === "unverified"
             ? gt("Unverified")
-            : gt("Dropped", { $context: "initiative outcome" }),
+            : gt("Dropped", { $context: "initiative outcome" })}
+      </Badge>
+    );
+    meta.push({
+      key: "outcome",
+      node: hasNote ? (
+        <Tooltip>
+          <TooltipTrigger render={<span className="shrink-0" />}>{outcomeBadge}</TooltipTrigger>
+          <TooltipPopup side="top" className="max-w-sm whitespace-pre-wrap">
+            {closed.note}
+          </TooltipPopup>
+        </Tooltip>
+      ) : (
+        outcomeBadge
+      ),
     });
     if (closed.closedAt !== null) {
       meta.push({ key: "closed", node: formatDateTimeTimestamp(closed.closedAt, timestampFormat) });
     }
-    if (closed.note !== null && closed.note !== "") {
+    if (hasNote) {
       meta.push({ key: "note", node: <span className="min-w-0 truncate">{closed.note}</span> });
     }
   } else {
@@ -158,7 +181,8 @@ export function BoardInitiativeRow({
       meta.push({
         key: "decisions",
         node: (
-          <span className="text-warning-foreground">
+          <span className="flex items-center gap-1 text-warning-foreground">
+            <HandIcon aria-hidden className="size-4 shrink-0" />
             {gt("{count, plural, one {# decision waiting} other {# decisions waiting}}", {
               count: card.waitingDecisions,
             })}
@@ -178,8 +202,8 @@ export function BoardInitiativeRow({
       <div
         {...listeners}
         className={cn(
-          "group/board-row flex min-w-0 items-center gap-1 rounded-md pe-1 hover:bg-muted/50",
-          isDragging && "bg-muted/70",
+          "group/board-row flex min-w-0 items-center gap-1 rounded-md pe-1 hover:bg-accent",
+          isDragging && "bg-accent",
           !card.interactive && "opacity-64",
         )}
       >
@@ -190,11 +214,14 @@ export function BoardInitiativeRow({
           className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-md px-2.5 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <span className="flex min-w-0 items-center gap-2">
-            <span className="min-w-0 truncate text-sm text-foreground/75 group-hover/board-row:text-foreground">
+            <span
+              title={card.title}
+              className="min-w-0 truncate text-sm text-foreground/75 group-hover/board-row:text-foreground"
+            >
               {card.title}
             </span>
             {showEnvironment ? (
-              <span className="min-w-0 shrink-[2] truncate text-xs text-secondary-label">
+              <span className="max-w-[8rem] shrink-0 truncate text-xs text-secondary-label">
                 {environmentLabel}
               </span>
             ) : null}

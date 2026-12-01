@@ -154,7 +154,7 @@ function InitiativeChooser({
           <Link
             to="/board"
             search={{ environmentId, slug }}
-            className="flex h-9 items-center gap-2.5 rounded-md px-2.5 outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="flex h-9 items-center gap-2.5 rounded-md px-2.5 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <span className="min-w-0 flex-1 truncate text-sm text-foreground/90">{title}</span>
             {showEnvironment ? (
@@ -426,15 +426,17 @@ function BoardListScreen({
           project={projectFilter}
           onProjectChange={(project) => setSearch({ environmentId: environmentFilter, project })}
         />
-        <Button
-          className="ms-auto"
-          size="sm"
-          variant="ghost"
-          render={<Link to="/board" search={{ view: "review" }} />}
-        >
-          <ListChecksIcon aria-hidden />
-          {gt("Review open initiatives")}
-        </Button>
+        {allCards.some((card) => card.closed === null) ? (
+          <Button
+            className="ms-auto"
+            size="sm"
+            variant="ghost"
+            render={<Link to="/board" search={{ view: "review" }} />}
+          >
+            <ListChecksIcon aria-hidden />
+            {gt("Review open initiatives")}
+          </Button>
+        ) : null}
       </div>
       {notices.length > 0 ? (
         <div className="flex flex-col gap-1">

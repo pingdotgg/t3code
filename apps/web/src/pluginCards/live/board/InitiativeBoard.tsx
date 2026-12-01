@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { useState } from "react";
 
+import { Button } from "~/components/ui/button";
 import {
   Empty,
   EmptyContent,
@@ -38,9 +39,9 @@ export function InitiativeBoardUnavailable() {
         <EmptyDescription>{gt("The board refreshes when the server reconnects.")}</EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
-        <Link to="/board" search={{}} className="text-info-foreground hover:underline">
+        <Button variant="link" render={<Link to="/board" search={{}} />}>
           {gt("All initiatives")}
-        </Link>
+        </Button>
       </EmptyContent>
     </Empty>
   );
