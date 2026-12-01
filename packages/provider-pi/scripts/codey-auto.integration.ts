@@ -277,7 +277,7 @@ const program = Effect.gen(function* () {
   ) {
     let providerTurnId: Parameters<typeof runtime.interruptTurn>[0]["providerTurnId"] | undefined;
     let visible = false;
-    const reviewNotices: string[] = [];
+    const reviewEvents: string[] = [];
     let approvalId: Parameters<typeof runtime.respondToRuntimeRequest>[0]["requestId"] | undefined;
     let approvalSettled = false;
     const plans: Array<{ id: string; steps: readonly string[] }> = [];
@@ -292,7 +292,7 @@ const program = Effect.gen(function* () {
             event.type === "turn_item.updated" &&
             event.turnItem.type === "system_notice"
           ) {
-            reviewNotices.push(event.turnItem.message);
+            reviewEvents.push(event.turnItem.message);
           }
           if (event.type === "plan.updated" && event.plan.kind === "todo_list") {
             plans.push({ id: event.plan.id, steps: event.plan.steps.map((step) => step.status) });
@@ -309,6 +309,9 @@ const program = Effect.gen(function* () {
             if (!visible && cancel) {
               NodeAssert.ok(providerTurnId);
               yield* runtime.interruptTurn({ providerTurnId, providerThread });
+            }
+            if (text === "/review" && !event.message.streaming) {
+              reviewEvents.push("assistant findings");
             }
             visible = true;
           }
@@ -349,8 +352,9 @@ const program = Effect.gen(function* () {
           }
           NodeAssert.ok(visible);
           if (text === "/review") {
-            NodeAssert.deepEqual(reviewNotices, [
+            NodeAssert.deepEqual(reviewEvents, [
               ">> Code review started: current changes <<",
+              "assistant findings",
               "<< Code review finished >>",
             ]);
           }
