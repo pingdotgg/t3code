@@ -270,6 +270,44 @@ it.effect(
     }).pipe(Effect.provide(root.pipe(Layer.provideMerge(Sqlite.layerMemory)))),
 );
 
+// The Mac's narrow check: with Files dark, a mention stored while it was on reads as none.
+it.effect(
+  "A2. dark history leaves out a mention stored while Files was on, and keeps it stored",
+  () =>
+    Effect.gen(function* () {
+      const { direct, person } = yield* seed;
+      const chat = yield* serveRaw(yield* makeKinHandlers(session));
+      const sql = yield* SqlClient.SqlClient;
+      const sent = yield* chat["kin.messages.send"]({
+        chatId: direct.chatId,
+        clientMessageId: "history-fixture",
+        body: "Review",
+      });
+      // Invented row in the form a previously enabled host leaves it.
+      yield* sql`UPDATE kin_messages SET file_refs_json = '[{"id":"F-1"}]'
+      WHERE message_id = ${sent.messageId}`;
+      yield* sql`INSERT INTO kin_files (org_id, file_id, serial, kind, parent_id, name, name_key,
+        disk_name, disk_key, audience, created_at, changed_at, changed_by_kind)
+      VALUES (${person.orgId}, 'F-2', 1, 'folder', NULL, '', '', '', '', 'team', 0, 0, 'system'),
+        (${person.orgId}, 'F-1', 2, 'file', 'F-2', 'Review.txt', 'review.txt', 'Review.txt',
+          'review.txt', NULL, 0, 0, 'system')`;
+      const page = yield* chat["kin.chat.history"]({
+        chatId: direct.chatId,
+        beforeSeq: sent.seq + 1,
+        limit: 10,
+      });
+      const observed = page.messages.find((message) => message.messageId === sent.messageId);
+      assert.isDefined(observed);
+      assert.deepStrictEqual(
+        { fileRefs: observed?.fileRefs, files: observed?.files },
+        { fileRefs: undefined, files: undefined },
+      );
+      const [stored] = yield* sql<{ refs: string | null }>`SELECT file_refs_json AS refs
+      FROM kin_messages WHERE message_id = ${sent.messageId}`;
+      assert.strictEqual(stored?.refs, '[{"id":"F-1"}]');
+    }).pipe(Effect.provide(root.pipe(Layer.provideMerge(Sqlite.layerMemory)))),
+);
+
 it.effect("refuses bad input plainly over the wire, and only after the access check", () =>
   Effect.gen(function* () {
     const { direct, person } = yield* seed;
