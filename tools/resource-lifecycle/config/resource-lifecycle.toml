@@ -60,13 +60,16 @@ require_verified_adoption = true
 # "report" only reports orphans. "delete-orphans" removes clean, old orphans
 # after a final git status check.
 worktree_mode = "report"
+# Scratch removal is report-only: T3 registers paths without a lock this tool
+# can share, so it can never prove a folder stays unreferenced through rmtree.
 scratch_mode = "report"
 # Running containers are always protected. This switch cannot be disabled;
 # use stop_retired_running_containers for the explicit opt-in stop path.
 protect_running_containers = true
 # Requires an explicit opt-in because it stops a running workload.
 stop_retired_running_containers = false
-build_cache_prune = true
+# Host-wide `docker builder prune`. Opt-in: disabled by default.
+build_cache_prune = false
 
 [caches]
 # Separate opt-in from Docker cleanup. Even routine native actions mutate caches.

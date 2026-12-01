@@ -135,7 +135,7 @@ Decision pipeline:
    ID, valid lifecycle) and apply lifecycle, retention, task retirement,
    attachment, and level gates.
 7. Execute only at routine or above, re-reading Docker and T3 state immediately
-   before each destructive Docker, worktree, scratch, or Playwright action and
+   before each destructive Docker, worktree, or Playwright action and
    revalidating identity, ownership, task retirement, attachment/classification,
    retention, and references. A container that was just stopped is re-inventoried
    and revalidated again before removal. Native package-manager cache commands are
@@ -190,7 +190,7 @@ evidence.
 | --- | --- | --- |
 | < 70% | none | report only |
 | >= 70% | warning | report + alert, no destructive action |
-| >= 75% | routine | npm verify, uv prune, pnpm prune, BuildKit prune, managed stopped resources |
+| >= 75% | routine | npm verify, uv prune, pnpm prune, BuildKit prune (when enabled), managed stopped resources |
 | >= 85% | aggressive | old managed images, unreferenced old Playwright revisions |
 | >= 90% | critical | shortest prune windows, critical alert |
 
@@ -248,8 +248,10 @@ python3 -m unittest discover -s tests -v
 - Unknown or unclassifiable volumes use data-volume retention and opt-in.
 - Container identity and ownership are revalidated after a stop and before
   removal.
-- Worktree deletion requires a linked, clean worktree; scratch deletion rechecks
-  references and path containment.
+- Worktree deletion requires a linked, clean worktree; scratch removal is
+  report-only because T3 path registration cannot be coordinated.
+- Volume removal is report-only: `docker volume rm` takes a name only and cannot
+  be bound to the validated instance, so candidates require manual removal.
 - Postgres and Redis volumes are kept without opt-in and planned with it.
 - Longer retention for data volumes.
 - Unknown creation time protects a resource.
@@ -303,9 +305,10 @@ trade-off.
 3. Run `audit`; compare the report with this document.
 4. Run `inventory` and record before/after disk usage.
 5. Adopt only resources whose task ownership is confirmed.
-6. Set `safety.dry_run = false` in the config (or pass `clean --apply --force`)
-   after reviewing the audit. Without this, `clean --apply` exits with code 2
-   and writes no action journal.
+6. Set `safety.dry_run = false` in the config after reviewing the audit, or pass
+   `--force` to every `clean --apply` run in steps 6 and 7. `--force` applies
+   only to the invocation that passes it. Without one of these, `clean --apply`
+   exits with code 2 and writes no action journal.
 7. Apply one manual sweep with `clean --apply` during a quiet period and review
    `actions.ndjson`.
 8. Enable `t3-lifecycle.timer` (hourly, persistent, 5-minute jitter).

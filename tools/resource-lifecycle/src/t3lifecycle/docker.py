@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import socket
 import stat
 import subprocess
 from dataclasses import dataclass, field
@@ -98,12 +99,20 @@ def _int_value(value: Any) -> int | None:
         return None
 
 
-def _inspect_matches(requested: str, resource: dict[str, Any], *, exact_names: bool = False) -> bool:
+def _inspect_matches(
+    requested: str,
+    resource: dict[str, Any],
+    *,
+    exact_names: bool = False,
+    allow_short_id: bool = False,
+) -> bool:
     """Match a requested Docker ID/name against an inspect response.
 
     `docker network ls -q` returns a short ID while inspect returns the full ID,
-    so allow a prefix match once the requested value is ID-length. Volume names
-    are not IDs: a prefix must never match a different volume.
+    so those requests may match a unique full-ID prefix. Container and image
+    listings use `--no-trunc`, so their IDs must match exactly: matching a
+    truncated record could otherwise verify two different resources at once.
+    Volume names are not IDs: a prefix must never match a different volume.
     """
     for field in ("Id", "Name"):
         candidate = resource.get(field)
@@ -111,7 +120,7 @@ def _inspect_matches(requested: str, resource: dict[str, Any], *, exact_names: b
             continue
         if candidate == requested:
             return True
-        if exact_names:
+        if exact_names or not allow_short_id:
             continue
         if len(requested) >= 12 and candidate.startswith(requested):
             return True
@@ -167,17 +176,24 @@ def classify_volume(mountpoint: str) -> str:
 
 def _read_bounded_regular(path: Path, limit: int = 64) -> str | None:
     """Read a small regular file without blocking on a FIFO or following links."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
-        mode = os.lstat(path).st_mode
+        fd = os.open(path, flags)
     except OSError:
         return None
-    if not stat.S_ISREG(mode):
-        return None
     try:
-        with path.open("rb") as handle:
+        # `lstat` describes the path before open(); the descriptor is what is
+        # actually read, so validate it after opening to close the swap window.
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
             return handle.read(limit).decode("utf-8", "ignore").strip()
     except OSError:
         return None
+    finally:
+        if fd >= 0:
+            os.close(fd)
 
 
 def volume_instance_id(mountpoint: str) -> str:
@@ -202,13 +218,41 @@ class DockerClient:
     def __init__(self, runner: CommandRunner | None = None) -> None:
         self.runner = runner or CommandRunner()
         self.warnings: list[str] = []
+        self._local_daemon: bool | None = None
 
     def available(self) -> bool:
         result = self.runner.run(["docker", "version", "--format", "{{.Server.Version}}"])
         return result.ok
 
+    def _daemon_is_local(self) -> bool:
+        """True only when the selected daemon reports this host's name.
+
+        Volume identity uses the daemon's host-side mountpoint. With a remote
+        daemon that path belongs to another machine, so a local directory at the
+        same path must never become the volume's identity marker.
+        """
+        if self._local_daemon is not None:
+            return self._local_daemon
+        result = self.runner.run(["docker", "info", "--format", "{{.Name}}"])
+        if not result.ok:
+            self._local_daemon = False
+            return False
+        try:
+            local_name = socket.gethostname()
+        except OSError:
+            self._local_daemon = False
+            return False
+        daemon_name = result.stdout.strip()
+        self._local_daemon = bool(daemon_name) and daemon_name == local_name
+        return self._local_daemon
+
     def _inspect(
-        self, kind: str, ids: list[str], *, exact_names: bool = False
+        self,
+        kind: str,
+        ids: list[str],
+        *,
+        exact_names: bool = False,
+        allow_short_id: bool = False,
     ) -> list[dict[str, Any]]:
         if not ids:
             return []
@@ -232,17 +276,31 @@ class DockerClient:
                 f"docker {kind} inspect returned {len(value)} of {len(ids)} "
                 "requested resources; inventory is incomplete"
             )
-        missing: list[str] = []
-        ambiguous: list[str] = []
+        matches_by_request: dict[str, list[dict[str, Any]]] = {}
+        assigned_to: dict[int, list[str]] = {}
         for requested in ids:
             matches = [
                 item
                 for item in value
-                if _inspect_matches(requested, item, exact_names=exact_names)
+                if _inspect_matches(
+                    requested,
+                    item,
+                    exact_names=exact_names,
+                    allow_short_id=allow_short_id,
+                )
             ]
+            matches_by_request[requested] = matches
+            for item in matches:
+                assigned_to.setdefault(id(item), []).append(requested)
+        missing: list[str] = []
+        ambiguous: list[str] = []
+        for requested, matches in matches_by_request.items():
             if not matches:
                 missing.append(requested)
             elif len({id(item) for item in matches}) > 1:
+                ambiguous.append(requested)
+            elif any(len(assigned_to[id(item)]) > 1 for item in matches):
+                # One response record cannot verify two requested resources.
                 ambiguous.append(requested)
         if missing:
             preview = ", ".join(missing[:5])
@@ -339,6 +397,10 @@ class DockerClient:
                 f"{volume_names_result.stderr.strip() or volume_names_result.stdout.strip()}"
             )
         volume_names = [line.strip() for line in volume_names_result.stdout.splitlines() if line.strip()]
+        # The mountpoint belongs to the daemon host. Only a local daemon lets the
+        # client stat it for an identity marker; a remote daemon would let a
+        # same-named local directory stand in for the volume.
+        local_daemon = self._daemon_is_local()
         volumes: list[DockerVolume] = []
         for raw in self._inspect("volume", volume_names, exact_names=True):
             name = raw.get("Name")
@@ -371,7 +433,7 @@ class DockerClient:
                     size_bytes=size,
                     content_kind=classify_volume(mountpoint) if mountpoint else "unknown",
                     anonymous=anonymous,
-                    instance_id=volume_instance_id(mountpoint),
+                    instance_id=volume_instance_id(mountpoint) if local_daemon else "",
                 )
             )
         inv.volumes = volumes
@@ -384,7 +446,7 @@ class DockerClient:
                 f"{network_ids_result.stderr.strip() or network_ids_result.stdout.strip()}"
             )
         network_ids = [line.strip() for line in network_ids_result.stdout.splitlines() if line.strip()]
-        for raw in self._inspect("network", network_ids):
+        for raw in self._inspect("network", network_ids, allow_short_id=True):
             attached_raw = raw.get("Containers", {})
             raw_id = raw.get("Id")
             if (
@@ -423,7 +485,11 @@ class DockerClient:
             )
         image_ids = sorted({line.strip() for line in image_ids_result.stdout.splitlines() if line.strip()})
         for raw in self._inspect("image", image_ids):
-            repo_tags = raw.get("RepoTags", [])
+            # Docker 24 emits null for an untagged image; only a non-null non-list
+            # value is malformed.
+            repo_tags = raw.get("RepoTags")
+            if repo_tags is None:
+                repo_tags = []
             config = raw.get("Config", {})
             image_id = raw.get("Id")
             if (

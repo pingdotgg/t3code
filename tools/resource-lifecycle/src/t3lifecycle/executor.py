@@ -154,7 +154,7 @@ def build_plan(
             plan.decisions.extend(plan_volumes(ctx, inventory))
             plan.decisions.extend(plan_images(ctx, inventory))
             plan.decisions.extend(plan_build_cache(ctx))
-        inventory_summary = _inventory_summary(inventory, registry)
+        inventory_summary = _inventory_summary(inventory, registry, config)
         inventory_summary["complete"] = not inventory.errors
         inventory_summary["errors"] = list(inventory.errors)
     plan.inventory = {
@@ -188,17 +188,16 @@ def build_plan(
     return plan
 
 
-def _inventory_summary(inventory, registry: Registry) -> dict[str, Any]:
+def _inventory_summary(inventory, registry: Registry, config: Config) -> dict[str, Any]:
+    unowned_volumes = 0
+    for volume in inventory.volumes:
+        if resolve_ownership(config, registry, "volume", volume.name, volume.labels) is None:
+            unowned_volumes += 1
     return {
         "containers": len(inventory.containers),
         "runningContainers": sum(1 for c in inventory.containers if c.state == "running"),
         "volumes": len(inventory.volumes),
-        "unownedVolumes": sum(
-            1
-            for v in inventory.volumes
-            if registry.get("volume", v.name) is None
-            and v.labels.get("io.t3code.managed") != "true"
-        ),
+        "unownedVolumes": unowned_volumes,
         "networks": len(inventory.networks),
         "images": len(inventory.images),
         "usage": inventory.usage,
@@ -277,6 +276,14 @@ def run_cleanup(
 
     report_path: Path | None = None
     if not dry_run:
+        # Execute-time refreshes append to plan.warnings after the report and
+        # inventory copied it. Merge them before alerts/persistence so the skip
+        # reason is not left without its underlying error.
+        for warning in plan.warnings:
+            if warning not in report.warnings:
+                report.warnings.append(warning)
+        if isinstance(report.inventory, dict):
+            report.inventory["warnings"] = list(report.warnings)
         report.errors.extend(send_alert(config, report))
         # A journal failure must not hide actions that already happened; keep
         # writing the report with every outcome and surface the journal error.
@@ -515,9 +522,27 @@ def _remove_scratch(config: Config, plan: Plan, decision: Decision) -> None:
         )
         return
     size = dir_size(target)
-    shutil.rmtree(target)
-    decision.outcome = "removed"
-    decision.bytes = size
+    # Measurement can take time; re-read T3 afterwards so a folder registered
+    # during the walk is observed before any deletion decision.
+    live = _refresh_snapshot(config, plan)
+    if live is None:
+        decision.outcome = "kept"
+        decision.reason = "T3 state could not be re-verified after measuring scratch; skipping"
+        return
+    reference = _path_referenced(live, target)
+    if reference:
+        decision.outcome = "kept"
+        decision.reason = f"scratch folder became referenced during measurement: {reference}"
+        return
+    # T3 registers paths without a lock this tool can take, so a thread can still
+    # claim the folder between this check and rmtree. Keep report-only and leave
+    # removal to an operator who can confirm the folder is still unreferenced.
+    decision.outcome = "kept"
+    decision.bytes = 0
+    decision.reason = (
+        f"scratch removal cannot be coordinated with T3 path registration; "
+        f"keeping {size} bytes and reporting it for manual removal"
+    )
 
 
 def _remove_browser(config: Config, plan: Plan, decision: Decision) -> None:
@@ -594,6 +619,11 @@ def _is_child_of(root: Path, target: Path) -> bool:
 
 
 def _keep(decision: Decision, reason: str) -> None:
+    if decision.metadata.get("stopped"):
+        reason = (
+            f"{reason} (container was stopped successfully; removal was skipped, "
+            "so operator action is required)"
+        )
     decision.outcome = "kept"
     decision.bytes = 0
     decision.reason = reason
@@ -790,6 +820,9 @@ def _execute_container(
             decision.outcome = "failed"
             decision.error = (result.stderr or result.stdout).strip()[:2000]
             return
+        # The stop already changed host state. Record it independently of the
+        # removal outcome so a later guard cannot hide that completed change.
+        decision.metadata["stopped"] = True
         # Re-check after stopping: if the task became active, leave the container
         # stopped for the operator instead of removing it.
         post_inventory = client.inventory(measure_volumes=False)
@@ -926,8 +959,16 @@ def _execute_volume(
     if too_young:
         _keep(decision, f"volume no longer meets retention: {too_young}")
         return
-    result = client.remove_volume(volume.name)
-    _finish(result, decision)
+    # `docker volume rm` takes a name only. Docker offers no conditional delete
+    # that would bind removal to the instance validated above, so a same-name
+    # replacement created in this window could be deleted instead. Fail closed
+    # and leave the volume for an operator who can confirm the instance.
+    _keep(
+        decision,
+        "Docker volume removal is name-based and cannot be bound to the validated "
+        f"volume instance; keeping {volume.name!r} for manual removal after "
+        "confirming the volume",
+    )
 
 
 def _execute_network(

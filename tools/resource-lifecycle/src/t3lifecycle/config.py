@@ -112,16 +112,19 @@ class SafetyConfig:
     allow_unowned: bool = False  # reserved: unowned resources are never deleted
     require_verified_adoption: bool = True
     worktree_mode: str = "report"  # report | delete-orphans
-    scratch_mode: str = "report"  # report | delete-orphans
+    scratch_mode: str = "report"  # report only; see validate()
     protect_running_containers: bool = True
     stop_retired_running_containers: bool = False
-    build_cache_prune: bool = True
+    build_cache_prune: bool = False
 
     def validate(self) -> None:
         if self.worktree_mode not in {"report", "delete-orphans"}:
             raise ConfigError("safety.worktree_mode must be report or delete-orphans")
-        if self.scratch_mode not in {"report", "delete-orphans"}:
-            raise ConfigError("safety.scratch_mode must be report or delete-orphans")
+        if self.scratch_mode != "report":
+            raise ConfigError(
+                "safety.scratch_mode must be report; scratch removal cannot be "
+                "coordinated with T3 path registration, so it stays report-only"
+            )
         if self.allow_unowned:
             raise ConfigError(
                 "safety.allow_unowned is not supported; unowned Docker resources are never deleted"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shlex
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -47,6 +48,56 @@ def _browser_sort_key(name: str) -> tuple[str, int]:
         return name, 0
 
 
+_PLAYWRIGHT_PACKAGES = (
+    "node_modules/playwright-core",
+    "node_modules/playwright",
+)
+
+
+def _playwright_manifests(base: Path) -> tuple[list[Path], bool]:
+    """Return readable browser manifests and whether discovery is incomplete.
+
+    A project can install `playwright` without a hoisted `playwright-core`
+    directory, as pnpm's isolated layout does. Resolve the manifest through the
+    installed package's own dependency directory before declaring it absent.
+    """
+    packages = [base / relative for relative in _PLAYWRIGHT_PACKAGES]
+    candidates = [
+        base / "node_modules" / "playwright-core" / "browsers.json",
+        base / "node_modules" / "playwright" / "browsers.json",
+    ]
+    for package in packages:
+        if not os.path.lexists(package):
+            continue
+        resolved = Path(os.path.realpath(package))
+        # npm: playwright and playwright-core are siblings under node_modules.
+        # pnpm: playwright-core is a dependency symlink inside the package's own
+        # node_modules directory, reached through the store path.
+        candidates.extend(
+            (
+                resolved / "node_modules" / "playwright-core" / "browsers.json",
+                resolved.parent / "playwright-core" / "browsers.json",
+            )
+        )
+
+    manifests: list[Path] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        key = os.path.realpath(candidate)
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            if candidate.is_file():
+                manifests.append(candidate)
+        except OSError:
+            continue
+    installed = any(os.path.lexists(package) for package in packages)
+    # An installed Playwright whose manifest cannot be found is incomplete
+    # evidence, not an empty dependency list.
+    return manifests, installed and not manifests
+
+
 def playwright_referenced_dirs(snapshot: T3Snapshot) -> set[str]:
     """Return cache directory names needed by active projects.
 
@@ -62,13 +113,12 @@ def playwright_referenced_dirs(snapshot: T3Snapshot) -> set[str]:
         if project.workspace_root:
             paths.add(project.workspace_root)
     for base in paths:
-        for relative in (
-            "node_modules/playwright-core/browsers.json",
-            "node_modules/playwright/browsers.json",
-        ):
-            manifest = Path(base) / relative
-            if not manifest.is_file():
-                continue
+        manifests, unresolved = _playwright_manifests(Path(base))
+        if unresolved:
+            # An installed Playwright package without a readable manifest must
+            # protect every revision rather than trust another project's list.
+            return set()
+        for manifest in manifests:
             try:
                 data = json.loads(manifest.read_text())
             except (OSError, ValueError):
@@ -84,13 +134,19 @@ def playwright_referenced_dirs(snapshot: T3Snapshot) -> set[str]:
             for browser in browsers:
                 if not isinstance(browser, dict):
                     return set()
-                name = str(browser.get("name") or "")
+                name = browser.get("name")
                 revision = browser.get("revision")
-                if not name or revision is None:
-                    continue
-                cache_name = name.replace("-", "_")
-                referenced.add(f"{cache_name}-{revision}")
-                referenced.add(f"{name}-{revision}")
+                if not isinstance(name, str) or not name.strip():
+                    return set()
+                if isinstance(revision, bool) or not isinstance(revision, (int, str)):
+                    return set()
+                revision_text = str(revision).strip()
+                if not revision_text:
+                    return set()
+                clean_name = name.strip()
+                cache_name = clean_name.replace("-", "_")
+                referenced.add(f"{cache_name}-{revision_text}")
+                referenced.add(f"{clean_name}-{revision_text}")
     return referenced
 
 
@@ -101,15 +157,37 @@ def scan_caches(
     if config.caches.enabled:
         for name, attr, hint in CACHE_SPECS:
             path = Path(getattr(config.paths, attr))
-            exists = path.exists()
-            size = dir_size(path) if exists and include_sizes else 0
+            exists = False
+            size = 0
             detail = hint
-            if name == "playwright" and exists:
-                versions = sorted(
-                    (entry.name for entry in path.iterdir() if entry.is_dir()),
-                    key=_browser_sort_key,
-                )
-                detail = ", ".join(versions) if versions else "empty"
+            try:
+                exists = path.exists()
+                if name == "playwright" and exists and not path.is_dir():
+                    result.warnings.append(
+                        f"Playwright cache path {path} is not a directory; skipping it"
+                    )
+                    exists = False
+                if exists and include_sizes:
+                    size = dir_size(path)
+                if name == "playwright" and exists:
+                    try:
+                        versions = sorted(
+                            (entry.name for entry in path.iterdir() if entry.is_dir()),
+                            key=_browser_sort_key,
+                        )
+                    except OSError as exc:
+                        result.warnings.append(
+                            f"could not list Playwright cache {path}: {exc}"
+                        )
+                        detail = "unreadable"
+                    else:
+                        detail = ", ".join(versions) if versions else "empty"
+            except OSError as exc:
+                # An unreadable cache must not abort the sweep and block other
+                # cache cleanup. Report it and continue with the next cache.
+                result.warnings.append(f"could not inspect cache {path}: {exc}")
+                exists = False
+                size = 0
             result.entries.append(CacheUsage(name, str(path), size, exists, detail))
     result.playwright_referenced = playwright_referenced_dirs(snapshot)
     if result.playwright_referenced:
@@ -268,12 +346,35 @@ def _plan_playwright(
     referenced = scan.playwright_referenced
     if not referenced:
         # No active project told us which revision it needs. protect instead of guessing.
+        reason = (
+            "active project browser revisions could not be determined; "
+            "keeping all Playwright browsers"
+        )
+        decisions: list[Decision] = []
+        try:
+            children = sorted(root.iterdir(), key=lambda p: _browser_sort_key(p.name))
+        except OSError:
+            children = []
+        for child in children:
+            if not child.is_dir() or child.is_symlink():
+                continue
+            decisions.append(
+                Decision(
+                    "cache",
+                    str(child),
+                    "kept",
+                    reason,
+                    bytes=dir_size(child) if include_sizes else 0,
+                )
+            )
+        if decisions:
+            return decisions
         return [
             Decision(
                 "cache",
                 entry.path,
                 "kept",
-                "active project browser revisions could not be determined; keeping all Playwright browsers",
+                reason,
                 bytes=entry.bytes,
             )
         ]

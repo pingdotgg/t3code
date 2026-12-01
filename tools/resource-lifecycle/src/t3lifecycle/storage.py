@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
-from pathlib import Path
 
 from .config import Config
 from .model import StorageSnapshot
@@ -19,17 +19,39 @@ class ThresholdDecision:
 
 def snapshot(config: Config) -> StorageSnapshot:
     mount = config.storage.check_mount
-    if not mount or not Path(mount).exists():
-        # Never substitute "/" for an explicitly configured filesystem: pressure
-        # on a different mount must not authorise cleanup of this one.
+    if not mount:
         return StorageSnapshot(
-            mount=mount or "(empty)",
+            mount="(empty)",
             total_bytes=0,
             used_bytes=0,
             available_bytes=0,
             used_percent=0.0,
             available=False,
-            error="configured storage.check_mount does not exist",
+            error="configured storage.check_mount is empty",
+        )
+    # A directory that is not itself a mount point resolves to its parent
+    # filesystem, whose pressure must not authorise cleanup here.
+    try:
+        is_mount = os.path.ismount(mount)
+    except OSError as exc:
+        return StorageSnapshot(
+            mount=mount,
+            total_bytes=0,
+            used_bytes=0,
+            available_bytes=0,
+            used_percent=0.0,
+            available=False,
+            error=str(exc),
+        )
+    if not is_mount:
+        return StorageSnapshot(
+            mount=mount,
+            total_bytes=0,
+            used_bytes=0,
+            available_bytes=0,
+            used_percent=0.0,
+            available=False,
+            error="configured storage.check_mount is not a mount point",
         )
     return StorageSnapshot.from_statvfs(mount)
 

@@ -25,11 +25,18 @@ class Registry:
     @classmethod
     def load(cls, path: Path) -> Registry:
         registry = cls(path=path)
-        if not path.exists():
-            return registry
+        # Read inside the handler: `Path.exists()` can itself raise on a parent
+        # that the service cannot traverse, aborting the audit instead of
+        # recording a failed registry load.
         try:
-            raw = json.loads(path.read_text())
-        except (OSError, ValueError) as exc:
+            text = path.read_text()
+        except FileNotFoundError:
+            return registry
+        except OSError as exc:
+            return registry._invalid(f"could not read ownership registry {path}: {exc}")
+        try:
+            raw = json.loads(text)
+        except ValueError as exc:
             return registry._invalid(f"could not read ownership registry {path}: {exc}")
         if not isinstance(raw, dict):
             return registry._invalid(
@@ -43,7 +50,13 @@ class Registry:
             return registry._invalid(
                 f"ownership registry {path} has a non-integer schema"
             )
-        resources = raw.get("resources", {})
+        if "resources" not in raw:
+            # A misspelled key must not read as an empty registry: labels would
+            # then replace adoption records that exist but were not loaded.
+            return registry._invalid(
+                f"ownership registry {path} is missing the 'resources' object"
+            )
+        resources = raw["resources"]
         if not isinstance(resources, dict):
             return registry._invalid(
                 f"ownership registry {path} 'resources' must be a JSON object"

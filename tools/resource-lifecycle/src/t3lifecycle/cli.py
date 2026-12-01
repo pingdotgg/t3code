@@ -162,6 +162,10 @@ def cmd_auto(args: argparse.Namespace) -> int:
             errors = send_alert(config, alert_report)
             if errors:
                 payload["alertErrors"] = errors
+                for error in errors:
+                    print(f"alert delivery failed: {error}", file=sys.stderr)
+                print(json.dumps(payload) if args.json else threshold.reason)
+                return 1
         print(json.dumps(payload) if args.json else threshold.reason)
         return 0
     with _lock(config, blocking=False):
@@ -517,6 +521,9 @@ def main(argv: list[str] | None = None) -> int:
     except FileNotFoundError as exc:
         print(f"missing dependency: {exc}", file=sys.stderr)
         return 127
+    except OSError as exc:
+        print(f"file operation failed: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

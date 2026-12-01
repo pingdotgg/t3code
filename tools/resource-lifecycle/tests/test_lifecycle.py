@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import sqlite3
@@ -24,6 +25,7 @@ from t3lifecycle.caches import (
     CacheUsage,
     execute_cache_decision,
     plan_caches,
+    playwright_referenced_dirs,
     scan_caches,
 )
 from t3lifecycle.config import (
@@ -36,10 +38,16 @@ from t3lifecycle.config import (
     StorageConfig,
     load_config,
 )
-from t3lifecycle.cli import _load, cmd_adopt, cmd_verify
-from t3lifecycle.docker import CommandResult, CommandRunner, DockerClient
+from t3lifecycle.cli import _load, cmd_adopt, cmd_auto, cmd_verify, main
+from t3lifecycle.docker import (
+    CommandResult,
+    CommandRunner,
+    DockerClient,
+    _read_bounded_regular,
+)
 from t3lifecycle.executor import (
     _execute_docker,
+    _inventory_summary,
     _remove_browser,
     _remove_scratch,
     _remove_worktree,
@@ -76,7 +84,9 @@ from t3lifecycle.storage import evaluate, snapshot as storage_snapshot
 from t3lifecycle.t3state import T3Snapshot, load_t3_snapshot, task_is_retired
 from t3lifecycle.worktrees import (
     WorktreeAudit,
+    _registered_worktrees,
     audit_scratch,
+    audit_worktrees,
     is_linked_worktree,
     plan_worktrees,
 )
@@ -100,7 +110,7 @@ def make_config(root: Path, **safety) -> Config:
         pnpm_store=str(root / "caches" / "pnpm"),
         yarn_cache=str(root / "caches" / "yarn"),
     ).resolve()
-    config.storage = StorageConfig(check_mount=str(root), auto_cleanup=True)
+    config.storage = StorageConfig(check_mount="/", auto_cleanup=True)
     config.retention = RetentionConfig()
     config.safety = SafetyConfig(**{"dry_run": False, **safety})
     config.caches = CacheConfig()
@@ -407,6 +417,107 @@ class DockerInventoryTests(unittest.TestCase):
         inv = DockerClient(runner).inventory()
         self.assertEqual(inv.errors, [])
         self.assertEqual([n.name for n in inv.networks], ["bridge"])
+
+    def test_inspect_requires_a_distinct_record_for_each_full_id(self):
+        prefix = "a" * 12
+        first = prefix + "b" * 52
+        second = prefix + "c" * 52
+        payload = json.dumps(
+            [
+                {
+                    "Id": prefix,
+                    "Name": "/truncated",
+                    "Config": {"Image": "img", "Labels": {}},
+                    "State": {"Status": "exited"},
+                },
+                {
+                    "Id": "z" * 64,
+                    "Name": "/other",
+                    "Config": {"Image": "img", "Labels": {}},
+                    "State": {"Status": "exited"},
+                },
+            ]
+        )
+        runner = StubRunner(
+            outputs={
+                ("docker", "ps", "-aq", "--no-trunc"): f"{first}\n{second}\n",
+                ("docker", "container", "inspect", first, second): payload,
+            }
+        )
+        inv = DockerClient(runner).inventory()
+        self.assertTrue(
+            any("could not verify 2 requested resource" in error for error in inv.errors)
+        )
+
+    def test_remote_daemon_does_not_derive_volume_identity_from_local_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mountpoint = Path(tmp) / "volume-data"
+            mountpoint.mkdir()
+            payload = json.dumps(
+                [
+                    {
+                        "Name": "v1",
+                        "Driver": "local",
+                        "Mountpoint": str(mountpoint),
+                        "CreatedAt": "2026-01-01T00:00:00Z",
+                        "Labels": {},
+                    }
+                ]
+            )
+
+            def runner_for(daemon_name):
+                return StubRunner(
+                    outputs={
+                        ("docker", "info", "--format", "{{.Name}}"): f"{daemon_name}\n",
+                        ("docker", "volume", "ls", "-q"): "v1\n",
+                        ("docker", "volume", "inspect", "v1"): payload,
+                    }
+                )
+
+            remote = DockerClient(runner_for("remote-host")).inventory(
+                measure_volumes=False
+            )
+            self.assertEqual(remote.volumes[0].instance_id, "")
+
+            with mock.patch(
+                "t3lifecycle.docker.socket.gethostname", return_value="local-host"
+            ):
+                local = DockerClient(runner_for("local-host")).inventory(
+                    measure_volumes=False
+                )
+            self.assertNotEqual(local.volumes[0].instance_id, "")
+
+    def test_null_repotags_is_accepted_for_untagged_images(self):
+        image_id = "sha256:" + "f" * 64
+        payload = json.dumps(
+            [
+                {
+                    "Id": image_id,
+                    "RepoTags": None,
+                    "Config": {},
+                    "Created": "2026-01-01T00:00:00Z",
+                    "Size": 10,
+                }
+            ]
+        )
+        runner = StubRunner(
+            outputs={
+                ("docker", "image", "ls", "-aq", "--no-trunc"): f"{image_id}\n",
+                ("docker", "image", "inspect", image_id): payload,
+            }
+        )
+        inv = DockerClient(runner).inventory(measure_volumes=False)
+        self.assertEqual(inv.errors, [])
+        self.assertEqual([image.id for image in inv.images], [image_id])
+
+    def test_pg_version_read_rejects_a_symlink_and_accepts_a_regular_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(tmp) / "real"
+            real.write_text("16")
+            link = Path(tmp) / "PG_VERSION"
+            link.symlink_to(real)
+            self.assertIsNone(_read_bounded_regular(link))
+            self.assertEqual(_read_bounded_regular(real), "16")
 
     def test_failed_listing_marks_inventory_incomplete(self):
         cases = [
@@ -749,6 +860,7 @@ class PlanningTests(unittest.TestCase):
     def test_build_cache_prune_levels(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = make_config(Path(tmp))
+            config.safety.build_cache_prune = True
             snapshot = make_snapshot()
             routine = plan_build_cache(context(config, snapshot, level="routine"))
             critical = plan_build_cache(context(config, snapshot, level="critical"))
@@ -818,8 +930,66 @@ class CacheTests(unittest.TestCase):
             scan = scan_caches(config, snapshot)
             self.assertEqual(scan.playwright_referenced, set())
             decisions = plan_caches(config, scan, "critical")
-            self.assertTrue(all(decision.outcome == "kept" for decision in decisions))
+            by_name = {Path(decision.name).name: decision for decision in decisions}
+            self.assertIn("chromium-1", by_name)
+            self.assertEqual(by_name["chromium-1"].outcome, "kept")
 
+
+    def test_pnpm_playwright_manifest_is_resolved_from_the_symlinked_package(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "repo"
+            package = (
+                project
+                / "node_modules"
+                / ".pnpm"
+                / "playwright@1.0.0"
+                / "node_modules"
+                / "playwright"
+            )
+            package.mkdir(parents=True)
+            (project / "node_modules" / "playwright").symlink_to(
+                package, target_is_directory=True
+            )
+            core = package / "node_modules" / "playwright-core"
+            core.mkdir(parents=True)
+            (core / "browsers.json").write_text(
+                json.dumps({"browsers": [{"name": "chromium", "revision": 1255}]})
+            )
+            snapshot = make_snapshot([], projects=[Project("p", "p", str(project))])
+            self.assertEqual(
+                playwright_referenced_dirs(snapshot), {"chromium-1255"}
+            )
+
+    def test_installed_playwright_without_manifest_protects_every_browser(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "repo"
+            (project / "node_modules" / "playwright").mkdir(parents=True)
+            snapshot = make_snapshot([], projects=[Project("p", "p", str(project))])
+            self.assertEqual(playwright_referenced_dirs(snapshot), set())
+
+    def test_invalid_playwright_browser_record_protects_every_browser(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "repo"
+            manifest = project / "node_modules" / "playwright-core" / "browsers.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(
+                json.dumps({"browsers": [{"name": ["chromium"], "revision": 1255}]})
+            )
+            snapshot = make_snapshot([], projects=[Project("p", "p", str(project))])
+            self.assertEqual(playwright_referenced_dirs(snapshot), set())
+
+    def test_unusable_playwright_cache_path_does_not_abort_the_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(Path(tmp))
+            config.caches.enabled = True
+            cache = Path(config.paths.playwright_cache)
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            cache.write_text("not a directory")
+            scan = scan_caches(config, make_snapshot(), include_sizes=False)
+            self.assertTrue(
+                any("not a directory" in warning for warning in scan.warnings)
+            )
+            self.assertTrue(any(entry.name == "playwright" for entry in scan.entries))
 
 class ThresholdTests(unittest.TestCase):
     def test_threshold_levels(self):
@@ -974,20 +1144,25 @@ class ExecutorTests(unittest.TestCase):
     def test_failure_is_recorded_without_stopping_other_actions(self):
         self._state_file()
         thread_id = "thread-1"
-        self.client.fail = {"volume-rm"}
+        self.client.fail = {"network-rm"}
         self.client.inventory_data = inventory(
             containers=[
                 container("c1", labels=managed_labels(kind="container", **{"io.t3code.task": thread_id}))
             ],
-            volumes=[volume("v1", labels=managed_labels(**{"io.t3code.task": thread_id}))],
+            networks=[
+                DockerNetwork(
+                    id="net-n1",
+                    name="n1",
+                    driver="bridge",
+                    labels=managed_labels(kind="network", **{"io.t3code.task": thread_id}),
+                    created_at=OLD,
+                )
+            ],
         )
-        registry = Registry.load(self.config.registry_path)
-        registry.put("volume", "v1", volume_ownership("v1", thread_id))
-        registry.save()
         result = self._run(dry_run=False)
         entries = {d.name: d for d in result.report.decisions}
         self.assertEqual(entries["c1"].outcome, "removed")
-        self.assertEqual(entries["v1"].outcome, "failed")
+        self.assertEqual(entries["n1"].outcome, "failed")
         self.assertTrue(result.report.errors)
 
     def test_interruption_keeps_resource_when_task_becomes_active(self):
@@ -1166,6 +1341,109 @@ class ExecutorTests(unittest.TestCase):
         )
         self.assertEqual(self.client.calls, [])
 
+    def test_volume_removal_fails_closed_when_delete_cannot_be_bound(self):
+        self._state_file()
+        thread_id = "thread-1"
+        registry = Registry.load(self.config.registry_path)
+        registry.put("volume", "v1", volume_ownership("v1", thread_id))
+        registry.save()
+        self.client.inventory_data = inventory(volumes=[volume("v1")])
+        result = self._run(dry_run=False)
+        entry = next(d for d in result.report.decisions if d.kind == "volume")
+        self.assertEqual(entry.outcome, "kept")
+        self.assertIn("name-based", entry.reason)
+        self.assertFalse(any(call[0] == "volume-rm" for call in self.client.calls))
+
+    def test_scratch_removal_stays_report_only_without_t3_coordination(self):
+        self._state_file()
+        target = self.root / "scratch" / "old"
+        target.mkdir(parents=True)
+        (target / "file").write_text("data")
+        old = (NOW - timedelta(days=60)).timestamp()
+        os.utime(target, (old, old))
+        decision = Decision(
+            "scratch", str(target), "planned", "orphan", action="remove-orphan-scratch"
+        )
+        _remove_scratch(self.config, mock.Mock(warnings=[]), decision)
+        self.assertEqual(decision.outcome, "kept")
+        self.assertIn("cannot be coordinated", decision.reason)
+        self.assertTrue(target.exists())
+
+    def test_successful_stop_is_journaled_even_when_removal_is_skipped(self):
+        self._state_file()
+        thread_id = "thread-1"
+        self.config.safety.stop_retired_running_containers = True
+        labels = managed_labels(kind="container", **{"io.t3code.task": thread_id})
+        self.client.inventory_data = inventory(
+            containers=[container("c1", state="running", labels=labels)]
+        )
+        self.client.after_stop_inventory = inventory(
+            containers=[container("c1", state="exited", labels=labels, created=NOW)]
+        )
+        result = self._run(dry_run=False)
+        self.assertIn(("stop", "id-c1"), self.client.calls)
+        self.assertNotIn(("rm", "id-c1"), self.client.calls)
+        entry = next(d for d in result.report.decisions if d.kind == "container")
+        self.assertEqual(entry.outcome, "kept")
+        self.assertIn("operator action", entry.reason)
+        journal = [
+            json.loads(line)
+            for line in (self.config.state_path / "actions.ndjson").read_text().splitlines()
+        ]
+        self.assertTrue(any(item["name"] == "c1" and item["stopped"] for item in journal))
+
+    def test_apply_time_refresh_warning_is_merged_into_the_report(self):
+        self._state_file()
+        thread_id = "thread-1"
+        self.client.inventory_data = inventory(
+            containers=[
+                container(
+                    "c1",
+                    labels=managed_labels(kind="container", **{"io.t3code.task": thread_id}),
+                )
+            ]
+        )
+        real_load = load_t3_snapshot
+        calls = 0
+
+        def flaky_load(config):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return real_load(config)
+            raise OSError("state read failed during apply")
+
+        with mock.patch(
+            "t3lifecycle.executor.load_t3_snapshot", side_effect=flaky_load
+        ), mock.patch("t3lifecycle.executor.DockerClient", self.client):
+            result = run_cleanup(self.config, mode="manual", dry_run=False)
+        self.assertTrue(
+            any("could not refresh T3 state" in warning for warning in result.report.warnings)
+        )
+        self.assertTrue(
+            any("could not refresh T3 state" in warning for warning in result.report.inventory["warnings"])
+        )
+        entry = next(d for d in result.report.decisions if d.kind == "container")
+        self.assertEqual(entry.outcome, "kept")
+
+    def test_unowned_volume_count_uses_the_configured_ownership_resolver(self):
+        self.config.labels.prefix = "com.example"
+        labels = LabelSet(
+            {
+                "com.example.managed": "TRUE",
+                "com.example.owner": "t3code",
+                "com.example.resource": "volume",
+                "com.example.task": "thread-1",
+                "com.example.state": "retired",
+            }
+        )
+        summary = _inventory_summary(
+            inventory(volumes=[volume("v1", labels=labels)]),
+            Registry.load(self.config.registry_path),
+            self.config,
+        )
+        self.assertEqual(summary["unownedVolumes"], 0)
+
     def test_post_stop_revalidates_container_identity(self):
         self._state_file()
         thread_id = "thread-1"
@@ -1306,16 +1584,10 @@ class ExecutorTests(unittest.TestCase):
     def test_inventory_failure_latches_docker_actions_for_the_sweep(self):
         self._state_file()
         thread_id = "thread-1"
+        labels = managed_labels(kind="container", **{"io.t3code.task": thread_id})
         self.client.inventory_data = inventory(
-            volumes=[
-                volume("v1", labels=managed_labels(**{"io.t3code.task": thread_id})),
-                volume("v2", labels=managed_labels(**{"io.t3code.task": thread_id})),
-            ]
+            containers=[container("c1", labels=labels), container("c2", labels=labels)]
         )
-        registry = Registry.load(self.config.registry_path)
-        registry.put("volume", "v1", volume_ownership("v1", thread_id))
-        registry.put("volume", "v2", volume_ownership("v2", thread_id))
-        registry.save()
 
         base = self.client
 
@@ -1324,16 +1596,19 @@ class ExecutorTests(unittest.TestCase):
 
             def inventory(self, measure_volumes=True):
                 FlakyClient.calls += 1
-                inv = super().inventory(measure_volumes)
-                if FlakyClient.calls > 1:
-                    inv.errors.append("docker inspect returned malformed JSON")
-                return inv
+                if FlakyClient.calls == 2:
+                    # One transient failure after planning. A later call would
+                    # return complete data, so a second call means the executor
+                    # failed to latch the first error.
+                    return inventory(errors=["docker inspect returned malformed JSON"])
+                return super().inventory(measure_volumes)
 
         with mock.patch("t3lifecycle.executor.DockerClient", FlakyClient):
             result = run_cleanup(self.config, mode="manual", dry_run=False)
-        volume_entries = [d for d in result.report.decisions if d.kind == "volume"]
-        self.assertTrue(volume_entries)
-        self.assertTrue(all(d.outcome != "removed" for d in volume_entries))
+        container_entries = [d for d in result.report.decisions if d.kind == "container"]
+        self.assertTrue(container_entries)
+        self.assertTrue(all(d.outcome == "kept" for d in container_entries))
+        self.assertEqual(FlakyClient.calls, 2)
         self.assertEqual(self.client.calls, [])
 
     def test_journal_failure_does_not_prevent_report(self):
@@ -1875,7 +2150,9 @@ class RegressionTests(unittest.TestCase):
             cache = Path(config.paths.playwright_cache)
             (cache / "chromium-1").mkdir(parents=True)
             decisions = plan_caches(config, scan_caches(config, snapshot), "critical")
-            self.assertTrue(all(decision.outcome == "kept" for decision in decisions))
+            by_name = {Path(decision.name).name: decision for decision in decisions}
+            self.assertIn("chromium-1", by_name)
+            self.assertEqual(by_name["chromium-1"].outcome, "kept")
 
     def test_scratch_project_workspace_is_protected(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2065,6 +2342,186 @@ class RegressionTests(unittest.TestCase):
             self.assertEqual(decision.outcome, "removed")
             self.assertEqual(decision.bytes, len("0123456789"))
 
+
+    def test_registry_without_resources_key_is_invalid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "registry.json"
+            path.write_text('{"schema": 1}')
+            registry = Registry.load(path)
+            self.assertTrue(registry.load_failed)
+            path.write_text('{"schema": 1, "resources": {}}')
+            registry = Registry.load(path)
+            self.assertFalse(registry.load_failed)
+
+    def test_registry_read_permission_error_is_recorded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "registry.json"
+            with mock.patch(
+                "t3lifecycle.registry.Path.read_text",
+                side_effect=PermissionError("permission denied"),
+            ):
+                registry = Registry.load(path)
+            self.assertTrue(registry.load_failed)
+            self.assertTrue(any("permission denied" in w for w in registry.warnings))
+
+    def test_storage_snapshot_requires_a_mount_point(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(Path(tmp))
+            directory = Path(tmp) / "plain-directory"
+            directory.mkdir()
+            config.storage.check_mount = str(directory)
+            current = storage_snapshot(config)
+            self.assertFalse(current.available)
+            self.assertIn("not a mount point", current.error)
+
+    def test_statvfs_permission_error_returns_an_unavailable_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(Path(tmp))
+            config.storage.check_mount = "/"
+            with mock.patch(
+                "t3lifecycle.storage.os.statvfs",
+                side_effect=PermissionError("permission denied"),
+            ):
+                current = storage_snapshot(config)
+            self.assertFalse(current.available)
+            self.assertIn("permission denied", current.error)
+
+    def test_thread_worktree_path_wrong_type_invalidates_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = make_config(root)
+            make_state(root, deleted=True)
+            db = sqlite3.connect(root / "userdata" / "statev2.sqlite")
+            db.execute(
+                "UPDATE orchestration_v2_projection_threads SET payload_json = ?",
+                (json.dumps({"worktreePath": ["/srv/t3/worktrees/job"]}),),
+            )
+            db.commit()
+            db.close()
+            snapshot = load_t3_snapshot(config)
+            self.assertFalse(snapshot.verified)
+            self.assertTrue(
+                any("worktreePath" in warning for warning in snapshot.warnings)
+            )
+
+    def test_provider_session_statuses_follow_the_server_liveness_rule(self):
+        cases = (
+            ("starting", True),
+            ("ready", True),
+            ("waiting", True),
+            ("error", True),
+            ("stopped", False),
+        )
+        for status, expected in cases:
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                config = make_config(root)
+                make_state(root, deleted=True)
+                db = sqlite3.connect(root / "userdata" / "statev2.sqlite")
+                db.execute(
+                    "INSERT INTO orchestration_v2_projection_provider_sessions "
+                    "VALUES (?,?,?,?,?,?,?,?,?)",
+                    (
+                        "session-1",
+                        "thread-1",
+                        "opencode",
+                        status,
+                        None,
+                        OLD.isoformat(),
+                        "{}",
+                        None,
+                        None,
+                    ),
+                )
+                db.commit()
+                db.close()
+                snapshot = load_t3_snapshot(config)
+                self.assertEqual(
+                    snapshot.threads["thread-1"].session_running, expected
+                )
+
+    def test_worktree_porcelain_z_preserves_a_trailing_space(self):
+        runner = StubRunner(
+            outputs={
+                (
+                    "git",
+                    "-C",
+                    "/repo",
+                    "worktree",
+                    "list",
+                    "--porcelain",
+                    "-z",
+                ): "worktree /repo\x00HEAD abc\x00\x00worktree /repo/t3-old \x00HEAD def\x00\x00"
+            }
+        )
+        self.assertEqual(
+            _registered_worktrees(runner, "/repo"), ["/repo", "/repo/t3-old "]
+        )
+
+    def test_worktree_porcelain_without_z_does_not_guess_paths(self):
+        runner = StubRunner()
+        runner.fail_commands.add(
+            ("git", "-C", "/repo", "worktree", "list", "--porcelain", "-z")
+        )
+        self.assertIsNone(_registered_worktrees(runner, "/repo"))
+
+    def test_audit_excludes_worktree_containing_a_project_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = make_config(root)
+            orphan = Path(config.paths.worktrees_dir) / "t3-orphan"
+            workspace = orphan / "workspace"
+            workspace.mkdir(parents=True)
+            snapshot = make_snapshot(
+                [], projects=[Project("p", "p", str(workspace))]
+            )
+            audit = audit_worktrees(config, snapshot, CommandRunner(), include_sizes=False)
+            self.assertNotIn(str(orphan), audit.orphans)
+
+    def test_warning_alert_failure_returns_nonzero_and_reports_to_stderr(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(Path(tmp))
+            threshold = mock.Mock(
+                level="warning",
+                should_cleanup=False,
+                used_percent=71.0,
+                reason="warning threshold reached",
+            )
+            with mock.patch("t3lifecycle.cli._load", return_value=config), \
+                 mock.patch("t3lifecycle.cli.snapshot", return_value=mock.Mock(used_percent=71.0)), \
+                 mock.patch("t3lifecycle.cli.evaluate", return_value=threshold), \
+                 mock.patch("t3lifecycle.cli.send_alert", return_value=["webhook failed"]), \
+                 mock.patch("sys.stdout", new_callable=io.StringIO) as out, \
+                 mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+                code = cmd_auto(argparse.Namespace(json=False))
+            self.assertEqual(code, 1)
+            self.assertIn("alert delivery failed", err.getvalue())
+            self.assertIn("warning threshold reached", out.getvalue())
+
+    def test_main_reports_oserror_as_a_concise_file_operation_error(self):
+        with mock.patch(
+            "t3lifecycle.cli.cmd_audit", side_effect=OSError("disk full")
+        ), mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            code = main(["audit"])
+        self.assertEqual(code, 1)
+        self.assertIn("file operation failed: disk full", err.getvalue())
+
+    def test_alert_cooldown_ignores_a_naive_timestamp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(Path(tmp))
+            config.alerts.command = "true"
+            (config.state_path / "last-alert").write_text("2026-12-01T10:00:00")
+            report = mock.Mock(
+                threshold={"level": "warning"},
+                storage_after=StorageSnapshot("/", 1, 1, 0, 71.0),
+                reclaimed_bytes=0,
+                counts={},
+            )
+            with mock.patch("t3lifecycle.reporting.subprocess.run") as run:
+                run.return_value.returncode = 0
+                errors = send_alert(config, report)
+            self.assertEqual(errors, [])
+            self.assertTrue(run.called)
 
 class ConcurrencyTests(unittest.TestCase):
     def test_second_cleanup_cannot_start(self):

@@ -47,6 +47,11 @@ These are enforced in code, not just documented:
   malformed or omits a requested resource, the inventory is treated as
   incomplete and every Docker removal and prune action is disabled for that
   sweep.
+- **Name-only and uncoordinated deletes are refused.** `docker volume rm` cannot
+  be bound to the validated volume instance, and T3 path registration has no lock
+  this tool can share, so volume and scratch removal stay report-only and require
+  manual confirmation. Failing closed is preferred to deleting a same-name
+  replacement or a newly referenced folder.
 - **Unknown volume content is data.** A volume whose payload cannot be classified
   is treated like a database volume: longer retention plus the explicit
   `safety.allow_data_volume_removal` opt-in. Adoption with an empty role therefore
@@ -56,8 +61,8 @@ These are enforced in code, not just documented:
   disposable. Database/cache volumes also require
   `safety.allow_data_volume_removal = true` and a longer retention window.
 - **Re-check before delete.** The executor re-reads Docker and T3 state
-  immediately before each destructive Docker, worktree, scratch, or Playwright
-  action, then revalidates the resource identity, ownership record, task
+  immediately before each destructive Docker, worktree, or Playwright action,
+  then revalidates the resource identity, ownership record, task
   retirement, volume attachment/classification, retention, and worktree
   reference/session state. A resource that changed or became active after
   planning is skipped. A running container that is stopped is re-inventoried and
@@ -76,12 +81,12 @@ These are enforced in code, not just documented:
 | Area | Policy |
 | --- | --- |
 | Worktrees | Reported only by default; T3 Code's built-in cleanup owns deletion. Optional `delete-orphans` removes only linked git worktrees that are clean and unreferenced past retention, after a final reference check and `git status`. |
-| Scratch folders | Reported only by default; orphan removal is opt-in. |
+| Scratch folders | Reported only. Automatic removal is disabled because T3 path registration cannot be coordinated, so a folder could become referenced between the final check and `rmtree`. |
 | Containers | Managed, stopped, past retention, task retired, worktree clean. Running containers are always protected (`safety.protect_running_containers` cannot be disabled) unless `safety.stop_retired_running_containers = true`, which stops and re-checks before removal. |
 | Networks | Managed, unused, past retention, task retired. |
-| Volumes | Managed, unattached, task retired, past retention. DB/cache and unclassifiable volumes need the data-volume retention and extra opt-in. |
+| Volumes | Managed, unattached, task retired, past retention are reported as removal candidates, but automatic removal is disabled: `docker volume rm` takes a name only, so it cannot be bound to the validated volume instance. Remove confirmed volumes manually. DB/cache and unclassifiable volumes need the data-volume retention and extra opt-in. |
 | Images | Managed, unused, past retention; removal only at aggressive/critical. |
-| BuildKit cache | Native `docker builder prune` with an age filter and a keep-storage floor; routine and above. |
+| BuildKit cache | Native `docker builder prune` with an age filter and a keep-storage floor; routine and above, and only when `safety.build_cache_prune` is enabled. |
 | npm | `npm cache verify` (native GC); `cache clean --force` is opt-in. |
 | uv | `uv cache prune`; `uv cache clean` is opt-in. |
 | pip | Only when installed and only at aggressive level. |
@@ -94,7 +99,7 @@ These are enforced in code, not just documented:
 | --- | --- | --- |
 | < 70% | none | Report only |
 | >= 70% | warning | Report and alert; no destructive action |
-| >= 75% | routine | Native cache cleanup, BuildKit prune, managed stopped-resource cleanup |
+| >= 75% | routine | Native cache cleanup, BuildKit prune (when enabled), managed stopped-resource cleanup |
 | >= 85% | aggressive | Adds old managed images, unreferenced Playwright revisions |
 | >= 90% | critical | Shortest prune windows and critical alert |
 
@@ -191,8 +196,8 @@ volumes:
       io.t3code.resource: "volume"
       io.t3code.role: "postgres"
       # Missing or invalid lifecycle metadata makes the volume ineligible. Start
-      # active; retirement requires an explicit transition (for example a label
-      # update on the managed resource or an adoption record lifecycle change).
+      # active; retirement requires an explicit adoption-record lifecycle change
+      # (Docker volume labels cannot be changed in place).
       io.t3code.state: "active"
 ```
 

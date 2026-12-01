@@ -211,11 +211,18 @@ def _load_threads(conn: sqlite3.Connection, snapshot: T3Snapshot) -> None:
     ).fetchall()
     for row in rows:
         payload = _decode_json(row["payload_json"])
+        worktree_path = payload.get("worktreePath")
+        if worktree_path is not None and not isinstance(worktree_path, str):
+            # A non-string path would become a dict key outside the loader's
+            # error scope and crash the audit with TypeError.
+            raise ValueError(
+                f"thread {row['thread_id']!r} worktreePath must be a string or null"
+            )
         snapshot.threads[row["thread_id"]] = Thread(
             id=row["thread_id"],
             project_id=row["project_id"],
             title=row["title"] or "",
-            worktree_path=payload.get("worktreePath") or None,
+            worktree_path=worktree_path or None,
             branch=payload.get("branch") or None,
             created_at=parse_timestamp(row["created_at"]),
             updated_at=parse_timestamp(row["updated_at"]),
@@ -254,9 +261,11 @@ def _load_sessions(conn: sqlite3.Connection, snapshot: T3Snapshot) -> None:
             continue
         payload = _decode_json(row["payload_json"])
         cwd = payload.get("cwd")
-        if row["status"] == "running":
-            # A running provider session protects its task even when the cwd is
-            # missing, unreadable, or malformed.
+        # Match the server's projection query (`status != 'stopped'`): a session
+        # in starting/ready/running/waiting/error may still own a live runtime.
+        # Without the in-memory isLive check available here, keep the task
+        # protected unless the session is explicitly stopped.
+        if str(row["status"] or "") != "stopped":
             thread.session_running = True
             if isinstance(cwd, str) and cwd:
                 thread.session_cwds = tuple(sorted({*thread.session_cwds, cwd}))

@@ -58,7 +58,8 @@ def append_journal(state_dir: Path, record: dict) -> None:
 
 def journal_decisions(config: Config, report: Report) -> None:
     for decision in report.decisions:
-        if decision.outcome in {"removed", "failed"}:
+        stopped = bool(decision.metadata.get("stopped"))
+        if decision.outcome in {"removed", "failed"} or stopped:
             # One unwritable journal line must not discard the remaining
             # outcomes or stop the report from being written.
             try:
@@ -75,6 +76,7 @@ def journal_decisions(config: Config, report: Report) -> None:
                         "bytes": decision.bytes,
                         "taskId": decision.task_id or None,
                         "error": decision.error or None,
+                        "stopped": stopped,
                     },
                 )
             except OSError as exc:
@@ -140,6 +142,10 @@ def send_alert(config: Config, report: Report) -> list[str]:
     if cooldown > 0 and stamp.exists():
         try:
             last = datetime.fromisoformat(stamp.read_text().strip().replace("Z", "+00:00"))
+            if last.tzinfo is None:
+                # A naive timestamp cannot be compared with aware UTC; treat it
+                # as invalid and continue alerting instead of raising.
+                raise ValueError("cooldown timestamp has no timezone offset")
             if (utcnow() - last).total_seconds() < cooldown * 60:
                 return []
         except (OSError, ValueError):

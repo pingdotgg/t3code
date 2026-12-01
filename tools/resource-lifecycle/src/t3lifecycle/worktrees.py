@@ -48,14 +48,24 @@ def git_dirty(runner: CommandRunner, path: str) -> tuple[bool, str]:
 
 
 def _registered_worktrees(runner: CommandRunner, path: str) -> list[str] | None:
-    """Return Git's registered worktree paths, main worktree first."""
-    ok, output = _git(runner, path, ["worktree", "list", "--porcelain"])
+    """Return Git's registered worktree paths, main worktree first.
+
+    `--porcelain -z` keeps paths byte-exact, so a trailing space in a worktree
+    name is not silently trimmed into another path. Older Git without `-z`
+    returns None rather than guessing from trimmed line output.
+    """
+    ok, output = _git(runner, path, ["worktree", "list", "--porcelain", "-z"])
     if not ok:
         return None
     entries: list[str] = []
-    for line in output.splitlines():
-        if line.startswith("worktree "):
-            entries.append(line[len("worktree ") :].strip())
+    for record in output.split("\x00\x00"):
+        if not record:
+            continue
+        for field in record.split("\x00"):
+            prefix = "worktree "
+            if field.startswith(prefix):
+                entries.append(field[len(prefix) :])
+                break
     return entries
 
 
@@ -208,7 +218,9 @@ def audit_worktrees(
         real = os.path.realpath(candidate)
         if real in referenced_real or any(_inside(ref, real) for ref in referenced_real):
             continue
-        if real in project_roots or any(_inside(project, real) for project in project_roots):
+        if real in project_roots or any(
+            _inside(project, real) or _inside(real, project) for project in project_roots
+        ):
             continue
         if any(_inside(real, ref) for ref in referenced_real if ref != real):
             continue
@@ -402,21 +414,19 @@ def audit_scratch(
         size = dir_size(child) if include_sizes else 0
         if age_days < config.retention.scratch_orphan_days:
             reason = f"orphan scratch is {age_days:.1f} days old; retention is {config.retention.scratch_orphan_days} days"
-            outcome = "kept"
-        elif config.safety.scratch_mode == "report":
-            reason = "orphan scratch folder; T3 Code owns scratch cleanup (scratch_mode=report)"
-            outcome = "kept"
         else:
-            reason = f"orphan scratch folder is {age_days:.1f} days old"
-            outcome = "planned"
+            reason = (
+                "orphan scratch folder; automatic removal is report-only because "
+                "T3 path registration cannot be coordinated"
+            )
+        outcome = "kept"
         decisions.append(
             Decision(
                 "scratch",
                 str(child),
-                outcome,  # type: ignore[arg-type]
+                outcome,
                 reason,
                 bytes=size,
-                action="remove-orphan-scratch" if outcome == "planned" else "",
             )
         )
     return decisions
