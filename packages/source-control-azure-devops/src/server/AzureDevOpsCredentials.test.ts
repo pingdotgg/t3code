@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   SecretProviderId,
   ServerSettingsError,
+  SettingsSecretUnresolvedError,
   type SettingsSecretValue,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -93,10 +94,8 @@ describe("AzureDevOpsCredentials", () => {
                   ),
                 }
               : {
-                  getWithSecrets: () =>
-                    Effect.fail(
-                      new ServerSettingsError({ settingsPath: "/s", operation: "read-secret" }),
-                    ),
+                  resolveSecret: () =>
+                    Effect.fail(new SettingsSecretUnresolvedError({ provider: "secret store" })),
                 }),
           },
         }),
@@ -124,7 +123,16 @@ describe("AzureDevOpsCredentials", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect.each(["********", "previous-pat", ""])(
+  it.effect("ignores another organization's unreadable secret when no token is saved here", () => {
+    const { layer, save } = setup();
+    return Effect.gen(function* () {
+      yield* save(savedTokens);
+      const credentials = yield* withUnreadableSecrets();
+      assert.isTrue(Option.isNone(yield* credentials.savedToken(GLOBEX_REMOTE)));
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect.each(["\u2022".repeat(6), ""])(
     "distinguishes an unavailable stored PAT from an explicitly unset token: %s",
     (stored) => {
       const { layer } = setup({ origin: "git@ssh.dev.azure.com:v3/acme/p1/r1" });
@@ -142,11 +150,7 @@ describe("AzureDevOpsCredentials", () => {
                   "azure-devops": { tokens: { "dev.azure.com/acme": stored } },
                 },
               }),
-              getWithSecrets: () =>
-                Effect.succeed({
-                  ...settings,
-                  sourceControlHosts: { "azure-devops": { tokens: { "dev.azure.com/acme": "" } } },
-                }),
+              resolveSecret: () => Effect.succeed(""),
             },
           }),
         );

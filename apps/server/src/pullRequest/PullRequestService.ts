@@ -3202,6 +3202,7 @@ export const make = Effect.gen(function* () {
   const projectEpochs = new Map<ProjectId, number>();
   let projectEpochFloor = 0;
   // Advanced when saved tokens change: every reference read so far was made as the old account.
+  const credentialsScope = "credentials";
   let credentialsEpoch = 0;
   const REF_EPOCH_CAPACITY = 2_048;
   const refScope = (ref: PullRequestRef) =>
@@ -3345,6 +3346,7 @@ export const make = Effect.gen(function* () {
     const payload = yield* readCache.get(key, encodedRead, [
       `project:${input.projectId}`,
       refScope(input),
+      credentialsScope,
     ]);
     const decoded = yield* Schema.decodeEffect(codec)(payload).pipe(Effect.option);
     return Option.isSome(decoded) ? decoded.value : yield* lookup;
@@ -4030,7 +4032,7 @@ export const make = Effect.gen(function* () {
   });
 
   // A saved token changes the account reads are made as. Clear viewers and provider reads, then
-  // each project's persisted reads (keyed without epochs), and only then move the keys: a read in
+  // persisted reads (keyed without epochs), and only then move the keys: a read in
   // between was made as the old account and must land under keys nothing builds again.
   // Acquire the nonreplaying subscription before the snapshot so an intervening write is queued.
   const credentialChanges = yield* serverSettings.subscribeChanges;
@@ -4046,14 +4048,7 @@ export const make = Effect.gen(function* () {
       if (hosts === heldHosts) return Effect.void;
       heldHosts = hosts;
       return invalidate({}).pipe(
-        Effect.andThen(projects.listShells()),
-        Effect.flatMap((shells) =>
-          Effect.forEach(shells, (shell) => readCache.invalidate(`project:${shell.id}`), {
-            discard: true,
-          }),
-        ),
-        // Forget these hosts so the next settings change clears the persisted reads again.
-        Effect.catch(() => Effect.sync(() => (heldHosts = null))),
+        Effect.andThen(readCache.invalidate(credentialsScope)),
         Effect.andThen(
           Effect.sync(() => {
             credentialsEpoch = ++epochCounter;

@@ -25,14 +25,14 @@ const processOutput = (stdout: string): SourceControlHost.SourceControlProcessOu
 });
 
 const mockRun = vi.fn<SourceControlHost.SourceControlHost["Service"]["process"]["run"]>();
+const mockGit = vi.fn(() => Effect.succeed(processOutput("")));
 
 // The CLI layer is exercised on a host that spawns `az` itself, so the launcher upgrade stays out of these assertions.
 const layerSupport = Layer.mergeAll(
   TestSourceControlHost.layer({
     // No remotes: these cases leave `--detect true` to az.
     process: {
-      run: (input) =>
-        input.command === "git" ? Effect.succeed(processOutput("")) : mockRun(input),
+      run: (input) => (input.command === "git" ? mockGit() : mockRun(input)),
     },
   }),
   NodeServices.layer,
@@ -48,6 +48,7 @@ const layer = Layer.mergeAll(
 
 afterEach(() => {
   mockRun.mockReset();
+  mockGit.mockReset();
 });
 
 describe("AzureDevOpsCli.layer", () => {
@@ -250,8 +251,15 @@ describe("AzureDevOpsCli.layer", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("looks up a project/repository path as that project's repository", () =>
+  it.effect("looks up a project/repository using CLI defaults outside a Git repository", () =>
     Effect.gen(function* () {
+      mockGit.mockReturnValueOnce(
+        Effect.succeed({
+          ...processOutput(""),
+          exitCode: ChildProcessSpawner.ExitCode(128),
+          stderr: "fatal: not a git repository (or any of the parent directories): .git\n",
+        }),
+      );
       mockRun.mockReturnValueOnce(
         Effect.succeed(
           processOutput(
@@ -298,6 +306,7 @@ describe("AzureDevOpsCli.layer", () => {
       ) =>
         Effect.gen(function* () {
           mockRun.mockReset();
+          mockGit.mockReset();
           for (const stdout of outputs) {
             mockRun.mockReturnValueOnce(Effect.succeed(processOutput(stdout)));
           }

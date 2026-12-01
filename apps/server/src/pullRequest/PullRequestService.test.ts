@@ -2615,7 +2615,7 @@ it.effect("reads a stored summary again after a saved token changes", () =>
   }),
 );
 
-it.effect("clears stored reads on the next settings change when a token change could not", () =>
+it.effect("clears stored reads after a token change even when projects cannot be listed", () =>
   Effect.gen(function* () {
     const feed = yield* settingsFeed;
     let reads = 0;
@@ -2641,8 +2641,7 @@ it.effect("clears stored reads on the next settings change when a token change c
     projectListDown = true;
     yield* feed.change(withToken("new-token"));
     projectListDown = false;
-    yield* feed.change(withToken("new-token"));
-    yield* service.summary({ ...ref, allowStale: false });
+    yield* service.summary(ref);
     assert.strictEqual(reads, 2);
   }),
 );

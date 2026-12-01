@@ -20,6 +20,7 @@ import {
   type SettingsSecretValue,
   type SimlockDeviceHostConfig,
 } from "@t3tools/contracts";
+import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import { createModelSelection } from "@t3tools/shared/model";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -36,6 +37,7 @@ import * as SchemaAST from "effect/SchemaAST";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+import * as ServerSourceControlHost from "./sourceControl/ServerSourceControlHost.ts";
 import { sourceControlHostSecretName } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as ServerConfig from "./config.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
@@ -44,6 +46,9 @@ import * as ServerSettingsModule from "./serverSettings.ts";
 import { SECRET_REDACTED } from "./settingsSecrets.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { resolveProviderInstanceTerminalEnvironment } from "./terminal/Manager.ts";
+import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
+import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "./vcs/VcsProcess.ts";
 
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 // Clients from before HTTP sources decode only "cliproxy" and reject the whole settings payload.
@@ -2695,7 +2700,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect("reads the stored settings when the secret store cannot be read", () => {
+  it.effect("reads cold stored settings without consulting the secret store", () => {
     const cause = new ServerSecretStore.SecretStoreReadError({
       resource: "source-control-token",
       cause: PlatformError.systemError({
@@ -2706,9 +2711,27 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         description: "Secret backend unavailable.",
       }),
     });
+    const globexSlot = {
+      kind: "azure-devops",
+      field: "tokens",
+      key: "dev.azure.com/globex",
+    } as const;
+    const globexSecret = sourceControlHostSecretName({
+      kind: globexSlot.kind,
+      field: globexSlot.field,
+      serverHost: globexSlot.key,
+    });
+    const secretReads: string[] = [];
+    const getSecret = (name: string) =>
+      Effect.suspend(() => {
+        secretReads.push(name);
+        return name === globexSecret
+          ? Effect.succeedSome(new TextEncoder().encode("globex-pat"))
+          : Effect.fail(cause);
+      });
     const layerSettings = ServerSettingsModule.layer.pipe(
       Layer.provide(ManagedPolicy.layerTest()),
-      Layer.provide(layerFailingSecretStore(cause)),
+      Layer.provide(Layer.mock(ServerSecretStore.ServerSecretStore)({ get: getSecret })),
       Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
       Layer.provideMerge(
         Layer.fresh(
@@ -2718,26 +2741,48 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         ),
       ),
     );
+    const layerHost = ServerSourceControlHost.layer.pipe(
+      Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+      Layer.provide(Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({})),
+      Layer.provide(Layer.mock(VcsProcess.VcsProcess)({})),
+      Layer.provideMerge(layerSettings),
+    );
     return Effect.gen(function* () {
       const serverConfig = yield* ServerConfig.ServerConfig;
       const fileSystem = yield* FileSystem.FileSystem;
       const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const host = yield* SourceControlHost.SourceControlHost;
+      const tokens = {
+        "dev.azure.com/acme": SECRET_REDACTED,
+        "dev.azure.com/globex": SECRET_REDACTED,
+      };
       yield* fileSystem.writeFileString(
         serverConfig.settingsPath,
         JSON.stringify({
+          mcpServers: {
+            tracker: {
+              transport: {
+                type: "stdio",
+                command: "tracker-mcp",
+                env: [{ name: "TOKEN", value: "", sensitive: true, valueRedacted: true }],
+              },
+            },
+          },
           sourceControlHosts: {
-            "azure-devops": { tokens: { "dev.azure.com/acme": SECRET_REDACTED } },
+            "azure-devops": { tokens },
           },
         }),
       );
 
+      const stored = yield* host.settings.getStored;
+      assert.deepEqual(stored.sourceControlHosts["azure-devops"], { tokens });
+      assert.deepEqual(secretReads, []);
+      const globex = yield* host.settings.resolveSecret(globexSlot, tokens[globexSlot.key]);
+      assert.equal(globex, "globex-pat");
+      assert.deepEqual(secretReads, [globexSecret]);
       const materialized = yield* Effect.flip(serverSettings.getSettings);
       assert.equal(materialized.operation, "read-secret");
-      const stored = yield* serverSettings.getStoredSettings!;
-      assert.deepEqual(stored.sourceControlHosts["azure-devops"], {
-        tokens: { "dev.azure.com/acme": SECRET_REDACTED },
-      });
-    }).pipe(Effect.provide(layerSettings));
+    }).pipe(Effect.provide(layerHost));
   });
 
   it.effect("keeps the retired keys for another load when a token cannot be copied", () => {

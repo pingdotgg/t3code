@@ -668,6 +668,7 @@ export const make = Effect.gen(function* () {
         args: ["remote", "-v"],
         cwd: input.cwd,
         env: {
+          LC_ALL: "C",
           GIT_DIR: undefined,
           GIT_WORK_TREE: undefined,
           GIT_COMMON_DIR: undefined,
@@ -677,8 +678,19 @@ export const make = Effect.gen(function* () {
         },
         timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         maxOutputBytes: 64 * 1024,
+        allowNonZeroExit: true,
       })
       .pipe(Effect.mapError(failed));
+    if (
+      result.exitCode === 128 &&
+      !result.stderrTruncated &&
+      !result.stderrInvalidUtf8 &&
+      /^fatal: not a git repository(?: \(or any of the parent directories\): \.git| \(or any parent up to mount point [^\r\n]+\)\r?\nStopping at filesystem boundary \(GIT_DISCOVERY_ACROSS_FILESYSTEM not set\)\.)?$/.test(
+        result.stderr.trimEnd(),
+      )
+    ) {
+      return null;
+    }
     const remotes =
       result.exitCode === 0 && !result.stdoutTruncated && !result.stdoutInvalidUtf8
         ? parseCheckoutRemotes(result.stdout)

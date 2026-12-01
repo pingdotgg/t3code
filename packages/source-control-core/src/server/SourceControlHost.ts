@@ -3,6 +3,9 @@ import type {
   ServerSettings,
   ServerSettingsError,
   ServerSettingsPatch,
+  SettingsSecretSlot,
+  SettingsSecretUnresolvedError,
+  SettingsSecretValue,
   VcsError,
   VcsListRemotesResult,
   VcsProcessExitFailureKind,
@@ -77,6 +80,11 @@ export class SourceControlHost extends Context.Service<
        * Only a reader of that kind should call it: resolving can wait on a secret provider.
        */
       readonly getWithSecrets: (kind: string) => Effect.Effect<ServerSettings, ServerSettingsError>;
+      /** Resolve just one configured credential from a stored settings snapshot. */
+      readonly resolveSecret: (
+        slot: SettingsSecretSlot & { readonly kind: string },
+        value: SettingsSecretValue,
+      ) => Effect.Effect<string, SettingsSecretUnresolvedError>;
       /** For credentials the host obtains itself, such as a sign-in it refreshes. */
       readonly update: (
         patch: ServerSettingsPatch,

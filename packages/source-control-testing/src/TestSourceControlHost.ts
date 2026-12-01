@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   DEFAULT_SERVER_SETTINGS,
   GitCommandError,
+  requireSettingsSecretLiteral,
   type ServerSettings,
   type ServerSettingsPatch,
   VcsProcessExitError,
@@ -62,6 +63,12 @@ export const layer = (
           get: Ref.get(settings),
           getStored: Ref.get(settings),
           getWithSecrets: () => Ref.get(settings),
+          resolveSecret: (_, value) =>
+            Ref.get(settings).pipe(
+              Effect.flatMap(({ secretProviders }) =>
+                requireSettingsSecretLiteral(value, secretProviders),
+              ),
+            ),
           update,
         },
         process: {
