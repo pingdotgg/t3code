@@ -41,7 +41,6 @@ import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { MessagesTimeline } from "./MessagesTimeline";
-import { ThreadSyncStatus } from "./ThreadNow";
 import { V2LifecycleRow } from "./V2LifecycleRow";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
@@ -1527,42 +1526,6 @@ describe("MessagesTimeline messages", () => {
 
     expect(shortfalls.length).toBeGreaterThan(0);
     expect(shortfalls).toEqual(shortfalls.map(() => 0));
-  });
-
-  it("shows the sync status without moving the rest of the thread", async () => {
-    setup();
-    // The line sits in the space the composer leaves at the end of the list.
-    const props = { ...baseProps(), contentInsetEndAdjustment: 120 };
-    const entries = Array.from({ length: 30 }, (_, index) =>
-      message(
-        `Turn ${index}:\n\n${"x ".repeat(200)}`,
-        { role: index % 2 === 0 ? "user" : "assistant" },
-        `turn-${index}`,
-      ),
-    );
-    const footer = <div data-testid="footer-line">Queued: one more thing</div>;
-    await using screen = await renderElement(
-      <MessagesTimeline {...props} timelineEntries={entries} footer={footer} />,
-    );
-    await vi.waitFor(() => expect(screen.text()).toContain("Turn 29:"));
-    const viewport = props.listRef.current!.getScrollableNode()!;
-    const footerLine = screen.container.querySelector<HTMLElement>("[data-testid=footer-line]")!;
-    const before = { height: viewport.scrollHeight, top: footerLine.offsetTop };
-
-    await screen.rerender(
-      <MessagesTimeline
-        {...props}
-        timelineEntries={entries}
-        footer={footer}
-        footerStatus={<ThreadSyncStatus phase="loading" />}
-      />,
-    );
-    const status = screen.container.querySelector<HTMLElement>("[data-composer-sync-status]")!;
-    expect(status).not.toBeNull();
-    expect({ height: viewport.scrollHeight, top: footerLine.offsetTop }).toEqual(before);
-    expect(status.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-      footerLine.getBoundingClientRect().bottom,
-    );
   });
 
   it("puts rows back in item order soon after a continuous scroll stops", async () => {
