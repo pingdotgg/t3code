@@ -165,6 +165,12 @@ export const diskMessage = (failure: DiskFailure, done = "nothing was changed") 
 // for these before it lets go of the folders, so nothing is written after they are gone.
 const inFlight = new Set<Promise<unknown>>();
 export const diskSettled = Effect.promise(() => Promise.allSettled(inFlight));
+/** Disk work that finishes in the background still counts until it has. */
+const track = (work: Promise<unknown>) => {
+  inFlight.add(work);
+  const done = () => void inFlight.delete(work);
+  work.then(done, done);
+};
 export const disk = <A>(label: string, run: () => Promise<A>) =>
   Effect.tryPromise({
     try: () => {
@@ -371,11 +377,16 @@ export function build(
       }),
     );
   /** Puts `write`'s result at `target`, never over anything there: a temp beside it, then a link. */
-  const placeNow = async (target: string, write: (temp: string) => Promise<unknown>) => {
-    const temp = NodePath.join(
-      NodePath.dirname(target),
-      `${TEMP_PREFIX}${NodeCrypto.randomUUID()}`,
-    );
+  // Every disk step below leaves nothing half-done in the tree that a later change could move
+  // away from under it: a late step then finds its paths gone and fails cleanly.
+  const placeNow = async (
+    orgId: KinOrgId,
+    target: string,
+    write: (temp: string) => Promise<unknown>,
+  ) => {
+    // Written in the company's staging folder, never inside the target's folder.
+    const staging = await anchor({ kind: "staging", orgId, parts: [] });
+    const temp = NodePath.join(staging, `${TEMP_PREFIX}${NodeCrypto.randomUUID()}`);
     try {
       await write(temp);
       await NodeFS.promises.link(temp, target);
@@ -391,38 +402,54 @@ export function build(
    * and a folder only into an empty name; on any failure the item is back where it was. A
    * case-only rename goes the same way, through a temp name beside it.
    */
-  const relocateNow = async (from: string, to: string) => {
+  const relocateNow = async (orgId: KinOrgId, from: string, to: string) => {
     const info = await NodeFS.promises.lstat(from);
     if (info.isSymbolicLink()) throw fail("LINK");
-    await NodeFS.promises.mkdir(NodePath.dirname(to), { recursive: true });
-    const temp = NodePath.join(NodePath.dirname(from), `${TEMP_PREFIX}${NodeCrypto.randomUUID()}`);
-    await NodeFS.promises.rename(from, temp);
-    let linked = false;
-    try {
-      if (info.isDirectory()) {
-        if ((await lstatOrNone(to)) !== undefined) throw fail("EEXIST");
-        await NodeFS.promises.rename(temp, to);
-      } else {
-        await NodeFS.promises.link(temp, to);
-        linked = true;
-        await NodeFS.promises.unlink(temp);
-      }
-    } catch (cause) {
-      if (linked) await NodeFS.promises.unlink(to).catch(() => undefined);
-      await NodeFS.promises.rename(temp, from).catch(() => undefined);
-      throw cause;
+    // Never makes the target's folder: one that is gone stays gone.
+    const caseOnly =
+      from !== to &&
+      NodePath.dirname(from) === NodePath.dirname(to) &&
+      nameKey(NodePath.basename(from)) === nameKey(NodePath.basename(to));
+    if (caseOnly) {
+      // A disk that folds case would take `to` for `from`: through a temp name beside it.
+      const temp = NodePath.join(
+        NodePath.dirname(from),
+        `${TEMP_PREFIX}${NodeCrypto.randomUUID()}`,
+      );
+      await NodeFS.promises.rename(from, temp);
+      await NodeFS.promises.rename(temp, to).catch(async (cause: unknown) => {
+        await NodeFS.promises.rename(temp, from).catch(() => undefined);
+        throw cause;
+      });
+      return;
     }
+    if (info.isDirectory()) {
+      if ((await lstatOrNone(to)) !== undefined) throw fail("EEXIST");
+      await NodeFS.promises.rename(from, to);
+      return;
+    }
+    // A file is linked at its new name, never over anything; its old name then goes out of the
+    // tree at once (into staging) and is dropped there.
+    await NodeFS.promises.link(from, to);
+    const staging = await anchor({ kind: "staging", orgId, parts: [] });
+    const gone = NodePath.join(staging, `${TEMP_PREFIX}${NodeCrypto.randomUUID()}`);
+    await NodeFS.promises.rename(from, gone).catch(async (cause: NodeJS.ErrnoException) => {
+      if (cause.code === "EXDEV") return NodeFS.promises.unlink(from);
+      await NodeFS.promises.unlink(to).catch(() => undefined);
+      throw cause;
+    });
+    await NodeFS.promises.unlink(gone).catch(() => undefined);
   };
   /** An item moved from `from` to `to` as a step's act, with its way back. */
-  const relocating = (from: string, to: string) => async () => {
-    await relocateNow(from, to);
-    return () => relocateNow(to, from);
+  const relocating = (orgId: KinOrgId, from: string, to: string) => async () => {
+    await relocateNow(orgId, from, to);
+    return () => relocateNow(orgId, to, from);
   };
   /** Deleting for good happens only in Kin's Trash folder, at a slot that is no link. */
-  const removeInTrash = (orgId: KinOrgId, fileId: string) =>
-    disk("remove", async () => {
+  const dropEmptySlot = (orgId: KinOrgId, fileId: string) =>
+    disk("dropSlot", async () => {
       const slot = await anchor({ kind: "trash", orgId, parts: [fileId] });
-      await NodeFS.promises.rm(slot, { recursive: true, force: true });
+      await NodeFS.promises.rmdir(slot);
     });
 
   const copyPath = (attachmentId: string) => {
@@ -459,8 +486,13 @@ export function build(
   ) {
     if (content.bytes > COPY_MAX_BYTES) return undefined;
     const held = yield* copyOf(orgId, content.sha256);
-    // A copy whose removal may still land is never adopted: the content gets a fresh one.
-    if (held !== undefined && !dropping.has(`${orgId}/${content.sha256}`)) return held.attachmentId;
+    const leaving = dropping.has(`${orgId}/${content.sha256}`);
+    // A copy whose removal may still land is never adopted: the content gets a fresh one, and
+    // the old stays tracked under its own key until its bytes are gone, landed or failed.
+    if (held !== undefined && !leaving) return held.attachmentId;
+    if (held !== undefined)
+      yield* sql`UPDATE kin_file_copies SET sha256 = ${`stray:${held.attachmentId}`}
+        WHERE org_id = ${orgId} AND sha256 = ${content.sha256}`;
     const extension = NodePath.extname(source.name).slice(1) || "bin";
     const attachmentId = createAttachmentId("kin-chat", extension);
     const target = attachmentId === null ? null : copyPath(attachmentId);
@@ -629,6 +661,10 @@ export function build(
     readonly onDisk: Effect.Effect<void, KinChatError>;
     /** Told the run gave up before its commit: disk work that lands later undoes itself. */
     readonly giveUp?: () => void;
+    /** Disk work still running after the run gave up on it, to settle before a retry. */
+    readonly running?: () => Promise<unknown> | undefined;
+    /** Its way back again, if the put-back failed (a folder a late step still held). */
+    readonly retry?: () => Promise<unknown> | undefined;
     readonly putBack: Effect.Effect<void, DiskFailure>;
     readonly index: Effect.Effect<void, KinChatError | SqlError>;
     /** Tidying once the index has taken the change; it never undoes anything. */
@@ -719,21 +755,49 @@ export function build(
     label: string,
     act: () => Promise<(() => Promise<unknown>) | undefined>,
     failed: (failure: DiskFailure) => KinChatError = asChatError,
-  ): Pick<Step, "onDisk" | "giveUp" | "putBack"> => {
+  ): Pick<Step, "onDisk" | "giveUp" | "running" | "retry" | "putBack"> => {
     let gaveUp = false;
     let undo: (() => Promise<unknown>) | undefined;
+    let running: Promise<unknown> | undefined;
     return {
-      onDisk: disk(label, async () => {
-        const back = await act();
-        if (back === undefined) return;
-        if (gaveUp) await back();
-        else undo = back;
-      }).pipe(Effect.mapError(failed)),
+      onDisk: disk(
+        label,
+        () =>
+          (running = (async () => {
+            const back = await act();
+            if (back === undefined) return;
+            if (gaveUp) await back();
+            else undo = back;
+          })()),
+      ).pipe(Effect.mapError(failed)),
       giveUp: () => void (gaveUp = true),
+      running: () => running,
+      retry: () => {
+        const back = undo;
+        undo = undefined;
+        return back?.();
+      },
       putBack: Effect.suspend(() =>
-        undo === undefined ? Effect.void : disk(`${label}.back`, undo).pipe(Effect.asVoid),
+        undo === undefined
+          ? Effect.void
+          : disk(`${label}.back`, undo).pipe(
+              Effect.tap(() => Effect.sync(() => void (undo = undefined))),
+            ),
       ),
     };
+  };
+  /**
+   * A put-back that failed because one of the run's own steps was still in flight (its folder
+   * not yet empty) is finished once those steps settle, newest first; the answer doesn't wait.
+   */
+  const finishLater = (steps: ReadonlyArray<Step>) => {
+    const pending = steps.flatMap((step) => step.running?.() ?? []);
+    if (pending.length === 0) return;
+    track(
+      Promise.allSettled(pending).then(async () => {
+        for (const step of steps.toReversed()) await step.retry?.()?.catch(() => undefined);
+      }),
+    );
   };
   /**
    * Runs a planned change whole or not at all, on one decision, the commit (known by the first
@@ -753,7 +817,7 @@ export function build(
             ),
           ),
         { discard: true },
-      );
+      ).pipe(Effect.andThen(Effect.sync(() => finishLater(steps))));
     });
     const settle = Effect.suspend(() =>
       committed
@@ -1300,7 +1364,7 @@ export function build(
             return () => NodeFS.promises.rmdir(target);
           })
         : diskAct("place", async () => {
-            inode = await placeNow(target, cloneTo(source.path));
+            inode = await placeNow(orgId, target, cloneTo(source.path));
             return () => NodeFS.promises.rm(target, { force: true });
           })),
       index: Effect.gen(function* () {
@@ -1817,7 +1881,7 @@ export function build(
     draft.steps.push({
       ...(from === target
         ? { onDisk: Effect.void, putBack: Effect.void }
-        : diskAct("relocate", relocating(from, target))),
+        : diskAct("relocate", relocating(orgId, from, target))),
       index: Effect.gen(function* () {
         const at = yield* Clock.currentTimeMillis;
         yield* sql`UPDATE kin_files SET parent_id = ${toId}, name = ${change.name},
@@ -2068,7 +2132,10 @@ export function build(
       trashedReach: reach,
     });
     draft.steps.push({
-      ...diskAct("trash", relocating(from, slot)),
+      ...diskAct("trash", async () => {
+        await NodeFS.promises.mkdir(NodePath.dirname(slot), { recursive: true });
+        return relocating(orgId, from, slot)();
+      }),
       index: Effect.gen(function* () {
         const at = yield* Clock.currentTimeMillis;
         const by = actorColumns(actor);
@@ -2212,7 +2279,7 @@ export function build(
     const target = NodePath.join(yield* placeOf(orgId, homeChain), name);
     draft.rows.set(row.fileId, { ...landed, diskName: name, audience });
     draft.steps.push({
-      ...diskAct("restore", relocating(from, target)),
+      ...diskAct("restore", relocating(orgId, from, target)),
       index: Effect.gen(function* () {
         const at = yield* Clock.currentTimeMillis;
         yield* sql`UPDATE kin_files SET trashed_at = NULL, trashed_by_kind = NULL,
@@ -2252,7 +2319,8 @@ export function build(
             at,
           );
       }),
-      settle: removeInTrash(orgId, row.fileId).pipe(Effect.ignore),
+      // Only the emptied slot: never what may have been trashed into it again since.
+      settle: dropEmptySlot(orgId, row.fileId).pipe(Effect.ignore),
     });
     return {
       id: row.fileId,
@@ -2315,7 +2383,7 @@ export function build(
   const HOLD_PREFIX = `${TEMP_PREFIX}purge-`;
   /**
    * What an earlier purge left set aside (it stopped, or the host did): back to its slot while
-   * its row is in Trash, else reclaimed; and empty slots no trashed row names. Runs under the
+   * its row is in Trash, else reclaimed; and slots no trashed row names, as below. Runs under the
    * change lock, at every purge, sweep, Restore and Undo, so no purge is ever in progress.
    */
   const recoverHolds = Effect.fn("KinFiles.recoverHolds")(function* (orgId: KinOrgId) {
@@ -2353,12 +2421,14 @@ export function build(
         const place = await anchor({ kind: "trash", orgId, parts: [hold] });
         await NodeFS.promises.rmdir(place).catch(() => undefined);
       }
-      // A slot left by a Restore or a purge that stopped after its commit: no row is in Trash
-      // for it, and it is empty. Never one that still holds anything.
+      // A slot no row is in Trash for: empty once its item came back (removed), or holding the
+      // bytes of an item since deleted for good (reclaimed). A live item's slot that still
+      // holds anything is never touched.
       for (const id of found.slots) {
         if (inTrash.has(id)) continue;
         const slot = await anchor({ kind: "trash", orgId, parts: [id] });
-        await NodeFS.promises.rmdir(slot).catch(() => undefined);
+        if (kept.has(id)) await NodeFS.promises.rmdir(slot).catch(() => undefined);
+        else await NodeFS.promises.rm(slot, { recursive: true, force: true });
       }
     }).pipe(
       Effect.catchCause((cause) =>
