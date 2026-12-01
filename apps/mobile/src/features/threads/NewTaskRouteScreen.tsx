@@ -454,7 +454,11 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
             renderScrollComponent={ScrollView}
             data={visibleScopes}
             keyExtractor={(scope) => scope.key}
-            extraData={`${selectedEnvironmentId}|${[...connectedEnvironmentIds].join()}|${rowsDisabled}`}
+            // Rows read their position (corners) and the current handler, not just the selection.
+            extraData={[
+              `${selectedEnvironmentId}|${[...connectedEnvironmentIds].join()}|${rowsDisabled}|${visibleScopes.length}`,
+              chooseProject,
+            ]}
             estimatedItemSize={isAndroid ? 72 : 60}
             contentInsetAdjustmentBehavior="automatic"
             showsVerticalScrollIndicator={false}

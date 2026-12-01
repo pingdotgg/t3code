@@ -197,18 +197,12 @@ function WorkspaceRoot() {
             <WorkspaceTabPanes
               tabs={TABS}
               selected={settingsShown ? null : tab}
-              home="threads"
               renderTab={renderTab}
             />
           </WorkspaceAppBarScope>
         )}
         {settingsVisited && !layout.usesSplitView ? (
-          <WorkspaceTabPane
-            tab="settings"
-            active={settingsShown}
-            staysLive={false}
-            renderTab={renderSettings}
-          />
+          <WorkspaceTabPane tab="settings" active={settingsShown} renderTab={renderSettings} />
         ) : null}
       </View>
       {layout.usesSplitView ? null : floatingTabsEnabled ? (

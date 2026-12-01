@@ -12,7 +12,6 @@ import {
 import { createRoot } from "react-dom/client";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { WorkspaceRootScreen } from "./WorkspaceRootScreen.android";
-import { HIDDEN_TAB_LIVE_MS, WorkspaceTabPanes } from "./WorkspaceTabPanes";
 import {
   initialWorkspaceTabsState,
   pinnedWorkspaceTabsAtom,
@@ -486,54 +485,3 @@ it.each([
     }
   },
 );
-
-it("a hidden tab other than home freezes after a while and keeps its state", async () => {
-  using _actEnvironment = setup(false, false);
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
-  const live = new Set<string>();
-  function Pane(props: { readonly tab: string }) {
-    const [taps, setTaps] = useState(0);
-    useEffect(() => {
-      live.add(props.tab);
-      return () => {
-        live.delete(props.tab);
-      };
-    }, [props.tab]);
-    return createElement(
-      "button",
-      { id: props.tab, onClick: () => setTaps(taps + 1) },
-      `${props.tab} ${taps}`,
-    );
-  }
-  const container = document.createElement("div");
-  const root = createRoot(container);
-  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
-  const show = (selected: string) =>
-    act(async () =>
-      root.render(
-        createElement(WorkspaceTabPanes, {
-          tabs: ["threads", "usage"],
-          selected,
-          home: "threads",
-          renderTab: (tab: string) => createElement(Pane, { tab }),
-        }),
-      ),
-    );
-
-  await show("usage");
-  await act(async () => container.querySelector<HTMLButtonElement>("#usage")!.click());
-  await show("threads");
-  await act(async () => vi.advanceTimersByTime(HIDDEN_TAB_LIVE_MS - 1));
-  expect([...live]).toEqual(["usage", "threads"]);
-
-  await act(async () => vi.advanceTimersByTime(1));
-  expect([...live]).toEqual(["threads"]);
-
-  await show("usage");
-  expect([...live].sort()).toEqual(["threads", "usage"]);
-  expect(container.querySelector("#usage")?.textContent).toBe("usage 1");
-
-  await act(async () => vi.advanceTimersByTime(HIDDEN_TAB_LIVE_MS * 2));
-  expect([...live].sort()).toEqual(["threads", "usage"]);
-});
