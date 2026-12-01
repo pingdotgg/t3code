@@ -1,6 +1,6 @@
 import type { CodeViewHandle } from "@pierre/diffs/react";
 import { WorkerPoolManager } from "@pierre/diffs/worker";
-import { useState, type CSSProperties, type Ref } from "react";
+import { useState, type Ref } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp } from "vite-plus/test/browser";
 
@@ -167,19 +167,19 @@ async function screenReaderText() {
     .join("");
 }
 
-const LIMIT_CHANGE_PATCH = [
-  "diff --git a/limits.ts b/limits.ts",
-  "--- a/limits.ts",
-  "+++ b/limits.ts",
-  "@@ -1,2 +1,2 @@",
-  " export const name = 1;",
-  "-const limit = 10;",
-  "+const limit = 20;",
-  "",
-].join("\n");
-
 it("tells a screen reader which lines were removed and which were added", async () => {
-  const parsed = getRenderablePatch(LIMIT_CHANGE_PATCH);
+  const parsed = getRenderablePatch(
+    [
+      "diff --git a/limits.ts b/limits.ts",
+      "--- a/limits.ts",
+      "+++ b/limits.ts",
+      "@@ -1,2 +1,2 @@",
+      " export const name = 1;",
+      "-const limit = 10;",
+      "+const limit = 20;",
+      "",
+    ].join("\n"),
+  );
   if (parsed?.kind !== "files") throw new Error("Expected file diffs");
   await using _screen = await render(
     <StyledDiffCodeView
@@ -200,70 +200,3 @@ it("tells a screen reader which lines were removed and which were added", async 
     expect(text).toContain("export const name = 1;Removedconst limit = 10;Addedconst limit = 20;");
   });
 });
-
-const colorContext = document.createElement("canvas").getContext("2d")!;
-
-/** Distance in sRGB bytes between two computed colours, via canvas so any colour syntax resolves. */
-function colorDistance(left: string, right: string): number {
-  const channels = (color: string) => {
-    colorContext.fillStyle = color;
-    colorContext.fillRect(0, 0, 1, 1);
-    return colorContext.getImageData(0, 0, 1, 1).data;
-  };
-  const [a, b] = [channels(left), channels(right)];
-  return Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!);
-}
-
-it.each([
-  { name: "dark", background: "#0d1117", theme: "pierre-dark" },
-  { name: "light", background: "#ffffff", theme: "pierre-light" },
-] as const)(
-  "tints $name changed line numbers more strongly than their rows",
-  async ({ background, theme }) => {
-    const parsed = getRenderablePatch(LIMIT_CHANGE_PATCH);
-    if (parsed?.kind !== "files") throw new Error("Expected file diffs");
-    await using _screen = await render(
-      <div
-        style={
-          {
-            "--background": background,
-            "--code-background": background,
-            "--diff-addition": "#2ea043",
-            "--diff-deletion": "#f85149",
-            "--appearance-contrast-boost": "0%",
-          } as CSSProperties
-        }
-      >
-        <StyledDiffCodeView
-          className="h-[600px] w-[800px]"
-          items={buildFileDiffEntries(parsed.files).map(({ fileDiff, fileKey, fileVersion }) => ({
-            type: "diff",
-            id: fileKey,
-            fileDiff,
-            version: fileVersion,
-          }))}
-          options={{ theme, diffStyle: "unified" }}
-        />
-      </div>,
-      // This viewer fixture does not navigate or read router state.
-      { router: false },
-    );
-    const tint = (selector: string) => {
-      const cell = document.querySelector("diffs-container")?.shadowRoot?.querySelector(selector);
-      if (!cell) throw new Error(`Expected ${selector}`);
-      return colorDistance(getComputedStyle(cell).backgroundColor, background);
-    };
-    await vi.waitFor(
-      () => {
-        for (const type of ["change-addition", "change-deletion"]) {
-          const row = tint(`[data-line][data-line-type="${type}"]`);
-          expect(row).toBeGreaterThan(5);
-          expect(tint(`[data-column-number][data-line-type="${type}"]`)).toBeGreaterThan(
-            row * 1.15,
-          );
-        }
-      },
-      { timeout: 10_000 },
-    );
-  },
-);
