@@ -342,7 +342,7 @@ function AddToToday({
   const lastAttempt = useRef<{ command: AddToTodayCommand; attempt: NoteSaveAttempt } | null>(null);
   const draftVersion = useRef(0);
 
-  async function submit(command: AddToTodayCommand, submittedTitle: string) {
+  const submit = async (command: AddToTodayCommand, submittedTitle: string) => {
     if (submitting.current || !canWrite || input.current?.value !== submittedTitle) return;
     submitting.current = true;
     const submittedVersion = ++draftVersion.current;
@@ -412,7 +412,7 @@ function AddToToday({
         },
       },
     });
-  }
+  };
 
   return (
     <div className="ms-7 mb-1 rounded-md text-foreground focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring has-disabled:opacity-64">
@@ -489,7 +489,7 @@ function NotesGroupedList({
     setWrites({ rows, changes });
   }
 
-  async function changeState(note: EnvironmentIssueEntry, name: NoteListActionState) {
+  const changeState = async (note: EnvironmentIssueEntry, name: NoteListActionState) => {
     const key = noteRowKey(note);
     if (inFlight.current.has(key)) return;
     inFlight.current.add(key);
@@ -526,7 +526,7 @@ function NotesGroupedList({
       description,
       actionProps: { children: m(msg("Retry")), onClick: () => void changeState(note, name) },
     });
-  }
+  };
   const onStateChange = useStableCallback(changeState);
 
   const displayed =
