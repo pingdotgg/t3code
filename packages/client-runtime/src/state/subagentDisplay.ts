@@ -1,5 +1,6 @@
 import type {
   ModelSelection,
+  ProviderDriverKind,
   OrchestrationV2TurnItemStatus,
   OrchestrationV2ThreadShell,
   OrchestrationProjectShell,
@@ -77,6 +78,8 @@ export function formatSubagentDisplayTitle(title: string): string {
 export function resolveSubagentMetadata(
   input: {
     readonly model: string | null;
+    readonly executedModel?: string | undefined;
+    readonly driver?: ProviderDriverKind | undefined;
     readonly modelSelection?: Pick<ModelSelection, "model"> | undefined;
     readonly provider?: Pick<ServerProvider, "driver" | "models"> | null | undefined;
     readonly parentThread?:
@@ -95,7 +98,8 @@ export function resolveSubagentMetadata(
   },
   resolve: MFunctionType = mFallback,
 ) {
-  const model = input.model?.trim() || input.modelSelection?.model.trim();
+  const executed = input.executedModel?.trim();
+  const model = executed || input.model?.trim() || input.modelSelection?.model.trim();
   const slug = input.provider
     ? resolveSelectableModel(input.provider.driver, model, input.provider.models)
     : model;
@@ -103,7 +107,11 @@ export function resolveSubagentMetadata(
   const reportedLabel = catalogModel
     ? (resolveModelShortName(catalogModel, input.provider?.driver) ?? catalogModel.name)
     : model
-      ? formatModelSlugName(model)
+      ? formatModelSlugName(
+          executed && (input.provider?.driver ?? input.driver) === "pi"
+            ? model.slice(model.lastIndexOf("/") + 1)
+            : model,
+        )
       : resolve(msg("Not reported"));
   const qualifier = catalogModel?.subProvider?.trim();
   const modelLabel = qualifier

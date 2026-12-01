@@ -24,6 +24,7 @@ import {
 } from "@t3tools/client-runtime/handoff";
 import {
   formatSubagentDisplayTitle,
+  resolveSubagentMetadata,
   subagentCardDetail,
 } from "@t3tools/client-runtime/state/subagent-display";
 import {
@@ -498,6 +499,11 @@ function SubagentTimelineLink(props: {
   const settled = SETTLED_SUBAGENT_STATUSES.has(status ?? liveStatus);
   const rawDetail = settled ? result || progress : progress || result;
   const detail = subagentCardDetail(rawDetail);
+  const executedModel = agent?.executedModel;
+  const modelLabel =
+    executedModel !== undefined && executedModel !== agent?.model
+      ? resolveSubagentMetadata({ model: null, executedModel, driver: props.driver }).modelLabel
+      : null;
   const failed = status === "failed";
   const timing = {
     status: liveStatus,
@@ -526,17 +532,22 @@ function SubagentTimelineLink(props: {
         </span>
         <span
           className={cn(
-            "block text-2xs leading-relaxed",
+            "flex min-w-0 items-center gap-1.5 text-2xs leading-relaxed",
             failed ? "text-destructive" : "text-muted-foreground",
           )}
         >
-          {detail === null ? (
-            statusLabel
-          ) : detail.includes("/") && !detail.includes(" ") ? (
-            <MiddleTruncate value={detail} showTitle={false} className="flex" />
-          ) : (
-            <span className="block truncate">{detail}</span>
+          {modelLabel === null ? null : (
+            <span className="max-w-[60%] shrink-0 truncate font-medium">{modelLabel}</span>
           )}
+          <span className="min-w-0 flex-1 truncate">
+            {detail === null ? (
+              statusLabel
+            ) : detail.includes("/") && !detail.includes(" ") ? (
+              <MiddleTruncate value={detail} showTitle={false} className="flex" />
+            ) : (
+              detail
+            )}
+          </span>
         </span>
       </span>
       {detail !== null && (props.event !== undefined || status !== "completed") ? (
@@ -591,6 +602,7 @@ function SubagentTimelineLink(props: {
           remote={remote}
           elapsed={agent ? <AgentElapsed agent={projectedSubagentsToRuntime([agent])[0]!} /> : null}
           model={agent?.model ?? null}
+          executedModel={executedModel}
           modelSelection={agent?.modelSelection}
           status={liveStatus}
           result={agent?.result ?? props.result}
@@ -604,6 +616,7 @@ function SubagentTimelineLink(props: {
 function SubagentTimelineTooltip(
   props: Parameters<typeof SubagentTimelineLink>[0] & {
     model: string | null;
+    executedModel?: OrchestrationV2Subagent["executedModel"];
     modelSelection: OrchestrationV2Subagent["modelSelection"];
     elapsed: ReactNode;
   },
@@ -631,6 +644,7 @@ function SubagentTimelineTooltip(
     <SubagentTooltipContent
       title={formatSubagentDisplayTitle(child?.title ?? props.title)}
       model={props.model}
+      executedModel={props.executedModel}
       providerInstanceId={props.providerInstanceId}
       origin={props.origin}
       modelSelection={props.modelSelection}

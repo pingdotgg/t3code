@@ -328,6 +328,7 @@ function resultOfRun(
   readonly text: string;
   readonly messageId: OrchestrationV2ConversationMessage["id"] | null;
   readonly turnItemId: OrchestrationV2TurnItem["id"] | null;
+  readonly executedModel?: string;
 } {
   const turnItem =
     projection.turnItems
@@ -391,6 +392,7 @@ function resultOfRun(
         : withExecutedModelNote(text, run.modelSelection.model, executedModel),
     messageId: failure === undefined ? (message?.id ?? turnItem?.messageId ?? null) : null,
     turnItemId: failure?.id ?? turnItem?.id ?? null,
+    ...(executedModel === undefined ? {} : { executedModel }),
   };
 }
 
