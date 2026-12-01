@@ -4328,3 +4328,61 @@ describe("AntigravityAdapterV2 update_steps checklist", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 });
+
+describe("AntigravityAdapterV2 forwarded child tool calls", () => {
+  // agy forwards a background subagent's tool calls onto the root session with
+  // `toolCallId = "<childConversationId>:<callId>"` while the parent's reply is streaming.
+  it.effect("keeps the parent's streaming reply whole and its timeline free of child tools", () =>
+    Effect.gen(function* () {
+      const childConversationId = "7d0d0257-9096-41b0-bc31-60ff358085f3";
+      const { startTurn, throughTerminal } = yield* openSessionWithRunningCommand(
+        {},
+        undefined,
+        undefined,
+        {
+          initialToolCalls: [
+            {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "**Medieval Beacons**\nMon" },
+            },
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: `${childConversationId}:call_9495233002226623095`,
+              kind: "execute",
+              title: "wc -w note03.txt",
+              status: "completed",
+              rawInput: { CommandLine: "wc -w note03.txt" },
+              rawOutput: { combinedOutput: "773 note03.txt\n", exitCode: 0 },
+            },
+            {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "astic orders kept braziers lit. " },
+            },
+          ],
+        },
+      );
+      yield* startTurn(1, false);
+      const run = yield* throughTerminal;
+      const items = new Map<
+        string,
+        Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn_item.updated" }>["turnItem"]
+      >();
+      for (const event of run) {
+        if (event.type === "turn_item.updated") items.set(event.turnItem.id, event.turnItem);
+      }
+      const parentItems = [...items.values()];
+      assert.deepEqual(
+        parentItems.filter((item) => item.type === "assistant_message").map((item) => item.text),
+        [
+          "**Medieval Beacons**\nMonastic orders kept braziers lit. I'll render once the fetch finishes.",
+        ],
+      );
+      assert.deepEqual(
+        parentItems
+          .filter((item) => item.nativeItemRef?.nativeId.startsWith(childConversationId) === true)
+          .map((item) => item.type),
+        [],
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
+});
