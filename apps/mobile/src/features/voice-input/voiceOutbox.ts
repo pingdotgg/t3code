@@ -24,6 +24,9 @@ const HOST_SILENT_MS = 45_000;
 const TRANSCRIBE_STUCK_BASE_MS = 90_000;
 const ABANDONED_CLAIM_INTERVAL_MS = 10_000;
 
+/** Starts the error of a recording whose words this phone could not queue for its chat. */
+export const PHONE_SEND_FAILED = "This phone could not queue the words";
+
 /** The T3 server refused the voice URL: it expired, or the session it was issued to is gone. */
 export class VoiceAccessDeniedError extends Schema.TaggedError<VoiceAccessDeniedError>()(
   "VoiceAccessDeniedError",
@@ -126,6 +129,8 @@ export type VoiceOutboxItem = {
   readonly remoteStatus: VoiceJob["status"] | null;
   readonly queuePosition: number | null;
   readonly error: string | null;
+  /** Set when `error` is the voice service's own report, in its English and its terms. */
+  readonly errorFromService?: boolean;
   /** The words of a recording the service could not deliver, kept for the draft. */
   readonly transcript?: string;
   readonly createdAt: number;
@@ -465,6 +470,11 @@ export class VoiceOutbox {
   retry(id: string): Promise<void> {
     return this.enqueue(async () => {
       const item = this.items.get(id);
+      // Asking the service again would fail the same way; the words are here, so they go from here.
+      if (item?.phase === "failed" && this.canSendFromPhone(item)) {
+        await this.sendFromPhone(item);
+        return;
+      }
       if (item?.phase === "processing" && item.remoteStatus === "sending") {
         await this.dependencies.getClient(item.environmentId)?.retry(id);
         this.setProgress(id, null);
@@ -692,13 +702,18 @@ export class VoiceOutbox {
       return;
     }
     if (job.status === "failed") {
-      await this.persist({
+      const failed: VoiceOutboxItem = {
         ...item,
         phase: "failed",
         remoteStatus: job.status,
         error: job.lastError,
+        errorFromService: true,
         ...(job.transcript ? { transcript: job.transcript } : {}),
-      });
+        ...(job.speaker && !item.speaker ? { speaker: job.speaker } : {}),
+      };
+      // Words the service could not deliver are not lost to it: this phone sends them itself.
+      if (this.canSendFromPhone(failed)) await this.sendFromPhone(failed);
+      else await this.persist(failed);
       return;
     }
     if (job.status !== "done") {
@@ -754,6 +769,47 @@ export class VoiceOutbox {
     await client.acknowledge(item.id);
     await this.forget(item.id);
     if (item.submitDraft) this.dependencies.submitDraft(item.ownerKey);
+  }
+
+  /** Transcribed but not delivered, for a thread this phone can reach on its own. */
+  private canSendFromPhone(item: VoiceOutboxItem): boolean {
+    return (
+      item.mode === "send" &&
+      item.threadId !== null &&
+      item.heldMessage === undefined &&
+      Boolean(item.transcript?.trim()) &&
+      (item.threadEnvironmentId ?? item.environmentId) !== undefined
+    );
+  }
+
+  /**
+   * Queues the words in the thread outbox under the recording's id, so a second try replaces the
+   * queued copy. Only then does the service forget the job; until then the words stay here.
+   */
+  private async sendFromPhone(item: VoiceOutboxItem): Promise<void> {
+    const transcript = item.transcript?.trim() ?? "";
+    try {
+      await this.dependencies.sendToThread({
+        id: item.id,
+        environmentId: (item.threadEnvironmentId ?? item.environmentId)!,
+        threadId: item.threadId!,
+        text: `${voiceMessagePrefix(item.speaker)}${withTranscript(item.prefixText, transcript)}`,
+        steers: item.steers === true,
+      });
+    } catch (error) {
+      await this.persist({
+        ...item,
+        phase: "failed",
+        error: `${PHONE_SEND_FAILED}: ${error instanceof Error ? error.message : String(error)}`,
+        errorFromService: false,
+      });
+      return;
+    }
+    await this.dependencies
+      .getClient(item.environmentId)
+      ?.acknowledge(item.id)
+      .catch(() => {});
+    await this.forget(item.id);
   }
 
   private async releaseHeldMessage(

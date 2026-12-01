@@ -28,6 +28,14 @@ const BASE_RETRY_MILLIS = 5_000;
 const MAX_RETRY_MILLIS = 5 * 60_000;
 const DEFAULT_RETENTION_MILLIS = 14 * 24 * 60 * 60_000;
 
+/** Retrying cannot help, e.g. a thread id the CLI cannot take: the phone sends it instead. */
+export class UndeliverableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UndeliverableError";
+  }
+}
+
 /** The same audio would come out the same way, so this failure is final and not retried. */
 export class UnclearRecordingError extends Error {
   constructor() {
@@ -190,7 +198,7 @@ export class Worker {
       await store.update(job.id, { status: "done", lastError: null }, this.now());
     } catch (error) {
       const attempts = job.attempts + 1;
-      const final = attempts >= MAX_SEND_ATTEMPTS;
+      const final = error instanceof UndeliverableError || attempts >= MAX_SEND_ATTEMPTS;
       this.options.log?.(`send failed for ${job.id}: ${String(error)}`);
       // Failed with its transcript kept: the phone offers a retry or the words for the draft.
       await store.update(

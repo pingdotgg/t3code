@@ -41,6 +41,8 @@ const state = vi.hoisted(() => ({
   projection: null as OrchestrationV2ThreadProjection | null,
   pendingRequests: { approvals: [], userInputs: [] } as PendingThreadRequests,
   enqueue: vi.fn(async (_message: unknown) => undefined),
+  enqueueOptions: undefined as unknown,
+  creation: null as unknown,
   freshPending: false,
   compactModel: null as string | null,
   compactDueAt: "",
@@ -154,7 +156,7 @@ vi.mock("./session", () => ({
 vi.mock("./use-thread-selection", () => ({
   useThreadSelection: () => ({
     selectedThread: state.thread,
-    selectedThreadCreation: null,
+    selectedThreadCreation: state.creation,
     selectedEnvironmentRuntime: {
       connectionState: state.connectionState,
       serverConfig: state.serverConfig,
@@ -191,7 +193,10 @@ vi.mock("./use-thread-outbox", async () => {
 vi.mock("./thread-outbox", () => ({ enqueueThreadOutboxMessage: state.enqueue }));
 vi.mock("../features/voice-input/voiceOutboxRuntime", () => ({
   hasPendingVoice: () => false,
-  enqueueWithPendingVoice: (_draftKey: string, message: unknown) => state.enqueue(message),
+  enqueueWithPendingVoice: (_draftKey: string, message: unknown, options?: unknown) => {
+    state.enqueueOptions = options;
+    return state.enqueue(message);
+  },
 }));
 vi.mock("./composer-attachment-uploads", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -264,6 +269,7 @@ beforeEach(() => {
     runtimeMode: undefined,
   };
   state.freshPending = false;
+  state.creation = null;
   state.questionDrafts = {};
   state.compactModel = null;
   state.compactDueAt = "";
@@ -495,6 +501,20 @@ describe("mobile task permissions", () => {
         text: "Keep my draft",
       }),
     );
+  });
+
+  it("queues a follow-up while the chat is still starting, past the voice service", async () => {
+    state.grantedEnvironments.add("secondary");
+    state.creation = {
+      message: { messageId: "first", text: "Start", attachments: [], createdAt: v2Now },
+      outcome: null,
+    };
+    const composer = useThreadComposerState(NO_SIDE_CHATS);
+    expect(await composer.onSendMessage()).toBe("message");
+    expect(state.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({ threadId: "thread", text: "Keep my draft" }),
+    );
+    expect(state.enqueueOptions).toEqual({ serviceMaySend: false });
   });
 
   it("queues a goal command with the thread's settings and leaves the draft alone", async () => {

@@ -182,11 +182,12 @@ vi.mock("./use-composer-drafts", async () => {
     setFreshSessionPending: vi.fn(),
     undoComposerDraftMerge: vi.fn(),
     updateComposerDraftSettings: vi.fn(),
-    waitForComposerDraftsLoaded: vi.fn(),
+    waitForComposerDraftsLoaded: vi.fn(async () => {}),
   };
 });
 
 import { appAtomRegistry } from "./atom-registry";
+import { recordPendingThreadCreationOutcome } from "./pending-thread-creation";
 import { environmentSession } from "./session";
 import { dispatchingQueuedMessageIdsAtom, editingQueuedMessageIdsAtom } from "./use-thread-outbox";
 
@@ -813,5 +814,52 @@ describe("queued delivery timing", () => {
     await deliveryAfter(() => appAtomRegistry.set(environments, connected));
     expect(state.start).toHaveBeenCalledTimes(2);
     expect(remaining()).toEqual([]);
+  });
+});
+
+describe("a message sent while its chat is starting", () => {
+  const creation = () =>
+    message({
+      threadId: ThreadId.make("new-thread"),
+      messageId: MessageId.make("creation"),
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      creation: {
+        projectId: ProjectId.make("project"),
+        projectCwd: "/repo",
+        workspaceMode: "local",
+        branch: null,
+        worktreePath: null,
+      },
+    });
+  const followUp = () =>
+    message({
+      threadId: ThreadId.make("new-thread"),
+      messageId: MessageId.make("follow-up"),
+      text: "forgot the link",
+      createdAt: "2026-09-05T00:00:01.000Z",
+    });
+
+  it("waits behind the first message while that one waits for its words", async () => {
+    setOperateGrant("secondary", true);
+    const first = { ...creation(), awaitingVoiceId: "voice-1" };
+    await state.manager.enqueue(first);
+    await state.manager.enqueue(followUp());
+    startDelivery();
+    expect(state.start).not.toHaveBeenCalled();
+    expect(remaining().map((queued) => queued.messageId)).toEqual(["creation", "follow-up"]);
+  });
+
+  it("goes back to the draft with the first message when the chat could not start", async () => {
+    setOperateGrant("secondary", true);
+    recordPendingThreadCreationOutcome({
+      kind: "failed",
+      message: creation(),
+      reason: "rejected by server",
+    });
+    await state.manager.enqueue(followUp());
+    await runDrain();
+    expect(state.start).not.toHaveBeenCalled();
+    expect(remaining()).toEqual([]);
+    expect(state.draftText).toContain("forgot the link");
   });
 });

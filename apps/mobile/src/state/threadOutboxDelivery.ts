@@ -1384,6 +1384,24 @@ export function createThreadOutboxDelivery(): {
       environmentConnected: environment?.connectionState === "connected",
       ...(familyRead === undefined ? {} : { familyRead }),
     });
+    const failedCreation = appAtomRegistry.get(pendingThreadCreationOutcomesAtom)[threadKey];
+    if (
+      deliveryAction === "remove" &&
+      creation === undefined &&
+      failedCreation?.kind === "failed"
+    ) {
+      // Sent while the chat was starting: its creation went back to the draft, and so does this.
+      return {
+        _tag: "Dispatch",
+        messageId,
+        run: Effect.gen(function* () {
+          if (!(yield* confirmQueued(nextQueuedMessage)) || isEditingQueuedMessage(messageId)) {
+            return;
+          }
+          yield* restoreQueuedMessage(nextQueuedMessage, failedCreation.reason);
+        }),
+      };
+    }
     if (
       deliveryAction === "wait" &&
       shellStatus === "live" &&

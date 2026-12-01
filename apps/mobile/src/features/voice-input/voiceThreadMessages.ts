@@ -6,6 +6,7 @@ import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import {
   isInFlight,
   needsPhone,
+  PHONE_SEND_FAILED,
   type VoiceItemProgress,
   type VoiceOutboxItem,
 } from "./voiceOutbox";
@@ -83,24 +84,44 @@ function voiceProgressLabel(item: VoiceOutboxItem, resolve: MessageResolver): st
     : resolve(msg("Waiting to transcribe"));
 }
 
-/** The service reports its failures in English and in its own terms; these two are common. */
-function voiceFailureLabel(error: string | null, resolve: MessageResolver): string {
-  if (error === null) return resolve(msg("Transcription failed"));
-  if (error.startsWith("Too quiet or noisy")) {
+/**
+ * What happened, in a sentence; the service reports in English and in its own terms, so the
+ * raw error only shows in the details (voiceFailureDetail).
+ */
+function voiceFailureLabel(item: VoiceOutboxItem, resolve: MessageResolver): string {
+  const error = item.error;
+  if (error?.startsWith("Too quiet or noisy")) {
     return resolve(msg("Too quiet or noisy to understand. Retry to transcribe it anyway."));
   }
-  if (error.startsWith("Could not deliver to the chat")) {
-    return resolve(msg("Could not reach the chat. Retry, or put the words in the draft."));
+  if (error?.startsWith(PHONE_SEND_FAILED) || error?.startsWith("Could not deliver to the chat")) {
+    return resolve(msg("Transcribed, but not delivered to the chat. Retry, or copy the words."));
   }
-  if (error.startsWith("every engine failed")) {
+  if (error?.startsWith("every engine failed")) {
     return resolve(msg("Your computer could not transcribe it. The audio is kept, retry later."));
   }
-  return error;
+  if (item.transcript) {
+    return resolve(msg("Transcribed, but not delivered to the chat. Retry, or copy the words."));
+  }
+  // This phone's own reasons are written for people already.
+  if (error && item.errorFromService !== true) return error;
+  return resolve(msg("Your computer could not transcribe it. The audio is kept, retry later."));
+}
+
+/** The raw reason behind a failure for the details, when the label put it in other words. */
+export function voiceFailureDetail(item: VoiceOutboxItem, label: string): string | null {
+  if (item.phase !== "failed" || !item.error || item.error === label) return null;
+  return item.error;
+}
+
+/** Everything said in the recording that this phone knows of, with the typed text before it. */
+export function voiceItemWords(item: VoiceOutboxItem): string {
+  const heard = item.transcript?.trim() || item.previewText?.trim() || "";
+  return [item.prefixText.trim(), heard].filter(Boolean).join("\n\n");
 }
 
 export function voiceItemLabel(item: VoiceOutboxItem, resolve: MessageResolver = m): string {
   if (item.phase === "no-speech") return resolve(msg("No speech found in the recording"));
-  if (item.phase === "failed") return voiceFailureLabel(item.error, resolve);
+  if (item.phase === "failed") return voiceFailureLabel(item, resolve);
   if (item.remoteStatus === "sending") return resolve(msg("Sending message"));
   return voiceProgressLabel(item, resolve);
 }
