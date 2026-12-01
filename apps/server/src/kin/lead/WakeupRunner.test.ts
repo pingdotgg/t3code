@@ -4713,18 +4713,24 @@ describe("WakeupRunner", () => {
     "after a forked outside wake, idle compaction and the next wake cost no more than today",
     () => {
       const fixture = outsideFixture();
-      const road = (fork: boolean) =>
-        Effect.gen(function* () {
+      const road = (fork: boolean) => {
+        let sessions: KinSessionContext["Service"];
+        return Effect.gen(function* () {
           const sql = yield* seedCarry;
           fixture.use(sql);
+          sessions = yield* KinSessionContext;
           yield* wake("tidewater-first");
           yield* wake("tidewater-work");
           const [first] = yield* carryRows;
           yield* sql`UPDATE kin_wakeups SET cache_measurement = '{"read":30000,"written":3000}'
             WHERE wakeup_id = ${first!.wakeupId}`;
+          yield* sql`UPDATE kin_wakeups SET carry_json = json_set(carry_json, '$.missed', json('false'))
+            WHERE kind = 'turn'`;
           yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside-one"));
           yield* Fiber.join(yield* run());
           const outside = (yield* carryRows).at(-1)!;
+          // A real copy, not a throwaway fresh.
+          if (fork) assert.strictEqual(outside.sent, "fork");
           // Whichever turn the chat's saved session now names is the one compaction may summarize.
           const fingerprint = "fixed-part";
           const [seen] = yield* sql<{ wakeupId: string }>`SELECT wakeup_id AS "wakeupId"
@@ -4769,11 +4775,12 @@ describe("WakeupRunner", () => {
               prepare: fixture.prepare,
               settings: { kinSessionFork: fork, kinSessionUpkeep: true },
               toolOutputs: [{ tool: "memory_search", output: "Invented record key W-6" }],
-              beforeTurn: ({ threadId }) => readCarryHook(threadId).pipe(Effect.asVoid),
+              beforeTurn: ({ threadId }) => readCarryHook(threadId, sessions).pipe(Effect.asVoid),
             }),
           ),
           provideDeterministicTestRuntime,
         );
+      };
       return Effect.gen(function* () {
         const today = yield* road(false);
         const forked = yield* road(true);
@@ -4784,6 +4791,95 @@ describe("WakeupRunner", () => {
         assert.strictEqual(forked.compactions, today.compactions);
         assert.strictEqual(forked.second.summary, today.second.summary);
         assert.include([today.second.sent, "fork"], forked.second.sent);
+      });
+    },
+  );
+
+  it.effect(
+    "a copy that ends while compaction works another chat leaves its parent unsummarized",
+    () => {
+      const fixture = outsideFixture();
+      const road = (fork: boolean) => {
+        let sessions: KinSessionContext["Service"];
+        return Effect.gen(function* () {
+          const sql = yield* seedCarry;
+          fixture.use(sql);
+          sessions = yield* KinSessionContext;
+          yield* wake("other-first", "other-direct");
+          yield* wake("other-work", "other-direct");
+          yield* wake("tidewater-first");
+          yield* wake("tidewater-work");
+          // The fixture's provider reports each carried turn as a miss; these read warm.
+          yield* sql`UPDATE kin_wakeups SET carry_json = json_set(carry_json, '$.missed', json('false'))
+            WHERE kind = 'turn'`;
+          const rows = yield* carryRows;
+          for (const start of [rows[0]!, rows[2]!])
+            yield* sql`UPDATE kin_wakeups SET cache_measurement = '{"read":30000,"written":3000}'
+              WHERE wakeup_id = ${start.wakeupId}`;
+          const seen = yield* sql<{ wakeupId: string; threadId: string }>`SELECT
+            wakeup_id AS "wakeupId", thread_id AS "threadId" FROM kin_session_seen ORDER BY thread_id`;
+          assert.lengthOf(seen, 2);
+          for (const [index, one] of seen.entries()) {
+            const part = `part-${index}`;
+            const [latest] = yield* sql<{ last: number }>`SELECT last_request_at AS last
+              FROM kin_wakeups WHERE wakeup_id = ${one.wakeupId}`;
+            yield* sql`INSERT INTO kin_cache_parts VALUES (${part}, ${orgId}, 'owner', ${agentId},
+              ${selection.model}, ${latest!.last}, ${latest!.last})`;
+            yield* sql`UPDATE kin_wakeups SET context_tokens = 46000, cache_part = ${part}
+              WHERE wakeup_id = ${one.wakeupId}`;
+          }
+          const directThread = rows[3]!.threadId;
+          const services = yield* Effect.context<
+            KinEventQueue.KinEventQueue | WakeupRunner.WakeupRunner
+          >();
+          yield* TestClock.adjust("52 minutes");
+          const requests: Array<string> = [];
+          yield* SessionCompaction.check({
+            now: Clock.currentTimeMillis,
+            settings: (yield* ServerSettings.ServerSettingsService).getSettings,
+            roster: () => "a".repeat(64),
+            request: Effect.fn("test.compact")(function* (candidate, _session, stillDue) {
+              if (!(yield* stillDue)) return { status: "skipped" as const };
+              requests.push(candidate.threadId === directThread ? "direct" : "other");
+              // While another chat's compaction is in flight, an outside wake runs for this one.
+              if (candidate.threadId !== directThread)
+                yield* Effect.gen(function* () {
+                  yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside-one"));
+                  yield* Fiber.join(yield* run());
+                }).pipe(Effect.provideContext(services), Effect.orDie);
+              return {
+                status: "completed" as const,
+                summary: "PROBE-SUMMARY dispatch has an open rate question.",
+                usage: { read: 46000, written: 34, input: 5, output: 310, cost: 0.012 },
+              };
+            }),
+          });
+          const all = yield* carryRows;
+          if (fork)
+            assert.include(
+              all.find((one) => one.threadId?.startsWith(forkPrefix)),
+              { sent: "fork" },
+            );
+          const outside = all.findLast((one) => one.threadId !== null)!;
+          return { forked: outside.threadId.startsWith(forkPrefix), requests, all };
+        }).pipe(
+          Effect.provide(
+            carryHarness({
+              prepare: fixture.prepare,
+              settings: { kinSessionFork: fork, kinSessionUpkeep: true },
+              toolOutputs: [{ tool: "memory_search", output: "Invented record key W-6" }],
+              beforeTurn: ({ threadId }) => readCarryHook(threadId, sessions).pipe(Effect.asVoid),
+            }),
+          ),
+          provideDeterministicTestRuntime,
+        );
+      };
+      return Effect.gen(function* () {
+        const today = yield* road(false);
+        const forked = yield* road(true);
+        assert.isFalse(today.forked);
+        assert.isTrue(forked.forked, JSON.stringify(forked.all));
+        assert.deepStrictEqual(forked.requests, today.requests);
       });
     },
   );
