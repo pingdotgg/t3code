@@ -9,7 +9,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
+import {
+  FilesystemBrowseResult,
+  ProjectListEntriesInput,
+  ProjectListEntriesResult,
+} from "@t3tools/contracts";
 import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
@@ -34,6 +40,10 @@ const layerTest = Layer.empty.pipe(
   ),
   Layer.provideMerge(NodeServices.layer),
 );
+
+const encodeFilesystemBrowseResult = Schema.encodeEffect(FilesystemBrowseResult);
+const decodeProjectListEntriesInput = Schema.decodeUnknownEffect(ProjectListEntriesInput);
+const encodeProjectListEntriesResult = Schema.encodeEffect(ProjectListEntriesResult);
 
 const makeTempDir = Effect.fn(function* (opts?: { prefix?: string; git?: boolean }) {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -180,11 +190,16 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         expect(root.entries.toSorted((a, b) => a.path.localeCompare(b.path))).toEqual([
           { path: "link.txt", kind: "file" },
           { path: "linkdir", kind: "directory" },
+          { path: "outside-link", kind: "directory" },
           { path: "real.txt", kind: "file" },
           { path: "realdir", kind: "directory" },
         ]);
         expect(yield* workspaceEntries.list({ cwd, directoryPath: "linkdir" })).toEqual({
           entries: [{ path: "linkdir/nested.txt", kind: "file" }],
+          truncated: false,
+        });
+        expect(yield* workspaceEntries.list({ cwd, directoryPath: "outside-link" })).toEqual({
+          entries: [{ path: "outside-link/outside.txt", kind: "file" }],
           truncated: false,
         });
       }),
@@ -351,29 +366,30 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
-    it.effect(
-      "rejects directory traversal, git internals, and symlinks outside the workspace",
-      () =>
-        Effect.gen(function* () {
-          const cwd = yield* makeTempDir();
-          const outside = yield* makeTempDir();
-          const fileSystem = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          yield* writeTextFile(cwd, ".git/HEAD");
-          const platform = yield* HostProcess.Platform;
-          if (platform !== "win32") yield* fileSystem.symlink(outside, path.join(cwd, "external"));
-          const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
-          for (const directoryPath of [
-            "../",
-            outside,
-            ".git",
-            "missing",
-            ...(platform !== "win32" ? ["external"] : []),
-          ]) {
-            const error = yield* workspaceEntries.list({ cwd, directoryPath }).pipe(Effect.flip);
-            expect(error._tag).toBe("WorkspaceEntriesReadDirectoryError");
-          }
-        }),
+    it.effect("rejects directory traversal and git internals", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir();
+        const outside = yield* makeTempDir();
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* writeTextFile(cwd, ".git/HEAD");
+        yield* writeTextFile(outside, "repo/.git/HEAD");
+        const platform = yield* HostProcess.Platform;
+        if (platform !== "win32") {
+          yield* fileSystem.symlink(path.join(outside, "repo/.git"), path.join(cwd, "external"));
+        }
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        for (const directoryPath of [
+          "../",
+          outside,
+          ".git",
+          "missing",
+          ...(platform !== "win32" ? ["external"] : []),
+        ]) {
+          const error = yield* workspaceEntries.list({ cwd, directoryPath }).pipe(Effect.flip);
+          expect(error._tag).toBe("WorkspaceEntriesReadDirectoryError");
+        }
+      }),
     );
 
     it.effect("includes images and other binary files in non-git workspace indexes", () =>
@@ -711,6 +727,17 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         for (const path of expected) {
           expect(partial.entries.map((entry) => entry.path)).not.toContain(path);
         }
+
+        // The composer sends `@./src/foo.py` as written; the index already drops the `./`.
+        const dotted = yield* searchWorkspaceEntries({
+          cwd,
+          query: "./src/foo.py",
+          limit: 25,
+          kind: "file",
+        });
+        expect(dotted.entries.toSorted((a, b) => (a.path < b.path ? -1 : 1))).toEqual(
+          expected.map((path) => ({ path, kind: "file" })),
+        );
       }),
     );
 
@@ -1204,6 +1231,42 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           _tag: "WorkspaceEntriesReadDirectoryError",
           pathMissing: false,
         });
+      }),
+    );
+
+    it.effect("lists siblings of whitespace-only folders with exact names", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-browse-blank-" });
+        for (const name of [" ", "padded ", " lead", "normal"]) {
+          yield* writeTextFile(cwd, `${name}/README.md`, "");
+        }
+
+        const encoded = yield* encodeFilesystemBrowseResult(
+          yield* workspaceEntries.browse({ partialPath: yield* appendSeparator(cwd) }),
+        );
+
+        expect(encoded.entries).toEqual([
+          { name: " lead", fullPath: path.join(cwd, " lead") },
+          { name: "normal", fullPath: path.join(cwd, "normal") },
+        ]);
+      }),
+    );
+
+    it.effect("keeps trailing spaces in listed paths on the wire", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-list-padded-" });
+        yield* writeTextFile(cwd, "dir /notes ", "x");
+
+        const input = yield* decodeProjectListEntriesInput({ cwd, directoryPath: "dir " });
+        const listed = yield* workspaceEntries.list(input);
+        const encoded = yield* encodeProjectListEntriesResult(listed);
+
+        expect(encoded.entries.map((entry) => entry.path)).toEqual(["dir /notes "]);
       }),
     );
 

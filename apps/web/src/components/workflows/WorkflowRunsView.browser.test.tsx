@@ -7,10 +7,12 @@ import {
   type WorkflowRunsSnapshot,
   type WorkflowStep,
 } from "@t3tools/contracts";
+import { getTranslationsSnapshot, GTProvider } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page as browserPage, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { initializeI18n } from "~/i18n/initializeI18n";
 import { render } from "../../../test/render";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
 import { WorkflowRunsView } from "./WorkflowRunsView";
@@ -811,8 +813,8 @@ describe("WorkflowRunsView", () => {
 
     const runs = screen.getByRole("navigation", { name: "Workflow runs" });
     await expect
-      .element(screen.getByText("Feature wanted? 1 · Bug or intended? 1 · Other 1"))
-      .toBeVisible();
+      .element(screen.getByRole("list", { name: "Questions by kind" }))
+      .toMatchTextContent(/^Feature wanted\?1Bug or intended\?1Other1$/);
     await expect.element(runs.getByRole("button", { name: /Sticky header/ })).toBeVisible();
 
     await screen.getByRole("combobox", { name: "Kind of question" }).click();
@@ -840,6 +842,65 @@ describe("WorkflowRunsView", () => {
     localStorage.removeItem(KIND_KEY);
   });
 
+  it("shows the quick steps that led up to a question when no other step did", async () => {
+    setup(
+      {
+        runs: [run({ runId: "ship", title: "Release 1.2", status: "waiting", detail: "approve" })],
+        questions: [question],
+      },
+      {
+        ship: [
+          step({ name: "lint", kind: "step", startedAt: at(1), endedAt: at(1) }),
+          step({ name: "build", kind: "step", startedAt: at(2), endedAt: at(2) }),
+          step({
+            name: "approve",
+            kind: "ask",
+            status: "running",
+            startedAt: at(3),
+            endedAt: null,
+          }),
+        ],
+      },
+    );
+    await using _desktop = await desktop();
+    await using screen = await render(page("ship"));
+
+    await expect.element(screen.getByText("The diff touches the installer.")).toBeVisible();
+    await expect
+      .element(screen.getByRole("region", { name: "What happened" }))
+      .toMatchTextContent(/lint.*build/);
+  });
+
+  it("narrows to a kind picked from the counts, and shows the question above the steps", async () => {
+    localStorage.removeItem(KIND_KEY);
+    kindsAsked();
+    await using _desktop = await desktop();
+    await using screen = await render(page("dark"));
+
+    const runs = screen.getByRole("navigation", { name: "Workflow runs" });
+    await screen
+      .getByRole("list", { name: "Questions by kind" })
+      .getByRole("button", { name: /Feature wanted\?/ })
+      .click();
+    await expect.element(runs.getByRole("button", { name: /Dark mode/ })).toBeVisible();
+    await expect
+      .element(runs.getByRole("button", { name: /Sticky header/ }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("combobox", { name: "Kind of question" }))
+      .toMatchTextContent("Feature wanted? 1");
+    // Answered at reading width, not inside the narrow list of steps.
+    await expect.element(screen.getByRole("button", { name: "Ship", exact: true })).toBeVisible();
+    await expect
+      .element(
+        screen
+          .getByRole("navigation", { name: "Steps so far" })
+          .getByRole("button", { name: "Ship", exact: true }),
+      )
+      .not.toBeInTheDocument();
+    localStorage.removeItem(KIND_KEY);
+  });
+
   it("lists a question of a kind its workflow does not declare under Other, with those of no kind", async () => {
     localStorage.removeItem(KIND_KEY);
     setup({
@@ -851,7 +912,8 @@ describe("WorkflowRunsView", () => {
     await using screen = await render(page());
 
     const runs = screen.getByRole("navigation", { name: "Workflow runs" });
-    await expect.element(screen.getByText("Bug or intended? 1 · Other 2")).toBeVisible();
+    const byKind = screen.getByRole("list", { name: "Questions by kind" });
+    await expect.element(byKind).toMatchTextContent(/^Bug or intended\?1Other2$/);
     await screen.getByRole("combobox", { name: "Kind of question" }).click();
     await expect.element(screen.getByRole("option", { name: /feture/ })).not.toBeInTheDocument();
     await screen.getByRole("option", { name: "Other 2" }).click();
@@ -980,5 +1042,27 @@ describe("WorkflowRunsView", () => {
       .element(screen.getByRole("combobox", { name: "Kind of question" }))
       .not.toBeInTheDocument();
     localStorage.removeItem(KIND_KEY);
+  });
+
+  it("says how long a finished run and its steps took in the UI language", async () => {
+    // GTProvider leaves its locale in a cookie; this sets it back to English.
+    initializeI18n(() => {});
+    setup(
+      {
+        runs: [run({ runId: "fix", title: "Fix", status: "completed", endedAt: at(2) })],
+        questions: [],
+      },
+      { fix: [step({ name: "build", kind: "step", endedAt: at(2) })] },
+    );
+    const translations = await getTranslationsSnapshot("ja");
+    await using screen = await render(
+      <GTProvider locale="ja" translations={translations}>
+        {page("fix")}
+      </GTProvider>,
+    );
+
+    await expect.element(screen.getByText("所要時間 2分0秒")).toBeVisible();
+    await expect.element(screen.getByText("2分0秒", { exact: true })).toBeVisible();
+    initializeI18n(() => {});
   });
 });

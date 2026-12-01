@@ -7,11 +7,12 @@ import {
   type PullRequestDetailView,
   type PullRequestDiffResult,
 } from "@t3tools/contracts";
+import { RegistryProvider } from "@effect/atom-react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { __setClientSettingsForTests } from "../../hooks/useSettings";
+import { __setClientSettingsForTests, persistClientSettingsPatch } from "../../hooks/useSettings";
 import { setAppearanceMode } from "../../hooks/useTheme";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 
@@ -59,8 +60,29 @@ const diffAtoms = await vi.hoisted(async () => {
     // An environment query whose refetch returns equal content hands back the previous value
     // itself, so a refresh publishes a new result around the very same page.
     diffAtom: Atom.make(() => AsyncResult.success(firstPage)),
+    whitespaceOnlyDiffAtom: Atom.make(
+      AsyncResult.success({ ...firstPage, patch: filePatch("a.ts", "  before()") }),
+    ),
     onlyTestFilesDiffAtom: Atom.make(
       AsyncResult.success({ ...firstPage, patch: filePatch("a.test.ts") }),
+    ),
+    leadingSpaceDiffAtom: Atom.make(
+      AsyncResult.success({
+        ...firstPage,
+        patch: [" note.txt", "note.txt"]
+          .map((path) =>
+            [
+              `diff --git a/${path} b/${path}`,
+              "new file mode 100644",
+              "--- /dev/null",
+              `+++ b/${path}`,
+              "@@ -0,0 +1 @@",
+              `+Added ${JSON.stringify(path)}`,
+              "",
+            ].join("\n"),
+          )
+          .join(""),
+      }),
     ),
     testFileDiffAtom: Atom.make(() =>
       AsyncResult.success({
@@ -76,13 +98,22 @@ const diffAtoms = await vi.hoisted(async () => {
     pagedDiffAtom,
   };
 });
-const { diffAtom, onlyTestFilesDiffAtom, testFileDiffAtom, pagedDiffAtom } = diffAtoms;
+const {
+  diffAtom,
+  whitespaceOnlyDiffAtom,
+  onlyTestFilesDiffAtom,
+  leadingSpaceDiffAtom,
+  testFileDiffAtom,
+  pagedDiffAtom,
+} = diffAtoms;
 
 const mocks = vi.hoisted(() => ({
   paged: false,
   shortPages: false,
   withTestFile: false,
   onlyTestFiles: false,
+  whitespaceOnly: false,
+  withLeadingSpaceFile: false,
   refreshed: false,
   diffCommits: [] as Array<string | undefined>,
   viewedPaths: null as ReadonlySet<string> | null,
@@ -135,6 +166,8 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
         mocks.diffCommits.push(input.commit);
         if (mocks.paged) return pagedDiffAtom(mocks.shortPages)(input.cursor ?? "first");
         if (mocks.onlyTestFiles) return onlyTestFilesDiffAtom;
+        if (mocks.whitespaceOnly) return whitespaceOnlyDiffAtom;
+        if (mocks.withLeadingSpaceFile) return leadingSpaceDiffAtom;
         return mocks.withTestFile ? testFileDiffAtom : diffAtom;
       }) as never,
     },
@@ -143,7 +176,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
 
 import { WorkerPoolManager } from "@pierre/diffs/worker";
 import { createWorkspaceFocusController, workspaceAreaProps } from "~/lib/workspaceFocus";
-import { render, stubGlobal } from "../../../test/render";
+import { act, render, stubGlobal } from "../../../test/render";
 import PullRequestCodeTab from "./PullRequestCodeTab";
 
 const detail: PullRequestDetailView = {
@@ -205,6 +238,8 @@ function setup({ paged }: { paged: boolean }) {
   mocks.shortPages = false;
   mocks.withTestFile = false;
   mocks.onlyTestFiles = false;
+  mocks.whitespaceOnly = false;
+  mocks.withLeadingSpaceFile = false;
   mocks.refreshed = false;
   mocks.diffCommits = [];
   mocks.viewedPaths = null;
@@ -223,7 +258,7 @@ const tab = (
     reference={detail}
     detail={{
       ...detail,
-      changedFiles: mocks.paged ? (mocks.shortPages ? 4 : 41) : 1,
+      changedFiles: mocks.paged ? (mocks.shortPages ? 4 : 41) : mocks.withLeadingSpaceFile ? 2 : 1,
       capabilities: { ...detail.capabilities, viewedFiles: "host" },
     }}
     selectedCommitOid={null}
@@ -262,6 +297,35 @@ it("can show test files again from the narrow Code tab empty state", async () =>
   await expect.element(screen.getByText("1 test file hidden", { exact: true })).toBeVisible();
   await screen.getByRole("button", { name: "Show test files", exact: true }).click();
   await expect.element(screen.getByText("a.test.ts", { exact: true }).first()).toBeVisible();
+});
+
+it("folds only the diff whose title has a leading space", async () => {
+  setup({ paged: false });
+  mocks.withLeadingSpaceFile = true;
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(tab(0), { container });
+  await screen.getByRole("button", { name: "Expand all files", exact: true }).click();
+
+  const toggles = screen.getByRole("button", { name: /^(Expand|Collapse) diff$/ });
+  await expect.element(toggles.nth(0)).toHaveAttribute("aria-expanded", "true");
+  await expect.element(toggles.nth(1)).toHaveAttribute("aria-expanded", "true");
+  const titles = await vi.waitFor(() => {
+    const elements = toggles
+      .elements()
+      .map((toggle) =>
+        toggle.closest("diffs-container")?.shadowRoot?.querySelector<HTMLElement>("[data-title]"),
+      );
+    expect(elements.map((title) => title?.textContent)).toEqual([" note.txt", "note.txt"]);
+    return elements;
+  });
+
+  await act(() => {
+    titles[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true }));
+  });
+
+  await expect.element(toggles.nth(0)).toHaveAttribute("aria-expanded", "false");
+  await expect.element(toggles.nth(1)).toHaveAttribute("aria-expanded", "true");
 });
 
 it("restores saved Viewed folds, follows cleared marks, and allows explicit expansion", async () => {
@@ -466,6 +530,47 @@ it("keeps an unfinished inline comment when a background refresh changes another
 
   await expect.element(screen.getByText("4 files", { exact: true })).toBeVisible();
   await expect.element(input()).toHaveValue("Unsent review note");
+});
+
+// regression: a source file's fold was keyed by the whole patch's hash, so any refresh dropped it
+it("keeps a source file expanded when a background refresh changes another file", async () => {
+  setup({ paged: false });
+  mocks.withTestFile = true;
+  // Its own registry, so the refreshed patch an earlier test cached is not the starting diff.
+  const backgroundTab = (backgroundRefreshToken: number) => (
+    <RegistryProvider>
+      <PullRequestCodeTab
+        scrollerRef={() => {}}
+        environmentId={EnvironmentId.make("environment")}
+        reference={detail}
+        detail={detail}
+        selectedCommitOid={null}
+        onSelectedCommitChange={() => {}}
+        onRefresh={() => {}}
+        backgroundRefreshToken={backgroundRefreshToken}
+      />
+    </RegistryProvider>
+  );
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(backgroundTab(0), { container });
+  await expect.element(screen.getByText("3 files", { exact: true })).toBeVisible();
+  const diffToggle = async (path: string) => {
+    const header = screen.getByText(path, { exact: true }).first();
+    await expect.element(header).toBeVisible();
+    const { host } = header.element().getRootNode() as ShadowRoot;
+    return page.elementLocator(host).getByRole("button", { name: /^(Expand|Collapse) diff$/ });
+  };
+  const toggle = await diffToggle("early-0.ts");
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.click();
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+
+  mocks.refreshed = true;
+  await screen.rerender(backgroundTab(1));
+
+  await expect.element(screen.getByText("4 files", { exact: true })).toBeVisible();
+  await expect.element(await diffToggle("early-0.ts")).toHaveAttribute("aria-expanded", "true");
 });
 
 // Two short pages of a source and a test file each; the next page loads only through the file tree.
@@ -831,4 +936,52 @@ it("hands panel focus from the loading diff to the diff once the diff workers st
   await vi.waitFor(() =>
     expect(document.activeElement).toBe(container.querySelector(".diff-render-surface")),
   );
+});
+
+it("follows whitespace setting changes until the tab toggle overrides it", async () => {
+  setup({ paged: false });
+  mocks.whitespaceOnly = true;
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    diffFilesCollapsed: false,
+    diffIgnoreWhitespace: true,
+  });
+  using _preferences = {
+    [Symbol.dispose]() {
+      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    },
+  };
+  const setIgnoreWhitespace = (diffIgnoreWhitespace: boolean) =>
+    act(() => persistClientSettingsPatch({ diffIgnoreWhitespace }, async () => {}));
+  const container = document.createElement("div");
+  container.className = "h-[700px] w-[900px]";
+  await using screen = await render(tab(0), { container });
+  const changedLines = () =>
+    container
+      .querySelector("diffs-container")
+      ?.shadowRoot?.querySelectorAll('[data-line][data-line-type="change-addition"]').length ?? 0;
+
+  await expect
+    .element(screen.getByRole("button", { name: "Show whitespace changes" }))
+    .toBeVisible();
+  expect(changedLines()).toBe(0);
+
+  await setIgnoreWhitespace(false);
+  await expect
+    .element(screen.getByRole("button", { name: "Hide whitespace changes" }))
+    .toBeVisible();
+  await vi.waitFor(() => expect(changedLines()).toBe(1));
+
+  await screen.getByRole("button", { name: "Hide whitespace changes" }).click();
+  await expect
+    .element(screen.getByRole("button", { name: "Show whitespace changes" }))
+    .toBeVisible();
+  await vi.waitFor(() => expect(changedLines()).toBe(0));
+
+  await setIgnoreWhitespace(true);
+  await setIgnoreWhitespace(false);
+  await expect
+    .element(screen.getByRole("button", { name: "Show whitespace changes" }))
+    .toBeVisible();
+  expect(changedLines()).toBe(0);
 });

@@ -52,8 +52,8 @@ const PLACEHOLDER = /\{\{([^{}]*)\}\}/g;
 const MENTION = /[\p{Sc}@]|(?<=^|\s)\/(?=[^\s/]+(?:\s|$))|t3-context(?=:)|webhook(?=-data)/giu;
 
 function parseBody(request: WebhookRequest): unknown {
-  const contentType = (request.headers["content-type"] ?? "").toLowerCase();
-  if (contentType.includes("application/x-www-form-urlencoded")) {
+  const mediaType = (request.headers["content-type"] ?? "").split(";", 1)[0]!.trim().toLowerCase();
+  if (mediaType === "application/x-www-form-urlencoded") {
     return Object.fromEntries(new URLSearchParams(request.bodyText));
   }
   // Senders mislabel content types; accept any parseable JSON body.

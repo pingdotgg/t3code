@@ -1,4 +1,5 @@
 import type { PullRequestListFilters } from "@t3tools/contracts";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 
 const REVIEW_VALUES: Record<string, PullRequestListFilters["review"]> = {
   approved: "approved",
@@ -14,18 +15,38 @@ const CHECKS_VALUES: Record<string, PullRequestListFilters["checks"]> = {
   failure: "failing",
   failing: "failing",
 };
+// GitHub's own PR search qualifiers the list cannot apply: dropped, not read as namespaced
+// labels, so a pasted GitHub query keeps its results. `label:team:x` still reaches such labels.
+const IGNORED_QUALIFIERS = new Set(
+  `archived assignee base closed commenter comments created head in interactions involves
+  language linked mentions merged milestone no org project reactions repo review-involves
+  review-requested reviewed-by sort state team team-review-requested
+  team-review-requested-user updated user user-review-requested`
+    .trim()
+    .split(/\s+/),
+);
 
-const QUERY_TOKEN = /(?:[^\s"]|"[^"]*")+/g;
+// `\"` escapes a quote unless a space, comma or the end follows: then it closes after a literal `\`.
+const QUOTED = String.raw`"((?:[^"\\]|\\"(?![\s,]|$)|\\)*)"`;
+const QUERY_TOKEN = new RegExp(String.raw`(?:[^\s"]|${QUOTED})+`, "g");
+const QUOTED_OR_STRAY_QUOTE = new RegExp(String.raw`${QUOTED}|"`, "g");
+const LIST_ITEM = new RegExp(String.raw`(?:[^,"]|${QUOTED})+`, "g");
 const MAX_QUALIFIER_VALUES = 10;
 const MAX_QUALIFIER_LENGTH = 200;
 const MAX_TEXT_LENGTH = 200;
 
+function boundedText(value: string, limit: number): string {
+  return value.slice(0, splitsSurrogatePair(value, limit) ? limit - 1 : limit).trim();
+}
+
 function qualifierValue(raw: string): string {
-  return raw.replaceAll('"', "").trim();
+  return raw
+    .replace(QUOTED_OR_STRAY_QUOTE, (_, quoted?: string) => (quoted ?? "").replaceAll('\\"', '"'))
+    .trim();
 }
 
 function splitQualifierList(raw: string): string[] {
-  return (raw.match(/(?:[^,"]|"[^"]*")+/g) ?? [])
+  return (raw.match(LIST_ITEM) ?? [])
     .map((part) => qualifierValue(part))
     .filter((part) => part.length > 0);
 }
@@ -38,7 +59,7 @@ function authorKey(login: string): string {
 function boundedNames(names: ReadonlyArray<string>): string[] {
   return names
     .slice(0, MAX_QUALIFIER_VALUES)
-    .map((name) => name.slice(0, MAX_QUALIFIER_LENGTH).trim())
+    .map((name) => boundedText(name, MAX_QUALIFIER_LENGTH))
     .filter((name) => name.length > 0);
 }
 
@@ -69,7 +90,7 @@ export function parsePullRequestQuery(raw: string): {
       }
       case "author": {
         if (negated) break;
-        const login = value.slice(0, MAX_QUALIFIER_LENGTH).trim();
+        const login = boundedText(value, MAX_QUALIFIER_LENGTH);
         if (author === undefined) author = login;
         else if (author === null || authorKey(author) !== authorKey(login)) author = null;
         continue;
@@ -95,18 +116,14 @@ export function parsePullRequestQuery(raw: string): {
         checks = state;
         continue;
       }
-      // GitHub's own search qualifiers, not labels: the list sets scope and order itself.
+      // GitHub's own scope qualifier; only is:draft maps to a filter.
       case "is":
-      case "archived":
-      case "state":
-      case "repo":
-      case "org":
-      case "user":
-      case "sort":
+        if (value.toLowerCase() === "draft") draft = negated ? "hide" : "only";
         continue;
       case "":
         break;
       default:
+        if (IGNORED_QUALIFIERS.has(qualifierKey)) continue;
         // GitHub also scopes PR searches with `type:pr`; keep other `type:*` tokens as labels.
         if (!negated && qualifierKey === "type" && value.toLowerCase() === "pr") continue;
         if (!value.startsWith("/")) {
@@ -127,7 +144,7 @@ export function parsePullRequestQuery(raw: string): {
     text.push(token);
   }
   return {
-    text: text.join(" ").slice(0, MAX_TEXT_LENGTH).trim(),
+    text: boundedText(text.join(" "), MAX_TEXT_LENGTH),
     filters: {
       ...(labels.length === 0 ? {} : { labels: labels.slice(0, MAX_QUALIFIER_VALUES) }),
       ...(excludedLabels.length === 0
@@ -142,7 +159,7 @@ export function parsePullRequestQuery(raw: string): {
 }
 
 /** The Filters menu's radio qualifiers: it shows a typed one in place of its own value. */
-const MENU_QUALIFIERS = ["draft", "review", "checks"] as const;
+const MENU_QUALIFIERS = ["author", "draft", "review", "checks"] as const;
 type MenuQualifier = (typeof MENU_QUALIFIERS)[number];
 
 export function pullRequestMenuFilters(
@@ -151,6 +168,7 @@ export function pullRequestMenuFilters(
 ): PullRequestListFilters {
   return {
     ...menuFilters,
+    author: typed.author ?? menuFilters.author,
     draft: typed.draft ?? menuFilters.draft,
     review: typed.review ?? menuFilters.review,
     checks: typed.checks ?? menuFilters.checks,
@@ -190,6 +208,7 @@ export function applyPullRequestFilterChange(
             .trim(),
     filters: {
       ...next,
+      author: changed("author") ? next.author : menuFilters.author,
       draft: changed("draft") ? next.draft : menuFilters.draft,
       review: changed("review") ? next.review : menuFilters.review,
       checks: changed("checks") ? next.checks : menuFilters.checks,
