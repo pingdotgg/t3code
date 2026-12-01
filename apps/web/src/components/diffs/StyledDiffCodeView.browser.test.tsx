@@ -1,6 +1,6 @@
 import type { CodeViewHandle } from "@pierre/diffs/react";
 import { WorkerPoolManager } from "@pierre/diffs/worker";
-import { useState, type Ref } from "react";
+import { useState, type CSSProperties, type Ref } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp } from "vite-plus/test/browser";
 
@@ -200,3 +200,134 @@ it("tells a screen reader which lines were removed and which were added", async 
     expect(text).toContain("export const name = 1;Removedconst limit = 10;Addedconst limit = 20;");
   });
 });
+
+const DIFF_PALETTES = [
+  {
+    name: "dark",
+    background: "#0d1117",
+    foreground: "#e6edf3",
+    addition: "#2ea043",
+    deletion: "#f85149",
+    theme: "pierre-dark",
+  },
+  {
+    name: "light",
+    background: "#ffffff",
+    foreground: "#1f2328",
+    addition: "#1a7f37",
+    deletion: "#cf222e",
+    theme: "pierre-light",
+  },
+] as const;
+
+const colorCanvas = document.createElement("canvas");
+const colorContext = colorCanvas.getContext("2d")!;
+
+/** A resolved CSS colour as sRGB bytes. Canvas accepts every colour syntax Chromium computes. */
+function colorChannels(color: string): readonly [number, number, number] {
+  colorContext.fillStyle = "#000000";
+  colorContext.fillStyle = color;
+  colorContext.fillRect(0, 0, 1, 1);
+  const [red, green, blue] = colorContext.getImageData(0, 0, 1, 1).data;
+  return [red!, green!, blue!];
+}
+
+function colorDistance(left: string, right: string): number {
+  const [leftRed, leftGreen, leftBlue] = colorChannels(left);
+  const [rightRed, rightGreen, rightBlue] = colorChannels(right);
+  return Math.hypot(leftRed - rightRed, leftGreen - rightGreen, leftBlue - rightBlue);
+}
+
+async function renderedDiffTints(
+  palette: (typeof DIFF_PALETTES)[number],
+): Promise<Record<"additionRow" | "additionNumber" | "deletionRow" | "deletionNumber", number>> {
+  const parsed = getRenderablePatch(
+    [
+      "diff --git a/limits.ts b/limits.ts",
+      "--- a/limits.ts",
+      "+++ b/limits.ts",
+      "@@ -1,2 +1,2 @@",
+      " export const name = 1;",
+      "-const limit = 10;",
+      "+const limit = 20;",
+      "",
+    ].join("\n"),
+  );
+  if (parsed?.kind !== "files") throw new Error("Expected file diffs");
+  let viewer: CodeViewHandle<undefined, undefined> | null = null;
+  await using _screen = await render(
+    <div
+      style={
+        {
+          "--background": palette.background,
+          "--code-background": palette.background,
+          "--code-foreground": palette.foreground,
+          "--diff-addition": palette.addition,
+          "--diff-deletion": palette.deletion,
+          "--appearance-contrast-boost": "0%",
+        } as CSSProperties
+      }
+    >
+      <StyledDiffCodeView
+        viewerRef={(value) => {
+          viewer = value;
+        }}
+        className="h-[600px] w-[800px]"
+        items={buildFileDiffEntries(parsed.files).map(({ fileDiff, fileKey, fileVersion }) => ({
+          type: "diff",
+          id: fileKey,
+          fileDiff,
+          version: fileVersion,
+        }))}
+        options={{ theme: palette.theme, diffStyle: "unified" }}
+      />
+    </div>,
+    // This viewer fixture does not navigate or read router state.
+    { router: false },
+  );
+  await vi.waitFor(
+    () => {
+      expect(
+        document
+          .querySelector("diffs-container")
+          ?.shadowRoot?.querySelector('[data-line][data-line-type="change-addition"]'),
+      ).not.toBeNull();
+    },
+    { timeout: 10_000 },
+  );
+  await act(async () => viewer?.getInstance()?.render(true));
+  const container = document.querySelector("diffs-container");
+  if (!container?.shadowRoot) throw new Error("Expected the rendered diff");
+  const root = container.shadowRoot;
+  const backgroundAt = (selector: string) =>
+    getComputedStyle(root.querySelector<HTMLElement>(selector)!).backgroundColor;
+  return {
+    additionRow: colorDistance(
+      backgroundAt('[data-line][data-line-type="change-addition"]'),
+      palette.background,
+    ),
+    additionNumber: colorDistance(
+      backgroundAt('[data-column-number][data-line-type="change-addition"]'),
+      palette.background,
+    ),
+    deletionRow: colorDistance(
+      backgroundAt('[data-line][data-line-type="change-deletion"]'),
+      palette.background,
+    ),
+    deletionNumber: colorDistance(
+      backgroundAt('[data-column-number][data-line-type="change-deletion"]'),
+      palette.background,
+    ),
+  };
+}
+
+it.each(DIFF_PALETTES)(
+  "paints $name changed lines with a stronger line-number column than row",
+  async (palette) => {
+    const tints = await renderedDiffTints(palette);
+    expect(tints.additionRow).toBeGreaterThan(10);
+    expect(tints.deletionRow).toBeGreaterThan(10);
+    expect(tints.additionNumber).toBeGreaterThan(tints.additionRow * 1.8);
+    expect(tints.deletionNumber).toBeGreaterThan(tints.deletionRow * 1.8);
+  },
+);

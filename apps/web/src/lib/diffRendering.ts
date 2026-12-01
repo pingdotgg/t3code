@@ -460,6 +460,40 @@ export const DIFF_SURFACE_THEME_UNSAFE_CSS = `
   color: var(--code-foreground) !important;
 }
 
+/* Pierre treats the override values above as the target of a second background mix. A
+   finished tint there is mixed down again, which leaves the line-number column fainter than
+   its row. Paint the change tints directly instead, keeping the overrides for hover and
+   selection: 12% of the change colour on a row and 30% on its number column at default
+   contrast, stronger as appearance contrast rises. */
+[data-diff] :is([data-line], [data-no-newline])[data-line-type="change-addition"] {
+  --diffs-computed-diff-line-bg: color-mix(
+    in srgb,
+    var(--code-background) calc(88% - var(--appearance-contrast-boost, 0%) / 10),
+    var(--diff-addition)
+  );
+}
+[data-diff] :is([data-gutter-buffer], [data-column-number])[data-line-type="change-addition"] {
+  --diffs-computed-diff-line-bg: color-mix(
+    in srgb,
+    var(--code-background) calc(70% - var(--appearance-contrast-boost, 0%) / 10),
+    var(--diff-addition)
+  );
+}
+[data-diff] :is([data-line], [data-no-newline])[data-line-type="change-deletion"] {
+  --diffs-computed-diff-line-bg: color-mix(
+    in srgb,
+    var(--code-background) calc(88% - var(--appearance-contrast-boost, 0%) / 10),
+    var(--diff-deletion)
+  );
+}
+[data-diff] :is([data-gutter-buffer], [data-column-number])[data-line-type="change-deletion"] {
+  --diffs-computed-diff-line-bg: color-mix(
+    in srgb,
+    var(--code-background) calc(70% - var(--appearance-contrast-boost, 0%) / 10),
+    var(--diff-deletion)
+  );
+}
+
 /* The library's change-icon colors are tuned for dark canvases; light mode takes the app's darker tokens. */
 [data-change-icon="new"] {
   color: var(
