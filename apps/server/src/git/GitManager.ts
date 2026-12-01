@@ -3255,19 +3255,16 @@ export const make = Effect.gen(function* () {
       const context =
         input.context ??
         (yield* gitCore.prepareCommitContext(input.cwd, input.filePaths, {
-          includePatch: customCommit === null,
+          includePatch: customCommit === null || input.includeBranch === true,
         }));
       if (!context) {
         return null;
       }
 
-      if (customCommit) {
+      if (customCommit && !input.includeBranch) {
         return {
           subject: customCommit.subject,
           body: customCommit.body,
-          ...(input.includeBranch
-            ? { branch: sanitizeFeatureBranchName(customCommit.subject) }
-            : {}),
           commitMessage: formatCommitMessage(customCommit.subject, customCommit.body),
         };
       }
@@ -3303,11 +3300,12 @@ export const make = Effect.gen(function* () {
           ),
         );
 
+      const commit = customCommit ?? generated;
       return {
-        subject: generated.subject,
-        body: generated.body,
+        subject: commit.subject,
+        body: commit.body,
         ...(generated.branch !== undefined ? { branch: generated.branch } : {}),
-        commitMessage: formatCommitMessage(generated.subject, generated.body),
+        commitMessage: formatCommitMessage(commit.subject, commit.body),
       };
     },
   );

@@ -4037,44 +4037,56 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("adds repository commit instructions to the selected writing style", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      NodeFS.mkdirSync(NodePath.join(repoDir, ".t3code"));
-      NodeFS.writeFileSync(
-        NodePath.join(repoDir, ".t3code", "commit-message.md"),
-        "Prefix commits with the affected package.\n",
-      );
-      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello\npolicy\n");
-      let generatedPolicy: TextGeneration.CommitMessageGenerationInput["policy"] = undefined;
+  it.effect.each([undefined, "fix: preserve this message\n\nKeep this body."])(
+    "adds repository commit instructions with custom message %s",
+    (commitMessage) =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        NodeFS.mkdirSync(NodePath.join(repoDir, ".t3code"));
+        NodeFS.writeFileSync(
+          NodePath.join(repoDir, ".t3code", "commit-message.md"),
+          "Prefix commits with the affected package.\n",
+        );
+        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello\npolicy\n");
+        let generatedPolicy: TextGeneration.CommitMessageGenerationInput["policy"] = undefined;
 
-      const { manager } = yield* makeManager({
-        serverSettings: {
-          sourceControlWritingStyle: {
-            mode: "custom" as const,
-            customInstructions: "Use a direct tone.",
+        const { manager } = yield* makeManager({
+          serverSettings: {
+            sourceControlWritingStyle: {
+              mode: "custom" as const,
+              customInstructions: "Use a direct tone.",
+            },
           },
-        },
-        textGeneration: {
-          generateCommitMessage: (input) => {
-            generatedPolicy = input.policy;
-            return Effect.succeed({ subject: "Honor repository policy", body: "" });
+          textGeneration: {
+            generateCommitMessage: (input) => {
+              generatedPolicy = input.policy;
+              return Effect.succeed({
+                subject: "Honor repository policy",
+                body: "",
+                branch: "feature/repository-policy",
+              });
+            },
           },
-        },
-      });
-      yield* runStackedAction(manager, {
-        cwd: repoDir,
-        action: "commit",
-        splitCommits: false,
-        instructions: "Mention the migration.",
-      });
+        });
+        const result = yield* runStackedAction(manager, {
+          cwd: repoDir,
+          action: "commit",
+          splitCommits: false,
+          featureBranch: true,
+          ...(commitMessage ? { commitMessage } : {}),
+          instructions: "Mention the migration.",
+        });
 
-      expect(generatedPolicy).toMatchObject({
-        commitInstructions:
-          "Use a direct tone.\n\nMention the migration.\n\nPrefix commits with the affected package.",
-      });
-    }),
+        expect(result.branch.name).toBe("feature/repository-policy");
+        expect((yield* runGit(repoDir, ["log", "-1", "--format=%B"])).stdout.trim()).toBe(
+          commitMessage ?? "Honor repository policy",
+        );
+        expect(generatedPolicy).toMatchObject({
+          commitInstructions:
+            "Use a direct tone.\n\nMention the migration.\n\nPrefix commits with the affected package.",
+        });
+      }),
   );
 
   it.effect("keeps the indentation of a typed commit body's first line", () =>
