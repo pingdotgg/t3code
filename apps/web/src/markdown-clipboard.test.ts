@@ -407,6 +407,14 @@ describe("serializeRenderedMarkdownFragment", () => {
     expect(copied).toBe(
       "Write to support@example.com, [Support](mailto:support@example.com?subject=Help), [Support](mailto:support@example.com?subject=Help\\)) or the thread.",
     );
+    const nonAsciiUrl = new FakeElement("DIV").append(
+      new FakeElement("A", [], { href: "https://de.wikipedia.org/wiki/Stra%C3%9Fe" }).append(
+        new FakeText("https://de.wikipedia.org/wiki/Straße"),
+      ),
+    );
+    expect(serializeRenderedMarkdownFragment(asNode(nonAsciiUrl))).toBe(
+      "https://de.wikipedia.org/wiki/Straße",
+    );
     expect(
       elementsOf(readBack(copied))
         .filter((child) => child.tagName === "a")
