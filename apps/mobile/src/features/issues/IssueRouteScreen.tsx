@@ -6,6 +6,7 @@ import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import type {
   IssueComment,
+  IssueCommentAudience,
   IssueEvent,
   IssueEventReference,
   IssueLinkedPullRequest,
@@ -37,6 +38,7 @@ import { ANDROID_READING_MAX_WIDTH, CHAT_CONTENT_MAX_WIDTH } from "../../lib/lay
 import { relativeTime } from "../../lib/time";
 import { deriveBottomControlInsets, type NativeLayoutMetrics } from "../../lib/reserved-regions";
 import { NativeLayoutObserver } from "../../native/NativeLayoutObserver";
+import { useOpenThread } from "../threads/thread-inspector-navigation";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
@@ -308,7 +310,7 @@ function LinkedPullRequests(props: {
 /** The threads this issue is linked to, most recently active first; hidden while there are none. */
 function LinkedThreads(props: { readonly params: IssueParams; readonly host: string }) {
   const gt = useGT();
-  const navigation = useNavigation();
+  const openThread = useOpenThread();
   const { environmentId, input } = issueTarget(props.params);
   const listsThreads =
     useEnvironmentServerConfig(environmentId)?.environment.capabilities.issueLinkedThreads === true;
@@ -346,12 +348,7 @@ function LinkedThreads(props: { readonly params: IssueParams; readonly host: str
             accessibilityRole="button"
             accessibilityLabel={gt("Open thread {title}", { title })}
             onPress={() =>
-              navigation.dispatch(
-                StackActions.push("Thread", {
-                  environmentId: props.params.environmentId,
-                  threadId: thread.id,
-                }),
-              )
+              openThread({ environmentId: props.params.environmentId, threadId: thread.id })
             }
             className="flex-row items-center gap-2 rounded-2xl bg-grouped-card p-3 active:opacity-70"
           >
@@ -383,12 +380,23 @@ function IssueCommentCard(props: {
   const messages = useMessages();
   const { comment } = props;
   return (
-    <View className="gap-3 rounded-2xl bg-grouped-card p-3">
+    <View
+      className={
+        comment.internal
+          ? "gap-3 rounded-2xl border border-warning-border bg-warning p-3"
+          : "gap-3 rounded-2xl bg-grouped-card p-3"
+      }
+    >
       <View accessible accessibilityRole="header" className="flex-row items-center gap-2">
         <PullRequestAvatar actor={comment.author} size={22} />
         <Text className="min-w-0 flex-1 text-sm font-t3-medium" numberOfLines={1}>
           {comment.author?.login ?? gt("Unknown author")}
         </Text>
+        {comment.internal ? (
+          <Text className="text-2xs font-t3-medium text-warning-foreground">
+            {gt("Internal note")}
+          </Text>
+        ) : null}
         <Text className="text-2xs text-foreground-tertiary">
           {relativeTime(comment.createdAt, undefined, messages)}
         </Text>
@@ -587,9 +595,9 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
     });
     if (failure) setOlderCommentsError(gt("Older comments could not be read."));
   };
-  const submitComment = (body: string) =>
+  const submitComment = (body: string, audience?: IssueCommentAudience) =>
     access?.comment === true
-      ? run("comment", () => postComment({ ...target, input: { ...target.input, body } }))
+      ? run("comment", () => postComment({ ...target, input: { ...target.input, body, audience } }))
       : Promise.resolve(false);
   const moveTo = (state: string) =>
     void run("state", () => setState({ ...target, input: { ...target.input, state } }));
@@ -779,7 +787,11 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                           onPress={() => void loadOlder()}
                         />
                       ) : null}
-                      {timeline.length === 0 ? (
+                      {detail.commentsUnavailable ? (
+                        <Text className="text-sm text-foreground-muted">
+                          <T>Comments could not be loaded.</T>
+                        </Text>
+                      ) : timeline.length === 0 ? (
                         <Text className="text-sm text-foreground-muted">
                           <T>Nothing has happened here yet.</T>
                         </Text>
@@ -812,9 +824,11 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
               >
                 <IssueCommentComposer
                   ownerKey={`issue-comment:${issueParamsKey(params)}`}
+                  environmentId={target.environmentId}
+                  issueUrl={detail.url}
                   label={issue?.displayKey ?? params.issueKey}
                   blocked={commentBlocked}
-                  posting={busy === "comment"}
+                  audiences={detail.commentAudiences === true}
                   bottomInset={composerBottomInset}
                   contentMaxWidth={contentMaxWidth}
                   onSubmit={submitComment}
