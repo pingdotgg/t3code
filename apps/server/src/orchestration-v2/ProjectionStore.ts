@@ -5120,6 +5120,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               item.payload_json AS failure_payload_json,
               json_extract(r.payload_json, '$.modelSelection.model') AS run_model,
               json_extract(t.payload_json, '$.modelSelection.model') AS thread_model,
+              json_extract(r.payload_json, '$.providerInstanceId') AS run_instance,
               COALESCE(
                 json_extract(item.payload_json, '$.failure.resetAt'),
                 CASE
@@ -5206,6 +5207,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     ${booleanInt(options.includeEarlyArmed ?? false)}
                     AND c.limit_recovery_wait_for_reset <> 1
                     AND c.thread_model IS c.run_model
+                    AND json_extract(c.payload_json, '$.providerInstanceId') IS c.run_instance
                     AND (
                       c.snoozed_until IS NULL
                       OR julianday(c.snoozed_until) <= julianday(${nowIso})
@@ -5213,6 +5215,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         c.limit_recovery_snooze = 1
                         AND julianday(c.snoozed_until) = julianday(c.limit_recovery_reset_at)
                       )
+                    )
+                    AND NOT EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_threads parent
+                      WHERE json_extract(c.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                        AND parent.thread_id = json_extract(c.payload_json, '$.lineage.parentThreadId')
+                        AND (
+                          json_extract(parent.payload_json, '$.settledOverride') = 'settled'
+                          OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
+                          OR parent.deleted_at IS NOT NULL
+                        )
                     )
                   )
                 )

@@ -449,6 +449,13 @@ describe("limitRecoveryCommand early allowance restoration", () => {
     assert(rearm?.type === "thread.metadata.update");
     assert.equal(rearm.limitRecovery?.resetAt, shiftedResetAt);
     assert.isTrue(rearm.limitRecovery?.autoResume);
+    // A revised deadline found after long downtime still re-arms instead of being dropped.
+    const longAfter =
+      Date.parse(shiftedResetAt) + UsageLimitRecoveryWorker.MAX_OVERDUE_ARM_MS + 60_000;
+    assert(
+      limitRecoveryCommand(shiftedThread, false, longAfter, false)?.type ===
+        "thread.metadata.update",
+    );
 
     const offsetThread = armedThread({
       usageLimitResetAt: resetAt.replace("Z", "+00:00"),

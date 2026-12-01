@@ -9506,6 +9506,19 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json = json_set(payload_json, '$.modelSelection.model', ${modelSelection.model})
         WHERE thread_id = ${threadId}`;
+      // So does moving the thread to another provider instance.
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.providerInstanceId', 'other-instance')
+        WHERE thread_id = ${threadId}`;
+      assert.isUndefined(
+        (yield* store.getLimitRecoveryCandidates({
+          ...recoveryOptions,
+          includeEarlyArmed: true,
+        })).find((row) => row.id === threadId),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.providerInstanceId', ${providerInstanceId})
+        WHERE thread_id = ${threadId}`;
 
       // Limit-owned snooze stays eligible for early recovery; a manual snooze is held back.
       yield* sql`UPDATE orchestration_v2_projection_threads

@@ -7646,13 +7646,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const failedAtMs = run
         ? DateTime.toEpochMillis(run.completedAt ?? run.requestedAt)
         : Number.NaN;
-      const earlyModelMismatch =
+      const earlyTargetMismatch =
         isEarly &&
         command.createdBy === "agent" &&
         command.creationSource === "server" &&
         recovery?.waitForReset !== true &&
         run != null &&
-        projection.thread.modelSelection.model !== run.modelSelection.model;
+        (projection.thread.modelSelection.model !== run.modelSelection.model ||
+          projection.thread.providerInstanceId !== run.providerInstanceId);
       const earlyAllowed =
         isEarly &&
         command.createdBy === "agent" &&
@@ -7703,7 +7704,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(recovery?.autoResume &&
             recovery.requestId === command.usageLimitRecoveryRequestId &&
             recovery.runId === command.usageLimitContinuationOfRunId &&
-            (blockedBySnooze || earlyModelMismatch)
+            (blockedBySnooze || earlyTargetMismatch)
               ? { limitRecovery: { ...recovery, requestId: command.commandId } }
               : {}),
           },

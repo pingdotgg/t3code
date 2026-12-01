@@ -203,7 +203,7 @@ export function limitRecoveryCommand(
       recovery?.runId === thread.latestRunId && recovery.waitForReset === true;
     const targetAutoResume = revisingWaitForReset ? recovery.autoResume : autoResume;
     const targetSnooze = revisingWaitForReset ? recovery.snooze === true : snooze;
-    if (nowMs - resetMs > MAX_OVERDUE_ARM_MS) return null;
+    if (!revisingWaitForReset && nowMs - resetMs > MAX_OVERDUE_ARM_MS) return null;
     if (!targetAutoResume && (!targetSnooze || resetMs <= nowMs)) return null;
     return {
       type: "thread.metadata.update",
