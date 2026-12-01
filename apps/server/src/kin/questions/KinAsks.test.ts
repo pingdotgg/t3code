@@ -2030,3 +2030,74 @@ it.effect("a host-made ask may state its own expiry within thirty days; an agent
     assert.lengthOf(yield* sql`SELECT 1 FROM kin_asks`, 2);
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect(
+  "a card Kin asks may tell one agent of an answer, in its home chat only, and of nothing else",
+  () =>
+    Effect.gen(function* () {
+      const { asks, chat, open, direct, sql } = yield* seed();
+      const told = sql<{ key: string; chatId: string | null }>`SELECT dedupe_key AS key,
+          json_extract(json, '$.chatId') AS "chatId" FROM kin_events
+        WHERE org_id = ${orgId} AND dedupe_key LIKE 'ask:%' ORDER BY rowid`;
+      const telling = (about: string, clientId: string, more: object = {}) =>
+        asks.open({
+          source: "host",
+          orgId,
+          agentId,
+          to: zoya.personId,
+          about: [about],
+          clientId,
+          tellOnAnswer: agentId,
+          ...more,
+          render: () => ({
+            question: `Is ${about} still on track?`,
+            options: [{ label: "Yes" }, { label: "No" }],
+          }),
+        });
+      const answered = yield* telling("P-40", "answered");
+      const mooted = yield* telling("P-41", "mooted");
+      const lapsed = yield* telling("P-42", "lapsed");
+      const closed = yield* telling("P-43", "closed");
+      const { chatId: home, widget } = yield* asks.read(answered.askId, [zoya]);
+      const [times] = yield* sql<{ due: number; expires: number }>`SELECT due_at AS due,
+          expires_at AS expires FROM kin_asks WHERE ask_id = ${lapsed.askId}`;
+      // Due, a moot, an expiry and the host's own close tell nobody.
+      yield* asks.due(orgId, times!.due);
+      yield* asks.moot({ orgId, reason: { kind: "record", key: "P-41", state: "done" } });
+      yield* asks.close({ orgId, askId: closed.askId, text: "Settled by phone." });
+      yield* asks.expire(orgId, times!.expires - 1);
+      assert.deepStrictEqual(yield* told, []);
+      // Her answer wakes Finance once, in her chat with it, with what an answer carries.
+      yield* chat.act(zoya, tap(widget));
+      assert.deepStrictEqual(yield* told, [
+        { key: `ask:${answered.askId}:answered`, chatId: home },
+      ]);
+      assert.strictEqual(
+        yield* askTurnText({
+          orgId,
+          agentId,
+          askId: answered.askId,
+          chatId: home,
+          ending: "answered",
+        }),
+        `Zoya answered "Is P-40 still on track?": Yes.`,
+      );
+      yield* asks.expire(orgId, times!.expires);
+      assert.lengthOf(yield* told, 1);
+      // Still Kin's own: not in the agent's lines, and not found by its tools.
+      assert.deepStrictEqual(yield* openAskLines({ orgId, agentId, chatId: home }), []);
+      // Only the agent whose chat holds it, only on a card no agent asked, only from the host.
+      for (const more of [{ tellOnAnswer: "another-agent" }, { askerChatId: direct.chatId }])
+        assert.propertyVal(
+          yield* Effect.flip(telling("P-44", `refused-${JSON.stringify(more)}`, more)),
+          "reason",
+          "invalid_state",
+        );
+      assert.propertyVal(
+        yield* Effect.flip(open({ clientId: "agent-tells", tellOnAnswer: agentId } as never)),
+        "reason",
+        "invalid_state",
+      );
+      void mooted;
+    }).pipe(Effect.provide(layer)),
+);

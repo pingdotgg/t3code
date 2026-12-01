@@ -103,6 +103,11 @@ type Open = {
       readonly outside?: string;
       /** When it stops taking answers, if not due + 7 days: at most `HOST_LIFE_MAX_MS` from now. */
       readonly expiresAt?: number;
+      /**
+       * On a card Kin asks for itself: the one agent told when a person answers it, in the card's
+       * home chat, as an agent's ask is answered. Never of due, expiry, moot or the host's close.
+       */
+      readonly tellOnAnswer?: KinAgentId;
       /** Trusted server renderer: no turn payload may be captured here. */
       readonly render: () => CardContent;
     } & { readonly [K in keyof CardContent]?: never })
@@ -142,7 +147,7 @@ export type MootInput = {
 type AskRow = {
   orgId: KinOrgId;
   /** Who made it: an agent's tool, the host for an agent, or Kin for itself (`kin`). */
-  source: "agent" | "host" | "kin";
+  source: "agent" | "host" | "kin" | "kin-told";
   askId: KinAskId;
   agentId: KinAgentId;
   askerChatId: KinChatId;
@@ -225,9 +230,16 @@ type ToolRequest = Request & AgentSource & { readonly toolInput: unknown };
 const kinOwn = (input: Open | ToolRequest) =>
   input.source === "host" && input.askerChatId === undefined;
 /** Who made an ask: an agent's tool, the host for an agent, or Kin for itself. */
-const makerOf = (input: Open | ToolRequest) => (kinOwn(input) ? ("kin" as const) : input.source);
+const makerOf = (input: Open | ToolRequest) =>
+  kinOwn(input)
+    ? "tellOnAnswer" in input && input.tellOnAnswer !== undefined
+      ? ("kin-told" as const)
+      : ("kin" as const)
+    : input.source;
 /** Asks an agent's context lists: its own and the host's for it, never Kin's own cards. */
-const agentsOwn = `json_extract(request_key, '$[0]') <> 'kin'`;
+const agentsOwn = `json_extract(request_key, '$[0]') IN ('agent', 'host')`;
+/** Asks whose answer an agent may be woken with: its own, the host's for it, and Kin's that tell it. */
+const tellsAgent = `json_extract(request_key, '$[0]') <> 'kin'`;
 /** Asks an agent's tools may close or answer: only those its own tool made. */
 const madeByAgent = `json_extract(request_key, '$[0]') = 'agent'`;
 
@@ -374,7 +386,7 @@ const make = Effect.gen(function* () {
     // No agent asked Kin's own card, so none is told of it. The one named exception is not the
     // ask's: an action its tap runs may change a record an agent holds, and that agent hears its
     // record changed (which record, by whom), as when a person changes it in Tasks; never the card.
-    if (row.source === "kin") return;
+    if (row.source === "kin" || (row.source === "kin-told" && ending !== "answered")) return;
     if (Option.isNone(queue)) return yield* unavailable;
     const { enqueue } = queue.value;
     const outside = yield* storedStamp(row.orgId, askStampKey(row.askId));
@@ -657,6 +669,10 @@ const make = Effect.gen(function* () {
     const kin = kinOwn(input);
     if (input.source !== "agent" && (input.source !== "host" || typeof input.render !== "function"))
       return yield* notAllowed;
+    // Only Kin's own card names an agent to tell, and only the one whose chat holds the card.
+    const tell = "tellOnAnswer" in input ? input.tellOnAnswer : undefined;
+    if (tell !== undefined && (!kin || tell !== agentId))
+      return yield* invalid("Only the agent whose chat holds Kin's own card is told its answer.");
     const { outside, privatePerson } =
       input.source === "agent"
         ? yield* agentSource(input)
@@ -720,7 +736,9 @@ const make = Effect.gen(function* () {
     // Kin's own cards never count against an agent's five.
     const counted = sql`AND ${sql.literal(agentsOwn)}`;
     // An ask replaces only asks made the same way: no agent's ask replaces a host-made card.
-    const sameMaker = sql`AND json_extract(request_key, '$[0]') = ${makerOf(input)}`;
+    const sameMaker = kin
+      ? sql`AND json_extract(request_key, '$[0]') IN ('kin', 'kin-told')`
+      : sql`AND json_extract(request_key, '$[0]') = ${makerOf(input)}`;
     // Only a dismissal the caller may know of answers it: anything else is as if it never was.
     if (about.length > 0) {
       const [dismissed] = yield* sql<{ until: number }>`SELECT ended_at + ${7 * DAY_MS} AS until
@@ -1359,7 +1377,7 @@ export const askTurnText = Effect.fn("KinAsks.turnText")(function* (input: {
   const sql = yield* SqlClient.SqlClient;
   const [row] = yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
     WHERE org_id = ${input.orgId} AND ask_id = ${input.askId} AND agent_id = ${input.agentId}
-      AND ${sql.literal(agentsOwn)} AND (chat_id = ${input.chatId} OR asker_chat_id = ${input.chatId})
+      AND ${sql.literal(tellsAgent)} AND (chat_id = ${input.chatId} OR asker_chat_id = ${input.chatId})
       AND EXISTS (SELECT 1 FROM kin_chats c JOIN kin_chat_members m
         ON c.org_id = m.org_id AND c.chat_id = m.chat_id
         WHERE c.org_id = ${input.orgId} AND c.chat_id = ${input.chatId}
