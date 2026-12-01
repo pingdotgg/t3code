@@ -1784,11 +1784,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
                     !isWoke && "group-any-hover/sidebar-row:opacity-0",
                     // Snooze and Settle are wider than the time, so they take its place instead of
-                    // covering the title.
-                    showSnoozeButton &&
+                    // covering the title. Hidden, it must not take their clicks.
+                    variantAction === "settle" &&
+                      showSnoozeButton &&
                       !isWoke &&
-                      "group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0",
-                    snoozeMenuOpen && "absolute right-0 opacity-0",
+                      "group-any-hover/sidebar-row:pointer-events-none group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0",
+                    snoozeMenuOpen && "pointer-events-none absolute right-0 opacity-0",
                   )}
                 >
                   {pendingSync ? (
@@ -1889,7 +1890,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 ) : (
                   <span
                     className={cn(
-                      "pointer-events-none absolute inset-y-0 right-0 -mr-2 flex items-stretch opacity-0 transition-opacity has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
+                      "pointer-events-none absolute inset-y-0 right-0 -mr-2 flex items-stretch self-stretch opacity-0 transition-opacity has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
                       (isWoke || showSnoozeButton) && "group-any-hover/sidebar-row:static",
                       showSnoozeButton && "has-[:focus-visible]:static",
                       snoozeMenuOpen && "pointer-events-auto static opacity-100",

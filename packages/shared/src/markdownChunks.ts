@@ -208,7 +208,9 @@ const LINK_TITLE_START = /^[ \t]*(["'(])/;
 const SHARED_DEFINITIONS_MAX_CHARS = 16 * 1024;
 const SHARED_FOOTNOTES_MAX_CHARS = 64 * 1024;
 const FOOTNOTE_DEFINITION_START = /^ {0,3}\[\^([^\s[\]]+)\]:/;
-const FOOTNOTE_CONTINUATION_INDENT = /^(?: {4}|\t)/;
+const FOOTNOTE_CONTINUATION_INDENT = /^(?: {4}| {0,3}\t)/;
+// Narrower than continuations: list state only clears on lines this does not match.
+const BODY_CODE_INDENT = /^(?: {4}|\t)/;
 const LIST_ITEM_START = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|\r?$)/;
 const FOOTNOTE_BLOCK_INTERRUPT = /^ {0,3}(?:>|[-*+](?:[ \t]|\r?$)|\d{1,9}[.)](?:[ \t]|\r?$))/;
 const definitionParser = unified().use(remarkParse);
@@ -697,7 +699,7 @@ function splitMarkdownBlocks(
         else if (cutPoint) heldCut = lineIndex;
 
         if (isBodyLine !== null && !BLANK_LINE.test(line)) {
-          if (!FOOTNOTE_CONTINUATION_INDENT.test(line)) {
+          if (!BODY_CODE_INDENT.test(line)) {
             inIndentedCode = false;
             inList = LIST_ITEM_START.test(line) || (inList && !afterBlankLine);
           } else if (!inList && (first || afterBlankLine || afterHeading)) {
