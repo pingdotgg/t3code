@@ -13293,5 +13293,7 @@
   "5fa1bf9356566f49": "Abra o chat de onde veio esta captura e tente novamente.",
   "fe58cbefbe807434": "Tente novamente ou remova os uploads de arquivos que falharam antes de guardar este prompt",
   "987dc6b9898eff50": "Execução do fluxo de trabalho",
-  "cc33fdbe7deb587e": "Selecione uma execução primeiro"
+  "cc33fdbe7deb587e": "Selecione uma execução primeiro",
+  "e3588d60727537d6": "Não foi possível mover a mensagem da fila para o stash",
+  "4cc9772e657ae667": "A mensagem ainda está na fila."
 }
