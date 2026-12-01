@@ -1,13 +1,18 @@
 import type { NavigationState, PartialState } from "@react-navigation/native";
 import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
 
-import { updateLinkedRoute } from "../../lib/appLinking";
+import { findLinkedRoute, updateLinkedRoute } from "../../lib/appLinking";
 
 export const PAIRING_APP_LINK_PATH = "pair";
 export const PAIRING_APP_LINK_ROUTE = "PairingAppLink";
+const pairingRoutes = [PAIRING_APP_LINK_ROUTE];
+
+let nextInvitationId = 0;
+// Credentials live only in memory, never in navigation state or a route/component key.
+let invitation: { readonly id: number; readonly url: string; opened: boolean } | undefined;
 
 function httpUrl(value: string): URL | undefined {
-  if (!/^https?:\/\//i.test(value) || /[\\\s]/.test(value)) return undefined;
+  if (!/^https?:\/\//i.test(value) || /[\\\s\p{Cc}]/u.test(value)) return undefined;
   try {
     const url = new URL(value);
     return !url.username && !url.password && url.hostname ? url : undefined;
@@ -16,9 +21,7 @@ function httpUrl(value: string): URL | undefined {
   }
 }
 
-function parsePairingRequest(search: string): { host: string; pairingUrl: string } | undefined {
-  const [value, ...duplicates] = new URLSearchParams(search).getAll("pairingUrl");
-  if (!value || duplicates.length > 0) return undefined;
+function canonicalPairingUrl(value: string): URL | undefined {
   const link = httpUrl(value);
   if (!link || (link.pathname !== "/pair" && link.pathname !== "/")) return undefined;
 
@@ -32,23 +35,55 @@ function parsePairingRequest(search: string): { host: string; pairingUrl: string
     ...link.searchParams.getAll("token"),
   ];
   if (!token || /[\s\p{Cc}]/u.test(token) || extraTokens.length > 0) return undefined;
-
-  return {
-    host: host.origin,
-    pairingUrl: setPairingTokenOnUrl(new URL(host.origin), token).href,
-  };
+  return setPairingTokenOnUrl(new URL(host.origin), token);
 }
 
-export function pairingAppLinkState(
+export function resolvePairingAppLinkInvitation(id: unknown) {
+  if (invitation === undefined || invitation.id !== id) return null;
+  const target = canonicalPairingUrl(invitation.url);
+  return target === undefined
+    ? null
+    : { id: invitation.id, host: target.origin, pairingUrl: target.href };
+}
+
+export function isCurrentPairingAppLinkInvitation(id: number): boolean {
+  return invitation?.id === id;
+}
+
+export function trackPairingAppLinkNavigation(state: NavigationState | undefined): void {
+  if (invitation === undefined) return;
+  const route = state?.routes[state.index];
+  if (
+    route?.name === PAIRING_APP_LINK_ROUTE &&
+    (route.params as { invitationId?: number } | undefined)?.invitationId === invitation.id
+  ) {
+    invitation.opened = true;
+  } else if (invitation.opened) {
+    invitation = undefined;
+  }
+}
+
+export function parsePairingAppLinkNavigation(
   path: string,
   getState: (path: string) => PartialState<NavigationState> | undefined,
-): PartialState<NavigationState> | undefined {
+) {
   const match = /^\/*pair\/?(?:\?([^#]*))?(#.*)?$/.exec(path);
-  if (!match) return undefined;
-  const target = match[2] === undefined ? parsePairingRequest(match[1] ?? "") : undefined;
-  // Parse only the route name: React Navigation records the input path on the route.
-  return updateLinkedRoute(getState(PAIRING_APP_LINK_PATH), [PAIRING_APP_LINK_ROUTE], (route) => ({
-    ...route,
-    ...(target === undefined ? {} : { params: target }),
-  }));
+  // React Navigation normalizes path spellings and copies the raw query into params and path.
+  const state = getState(match ? PAIRING_APP_LINK_PATH : path);
+  if (!findLinkedRoute(state, pairingRoutes)) return { state, pairing: false };
+
+  const values = new URLSearchParams(match?.[1] ?? "").getAll("pairingUrl");
+  const target =
+    match && match[2] === undefined && values.length === 1
+      ? canonicalPairingUrl(values[0]!)
+      : undefined;
+  invitation = target && { id: ++nextInvitationId, url: target.href, opened: false };
+  return {
+    pairing: true,
+    state: updateLinkedRoute(state, pairingRoutes, (route) => ({
+      ...route,
+      path: PAIRING_APP_LINK_PATH,
+      params: { invitationId: invitation?.id ?? null },
+    })),
+  };
 }

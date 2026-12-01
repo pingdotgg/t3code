@@ -35,6 +35,10 @@ import {
   pairingLinksAllowed,
 } from "./devAutoConnect";
 import { linkedEnvironmentPrefillAtom } from "./linkedEnvironmentPrefill";
+import {
+  isCurrentPairingAppLinkInvitation,
+  resolvePairingAppLinkInvitation,
+} from "./pairingAppLink";
 import { splitEnvironmentSections } from "./environmentSections";
 import { leaveSettingsPage } from "../settings/settings-navigation";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
@@ -70,11 +74,12 @@ export function ConnectionsNewRouteScreen({
 
 export function PairingAppLinkRouteScreen({
   route,
-}: StaticScreenProps<{ readonly host: string; readonly pairingUrl: string } | undefined>) {
-  const target = route.params ?? null;
+}: StaticScreenProps<{ readonly invitationId: number | null } | undefined>) {
+  const focused = useIsFocused();
+  const target = focused ? resolvePairingAppLinkInvitation(route.params?.invitationId) : null;
   return (
     <PairingForm
-      key={target?.host ?? ""}
+      key={target?.id ?? "invalid"}
       routePairingUrl=""
       routeFor={undefined}
       linked={null}
@@ -92,7 +97,7 @@ function PairingForm({
   readonly routePairingUrl: string;
   readonly routeFor: EnvironmentId | undefined;
   readonly linked: { readonly label: string; readonly host: string | null } | null;
-  readonly confirmation?: { readonly host: string; readonly pairingUrl: string } | null;
+  readonly confirmation?: ReturnType<typeof resolvePairingAppLinkInvitation>;
 }) {
   const gt = useGT();
   const { connectionPairingUrl, onChangeConnectionPairingUrl, onConnectPress } =
@@ -191,14 +196,21 @@ function PairingForm({
     }
   };
 
+  const isCurrentConfirmation = () =>
+    confirmation === undefined ||
+    (confirmation !== null &&
+      navigation.isFocused() &&
+      isCurrentPairingAppLinkInvitation(confirmation.id));
+
   const handleSubmit = async () => {
-    if (connectDisabled) return;
+    if (connectDisabled || !isCurrentConfirmation()) return;
     const pairingUrl = confirmation?.pairingUrl ?? buildPairingUrl(hostInput, codeInput);
     setOwnAttempt(true);
     setSubmitError(null);
     setIsSubmitting(true);
     if (confirmation === undefined) onChangeConnectionPairingUrl(pairingUrl);
     const outcome = await onConnectPress(pairingUrl, routeFor);
+    if (!isCurrentConfirmation()) return;
     setIsSubmitting(false);
     setSubmitError(outcome.error);
     void Haptics.notificationAsync(
