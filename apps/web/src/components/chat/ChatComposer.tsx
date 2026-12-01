@@ -133,6 +133,7 @@ import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
 import {
   type QueuedAttachmentContextBinding,
   reconcileAttachmentContextReferences,
+  reconcileRetainedNotes,
   reconcileRetainedRecords,
   useRetainedContextPayloads,
 } from "./composerContextUndo";
@@ -186,6 +187,7 @@ import {
 import {
   ComposerContextActionsContext,
   composerContextRecordsFromDraft,
+  composerNoteContextsFromDraft,
 } from "../composerContextPresentation";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import {
@@ -804,6 +806,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerThreadContexts = attachmentDraft.threadContexts;
   const composerEnvironmentContexts = composerDraft.environmentContexts;
   const composerSlackContexts = composerDraft.slackContexts;
+  const composerNoteContexts = attachmentDraft.noteContexts;
   const {
     pendingSnapShotAnimations,
     pendingSnapShotIds,
@@ -906,6 +909,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     environmentId,
     uploadsByImageId,
   });
+  const composerNoteContextsById = composerNoteContextsFromDraft(composerNoteContexts);
   const needsReattachFileCount = composerFiles.filter(composerFileNeedsReattach).length;
   const fileStagingLimit = fileAttachmentStagingLimit({
     attachmentUploadsCapabilityKnown,
@@ -1491,6 +1495,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   const addComposerDraftThreadContexts = useComposerDraftStore((store) => store.addThreadContexts);
   const addComposerDraftNoteContexts = useComposerDraftStore((store) => store.addNoteContexts);
+  const setComposerDraftNoteContexts = useComposerDraftStore((store) => store.setNoteContexts);
   const setComposerDraftThreadContexts = useComposerDraftStore((store) => store.setThreadContexts);
   const addComposerDraftEnvironmentContexts = useComposerDraftStore(
     (store) => store.addEnvironmentContexts,
@@ -1921,6 +1926,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     if (slacks.changed) {
       setComposerDraftSlackContexts(composerDraftTarget, slacks.next);
+    }
+
+    const notes = reconcileRetainedNotes({
+      referencedContextIds: referenced,
+      live: composerNoteContexts,
+      retained: retained.notes,
+    });
+    if (notes.changed) {
+      setComposerDraftNoteContexts(attachmentDraftTarget, notes.next);
     }
 
     for (const comment of composerReviewComments) {
@@ -4219,6 +4233,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     value={activePendingProgress ? activePendingProgress.customAnswer : prompt}
                     cursor={composerCursor}
                     contextRecords={composerContextRecords}
+                    noteContexts={composerNoteContextsById}
                     buildContextClipboardFragment={buildContextClipboardFragmentStable}
                     importContextFragment={importContextFragmentStable}
                     skills={selectedProviderSkills}
