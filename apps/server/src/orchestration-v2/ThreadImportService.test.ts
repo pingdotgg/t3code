@@ -6,6 +6,7 @@ import {
   EventId,
   type OrchestrationV2AppThread,
   type OrchestrationV2ServerCommand,
+  OrchestratorMcpFailure,
   ProjectId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   ProviderInstanceId,
@@ -82,6 +83,8 @@ const layerFor = (
   dispatched: Ref.Ref<ReadonlyArray<Command>>,
   options: {
     readonly rejectContinuation?: boolean;
+    /** While positive, a `message.dispatch` is rejected, and it counts down. */
+    readonly rejectMessages?: Ref.Ref<number>;
     readonly departure?: Effect.Success<
       ReturnType<HandoffImport.HandoffImport["Service"]["departure"]>
     >;
@@ -98,7 +101,12 @@ const layerFor = (
             dispatch: (command) =>
               Ref.update(dispatched, (seen) => [...seen, command]).pipe(
                 Effect.andThen(
-                  options.rejectContinuation === true
+                  command.type === "message.dispatch" && options.rejectMessages !== undefined
+                    ? Ref.getAndUpdate(options.rejectMessages, (left) => Math.max(0, left - 1))
+                    : Effect.succeed(0),
+                ),
+                Effect.andThen((rejectingMessage) =>
+                  options.rejectContinuation === true || rejectingMessage > 0
                     ? Effect.fail(
                         new OrchestratorDispatchError({
                           commandId: command.commandId,
@@ -253,7 +261,7 @@ const returnRequest = {
   ...request,
   source: returnSource,
   projectId: laptopProject,
-  linkOrigin: { sessionId: "session-box", label: "RuCode · Box" },
+  linkOrigin: { sessionId: "session-box", label: "RuCode · Box", access: "full-access" as const },
   messages: boxWork,
   continuationPrompt: "RETURN_PROMPT: finish up here.",
 };
@@ -577,4 +585,121 @@ it.effect.each([
         assert.equal((yield* Ref.get(seen)).length, departure._tag === "Left" ? 2 : 1);
       }).pipe(Effect.provide(layerFor(dispatched, { departure })));
     }),
+);
+
+it.effect("a return refused before its checkout changed tells the sender nothing was created", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<Command>>([]);
+    const seen = yield* Ref.make<ReadonlyArray<Returning>>([]);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      yield* writeDepartedThread();
+      // What HandoffImport reports when the work coming back builds on commits this side lacks.
+      const lacksBase = Effect.gen(function* () {
+        yield* Ref.update(seen, (all) => [...all, null]);
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "This checkout lacks the commits the handoff builds on, even after fetching.",
+        });
+      });
+
+      const refused = yield* imports
+        .importThread({ ...returnRequest, bundle, workspace: lacksBase })
+        .pipe(Effect.flip);
+
+      // The sender may release its copy only on a refusal that opens this way.
+      assert.equal(refused._tag, "OrchestratorMcpFailure");
+      if (refused._tag !== "OrchestratorMcpFailure") return;
+      assert.equal(refused.code, "invalid_request");
+      assert.isTrue(refused.message.startsWith(ThreadImportService.REFUSED_BEFORE_WRITE));
+      assert.equal((yield* Ref.get(seen)).length, 1);
+      const original = yield* projections.getThreadShell(originalId);
+      assert.equal(original?.handoff?.state, "departed");
+      const commands = yield* Ref.get(dispatched);
+      assert.isFalse(commands.some((command) => command.type === "thread.handoff.update"));
+      assert.equal(returnMessages(commands, originalId).length, 0);
+    }).pipe(Effect.provide(layerFor(dispatched, { departure: leftAsItWas })));
+  }),
+);
+
+it.effect("a return whose message cannot start is not confirmed, and asking again sends it", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<Command>>([]);
+    const seen = yield* Ref.make<ReadonlyArray<Returning>>([]);
+    const rejectMessages = yield* Ref.make(1);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      yield* writeDepartedThread();
+      const workspace = recordingWorkspace(seen);
+
+      const failed = yield* imports
+        .importThread({ ...returnRequest, bundle, workspace })
+        .pipe(Effect.flip);
+
+      // The thread here is live again: the sender must neither take its copy back nor call the
+      // move done, which only an unknown outcome gives.
+      assert.equal(failed._tag, "OrchestratorMcpFailure");
+      assert.equal(
+        failed._tag === "OrchestratorMcpFailure" ? failed.code : "",
+        "orchestration_error",
+      );
+      const first = yield* Ref.get(dispatched);
+      assert.equal(first.filter((command) => command.type === "thread.handoff.update").length, 1);
+
+      const retried = yield* imports.importThread({ ...returnRequest, bundle, workspace });
+      assert.deepEqual(retried, {
+        threadId: originalId,
+        projectId: laptopProject,
+        created: false,
+        runId: RunId.make("run:returned"),
+      });
+      const sent = returnMessages(yield* Ref.get(dispatched), originalId);
+      assert.equal(sent.length, 2);
+      assert.equal(sent[1]?.commandId, sent[0]?.commandId);
+      assert.equal((yield* Ref.get(seen)).length, 1);
+    }).pipe(Effect.provide(layerFor(dispatched, { departure: leftAsItWas, rejectMessages })));
+  }),
+);
+
+it.effect("a return over a link below full access leaves the thread it left alone", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<Command>>([]);
+    const seen = yield* Ref.make<ReadonlyArray<Returning>>([]);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      yield* writeDepartedThread();
+      // Any link can name the box's thread; this one was paired at limited access.
+      const limited = {
+        sessionId: "session-elsewhere",
+        label: "RuCode · Elsewhere",
+        access: "auto" as const,
+      };
+
+      const landed = yield* imports.importThread({
+        ...returnRequest,
+        linkOrigin: limited,
+        bundle,
+        workspace: recordingWorkspace(seen),
+      });
+
+      assert.notEqual(landed.threadId, originalId);
+      assert.isTrue(landed.created);
+      // Its checkout was never asked to change, and the work landed elsewhere.
+      assert.deepEqual(
+        (yield* Ref.get(seen)).map((returning) => returning?._tag),
+        ["FreshBranch"],
+      );
+      const original = yield* projections.getThreadShell(originalId);
+      assert.equal(original?.handoff?.state, "departed");
+      const commands = yield* Ref.get(dispatched);
+      assert.isFalse(commands.some((command) => command.type === "thread.handoff.update"));
+      assert.equal(returnMessages(commands, originalId).length, 0);
+      // What arrives is held to that link, like any other thread it moves here.
+      const arrived = yield* projections.getThreadProjection(landed.threadId);
+      assert.deepEqual(arrived.thread.linkOrigin, limited);
+      assert.include(arrived.messages.at(-1)?.text ?? "", "RuCode · Elsewhere");
+    }).pipe(Effect.provide(layerFor(dispatched, { departure: leftAsItWas })));
+  }),
 );

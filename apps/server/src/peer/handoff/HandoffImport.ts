@@ -107,11 +107,15 @@ const make = Effect.gen(function* () {
           })
           .pipe(
             Effect.mapError((error) => {
-              if (error._tag !== "HandoffCheckoutChangedError") return toFailure(error);
+              const reason =
+                error._tag === "HandoffCheckoutChangedError"
+                  ? error.reason
+                  : error._tag === "HandoffBranchDivergedError"
+                    ? "the work coming back was rewritten and no longer builds on the commit it left from"
+                    : undefined;
+              if (reason === undefined) return toFailure(error);
               keepUpload = true;
-              return new ThreadImportService.ReturningCheckoutChangedError({
-                reason: error.reason,
-              });
+              return new ThreadImportService.ReturningCheckoutChangedError({ reason });
             }),
           );
         return {

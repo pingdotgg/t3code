@@ -401,8 +401,12 @@ const make = Effect.gen(function* () {
       return yield* new HandoffTooLargeError({ bundleBytes });
     }
     // Kept for a return, which compares the checkout against it. Written only once the move
-    // is certain to go: a failed repack must not replace the departure an earlier try left.
-    yield* git(input.cwd, ["update-ref", handoffRef(input.handoffId, "left"), snapshot]);
+    // is certain to go, and only by its first pack: a retry may find the other side already
+    // holding the earlier snapshot, so it must not replace the departure an earlier try left.
+    const left = handoffRef(input.handoffId, "left");
+    if (!(yield* ok(input.cwd, ["rev-parse", "--verify", "--quiet", left]))) {
+      yield* git(input.cwd, ["update-ref", left, snapshot, ""]);
+    }
     const remote = yield* git(input.cwd, ["remote", "get-url", "origin"], {
       allowNonZeroExit: true,
     });
@@ -640,18 +644,24 @@ const make = Effect.gen(function* () {
             reason: "the snapshot taken when the thread left is gone",
           });
         }
-        if ((yield* out(checkout, ["rev-parse", "HEAD"])) !== departure.tip) {
-          return yield* new HandoffCheckoutChangedError({ reason: "HEAD moved" });
-        }
-        // The trees, not the commits: a retried departure packs again with a new commit time.
         const leftTree = yield* out(checkout, ["rev-parse", `${departure.snapshot}^{tree}`]);
-        const nowTree = yield* workingTree(checkout, input.handoffId, { requirePortable: false });
-        if (nowTree !== leftTree) {
-          return yield* new HandoffCheckoutChangedError({
-            reason: "uncommitted changes since the thread left",
+        const requireUntouched = Effect.gen(function* () {
+          if ((yield* out(checkout, ["rev-parse", "HEAD"])) !== departure.tip) {
+            return yield* new HandoffCheckoutChangedError({ reason: "HEAD moved" });
+          }
+          const nowTree = yield* workingTree(checkout, input.handoffId, {
+            requirePortable: false,
           });
-        }
+          if (nowTree !== leftTree) {
+            return yield* new HandoffCheckoutChangedError({
+              reason: "uncommitted changes since the thread left",
+            });
+          }
+        });
+        yield* requireUntouched;
         const fetched = yield* fetchSnapshot(checkout, input, undo);
+        // Fetching can wait on the network, and `read-tree --reset -u` overwrites without asking.
+        yield* requireUntouched;
         const head = yield* git(checkout, ["symbolic-ref", "--quiet", "HEAD"], {
           allowNonZeroExit: true,
         });

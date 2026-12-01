@@ -959,6 +959,91 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
+  it.effect(
+    "a retried departure keeps the first snapshot, so a return cannot undo later edits",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const handoff = yield* HandoffGit.HandoffGit;
+          const path = yield* Path.Path;
+          const { laptop, box, root, outDir, left } = yield* leave();
+          const back = yield* workAway({ box, root, outDir, left, commit: true });
+          // The first try landed there but its reply was lost; the checkout changes before the retry.
+          yield* writeAt(laptop, "notes.md", "written while the move was uncertain\n");
+          const retryDir = path.join(root, "retry");
+          yield* (yield* FileSystem.FileSystem).makeDirectory(retryDir);
+          const retried = yield* handoff.pack({ cwd: laptop, handoffId: "d1", outDir: retryDir });
+          assert.notEqual(retried.snapshot, left.snapshot);
+
+          assert.deepEqual(yield* handoff.departedAt({ cwd: laptop, handoffId: "d1" }), {
+            tip: left.tip,
+            snapshot: left.snapshot,
+          });
+          const refused = yield* Effect.flip(inPlace(laptop, back));
+          assert.equal(changedReason(refused), "uncommitted changes since the thread left");
+          assert.equal(yield* readAt(laptop, "notes.md"), "written while the move was uncertain\n");
+          assert.equal(yield* readAt(laptop, "app.ts"), "export const version = 3;\n");
+        }),
+      ),
+  );
+
+  it.effect("refuses a return when the checkout changes while the base is fetched", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { laptop, box, root, outDir, left } = yield* leave();
+        yield* workAway({ box, root, outDir, left, commit: true });
+        const away = path.join(root, "away");
+        // Pushed first, so the package leaves those commits out and the laptop has to fetch them.
+        yield* sh(away, ["push", "--quiet", "origin", "fix/login"]);
+        const pushedDir = path.join(root, "pushed");
+        yield* fileSystem.makeDirectory(pushedDir);
+        const back = yield* HandoffGit.HandoffGit.pipe(
+          Effect.flatMap((handoff) =>
+            handoff.pack({ cwd: away, handoffId: "a1", outDir: pushedDir }),
+          ),
+        );
+        const editedDuringFetch = "export const version = 9;\n";
+        const edit = fileSystem
+          .writeFileString(path.join(laptop, "app.ts"), editedDuringFetch)
+          .pipe(Effect.orDie);
+        const layerEditingDuringFetch = HandoffGit.layer.pipe(
+          Layer.provide(
+            Layer.effect(
+              VcsProcess.VcsProcess,
+              Effect.gen(function* () {
+                const processes = yield* VcsProcess.VcsProcess;
+                return VcsProcess.VcsProcess.of({
+                  run: (input) =>
+                    (input.cwd === laptop &&
+                    input.args.includes("fetch") &&
+                    input.args.includes("origin")
+                      ? edit
+                      : Effect.void
+                    ).pipe(Effect.andThen(processes.run(input))),
+                });
+              }),
+            ).pipe(Layer.provide(VcsProcess.layer)),
+          ),
+          Layer.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+          // Not the suite's own instance, which the shared layer memo would hand back.
+          Layer.fresh,
+        );
+
+        const refused = yield* Effect.flip(
+          inPlace(laptop, back).pipe(Effect.provide(layerEditingDuringFetch)),
+        );
+
+        assert.equal(changedReason(refused), "uncommitted changes since the thread left");
+        assert.equal(yield* readAt(laptop, "app.ts"), editedDuringFetch);
+        assert.equal(yield* readAt(laptop, "away.ts"), "<missing>");
+        assert.equal(yield* sh(laptop, ["rev-parse", "HEAD"]), left.tip);
+        assert.equal(yield* refs(laptop), "refs/t3code/handoff/d1/left");
+      }),
+    ),
+  );
+
   it.effect("restores the departure when a step fails after the tree was written", () =>
     Effect.scoped(
       Effect.gen(function* () {
