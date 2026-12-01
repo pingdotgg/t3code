@@ -38,6 +38,19 @@ silently leaving every phone unable to connect after a restart.
 
 ## Activating around running agents
 
+For a live fleet rollout, pause the Software Factory by adding the `pause` label
+to [Factory control](https://github.com/flexi767/caria/issues/1). Verify the
+label before activation. This pauses factory dispatch independently of T3's
+per-host turn holds.
+
+Before activating, inspect `host-active` with the staged helper on every host.
+Surface any `waiting` turns with their thread links so the owner can answer
+or decide how to handle them before the switch.
+
+After R reports success, run `fleet-verify --version VERSION` for the whole
+fleet. Remove the rollout's `pause` label and check R's
+`caria-dispatch.service` journal for a live tick without the pause stop reason.
+
 Use `fleet-stage` with the same version and upstream flags to build, publish and
 stage without switching, or `fleet-publish --version VERSION` to publish an
 existing build. Then use `fleet-activate --version VERSION` to activate a
