@@ -1296,7 +1296,11 @@ export function ProviderInstanceCard({
           <ManagedControl reason={enabled ? undefined : managedDriverReason}>
             <Switch
               checked={enabled}
-              disabled={readOnly || (projectOverride !== undefined && !canWriteSettings)}
+              disabled={
+                instance.driver === "grok" ||
+                readOnly ||
+                (projectOverride !== undefined && !canWriteSettings)
+              }
               onCheckedChange={(checked) => updateEnabled(Boolean(checked))}
               aria-label={gt("Enable {provider}", { provider: displayName })}
             />
@@ -1407,15 +1411,17 @@ export function ProviderInstanceCard({
     <SettingsRow
       title={gt("Driver")}
       description={
-        <span>
-          <T>
-            This instance uses{" "}
-            <code className="text-foreground">
-              <Var>{String(instance.driver)}</Var>
-            </code>
-            , which is not available in this build. Its configuration is preserved.
-          </T>
-        </span>
+        (instance.driver === "grok" ? liveProvider?.unavailableReason : undefined) ?? (
+          <span>
+            <T>
+              This instance uses{" "}
+              <code className="text-foreground">
+                <Var>{String(instance.driver)}</Var>
+              </code>
+              , which is not available in this build. Its configuration is preserved.
+            </T>
+          </span>
+        )
       }
     />
   );
