@@ -30,6 +30,7 @@ import {
   kinBillToName,
   kinIsBillToField,
 } from "./kinBillTo.ts";
+import { kinRecordOwes } from "./kinOwes.ts";
 import { kinIsBankRegister, kinListSections, kinSectionSwitchOn } from "./kinShell.ts";
 import {
   formatKinMoney,
@@ -112,6 +113,17 @@ export const kinDraftShowsNoBalance = (
   item.balance !== undefined &&
   item.amount !== undefined &&
   item.balance.minor >= item.amount.minor;
+
+/**
+ * The balance a list prints as owed: none on a draft nothing came in on, nor on an invoice the card
+ * and Money home count as owing nothing (`kinRecordOwes`). Display only, like the draft rule.
+ */
+const kinOwedBalance = (item: Pick<KinRecord, "list" | "state" | "amount" | "balance">) =>
+  item.balance === undefined ||
+  kinDraftShowsNoBalance(item) ||
+  (item.list === "invoices" && item.balance.minor > 0 && !kinRecordOwes(item))
+    ? null
+    : item.balance;
 
 /** An issued invoice's line while some of it is owed: never more certain than the bank. */
 export const kinInvoiceBankText = (
@@ -219,6 +231,7 @@ export const KIN_LISTS = {
     takeBackTitle: "Take this payment back?",
     takeBackDetail: "It stays in the history and stops counting. The entry is owed again.",
     left: "Still owed",
+    leftOnInvoice: "left on this invoice",
     received: "Received",
     paidInFull: "Paid in full",
     status: "Status",
@@ -1263,7 +1276,7 @@ export function kinListColumns(
         numeric: field.type === "money" || field.type === "number",
       })),
     ...(def.amount ? [{ id: "amount", label: KIN_LISTS.entry.amount, numeric: true }] : []),
-    ...(records.some((record) => record.balance !== undefined && !kinDraftShowsNoBalance(record))
+    ...(records.some((record) => kinOwedBalance(record) !== null)
       ? [{ id: "owed", label: KIN_LISTS.entry.left, numeric: true }]
       : []),
   ];
@@ -1286,12 +1299,14 @@ export function kinListRow(
   const date = whenText(record.dateAt, record.dateAllDay ?? true, names, now);
   const due = whenText(record.dueAt, record.dueAllDay, names, now);
   const amount = record.amount === undefined ? null : kinMoneyText(record.amount);
-  const partPaid =
-    record.balance !== undefined &&
+  const owedBalance = kinOwedBalance(record);
+  const owed =
+    owedBalance !== null &&
     record.amount !== undefined &&
-    record.balance.minor > 0 &&
-    record.balance.minor < record.amount.minor;
-  const owed = partPaid ? `${kinMoneyText(record.balance!)} still owed` : null;
+    owedBalance.minor > 0 &&
+    owedBalance.minor < record.amount.minor
+      ? `${kinMoneyText(owedBalance)} still owed`
+      : null;
   // An invoice or quote with no client bills its typed name, said in the client's place.
   const billed = record.party === undefined ? kinBillToName(record.fields) : null;
   const party =
@@ -1325,9 +1340,7 @@ export function kinListRow(
         : { party: billed }
       : { party: record.party.title }),
     ...(record.amount === undefined ? {} : { amount: kinMoneyText(record.amount, true) }),
-    ...(record.balance === undefined || kinDraftShowsNoBalance(record)
-      ? {}
-      : { owed: kinMoneyText(record.balance, true) }),
+    ...(owedBalance === null ? {} : { owed: kinMoneyText(owedBalance, true) }),
   };
   for (const field of def?.fields ?? []) {
     if (kinReceiptInternalField(def?.list, field.key)) continue;
@@ -1431,6 +1444,10 @@ export interface KinListEntryView {
   readonly balance: {
     readonly left: KinMoney;
     readonly leftText: string;
+    /** Whether what is left is owed; an invoice that owes nothing (a Draft) still takes payments. */
+    readonly owed: boolean;
+    /** "₹60,000.00 still owed", or "… left on this invoice" where it isn't owed. */
+    readonly leftCaption: string;
     readonly receivedText: string;
     /** "Received" on money owed to us, "Paid" on money we owe. */
     readonly receivedLabel: string;
@@ -1589,6 +1606,7 @@ export function kinListEntryView(
     item.balance === undefined || item.amount === undefined
       ? null
       : { minor: item.amount.minor - item.balance.minor, currency: item.amount.currency };
+  const leftOwed = item.list !== "invoices" || kinRecordOwes(item);
   const doneLabel = kinListStateLabel(def, "done");
   const suggested = kinSuggestion(item);
   // A suggestion is paid, issued or sent by nobody until it is kept (the host refuses each).
@@ -1623,6 +1641,8 @@ export function kinListEntryView(
         : {
             left: item.balance,
             leftText: kinMoneyText(item.balance, true),
+            owed: leftOwed,
+            leftCaption: `${kinMoneyText(item.balance, true)} ${leftWords(leftOwed)}`,
             receivedText: kinMoneyText(received, true),
             receivedLabel: item.list === "invoices" ? KIN_LISTS.received : KIN_LISTS.paidOut,
             settled: item.balance.minor === 0,
@@ -1801,10 +1821,15 @@ export interface KinPaymentDraft {
   readonly tds?: string;
 }
 
+/** What is left to record on an entry: owed, or only left on an invoice that owes nothing. */
+const leftWords = (owed: boolean) =>
+  owed ? KIN_LISTS.entry.left.toLowerCase() : KIN_LISTS.entry.leftOnInvoice;
+
 /** What was typed as a payment, or why it can't be recorded. */
 export function kinPaymentCheck(
   draft: KinPaymentDraft,
   left: KinMoney,
+  owed = true,
 ):
   | { readonly ok: true; readonly amount: KinMoney; readonly tds?: KinMoney }
   | { readonly ok: false; readonly problem: string } {
@@ -1822,7 +1847,7 @@ export function kinPaymentCheck(
   if (amount.minor + (tds?.minor ?? 0) > left.minor)
     return {
       ok: false,
-      problem: `That's more than the ${kinMoneyText(left, true)} still owed.`,
+      problem: `That's more than the ${kinMoneyText(left, true)} ${leftWords(owed)}.`,
     };
   if (!DAY.test(draft.paidOn)) return { ok: false, problem: "Pick the day it was received." };
   return tds === null ? { ok: true, amount } : { ok: true, amount, tds };

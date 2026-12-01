@@ -13,10 +13,12 @@ import {
   KinCash,
   KinListDefinition,
   KinListField,
+  KinListId,
   type KinNamedFigure,
   KinOrgId,
   KinPersonId,
   KinRecordKey,
+  KinRecordState,
   KinWidgetId,
   KinWritableListFieldType,
   ProviderInstanceId,
@@ -35,6 +37,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import { kinRecordOwes } from "../../../../../packages/client-runtime/src/kin/kinOwes.ts";
 import { McpInvocationContext, type McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
 import { HandlersLayer } from "../../mcp/McpToolAccess.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
@@ -93,7 +96,14 @@ import {
 import { KIN_OWNER_LEVEL, viewerOfPeople } from "./teamView.ts";
 import * as OwnerMoney from "./ownerMoney.ts";
 import { weeklyFigures } from "../pulse/weekly.ts";
-import { checkFields, defineProposed, listDef, presetList, proposalFor } from "./registers.ts";
+import {
+  checkFields,
+  defineProposed,
+  listDef,
+  owesIn,
+  presetList,
+  proposalFor,
+} from "./registers.ts";
 import { ensureBankList } from "./statements/bankList.ts";
 import { waitLine } from "./statements/passwordBudget.ts";
 import * as OwnerMoneyAnswers from "./ownerMoneyAnswers.ts";
@@ -1961,6 +1971,16 @@ describe("repeating entries", () => {
 });
 
 describe("invoices", () => {
+  it("count as owed on the invoice page exactly where the card and Money home count them", () => {
+    for (const list of ["invoices", "expenses"])
+      for (const state of KinRecordState.literals)
+        assert.strictEqual(
+          kinRecordOwes({ list: KinListId.make(list), state }),
+          owesIn({ id: list }, state),
+          `${list} ${state}`,
+        );
+  });
+
   it.effect("reach an agent's dates once each, issue and due day on one row", () =>
     Effect.gen(function* () {
       yield* seed;
@@ -2714,15 +2734,23 @@ describe("invoices", () => {
         paidOn: "2026-11-07",
       }).pipe(Effect.flip);
       assert.lengthOf(yield* marked("wake-7"), 1);
+      // An issued invoice's amount is the owner's to change, on a card.
+      const agentAmount = yield* LeadWork.update(scope, {
+        sourceEventId: overpaid,
+        key: "INV-1",
+        amount: "60,000",
+      }).pipe(Effect.flip);
+      assert.strictEqual(
+        agentAmount.message,
+        "An issued invoice's amount changes on a card: money_propose invoice_amount.",
+      );
       // An amount down to what was received is paid; up again, it is owed again.
-      for (const [amount, state] of [
-        ["60,000", "done"],
-        ["70,000", "waiting"],
+      for (const [minor, state] of [
+        [6_000_000, "done"],
+        [7_000_000, "waiting"],
       ] as const) {
-        const changed = yield* LeadWork.update(scope, {
-          sourceEventId: overpaid,
-          key: "INV-1",
-          amount,
+        const changed = yield* records.update(orgId, system, "INV-1", {
+          amount: { minor, currency: "INR" },
         });
         assert.strictEqual(changed.state, state);
       }

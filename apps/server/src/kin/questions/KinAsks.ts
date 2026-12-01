@@ -39,6 +39,7 @@ import { KinEventQueue } from "../lead/KinEventQueue.ts";
 import { hashedEventId } from "../lead/eventIds.ts";
 import { mayReadChat, turnAsker } from "../lead/Audience.ts";
 import { OUTSIDE_ASK, outsideStamp, stampEvent, storedStamp } from "../lead/OutsideContent.ts";
+import { retell } from "../pulse/retell.ts";
 import { answerFromWords } from "./answerFromWords.ts";
 import { ownerLevel } from "../people/KinAccess.ts";
 import { holdFor } from "../triggers/quietHold.ts";
@@ -47,6 +48,7 @@ import {
   ASK_ACTIONS,
   isCompanyAskPlan,
   isStalePlan,
+  staleRetell,
   planFor,
   sealPlans,
   CardPlan,
@@ -309,13 +311,18 @@ const make = Effect.gen(function* () {
     row: AskRow,
     ending: Ending | "due",
     now: number,
+    passive = false,
   ) {
     if (Option.isNone(queue)) return yield* unavailable;
     const { enqueue } = queue.value;
     const outside = yield* storedStamp(row.orgId, askStampKey(row.askId));
     const privatePerson = yield* storedStamp(row.orgId, privateStampKey(row.askId));
     // Each row may be claimed separately; mark the exact event that will reach its lane.
-    const publish = Effect.fnUntraced(function* (chatId: KinChatId, receipt = false) {
+    const publish = Effect.fnUntraced(function* (
+      chatId: KinChatId,
+      receipt = false,
+      quiet = receipt,
+    ) {
       const dedupeKey = `ask:${row.askId}:${ending}${receipt ? ":receipt" : ""}`;
       const eventId = hashedEventId("ask", `${row.orgId}\0${dedupeKey}`);
       yield* stampEvent(row.orgId, eventId, outside);
@@ -329,14 +336,15 @@ const make = Effect.gen(function* () {
         provenance: { _tag: "system" },
         dedupeKey,
         chatId,
-        subject: { type: "ask", askId: row.askId, ending, ...(receipt ? { receipt: true } : {}) },
+        // `receipt` is the flag `passiveAsk` reads: this event never starts a turn.
+        subject: { type: "ask", askId: row.askId, ending, ...(quiet ? { receipt: true } : {}) },
         lateByMs: 0,
       });
     });
     if (ending === "withdrawn" || ending === "replaced") {
       yield* publish(row.askerChatId);
     } else {
-      yield* publish(row.chatId);
+      yield* publish(row.chatId, false, passive);
       if (row.chatId !== row.askerChatId) yield* publish(row.askerChatId, true);
     }
   });
@@ -388,6 +396,8 @@ const make = Effect.gen(function* () {
       };
       readonly replacedBy?: KinWidgetId;
       readonly retiring?: true;
+      /** Its event wakes no agent (`passiveAsk`): a Pulse pass offers what comes next. */
+      readonly passive?: true;
     },
   ) {
     const answer = extra?.answer;
@@ -453,7 +463,7 @@ const make = Effect.gen(function* () {
           hub.publish({ type: "waiting.updated", orgId: row.orgId, item: resolved }),
         );
     }
-    if (!extra?.retiring) yield* outbox(row, ending, now);
+    if (!extra?.retiring) yield* outbox(row, ending, now, extra?.passive === true);
   });
 
   const end = Effect.fn("KinAsks.end")(function* (
@@ -848,7 +858,8 @@ const make = Effect.gen(function* () {
         values = Object.fromEntries(fields.map(({ id, value }) => [id, value!]));
       }
     }
-    // Hide this ask from a plan's own record-close moot hook. Roll back that reservation if stale.
+    // Hide this ask from a plan's own record-close moot hook. Roll back that reservation if stale,
+    // keeping only the fact the card came from to tell again with the moot close.
     const plan = sealed?.plan;
     const ran =
       input.via === "tap" && plan !== undefined
@@ -862,21 +873,33 @@ const make = Effect.gen(function* () {
                     0,
                     600,
                   );
-                  return yield* Effect.fail({ _tag: "StaleAskAction" as const, text });
+                  const fact = staleRetell(outcome);
+                  return yield* Effect.fail({ _tag: "StaleAskAction" as const, text, fact });
                 }
                 return outcome;
               }),
             )
             .pipe(
               Effect.catchTags({
-                StaleAskAction: ({ text }) =>
-                  Effect.succeed(new KinChatError({ reason: "widget_changed", message: text })),
+                StaleAskAction: ({ text, fact }) =>
+                  Effect.succeed({
+                    _tag: "Stale" as const,
+                    error: new KinChatError({ reason: "widget_changed", message: text }),
+                    fact,
+                  }),
               }),
             )
         : undefined;
     if (ran !== undefined && "_tag" in ran) {
-      yield* end(row, "moot", now, { title: "No longer needed", text: ran.message });
-      return ran;
+      if (ran.fact !== undefined) yield* retell(row.orgId, ran.fact);
+      yield* end(
+        row,
+        "moot",
+        now,
+        { title: "No longer needed", text: ran.error.message },
+        ran.fact === undefined ? undefined : { passive: true },
+      );
+      return ran.error;
     }
     if (ran === undefined) yield* beginEnding(row, "answered");
     const name = (yield* personName(row.orgId, input.personId)) ?? row.personName;

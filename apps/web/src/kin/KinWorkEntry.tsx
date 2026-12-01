@@ -308,7 +308,7 @@ function PaymentForm(props: {
       className="flex flex-col gap-3 rounded-lg border border-border p-3"
       onSubmit={(event) => {
         event.preventDefault();
-        const checked = kinPaymentCheck(draft, left);
+        const checked = kinPaymentCheck(draft, left, props.entry.balance?.owed);
         if (!checked.ok) return setProblem(checked.problem);
         setProblem(null);
         void props.onSave(draft).then((saved) => {
@@ -623,7 +623,10 @@ export function KinListEntry(
   const previewKey = `kin-entry:${environmentId}:${item.key}`;
   const { busy } = changes;
   const pay = (draft: KinPaymentDraft) => {
-    const checked = entry.balance === null ? null : kinPaymentCheck(draft, entry.balance.left);
+    const checked =
+      entry.balance === null
+        ? null
+        : kinPaymentCheck(draft, entry.balance.left, entry.balance.owed);
     if (checked === null || !checked.ok) return Promise.resolve(false);
     return changes.pay({
       amount: checked.amount,

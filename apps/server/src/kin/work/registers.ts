@@ -361,7 +361,7 @@ const isPreset = (id: string): id is PresetId => (PRESET_IDS as ReadonlyArray<st
 export const isInvoiceDraft = (list: string, state: KinRecordState) =>
   list === "invoices" && state === "open";
 /** Whether an entry in `state` owes its balance: not closed, and not an Invoices draft. */
-export const owesIn = (def: ListDef, state: KinRecordState) =>
+export const owesIn = (def: Pick<ListDef, "id">, state: KinRecordState) =>
   state !== "done" && state !== "dropped" && !isInvoiceDraft(def.id, state);
 /**
  * Where a new entry with no state asked for starts: an invoice is Issued once it has a number or
@@ -389,6 +389,21 @@ export const startState = (
 /** The state an entry paid over time returns to while something is still unpaid on it. */
 export const owedState = (def: ListDef) =>
   (["waiting", "open", "doing"] as const).find((state) => def.states.includes(state));
+
+/**
+ * The state an entry with payments settles to when its amount becomes `amountMinor`: Paid when
+ * that is exactly what was paid, owed again when it was Paid and something is now unpaid.
+ * Undefined when no payment stands to settle it. The one rule for the write and the card.
+ */
+export const settledState = <S extends string>(
+  def: ListDef,
+  entry: { readonly state: S; readonly paid: number },
+  amountMinor: number,
+) => {
+  if (entry.paid <= 0 || entry.state === "dropped") return undefined;
+  if (amountMinor - entry.paid === 0) return def.states.includes("done") ? "done" : entry.state;
+  return entry.state === "done" ? (owedState(def) ?? entry.state) : entry.state;
+};
 
 type RegisterRow = {
   readonly id: string;

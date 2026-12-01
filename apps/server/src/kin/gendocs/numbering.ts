@@ -22,6 +22,8 @@ import { dayIn, financialYearOf, formatMoney } from "../work/money.ts";
 import {
   stillSuggestion,
   endOfDay,
+  issuedInvoice,
+  issuedNumber as recordRowsIssuedNumber,
   notFound,
   ownerZone,
   receiptNumbersIn,
@@ -120,6 +122,22 @@ export const issuedDetails = Effect.fn("KinNumbers.issued")(function* (
 export const issuedNumber = (orgId: KinOrgId, recordId: string) =>
   Effect.map(issuedDetails(orgId, recordId), (row) => row?.number);
 
+/**
+ * Whether an entry is issued: Kin numbered it, or it is an invoice printed with its number
+ * (`issuedInvoice`, the one test the write guard and the invoice-amount card use too). Only a
+ * draft is issued or priced; anything issued keeps its number and figures.
+ */
+export const alreadyIssued = Effect.fn("KinNumbers.alreadyIssued")(function* (
+  orgId: KinOrgId,
+  row: Parameters<typeof issuedInvoice>[1],
+) {
+  return (
+    (yield* issuedNumber(orgId, row.recordId)) !== undefined || (yield* issuedInvoice(orgId, row))
+  );
+});
+const issuedNumberOf = (fieldsJson: string) =>
+  recordRowsIssuedNumber(parseFields(fieldsJson).number).number;
+
 /** The series a number issued now goes in, and how far past it the old system's receipts reach. */
 const seriesToday = Effect.fn("KinNumbers.seriesToday")(function* (
   orgId: KinOrgId,
@@ -178,7 +196,7 @@ export const nextNumber = Effect.fn("KinNumbers.next")(function* (orgId: KinOrgI
   const def = yield* listDef(orgId, row.registerId);
   const rule = def === undefined ? undefined : numberingOf(def);
   if (def === undefined || rule === undefined || row.state === "dropped") return null;
-  if ((yield* issuedNumber(orgId, row.recordId)) !== undefined) return null;
+  if (yield* alreadyIssued(orgId, row)) return null;
   const { year, series, floor } = yield* seriesToday(orgId, def.id, rule);
   const [last] = yield* sql<{ seq: number }>`SELECT last_seq AS seq FROM kin_number_series
       WHERE org_id = ${orgId} AND register_id = ${def.id} AND series = ${series}`;
@@ -215,6 +233,11 @@ export const issue = Effect.fn("KinNumbers.issue")(function* (
       const had = yield* issuedNumber(orgId, row.recordId);
       if (had !== undefined)
         return answered({ key: row.key, number: had, state: row.state, issued: false });
+      // An invoice printed with its number before Kin issued it is issued all the same.
+      if (yield* issuedInvoice(orgId, row))
+        return yield* invalid(
+          `${row.key} is already issued as ${issuedNumberOf(row.fieldsJson) ?? "its number"}, so it keeps that number and its figures. Nothing was issued.`,
+        );
       if (row.state === "dropped")
         return yield* invalid(`${row.key} is void, so it gets no number. Make a new one instead.`);
       // A suggestion takes no number in the company's series until a person keeps it.

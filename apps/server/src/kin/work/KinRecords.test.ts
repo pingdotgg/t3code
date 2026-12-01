@@ -85,6 +85,8 @@ import {
   outsideRead,
   renderSource,
 } from "../lead/OutsideContent.ts";
+import * as Numbers from "../gendocs/numbering.ts";
+import * as AsksKit from "../questions/KinAsks.testkit.ts";
 import * as KinRecords from "./KinRecords.ts";
 import * as LeadDocs from "./leadDocs.ts";
 import * as LeadMoney from "./leadMoney.ts";
@@ -9030,4 +9032,168 @@ it.effect("an entry's announcement reaches screens once, after its transaction c
       ],
     );
   }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect(
+  "an agent's record_update to INV/26-27/031's amount is refused toward a card; Rhea's own edit and a draft invoice's amount still save",
+  () =>
+    Effect.gen(function* () {
+      yield* AsksKit.seed();
+      const records = yield* KinRecords.KinRecords;
+      const sql = yield* SqlClient.SqlClient;
+      const rhea = {
+        actor: { _tag: "person", personId: AsksKit.rhea.personId },
+        askedBy: AsksKit.rhea.personId,
+        via: "owner",
+      } as const;
+      const agent = { actor: { _tag: "agent", agentId: AsksKit.agentId }, via: "lead" } as const;
+      const owner = { _tag: "person", personId: AsksKit.rhea.personId } as const;
+      yield* defineList(
+        AsksKit.orgId,
+        yield* proposalFor(AsksKit.orgId, { template: "invoices" }),
+        AsksKit.started,
+      );
+      const invoice = (title: string, minor: number) =>
+        records
+          .create(AsksKit.orgId, rhea, {
+            list: "invoices",
+            title,
+            owner,
+            amount: { minor, currency: "INR" },
+            originKey: title,
+          })
+          .pipe(Effect.map(({ row }) => row));
+      const issued = yield* invoice("Juniper Cold Chain cold storage", 400_00);
+      yield* sql`UPDATE kin_records SET state = 'waiting',
+        fields_json = json_set(fields_json, '$.number', 'INV/26-27/031')
+        WHERE org_id = ${AsksKit.orgId} AND record_id = ${issued.recordId}`;
+      const draft = yield* invoice("Juniper Cold Chain audit", 100_00);
+      const amountOf = (key: string) =>
+        records.get(AsksKit.orgId, key).pipe(Effect.map((row) => row?.amountMinor));
+
+      const refused = yield* Effect.flip(
+        records.update(AsksKit.orgId, agent, issued.key, {
+          amount: { minor: 450_00, currency: "INR" },
+        }),
+      );
+      assert.include(refused, {
+        reason: "invalid_state",
+        message: "An issued invoice's amount changes on a card: money_propose invoice_amount.",
+      });
+      assert.strictEqual(yield* amountOf(issued.key), 400_00);
+      yield* records.update(AsksKit.orgId, rhea, issued.key, {
+        amount: { minor: 450_00, currency: "INR" },
+      });
+      assert.strictEqual(yield* amountOf(issued.key), 450_00);
+      yield* records.update(AsksKit.orgId, agent, draft.key, {
+        amount: { minor: 120_00, currency: "INR" },
+      });
+      assert.strictEqual(yield* amountOf(draft.key), 120_00);
+    }).pipe(Effect.provide(AsksKit.layer)),
+);
+
+/** Rhea's issued invoice INV/26-27/031 (no amount when `minor` is null) and a draft beside it. */
+const issuedAndDraft = Effect.fn("KinRecordsTest.issuedAndDraft")(function* (minor: number | null) {
+  yield* AsksKit.seed();
+  const records = yield* KinRecords.KinRecords;
+  const sql = yield* SqlClient.SqlClient;
+  const rhea = {
+    actor: { _tag: "person", personId: AsksKit.rhea.personId },
+    askedBy: AsksKit.rhea.personId,
+    via: "owner",
+  } as const;
+  const owner = { _tag: "person", personId: AsksKit.rhea.personId } as const;
+  yield* defineList(
+    AsksKit.orgId,
+    yield* proposalFor(AsksKit.orgId, { template: "invoices" }),
+    AsksKit.started,
+  );
+  const invoice = (title: string, amount: number | null) =>
+    records
+      .create(AsksKit.orgId, rhea, {
+        list: "invoices",
+        title,
+        owner,
+        ...(amount === null ? {} : { amount: { minor: amount, currency: "INR" } }),
+        originKey: title,
+      })
+      .pipe(Effect.map(({ row }) => row));
+  const issued = yield* invoice("Juniper Cold Chain cold storage", minor);
+  yield* sql`UPDATE kin_records SET state = 'waiting',
+    fields_json = json_set(fields_json, '$.number', 'INV/26-27/031')
+    WHERE org_id = ${AsksKit.orgId} AND record_id = ${issued.recordId}`;
+  const draft = yield* invoice("Juniper Cold Chain audit", minor);
+  const agent = { actor: { _tag: "agent", agentId: AsksKit.agentId }, via: "lead" } as const;
+  return { records, rhea, agent, issued, draft };
+});
+
+it.effect(
+  "an agent can't set INV/26-27/031's first amount either; Rhea's own edit and a draft's still save",
+  () =>
+    Effect.gen(function* () {
+      const { records, rhea, agent, issued, draft } = yield* issuedAndDraft(null);
+      const amount = { amount: { minor: 450_00, currency: "INR" } };
+      const refused = yield* Effect.flip(records.update(AsksKit.orgId, agent, issued.key, amount));
+      assert.strictEqual(
+        refused.message,
+        "An issued invoice's amount changes on a card: money_propose invoice_amount.",
+      );
+      assert.isNull((yield* records.get(AsksKit.orgId, issued.key))!.amountMinor);
+      yield* records.update(AsksKit.orgId, agent, draft.key, amount);
+      assert.strictEqual((yield* records.get(AsksKit.orgId, draft.key))!.amountMinor, 450_00);
+      yield* records.update(AsksKit.orgId, rhea, issued.key, amount);
+      assert.strictEqual((yield* records.get(AsksKit.orgId, issued.key))!.amountMinor, 450_00);
+    }).pipe(Effect.provide(AsksKit.layer)),
+);
+
+it.effect(
+  "an agent's change to INV/26-27/031's tax is refused; Rhea's own edit and a draft's tax still save",
+  () =>
+    Effect.gen(function* () {
+      const { records, rhea, agent, issued, draft } = yield* issuedAndDraft(472_00);
+      const tax = { fields: { tax: { minor: 72_00, currency: "INR" } } };
+      const taxOf = (key: string) =>
+        records.get(AsksKit.orgId, key).pipe(Effect.map((row) => JSON.parse(row!.fieldsJson).tax));
+      const refused = yield* Effect.flip(records.update(AsksKit.orgId, agent, issued.key, tax));
+      assert.strictEqual(
+        refused.message,
+        "An issued invoice's tax stays as it was issued: a person changes it on the invoice in Money. Nothing changed.",
+      );
+      assert.isUndefined(yield* taxOf(issued.key));
+      yield* records.update(AsksKit.orgId, agent, draft.key, tax);
+      assert.deepStrictEqual(yield* taxOf(draft.key), tax.fields.tax);
+      yield* records.update(AsksKit.orgId, rhea, issued.key, tax);
+      assert.deepStrictEqual(yield* taxOf(issued.key), tax.fields.tax);
+    }).pipe(Effect.provide(AsksKit.layer)),
+);
+
+it.effect(
+  "Issue leaves REEFER-31, printed but never issued by Kin, as it is; a true draft still issues and prices",
+  () =>
+    Effect.gen(function* () {
+      const { records, rhea, issued, draft } = yield* issuedAndDraft(null);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE kin_records SET fields_json = json_set(fields_json, '$.number', 'REEFER-31')
+        WHERE org_id = ${AsksKit.orgId} AND record_id = ${issued.recordId}`;
+      const figures = {
+        _tag: "figures" as const,
+        figures: {
+          total: { minor: 450_00, currency: "INR" },
+          tax: { minor: 50_00, currency: "INR" },
+          taxes: [],
+        },
+      };
+      const refused = yield* Effect.flip(Numbers.issue(AsksKit.orgId, rhea, issued.key, figures));
+      assert.strictEqual(
+        refused.message,
+        `${issued.key} is already issued as REEFER-31, so it keeps that number and its figures. Nothing was issued.`,
+      );
+      const kept = (yield* records.get(AsksKit.orgId, issued.key))!;
+      assert.strictEqual(JSON.parse(kept.fieldsJson).number, "REEFER-31");
+      assert.isNull(kept.amountMinor);
+      assert.isUndefined(JSON.parse(kept.fieldsJson).tax);
+      const made = yield* Numbers.issue(AsksKit.orgId, rhea, draft.key, figures);
+      assert.isTrue(made.issued);
+      assert.strictEqual((yield* records.get(AsksKit.orgId, draft.key))!.amountMinor, 450_00);
+    }).pipe(Effect.provide(AsksKit.layer)),
 );

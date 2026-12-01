@@ -117,6 +117,7 @@ import {
   type Principal,
   invoiceDue,
   isClosed,
+  issuedInvoice,
   isSuggestion,
   keptEntry,
   stillSuggestion,
@@ -153,6 +154,7 @@ import {
   listDef,
   owedState,
   isInvoiceDraft,
+  settledState,
   owesIn,
   startState,
   stateLabel,
@@ -764,6 +766,14 @@ const recordsMoney = (
 ) =>
   (amount !== undefined && amount !== null) ||
   Object.values(fields ?? {}).some((value) => value !== null && isMoney(value));
+const ISSUED_TAX_STAYS =
+  "An issued invoice's tax stays as it was issued: a person changes it on the invoice in Money. Nothing changed.";
+const sameTax = (a: FieldValue | null | undefined, b: FieldValue | null | undefined) =>
+  a != null && b != null && isMoney(a) && isMoney(b)
+    ? a.minor === b.minor && a.currency === b.currency
+    : JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+const INVOICE_AMOUNT_ON_A_CARD =
+  "An issued invoice's amount changes on a card: money_propose invoice_amount.";
 const NUMBERS_ARE_ISSUED =
   "Kin gives this list's entries their numbers when they are issued, so nothing else sets one. Issue the entry instead; an invoice numbered elsewhere keeps that number in its notes.";
 /** A receipt's payment, invoice and number are Kin's own (`gendocs/receipts.ts` writes them). */
@@ -2876,16 +2886,7 @@ const make = Effect.gen(function* () {
                 ? `${row.key} would still have ${formatMoney({ minor: owed, currency: amount!.currency })} owed, so it can't be ${stateLabel(def, "done")}. Leave the state out: recording the rest ${byOwner ? "as a payment" : "with payment_record"} marks it ${stateLabel(def, "done")}.`
                 : `${row.key} would be fully paid at this amount, so it can't be ${stateLabel(def, patch.state ?? "waiting")}. Leave the state out.`,
           });
-        const settled =
-          balanced && row.state !== "dropped"
-            ? owed === 0
-              ? def.states.includes("done")
-                ? "done"
-                : row.state
-              : row.state === "done"
-                ? (owing ?? row.state)
-                : row.state
-            : undefined;
+        const settled = balanced ? settledState(def, row, patch.amount!.minor) : undefined;
         const wanted = patch.state ?? settled ?? row.state;
         if (list === "credit_notes" && writer.creditNote !== true) {
           if (wanted !== row.state)
@@ -2976,6 +2977,29 @@ const make = Effect.gen(function* () {
                 : `Nothing was changed: ${row.key} is Paid and its payments still count. To reopen it, take the payment back with payment_record void; the owner's tap on that card reopens it.`,
             );
         }
+        // An issued invoice's amount, first or changed, is an owner's tap (`money.invoice_amount`).
+        // A draft's stays free, as does what the issuing write itself sets (`also` numbers it).
+        if (
+          writer.actor._tag === "agent" &&
+          list === "invoices" &&
+          amountChanged &&
+          !also.some((change) => change.field === "number") &&
+          (yield* issuedInvoice(orgId, row).pipe(provideSql))
+        )
+          return yield* invalid(INVOICE_AMOUNT_ON_A_CARD);
+        // Its tax too, which no card carries: a person changes it on the invoice in Money.
+        const storedTax = parseFields(row.fieldsJson).tax;
+        const givenTax = patch.fields?.tax;
+        if (
+          writer.actor._tag === "agent" &&
+          list === "invoices" &&
+          patch.fields !== undefined &&
+          Object.hasOwn(patch.fields, "tax") &&
+          !sameTax(storedTax, givenTax) &&
+          !also.some((change) => change.field === "number") &&
+          (yield* issuedInvoice(orgId, row).pipe(provideSql))
+        )
+          return yield* invalid(ISSUED_TAX_STAYS);
         // An agent never issues or settles an invoice by its state: Issue gives it its number.
         const unissued =
           writer.actor._tag === "agent" &&
