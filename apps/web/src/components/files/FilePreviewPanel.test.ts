@@ -228,6 +228,20 @@ describe("document preview contents", () => {
     );
   });
 
+  it("starts a new RTF page at a paragraph with page break before", () => {
+    // Writer and Word save a paragraph style's "page break before" as \pagebb on the paragraph.
+    const result = openRtf(
+      bytes(
+        String.raw`{\rtf1\ansi\pard\plain\pagebb First\par\pard\plain Same\par\pard\plain\pagebb Second\par}`,
+      ),
+    );
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages.map((page) => page.html.replaceAll(/<[^>]*>/g, ""))).toEqual([
+      "FirstSame",
+      "Second",
+    ]);
+  });
+
   it("shows RTF footnotes after the page text", () => {
     // LibreOffice Writer marks the footnote destination with \*; Word does not.
     const libreOffice = String.raw`{\rtf1\ansi{\pard The north region}{{\super \chftn{\*\footnote \chftn\pard\plain \s24\fi-340\li340{
