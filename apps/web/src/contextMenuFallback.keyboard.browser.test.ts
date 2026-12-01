@@ -187,8 +187,9 @@ it("closes an open menu and submenu on Escape before a Base UI dialog beneath it
 
   const dialog = page.getByRole("dialog");
   await expect.element(dialog).toBeVisible();
-  const opener = page.getByRole("button", { name: "Dialog action" }).element() as HTMLButtonElement;
-  opener.focus();
+  const openerButton = page.getByRole("button", { name: "Dialog action" });
+  await expect.element(openerButton).toHaveFocus();
+  const opener = openerButton.element();
 
   const result = showContextMenuFallback(items, undefined, "keyboard");
   press("End");
