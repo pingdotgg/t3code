@@ -476,6 +476,7 @@ export function WorkflowRunsView({
             runId={shown?.run.runId ?? selectedRunId ?? ""}
             title={shown?.run.title ?? gt("Workflow run")}
             mode={selectedRunId === null || listBeside ? "inline" : "embedded"}
+            named={selectedRunId !== null}
             onClose={() => onSelect(null)}
           >
             <ScrollArea className="@container/feed min-h-0 min-w-0 flex-1">
@@ -502,14 +503,15 @@ export function WorkflowRunsView({
 }
 
 /**
- * The app's right panel, holding the run shown as its one tab. Closing it closes the run, and
- * what opens a run opens the panel again.
+ * The app's right panel, holding the run shown as its one tab. Closing it closes the run; a run
+ * the address names opens it again, however the address came to name it.
  */
 function WorkflowRunPanel({
   environmentId,
   runId,
   title,
   mode,
+  named,
   onClose,
   children,
 }: {
@@ -517,6 +519,8 @@ function WorkflowRunPanel({
   readonly runId: string;
   readonly title: string;
   readonly mode: "inline" | "embedded";
+  /** The address names this run, so it shows even after the panel was closed. */
+  readonly named: boolean;
   readonly onClose: () => void;
   readonly children: ReactNode;
 }) {
@@ -526,10 +530,10 @@ function WorkflowRunPanel({
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the right panel store's tab on the run shown
   useEffect(() => {
-    useRightPanelStore
-      .getState()
-      .openWorkflowRun(WORKFLOWS_PANEL_REF, { environmentId, runId, title });
-  }, [environmentId, runId, title]);
+    const panels = useRightPanelStore.getState();
+    panels.openWorkflowRun(WORKFLOWS_PANEL_REF, { environmentId, runId, title });
+    if (named) panels.show(WORKFLOWS_PANEL_REF);
+  }, [environmentId, runId, title, named]);
   const surface = panel.surfaces[0];
   if (!panel.isOpen || surface?.kind !== "workflow-run") return null;
   const close = () => {

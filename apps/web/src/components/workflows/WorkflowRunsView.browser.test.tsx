@@ -331,6 +331,28 @@ describe("WorkflowRunsView", () => {
     expect(select).toHaveBeenCalledWith(null);
   });
 
+  it("shows a run its link names after the panel was closed", async () => {
+    setup({
+      runs: [
+        run({ runId: "busy", title: "Nightly sync" }),
+        run({ runId: "ship", title: "Release 1.2", status: "waiting" }),
+      ],
+      questions: [],
+    });
+    await using _desktop = await desktop();
+    {
+      await using screen = await render(page(null));
+      await expect.element(screen.getByRole("article", { name: "Nightly sync" })).toBeVisible();
+      await screen.getByRole("button", { name: "Close Nightly sync" }).click();
+      await expect
+        .element(screen.getByRole("article", { name: "Nightly sync" }))
+        .not.toBeInTheDocument();
+    }
+    // Another page's link to the run, as a thread's "Open run" or an issue's run list makes.
+    await using screen = await render(page("ship"));
+    await expect.element(screen.getByRole("article", { name: "Release 1.2" })).toBeVisible();
+  });
+
   it("says a linked run is not here where nothing has run yet", async () => {
     setup({ runs: [], questions: [] });
     const select = vi.fn();

@@ -150,11 +150,8 @@ export function WorkflowsPage() {
       run: runId,
       ...toggleWorkflowPaneTab(runId === search.run ? pane : {}, tab),
     });
-  const selectRun = (runId: string | null) => {
-    // Picking a run opens the panel the user may have closed.
-    if (runId !== null) useRightPanelStore.getState().show(WORKFLOWS_PANEL_REF);
+  const selectRun = (runId: string | null) =>
     select({ ...env, ...(runId === null ? {} : { run: runId }) });
-  };
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const runPanel = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, WORKFLOWS_PANEL_REF),
