@@ -442,18 +442,26 @@ export function useComposerStash(input: {
         pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0,
       );
       const pending: ComposerImageAttachment[] = [];
-      let chipFreePrompt = promptRef.current;
+      const duplicateImageIds: string[] = [];
       for (const image of hydrateImagesFromPersisted(entry.attachments)) {
         if (existingIds.has(image.id)) continue;
-        if (existingDedupKeys.has(composerImageDedupKey(image))) {
-          // The draft already holds this image under another id, so its stashed chip would not resolve.
-          chipFreePrompt = removeInlineContextReference(
-            chipFreePrompt,
-            toKindScopedComposerContextId("image", image.id),
-          ).prompt;
+        const key = composerImageDedupKey(image);
+        if (existingDedupKeys.has(key)) {
+          duplicateImageIds.push(image.id);
           continue;
         }
+        existingDedupKeys.add(key);
         pending.push(image);
+      }
+      const skippedImages = pending.slice(capacity);
+      unrestoredImageNames = skippedImages.map((image) => image.name);
+      // A chip for an image that did not come back would stay in the prompt as an unresolved chip.
+      let chipFreePrompt = promptRef.current;
+      for (const id of [...duplicateImageIds, ...skippedImages.map((image) => image.id)]) {
+        chipFreePrompt = removeInlineContextReference(
+          chipFreePrompt,
+          toKindScopedComposerContextId("image", id),
+        ).prompt;
       }
       if (chipFreePrompt !== promptRef.current) {
         promptRef.current = chipFreePrompt;
@@ -461,7 +469,6 @@ export function useComposerStash(input: {
         setComposerCursor(collapseExpandedComposerCursor(chipFreePrompt, chipFreePrompt.length));
         promptChanged = true;
       }
-      unrestoredImageNames = pending.slice(capacity).map((image) => image.name);
       const restoredImages = pending.slice(0, capacity);
       if (restoredImages.length > 0) {
         addComposerDraftImages(composerDraftTarget, restoredImages);
