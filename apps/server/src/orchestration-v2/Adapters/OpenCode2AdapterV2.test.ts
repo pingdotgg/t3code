@@ -146,6 +146,34 @@ const promptAccepted = replyData("session.prompt", {
   delivery: "steer",
 });
 
+const messageGet = (
+  messageID: string,
+  found: Record<string, unknown> | "missing" = { text: "prompt", type: "user" },
+): ReadonlyArray<ProviderReplayEntry> => [
+  out("session.message.get", { sessionID: SESSION, messageID }),
+  found === "missing"
+    ? reply("session.message.get", {
+        status: 404,
+        body: {
+          _tag: "MessageNotFoundError",
+          sessionID: SESSION,
+          messageID,
+          message: `Message not found: ${messageID}`,
+        },
+      })
+    : replyData("session.message.get", { id: messageID, time: { created: 1 }, ...found }),
+];
+const newestUserMessage = (messageID: string | null): ReadonlyArray<ProviderReplayEntry> => [
+  out("message.list", { sessionID: SESSION, type: "user", order: "desc", limit: "1" }),
+  reply("message.list", {
+    data:
+      messageID === null
+        ? []
+        : [{ id: messageID, time: { created: 1 }, text: "kept", type: "user" }],
+    cursor: {},
+  }),
+];
+
 const emptyShellInventory: ReadonlyArray<ProviderReplayEntry> = [
   out("shell.list", "<any>"),
   reply("shell.list", { location: { directory: WORK }, data: [] }),
@@ -6952,26 +6980,15 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("rejects unreadable rollback history before cutting the native session", () =>
+  it.effect("rolls back by reading only the cut prompt and the new head, not the history", () =>
     Effect.gen(function* () {
       const { runtime, thread } = yield* resumed([
-        out("message.list", { sessionID: SESSION, limit: "100", type: undefined }),
-        reply("message.list", {
-          data: [
-            { id: "msg_kept", time: { created: 1 }, text: "first", type: "user" },
-            {
-              id: "msg_compaction",
-              time: { created: 2 },
-              type: "compaction",
-              status: "completed",
-              reason: "auto",
-              summary: "First turn summary",
-              recent: 42,
-            },
-            { id: "msg_dropped", time: { created: 3 }, text: "second", type: "user" },
-          ],
-          cursor: {},
-        }),
+        ...messageGet("msg_dropped"),
+        out("session.revert.stage", { sessionID: SESSION, messageID: "msg_dropped", files: false }),
+        replyData("session.revert.stage", { messageID: "msg_dropped", files: [] }),
+        out("session.revert.commit", { sessionID: SESSION }),
+        reply("session.revert.commit", null),
+        ...newestUserMessage("msg_kept"),
       ]);
       const now = yield* DateTime.now;
       const turns = ["msg_kept", "msg_dropped"].map((nativeId, index) => ({
@@ -6985,12 +7002,133 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         startedAt: now,
         completedAt: now,
       }));
+      const snapshot = yield* runtime.rollbackThread({
+        providerThread: thread,
+        target: {
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("checkpoint:rollback-history"),
+          appRunOrdinal: 1,
+          providerTurn: turns[0]!,
+        },
+        providerThreadTurns: turns,
+      });
+      assert.equal(snapshot.providerThread.nativeConversationHeadRef?.nativeId, "msg_kept");
+      assert.deepEqual(snapshot.messages, []);
+    }),
+  );
+
+  it.effect("finishes a rollback whose new head cannot be read after the cut", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        ...messageGet("msg_dropped"),
+        out("session.revert.stage", { sessionID: SESSION, messageID: "msg_dropped", files: false }),
+        replyData("session.revert.stage", { messageID: "msg_dropped", files: [] }),
+        out("session.revert.commit", { sessionID: SESSION }),
+        reply("session.revert.commit", null),
+        out("message.list", { sessionID: SESSION, type: "user", order: "desc", limit: "1" }),
+        reply("message.list", { status: 500, body: { _tag: "UnknownError", message: "busy" } }),
+      ]);
+      const now = yield* DateTime.now;
+      const turns = ["msg_kept", "msg_dropped"].map((nativeId, index) => ({
+        id: ProviderTurnId.make(`provider-turn:rollback-head:${index}`),
+        providerThreadId: thread.id,
+        nodeId: NodeId.make(`node:rollback-head:${index}`),
+        runAttemptId: RunAttemptId.make(`attempt:rollback-head:${index}`),
+        nativeTurnRef: { driver: OPENCODE_PROVIDER, nativeId, strength: "weak" as const },
+        ordinal: index + 1,
+        status: "completed" as const,
+        startedAt: now,
+        completedAt: now,
+      }));
+      const snapshot = yield* runtime.rollbackThread({
+        providerThread: thread,
+        target: {
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("checkpoint:rollback-head"),
+          appRunOrdinal: 1,
+          providerTurn: turns[0]!,
+        },
+        providerThreadTurns: turns,
+      });
+      assert.isNull(snapshot.providerThread.nativeConversationHeadRef);
+    }),
+  );
+
+  it.effect.each([
+    ["is missing", "missing"],
+    [
+      "is not a user message",
+      {
+        type: "compaction",
+        status: "completed",
+        reason: "auto",
+        summary: "Earlier turns",
+        recent: "",
+      },
+    ],
+  ] as const)("skips a cut turn whose prompt %s and reverts at the next one", ([, found]) =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        ...messageGet("msg_lost", found),
+        ...messageGet("msg_next"),
+        out("session.revert.stage", { sessionID: SESSION, messageID: "msg_next", files: false }),
+        replyData("session.revert.stage", { messageID: "msg_next", files: [] }),
+        out("session.revert.commit", { sessionID: SESSION }),
+        reply("session.revert.commit", null),
+        ...newestUserMessage("msg_kept"),
+      ]);
+      const now = yield* DateTime.now;
+      const turns = ["msg_kept", "msg_lost", "msg_next"].map((nativeId, index) => ({
+        id: ProviderTurnId.make(`provider-turn:rollback-skip:${index}`),
+        providerThreadId: thread.id,
+        nodeId: NodeId.make(`node:rollback-skip:${index}`),
+        runAttemptId: RunAttemptId.make(`attempt:rollback-skip:${index}`),
+        nativeTurnRef: { driver: OPENCODE_PROVIDER, nativeId, strength: "weak" as const },
+        ordinal: index + 1,
+        status: "completed" as const,
+        startedAt: now,
+        completedAt: now,
+      }));
+      yield* runtime.rollbackThread({
+        providerThread: thread,
+        target: {
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("checkpoint:rollback-skip"),
+          appRunOrdinal: 1,
+          providerTurn: turns[0]!,
+        },
+        providerThreadTurns: turns,
+      });
+    }),
+  );
+
+  it.effect("fails a rollback before the cut when its prompt lookup fails", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        out("session.message.get", { sessionID: SESSION, messageID: "msg_dropped" }),
+        reply("session.message.get", {
+          status: 500,
+          body: { _tag: "UnknownError", message: "disk I/O error" },
+        }),
+      ]);
+      const now = yield* DateTime.now;
+      const turns = ["msg_kept", "msg_dropped"].map((nativeId, index) => ({
+        id: ProviderTurnId.make(`provider-turn:rollback-lookup:${index}`),
+        providerThreadId: thread.id,
+        nodeId: NodeId.make(`node:rollback-lookup:${index}`),
+        runAttemptId: RunAttemptId.make(`attempt:rollback-lookup:${index}`),
+        nativeTurnRef: { driver: OPENCODE_PROVIDER, nativeId, strength: "weak" as const },
+        ordinal: index + 1,
+        status: "completed" as const,
+        startedAt: now,
+        completedAt: now,
+      }));
       const failure = yield* runtime
         .rollbackThread({
           providerThread: thread,
           target: {
             type: "provider_turn",
-            checkpointId: CheckpointId.make("checkpoint:rollback-history"),
+            checkpointId: CheckpointId.make("checkpoint:rollback-lookup"),
             appRunOrdinal: 1,
             providerTurn: turns[0]!,
           },
@@ -6998,23 +7136,14 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         })
         .pipe(Effect.flip);
       assert.equal(failure._tag, "ProviderAdapterRollbackThreadError");
-      assert.include(Cause.pretty(Cause.fail(failure)), '["recent"]');
     }),
   );
 
   it.effect("clears a staged revert whose commit failed, before the next prompt too", () =>
     Effect.gen(function* () {
-      const kept = "msg_t3_turn_run-attempt:kept:1";
       const dropped = "msg_t3_turn_run-attempt:dropped:1";
       const { runtime, thread } = yield* resumed([
-        out("message.list", "<any>"),
-        reply("message.list", {
-          data: [
-            { id: dropped, time: { created: 2 }, text: "second", type: "user" },
-            { id: kept, time: { created: 1 }, text: "first", type: "user" },
-          ],
-          cursor: {},
-        }),
+        ...messageGet(dropped),
         out("session.revert.stage", { sessionID: SESSION, messageID: dropped, files: false }),
         replyData("session.revert.stage", { messageID: dropped, files: [] }),
         out("session.revert.commit", { sessionID: SESSION }),
@@ -7072,18 +7201,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
 
   it.effect("offers no follow-up for the execution a cleared revert starts", () =>
     Effect.gen(function* () {
-      const kept = "msg_t3_turn_run-attempt:kept:1";
       const dropped = "msg_t3_turn_run-attempt:dropped:1";
       const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
       const { runtime, thread } = yield* resumed([
-        out("message.list", "<any>"),
-        reply("message.list", {
-          data: [
-            { id: dropped, time: { created: 2 }, text: "second", type: "user" },
-            { id: kept, time: { created: 1 }, text: "first", type: "user" },
-          ],
-          cursor: {},
-        }),
+        ...messageGet(dropped),
         out("session.revert.stage", { sessionID: SESSION, messageID: dropped, files: false }),
         replyData("session.revert.stage", { messageID: dropped, files: [] }),
         out("session.revert.commit", { sessionID: SESSION }),
@@ -7306,11 +7427,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         ...(running
           ? []
           : [
-              out("message.list", "<any>"),
-              reply("message.list", {
-                data: [{ id: prompt, time: { created: 1 }, text: "hi", type: "user" }],
-                cursor: {},
-              }),
+              ...messageGet(prompt),
               out("session.revert.stage", {
                 sessionID: SESSION,
                 messageID: prompt,
@@ -7319,8 +7436,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               replyData("session.revert.stage", { messageID: prompt, files: [] }),
               out("session.revert.commit", { sessionID: SESSION }),
               reply("session.revert.commit", null),
-              out("message.list", "<any>"),
-              reply("message.list", { data: [], cursor: {} }),
+              ...newestUserMessage(null),
             ]),
       ]);
       yield* stopFirstTurn(runtime, thread);
@@ -7466,23 +7582,12 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         promptAccepted,
         event("session.execution.started", { sessionID: SESSION }),
         event("session.execution.succeeded", { sessionID: SESSION }),
-        out("message.list", "<any>"),
-        reply("message.list", {
-          data: [
-            { id: dropped, time: { created: 2 }, text: "second", type: "user" },
-            { id: kept, time: { created: 1 }, text: "first", type: "user" },
-          ],
-          cursor: {},
-        }),
+        ...messageGet(dropped),
         out("session.revert.stage", { sessionID: SESSION, messageID: dropped, files: false }),
         replyData("session.revert.stage", { messageID: dropped, files: [] }),
         out("session.revert.commit", { sessionID: SESSION }),
         reply("session.revert.commit", null),
-        out("message.list", "<any>"),
-        reply("message.list", {
-          data: [{ id: kept, time: { created: 1 }, text: "first", type: "user" }],
-          cursor: {},
-        }),
+        ...newestUserMessage(kept),
       ]);
       const turns: Array<OrchestrationV2ProviderTurn> = [];
       const firstEnded = yield* Deferred.make<void>();
@@ -7522,17 +7627,12 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     Effect.gen(function* () {
       const prompted = `msg_t3_turn_${SESSION}:attempt:earlier`;
       const { runtime, thread } = yield* resumed([
-        out("message.list", "<any>"),
-        reply("message.list", {
-          data: [{ id: prompted, time: { created: 1 }, text: "earlier", type: "user" }],
-          cursor: {},
-        }),
+        ...messageGet(prompted),
         out("session.revert.stage", { sessionID: SESSION, messageID: prompted, files: false }),
         replyData("session.revert.stage", { messageID: prompted, files: [] }),
         out("session.revert.commit", { sessionID: SESSION }),
         reply("session.revert.commit", null),
-        out("message.list", "<any>"),
-        reply("message.list", { data: [], cursor: {} }),
+        ...newestUserMessage(null),
         out("session.prompt", { sessionID: SESSION, text: "<any>" }),
         promptAccepted,
         event("session.execution.started", { sessionID: SESSION }),
@@ -7585,14 +7685,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               out("session.get", { sessionID: SESSION }),
               replyData("session.get", sessionInfo()),
               ...noOpenRequests,
-              out("message.list", "<any>"),
-              reply("message.list", {
-                data: [
-                  { id: second, time: { created: 2 }, text: "second", type: "user" },
-                  { id: first, time: { created: 1 }, text: "first", type: "user" },
-                ],
-                cursor: {},
-              }),
+              ...messageGet(second),
               out("session.revert.stage", {
                 sessionID: SESSION,
                 messageID: second,
@@ -7601,11 +7694,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               replyData("session.revert.stage", { messageID: second, files: [] }),
               out("session.revert.commit", { sessionID: SESSION }),
               reply("session.revert.commit", null),
-              out("message.list", "<any>"),
-              reply("message.list", {
-                data: [{ id: first, time: { created: 1 }, text: "first", type: "user" }],
-                cursor: {},
-              }),
+              ...newestUserMessage(first),
             ]),
       ]);
       const thread = providerThread(yield* DateTime.now);
@@ -7851,34 +7940,12 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     });
   const CONTINUED_PROMPT = `msg_t3_turn_${SESSION}:attempt:attempt:opencode2-adapter`;
   const CONTINUED_REPORT = `<subagent sessionID="${CHILD}" state="completed" description="Sleep">\nCHILD_OK\n</subagent>`;
-  const continuedHistory = {
-    data: [
-      { id: "msg_report", time: { created: 2 }, text: CONTINUED_REPORT, type: "synthetic" },
-      { id: CONTINUED_PROMPT, time: { created: 1 }, text: "hi", type: "user" },
-    ],
-    cursor: {},
-  };
 
   it.effect("forks before a continuation's report, so the fork leaves out its answer", () =>
     Effect.gen(function* () {
       const FORK = "ses_f1484db83ffeLGtrRCFimo1H0e";
       const { runtime, thread, first, second } = yield* continued([
-        out("message.list", { sessionID: SESSION, limit: "100", type: "user" }),
-        reply("message.list", { data: [continuedHistory.data[1]], cursor: {} }),
-        out("message.list", { sessionID: SESSION, limit: "100", type: "synthetic" }),
-        reply("message.list", {
-          data: [
-            { id: "msg_later_report", time: { created: 3 }, text: "later", type: "synthetic" },
-          ],
-          cursor: { next: "synthetic-page-2" },
-        }),
-        out("message.list", {
-          sessionID: SESSION,
-          limit: "100",
-          type: "synthetic",
-          cursor: "synthetic-page-2",
-        }),
-        reply("message.list", { data: [continuedHistory.data[0]], cursor: {} }),
+        ...messageGet("msg_report", { text: CONTINUED_REPORT, type: "synthetic" }),
         out("session.fork", { sessionID: SESSION, before: "msg_report" }),
         replyData("session.fork", sessionInfo({ id: FORK })),
         out("session.update", { sessionID: FORK, permissions: "<any>" }),
@@ -7900,20 +7967,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       Effect.gen(function* () {
         const { runtime, thread, first, second } = yield* continued(
           [
-            out("message.list", "<any>"),
-            reply("message.list", {
-              data: [
-                {
-                  id: "msg_report",
-                  time: { created: 3 },
-                  text: CONTINUED_REPORT,
-                  type: "synthetic",
-                },
-                { id: "msg_external", time: { created: 2 }, text: "qwe!", type: "user" },
-                { id: CONTINUED_PROMPT, time: { created: 1 }, text: "hi", type: "user" },
-              ],
-              cursor: {},
-            }),
+            ...messageGet("msg_external"),
             out("session.revert.stage", {
               sessionID: SESSION,
               messageID: "msg_external",
@@ -7922,11 +7976,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             replyData("session.revert.stage", { messageID: "msg_external", files: [] }),
             out("session.revert.commit", { sessionID: SESSION }),
             reply("session.revert.commit", null),
-            out("message.list", "<any>"),
-            reply("message.list", {
-              data: [{ id: CONTINUED_PROMPT, time: { created: 1 }, text: "hi", type: "user" }],
-              cursor: {},
-            }),
+            ...newestUserMessage(CONTINUED_PROMPT),
           ],
           "msg_external",
         );
@@ -8366,15 +8416,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           event("session.execution.started", { sessionID: SESSION }),
           event("session.inbox.delivered", { sessionID: SESSION, inboxID: "msg_report" }),
           event("session.execution.succeeded", { sessionID: SESSION }),
-          out("message.list", "<any>"),
-          reply("message.list", {
-            data: [
-              { id: "msg_report", time: { created: 3 }, text: CONTINUED_REPORT, type: "synthetic" },
-              { id: kept, time: { created: 2 }, text: "hi", type: "user" },
-              { id: "msg_stale", time: { created: 1 }, text: "qwe!", type: "user" },
-            ],
-            cursor: {},
-          }),
+          ...messageGet("msg_report", { text: CONTINUED_REPORT, type: "synthetic" }),
           out("session.revert.stage", {
             sessionID: SESSION,
             messageID: "msg_report",
@@ -8383,14 +8425,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           replyData("session.revert.stage", { messageID: "msg_report", files: [] }),
           out("session.revert.commit", { sessionID: SESSION }),
           reply("session.revert.commit", null),
-          out("message.list", "<any>"),
-          reply("message.list", {
-            data: [
-              { id: kept, time: { created: 2 }, text: "hi", type: "user" },
-              { id: "msg_stale", time: { created: 1 }, text: "qwe!", type: "user" },
-            ],
-            cursor: {},
-          }),
+          ...newestUserMessage(kept),
         ]).pipe(
           Effect.provideService(ProviderContinuationRequests.ProviderContinuationRequests, {
             offer: (request) =>
@@ -8496,15 +8531,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           event("session.execution.started", { sessionID: SESSION }),
           event("session.inbox.delivered", { sessionID: SESSION, inboxID: "msg_report" }),
           event("session.execution.succeeded", { sessionID: SESSION }),
-          out("message.list", "<any>"),
-          reply("message.list", {
-            data: [
-              { id: "msg_report", time: { created: 3 }, text: CONTINUED_REPORT, type: "synthetic" },
-              { id: kept, time: { created: 2 }, text: "hi", type: "user" },
-              { id: "msg_stale", time: { created: 1 }, text: "qwe!", type: "user" },
-            ],
-            cursor: {},
-          }),
+          ...messageGet("msg_report", { text: CONTINUED_REPORT, type: "synthetic" }),
           out("session.revert.stage", {
             sessionID: SESSION,
             messageID: "msg_report",
@@ -8513,14 +8540,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           replyData("session.revert.stage", { messageID: "msg_report", files: [] }),
           out("session.revert.commit", { sessionID: SESSION }),
           reply("session.revert.commit", null),
-          out("message.list", "<any>"),
-          reply("message.list", {
-            data: [
-              { id: kept, time: { created: 2 }, text: "hi", type: "user" },
-              { id: "msg_stale", time: { created: 1 }, text: "qwe!", type: "user" },
-            ],
-            cursor: {},
-          }),
+          ...newestUserMessage(kept),
         ]).pipe(
           Effect.provideService(ProviderContinuationRequests.ProviderContinuationRequests, {
             offer: (request) => Deferred.succeed(offered, request).pipe(Effect.asVoid),

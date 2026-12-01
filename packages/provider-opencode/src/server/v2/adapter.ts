@@ -4395,29 +4395,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     });
 
-    // Rollback must validate full history before native mutation; forks only need prompts.
-    const userMessages = (sessionId: string, types?: ReadonlyArray<"user" | "synthetic">) =>
-      Stream.fromIterable(types ?? [undefined]).pipe(
-        Stream.flatMap((type) =>
-          OpenCode2Client.paginate(
-            {
-              sessionID: Session.ID.make(sessionId),
-              limit: 100,
-              ...(type === undefined ? {} : { type }),
-            },
-            client.message.list,
-          ),
-        ),
-        Stream.runCollect,
-        Effect.map(
-          (messages) =>
-            new Set(
-              messages.flatMap((message) =>
-                message.type === "user" || message.type === "synthetic" ? [String(message.id)] : [],
-              ),
-            ),
-        ),
-      );
+    // Looked up by id: listing a long session's history to find one prompt takes seconds.
+    const isPrompt = (sessionId: string, messageId: string) =>
+      client.session.message
+        .get({
+          sessionID: Session.ID.make(sessionId),
+          messageID: SessionMessage.ID.make(messageId),
+        })
+        .pipe(
+          Effect.map((message) => message.type === "user" || message.type === "synthetic"),
+          Effect.catchTags({ MessageNotFoundError: () => Effect.succeed(false) }),
+        );
 
     const boundaryAfter = Effect.fnUntraced(function* (
       sessionId: string,
@@ -4435,7 +4423,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             !isWakeTurn(turn),
         )
         .toSorted((left, right) => left.ordinal - right.ordinal);
-      let prompts = operation === "rollback" ? yield* userMessages(sessionId) : undefined;
       for (const turn of later) {
         const id = turn.nativeTurnRef?.nativeId;
         if (id?.startsWith(COMMAND_CURSOR)) {
@@ -4447,8 +4434,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           });
           return page.data[0]?.id ?? null;
         }
-        prompts ??= yield* userMessages(sessionId, ["user", "synthetic"]);
-        if (id && prompts.has(id)) return id;
+        if (id && (yield* isPrompt(sessionId, id))) return id;
         if (operation === "fork" || promptOf(turn) === undefined) {
           return yield* new ProviderAdapter.ProviderAdapterProtocolError({
             driver: OPENCODE_PROVIDER,
@@ -4510,6 +4496,36 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           updatedAt: snapshotAt,
         },
         messages,
+        runtimeRequests: [],
+      };
+    });
+
+    const rolledBack = Effect.fnUntraced(function* (
+      providerThread: OrchestrationV2ProviderThread,
+      sessionId: string,
+    ) {
+      // The history is already cut, so a failed read must not fail the rollback.
+      const head = yield* client.message
+        .list({ sessionID: Session.ID.make(sessionId), type: "user", order: "desc", limit: 1 })
+        .pipe(
+          Effect.map((page) => page.data[0]?.id),
+          Effect.timeout(REQUEST_REPLY_TIMEOUT),
+          Effect.catch((cause) =>
+            Effect.logWarning("OpenCode rollback could not read the new conversation head", {
+              sessionId,
+              cause,
+            }).pipe(Effect.as(undefined)),
+          ),
+        );
+      return {
+        providerThread: {
+          ...providerThread,
+          providerSessionId: input.providerSessionId,
+          nativeConversationHeadRef: head === undefined ? null : ref(head, "weak"),
+          status: "idle" as const,
+          updatedAt: yield* DateTime.now,
+        },
+        messages: [],
         runtimeRequests: [],
       };
     });
@@ -5771,7 +5787,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (boundary !== null) {
             yield* rollBackTo(sessionId, SessionMessage.ID.make(boundary));
           }
-          return yield* snapshotOf(providerThread, sessionId);
+          return yield* rolledBack(providerThread, sessionId);
         },
         (effect, rollbackInput) =>
           effect.pipe(
