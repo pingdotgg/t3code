@@ -130,6 +130,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   const m = useMessages();
   const listRef = useRef<HTMLDivElement>(null);
   const highlightScrollTopRef = useRef<number | null>(null);
+  const previousActiveItemIdRef = useRef(props.activeItemId);
   const [descriptionDismissed, setDescriptionDismissed] = useState(false);
   const [highlightedItemId, setHighlightedItemId] = useState(props.activeItemId);
   if (highlightedItemId !== props.activeItemId) {
@@ -152,7 +153,9 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a highlight that arrives while focus is elsewhere keeps its tooltip closed
   useEffect(() => {
     const list = listRef.current;
-    if (!props.activeItemId || !list) return;
+    const arrived = previousActiveItemIdRef.current === null;
+    previousActiveItemIdRef.current = props.activeItemId;
+    if (!arrived || !props.activeItemId || !list) return;
     if (!isOwnFocusTarget(list, props.listId, list.ownerDocument.activeElement)) {
       setDescriptionDismissed(true);
     }
