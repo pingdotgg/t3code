@@ -1,3 +1,5 @@
+import "~/index.css";
+
 import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId, ThreadId, type ProjectSearchEntriesResult } from "@t3tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -145,6 +147,9 @@ describe("useProjectFilePickerQuery", () => {
     await userEvent.type(search, "d");
     await userEvent.keyboard("{ArrowDown}");
     await vi.waitFor(() => expect(searches.requested).toContain("d"));
+    await userEvent.keyboard("{Enter}");
+    expect(openFile).not.toHaveBeenCalled();
+    expect(setOpen).not.toHaveBeenCalled();
 
     registry.set(narrowedMulti, fileResults("src/alpha.ts", "src/delta.ts"));
     await expect
@@ -163,6 +168,50 @@ describe("useProjectFilePickerQuery", () => {
     await userEvent.keyboard("{Enter}");
     expect(openFile).toHaveBeenCalledWith(activeThreadRef, "src/delta.ts");
     expect(setOpen).toHaveBeenCalledWith(false);
+  });
+
+  it("keeps a bounded set of rows mounted and can select beyond the viewport", async () => {
+    const registry = resetSearches();
+    const initial = searchAtom("");
+    const setOpen = vi.fn();
+    const paths = Array.from({ length: 200 }, (_, index) => `src/file-${index}.ts`);
+
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <ProjectFilePicker setOpen={setOpen} />
+      </RegistryContext.Provider>,
+      { router: false },
+    );
+    using openFile = vi
+      .spyOn(useRightPanelStore.getState(), "openFile")
+      .mockImplementation(() => {});
+
+    registry.set(initial, fileResults(...paths));
+    const search = screen.getByRole("combobox");
+    const list = screen.getByRole("listbox").getByRole("group", { name: "demo-app" });
+    const first = list.getByRole("option", { name: /file-0\.ts/ });
+    await expect.element(first).toHaveAttribute("data-active", "true");
+    expect(list.getByRole("option").elements().length).toBeLessThan(50);
+
+    await userEvent.keyboard("{ArrowUp}");
+    const last = list.getByRole("option", { name: /file-199\.ts/ });
+    await expect.element(last).toHaveAttribute("data-active", "true");
+    await expect.element(last).toHaveAttribute("aria-posinset", "200");
+    await expect.element(last).toHaveAttribute("aria-setsize", "200");
+    await expect.element(search).toHaveAttribute("aria-activedescendant", last.element().id);
+
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(first).toHaveAttribute("data-active", "true");
+    await userEvent.keyboard("{ArrowDown>30/}");
+    const selected = list.getByRole("option", { name: /file-30\.ts/ });
+    await expect.element(selected).toHaveAttribute("data-active", "true");
+    await expect.element(search).toHaveAttribute("aria-activedescendant", selected.element().id);
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+    expect(openFile).not.toHaveBeenCalled();
+    expect(setOpen).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Enter}");
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(activeThreadRef, paths[30]);
+    expect(setOpen).toHaveBeenCalledExactlyOnceWith(false);
   });
 
   it("selects the highlighted icon on Enter after navigating while a narrower search loads", async () => {

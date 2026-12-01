@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { LegendListRef } from "@legendapp/list/react";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import type { MessageResolver } from "~/i18n/messages";
 
@@ -11,8 +12,15 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
 import { CommandPaletteContent } from "../CommandPaletteContent";
-import { type CommandPaletteActionItem } from "../CommandPalette.logic";
-import { CommandPaletteResults } from "../CommandPaletteResults";
+import {
+  buildCommandPaletteRows,
+  type CommandPaletteActionItem,
+  type CommandPaletteSubmenuItem,
+} from "../CommandPalette.logic";
+import {
+  CommandPaletteVirtualizedResults,
+  scrollCommandPaletteRowIntoView,
+} from "../CommandPaletteResults";
 import {
   getProjectFilePickerMatches,
   groupMatchRanges,
@@ -85,6 +93,7 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
   const { target } = props;
   const gt = useGT();
   const messages = useMessages();
+  const listRef = useRef<LegendListRef>(null);
   const [query, setQuery] = useState("");
   const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
   const result = useProjectFilePickerQuery(
@@ -123,12 +132,19 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
     },
   }));
 
-  // Kept rows never re-trigger the primitive's auto-highlight event, so default to the first row.
-  const activeItemValue = items.some((item) => item.value === highlightedItemValue)
-    ? highlightedItemValue
-    : (items[0]?.value ?? null);
+  const { rows, itemValues, rowIndexByItemIndex } = buildCommandPaletteRows(
+    items.length > 0 ? [{ value: "project-files", label: target.projectName, items }] : [],
+  );
+  // Kept rows may not re-emit the primitive's highlight when the query resets it.
+  const highlightedItemIndex = itemValues.indexOf(highlightedItemValue ?? "");
+  const activeItemIndex = highlightedItemIndex === -1 ? 0 : highlightedItemIndex;
+  const activeItem = items[activeItemIndex];
 
-  const emptyStateMessage = getEmptyStateMessage(query, result.error, result.isPending, messages);
+  function executeItem(item: CommandPaletteActionItem | CommandPaletteSubmenuItem) {
+    if (item.kind !== "action" || result.isPending) return;
+    props.setOpen(false);
+    void item.run();
+  }
 
   return (
     <CommandPaletteContent
@@ -136,33 +152,63 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
       autoHighlight="always"
       escapeLabel={gt("Back", { $context: "button, leaves the file picker" })}
       footerActionLabel={gt("Open file")}
-      inputProps={{ placeholder: gt("Search files…") }}
+      inputProps={{
+        placeholder: gt("Search files…"),
+        onKeyDown: (event) => {
+          if (
+            event.key !== "Enter" ||
+            event.shiftKey ||
+            event.ctrlKey ||
+            event.altKey ||
+            event.metaKey ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            !activeItem
+          ) {
+            return;
+          }
+          // A virtual row may not have mounted yet when Enter follows navigation.
+          (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+          event.preventDefault();
+          event.stopPropagation();
+          executeItem(activeItem);
+        },
+      }}
       mode="none"
-      items={items.map((item) => item.value)}
-      onItemHighlighted={(value) => {
+      items={itemValues}
+      virtualized
+      onItemHighlighted={(value, details) => {
         setHighlightedItemValue(typeof value === "string" ? value : null);
+        const rowIndex = rowIndexByItemIndex[details.index];
+        if (
+          rowIndex !== undefined &&
+          (details.reason === "keyboard" || (details.reason === "none" && details.index === 0))
+        ) {
+          scrollCommandPaletteRowIntoView(listRef.current, rowIndex, details.index === 0);
+        }
       }}
       onValueChange={(value) => {
         setHighlightedItemValue(null);
         setQuery(value);
+        void listRef.current?.scrollToOffset({ offset: 0, animated: false });
       }}
       panelSize="tall-list"
       testId="project-file-picker"
       value={query}
     >
-      <CommandPaletteResults
-        groups={
-          items.length > 0 ? [{ value: "project-files", label: target.projectName, items }] : []
-        }
-        highlightedItemValue={activeItemValue}
+      <CommandPaletteVirtualizedResults
+        rows={rows}
+        listRef={listRef}
+        group={{
+          label: target.projectName,
+          size: itemValues.length,
+          activeRowIndex: rowIndexByItemIndex[activeItemIndex],
+        }}
+        highlightedItemValue={activeItem?.value ?? null}
         isActionsOnly={false}
         keybindings={keybindings}
-        onExecuteItem={(item) => {
-          if (item.kind !== "action" || result.isPending) return;
-          props.setOpen(false);
-          void item.run();
-        }}
-        emptyStateMessage={emptyStateMessage}
+        onExecuteItem={executeItem}
+        emptyStateMessage={getEmptyStateMessage(query, result.error, result.isPending, messages)}
       />
     </CommandPaletteContent>
   );

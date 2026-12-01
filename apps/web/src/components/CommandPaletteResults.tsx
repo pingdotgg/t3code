@@ -115,12 +115,13 @@ function commandPaletteRowsAreEqual(previous: CommandPaletteRow, next: CommandPa
 interface CommandPaletteVirtualizedResultsProps extends Omit<CommandPaletteResultsProps, "groups"> {
   rows: ReadonlyArray<CommandPaletteRow>;
   listRef: RefObject<LegendListRef | null>;
+  group?: { label: string; size: number; activeRowIndex: number | undefined };
 }
 
 /** Pass flat items with virtualized to Command, scroll highlights via listRef, and handle Enter for
  * unmounted rows. */
 export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualizedResultsProps) {
-  const { listRef } = props;
+  const { group, listRef } = props;
   // The palette rebuilds its handler every render; a stable one keeps rows from re-rendering.
   const onExecuteItem = useStableCallback(props.onExecuteItem);
   const [scrollFade, setScrollFade] = useState({ top: false, bottom: false });
@@ -138,52 +139,75 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
   const rowInputs = {
     highlightedItemValue: props.highlightedItemValue,
     keybindings: props.keybindings,
+    groupSize: group?.size,
   };
 
   if (props.rows.length === 0) {
     return <CommandPaletteEmptyState {...props} />;
   }
 
+  const list = (
+    <LegendList<CommandPaletteRow>
+      ref={scrollRef}
+      data={props.rows}
+      initialScrollOffset={0}
+      recycleItems={false}
+      // Keep the combobox's active descendant available when the user scrolls past it.
+      {...(group?.activeRowIndex === undefined
+        ? {}
+        : { alwaysRender: { indices: [group.activeRowIndex] } })}
+      keyExtractor={(row) => row.key}
+      itemsAreEqual={commandPaletteRowsAreEqual}
+      getItemType={(row) => row.kind}
+      extraData={rowInputs}
+      renderItem={({ item: row }) =>
+        row.kind === "label" ? (
+          <div className={row.first ? undefined : "pt-1.5"}>
+            <CommandListHeading>{row.label}</CommandListHeading>
+          </div>
+        ) : row.itemIndex === null ? (
+          <DisabledCommandPaletteResultRow item={row.item} />
+        ) : (
+          <CommandPaletteResultRow
+            index={row.itemIndex}
+            item={row.item}
+            keybindings={props.keybindings}
+            isActive={props.highlightedItemValue === row.item.value}
+            onExecuteItem={onExecuteItem}
+            setSize={group?.size}
+          />
+        )
+      }
+      estimatedItemSize={40}
+      drawDistance={400}
+      onLayout={updateScrollFade}
+      onScroll={updateScrollFade}
+      onReady={updateScrollFade}
+      // Legend counts style padding (not class padding) in its size, end state and row positions.
+      style={{ paddingTop: 8, paddingBottom: 8 }}
+      // The native scrollbar takes 6px of the group's 8px end inset.
+      contentContainerClassName={group ? "ps-2 pe-0.5" : "px-2"}
+      className={cn(
+        "min-h-0 scroll-py-6 overflow-x-hidden overscroll-y-contain [&::-webkit-scrollbar-track]:my-2",
+        group && "scrollbar-gutter-stable",
+        getVirtualizedScrollFadeClassName(scrollFade),
+      )}
+    />
+  );
+
   return (
     <CommandListVirtualized>
-      <LegendList<CommandPaletteRow>
-        ref={scrollRef}
-        data={props.rows}
-        initialScrollOffset={0}
-        keyExtractor={(row) => row.key}
-        itemsAreEqual={commandPaletteRowsAreEqual}
-        getItemType={(row) => row.kind}
-        extraData={rowInputs}
-        renderItem={({ item: row }) =>
-          row.kind === "label" ? (
-            <div className={row.first ? undefined : "pt-1.5"}>
-              <CommandListHeading>{row.label}</CommandListHeading>
-            </div>
-          ) : row.itemIndex === null ? (
-            <DisabledCommandPaletteResultRow item={row.item} />
-          ) : (
-            <CommandPaletteResultRow
-              index={row.itemIndex}
-              item={row.item}
-              keybindings={props.keybindings}
-              isActive={props.highlightedItemValue === row.item.value}
-              onExecuteItem={onExecuteItem}
-            />
-          )
-        }
-        estimatedItemSize={40}
-        drawDistance={400}
-        onLayout={updateScrollFade}
-        onScroll={updateScrollFade}
-        onReady={updateScrollFade}
-        // Legend counts style padding (not class padding) in its size, end state and row positions.
-        style={{ paddingTop: 8, paddingBottom: 8 }}
-        contentContainerClassName="px-2"
-        className={cn(
-          "min-h-0 scroll-py-6 overflow-x-hidden overscroll-y-contain [&::-webkit-scrollbar-track]:my-2",
-          getVirtualizedScrollFadeClassName(scrollFade),
-        )}
-      />
+      {group ? (
+        <div
+          role="group"
+          aria-label={group.label}
+          className="flex max-h-[inherit] min-h-0 flex-col"
+        >
+          {list}
+        </div>
+      ) : (
+        list
+      )}
     </CommandListVirtualized>
   );
 }
@@ -262,6 +286,7 @@ function DisabledCommandPaletteResultRow(props: {
 
 function CommandPaletteResultRow(props: {
   index?: number;
+  setSize?: number | undefined;
   item: CommandPaletteActionItem | CommandPaletteSubmenuItem;
   isActive: boolean;
   keybindings: ResolvedKeybindingsConfig;
@@ -274,6 +299,10 @@ function CommandPaletteResultRow(props: {
   return (
     <CommandItem
       {...(props.index === undefined ? {} : { index: props.index })}
+      aria-posinset={
+        props.setSize === undefined || props.index === undefined ? undefined : props.index + 1
+      }
+      aria-setsize={props.setSize}
       value={props.item.value}
       active={props.isActive}
       {...(props.item.kind === "action" && props.item.checked !== undefined
