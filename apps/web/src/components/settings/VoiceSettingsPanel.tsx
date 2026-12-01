@@ -12,7 +12,7 @@ import {
   updateEnvironmentSpeechModelUnloadTimeout,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import { openRouterIcon } from "@t3tools/client-runtime/provider-clients";
+import { openRouterIcon, xaiIcon } from "@t3tools/client-runtime/provider-clients";
 import {
   AuthFilesystemReadScope,
   AuthSettingsWriteScope,
@@ -153,13 +153,19 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 const OFF = "off";
 const DEVICE = "device";
 function CloudSpeechLogo({ provider }: { provider: CloudSpeechProvider }) {
-  if (provider === "openrouter")
-    return <ProviderPackageIcon icon={openRouterIcon} aria-hidden className="size-4 shrink-0" />;
+  if (provider === "openai")
+    return (
+      <ProviderInstanceIcon
+        driverKind={ProviderDriverKind.make("codex")}
+        displayName={CLOUD_SPEECH_LABELS[provider]}
+        iconClassName="size-4"
+      />
+    );
   return (
-    <ProviderInstanceIcon
-      driverKind={ProviderDriverKind.make(provider === "openai" ? "codex" : "grok")}
-      displayName={CLOUD_SPEECH_LABELS[provider]}
-      iconClassName="size-4"
+    <ProviderPackageIcon
+      icon={provider === "openrouter" ? openRouterIcon : xaiIcon}
+      aria-hidden
+      className="size-4 shrink-0"
     />
   );
 }
@@ -1366,15 +1372,18 @@ export function VoiceSettingsPanel() {
   const prepared = destination.cloudProvider ? null : destination.prepared;
   const catalog = useVoiceModels(prepared);
 
+  const microphoneRefreshId = useRef(0);
   const refreshMicrophones = useStableCallback(async () => {
     if (!navigator.mediaDevices?.enumerateDevices) return;
-    try {
-      const devices = await listAudioInputs();
-      setMicrophones(devices);
-      updateMicrophoneOrder((order) => rememberMicrophones(order, devices));
-    } catch {
+    const requestId = ++microphoneRefreshId.current;
+    const devices = await listAudioInputs().catch(() => null);
+    if (requestId !== microphoneRefreshId.current) return;
+    if (devices === null) {
       setMicrophones([]);
+      return;
     }
+    setMicrophones(devices);
+    updateMicrophoneOrder((order) => rememberMicrophones(order, devices));
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to microphone device changes while settings are open
   useEffect(() => {
