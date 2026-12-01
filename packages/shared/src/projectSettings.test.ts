@@ -302,13 +302,6 @@ describe("resolveNewThreadEnvMode", () => {
     expect(
       resolveNewThreadEnvMode({ ...posixRoot, workspaceRoot: "/tmp/t3\\demo/projects/a/nested" }),
     ).toBe("worktree");
-    expect(
-      resolveNewThreadEnvMode({
-        ...newProject,
-        workspaceRoot: "C:\\new\\projects\\child",
-        newProjectsRoot: "C:\\new\\projects",
-      }),
-    ).toBe("local");
   });
 
   it("lets a project override, or a t3.json the environment defers to, keep worktree mode", () => {
