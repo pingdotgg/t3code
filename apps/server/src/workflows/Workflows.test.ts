@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { expect } from "vite-plus/test";
 
 import { checkTriggers, daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
 import { issues, pullRequests } from "./forgeApi.ts";
@@ -46,6 +47,7 @@ import WorkflowRunTagsMigration from "../persistence/Migrations/115_WorkflowRunT
 import WorkflowMailSenderMigration from "../persistence/Migrations/117_WorkflowMailSender.ts";
 import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.ts";
 import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
+import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import {
   Issue,
@@ -56,7 +58,7 @@ import {
   WorkflowForgeError,
 } from "./WorkflowForge.ts";
 import { issueReference, noteReference } from "./runReferences.ts";
-import { agent, ask } from "./workflowAgent.ts";
+import { agent, ask, settleTurn } from "./workflowAgent.ts";
 import * as Workflows from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 import type { WorkflowRun, WorkflowRunStatus } from "./WorkflowStore.ts";
@@ -1022,6 +1024,7 @@ const harness = Effect.fnUntraced(function* (
       Effect.andThen(WorkflowMailSenderMigration),
       Effect.andThen(WorkflowPoolsMigration),
       Effect.andThen(WorkflowRunSubjectMigration),
+      Effect.andThen(WorkflowOpenedRunReceiptsMigration),
     ),
     database,
   );
@@ -2093,6 +2096,40 @@ it.effect("a cancel cut off midway still tells the run that invoked it", () =>
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("honors the step deadline while a restarted agent turn is still running", () =>
+  Effect.gen(function* () {
+    const startedAt = DateTime.toEpochMillis(yield* DateTime.now);
+    const continuation = yield* Deferred.make<AgentResult>();
+    const waiting = yield* Deferred.make<void>();
+    const agents = WorkflowAgents.of({
+      start: () => Effect.die("the agent already started"),
+      // Waiting for the original follows its still-running restart continuation.
+      result: () =>
+        Effect.andThen(Deferred.succeed(waiting, undefined), Deferred.await(continuation)),
+      // A stop by the original turn's ID sees that the original already ended.
+      interrupt: () => Effect.succeed("ended"),
+    });
+    const settling = yield* settleTurn({
+      agent: {
+        step: "write",
+        turn: { threadId: "thread-1", turnId: "original" },
+        startedAt,
+        timeoutMs: 60_000,
+        owesOutput: false,
+        onFailure: "return",
+      },
+    }).pipe(
+      Effect.provideService(WorkflowAgents, agents),
+      Effect.timeoutOption("2 minutes"),
+      Effect.forkChild,
+    );
+    yield* Deferred.await(waiting);
+    yield* TestClock.adjust("2 minutes");
+    const end = Option.getOrUndefined(yield* Fiber.join(settling));
+    expect(end && "result" in end ? end.result.ending : undefined).toBe("stopped");
+  }),
+);
+
 it.effect("two agents run side by side, and one past its time limit is stopped", () =>
   Effect.gen(function* () {
     const { boot, agents } = yield* harness();
@@ -2656,6 +2693,56 @@ it.effect("the sweep deletes skipped runs past the number the settings keep", ()
         assert.isDefined(yield* store.run(hello.runId));
       }),
     ).pipe(
+      Effect.provide(
+        ServerSettings.ServerSettingsService.layerTest({ workflowSkippedRunsKept: 0 }),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("does not run an issue trigger again after its skipped run is pruned", () =>
+  Effect.gen(function* () {
+    const definition = workflow(
+      "skip-issue",
+      { version: 1, payload: Issue, triggers: [issues.opened({ project: PROJECT })] },
+      (issue) =>
+        Effect.gen(function* () {
+          yield* step("comment", { returns: Schema.Void }, issues.comment(issue, "Checking."));
+          return yield* skip("does not need work");
+        }),
+    );
+    const { boot, forge } = yield* harness();
+    yield* Effect.gen(function* () {
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          yield* workflows.sweep;
+          forge.open.push(issueAt("1", "1970-01-01T00:01:00Z"));
+          yield* TestClock.adjust("2 minutes");
+          yield* workflows.sweep;
+          const [run] = yield* workflows.list();
+          yield* workflows.waitFor(run!.runId, status("skipped"));
+          // An empty poll leaves the cursor behind the run, and the sweep prunes it.
+          forge.open.length = 0;
+          yield* TestClock.adjust("2 hours");
+          yield* workflows.sweep;
+          assert.lengthOf(yield* workflows.list(), 0);
+        }),
+        [definition],
+      );
+      forge.open.push(issueAt("1", "1970-01-01T00:01:00Z"), issueAt("2", "1970-01-01T00:01:00Z"));
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          yield* workflows.sweep;
+          const runs = yield* workflows.list();
+          assert.lengthOf(runs, 1);
+          yield* workflows.waitFor(runs[0]!.runId, status("skipped"));
+          assert.deepStrictEqual(forge.comments, ["1: Checking.", "2: Checking."]);
+        }),
+        [definition],
+      );
+    }).pipe(
       Effect.provide(
         ServerSettings.ServerSettingsService.layerTest({ workflowSkippedRunsKept: 0 }),
       ),

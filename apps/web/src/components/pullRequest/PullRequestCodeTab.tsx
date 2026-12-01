@@ -116,6 +116,7 @@ import { DiffPanelLoadingState } from "../DiffPanelShell";
 import { useDiffWorkerPool, useDiffWorkerPoolReady } from "../DiffWorkerPoolProvider";
 import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
 import { DiffFileTree } from "../diffs/DiffFileTree";
+import { getDiffHeaderFileKey } from "../diffs/diffHeaderClick";
 import { FileExplorerPane } from "../files/FileExplorerPane";
 import { useCodeViewFileReveal } from "../diffs/useCodeViewFileReveal";
 import { useHideTestFiles } from "../diffs/useHideTestFiles";
@@ -1199,6 +1200,7 @@ function PullRequestCodeTab({
       <Button
         size="icon-micro"
         variant="ghost-muted"
+        data-diff-file-key={item.id}
         aria-expanded={!collapsed}
         aria-label={collapsed ? gt("Expand diff") : gt("Collapse diff")}
         className="mr-1"
@@ -2057,12 +2059,8 @@ function PullRequestCodeTab({
               }
               if (node.hasAttribute("data-viewed-toggle")) return;
               if (node.hasAttribute("data-diffs-header")) {
-                const filePath = node.querySelector("[data-title]")?.textContent?.trim();
-                if (filePath === undefined || filePath === "") return;
-                const item = items.find(
-                  (candidate) => resolveFileDiffPath(candidate.fileDiff) === filePath,
-                );
-                if (item !== undefined) toggleFile(item.id);
+                const fileKey = getDiffHeaderFileKey(node);
+                if (fileKey) toggleFile(fileKey);
                 return;
               }
             }
