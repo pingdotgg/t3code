@@ -247,7 +247,7 @@ const OFFER_SELECT_MENU_SCRIPT = `function (labelLimit, optionLimit) {
   );
   return {
     options: this.offered.map((option) => ({
-      label: option.label.slice(0, labelLimit),
+      label: option.label.slice(0, labelLimit).replace(/[\\uD800-\\uDBFF]$/u, ""),
       disabled: option.matches(":disabled"),
     })),
     selectedIndex: this.offered.indexOf(select.options[select.selectedIndex]),
