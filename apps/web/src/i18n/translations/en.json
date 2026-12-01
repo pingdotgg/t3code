@@ -13029,7 +13029,6 @@
     " more in Linked items"
   ],
   "c66c97965b594b6e": "LabServant",
-  "426650af907bdbaa": "Health, Git, logs and actions for this environment.",
   "0b37c94707e6766b": "Environment name",
   "dc431d2901eaf8d1": [
     "Type ",
@@ -13159,11 +13158,8 @@
   ],
   "d8315a31e9b6b834": "Environments",
   "08502969ea2db821": "Jobs",
-  "d8d41faa92787cb4": "LabServant breadcrumb",
   "a70b6727e32e192a": "LabServant preferences",
-  "3e4df8b3a489097f": "Its environments show again when it reconnects. Pick another server to see its own.",
   "6105b53fca3041f6": "LabServant is off",
-  "e0fe1877268e9e25": "Connect an environment to manage its LabServant environments.",
   "d1b051e8846d294a": "Could not load LabServant",
   "459a2bd259f9db5f": "LabServant isn't set up",
   "6ab5ab4edfffb25e": "No jobs yet",
@@ -13174,18 +13170,7 @@
   "4c0840adcfcf682b": "What to list",
   "7505b9469a20bd72": "LabServant jobs",
   "7f7a6cf8c7231a27": "LabServant environments",
-  "1594e99201ab43a1": "Preferences",
   "1e8d151bd87f2ead": "LabServant preferences",
-  "5a324e4bfb179ec3": [
-    "Turn it on for this server in",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Settings → Labs"
-    },
-    "."
-  ],
   "fdbe0f5230237ebf": "Loading LabServant…",
   "e26fee718cfead91": [
     "Check its folders in",
@@ -13197,22 +13182,11 @@
     },
     "."
   ],
-  "adbf34f4652a506d": [
-    "This server has no environment with that link.",
-    " ",
-    {
-      "t": "button",
-      "i": 1,
-      "c": "Back to the environments"
-    }
-  ],
   "e845f98076f85cda": "No jobs yet.",
   "2bccd99c9f29f486": "No environments yet.",
   "cb10e1d91c1042f4": "Loading LabServant…",
   "c0ca89e5c70d7512": "LabServant unavailable",
-  "d0c136e707b6dc03": "Not a LabServant environment",
   "949f7216ac9ce9bc": "LabServant is turned off",
-  "8a334dbcb3fb8dbd": "This thread's project folder isn't a LabServant environment or the source checkout.",
   "a0c7a601b388bccc": "Turn it on for this server in Settings → Labs.",
   "a98ba80299108b04": "Default client",
   "f10fca1e4ae44928": "The client database a new environment copies unless you pick another.",
@@ -13240,7 +13214,6 @@
     },
     "."
   ],
-  "af351bcf62815ac7": "Create and run isolated LabServant environments on this server: a LabServant page, a panel in environment threads and the t3 labservant command. While off, LabServant reads nothing and runs nothing.",
   "26c15bb770df9521": "The LabServant checkout new environments are cloned from. It needs a .env that points at a database on this machine.",
   "e823a5919595e0c5": "The folder that holds every environment checkout, one folder per environment.",
   "b92101981d8de1c6": "Environments folder",
@@ -13263,7 +13236,6 @@
   "fdab50af985ff3e7": "New LabServant environment",
   "e5235512161647ae": "Update LabServant source",
   "365c2ce8fb7c42a4": "Could not update the source",
-  "86b2b53386ef2df2": "Show LabServant panel",
   "0149ae82062bdd9c": "Back to master",
   "eb3902a7c1208f78": "Could not go back to master",
   "c1b54296eeb85243": "Run migrations",
@@ -13468,5 +13440,28 @@
   "60211e7443f8fe02": "Another LS Manager state file",
   "1a63b8d63a4b0f86": "Look",
   "99d1c1dc5365a618": "No readable LS Manager state file at that absolute path.",
-  "7aed55f4f4626660": "Is LS Manager's state somewhere else? Enter the full path of its state.json."
+  "7aed55f4f4626660": "Is LS Manager's state somewhere else? Enter the full path of its state.json.",
+  "95cf7b347a2e7479": "Environments, jobs, health, Git and logs.",
+  "8c8d4e21a2c506f5": "Back to LabServant",
+  "f984c61041964039": "New environment",
+  "76a97eb3eaab4a1b": [
+    "Turn it on for a server in",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Settings → Labs"
+    },
+    "."
+  ],
+  "40eab11da6ca0012": [
+    "It may have been removed.",
+    " ",
+    {
+      "t": "button",
+      "i": 1,
+      "c": "Back to the environments"
+    }
+  ],
+  "b554744d968e1d9f": "Create and run isolated LabServant environments on this server: a LabServant panel beside every chat and the t3 labservant command. While off, LabServant reads nothing and runs nothing."
 }

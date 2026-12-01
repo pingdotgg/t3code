@@ -13020,7 +13020,6 @@
     " de plus dans Éléments associés"
   ],
   "c66c97965b594b6e": "LabServant",
-  "426650af907bdbaa": "État, Git, journaux et actions de cet environnement.",
   "0b37c94707e6766b": "Nom de l’environnement",
   "dc431d2901eaf8d1": [
     "Saisissez ",
@@ -13150,11 +13149,8 @@
   ],
   "d8315a31e9b6b834": "Environnements",
   "08502969ea2db821": "Tâches",
-  "d8d41faa92787cb4": "Fil d’Ariane LabServant",
   "a70b6727e32e192a": "Préférences LabServant",
-  "3e4df8b3a489097f": "Ses environnements réapparaissent quand il se reconnecte. Choisissez un autre serveur pour voir les siens.",
   "6105b53fca3041f6": "LabServant est désactivé",
-  "e0fe1877268e9e25": "Connectez un environnement pour gérer ses environnements LabServant.",
   "d1b051e8846d294a": "Impossible de charger LabServant",
   "459a2bd259f9db5f": "LabServant n’est pas configuré",
   "6ab5ab4edfffb25e": "Aucune tâche pour l’instant",
@@ -13165,18 +13161,7 @@
   "4c0840adcfcf682b": "Quoi afficher",
   "7505b9469a20bd72": "Tâches LabServant",
   "7f7a6cf8c7231a27": "Environnements LabServant",
-  "1594e99201ab43a1": "Préférences",
   "1e8d151bd87f2ead": "Préférences LabServant",
-  "5a324e4bfb179ec3": [
-    "Activez-le pour ce serveur dans",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Paramètres → Labs"
-    },
-    "."
-  ],
   "fdbe0f5230237ebf": "Chargement de LabServant…",
   "e26fee718cfead91": [
     "Vérifiez ses dossiers dans",
@@ -13188,22 +13173,11 @@
     },
     "."
   ],
-  "adbf34f4652a506d": [
-    "Ce serveur n’a aucun environnement correspondant à ce lien.",
-    " ",
-    {
-      "t": "button",
-      "i": 1,
-      "c": "Retour aux environnements"
-    }
-  ],
   "e845f98076f85cda": "Aucune tâche pour l’instant.",
   "2bccd99c9f29f486": "Aucun environnement pour l’instant.",
   "cb10e1d91c1042f4": "Chargement de LabServant…",
   "c0ca89e5c70d7512": "LabServant indisponible",
-  "d0c136e707b6dc03": "Pas un environnement LabServant",
   "949f7216ac9ce9bc": "LabServant est désactivé",
-  "8a334dbcb3fb8dbd": "Le dossier du projet de ce fil n’est ni un environnement LabServant ni le checkout source.",
   "a0c7a601b388bccc": "Activez-le pour ce serveur dans Paramètres → Labs.",
   "a98ba80299108b04": "Client par défaut",
   "f10fca1e4ae44928": "La base de données client qu’un nouvel environnement copie, sauf si vous en choisissez une autre.",
@@ -13231,7 +13205,6 @@
     },
     "."
   ],
-  "af351bcf62815ac7": "Créez et exécutez des environnements LabServant isolés sur ce serveur : une page LabServant, un panneau dans les fils des environnements et la commande t3 labservant. Désactivé, LabServant ne lit et n’exécute rien.",
   "26c15bb770df9521": "Le checkout LabServant à partir duquel les nouveaux environnements sont clonés. Il lui faut un .env qui pointe vers une base de données sur cette machine.",
   "e823a5919595e0c5": "Le dossier qui contient tous les checkouts d’environnement, un dossier par environnement.",
   "b92101981d8de1c6": "Dossier des environnements",
@@ -13254,7 +13227,6 @@
   "fdab50af985ff3e7": "Nouvel environnement LabServant",
   "e5235512161647ae": "Mettre à jour la source LabServant",
   "365c2ce8fb7c42a4": "Impossible de mettre à jour la source",
-  "86b2b53386ef2df2": "Afficher le panneau LabServant",
   "0149ae82062bdd9c": "Revenir à master",
   "eb3902a7c1208f78": "Impossible de revenir à master",
   "c1b54296eeb85243": "Exécuter les migrations",
@@ -13459,5 +13431,28 @@
   "60211e7443f8fe02": "Autre fichier d’état de LS Manager",
   "1a63b8d63a4b0f86": "Rechercher",
   "99d1c1dc5365a618": "Aucun fichier d’état LS Manager lisible à ce chemin absolu.",
-  "7aed55f4f4626660": "L’état de LS Manager se trouve ailleurs ? Saisissez le chemin complet de son state.json."
+  "7aed55f4f4626660": "L’état de LS Manager se trouve ailleurs ? Saisissez le chemin complet de son state.json.",
+  "95cf7b347a2e7479": "Environnements, tâches, état, Git et journaux.",
+  "8c8d4e21a2c506f5": "Retour à LabServant",
+  "f984c61041964039": "Nouvel environnement",
+  "76a97eb3eaab4a1b": [
+    "Activez-le pour un serveur dans",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Paramètres → Labs"
+    },
+    "."
+  ],
+  "40eab11da6ca0012": [
+    "Il a peut-être été supprimé.",
+    " ",
+    {
+      "t": "button",
+      "i": 1,
+      "c": "Retour aux environnements"
+    }
+  ],
+  "b554744d968e1d9f": "Créez et exécutez des environnements LabServant isolés sur ce serveur : un panneau LabServant à côté de chaque discussion et la commande t3 labservant. Désactivé, LabServant ne lit et n’exécute rien."
 }

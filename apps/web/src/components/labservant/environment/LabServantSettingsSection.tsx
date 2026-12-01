@@ -23,7 +23,7 @@ function Row(props: { readonly label: ReactNode; readonly children: ReactNode })
   );
 }
 
-/** The environment's records, pin, notes and debug tools; the page's Settings tab. */
+/** The environment's records, pin, notes and debug tools; its Settings tab. */
 export function LabServantSettingsSection(props: {
   readonly environmentId: EnvironmentId;
   readonly environment: LabServantEnvironment;

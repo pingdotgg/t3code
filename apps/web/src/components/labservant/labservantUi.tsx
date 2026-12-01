@@ -34,7 +34,7 @@ export function reportLabServantFailure(
   );
 }
 
-/** The page has no browser of its own, so a site opens in the system browser. */
+/** Opens a site in the system browser, where no chat browser can show it. */
 export function openLabServantUrl(url: string): void {
   void readLocalApi()
     ?.shell.openExternal(url)

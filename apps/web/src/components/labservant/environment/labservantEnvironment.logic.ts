@@ -66,13 +66,11 @@ export function labservantTargetView(
 }
 
 /**
- * Which sections show, top to bottom. The panel stacks them; the page's pane shows the status and
- * its selected tab. The source has no Git actions or settings, and an environment that is not
+ * Which sections show: the status and the selected tab. The source has no Git actions or settings, and an environment that is not
  * ready only shows its status (with recovery) until setup finishes.
  */
 export function labservantSections(
   view: LabServantTargetView,
-  surface: "panel" | "page",
   tab: LabServantTab | undefined,
 ): ReadonlyArray<LabServantSection> {
   const available: ReadonlyArray<LabServantTab> =
@@ -81,9 +79,6 @@ export function labservantSections(
       : view.ready
         ? ["health", "git", "logs", "settings"]
         : ["settings"];
-  if (surface === "panel") {
-    return ["status", ...available.filter((section) => section !== "settings")];
-  }
   const selected = tab ?? (view.ready ? available[0] : undefined);
   return selected !== undefined && available.includes(selected) ? ["status", selected] : ["status"];
 }
@@ -198,7 +193,6 @@ export function labservantActionState(
       return context.canOpenEditor ? null : "unavailable";
     case "openTerminal":
       return null;
-    // The page has no built-in browser, so it opens the site in the system browser.
     case "openSite":
       return env?.siteUrl ? null : "noSite";
     default:

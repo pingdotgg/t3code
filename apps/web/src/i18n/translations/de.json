@@ -13020,7 +13020,6 @@
     " weitere unter Verknüpfte Elemente"
   ],
   "c66c97965b594b6e": "LabServant",
-  "426650af907bdbaa": "Zustand, Git, Logs und Aktionen für diese Umgebung.",
   "0b37c94707e6766b": "Name der Umgebung",
   "dc431d2901eaf8d1": [
     "Gib ",
@@ -13150,11 +13149,8 @@
   ],
   "d8315a31e9b6b834": "Umgebungen",
   "08502969ea2db821": "Jobs",
-  "d8d41faa92787cb4": "LabServant-Navigationspfad",
   "a70b6727e32e192a": "LabServant-Einstellungen",
-  "3e4df8b3a489097f": "Seine Umgebungen erscheinen wieder, sobald er sich neu verbindet. Wähle einen anderen Server, um dessen eigene zu sehen.",
   "6105b53fca3041f6": "LabServant ist aus",
-  "e0fe1877268e9e25": "Verbinde eine Umgebung, um ihre LabServant-Umgebungen zu verwalten.",
   "d1b051e8846d294a": "LabServant konnte nicht geladen werden",
   "459a2bd259f9db5f": "LabServant ist nicht eingerichtet",
   "6ab5ab4edfffb25e": "Noch keine Jobs",
@@ -13165,18 +13161,7 @@
   "4c0840adcfcf682b": "Was angezeigt wird",
   "7505b9469a20bd72": "LabServant-Jobs",
   "7f7a6cf8c7231a27": "LabServant-Umgebungen",
-  "1594e99201ab43a1": "Einstellungen",
   "1e8d151bd87f2ead": "LabServant-Einstellungen",
-  "5a324e4bfb179ec3": [
-    "Aktiviere es für diesen Server unter",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Einstellungen → Labs"
-    },
-    "."
-  ],
   "fdbe0f5230237ebf": "LabServant wird geladen…",
   "e26fee718cfead91": [
     "Prüfe die Ordner unter",
@@ -13188,22 +13173,11 @@
     },
     "."
   ],
-  "adbf34f4652a506d": [
-    "Dieser Server hat keine Umgebung mit diesem Link.",
-    " ",
-    {
-      "t": "button",
-      "i": 1,
-      "c": "Zurück zu den Umgebungen"
-    }
-  ],
   "e845f98076f85cda": "Noch keine Jobs.",
   "2bccd99c9f29f486": "Noch keine Umgebungen.",
   "cb10e1d91c1042f4": "LabServant wird geladen…",
   "c0ca89e5c70d7512": "LabServant nicht verfügbar",
-  "d0c136e707b6dc03": "Keine LabServant-Umgebung",
   "949f7216ac9ce9bc": "LabServant ist ausgeschaltet",
-  "8a334dbcb3fb8dbd": "Der Projektordner dieses Threads ist weder eine LabServant-Umgebung noch der Quell-Checkout.",
   "a0c7a601b388bccc": "Aktiviere es für diesen Server unter Einstellungen → Labs.",
   "a98ba80299108b04": "Standardkunde",
   "f10fca1e4ae44928": "Die Kundendatenbank, die eine neue Umgebung kopiert, sofern du keine andere wählst.",
@@ -13231,7 +13205,6 @@
     },
     "."
   ],
-  "af351bcf62815ac7": "Isolierte LabServant-Umgebungen auf diesem Server erstellen und ausführen: eine LabServant-Seite, ein Panel in Umgebungs-Threads und der Befehl t3 labservant. Solange es aus ist, liest LabServant nichts und führt nichts aus.",
   "26c15bb770df9521": "Der LabServant-Checkout, von dem neue Umgebungen geklont werden. Er braucht eine .env, die auf eine Datenbank auf diesem Rechner zeigt.",
   "e823a5919595e0c5": "Der Ordner, der alle Umgebungs-Checkouts enthält, ein Ordner pro Umgebung.",
   "b92101981d8de1c6": "Umgebungsordner",
@@ -13254,7 +13227,6 @@
   "fdab50af985ff3e7": "Neue LabServant-Umgebung",
   "e5235512161647ae": "LabServant-Quelle aktualisieren",
   "365c2ce8fb7c42a4": "Die Quelle konnte nicht aktualisiert werden",
-  "86b2b53386ef2df2": "LabServant-Panel anzeigen",
   "0149ae82062bdd9c": "Zurück zu master",
   "eb3902a7c1208f78": "Zurück zu master ist fehlgeschlagen",
   "c1b54296eeb85243": "Migrationen ausführen",
@@ -13459,5 +13431,28 @@
   "60211e7443f8fe02": "Andere Statusdatei von LS Manager",
   "1a63b8d63a4b0f86": "Suchen",
   "99d1c1dc5365a618": "Unter diesem absoluten Pfad gibt es keine lesbare Statusdatei von LS Manager.",
-  "7aed55f4f4626660": "Liegt der Status von LS Manager woanders? Gib den vollständigen Pfad seiner state.json ein."
+  "7aed55f4f4626660": "Liegt der Status von LS Manager woanders? Gib den vollständigen Pfad seiner state.json ein.",
+  "95cf7b347a2e7479": "Umgebungen, Jobs, Zustand, Git und Logs.",
+  "8c8d4e21a2c506f5": "Zurück zu LabServant",
+  "f984c61041964039": "Neue Umgebung",
+  "76a97eb3eaab4a1b": [
+    "Aktiviere es für einen Server unter",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Einstellungen → Labs"
+    },
+    "."
+  ],
+  "40eab11da6ca0012": [
+    "Sie wurde vielleicht entfernt.",
+    " ",
+    {
+      "t": "button",
+      "i": 1,
+      "c": "Zurück zu den Umgebungen"
+    }
+  ],
+  "b554744d968e1d9f": "Isolierte LabServant-Umgebungen auf diesem Server erstellen und ausführen: ein LabServant-Panel neben jedem Chat und der Befehl t3 labservant. Solange es aus ist, liest LabServant nichts und führt nichts aus."
 }

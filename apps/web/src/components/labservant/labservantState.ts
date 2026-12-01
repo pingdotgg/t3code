@@ -55,7 +55,7 @@ const labservantLive = Atom.family((environmentId: EnvironmentId) =>
   Atom.mapResult(labservantFeed({ environmentId, input: {} }), (feed) => feed.snapshot),
 );
 
-/** @public The page and panel (T8, T9) build on it. A job step's or dev stack's output as text (the last 64 KB); subscribe only while shown. */
+/** @public The panel builds on it. A job step's or dev stack's output as text (the last 64 KB); subscribe only while shown. */
 export const labservantOutput = createEnvironmentSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "environment-data:labservant:output",
   idleTtlMs: 0,
@@ -72,19 +72,19 @@ export const labservantOutput = createEnvironmentSubscriptionAtomFamily(connecti
     ),
 });
 
-/** @public The page and panel (T8, T9) build on it. Every LabServant action; gate controls with `labservantAct.permissionAtom(environmentId)`. */
+/** @public The panel builds on it. Every LabServant action; gate controls with `labservantAct.permissionAtom(environmentId)`. */
 export const labservantAct = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:labservant:act",
   tag: LABSERVANT_WS_METHODS.act,
 });
 
-/** @public The page and panel (T8, T9) build on it. LabServant reads (logs, Git details, clients, …); a guarded RPC, so a command, not a query. */
+/** @public The panel builds on it. LabServant reads (logs, Git details, clients, …); a guarded RPC, so a command, not a query. */
 export const labservantRead = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:labservant:read",
   tag: LABSERVANT_WS_METHODS.read,
 });
 
-/** @public The page (T8) builds on it. The connected environments whose server has LabServant on. */
+/** @public The panel builds on it. The connected environments whose server has LabServant on. */
 export function useLabServantEnvironmentIds(): ReadonlyArray<EnvironmentId> {
   const connectedIds = useConnectedEnvironmentIds();
   const configs = useServerConfigs();

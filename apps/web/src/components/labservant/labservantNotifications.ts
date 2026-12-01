@@ -26,6 +26,7 @@ import {
 } from "../../threadNotifications";
 import { toastManager } from "../ui/toast";
 import { settleLabServantFollowUps, type LabServantFollowUp } from "./labservantPage.logic";
+import { openLabServant } from "./labservantPanelStore";
 import { labservantFeed, type LabServantFeed } from "./labservantState";
 import { reportLabServantFailure } from "./labservantUi";
 
@@ -42,7 +43,7 @@ export function afterLabServantJob(
   followUps.set(environmentId, pending);
 }
 
-// The page marks the job it shows, so a toast doesn't repeat what is on screen.
+// The panel marks the job it shows, so a toast doesn't repeat what is on screen.
 function isJobShown(jobId: string): boolean {
   return document.querySelector(`[data-labservant-job="${CSS.escape(jobId)}"]`) !== null;
 }
@@ -133,11 +134,7 @@ function announce(
         ? m(msg("{title} stopped", { title: job.title }))
         : m(msg("{title} failed", { title: job.title }));
   const body = done ? (job.summary ?? "") : (job.error ?? job.summary ?? "");
-  const open = () =>
-    void router.navigate({
-      to: "/labservant",
-      search: { env: environmentId, view: "jobs", job: job.id },
-    });
+  const open = () => openLabServant(router, { env: environmentId, view: "jobs", job: job.id });
   const notify = settings?.notifyOnJobEnd !== false;
   const mode = getClientSettings().notificationMode;
   if (notify && hasNotificationSound(mode)) {

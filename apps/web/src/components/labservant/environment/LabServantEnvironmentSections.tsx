@@ -24,7 +24,6 @@ import { useOpenInPreferredEditor } from "../../../editorPreferences";
 import { RelativeTime } from "../../RelativeTime";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
-import { CollapsibleSectionHeader } from "../../ui/collapsible-section-header";
 import { toastManager } from "../../ui/toast";
 import { useLabServantSnapshot } from "../labservantState";
 import { LabServantActionsMenu } from "./LabServantActionsMenu";
@@ -52,10 +51,8 @@ export interface LabServantEnvironmentSectionsProps {
   readonly environmentId: EnvironmentId;
   /** An environment record id, or `"source"`. */
   readonly target: string;
-  /** The thread's right panel, or the LabServant page's environment pane. */
-  readonly surface: "panel" | "page";
   readonly tab?: LabServantTab;
-  /** The page's Logs tab; the panel expands its own Logs section instead. */
+  /** Switches to the Logs tab. */
   readonly onViewLogs?: () => void;
 }
 
@@ -123,7 +120,6 @@ export function LabServantEnvironmentSections(props: LabServantEnvironmentSectio
       environmentId={props.environmentId}
       snapshot={snapshot}
       view={view}
-      surface={props.surface}
       tab={props.tab}
       onViewLogs={props.onViewLogs}
     />
@@ -134,11 +130,10 @@ function EnvironmentSections(props: {
   readonly environmentId: EnvironmentId;
   readonly snapshot: LabServantEnabledSnapshot;
   readonly view: LabServantTargetView;
-  readonly surface: "panel" | "page";
   readonly tab: LabServantTab | undefined;
   readonly onViewLogs: (() => void) | undefined;
 }) {
-  const { environmentId, snapshot, view, surface } = props;
+  const { environmentId, snapshot, view } = props;
   const gt = useGT();
   const resolve = useMessages();
   const thread = useLabServantThread();
@@ -150,11 +145,6 @@ function EnvironmentSections(props: {
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
   const [dialog, setDialog] = useState<LabServantDialog | null>(null);
   const [devOutputOpen, setDevOutputOpen] = useState(false);
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({
-    health: true,
-    git: true,
-    logs: false,
-  });
 
   const context: LabServantMenuContext = {
     view,
@@ -169,7 +159,7 @@ function EnvironmentSections(props: {
       const result = await openUrlInPreview({ threadRef: thread.threadRef, url, openPreview });
       if (result._tag === "Success") return;
     }
-    // The page has no built-in browser; it, or a browser that failed to open, uses the system one.
+    // A browser that failed to open falls back to the system one.
     await readLocalApi()?.shell.openExternal(url);
   };
   const handlers = {
@@ -204,8 +194,7 @@ function EnvironmentSections(props: {
         fire({ _tag: "environment.routine", target: view.target, routine: "migrate" });
         return;
       case "viewLogs":
-        if (surface === "page") props.onViewLogs?.();
-        else setExpanded((current) => ({ ...current, logs: true }));
+        props.onViewLogs?.();
         return;
       case "startDev":
         if (environment === null) return;
@@ -226,7 +215,7 @@ function EnvironmentSections(props: {
     }
   };
 
-  const sections = labservantSections(view, surface, props.tab);
+  const sections = labservantSections(view, props.tab);
   const renderSection = (section: Exclude<LabServantSection, "status">) => {
     switch (section) {
       case "health":
@@ -239,7 +228,7 @@ function EnvironmentSections(props: {
               view.environment.dev.status !== "stopped" &&
               view.environment.dev.status !== "failed"
             }
-            canViewLogs={surface === "panel" || props.onViewLogs !== undefined}
+            canViewLogs={props.onViewLogs !== undefined}
             onFix={(fix) => void onHealthFix(fix)}
           />
         );
@@ -293,27 +282,11 @@ function EnvironmentSections(props: {
       />
       {sections
         .filter((section) => section !== "status")
-        .map((section) =>
-          surface === "panel" ? (
-            <section key={section} aria-label={resolve(SECTION_LABELS[section])} className="mt-1">
-              <CollapsibleSectionHeader
-                variant="panel"
-                expanded={expanded[section] === true}
-                onClick={() =>
-                  setExpanded((current) => ({ ...current, [section]: current[section] !== true }))
-                }
-              >
-                {resolve(SECTION_LABELS[section])}
-              </CollapsibleSectionHeader>
-              {/* Collapsed sections unmount, so a collapsed Logs section stops following. */}
-              {expanded[section] === true ? renderSection(section) : null}
-            </section>
-          ) : (
-            <section key={section} aria-label={resolve(SECTION_LABELS[section])} className="mt-2">
-              {renderSection(section)}
-            </section>
-          ),
-        )}
+        .map((section) => (
+          <section key={section} aria-label={resolve(SECTION_LABELS[section])} className="mt-2">
+            {renderSection(section)}
+          </section>
+        ))}
       <LabServantDialogs
         environmentId={environmentId}
         view={view}

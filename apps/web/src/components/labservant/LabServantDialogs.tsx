@@ -57,7 +57,7 @@ import { labservantAct, labservantRead } from "./labservantState";
 import { reportLabServantFailure } from "./labservantUi";
 
 /**
- * Removes an environment's checkout and databases, from the page's pane and the panel alike. Its
+ * Removes an environment's checkout and databases from the LabServant panel. Its
  * T3 project is kept or archived once the removal finishes.
  */
 export function LabServantRemoveDialog({

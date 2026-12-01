@@ -198,11 +198,11 @@ export function LabServantTargetPane({
       aria-label={environment?.name ?? gt("Source checkout")}
       className="flex min-h-full min-w-0 flex-col"
     >
-      <div className="sticky top-0 z-10 flex h-(--workspace-topbar-height) shrink-0 items-center gap-1 border-b bg-background ps-2 pe-2">
+      <div className="sticky top-0 z-10 flex h-10 shrink-0 items-center gap-1 border-b bg-background ps-2 pe-2">
         <Button
           size="icon-xs"
           variant="ghost"
-          className="md:hidden"
+          className="@3xl:hidden"
           onClick={onBack}
           aria-label={gt("Back to the list of environments")}
         >
@@ -236,7 +236,6 @@ export function LabServantTargetPane({
         <LabServantEnvironmentSections
           environmentId={environmentId}
           target={target}
-          surface="page"
           {...(shown === undefined ? {} : { tab: shown })}
           {...(tabs.includes("logs") ? { onViewLogs: () => onTab("logs") } : {})}
         />

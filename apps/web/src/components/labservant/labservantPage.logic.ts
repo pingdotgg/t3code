@@ -6,16 +6,15 @@ import type {
   LabServantEnvironment,
   LabServantJobSummary,
 } from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 
 export const LABSERVANT_PREFIX = "labservant.";
 
 const LABSERVANT_TABS = ["health", "git", "logs", "settings"] as const;
 export type LabServantTab = (typeof LABSERVANT_TABS)[number];
 
-const LABSERVANT_VIEWS = ["jobs", "source", "settings"] as const;
-export type LabServantView = (typeof LABSERVANT_VIEWS)[number];
+export type LabServantView = "jobs" | "source" | "settings";
 
+/** Where the LabServant panel is. */
 export interface LabServantSearch {
   /** The T3 Code server. */
   readonly env?: string;
@@ -26,29 +25,6 @@ export interface LabServantSearch {
   readonly job?: string;
   /** The create dialog is open. */
   readonly create?: true;
-}
-
-const sliceParam = (value: string) => value.slice(0, splitsSurrogatePair(value, 200) ? 199 : 200);
-const text = (value: unknown) => (typeof value === "string" && value ? sliceParam(value) : null);
-const oneOf = <T extends string>(values: ReadonlyArray<T>, value: unknown): T | null =>
-  values.find((candidate) => candidate === value) ?? null;
-
-/** The page's address, with anything it doesn't know dropped. */
-export function readLabServantSearch(raw: Record<string, unknown>): LabServantSearch {
-  const env = text(raw.env);
-  const environment = text(raw.environment);
-  const tab = oneOf(LABSERVANT_TABS, raw.tab);
-  const view = oneOf(LABSERVANT_VIEWS, raw.view);
-  const job = text(raw.job);
-  const create = raw.create === true || raw.create === "true";
-  return {
-    ...(env === null ? {} : { env }),
-    ...(environment === null ? {} : { environment }),
-    ...(tab === null ? {} : { tab }),
-    ...(view === null ? {} : { view }),
-    ...(job === null ? {} : { job }),
-    ...(create ? { create: true as const } : {}),
-  };
 }
 
 /**
@@ -163,14 +139,13 @@ export type LabServantPaletteAction =
   | "open"
   | "new"
   | "update-source"
-  | "show-panel"
   | "back-to-master"
   | "migrate"
   | "open-site"
   | "login-link";
 
 /**
- * Which LabServant palette entries apply. `snapshot` is the server's whose page would open;
+ * Which LabServant palette entries apply. `snapshot` is the server's whose environments the panel would show;
  * `thread` is the active thread's LabServant target on its own server, if any.
  */
 export function labservantPaletteActions(input: {
@@ -181,7 +156,6 @@ export function labservantPaletteActions(input: {
     readonly target: string;
     readonly snapshot: LabServantEnabledSnapshot;
     readonly canAct: boolean;
-    readonly canShowPanel: boolean;
   } | null;
 }): ReadonlyArray<LabServantPaletteAction> {
   if (!input.reachable) return [];
@@ -195,7 +169,6 @@ export function labservantPaletteActions(input: {
     actions.push("update-source");
   const thread = input.thread;
   if (thread === null) return actions;
-  if (thread.canShowPanel) actions.push("show-panel");
   const environment = thread.snapshot.environments.find(
     (candidate) => candidate.id === thread.target,
   );

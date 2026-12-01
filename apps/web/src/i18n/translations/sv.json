@@ -13027,7 +13027,6 @@
     " till i Länkade objekt"
   ],
   "c66c97965b594b6e": "LabServant",
-  "426650af907bdbaa": "Hälsa, Git, loggar och åtgärder för den här miljön.",
   "0b37c94707e6766b": "Miljöns namn",
   "dc431d2901eaf8d1": [
     "Skriv ",
@@ -13157,11 +13156,8 @@
   ],
   "d8315a31e9b6b834": "Miljöer",
   "08502969ea2db821": "Jobb",
-  "d8d41faa92787cb4": "LabServant-sökväg",
   "a70b6727e32e192a": "LabServant-inställningar",
-  "3e4df8b3a489097f": "Dess miljöer visas igen när den återansluter. Välj en annan server för att se dess egna.",
   "6105b53fca3041f6": "LabServant är av",
-  "e0fe1877268e9e25": "Anslut en miljö för att hantera dess LabServant-miljöer.",
   "d1b051e8846d294a": "Det gick inte att läsa in LabServant",
   "459a2bd259f9db5f": "LabServant är inte konfigurerat",
   "6ab5ab4edfffb25e": "Inga jobb än",
@@ -13172,18 +13168,7 @@
   "4c0840adcfcf682b": "Vad som ska listas",
   "7505b9469a20bd72": "LabServant-jobb",
   "7f7a6cf8c7231a27": "LabServant-miljöer",
-  "1594e99201ab43a1": "Inställningar",
   "1e8d151bd87f2ead": "LabServant-inställningar",
-  "5a324e4bfb179ec3": [
-    "Slå på det för den här servern under",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Inställningar → Labs"
-    },
-    "."
-  ],
   "fdbe0f5230237ebf": "Läser in LabServant…",
   "e26fee718cfead91": [
     "Kontrollera mapparna under",
@@ -13195,22 +13180,11 @@
     },
     "."
   ],
-  "adbf34f4652a506d": [
-    "Den här servern har ingen miljö med den länken.",
-    " ",
-    {
-      "t": "button",
-      "i": 1,
-      "c": "Tillbaka till miljöerna"
-    }
-  ],
   "e845f98076f85cda": "Inga jobb än.",
   "2bccd99c9f29f486": "Inga miljöer än.",
   "cb10e1d91c1042f4": "Läser in LabServant…",
   "c0ca89e5c70d7512": "LabServant är inte tillgängligt",
-  "d0c136e707b6dc03": "Inte en LabServant-miljö",
   "949f7216ac9ce9bc": "LabServant är avstängt",
-  "8a334dbcb3fb8dbd": "Den här trådens projektmapp är varken en LabServant-miljö eller källans checkout.",
   "a0c7a601b388bccc": "Slå på det för den här servern under Inställningar → Labs.",
   "a98ba80299108b04": "Standardkund",
   "f10fca1e4ae44928": "Kunddatabasen som en ny miljö kopierar om du inte väljer en annan.",
@@ -13238,7 +13212,6 @@
     },
     "."
   ],
-  "af351bcf62815ac7": "Skapa och kör isolerade LabServant-miljöer på den här servern: en LabServant-sida, en panel i miljöernas trådar och kommandot t3 labservant. När det är av läser och kör LabServant ingenting.",
   "26c15bb770df9521": "LabServant-checkouten som nya miljöer klonas från. Den behöver en .env som pekar på en databas på den här datorn.",
   "e823a5919595e0c5": "Mappen som innehåller alla miljöernas checkouter, en mapp per miljö.",
   "b92101981d8de1c6": "Miljömapp",
@@ -13261,7 +13234,6 @@
   "fdab50af985ff3e7": "Ny LabServant-miljö",
   "e5235512161647ae": "Uppdatera LabServant-källan",
   "365c2ce8fb7c42a4": "Det gick inte att uppdatera källan",
-  "86b2b53386ef2df2": "Visa LabServant-panelen",
   "0149ae82062bdd9c": "Tillbaka till master",
   "eb3902a7c1208f78": "Det gick inte att gå tillbaka till master",
   "c1b54296eeb85243": "Kör migreringar",
@@ -13466,5 +13438,28 @@
   "60211e7443f8fe02": "En annan tillståndsfil från LS Manager",
   "1a63b8d63a4b0f86": "Leta",
   "99d1c1dc5365a618": "Det finns ingen läsbar tillståndsfil från LS Manager på den absoluta sökvägen.",
-  "7aed55f4f4626660": "Ligger LS Managers tillstånd någon annanstans? Ange den fullständiga sökvägen till dess state.json."
+  "7aed55f4f4626660": "Ligger LS Managers tillstånd någon annanstans? Ange den fullständiga sökvägen till dess state.json.",
+  "95cf7b347a2e7479": "Miljöer, jobb, hälsa, Git och loggar.",
+  "8c8d4e21a2c506f5": "Tillbaka till LabServant",
+  "f984c61041964039": "Ny miljö",
+  "76a97eb3eaab4a1b": [
+    "Slå på det för en server under",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Inställningar → Labs"
+    },
+    "."
+  ],
+  "40eab11da6ca0012": [
+    "Den kan ha tagits bort.",
+    " ",
+    {
+      "t": "button",
+      "i": 1,
+      "c": "Tillbaka till miljöerna"
+    }
+  ],
+  "b554744d968e1d9f": "Skapa och kör isolerade LabServant-miljöer på den här servern: en LabServant-panel bredvid varje chatt och kommandot t3 labservant. När det är av läser och kör LabServant ingenting."
 }

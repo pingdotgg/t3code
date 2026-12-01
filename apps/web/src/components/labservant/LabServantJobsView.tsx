@@ -154,7 +154,7 @@ export function LabServantJobFeed({
         <Button
           size="sm"
           variant="ghost"
-          className="-ms-2.5 md:hidden"
+          className="-ms-2.5 @3xl:hidden"
           onClick={onBack}
           aria-label={gt("Back to the list of jobs")}
         >
