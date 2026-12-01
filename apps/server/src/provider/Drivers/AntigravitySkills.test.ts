@@ -97,6 +97,44 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
     }),
   );
 
+  it.effect("ranks ~/.agents/skills below skills.json entries and plugins", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const configured = path.join(input.userHome, "configured");
+      yield* writeSkill(path.join(configured, "review"), "---\nname: review\n---\n");
+      const profileConfig = path.join(input.profileDirectory, "config");
+      yield* fileSystem.makeDirectory(profileConfig, { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(profileConfig, "skills.json"),
+        JSON.stringify({ entries: [{ path: configured }] }),
+      );
+      const plugin = path.join(profileConfig, "plugins", "kit");
+      yield* writeSkill(path.join(plugin, "skills", "deploy"), "---\nname: deploy\n---\n");
+      yield* fileSystem.writeFileString(path.join(plugin, "plugin.json"), "{}");
+      const agents = path.join(input.userHome, ".agents", "skills");
+      for (const name of ["review", "deploy", "shared"]) {
+        yield* writeSkill(path.join(agents, `agents-${name}`), `---\nname: ${name}\n---\n`);
+      }
+
+      assert.deepEqual(
+        (yield* discoverAntigravitySkills(input)).map((skill) => [
+          skill.name,
+          path.relative(input.userHome, skill.path),
+        ]),
+        [
+          [
+            "deploy",
+            path.relative(input.userHome, path.join(plugin, "skills", "deploy", "SKILL.md")),
+          ],
+          ["review", path.join("configured", "review", "SKILL.md")],
+          ["shared", path.join(".agents", "skills", "agents-shared", "SKILL.md")],
+        ],
+      );
+    }),
+  );
+
   it.effect("reads skill names, descriptions and paths from the current native roots", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
