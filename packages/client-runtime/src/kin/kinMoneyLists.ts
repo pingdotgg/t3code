@@ -1,4 +1,5 @@
 import {
+  kinBankDirection,
   kinIsBankList,
   kinWhenFormat,
   kinWhenParts,
@@ -28,6 +29,7 @@ import {
   type KinListFilter,
 } from "./kinLists.ts";
 import { kinMoneyListChips } from "./kinMoney.ts";
+import { KIN_MONEY_HOME } from "./kinMoneyHome.ts";
 import { kinWorkDueLabel, kinWorkName } from "./kinWork.ts";
 
 /**
@@ -57,6 +59,8 @@ const KIN_MONEY_LISTS = {
   sent: "Sent",
   expired: "Expired",
   toRepay: (name: string) => `${name} to be repaid`,
+  /** Money's home words a partner's refund this way too. */
+  refundHeld: (name: string) => `${KIN_MONEY_HOME.detail.refund} by ${name}`,
   noClient: "No client",
   invoices: (count: number) => kinCount(count, "invoice"),
   overdue: (amount: string) => `${amount} overdue`,
@@ -141,17 +145,17 @@ export interface KinMoneyListRowView {
   readonly accessibilityLabel: string;
 }
 
-const DEBIT = /^(debit|dr|out|withdrawal|paid|spent)/;
-const CREDIT = /^(credit|cr|in|deposit|received)/;
-/** A bank line's amount with its way: "+₹12,000.00" in, "−₹3,200.00" out. */
+/**
+ * A bank line's amount with its way, as the host reads it: "+₹12,000.00" in, "−₹3,200.00" out.
+ * A way the host can't read gets no sign it didn't give.
+ */
 const signed = (record: KinRecord) => {
   if (record.amount === undefined) return null;
-  const direction = record.fields?.direction;
-  const way = typeof direction === "string" ? direction.trim().toLowerCase() : "";
+  const way = kinBankDirection(record.fields?.direction);
   const size = Math.abs(record.amount.minor);
-  const minor = DEBIT.test(way) ? -size : CREDIT.test(way) ? size : record.amount.minor;
-  const text = kinMoneyText({ ...record.amount, minor }, true);
-  return minor > 0 ? `+${text}` : text;
+  if (way === null) return kinMoneyText(record.amount, true);
+  const text = kinMoneyText({ ...record.amount, minor: way === "debit" ? -size : size }, true);
+  return way === "credit" && size > 0 ? `+${text}` : text;
 };
 
 /** When it falls due, from today: "Due in 5 days", or the red "18 days late". */
@@ -225,8 +229,9 @@ function standing(
     case "expenses": {
       const funded = record.fields?.fundedBy;
       const settled = record.fields?.reimbursement;
-      // A partner's money: owed back until it is repaid, unless it was given.
-      const owedTo =
+      // A partner's money: owed back until it is repaid, unless it was given. A refund they took is
+      // the company's money they hold, never one owed back to them.
+      const partner =
         typeof funded === "string" &&
         funded.startsWith("person:") &&
         settled !== "repaid" &&
@@ -239,7 +244,9 @@ function standing(
           : null;
       const category =
         record.listCategory === undefined ? null : kinCategoryLabel(record.listCategory, def);
-      const repay = owedTo === null ? null : words.toRepay(owedTo);
+      const refund = (record.amount?.minor ?? 0) < 0;
+      const repay =
+        partner === null ? null : refund ? words.refundHeld(partner) : words.toRepay(partner);
       if (record.state === "dropped") return { ...plain, status: words.void };
       if (record.state === "open") {
         const due = duePhrase(record, today, zone);

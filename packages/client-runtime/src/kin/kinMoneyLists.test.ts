@@ -151,6 +151,15 @@ describe("kinMoneyListRow", () => {
     });
   });
 
+  it("signs a bank line by the host's own direction, and one of unknown direction not at all", () => {
+    const out = record({ key: "BNK-7", amount: inr(10_000), fields: { direction: "Money out" } });
+    const unknown = record({ key: "BNK-8", amount: inr(10_000) });
+    expect([out, unknown].map((one) => kinMoneyListRow(one, bank, context).amount)).toEqual([
+      "−₹100.00",
+      "₹100.00",
+    ]);
+  });
+
   it("words the owner's own list named Bank transactions as the bank, as the host adopted it", () => {
     const adopted = def("owner_bank", { name: "Bank transactions" as never });
     const one = record({ key: "OB-1", amount: inr(10_000), fields: { direction: "debit" } });
@@ -225,6 +234,17 @@ describe("kinMoneyListRow", () => {
     expect(kinMoneyListRow(repaid, expenses, context)).toMatchObject({
       line: "Meals · EXP-2",
       look: false,
+    });
+    // A refund a partner received is the company's money they hold: worded as Money's home words it.
+    const refund = record({
+      key: "EXP-5",
+      state: "done",
+      amount: inr(-500_000),
+      fields: { fundedBy: "person:meera", reimbursement: "owed" },
+    });
+    expect(kinMoneyListRow(refund, expenses, context)).toMatchObject({
+      line: "Refund received personally by Meera Iyer · EXP-5",
+      look: true,
     });
     // A foreign amount keeps its own figure, with the owner's estimate beside it.
     const usd = record({ key: "EXP-4", state: "done", amount: { minor: 9_800, currency: "USD" } });

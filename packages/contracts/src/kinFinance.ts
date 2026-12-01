@@ -145,6 +145,14 @@ export const kinIsBankList = (def: Pick<KinListDefinition, "list" | "name" | "bu
   !def.builtIn &&
   (def.list === "bank_transactions" || def.name.trim().toLowerCase() === "bank transactions");
 
+const DEBIT = /^(debit|dr|out|withdrawal|paid|spent|money out)/i;
+const CREDIT = /^(credit|cr|in|deposit|received|money in)/i;
+/** Which way a bank row's money went, from its `direction` field in the list's own words. */
+export const kinBankDirection = (said: unknown) => {
+  const text = typeof said === "string" ? said : "";
+  return DEBIT.test(text) ? ("debit" as const) : CREDIT.test(text) ? ("credit" as const) : null;
+};
+
 export const KinListsInput = Schema.Struct({
   orgId: KinOrgId,
   /** Also the archived ones. */

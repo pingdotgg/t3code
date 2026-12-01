@@ -1,6 +1,6 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- a pure, synchronous row hash; Digest would add a service.
 import * as NodeCrypto from "node:crypto";
-import type { KinOrgId, KinRecordState } from "@t3tools/contracts";
+import { kinBankDirection, type KinOrgId, type KinRecordState } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -79,13 +79,9 @@ export const findBankList = Effect.fn("KinBankList.find")(function* (orgId: KinO
   return row === undefined ? undefined : yield* listDef(orgId, row.id);
 });
 
-const DEBIT = /^(debit|dr|out|withdrawal|paid|spent|money out)/i;
-const CREDIT = /^(credit|cr|in|deposit|received|money in)/i;
 /** Which way an entry's money went, from its direction field in the list's own words. */
-export const directionOf = (fields: Record<string, FieldValue>) => {
-  const said = typeof fields.direction === "string" ? fields.direction : "";
-  return DEBIT.test(said) ? ("debit" as const) : CREDIT.test(said) ? ("credit" as const) : null;
-};
+export const directionOf = (fields: Record<string, FieldValue>) =>
+  kinBankDirection(fields.direction);
 
 /**
  * The list, made or adopted, holding every field and state a row needs. Adopting only adds:
