@@ -81,9 +81,10 @@ if [ -z "$RESOURCE_MONITOR" ] || [ ! -d "$RESOURCE_MONITOR/$RM_KEY" ]; then
   # The REST release list can answer [] for this repo; GraphQL lists the tags, REST gives each one's assets.
   api() { curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$@"; }
   asset=""
-  for tag in $(api -X POST https://api.github.com/graphql -d '{"query":"{repository(owner:\"gils-studio\",name:\"t3code\"){releases(first:20,orderBy:{field:CREATED_AT,direction:DESC}){nodes{tagName}}}}"}' |
-    node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).data.repository.releases.nodes.map(n=>n.tagName).join(" ")))'); do
-    asset=$(api "https://api.github.com/repos/gils-studio/t3code/releases/tags/$tag" |
+  for tag in $(api -X POST https://api.github.com/graphql -d '{"query":"{repository(owner:\"gils-studio\",name:\"t3code\"){releases(first:20,orderBy:{field:CREATED_AT,direction:DESC}){nodes{tagName isDraft}}}}"}' |
+    node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).data.repository.releases.nodes.filter(n=>!n.isDraft).map(n=>n.tagName).join(" ")))'); do
+    # A draft has no release by tag (404); a release still uploading may lack the archive.
+    asset=$( (api "https://api.github.com/repos/gils-studio/t3code/releases/tags/$tag" || echo '{"assets":[]}') |
       node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const a=JSON.parse(s).assets.find(a=>a.name.endsWith("-"+process.argv[1]+(process.argv[1].startsWith("win")?".zip":".tar.gz")));if(a)console.log(a.url+" "+a.name)})' "$RM_KEY")
     [ -n "$asset" ] && break
   done
