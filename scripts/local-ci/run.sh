@@ -43,12 +43,41 @@ status() {
     echo "local-ci: could not report '$1' to GitHub; the local result still counts." >&2
 }
 
+# Runs that hold or wait for the lock; the last one out stops the VM.
+mkdir -p "$state/queue"
+touch "$state/queue/$$"
+holding=0
+
+# Colima vz VMs never return memory to macOS, so stopping the VM is what frees it.
+# Only for the VM this script manages (never a user-supplied Docker host), only
+# while holding the lock, and only when no other live run is queued behind us.
+cleanup() {
+  local rc=$? other=0 f
+  trap '' INT TERM HUP
+  rm -f "$state/queue/$$"
+  if [[ $holding -eq 1 && -z "${LOCAL_CI_DOCKER_HOST:-}" ]] && command -v colima >/dev/null; then
+    docker builder prune -f --filter until=168h >&2 2>&1 || true
+    docker image prune -f --filter until=168h >&2 2>&1 || true
+    for f in "$state"/queue/*; do
+      [[ -e "$f" ]] && kill -0 "${f##*/}" 2>/dev/null && other=1
+    done
+    if [[ $other -eq 0 ]]; then
+      echo "local-ci: stopping the '$profile' Colima VM." >&2
+      colima stop --profile "$profile" 9>&- >/dev/null 2>&1 || true
+    fi
+  fi
+  exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+
 # One run per machine: two runs at once would starve each other's server tests.
 exec 9>"$state/lock"
 if ! lockf -t 0 9 2>/dev/null; then
   echo "local-ci: another run holds $state/lock; waiting for it." >&2
   lockf 9 || exit 2
 fi
+holding=1
 
 if ! docker info >/dev/null 2>&1; then
   [[ -z "${LOCAL_CI_DOCKER_HOST:-}" ]] && command -v colima >/dev/null || {
@@ -56,7 +85,7 @@ if ! docker info >/dev/null 2>&1; then
     exit 2
   }
   echo "local-ci: starting the '$profile' Colima VM." >&2
-  colima start --profile "$profile" --cpus 8 --memory 16 --disk 80 9>&- >/dev/null 2>&1 || exit 2
+  colima start --profile "$profile" --cpus 8 --memory 8 --disk 80 9>&- >/dev/null 2>&1 || exit 2
   # colima start makes the new VM the default Docker context; keep the user's.
   [[ -n "$previous_context" ]] && docker context use "$previous_context" >/dev/null 2>&1
 fi
