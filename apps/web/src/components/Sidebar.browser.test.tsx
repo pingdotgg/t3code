@@ -43,7 +43,11 @@ import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import { readLocalApi } from "../localApi";
-import { useDispatchDecisionThreadKeys, useThreadCliSession } from "../pluginCards/live/liveAtoms";
+import {
+  useDispatchDecisionCounts,
+  useDispatchDecisionThreadKeys,
+  useThreadCliSession,
+} from "../pluginCards/live/liveAtoms";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
@@ -81,11 +85,14 @@ vi.mock("../commandPaletteBus", () => ({
 }));
 vi.mock("./sidebar/SidebarChrome", () => ({
   SidebarChromeHeader: () => null,
-  SidebarChromeFooter: () => null,
+  SidebarChromeFooter: ({ hiddenDecisionCount = 0 }: { hiddenDecisionCount?: number }) => (
+    <output data-testid="hidden-decision-count">{hiddenDecisionCount}</output>
+  ),
 }));
 vi.mock("../pluginCards/live/liveAtoms", { spy: true });
 // The live plugin state comes over a connection these tests never open.
 vi.mocked(useDispatchDecisionThreadKeys).mockReturnValue(new Set());
+vi.mocked(useDispatchDecisionCounts).mockReturnValue(new Map());
 vi.mocked(useThreadCliSession).mockReturnValue(null);
 
 function project(id: string): Project {
@@ -183,13 +190,19 @@ describe("sidebar waiting filter", () => {
   });
   const ready = shell("ready");
 
-  function setup(threads: EnvironmentThreadShell[], decisionKeys: ReadonlySet<string>) {
+  function setup(
+    threads: EnvironmentThreadShell[],
+    decisionKeys: ReadonlySet<string>,
+    decisionCounts: ReadonlyMap<string, number> = new Map([...decisionKeys].map((key) => [key, 1])),
+  ) {
     const stack = new DisposableStack();
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
     vi.mocked(useDispatchDecisionThreadKeys).mockReturnValue(decisionKeys);
     stack.defer(() => vi.mocked(useDispatchDecisionThreadKeys).mockReturnValue(new Set()));
+    vi.mocked(useDispatchDecisionCounts).mockReturnValue(decisionCounts);
+    stack.defer(() => vi.mocked(useDispatchDecisionCounts).mockReturnValue(new Map()));
     vi.mocked(useProjects).mockReturnValue([listProject]);
     vi.mocked(useQuietThreadShells).mockReturnValue(threads);
     vi.mocked(useThreadRouteTarget).mockReturnValue(null);
@@ -268,6 +281,18 @@ describe("sidebar waiting filter", () => {
     expect(rowKeys(screen.container)).toEqual([approval, decided].map(keyOf).toSorted());
     await userEvent.click(waiting);
     expect(rowKeys(screen.container)).toEqual([approval, limited, ready].map(keyOf).toSorted());
+  });
+
+  it("hands the footer the decisions only an archived thread holds, once, and none a row carries", async () => {
+    const archived = shell("archived", { archivedAt: "2026-01-02T00:00:00.000Z" });
+    const decisions = new Map([
+      [keyOf(archived), 2],
+      [keyOf(decided), 1],
+    ]);
+    using _stack = setup([archived, decided, ready], new Set(decisions.keys()), decisions);
+    await using screen = await render(ui());
+
+    await expect.element(screen.getByTestId("hidden-decision-count")).toHaveTextContent("2");
   });
 
   it("keeps the control while the filter is on and nothing waits, and hides it once off", async () => {

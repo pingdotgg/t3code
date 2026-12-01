@@ -22,6 +22,7 @@ import {
   readThreadHasOpenDecision,
   useBoardEnvironments,
   useDispatchAttention,
+  useDispatchDecisionCounts,
   useDispatchDecisionThreadKeys,
   useInitiativeBoard,
   useLiveInitiative,
@@ -621,6 +622,35 @@ describe("dispatch attention hooks", () => {
     ).toStrictEqual(
       new Set([key(first.environmentId, threadA), key(second.environmentId, threadB)]),
     );
+  });
+
+  it("counts each thread's waiting decisions under its scoped key", () => {
+    const first = newEnvironment();
+    const second = newEnvironment();
+    const ids = [first.environmentId, second.environmentId];
+    first.deliver(
+      withDecisions([
+        decision("a1", { threadId: threadA }),
+        decision("a2", { threadId: threadA }),
+        decision("a3", { threadId: threadA, waitsOnPerson: false }),
+        decision("a4", { threadId: null }),
+      ]),
+    );
+    second.deliver(withDecisions([decision("b1", { threadId: threadB })]));
+    const before = useDispatchDecisionCounts(ids);
+    expect(before).toStrictEqual(
+      new Map([
+        [key(first.environmentId, threadA), 2],
+        [key(second.environmentId, threadB), 1],
+      ]),
+    );
+
+    second.deliver(
+      withDecisions([decision("b1", { threadId: threadB, question: "Reworded?" })], {
+        asOf: "2026-11-21T09:30:00Z",
+      }),
+    );
+    expect(useDispatchDecisionCounts(ids)).toBe(before);
   });
 
   it("adds no key for an unthreaded or non-waiting decision", () => {

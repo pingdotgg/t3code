@@ -111,7 +111,8 @@ export function isQuiet(input: {
 
 export function suggestedOutcome(card: BoardCard): PluginInitiativeOutcome | null {
   if (card.partsTotal > 0 && card.partsMerged === card.partsTotal) return "unverified";
-  return card.section === "quiet" ? "dropped" : null;
+  if (card.section !== "quiet") return null;
+  return card.partsMerged === 0 ? "dropped" : "unverified";
 }
 
 const trimTrailingSeparators = (path: string) => path.replace(/[\\/]+$/, "");

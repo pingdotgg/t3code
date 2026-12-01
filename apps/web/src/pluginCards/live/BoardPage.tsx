@@ -59,6 +59,7 @@ import {
   closeDialogTarget,
   type BoardNotice,
 } from "./board/board.logic";
+import { createBoardMoveQueue } from "./board/boardMoveQueue";
 import { buildBoardCards, type BoardCard } from "./board/boardList.logic";
 import { useCloseInitiative } from "./board/useCloseInitiative";
 import { useBoardEnvironments, useInitiativeBoard, type BoardEnvironmentLive } from "./liveAtoms";
@@ -320,6 +321,7 @@ function BoardListScreen({
   const moveBoardInitiative = useAtomCommand(runsAtoms.moveBoardInitiative, {
     reportFailure: false,
   });
+  const [enqueueMove] = useState(createBoardMoveQueue);
   const [closeRequest, setCloseRequest] = useState<CloseRequest | null>(null);
 
   const review = search.view === "review";
@@ -374,7 +376,9 @@ function BoardListScreen({
   const move = async (card: BoardCard, column: PluginBoardColumn) => {
     const input = boardMoveInput(card, column, boards.get(card.environmentId));
     if (input === null) return;
-    const result = await moveBoardInitiative({ environmentId: card.environmentId, input });
+    const result = await enqueueMove(card.environmentId, input, (queued) =>
+      moveBoardInitiative({ environmentId: card.environmentId, input: queued }),
+    );
     if (result._tag === "Success") return;
     const failure = boardMoveFailure(
       isAtomCommandInterrupted(result) ? null : squashAtomCommandFailure(result),

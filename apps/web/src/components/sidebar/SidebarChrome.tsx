@@ -301,17 +301,20 @@ const SidebarSlackItem = memo(function SidebarSlackItem({
 
 const SidebarBoardItem = memo(function SidebarBoardItem({
   closeMobileSidebar,
+  hiddenDecisionCount,
 }: {
   closeMobileSidebar: () => void;
+  hiddenDecisionCount: number;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
   const identities = useEnvironmentIdentities();
   const connected = useConnectedEnvironmentIds();
   // The Board page reads every known environment, so a disconnected one keeps its last decisions here.
-  const count = useUnthreadedDispatchDecisionTotal([
-    ...new Set([...identities.map(({ environmentId }) => environmentId), ...connected]),
-  ]);
+  const count =
+    useUnthreadedDispatchDecisionTotal([
+      ...new Set([...identities.map(({ environmentId }) => environmentId), ...connected]),
+    ]) + hiddenDecisionCount;
 
   return (
     <SidebarUtilityItem
@@ -335,7 +338,11 @@ const SidebarBoardItem = memo(function SidebarBoardItem({
   );
 });
 
-const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
+  hiddenDecisionCount,
+}: {
+  hiddenDecisionCount: number;
+}) {
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
@@ -411,7 +418,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             />
           ) : null}
           <SidebarSlackItem closeMobileSidebar={closeMobileSidebar} />
-          <SidebarBoardItem closeMobileSidebar={closeMobileSidebar} />
+          <SidebarBoardItem
+            closeMobileSidebar={closeMobileSidebar}
+            hiddenDecisionCount={hiddenDecisionCount}
+          />
           <SidebarUtilityItem
             icon={<ChartNoAxesColumnIcon />}
             label={gt("Usage")}
@@ -425,13 +435,18 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   );
 });
 
-export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
+/** `hiddenDecisionCount` is the waiting decisions no listed thread row can show; the Board counts them. */
+export const SidebarChromeFooter = memo(function SidebarChromeFooter({
+  hiddenDecisionCount = 0,
+}: {
+  hiddenDecisionCount?: number;
+}) {
   return (
     <SidebarFooter>
       <SidebarHostPressureWarning />
       <SidebarProviderUpdatePill />
       <SidebarUpdateArchitectureWarning />
-      <SidebarUtilityMenu />
+      <SidebarUtilityMenu hiddenDecisionCount={hiddenDecisionCount} />
     </SidebarFooter>
   );
 });

@@ -848,20 +848,44 @@ it("explains each outcome under its radio in the close dialog", async () => {
   await using _screen = await renderCloseDialog(closeTarget());
   const dialog = page.getByRole("dialog", { name: "Close Alpha?" });
   await expect
-    .element(dialog.getByRole("radio", { name: /^Verified\s*The review check ran and passed\.$/ }))
+    .element(
+      dialog.getByRole("radio", {
+        name: /^Verified\s*The result was used\. The evidence is recorded\.$/,
+      }),
+    )
     .toBeVisible();
   await expect
     .element(
-      dialog.getByRole("radio", { name: /^Unverified\s*Closing without the review check\.$/ }),
+      dialog.getByRole("radio", {
+        name: /^Unverified\s*Finished, but the result has not been used yet\.$/,
+      }),
     )
     .toBeVisible();
+});
+
+it("says where a close is recorded and how to reopen it, without promising a button", async () => {
+  await using _screen = await renderCloseDialog(closeTarget({ slug: "alpha" }));
+  const dialog = page.getByRole("dialog", { name: "Close Alpha?" });
+  await expect
+    .element(
+      dialog.getByText(
+        "Closing is recorded in the dispatch ledger. To reopen it, run dp initiative reopen alpha.",
+        { exact: true },
+      ),
+    )
+    .toBeVisible();
+  await expect.element(dialog.getByText(/can't be undone/)).not.toBeInTheDocument();
 });
 
 it("explains a drop in the drop dialog, which offers no outcome choice", async () => {
   await using _screen = await renderCloseDialog(closeTarget({ kind: "dropped" }));
   const dialog = page.getByRole("dialog", { name: "Drop Alpha?" });
   await expect
-    .element(dialog.getByText("Dropped: abandoned, nothing merged to keep.", { exact: true }))
+    .element(
+      dialog.getByText("Dropped: the work was abandoned. The review check is skipped.", {
+        exact: true,
+      }),
+    )
     .toBeVisible();
   await expect.element(dialog.getByRole("radio")).not.toBeInTheDocument();
 });
@@ -1720,6 +1744,55 @@ function connectOnly(...environmentIds: ReadonlyArray<EnvironmentId>) {
   return vi.spyOn(environments, "useConnectedEnvironmentIds").mockReturnValue([...environmentIds]);
 }
 
+it("sends two quick moves on one environment one after the other, the second at the revision the first reached", async () => {
+  using _clock = pinClock();
+  using _connected = connectOnly(environmentId);
+  using _canMove = vi
+    .spyOn(runsAtoms.moveBoardInitiative, "permissionAtom")
+    .mockReturnValue(Atom.make(true));
+  type MoveResult = ReturnType<typeof runsAtoms.moveBoardInitiative.run>;
+  const sent: Array<{
+    readonly input: { readonly slug: string; readonly expectedRevision: number };
+    readonly reply: PromiseWithResolvers<{ revision: number }>;
+  }> = [];
+  const arrivals = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  using _run = vi.spyOn(runsAtoms.moveBoardInitiative, "run").mockImplementation((_, value) => {
+    const reply = Promise.withResolvers<{ revision: number }>();
+    sent.push({ input: value.input, reply });
+    arrivals[sent.length - 1]?.resolve();
+    return Effect.promise(() => reply.promise) as MoveResult;
+  });
+  using _list = vi
+    .spyOn(liveAtoms, "useBoardEnvironments")
+    .mockReturnValue([
+      readyEnvironment(environmentId, [
+        liveInitiative("alpha", "Alpha"),
+        liveInitiative("bravo", "Bravo"),
+      ]),
+    ]);
+  const router = boardRouter("/board", true);
+  // This fixture supplies the board route.
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  const moveTo = async (title: string, column: string) => {
+    await screen.getByRole("button", { name: `Actions for ${title}` }).click();
+    await screen.getByRole("menuitem", { name: "Move to" }).click();
+    await screen.getByRole("menuitem", { name: column, exact: true }).click();
+  };
+
+  await moveTo("Alpha", "Now");
+  await moveTo("Bravo", "Later");
+  await arrivals[0]!.promise;
+  expect(sent.map(({ input }) => input.slug)).toEqual(["alpha"]);
+
+  sent[0]!.reply.resolve({ revision: 4 });
+  await arrivals[1]!.promise;
+  expect(sent.map(({ input }) => [input.slug, input.expectedRevision])).toEqual([
+    ["alpha", 3],
+    ["bravo", 4],
+  ]);
+  sent[1]!.reply.resolve({ revision: 5 });
+});
+
 it("sorts cards with waiting decisions first within a section, more waiting first", async () => {
   using _clock = pinClock();
   using _connected = connectOnly(environmentId);
@@ -1861,6 +1934,11 @@ it("shows closed rows with their outcome as a badge and no review view", async (
 const mergedParts: PluginLiveInitiative["parts"] = [
   { id: "part-a", title: "part-a", wave: 1, status: "merged", threadIds: [] },
 ];
+const partlyMergedParts: PluginLiveInitiative["parts"] = [
+  { id: "part-a", title: "part-a", wave: 1, status: "merged", threadIds: [] },
+  { id: "part-b", title: "part-b", wave: 1, status: "merged", threadIds: [] },
+  { id: "part-c", title: "part-c", wave: 2, status: "planned", threadIds: [] },
+];
 const openPair = { slug: "alpha", state: "running", flags: [] } as unknown as PluginRun;
 
 it("explains each outcome in the close dialog", async () => {
@@ -1915,6 +1993,10 @@ it("leaves --reason out of the previewed commands until a reason is typed", asyn
 
 const unmerged = (slug: string, overrides: Partial<PluginLiveInitiative> = {}) => ({
   ...liveInitiative(slug, "Alpha"),
+  parts: [
+    { id: "part-a", title: "part-a", wave: 1, status: "planned", threadIds: [] },
+    { id: "part-b", title: "part-b", wave: 2, status: "planned", threadIds: [] },
+  ],
   lastLedgerEventAt: minutesAgo(30 * 24 * 60),
   ...overrides,
 });
@@ -1938,6 +2020,27 @@ it("reads Drop… on a quiet unmerged review row and opens the drop dialog", asy
   await expect.element(drop).toHaveTextContent("Drop…");
   await drop.click();
   await expect.element(screen.getByRole("dialog", { name: "Drop Alpha?" })).toBeVisible();
+});
+
+it("suggests Unverified, not Drop, on a quiet review row with merged parts", async () => {
+  using _clock = pinClock();
+  using _connected = connectOnly(environmentId);
+  using _canClose = vi
+    .spyOn(runsAtoms.closeInitiative, "permissionAtom")
+    .mockReturnValue(Atom.make(true));
+  using _list = vi
+    .spyOn(liveAtoms, "useBoardEnvironments")
+    .mockReturnValue([
+      readyEnvironment(environmentId, [{ ...unmerged("alpha"), parts: partlyMergedParts }]),
+    ]);
+  const router = boardRouter("/board?view=review");
+  // This fixture supplies the board route.
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  const row = screen.getByRole("row", { name: /Alpha/ });
+  await expect.element(row.getByText("Unverified", { exact: true })).toBeVisible();
+  await expect.element(row.getByText("Dropped", { exact: true })).not.toBeInTheDocument();
+  await expect.element(row.getByRole("button", { name: "Drop Alpha…" })).not.toBeInTheDocument();
+  await expect.element(row.getByRole("button", { name: "Close Alpha…" })).toBeVisible();
 });
 
 it.each([
