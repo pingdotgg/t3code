@@ -10,8 +10,11 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { useLayoutStore } from "~/layout/layoutStore";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { getRouter } from "~/router";
+import { readThreadShell } from "~/state/entities";
 import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
@@ -149,6 +152,14 @@ async function openThreadWithBrowser(threadIds: ReadonlyArray<string>) {
   await using stack = new AsyncDisposableStack();
   const threads = threadIds.map((id) => threadWithHistory(id, 1));
   stack.use(installFakeEnvironment(threads, { acceptCommands: true }));
+  // Layer 6's surface tabs read the shell list and the layout, which outlive a case: reconnect
+  // with this case's threads and start from an empty layout.
+  appAtomRegistry.reset();
+  useLayoutStore.getState().reset();
+  stack.defer(() => {
+    useLayoutStore.getState().reset();
+    appAtomRegistry.reset();
+  });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -159,6 +170,10 @@ async function openThreadWithBrowser(threadIds: ReadonlyArray<string>) {
   await router.load();
   stack.use(await render(<AppRoot router={router} />, { router: false }));
   await expect.element(page.getByText(`Answer 0 for ${threadIds[0]}.`)).toBeVisible();
+  // The browser tab counts its thread gone until the reconnected shell list has it.
+  await vi.waitFor(() =>
+    expect(readThreadShell(scopeThreadRef(ENVIRONMENT_ID, threads[0]!.id))).not.toBeNull(),
+  );
   useRightPanelStore
     .getState()
     .openBrowser(scopeThreadRef(ENVIRONMENT_ID, threads[0]!.id), "tab-1");
@@ -193,12 +208,17 @@ async function saveCapture(kind: "screenshot" | "recording") {
   if (kind === "recording") {
     desktop.stopBrowserRecording.mockResolvedValue(artifact);
     desktop.preview.readArtifact.mockResolvedValue(new Uint8Array([1, 2, 3]));
-    await userEvent.click(page.getByRole("button", { name: "Stop recording" }));
   } else {
     desktop.preview.captureScreenshot.mockResolvedValue(artifact);
     desktop.preview.readArtifact.mockResolvedValue(PNG_BYTES);
-    await userEvent.click(page.getByRole("button", { name: "Capture screenshot" }));
   }
+  const capture = page.getByRole("button", {
+    name: kind === "recording" ? "Stop recording" : "Capture screenshot",
+  });
+  await expect.element(capture).toBeEnabled();
+  // Without app CSS layer 6's page keeps growing, so a pointer press and release on the
+  // toolbar button can land on different elements; the button is clicked directly.
+  (capture.element() as HTMLElement).click();
   await expect
     .element(page.getByText(kind === "screenshot" ? "Screenshot saved" : "Recording saved"))
     .toBeVisible();
