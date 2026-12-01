@@ -699,7 +699,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     resuming.add(runId);
     const resumed = yield* Effect.gen(function* () {
       // Marked first: once the engine is resumed, the step may fail again and pause the run, and
-      // that must be the last word. A crash in between leaves `running`, which the sweep corrects.
+      // that must be the last word. The sweep corrects the run if a crash interrupts the resume.
       if (row.status === "paused") {
         const unpaused = yield* store.runUnpaused(
           runId,

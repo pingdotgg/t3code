@@ -4460,6 +4460,62 @@ it.effect("a workflow's stages are kept on each step it starts and on the run", 
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("resuming a staged build keeps its parallel approval visible after the retry", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    const failFirst = yield* Deferred.make<void>();
+    const attempts = yield* Ref.make(0);
+    const definition = workflow(
+      "build-and-approve",
+      { version: 1, payload: Schema.Struct({}) },
+      () =>
+        Effect.all(
+          [
+            stage("Review", ask("approve", { title: "Ship?", choices: ["Yes"] })),
+            stage(
+              "Build",
+              step(
+                "build",
+                { returns: Schema.Void, ...once },
+                Effect.gen(function* () {
+                  if ((yield* Ref.getAndUpdate(attempts, (count) => count + 1)) === 0) {
+                    yield* Deferred.await(failFirst);
+                    return yield* Effect.fail("build failed");
+                  }
+                }),
+              ),
+            ),
+          ],
+          { concurrency: 2, discard: true },
+        ),
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start(
+          "build-and-approve",
+          {},
+          { idempotencyKey: "build" },
+        );
+        yield* workflows.waitFor(runId, (run) => run.detail === "approve");
+        yield* Deferred.succeed(failFirst, undefined);
+        assert.equal((yield* workflows.waitFor(runId, status("paused"))).stage, "Build");
+        yield* workflows.resume(runId);
+        const resumed = yield* workflows.waitFor(runId, (run) => run.pauses === 0);
+        assert.include(resumed, { status: "waiting", detail: "approve", stage: "Review" });
+        const { steps } = yield* workflows.get(runId);
+        assert.include(
+          steps.find((one) => one.name === "build"),
+          { status: "completed", attempts: 2 },
+        );
+        yield* workflows.answer(runId, "approve", { choice: "Yes" });
+        assert.equal((yield* workflows.waitFor(runId, status("completed"))).stage, "Build");
+      }),
+      [definition],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 /** One workflow at one version, as it was before stages and after it adopted them. */
 const adopting = (staging: boolean) =>
   workflow("adopting", { version: 1, payload: Schema.Struct({}) }, () => {
