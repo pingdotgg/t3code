@@ -147,13 +147,13 @@ export const KIN_FACE_GESTURES = {
   ),
   // Dozing
   snooze: g(
-    3400,
+    2600,
     { t: 0.42, body: { sx: 0.95, sy: 1.07, y: -0.03 }, ease: "inOut" },
     { t: 0.8, body: { sx: 1.04, sy: 0.97, y: 0.01 }, ease: "inOut" },
     { t: 1, ease: "inOut" },
   ),
   deepBreath: g(
-    4200,
+    3200,
     { t: 0.4, body: { sx: 0.93, sy: 1.1, y: -0.05, r: 2 }, ease: "inOut" },
     { t: 0.5, body: { sx: 0.93, sy: 1.1, y: -0.05, r: 2 }, eyes: { sy: 0.7 }, ease: "linear" },
     { t: 0.85, body: { sx: 1.06, sy: 0.95, y: 0.015 }, ease: "inOut" },
@@ -399,8 +399,9 @@ const REPERTOIRE: Record<
       ["nodOff", 1],
       ["stir", 1],
     ],
-    // Short rests so the breathing barely stops: asleep, but never a still picture.
-    rest: [300, 1200],
+    // A breath, a pause, a breath: asleep but never a still picture. Each animated second costs
+    // the phone about 16 points of CPU, and an open chat spends most of its time dozing.
+    rest: [1500, 3500],
   },
   thinking: {
     gestures: [

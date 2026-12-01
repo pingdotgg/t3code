@@ -58,7 +58,7 @@ describe("kinFaceNextGesture", () => {
       { length: 50 },
       (_, step) => kinFaceNextGesture("dozing", step, 9, null).restMs,
     );
-    expect(Math.max(...dozingRests)).toBeLessThanOrEqual(1500);
+    expect(Math.max(...dozingRests)).toBeLessThanOrEqual(3500);
   });
 });
 
