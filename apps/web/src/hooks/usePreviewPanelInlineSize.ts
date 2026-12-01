@@ -7,6 +7,7 @@ export interface PreviewPanelInlineSize {
   readonly width: number;
   readonly handlers: ResizableWidthHandlers;
   readonly setWidth: (width: number) => void;
+  readonly minWidth: number;
   /** The widest the panel may be now; `setWidth` clamps to it. */
   readonly maxWidth: number;
   /** Ref-callback body for the panel host: measures the row the panel shares. */
@@ -65,7 +66,7 @@ export function usePreviewPanelInlineSize(
       stopObserving?.();
     };
   };
-  return { width, handlers, setWidth, maxWidth, observeRow };
+  return { width, handlers, setWidth, minWidth: PREVIEW_PANEL_MIN_WIDTH, maxWidth, observeRow };
 }
 
 function getPreviewPanelMaxWidth(viewportWidth: number, containerWidth?: number): number {

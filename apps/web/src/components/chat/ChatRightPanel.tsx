@@ -4,14 +4,19 @@ import {
   type RightPanelSplitViewProps,
 } from "../../fork/rightPanelSplit/RightPanelSplitView";
 import { RightPanelSheet } from "../RightPanelSheet";
+import { useRightPanelEdgeCollapse } from "../../fork/rightPanelEdgeCollapse/useRightPanelEdgeCollapse";
 
-type ChatRightPanelProps = Omit<RightPanelSplitViewProps, "mode" | "inlineSize" | "maximized"> & {
+type ChatRightPanelProps = Omit<
+  RightPanelSplitViewProps,
+  "mode" | "inlineSize" | "maximized" | "surfaceHidden"
+> & {
   readonly sheet: boolean;
   readonly maximized: boolean;
   readonly workspaceLayoutElement: HTMLElement | null;
   readonly widthStorageKey: string;
   readonly sheetAnimationDurationMs: number;
   readonly onCloseSheet: () => void;
+  readonly onMaximizePanel: () => void;
 };
 
 /**
@@ -26,17 +31,28 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     widthStorageKey,
     sheetAnimationDurationMs,
     onCloseSheet,
+    onMaximizePanel,
     maximized,
     layoutControls,
     ...tabs
   } = props;
-  const inlineSize = usePreviewPanelInlineSize({
+  const { inlineSize, surfaceHidden } = useRightPanelEdgeCollapse({
+    inlineSize: usePreviewPanelInlineSize({ container: workspaceLayoutElement, widthStorageKey }),
     container: workspaceLayoutElement,
     widthStorageKey,
+    enabled: !sheet && tabs.open === true && !maximized,
+    onClosePanel: onCloseSheet,
+    onMaximizePanel,
   });
   if (!sheet) {
     return (
-      <RightPanelSplitView {...tabs} mode="inline" maximized={maximized} inlineSize={inlineSize} />
+      <RightPanelSplitView
+        {...tabs}
+        mode="inline"
+        maximized={maximized}
+        inlineSize={inlineSize}
+        surfaceHidden={surfaceHidden}
+      />
     );
   }
   return (

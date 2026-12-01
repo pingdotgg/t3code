@@ -54,6 +54,8 @@ export type RightPanelSplitViewProps = Omit<RightPanelTabsProps, "children"> & {
   readonly threadRef: ScopedThreadRef;
   readonly split: RightPanelSplit | undefined;
   readonly renderSurface: RenderPanelSurface;
+  /** Hides hosted surfaces (such as desktop browser webviews) while an edge drag previews closing. */
+  readonly surfaceHidden?: boolean;
 };
 
 const RATIO_PROPERTY = "--right-panel-split-ratio";
@@ -69,7 +71,7 @@ const UNFOCUSED_PANE_CLASS =
  * its React identity across split and unsplit, so the surface the user reads does not remount.
  */
 export function RightPanelSplitView(props: RightPanelSplitViewProps) {
-  const { threadRef, split, renderSurface, layoutControls, ...tabs } = props;
+  const { threadRef, split, renderSurface, layoutControls, surfaceHidden, ...tabs } = props;
   const sheetQuery = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
   const splitAllowed =
     props.mode === "inline" &&
@@ -119,7 +121,7 @@ export function RightPanelSplitView(props: RightPanelSplitViewProps) {
       splitMenuItems(arrangement, surface.id, { splitAllowed, splitRendered: panes !== null }),
     select: (action, surface) => updateSplit(splitMenuChange(action, readThread(), surface.id)),
   };
-  const visible = props.open !== false;
+  const visible = props.open !== false && !surfaceHidden;
   const single = props.surfaces.find((surface) => surface.id === props.activeSurfaceId) ?? null;
   const leftShown = panes ? panes.left.shown : single;
   const splitGrowth = widenTarget === null || !inlineSize ? 0 : widenTarget - inlineSize.width;

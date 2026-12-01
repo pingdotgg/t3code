@@ -136,6 +136,7 @@ function Panel(props: {
           width: props.width,
           handlers: NO_HANDLERS,
           setWidth: noop,
+          minWidth: 360,
           maxWidth: props.width,
           observeRow: () => noop,
         }}
