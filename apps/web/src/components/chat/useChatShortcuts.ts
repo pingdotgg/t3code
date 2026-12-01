@@ -53,6 +53,11 @@ function trackPopupOwner(target: EventTarget | null) {
 
 const onPopupOwnerEvent = (event: Event) => trackPopupOwner(event.target);
 
+/** Whether a key event belongs to a side chat: pressed in its pane or in a composer popup it opened. */
+export function isSideChatShortcutTarget(target: EventTarget | null): boolean {
+  return sideChatOwnerFor(target) !== null;
+}
+
 function sideChatOwnerFor(target: EventTarget | null): Element | null {
   if (!(target instanceof Element)) return null;
   const pane = target.closest("[data-side-chat-pane]");
