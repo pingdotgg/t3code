@@ -115,7 +115,11 @@ function odfStyleMarks(styles: Map<string, XmlNode>, name = "") {
     ...(on("style:text-underline-style") ? ["u"] : []),
     ...(on("style:text-line-through-style") ? ["s"] : []),
   ];
-  return { marks, normalWeight: /^(?:normal|400)$/.test(found["fo:font-weight"] ?? "") };
+  return {
+    marks,
+    normalWeight: /^(?:normal|400)$/.test(found["fo:font-weight"] ?? ""),
+    normalStyle: found["fo:font-style"] === "normal",
+  };
 }
 // Writer recomputes hidden-text and hidden-paragraph fields from text:condition on load and ignores
 // the saved text:is-hidden, so only a literal condition can be decided here; others stay undecided.
@@ -283,10 +287,10 @@ async function odfHtml(
   const tag =
     Number.isSafeInteger(level) && level >= 1 ? `h${Math.min(level, 6)}` : tags[node.name];
   if (!tag || (tag === "span" && childHidden)) return children;
-  const { marks, normalWeight } =
+  const { marks, normalWeight, normalStyle } =
     node.name === "text:span"
       ? odfStyleMarks(listStyles, node.attrs["text:style-name"])
-      : { marks: [], normalWeight: false };
+      : { marks: [], normalWeight: false, normalStyle: false };
   const content = marks.reduceRight((html, mark) => `<${mark}>${html}</${mark}>`, children);
   const count =
     tag === "tr"
@@ -313,6 +317,7 @@ async function odfHtml(
   }
   let attributes = start === undefined ? "" : ` ${tag === "ol" ? "start" : "value"}="${start}"`;
   if (normalWeight) attributes += " data-odf-normal-weight";
+  if (normalStyle) attributes += " data-odf-normal-style";
   const format = numberingLevel?.attrs["style:num-format"] ?? "";
   if (/^[aAiI]$/.test(format)) attributes += ` type="${format}"`;
   // Spans on repeated cells or rows would multiply past the preview's table limits.
