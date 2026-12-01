@@ -1,3 +1,8 @@
+// @effect-diagnostics nodeBuiltinImport:off - builds a real v7 TAR with the system tar binary.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
 import JSZip from "jszip";
@@ -418,5 +423,30 @@ it("bounds the decodes spent on gzip header byte runs without limiting real memb
     expect(decoders).toBeLessThan(20);
   } finally {
     vi.unstubAllGlobals();
+  }
+});
+
+it("lists the folders of a v7 TAR, which marks them only by a trailing slash, as folders", async () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v7-tar-"));
+  try {
+    NodeFS.mkdirSync(NodePath.join(root, "d/sub"), { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(root, "d/sub/f.txt"), "hi\n");
+    const tar = NodeChildProcess.execFileSync("tar", ["--format=v7", "-C", root, "-cf", "-", "d"]);
+    const request = await startWorker();
+    const result = await request({
+      type: "open",
+      kind: "archive",
+      name: "v7.tar",
+      bytes: Uint8Array.from(tar).buffer,
+    });
+    if (result.type !== "archive") throw new Error(`Expected archive, got ${result.type}`);
+    expect(result.entries.map(({ path, directory }) => ({ path, directory }))).toEqual([
+      { path: "d/", directory: true },
+      { path: "d/sub/", directory: true },
+      { path: "d/sub/f.txt", directory: false },
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+    NodeFS.rmSync(root, { recursive: true, force: true });
   }
 });
