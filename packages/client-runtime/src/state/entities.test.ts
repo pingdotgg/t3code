@@ -3,6 +3,7 @@ import {
   MessageId,
   NodeId,
   ProviderDriverKind,
+  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   RunId,
@@ -12,7 +13,11 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { presentThreadShell, resolveThreadWorkingStartedAt } from "./models.ts";
+import {
+  presentThreadShell,
+  resolveThreadPreviousProvider,
+  resolveThreadWorkingStartedAt,
+} from "./models.ts";
 import { v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { deriveLatestThreadRun, deriveThreadRuntime } from "./threadExecution.ts";
 import { isThreadWorking } from "./threadInbox.ts";
@@ -22,6 +27,27 @@ import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 const environmentId = EnvironmentId.make("environment-v2");
 
 describe("V2 client presentation", () => {
+  it("shows the newest earlier provider that still exists for a handoff", () => {
+    const codex = ProviderInstanceId.make("codex");
+    const claude = ProviderInstanceId.make("claude");
+    const gemini = ProviderInstanceId.make("gemini");
+    const thread = {
+      providerInstanceHistory: [codex, claude, gemini],
+      modelSelection: { instanceId: gemini, model: "gemini" },
+      runtime: null,
+    };
+    const known = new Set([codex, claude, gemini]);
+    const lookup = (instanceId: ProviderInstanceId) =>
+      known.has(instanceId) ? instanceId : undefined;
+
+    expect(resolveThreadPreviousProvider(thread, lookup)).toBe(claude);
+    known.delete(claude);
+    expect(resolveThreadPreviousProvider(thread, lookup)).toBe(codex);
+    expect(
+      resolveThreadPreviousProvider({ ...thread, providerInstanceHistory: [gemini] }, lookup),
+    ).toBeNull();
+  });
+
   it("an async question allows snooze and wakes an older snooze", () => {
     const runId = RunId.make("run-async-question");
     const running = {

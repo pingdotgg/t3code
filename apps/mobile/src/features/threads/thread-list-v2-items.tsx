@@ -2026,9 +2026,8 @@ export function threadRowItemNode(
               <SymbolView
                 name="chevron.right"
                 size={9}
-                tintColorClassName={tone.mutedIcon}
+                tintColorClassName={tone.icon}
                 type="monochrome"
-                weight="semibold"
                 style={{ marginHorizontal: 2 }}
               />
             </>

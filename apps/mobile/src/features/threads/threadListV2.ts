@@ -16,7 +16,7 @@ import {
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   resolveThreadConnectionStatus,
-  resolveThreadPreviousProviderInstanceId,
+  resolveThreadPreviousProvider,
 } from "@t3tools/client-runtime/state/models";
 import {
   threadSearchMatchKey,
@@ -59,9 +59,9 @@ export function resolveThreadListV2PreviousProvider(
   thread: Pick<EnvironmentThreadShell, "providerInstanceHistory" | "modelSelection" | "runtime">,
   providers: ReadonlyArray<ThreadListProvider> | undefined,
 ): ThreadListProvider | null {
-  const instanceId = resolveThreadPreviousProviderInstanceId(thread);
-  if (instanceId === null) return null;
-  return providers?.find((candidate) => candidate.instanceId === instanceId) ?? null;
+  return resolveThreadPreviousProvider(thread, (instanceId) =>
+    providers?.find((candidate) => candidate.instanceId === instanceId),
+  );
 }
 
 export type ThreadListV2Status =

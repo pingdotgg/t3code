@@ -24,7 +24,7 @@ import {
 import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import {
   formatWorkingDurationLabel,
-  resolveThreadPreviousProviderInstanceId,
+  resolveThreadPreviousProvider,
 } from "@t3tools/client-runtime/state/models";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { toServerClock } from "@t3tools/client-runtime/clock";
@@ -259,11 +259,9 @@ function SidebarProviderHandoff(props: {
       props.thread.runtime?.providerInstanceId ?? props.thread.modelSelection.instanceId,
     ) ?? null;
   if (currentEntry === null) return null;
-  const previousInstanceId = resolveThreadPreviousProviderInstanceId(props.thread);
-  const previousEntry =
-    previousInstanceId === null
-      ? undefined
-      : props.providerEntryByInstanceId.get(previousInstanceId);
+  const previousEntry = resolveThreadPreviousProvider(props.thread, (instanceId) =>
+    props.providerEntryByInstanceId.get(instanceId),
+  );
   const showInstanceBadge = shouldShowInstanceBadge(
     currentEntry,
     props.providerEntryByInstanceId.values(),
@@ -281,8 +279,7 @@ function SidebarProviderHandoff(props: {
           />
           <ChevronRightIcon
             aria-hidden
-            strokeWidth={2.5}
-            className="-mx-px size-2.5 shrink-0 text-icon-muted"
+            className="-mx-px size-2.5 shrink-0 text-icon-muted opacity-50"
           />
         </>
       ) : null}

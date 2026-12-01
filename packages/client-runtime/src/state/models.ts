@@ -425,11 +425,18 @@ export function scopeThreadShell(
   return presentThreadShell(environmentId, thread);
 }
 
-export function resolveThreadPreviousProviderInstanceId(
+/** The newest earlier provider the lookup still knows; removed instances are skipped. */
+export function resolveThreadPreviousProvider<T>(
   thread: Pick<EnvironmentThreadShell, "providerInstanceHistory" | "modelSelection" | "runtime">,
-): ProviderInstanceId | null {
+  lookup: (instanceId: ProviderInstanceId) => T | undefined,
+): T | null {
   const current = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
-  return thread.providerInstanceHistory.findLast((instanceId) => instanceId !== current) ?? null;
+  for (const instanceId of [...thread.providerInstanceHistory].reverse()) {
+    if (instanceId === current) continue;
+    const provider = lookup(instanceId);
+    if (provider !== undefined) return provider;
+  }
+  return null;
 }
 
 /**
