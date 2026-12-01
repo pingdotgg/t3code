@@ -390,7 +390,14 @@ it("points a pasted terminal excerpt at the draft's own chip when the same rows 
     lineEnd: 7,
     text: "error: build failed",
   };
-  store.addTerminalContexts(thread, [{ ...selection, id: "held" }], { appendReference: true });
+  store.addTerminalContexts(
+    thread,
+    [
+      { ...selection, id: "earlier", text: "warning: retrying" },
+      { ...selection, id: "held" },
+    ],
+    { appendReference: true },
+  );
   const pasted = {
     version: 1 as const,
     contextId: ComposerContextId.make("terminal_pasted"),
@@ -429,6 +436,9 @@ it("points a pasted terminal excerpt at the draft's own chip when the same rows 
   await act(() => {
     importedId = importer.importContextRecords([pasted], null, thread).get(pasted.contextId);
   });
-  const heldIds = store.getComposerDraft(thread)!.terminalContexts.map((c) => `terminal_${c.id}`);
-  expect(heldIds).toContain(importedId);
+  expect(importedId).toBe("terminal_held");
+  expect(store.getComposerDraft(thread)!.terminalContexts.map((c) => c.id)).toEqual([
+    "earlier",
+    "held",
+  ]);
 });

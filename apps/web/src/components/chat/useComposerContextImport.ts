@@ -23,6 +23,7 @@ import {
   type DraftId,
   composerFileMatchesReattachMarker,
   composerFileNeedsReattach,
+  terminalContextDedupKey,
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { type PendingUserInput } from "../../session-logic";
@@ -411,16 +412,11 @@ export function useComposerContextImport(input: {
           addComposerDraftTerminalContexts(composerDraftTarget, [draft], {
             appendReference: false,
           });
-          // The store drops an excerpt of rows the draft already holds; point the chip at that one.
-          const held = getComposerDraft(composerDraftTarget)?.terminalContexts;
-          const kept =
-            held?.find((entry) => entry.id === draft.id) ??
-            held?.find(
-              (entry) =>
-                entry.terminalId === draft.terminalId &&
-                entry.lineStart === draft.lineStart &&
-                entry.lineEnd === draft.lineEnd,
-            );
+          // The store drops an excerpt the draft already holds; point the chip at the held one.
+          const dedupKey = terminalContextDedupKey(draft);
+          const kept = getComposerDraft(composerDraftTarget)?.terminalContexts.find(
+            (entry) => terminalContextDedupKey(entry) === dedupKey,
+          );
           rewritten.set(record.contextId, terminalContextReference(kept ?? draft).contextId);
           break;
         }
