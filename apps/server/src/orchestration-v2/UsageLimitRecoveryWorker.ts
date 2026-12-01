@@ -7,12 +7,11 @@ import {
   type ProviderDriverKind,
   type ServerProvider,
   type ServerProviderUsageLimits,
-  type ServerProviderUsageWindow,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import { routineSpan } from "@t3tools/shared/observability";
-import { hubRoutes } from "@t3tools/shared/usageLimits";
+import { exhaustedUsageWindow, hubRoutes } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -38,76 +37,25 @@ export interface UsageLimitClearanceContext {
   readonly usageLimitSources?: ReadonlyArray<UsageLimitSourceSnapshot>;
 }
 
-function windowAppliesToModel(
-  driver: ProviderDriverKind,
-  window: Pick<ServerProviderUsageWindow, "id" | "modelIds" | "providerIds">,
-  model: string,
-): boolean {
-  if (window.modelIds !== undefined && !window.modelIds.includes(model)) return false;
-  if (window.providerIds !== undefined && !window.providerIds.includes(model.split("/")[0] ?? "")) {
-    return false;
-  }
-  if (driver === "claudeAgent" && !windowLimitsModel(window, model)) return false;
-  if (driver === "opencode" && window.id.startsWith("go_") && !model.startsWith("opencode-go/")) {
-    return false;
-  }
-  return true;
-}
-
-function limitsBlockModel(
-  driver: ProviderDriverKind,
-  applicable: ReadonlyArray<
-    Pick<ServerProviderUsageWindow, "id" | "usedPercent" | "modelIds" | "providerIds">
-  >,
-  model: string,
-): boolean {
-  if (applicable.length === 0) return true;
-  if (driver === "cursor") {
-    const api = applicable.find((window) => window.id === "apiPercentUsed");
-    const auto = applicable.find((window) => window.id === "autoPercentUsed");
-    if (api !== undefined || auto !== undefined) {
-      if (/^(auto|default|grok|composer)/.test(model)) {
-        const autoClear = auto !== undefined && auto.usedPercent < 100;
-        const apiClear = api !== undefined && api.usedPercent < 100;
-        return !autoClear && !apiClear;
-      }
-      return api === undefined || api.usedPercent >= 100;
-    }
-    return applicable.some((window) => window.usedPercent >= 100);
-  }
-  const exhausted = applicable.filter((window) => window.usedPercent >= 100);
-  if (exhausted.length === 0) return false;
-  switch (driver) {
-    case "codex": {
-      // Seat-based plans spend credits only past their plan windows, so the credit cap blocks only plans without them.
-      const hasPlanWindows = applicable.some(
-        (window) => window.id === "primary" || window.id === "secondary",
-      );
-      return exhausted.some((window) => window.id !== "individual" || !hasPlanWindows);
-    }
-    case "claudeAgent": {
-      const hasPlanWindows = applicable.some(
-        (window) => window.id === "five_hour" || window.id === "seven_day",
-      );
-      return exhausted.some((window) => window.id !== "monthly_spend" || !hasPlanWindows);
-    }
-    default:
-      return true;
-  }
-}
-
+/** A reading taken after the failure that covers the model and shows it unblocked. */
 function clearedReadingAt(
   driver: ProviderDriverKind,
   limits: ServerProviderUsageLimits | undefined,
   model: string,
   failedAtMs: number,
 ): string | null {
-  if (!limits || limits.unavailable || limits.windows.length === 0) return null;
+  if (!limits || limits.unavailable) return null;
   const checkedMs = Date.parse(limits.checkedAt);
   if (!Number.isFinite(checkedMs) || checkedMs <= failedAtMs) return null;
-  const applicable = limits.windows.filter((window) => windowAppliesToModel(driver, window, model));
-  if (applicable.length === 0) return null;
-  return limitsBlockModel(driver, applicable, model) ? null : limits.checkedAt;
+  const windows = limits.windows.filter((window) => windowLimitsModel(window, model));
+  const blocked = (reading: ServerProviderUsageLimits) =>
+    exhaustedUsageWindow({ driver, usageLimits: reading }, checkedMs, model) !== undefined;
+  // A reading proves capacity only if its windows could show the model blocked and do not.
+  const couldBlock = blocked({
+    ...limits,
+    windows: windows.map(({ resetsAt: _resetsAt, ...window }) => ({ ...window, usedPercent: 100 })),
+  });
+  return couldBlock && !blocked({ ...limits, windows }) ? limits.checkedAt : null;
 }
 
 function findClearedUsageAt(

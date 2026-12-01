@@ -548,7 +548,7 @@ describe("limitRecoveryCommand early allowance restoration", () => {
     );
   });
 
-  it("ignores non-blocking overflow caps and unrelated Claude model-scoped windows", () => {
+  it("ignores the Codex seat credit cap and unrelated Claude model-scoped windows", () => {
     const codexSeatThread = armedThread();
     const codexSeatClearance: UsageLimitClearanceContext = {
       providers: [
@@ -611,7 +611,6 @@ describe("limitRecoveryCommand early allowance restoration", () => {
               { id: "five_hour", kind: "session", label: "Session", usedPercent: 0 },
               { id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 10 },
               { id: "seven_day_opus", kind: "weekly", label: "Weekly · Opus", usedPercent: 100 },
-              { id: "monthly_spend", kind: "monthly", label: "Monthly spend", usedPercent: 100 },
             ],
           },
         }),
