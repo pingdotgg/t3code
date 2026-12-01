@@ -643,6 +643,25 @@ function antigravityUpdateSteps(
   );
 }
 
+const CONVERSATION_ID_PREFIX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:/i;
+
+/**
+ * agy forwards a background subagent's tool calls onto the parent session as
+ * `<childConversationId>:<callId>`. The child's own transcript already shows them.
+ */
+export function isAntigravityForwardedChildToolUpdate(
+  notification: EffectAcpSchema.SessionNotification,
+): boolean {
+  const update = notification.update;
+  if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
+    return false;
+  }
+  return (
+    CONVERSATION_ID_PREFIX.test(update.toolCallId) &&
+    !update.toolCallId.toLowerCase().startsWith(`${notification.sessionId.toLowerCase()}:`)
+  );
+}
+
 /**
  * agy reports its update_steps checklist only as tool calls, never as ACP `plan` updates. Each
  * call carrying steps becomes a plan update; its other updates name it by id only and are dropped.

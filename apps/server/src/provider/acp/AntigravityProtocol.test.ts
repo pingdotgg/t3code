@@ -10,6 +10,7 @@ import {
   antigravitySubagentOutput,
   antigravityToolOutlivesPrompt,
   classifyAntigravitySubagentToolCall,
+  isAntigravityForwardedChildToolUpdate,
   isAntigravityUserInputRequest,
   makeAntigravityUserInputResponse,
   normalizeAntigravitySessionUpdate,
@@ -1055,5 +1056,19 @@ describe("Antigravity served reads", () => {
       }).toolCall,
     );
     expect(foreignCall.data.rawInput).toEqual({ message: "Hello", toolSummary: "Send greeting" });
+  });
+});
+
+describe("Antigravity forwarded child tool calls", () => {
+  const root = "11111111-2222-4333-8444-555555555555";
+  const toolCall = (toolCallId: string): EffectAcpSchema.SessionNotification => ({
+    sessionId: root,
+    update: { sessionUpdate: "tool_call", toolCallId, title: "wc -w", kind: "execute" },
+  });
+
+  it("keeps the root's own calls", () => {
+    expect(isAntigravityForwardedChildToolUpdate(toolCall(`${root}:4`))).toBe(false);
+    expect(isAntigravityForwardedChildToolUpdate(toolCall("call_1"))).toBe(false);
+    expect(isAntigravityForwardedChildToolUpdate(toolCall("trajectory:4"))).toBe(false);
   });
 });
