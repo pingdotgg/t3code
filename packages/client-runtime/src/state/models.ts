@@ -8,7 +8,6 @@ import type {
   OrchestrationV2ProviderGoal,
   OrchestrationV2RunStatus,
   OrchestrationV2ProviderFailureClass,
-  OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
   PlanId,
@@ -183,11 +182,10 @@ function threadRunStatusIsActive(status: ThreadRuntimeSummary["status"]): boolea
 }
 
 export interface EnvironmentThreadShell {
-  readonly remoteActivityStatus?: "preparing" | "working" | "waiting";
-  /** When live work delegated to another environment began. */
-  readonly remoteWorkStartedAt?: number;
   readonly environmentId: EnvironmentId;
   readonly connectionPhase?: EnvironmentConnectionPhase | undefined;
+  /** Live work delegated to a linked environment, set when the thread has no state of its own to show. */
+  readonly remoteActivityStatus?: "working" | "waiting" | undefined;
   readonly id: ThreadId;
   readonly projectId: ProjectId;
   readonly title: string;
@@ -275,96 +273,13 @@ function terminalRunStatus(status: OrchestrationV2RunStatus): boolean {
   );
 }
 
-/** The live activity users see on a thread row. Checkpoint drain still shows as working. */
-export function resolveThreadActivityStatus(
-  runtime: EnvironmentThreadShell["runtime"],
-  blockedOnThreadWait?: boolean,
-) {
-  if (runtime?.status === "idle" || (runtime?.status === "running" && blockedOnThreadWait)) {
-    return "waiting";
-  }
-  if (runtime?.status === "preparing") return "preparing";
-  return threadRuntimeIsActive(runtime) ? "working" : null;
-}
-
-/** Read a delegated child's activity using the same rules as local threads. */
+/** A delegated child's live activity, read the way a thread row reads its own. */
 export function resolveDelegatedChildActivity(thread: OrchestrationV2ThreadShell) {
-  return resolveThreadActivityStatus(shellRuntime(thread), thread.blockedOnThreadWait);
-}
-
-// An async question outlives the subagent's run, but once that run ends the
-// parent is no longer waiting on the answer, so it stops counting as input.
-// The activity run stays set when a follow-up is queued behind a blocked run;
-// older servers omit it, so fall back to the latest run's status.
-export const isChildRunLive = (
-  thread: Pick<OrchestrationV2ThreadShell, "activityRunStatus" | "status">,
-) =>
-  thread.activityRunStatus !== undefined
-    ? thread.activityRunStatus !== null
-    : thread.status === "preparing" ||
-      thread.status === "starting" ||
-      thread.status === "running" ||
-      thread.status === "waiting";
-
-/** What a remote task's child thread is doing now, resolved from its live shell. */
-export type RemoteSubagentLiveStatus =
-  | "preparing"
-  | "queued"
-  | "starting"
-  | "running"
-  | "waiting"
-  | "approval"
-  | "input"
-  | "completed"
-  | "failed"
-  | "cancelled"
-  | "interrupted";
-
-/** Live status of a remote task's child thread, or null when the task's own recorded status still applies. */
-export function resolveRemoteSubagentLiveStatus(
-  task: Pick<OrchestrationV2Subagent, "completedAt" | "remoteChild">,
-  child: Pick<
-    EnvironmentThreadShell,
-    | "connectionPhase"
-    | "hasPendingApprovals"
-    | "hasPendingUserInput"
-    | "pendingSubagentRequest"
-    | "source"
-  > | null,
-): RemoteSubagentLiveStatus | null {
-  if (child === null || task.remoteChild === undefined || child.connectionPhase !== "connected") {
-    return null;
-  }
-  const activity = resolveDelegatedChildActivity(child.source);
-  const status = child.source.activityRunStatus ?? child.source.status;
-  // Only the child's own requests end with its run; a live descendant can still ask.
-  const live = isChildRunLive(child.source);
-  if ((live && child.hasPendingApprovals) || child.pendingSubagentRequest === "approval") {
-    return "approval";
-  }
-  if ((live && child.hasPendingUserInput) || child.pendingSubagentRequest === "user_input") {
-    return "input";
-  }
-  if (activity === "waiting") {
+  const runtime = shellRuntime(thread);
+  if (runtime?.status === "idle" || (runtime?.status === "running" && thread.blockedOnThreadWait)) {
     return "waiting";
   }
-  if (activity !== null) {
-    return status === "preparing" || status === "queued" || status === "starting"
-      ? status
-      : "running";
-  }
-  if (
-    task.completedAt !== null &&
-    task.remoteChild.runId !== undefined &&
-    child.source.latestRunId !== task.remoteChild.runId &&
-    (status === "completed" ||
-      status === "failed" ||
-      status === "cancelled" ||
-      status === "interrupted")
-  ) {
-    return status;
-  }
-  return null;
+  return threadRuntimeIsActive(runtime) ? "working" : null;
 }
 
 // Only work the agent waits on holds it: commands and monitors it left running
@@ -524,26 +439,6 @@ export function resolveThreadProviderStack(
   return [...previous.slice(-(THREAD_PROVIDER_STACK_LIMIT - 1)), current];
 }
 
-/** When the parent's delegated remote work began, for the working timer; null while that work waits on someone. */
-export function resolveRemoteWorkStartedAt(
-  shell:
-    | Pick<
-        EnvironmentThreadShell,
-        "remoteWorkStartedAt" | "remoteActivityStatus" | "pendingSubagentRequest"
-      >
-    | null
-    | undefined,
-): string | null {
-  if (
-    shell?.remoteWorkStartedAt === undefined ||
-    shell.remoteActivityStatus === "waiting" ||
-    shell.pendingSubagentRequest != null
-  ) {
-    return null;
-  }
-  return DateTime.formatIso(DateTime.makeUnsafe(shell.remoteWorkStartedAt));
-}
-
 /**
  * Both shell and detail timers count from the activity-owning run's work
  * start, never last activity. A wake keeps the start of the work it continues.
@@ -554,22 +449,15 @@ export function resolveThreadWorkingStartedAt(input: {
     "runId" | "startedAt" | "requestedAt" | "completedAt"
   > | null;
   readonly runtime: Pick<ThreadRuntimeSummary, "activeRunId" | "activityStartedAt"> | null;
-  readonly remoteWorkStartedAt?: number;
 }): string | null {
   const valid = (value: string | null | undefined) =>
     value != null && Number.isFinite(Date.parse(value)) ? value : null;
-  const remoteStartedAt =
-    input.remoteWorkStartedAt === undefined
-      ? null
-      : DateTime.formatIso(DateTime.makeUnsafe(input.remoteWorkStartedAt));
-  if (input.runtime?.activityStartedAt !== undefined) {
-    return valid(input.runtime.activityStartedAt) ?? remoteStartedAt;
-  }
+  if (input.runtime?.activityStartedAt !== undefined) return valid(input.runtime.activityStartedAt);
   const run = input.latestRun;
   if (run?.completedAt === null && run.runId === input.runtime?.activeRunId) {
-    return valid(run.startedAt) ?? valid(run.requestedAt) ?? remoteStartedAt;
+    return valid(run.startedAt) ?? valid(run.requestedAt);
   }
-  return remoteStartedAt;
+  return null;
 }
 
 export function formatWorkingDurationLabel(

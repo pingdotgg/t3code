@@ -46,10 +46,7 @@ import {
   submitCodexFeedback,
   type CodexFeedbackSubmission,
 } from "@t3tools/client-runtime/state/threads";
-import {
-  resolveRemoteWorkStartedAt,
-  resolveThreadWorkingStartedAt,
-} from "@t3tools/client-runtime/state/models";
+import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import type { UpgradedLegacyContext } from "@t3tools/shared/composerContextLegacy";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
@@ -456,7 +453,6 @@ export function useThreadComposerState(input: {
     );
   })();
   const runlessWorkActive = runlessWorkStartedAt !== null;
-  const remoteWorkStartedAtIso = resolveRemoteWorkStartedAt(selectedThreadShell);
 
   const providerSubagentStatus = selectedThreadProjection
     ? deriveProviderSubagentStatus(selectedThreadProjection.projection)
@@ -1054,9 +1050,8 @@ export function useThreadComposerState(input: {
     selectedThreadQueueCount,
     selectedThreadQueuedMessages,
     dispatchingQueuedMessageId,
-    activeWorkStartedAt: activeWorkStartedAt ?? remoteWorkStartedAtIso,
-    runlessWorkActive:
-      runlessWorkActive || (activeWorkStartedAt === null && remoteWorkStartedAtIso !== null),
+    activeWorkStartedAt,
+    runlessWorkActive,
     extensionStatuses: deriveProviderExtensionStatuses(
       selectedThreadProjection?.projection ?? null,
     ),

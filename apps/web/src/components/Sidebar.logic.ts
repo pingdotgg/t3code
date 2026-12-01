@@ -2,7 +2,6 @@ import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey as threadEntityKey } from "@t3tools/client-runtime/state/entities";
 import {
-  resolveThreadActivityStatus,
   resolveThreadConnectionStatus,
   resolveThreadWorkingStartedAt,
 } from "@t3tools/client-runtime/state/models";
@@ -997,10 +996,22 @@ export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): Si
   }
   const connectionStatus = resolveThreadConnectionStatus(thread);
   if (connectionStatus !== null) return connectionStatus;
-  const activity =
-    resolveThreadActivityStatus(thread.runtime, thread.blockedOnThreadWait) ??
-    thread.remoteActivityStatus;
-  if (activity !== undefined && activity !== null) return activity;
+  if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
+    return "waiting";
+  }
+  if (thread.runtime?.status === "preparing") {
+    return "preparing";
+  }
+  if (
+    thread.runtime !== null &&
+    ["queued", "starting", "running", "waiting"].includes(thread.runtime.status)
+  ) {
+    return "working";
+  }
+  if (thread.runtime?.status === "idle") {
+    return "waiting";
+  }
+  if (thread.remoteActivityStatus !== undefined) return thread.remoteActivityStatus;
   if (thread.runtime?.status === "failed") {
     return thread.runtime.lastErrorClass === "usage_limit" ? "limited" : "failed";
   }
@@ -1239,7 +1250,7 @@ export function reduceSidebarProjectScopeMenuState(
 }
 
 export function resolveWorkingStartedAt(
-  thread: Pick<SidebarThreadSummary, "latestRun" | "runtime" | "remoteWorkStartedAt">,
+  thread: Pick<SidebarThreadSummary, "latestRun" | "runtime">,
 ): string | null {
   return resolveThreadWorkingStartedAt(thread);
 }
@@ -1291,12 +1302,8 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
-  const remoteOnly =
-    resolveThreadActivityStatus(thread.runtime, thread.blockedOnThreadWait) === null
-      ? thread.remoteActivityStatus
-      : undefined;
   if (
-    remoteOnly === "working" ||
+    thread.remoteActivityStatus === "working" ||
     (thread.runtime?.status === "running" && thread.blockedOnThreadWait !== true) ||
     thread.runtime?.status === "waiting"
   ) {
@@ -1309,7 +1316,6 @@ export function resolveThreadStatusPill(input: {
   }
 
   if (
-    remoteOnly === "preparing" ||
     thread.runtime?.status === "preparing" ||
     thread.runtime?.status === "starting" ||
     thread.runtime?.status === "queued"
@@ -1341,10 +1347,11 @@ export function resolveThreadStatusPill(input: {
   }
 
   if (
-    remoteOnly === "waiting" ||
+    thread.remoteActivityStatus === "waiting" ||
     backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])
-  )
+  ) {
     return waiting;
+  }
 
   const hasPlanReadyPrompt =
     !thread.hasPendingUserInput &&

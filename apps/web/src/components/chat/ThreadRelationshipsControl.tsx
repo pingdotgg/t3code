@@ -70,7 +70,8 @@ import {
   useQuietThreadProjection,
   useQuietThreadShell,
   useThreadRelationshipShells,
-  useRemoteLineageStatuses,
+  useLiveRemoteTasks,
+  type LiveRemoteTaskStatus,
   useHiddenThreadKeys,
   useAnyEnvironmentHiding,
 } from "../../state/entities";
@@ -162,16 +163,12 @@ type RemoteSubagent = OrchestrationV2Subagent & {
 };
 
 /** A task delegated to a linked environment has no thread here, so it gets its own row kind. */
-type RemoteLineageRow = {
-  readonly remote: RemoteSubagent;
-  readonly status: string;
-  /** The child's live thread overrides the task's recorded status. */
-  readonly live: boolean;
-};
+type LineageRow =
+  | ThreadRelationshipWalkRow
+  | { readonly remote: RemoteSubagent; readonly liveStatus: LiveRemoteTaskStatus | undefined };
 
-type LineageRow = ThreadRelationshipWalkRow | RemoteLineageRow;
-
-const lineageRowStatus = (row: LineageRow) => ("remote" in row ? row.status : row.edge.status);
+const lineageRowStatus = (row: LineageRow) =>
+  "remote" in row ? (row.liveStatus ?? row.remote.status) : row.edge.status;
 
 const isFinishedAgentStatus = (status: string | null | undefined) =>
   ["completed", "failed", "error", "cancelled", "interrupted", "idle"].includes(status ?? "");
@@ -336,8 +333,8 @@ function currentSubagent<Agent extends RuntimeSubagent>(
  */
 function RemoteSubagentRow(props: {
   readonly agent: RemoteSubagent;
-  readonly status: string;
-  readonly live: boolean;
+  /** Set when the task finished but its thread there is at work again. */
+  readonly liveStatus: LiveRemoteTaskStatus | undefined;
   /** The thread that delegated the task; its environment holds the link and its panel shows the read. */
   readonly parentRef: ScopedThreadRef;
   readonly provider: ServerProvider | undefined;
@@ -357,7 +354,7 @@ function RemoteSubagentRow(props: {
         })
       : null,
   );
-  const status = props.status;
+  const status = props.liveStatus ?? props.agent.status;
   const failed = status === "failed";
   const timing = {
     status: props.agent.status,
@@ -365,7 +362,7 @@ function RemoteSubagentRow(props: {
     completedAt: props.agent.completedAt ? DateTime.formatIso(props.agent.completedAt) : null,
   };
   const showElapsed =
-    !props.live && status !== "waiting" && !failed && deriveSubagentElapsedMs(timing, 0) !== null;
+    props.liveStatus === undefined && !failed && deriveSubagentElapsedMs(timing, 0) !== null;
   const title = relationshipThreadTitle({
     title: child?.title ?? titles.data?.[childRef.threadId] ?? props.agent.title ?? gt("Subagent"),
     isSubagent: true,
@@ -700,15 +697,12 @@ export function ThreadRelationshipsPanel(props: {
     if (edge.kind !== "subagent" || isParent) return "related";
     return isFinishedAgentStatus(edge.status) ? "previous" : "active";
   });
-  const liveRemoteStatuses = useRemoteLineageStatuses(ref);
+  const liveRemoteTasks = useLiveRemoteTasks(ref);
   const { remoteActive = [], remotePrevious = [] } = groupBy(
     (projection?.subagents ?? [])
       .filter((agent): agent is RemoteSubagent => agent.remoteChild !== undefined)
-      .map((remote) => {
-        const live = liveRemoteStatuses.get(remote.id);
-        return { remote, status: live ?? remote.status, live: live !== undefined };
-      }),
-    ({ status }) => (isFinishedAgentStatus(status) ? "remotePrevious" : "remoteActive"),
+      .map((remote) => ({ remote, liveStatus: liveRemoteTasks.get(remote.id) })),
+    (row) => (isFinishedAgentStatus(lineageRowStatus(row)) ? "remotePrevious" : "remoteActive"),
   );
   const groups: ReadonlyArray<{
     id: string;
@@ -727,13 +721,10 @@ export function ThreadRelationshipsPanel(props: {
   ];
   const runningCount =
     (projection?.subagents.filter(
-      (agent) =>
-        agent.remoteChild === undefined &&
-        agent.childThreadId === null &&
-        agent.status === "running",
+      (agent) => agent.childThreadId === null && agent.status === "running",
     ).length ?? 0) +
     active.filter(({ edge }) => edge.status === "running").length +
-    remoteActive.filter(({ status }) => status === "running").length;
+    remoteActive.filter(({ liveStatus }) => liveStatus === "running").length;
 
   // A linked environment's agent may have delegated this thread from there.
   const delegatedFrom = currentThread?.delegatedFrom;
@@ -1182,8 +1173,7 @@ export function ThreadRelationshipsPanel(props: {
                     <RemoteSubagentRow
                       key={row.remote.id}
                       agent={row.remote}
-                      status={row.status}
-                      live={row.live}
+                      liveStatus={row.liveStatus}
                       parentRef={ref}
                       // Its provider instance belongs to the environment it runs in.
                       provider={providersByEnvironment

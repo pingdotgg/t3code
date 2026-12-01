@@ -1,9 +1,6 @@
 import type * as DateTime from "effect/DateTime";
 import { msg } from "gt-react";
-import {
-  resolveRemoteSubagentLiveStatus,
-  type RemoteSubagentLiveStatus,
-} from "@t3tools/client-runtime/state/models";
+import { resolveDelegatedChildActivity } from "@t3tools/client-runtime/state/models";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
@@ -489,40 +486,41 @@ export function useThreadRelationshipShells(
   return useAtomValue(relationshipShellsAtomFamily(threadKey(ref)));
 }
 
-const remoteLineageStatusesAtom = Atom.family((key: string) => {
+export type LiveRemoteTaskStatus = "running" | "waiting" | "approval" | "input";
+
+const liveRemoteTasksAtomFamily = Atom.family((key: string) => {
   const ref = parseThreadKey(key);
-  let previous = new Map<NodeId, RemoteSubagentLiveStatus>();
   return Atom.make((get) => {
-    const next = new Map<NodeId, RemoteSubagentLiveStatus>();
-    const projection = get(environmentThreadDetails.quietThreadAtom(ref))?.projection;
+    const live = new Map<NodeId, LiveRemoteTaskStatus>();
     const seen = new Set<string>();
-    // Follow-ups share a child thread. Only its newest task represents live work.
-    for (const task of projection?.subagents.toReversed() ?? []) {
+    const tasks = get(environmentThreadDetails.quietThreadAtom(ref))?.projection.subagents ?? [];
+    // Follow-ups share a child thread, so only its newest task shows the live work.
+    for (const task of tasks.toReversed()) {
       const child = task.remoteChild;
-      if (child === undefined) continue;
-      const childKey = threadKey(child);
-      if (seen.has(childKey)) continue;
-      seen.add(childKey);
-      const status = resolveRemoteSubagentLiveStatus(
-        task,
-        get(environmentThreadShells.quietThreadShellAtom(child)),
+      if (child === undefined || seen.has(threadKey(child))) continue;
+      seen.add(threadKey(child));
+      const shell = get(environmentThreadShells.quietThreadShellAtom(child));
+      if (task.completedAt === null || shell?.connectionPhase !== "connected") continue;
+      const activity = resolveDelegatedChildActivity(shell.source);
+      if (activity === null) continue;
+      live.set(
+        task.id,
+        shell.hasPendingApprovals || shell.pendingSubagentRequest === "approval"
+          ? "approval"
+          : shell.hasPendingUserInput || shell.pendingSubagentRequest === "user_input"
+            ? "input"
+            : activity === "working"
+              ? "running"
+              : "waiting",
       );
-      if (status !== null) next.set(task.id, status);
     }
-    if (
-      previous.size === next.size &&
-      [...next].every(([id, status]) => previous.get(id) === status)
-    ) {
-      return previous;
-    }
-    previous = next;
-    return next;
-  });
+    return live;
+  }).pipe(Atom.withLabel(`web-live-remote-tasks:${key}`));
 });
 
-/** Live activity for remote children whose shells are streamed to this client. */
-export function useRemoteLineageStatuses(ref: ScopedThreadRef) {
-  return useAtomValue(remoteLineageStatusesAtom(threadKey(ref)));
+/** Remote tasks that finished but whose thread on a connected environment is at work again. */
+export function useLiveRemoteTasks(ref: ScopedThreadRef) {
+  return useAtomValue(liveRemoteTasksAtomFamily(threadKey(ref)));
 }
 
 interface SubagentChild {
