@@ -164,7 +164,7 @@ export function turnTokenSegments(stats: TurnTokenStats): readonly TurnTokenSegm
   const add = (label: string, value: number, tone: TurnTokenSegmentTone) => {
     if (value > 0) segments.push({ label, value, tone });
   };
-  add("Cached input", cached, "cached");
+  add("Cached", cached, "cached");
   add("Cache write", cacheWrite, "cacheWrite");
   add("Input", plainInput, "input");
   add("Reasoning", reasoning, "reasoning");

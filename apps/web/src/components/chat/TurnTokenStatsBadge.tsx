@@ -41,6 +41,7 @@ export function TurnTokenStatsBadge({ stats }: { readonly stats: TurnTokenStats 
       }
       label={<TurnTokenStatsTooltip stats={stats} />}
       side="top"
+      className="max-w-none"
     >
       {stats.usageStatus === "partial" ? (
         <span className="size-1 shrink-0 rounded-full bg-warning" aria-label="partial usage" />
@@ -50,23 +51,27 @@ export function TurnTokenStatsBadge({ stats }: { readonly stats: TurnTokenStats 
   );
 }
 
+/** Inline width: the popup caps its viewport and sets wrap-anywhere by default. */
 function TurnTokenStatsTooltip({ stats }: { readonly stats: TurnTokenStats }) {
   const segments = turnTokenSegments(stats);
   const total = turnTokenTotal(stats);
   return (
-    <div className="flex w-80 flex-col gap-2.5 p-1 font-sans text-xs">
+    <div
+      style={{ width: 320, maxWidth: "100%" }}
+      className="flex flex-col gap-2.5 p-1 font-sans text-xs"
+    >
       <div className="flex items-center justify-between gap-3">
-        <span className="text-xs font-medium text-foreground">Turn usage</span>
-        <span className="rounded-full bg-foreground/10 px-1.5 py-0.5 text-2xs text-muted-foreground">
+        <span className="shrink-0 text-xs font-medium text-foreground">Turn usage</span>
+        <span className="shrink-0 rounded-full bg-foreground/10 px-1.5 py-0.5 text-2xs text-muted-foreground">
           {stats.usageStatus}
         </span>
       </div>
 
       <div className="flex items-baseline gap-1.5">
-        <span className="font-mono text-xl font-semibold tabular-nums text-foreground">
+        <span className="shrink-0 font-mono text-xl font-semibold tabular-nums text-foreground">
           {compactTokens(total)}
         </span>
-        <span className="text-2xs text-muted-foreground">tokens this turn</span>
+        <span className="whitespace-nowrap text-2xs text-muted-foreground">tokens this turn</span>
       </div>
 
       {total > 0 ? (
@@ -82,25 +87,28 @@ function TurnTokenStatsTooltip({ stats }: { readonly stats: TurnTokenStats }) {
       ) : null}
 
       {segments.length > 0 ? (
-        <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
+        <div className="grid grid-cols-2 gap-2">
           {segments.map((segment) => (
-            <div key={segment.label} className="flex items-center justify-between gap-2">
-              <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+            <div
+              key={segment.label}
+              className="min-w-0 rounded-md bg-muted-foreground/10 px-2 py-1.5"
+            >
+              <div className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
                 <span className={`size-1.5 shrink-0 rounded-full ${TONE_CLASS[segment.tone]}`} />
                 <span className="truncate">{segment.label}</span>
-              </span>
-              <span className="font-mono text-2xs tabular-nums text-foreground">
+              </div>
+              <div className="mt-0.5 whitespace-nowrap font-mono text-xs tabular-nums text-foreground">
                 {segment.value.toLocaleString("en-US")}
-              </span>
+              </div>
             </div>
           ))}
         </div>
       ) : null}
 
       {stats.model ? (
-        <div className="flex items-center justify-between gap-3 text-2xs text-muted-foreground">
-          <span>Model</span>
-          <span className="truncate font-mono text-foreground">{stats.model}</span>
+        <div className="flex min-w-0 items-center justify-between gap-3 text-2xs text-muted-foreground">
+          <span className="shrink-0">Model</span>
+          <span className="min-w-0 truncate font-mono text-foreground">{stats.model}</span>
         </div>
       ) : null}
     </div>

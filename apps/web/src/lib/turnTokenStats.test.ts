@@ -214,7 +214,7 @@ describe("stacked bar segments", () => {
     const stats = computeTurnTokenStats(turn())!;
     const segments = turnTokenSegments(stats);
     const byLabel = new Map(segments.map((segment) => [segment.label, segment.value]));
-    expect(byLabel.get("Cached input")).toBe(300);
+    expect(byLabel.get("Cached")).toBe(300);
     expect(byLabel.get("Input")).toBe(700);
     expect(byLabel.get("Reasoning")).toBe(50);
     expect(byLabel.get("Output")).toBe(200);
@@ -237,7 +237,7 @@ describe("stacked bar segments", () => {
       }),
     )!;
     const segments = turnTokenSegments(stats);
-    expect(segments.find((segment) => segment.label === "Cached input")?.value).toBe(100);
+    expect(segments.find((segment) => segment.label === "Cached")?.value).toBe(100);
     expect(segments.find((segment) => segment.label === "Reasoning")?.value).toBe(20);
     expect(segments.reduce((sum, segment) => sum + segment.value, 0)).toBe(turnTokenTotal(stats));
   });
