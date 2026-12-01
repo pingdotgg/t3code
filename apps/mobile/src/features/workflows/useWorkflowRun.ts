@@ -20,13 +20,17 @@ export function useWorkflowRun(environmentId: EnvironmentId, runId: string) {
       ? serverEnvironment.workflowRun({ environmentId, input: { runId, includeRelatedRuns: true } })
       : null,
   );
+  // History never refreshes; the plain detail follows live changes, so its copy of the run wins.
   const node =
     snapshot === null
       ? undefined
       : allWorkflowRunNodes(
           groupWorkflowRuns(
             snapshot.workflows,
-            workflowRunsWithDetail(snapshot.runs, history.data ?? detail.data),
+            workflowRunsWithDetail(
+              workflowRunsWithDetail(snapshot.runs, detail.data),
+              history.data,
+            ),
             snapshot.questions,
           ),
         ).find((candidate) => candidate.run.runId === runId);

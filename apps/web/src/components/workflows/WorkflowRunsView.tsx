@@ -119,14 +119,22 @@ export function WorkflowRunsView({
   const m = useMessages();
   const [showSkipped, setShowSkipped] = useState(false);
   const snapshot = live.data;
-  const linkedRun = useEnvironmentQuery(
+  const needsHistory =
     snapshot !== null &&
-      selectedRunId !== null &&
-      workflowRunNeedsHistory(snapshot.runs, selectedRunId)
+    selectedRunId !== null &&
+    workflowRunNeedsHistory(snapshot.runs, selectedRunId);
+  const linkedRun = useEnvironmentQuery(
+    needsHistory
       ? serverEnvironment.workflowRun({
           environmentId,
           input: { runId: selectedRunId, includeRelatedRuns: true },
         })
+      : null,
+  );
+  // History never refreshes; the plain detail follows live changes, so its copy of the run wins.
+  const linkedDetail = useEnvironmentQuery(
+    needsHistory
+      ? serverEnvironment.workflowRun({ environmentId, input: { runId: selectedRunId } })
       : null,
   );
   const loading = (
@@ -209,7 +217,10 @@ export function WorkflowRunsView({
         }
       />
     );
-  const runs = workflowRunsWithDetail(snapshot.runs, linkedRun.data);
+  const runs = workflowRunsWithDetail(
+    workflowRunsWithDetail(snapshot.runs, linkedDetail.data),
+    linkedRun.data,
+  );
   if (runs.length === 0 && snapshot.workflows.length === 0 && selectedRunId !== null) {
     return withProblem(linkedUnavailable);
   }
