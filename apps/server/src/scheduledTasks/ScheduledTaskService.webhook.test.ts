@@ -9,6 +9,7 @@ import {
   ScheduledTaskWebhookDeliveryId,
   SecretRequestError,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -178,6 +179,7 @@ const withService = <A, E>(
     readonly sql?: SqlClient.SqlClient;
     readonly workers?: Map<string, Effect.Effect<void>>;
     readonly policy?: ManagedPolicyDocument;
+    readonly chats?: Map<string, { readonly running: boolean; readonly delegating?: boolean }>;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -242,7 +244,26 @@ const withService = <A, E>(
         namedProjectsRoot: "/projects",
         isScratchProject: () => Effect.succeed(false),
       }),
-      Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+      Layer.mock(ThreadManagementService.ThreadManagementService)({
+        getThreadShell: (threadId) =>
+          Effect.gen(function* () {
+            const chat = options.chats?.get(threadId);
+            if (chat === undefined) return null;
+            const now = DateTime.makeUnsafe(yield* Clock.currentTimeMillis);
+            return {
+              deletedAt: null,
+              archivedAt: null,
+              settledOverride: null,
+              activeRunId: chat.running ? `run:${threadId}` : null,
+              latestRunRequestedAt: now,
+              latestRunCompletedAt: chat.running ? null : now,
+              updatedAt: now,
+              pendingBackgroundTasks:
+                chat.delegating === true ? [{ taskId: "task:child", kind: "subagent" }] : [],
+            } as never;
+          }),
+        dispatch: () => Effect.succeed({} as never),
+      }),
       Layer.mock(SecretRequests.SecretRequests)({
         consume: ({ ref }) => {
           const value = secretsByRef.get(ref);
@@ -316,6 +337,49 @@ it.effect("dispatches exactly the rendered prompt and logs the delivery", () =>
     }),
   ),
 );
+
+it.effect("skips a delivery while the previous delivery's chat still works", () => {
+  const chats = new Map<string, { readonly running: boolean; readonly delegating?: boolean }>();
+  return withService(
+    ({ service, launches }) =>
+      Effect.gen(function* () {
+        const { task } = yield* service.upsert(yield* webhookTaskInput());
+        yield* service.triggerWebhook(requestFor(task));
+        yield* Queue.take(launches);
+
+        const skippedWhile = (state: {
+          readonly running: boolean;
+          readonly delegating?: boolean;
+        }) =>
+          Effect.gen(function* () {
+            chats.set("thread-1", state);
+            const result = yield* waitForSpan(
+              service.triggerWebhook(requestFor(task)),
+              "ScheduledTaskService.releaseFailedDelivery",
+            );
+            if (result._tag !== "accepted") return assert.fail(`unexpected ${result._tag}`);
+            const { delivery } = yield* service.getWebhookDelivery({
+              id: task.id,
+              deliveryId: result.deliveryId,
+            });
+            assert.equal(delivery.outcome, "dispatch_failed");
+            assert.equal(
+              delivery.error,
+              "The previous run is still working (chat thread-1), so this delivery did not start another.",
+            );
+            assert.equal(yield* Queue.size(launches), 0);
+          });
+        yield* skippedWhile({ running: true });
+        yield* skippedWhile({ running: false, delegating: true });
+
+        // A chat that just finished does not hold an event the way it holds a timed fire.
+        chats.set("thread-1", { running: false });
+        yield* service.triggerWebhook(requestFor(task));
+        yield* Queue.take(launches);
+      }),
+    { chats },
+  );
+});
 
 it.effect("a relay-delivered webhook keeps the run it starts off the relay tracer", () =>
   withService(({ service, launches }) =>
