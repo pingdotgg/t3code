@@ -1,5 +1,7 @@
 import "@t3tools/client-runtime/assembly-highlighting";
 import {
+  EXTENSION_TO_FILE_FORMAT,
+  getCustomExtensionsMap,
   getSharedHighlighter,
   setCustomExtension,
   type DiffsHighlighter,
@@ -13,6 +15,13 @@ import { DIFF_THEME_NAMES } from "./diffRendering";
 setCustomExtension("luau", "lua");
 setCustomExtension("xsl", "xml");
 setCustomExtension("xslt", "xml");
+
+// Extensions are matched case-sensitively, so MAIN.PY or DATA.JSON would show as plain text.
+const knownExtensions = { ...EXTENSION_TO_FILE_FORMAT, ...getCustomExtensionsMap() };
+for (const [extension, language] of Object.entries(knownExtensions)) {
+  const upper = extension.toUpperCase();
+  if (language && !Object.hasOwn(knownExtensions, upper)) setCustomExtension(upper, language);
+}
 
 /**
  * Highlights' hand-written WASM lexers tokenize large files 10-40x faster than
