@@ -15,11 +15,12 @@ import {
 
 import { openUrlInPreview } from "../../browser/openFileInPreview";
 import { isPreviewAvailableFor } from "../../browser/previewRuntime";
-import { useProjects } from "../../state/entities";
+import { useProjects, useServerConfigs } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { previewEnvironment } from "../../state/preview";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "../CommandPalette.logic";
+import { LABSERVANT_BROWSER_NAMES } from "./labservantBrowser";
 import { labservantPaletteActions, type LabServantPaletteAction } from "./labservantPage.logic";
 import { openLabServant } from "./labservantPanelStore";
 import {
@@ -54,6 +55,11 @@ export function useLabServantPaletteItems(input: {
   const thread = input.activeThread;
   const threadEnvironmentId =
     thread !== null && enabledIds.includes(thread.environmentId) ? thread.environmentId : null;
+  const serverConfigs = useServerConfigs();
+  const browser =
+    (threadEnvironmentId === null
+      ? undefined
+      : serverConfigs.get(threadEnvironmentId)?.settings.labservant.browser) ?? "default";
   const workspaceRoot =
     thread === null
       ? null
@@ -88,7 +94,6 @@ export function useLabServantPaletteItems(input: {
     threadLive?.enabled === true
       ? threadLive.environments.find((candidate) => candidate.id === target)
       : undefined;
-  // In a thread a site opens in its browser panel, as the panel's own Open site does.
   const openInThread = async (url: string) => {
     if (thread === null || !isPreviewAvailableFor(thread.environmentId)) {
       return openLabServantUrl(url);
@@ -195,6 +200,25 @@ export function useLabServantPaletteItems(input: {
             title: gt("Open site"),
             icon: <ExternalLinkIcon className={ITEM_ICON_CLASS} />,
             run: () => openInThread(environment.siteUrl!),
+          },
+    "open-site-on-host": () =>
+      target === null
+        ? null
+        : {
+            kind: "action",
+            value: "action:labservant-open-site-on-host",
+            searchTerms: ["labservant", "open site", "external browser", "herd", "url"],
+            title:
+              browser === "default"
+                ? gt("Open site in system browser")
+                : gt("Open site in {browser}", { browser: LABSERVANT_BROWSER_NAMES[browser] }),
+            icon: <ExternalLinkIcon className={ITEM_ICON_CLASS} />,
+            run: () =>
+              runInThread(gt("Could not open the site"), {
+                _tag: "openInBrowser",
+                environmentId: target,
+                login: false,
+              }),
           },
     "login-link": () =>
       target === null || threadEnvironmentId === null

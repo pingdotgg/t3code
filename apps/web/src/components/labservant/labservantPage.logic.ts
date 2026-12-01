@@ -142,6 +142,7 @@ export type LabServantPaletteAction =
   | "back-to-master"
   | "migrate"
   | "open-site"
+  | "open-site-on-host"
   | "login-link";
 
 /**
@@ -180,7 +181,10 @@ export function labservantPaletteActions(input: {
     (environment.git !== undefined && environment.git.branch !== "master");
   if (usable && idle && offMaster) actions.push("back-to-master");
   if (usable && idle) actions.push("migrate");
-  if (environment.siteUrl !== null) actions.push("open-site");
+  if (environment.siteUrl !== null) {
+    actions.push("open-site");
+    if (usable && thread.snapshot.capabilities.finder) actions.push("open-site-on-host");
+  }
   if (usable) actions.push("login-link");
   return actions;
 }

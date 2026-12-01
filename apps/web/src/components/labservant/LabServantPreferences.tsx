@@ -1,4 +1,4 @@
-import type { EnvironmentId, LabServantClient } from "@t3tools/contracts";
+import { LabServantBrowser, type EnvironmentId, type LabServantClient } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useState } from "react";
@@ -10,6 +10,7 @@ import { SettingsScopeProvider } from "../settings/SettingsScopeContext";
 import { useScopedSettings, useUpdateScopedSettings } from "../settings/useScopedSettings";
 import { DraftInput } from "../ui/draft-input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { LABSERVANT_BROWSER_NAMES } from "./labservantBrowser";
 import { labservantRead } from "./labservantState";
 
 const NO_CLIENT = "";
@@ -50,6 +51,12 @@ function Rows({ environmentId }: { readonly environmentId: EnvironmentId }) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the server's client databases for the default client picker
   useEffect(() => load(environmentId), [environmentId]);
   const clientNames = clients.map((client) => client.name);
+  const browserLabels = {
+    ...LABSERVANT_BROWSER_NAMES,
+    default: gt("System default"),
+    chrome: "Google Chrome",
+    edge: "Microsoft Edge",
+  };
   if (settings.defaultClient !== "" && !clientNames.includes(settings.defaultClient)) {
     clientNames.push(settings.defaultClient);
   }
@@ -112,6 +119,31 @@ function Rows({ environmentId }: { readonly environmentId: EnvironmentId }) {
               <SelectItem value="full">
                 <T>Full</T>
               </SelectItem>
+            </SelectPopup>
+          </Select>
+        }
+      />
+      <SettingsRow
+        serverScoped
+        settingKeys={["labservant"]}
+        title={gt("Browser")}
+        description={gt(
+          "Sites and login pages open in this browser on the Mac that runs LabServant.",
+        )}
+        control={
+          <Select<LabServantBrowser>
+            value={settings.browser}
+            onValueChange={(browser) => update({ labservant: { browser: browser ?? "default" } })}
+          >
+            <SelectTrigger size="sm" className="w-full sm:w-56" aria-label={gt("Browser")}>
+              <SelectValue>{browserLabels[settings.browser]}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup>
+              {LabServantBrowser.literals.map((browser) => (
+                <SelectItem key={browser} value={browser}>
+                  {browserLabels[browser]}
+                </SelectItem>
+              ))}
             </SelectPopup>
           </Select>
         }

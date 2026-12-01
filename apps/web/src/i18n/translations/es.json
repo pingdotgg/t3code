@@ -13449,5 +13449,10 @@
       "c": "Volver a los entornos"
     }
   ],
-  "b554744d968e1d9f": "Crea y ejecuta entornos aislados de LabServant en este servidor: un panel de LabServant junto a cada chat y el comando t3 labservant. Mientras está desactivado, LabServant no lee ni ejecuta nada."
+  "b554744d968e1d9f": "Crea y ejecuta entornos aislados de LabServant en este servidor: un panel de LabServant junto a cada chat y el comando t3 labservant. Mientras está desactivado, LabServant no lee ni ejecuta nada.",
+  "ebb04e03c619ddf9": "Los sitios y las páginas de inicio de sesión se abren en este navegador en el Mac que ejecuta LabServant.",
+  "ace462e2a7493384": "Abrir sitio en el navegador predeterminado",
+  "e940546954c31dae": "Abrir sitio en {browser}",
+  "afdc4449978e089c": "Abrir en {browser}",
+  "c88cee71fce5b655": "Iniciar sesión"
 }

@@ -13468,5 +13468,10 @@
       "c": "返回环境"
     }
   ],
-  "b554744d968e1d9f": "在此服务器上创建并运行隔离的 LabServant 环境：每个聊天旁的 LabServant 面板以及 t3 labservant 命令。关闭期间，LabServant 不读取也不运行任何内容。"
+  "b554744d968e1d9f": "在此服务器上创建并运行隔离的 LabServant 环境：每个聊天旁的 LabServant 面板以及 t3 labservant 命令。关闭期间，LabServant 不读取也不运行任何内容。",
+  "ebb04e03c619ddf9": "网站和登录页面将在运行 LabServant 的 Mac 上使用此浏览器打开。",
+  "ace462e2a7493384": "在系统默认浏览器中打开网站",
+  "e940546954c31dae": "在 {browser} 中打开网站",
+  "afdc4449978e089c": "在 {browser} 中打开",
+  "c88cee71fce5b655": "登录"
 }

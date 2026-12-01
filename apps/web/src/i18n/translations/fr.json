@@ -13454,5 +13454,10 @@
       "c": "Retour aux environnements"
     }
   ],
-  "b554744d968e1d9f": "Créez et exécutez des environnements LabServant isolés sur ce serveur : un panneau LabServant à côté de chaque discussion et la commande t3 labservant. Désactivé, LabServant ne lit et n’exécute rien."
+  "b554744d968e1d9f": "Créez et exécutez des environnements LabServant isolés sur ce serveur : un panneau LabServant à côté de chaque discussion et la commande t3 labservant. Désactivé, LabServant ne lit et n’exécute rien.",
+  "ebb04e03c619ddf9": "Les sites et les pages de connexion s’ouvrent dans ce navigateur sur le Mac qui exécute LabServant.",
+  "ace462e2a7493384": "Ouvrir le site dans le navigateur par défaut",
+  "e940546954c31dae": "Ouvrir le site dans {browser}",
+  "afdc4449978e089c": "Ouvrir dans {browser}",
+  "c88cee71fce5b655": "Se connecter"
 }

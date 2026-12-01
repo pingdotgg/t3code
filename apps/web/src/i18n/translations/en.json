@@ -13463,5 +13463,10 @@
       "c": "Back to the environments"
     }
   ],
-  "b554744d968e1d9f": "Create and run isolated LabServant environments on this server: a LabServant panel beside every chat and the t3 labservant command. While off, LabServant reads nothing and runs nothing."
+  "b554744d968e1d9f": "Create and run isolated LabServant environments on this server: a LabServant panel beside every chat and the t3 labservant command. While off, LabServant reads nothing and runs nothing.",
+  "ebb04e03c619ddf9": "Sites and login pages open in this browser on the Mac that runs LabServant.",
+  "ace462e2a7493384": "Open site in system browser",
+  "e940546954c31dae": "Open site in {browser}",
+  "afdc4449978e089c": "Open in {browser}",
+  "c88cee71fce5b655": "Log in"
 }

@@ -211,6 +211,19 @@ describe("labservantPaletteActions", () => {
     ]);
   });
 
+  it("offers to open a ready site on the host when the Mac can run actions", () => {
+    const mac = snapshot();
+    const thread = {
+      target: "env-1",
+      snapshot: { ...mac, capabilities: { ...mac.capabilities, platform: "darwin", finder: true } },
+      canAct: true,
+    };
+    expect(labservantPaletteActions({ ...base, thread })).toContain("open-site-on-host");
+    const readOnly = labservantPaletteActions({ ...base, thread: { ...thread, canAct: false } });
+    expect(readOnly).toContain("open-site");
+    expect(readOnly).not.toContain("open-site-on-host");
+  });
+
   it("offers Back to master off master or with a return pending, never during a job", () => {
     const offMaster = snapshot({
       environments: [

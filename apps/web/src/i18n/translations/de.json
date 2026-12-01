@@ -13454,5 +13454,10 @@
       "c": "Zurück zu den Umgebungen"
     }
   ],
-  "b554744d968e1d9f": "Isolierte LabServant-Umgebungen auf diesem Server erstellen und ausführen: ein LabServant-Panel neben jedem Chat und der Befehl t3 labservant. Solange es aus ist, liest LabServant nichts und führt nichts aus."
+  "b554744d968e1d9f": "Isolierte LabServant-Umgebungen auf diesem Server erstellen und ausführen: ein LabServant-Panel neben jedem Chat und der Befehl t3 labservant. Solange es aus ist, liest LabServant nichts und führt nichts aus.",
+  "ebb04e03c619ddf9": "Websites und Anmeldeseiten öffnen sich in diesem Browser auf dem Mac, auf dem LabServant läuft.",
+  "ace462e2a7493384": "Website im Standardbrowser öffnen",
+  "e940546954c31dae": "Website in {browser} öffnen",
+  "afdc4449978e089c": "In {browser} öffnen",
+  "c88cee71fce5b655": "Anmelden"
 }

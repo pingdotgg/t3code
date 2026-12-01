@@ -5,11 +5,13 @@ import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type LabServantAction,
+  type LabServantBrowser,
   type LabServantDevStatus,
   type LabServantEnabledSnapshot,
   type LabServantEnvironmentStatus,
 } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
+import { ExternalLinkIcon, LogInIcon, SquareCodeIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { openUrlInPreview } from "../../../browser/openFileInPreview";
@@ -23,12 +25,17 @@ import { useAtomCommand } from "../../../state/use-atom-command";
 import { useOpenInPreferredEditor } from "../../../editorPreferences";
 import { RelativeTime } from "../../RelativeTime";
 import { Badge } from "../../ui/badge";
-import { Button } from "../../ui/button";
+import { Button, type ButtonSize, type ButtonVariant } from "../../ui/button";
+import { SharedTooltipTrigger } from "../../ui/shared-tooltip";
 import { toastManager } from "../../ui/toast";
+import { LABSERVANT_BROWSER_NAMES } from "../labservantBrowser";
 import { useLabServantSnapshot } from "../labservantState";
 import { LabServantActionsMenu } from "./LabServantActionsMenu";
 import { type LabServantDialog, LabServantDialogs } from "./LabServantDialogs";
 import {
+  LABSERVANT_DISABLED_REASONS,
+  type ItemState,
+  labservantActionState,
   labservantClientName,
   type LabServantHealthFix,
   type LabServantMenuContext,
@@ -89,7 +96,8 @@ const SECTION_LABELS: Record<Exclude<LabServantSection, "status">, string> = {
 /** Status, Health, Git, Logs and actions for one LabServant target. */
 export function LabServantEnvironmentSections(props: LabServantEnvironmentSectionsProps) {
   const gt = useGT();
-  const enabled = useServerConfigs().get(props.environmentId)?.settings.labservant.enabled === true;
+  const settings = useServerConfigs().get(props.environmentId)?.settings.labservant;
+  const enabled = settings?.enabled === true;
   const live = useLabServantSnapshot(props.environmentId);
   const snapshot = enabled ? live.data : null;
   if (enabled && snapshot === null) {
@@ -120,6 +128,7 @@ export function LabServantEnvironmentSections(props: LabServantEnvironmentSectio
       environmentId={props.environmentId}
       snapshot={snapshot}
       view={view}
+      browser={settings?.browser ?? "default"}
       tab={props.tab}
       onViewLogs={props.onViewLogs}
     />
@@ -130,6 +139,7 @@ function EnvironmentSections(props: {
   readonly environmentId: EnvironmentId;
   readonly snapshot: LabServantEnabledSnapshot;
   readonly view: LabServantTargetView;
+  readonly browser: LabServantBrowser;
   readonly tab: LabServantTab | undefined;
   readonly onViewLogs: (() => void) | undefined;
 }) {
@@ -153,6 +163,11 @@ function EnvironmentSections(props: {
     canOpenEditor: canOperateEditor && availableEditors.length > 0,
   };
   const fire = (action: LabServantAction) => void act(action);
+  const launchState: ItemState = !canAct
+    ? "permission"
+    : snapshot.capabilities.finder
+      ? null
+      : "unavailable";
 
   const openUrl = async (url: string) => {
     if (thread !== null) {
@@ -271,6 +286,18 @@ function EnvironmentSections(props: {
         act={fire}
         devOutputOpen={devOutputOpen}
         onDevOutputOpenChange={setDevOutputOpen}
+        launchActions={
+          view.environment?.status === "ready" ? (
+            <LaunchActions
+              environment={view.environment}
+              browser={props.browser}
+              state={launchState}
+              editorState={labservantActionState("openEditor", context)}
+              openEditor={handlers.openEditor}
+              act={fire}
+            />
+          ) : null
+        }
         menu={
           <LabServantActionsMenu
             context={context}
@@ -306,6 +333,7 @@ function StatusSection(props: {
   readonly devOutputOpen: boolean;
   readonly onDevOutputOpenChange: (open: boolean) => void;
   readonly menu: ReactNode;
+  readonly launchActions: ReactNode;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -339,6 +367,7 @@ function StatusSection(props: {
         {env?.siteUrl ?? view.path}
         {view.git?.branch ? ` · ${view.git.branch}` : ""}
       </p>
+      {props.launchActions}
       {env === null && !view.ready ? (
         <p className="text-2xs text-warning-foreground">
           <T>The source checkout didn't finish updating. Run Update source from the menu.</T>
@@ -466,4 +495,69 @@ function StatusSection(props: {
       ) : null}
     </section>
   );
+}
+
+function LaunchActions(props: {
+  readonly environment: NonNullable<LabServantTargetView["environment"]>;
+  readonly browser: LabServantBrowser;
+  readonly state: ItemState;
+  readonly editorState: ItemState;
+  readonly openEditor: () => void;
+  readonly act: (action: LabServantAction) => void;
+}) {
+  const gt = useGT();
+  const { environment, browser } = props;
+  const open = (login: boolean) =>
+    props.act({ _tag: "openInBrowser", environmentId: environment.id, login });
+
+  return (
+    <div className="flex flex-wrap gap-1.5 pt-1">
+      {environment.siteUrl ? (
+        <LaunchButton size="xs" state={props.state} onClick={() => open(false)}>
+          <ExternalLinkIcon />
+          {browser === "default"
+            ? gt("Open site")
+            : gt("Open in {browser}", { browser: LABSERVANT_BROWSER_NAMES[browser] })}
+        </LaunchButton>
+      ) : null}
+      <LaunchButton size="xs" variant="outline" state={props.state} onClick={() => open(true)}>
+        <LogInIcon />
+        {gt("Log in")}
+      </LaunchButton>
+      <LaunchButton
+        size="icon-xs"
+        variant="outline"
+        state={props.editorState}
+        label={gt("Open in editor")}
+        onClick={props.openEditor}
+      >
+        <SquareCodeIcon />
+      </LaunchButton>
+    </div>
+  );
+}
+
+function LaunchButton(props: {
+  readonly size: ButtonSize;
+  readonly variant?: ButtonVariant;
+  readonly state: ItemState;
+  readonly label?: string;
+  readonly onClick: () => void;
+  readonly children: ReactNode;
+}) {
+  const resolve = useMessages();
+  const button = (
+    <Button
+      size={props.size}
+      variant={props.variant ?? "default"}
+      aria-label={props.label}
+      aria-disabled={props.state === null ? undefined : true}
+      onClick={props.state === null ? props.onClick : undefined}
+    >
+      {props.children}
+    </Button>
+  );
+  const tooltip =
+    props.state === null ? props.label : resolve(LABSERVANT_DISABLED_REASONS[props.state]);
+  return tooltip === undefined ? button : <SharedTooltipTrigger render={button} label={tooltip} />;
 }

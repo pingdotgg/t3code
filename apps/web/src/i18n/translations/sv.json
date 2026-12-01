@@ -13461,5 +13461,10 @@
       "c": "Tillbaka till miljöerna"
     }
   ],
-  "b554744d968e1d9f": "Skapa och kör isolerade LabServant-miljöer på den här servern: en LabServant-panel bredvid varje chatt och kommandot t3 labservant. När det är av läser och kör LabServant ingenting."
+  "b554744d968e1d9f": "Skapa och kör isolerade LabServant-miljöer på den här servern: en LabServant-panel bredvid varje chatt och kommandot t3 labservant. När det är av läser och kör LabServant ingenting.",
+  "ebb04e03c619ddf9": "Webbplatser och inloggningssidor öppnas i den här webbläsaren på den Mac som kör LabServant.",
+  "ace462e2a7493384": "Öppna webbplatsen i standardwebbläsaren",
+  "e940546954c31dae": "Öppna webbplatsen i {browser}",
+  "afdc4449978e089c": "Öppna i {browser}",
+  "c88cee71fce5b655": "Logga in"
 }

@@ -13386,5 +13386,10 @@
       "c": "환경으로 돌아가기"
     }
   ],
-  "b554744d968e1d9f": "이 서버에서 격리된 LabServant 환경을 만들고 실행합니다. 모든 채팅 옆의 LabServant 패널과 t3 labservant 명령을 제공합니다. 꺼져 있는 동안 LabServant는 아무것도 읽거나 실행하지 않습니다."
+  "b554744d968e1d9f": "이 서버에서 격리된 LabServant 환경을 만들고 실행합니다. 모든 채팅 옆의 LabServant 패널과 t3 labservant 명령을 제공합니다. 꺼져 있는 동안 LabServant는 아무것도 읽거나 실행하지 않습니다.",
+  "ebb04e03c619ddf9": "사이트와 로그인 페이지는 LabServant가 실행 중인 Mac에서 이 브라우저로 열립니다.",
+  "ace462e2a7493384": "기본 브라우저에서 사이트 열기",
+  "e940546954c31dae": "{browser}에서 사이트 열기",
+  "afdc4449978e089c": "{browser}에서 열기",
+  "c88cee71fce5b655": "로그인"
 }

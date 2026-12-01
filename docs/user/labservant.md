@@ -27,6 +27,7 @@ Run **Dry run** first. It lists any environment whose folder isn't directly insi
 ## Work with environments
 
 - **The panel** lists the source checkout and every environment with its branch, client and health. Pick one to see its **Health**, **Git**, **Logs** and **Settings** tabs, and use the back arrow to return to the list. **Jobs** lists recent jobs; open one to follow its steps and their output live, or stop it. Widen or maximize the panel to see the list and the picked item side by side.
+- At the top of a ready environment, use **Open site** to visit the site or **Log in** to open a signed login page. Both open on the Mac that runs LabServant. Choose a browser under **Preferences → Browser**. In an environment's chat, the command palette also offers to open the site in that browser.
 - In a chat whose project is an environment or the source checkout, the panel opens on that checkout. Its actions menu can open the site and a login link in the chat's built-in browser, open a terminal in the checkout, start the dev stack, run tasks or artisan, run migrations, and go back to master.
 - **New environment** suggests a city name and lets you choose the client database, a branch, a development or full database copy, and whether to start the dev stack. **Add as project** (on by default) adds the checkout as a T3 project when it's ready.
 - **Health** checks pending migrations, migrations from other branches, recent errors, missing `.env` keys, anonymisation and Herd. Each problem has its fix in the row's menu.
@@ -42,6 +43,8 @@ The CLI talks to the running T3 Code server on the same machine:
 ```sh
 t3 labservant status
 t3 labservant list
+t3 labservant open ghent site
+t3 labservant open ghent login
 t3 labservant health ghent
 t3 labservant logs ghent --errors
 t3 labservant test ghent tests/Feature/LoginTest.php --wait
