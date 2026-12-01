@@ -647,7 +647,7 @@ function ProviderSection(props: {
   );
 }
 
-export function TotalsSection(props: {
+function TotalsSection(props: {
   readonly merged: MergedUsage;
   readonly isPast24Hours: boolean;
   readonly columns: number;
