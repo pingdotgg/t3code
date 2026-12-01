@@ -189,6 +189,27 @@ describe("generationSpeedAtom", () => {
     }
   });
 
+  it("shows a reading for a short stream whose deltas fall between clock ticks", () => {
+    vi.useFakeTimers({ now: 689 });
+    const sample = meter();
+    try {
+      sample.push([]);
+      sample.push([{ ...assistant, text: "a".repeat(76) }]);
+      vi.advanceTimersByTime(418);
+      sample.push([{ ...assistant, text: "a".repeat(230) }]);
+      expect(sample.read()).toBeNull();
+      vi.advanceTimersByTime(421);
+      sample.push([{ ...assistant, text: "a".repeat(307) }]);
+      expect(sample.read()).toBe(68.8);
+      vi.advanceTimersByTime(317);
+      sample.push([{ ...assistant, text: "a".repeat(397), streaming: false }]);
+      expect(sample.read()).toBeNull();
+    } finally {
+      sample.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("does not count message rewrites, reconnect catch-up, or terminal bodies", () => {
     vi.useFakeTimers({ now: 0 });
     const sample = meter();
@@ -208,7 +229,6 @@ describe("generationSpeedAtom", () => {
       vi.advanceTimersByTime(1_000);
       expect(sample.read()).toBeNull();
       sample.push([{ ...caughtUp, text: caughtUp.text + "more".repeat(12) }]);
-      vi.advanceTimersByTime(1_000);
       expect(sample.read()).toBe(12);
       sample.push([{ ...caughtUp, streaming: false, text: "final".repeat(300) }]);
       expect(sample.read()).toBeNull();

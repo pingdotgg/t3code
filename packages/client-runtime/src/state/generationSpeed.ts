@@ -43,6 +43,10 @@ export function generationSpeedAtom(source: Atom.Atom<EnvironmentThreadState>, r
       const now = performance.now();
       if (now - previousAt < SAMPLE_MS / 2) return;
       const text = current.text;
+      if (text === previousText && samples.length === 0) {
+        if (now - lastGrowthAt >= WINDOW_MS) stop();
+        return;
+      }
       if (now - previousAt >= WINDOW_MS || !text.startsWith(previousText)) {
         samples = [];
         lastGrowthAt = now;
@@ -75,9 +79,14 @@ export function generationSpeedAtom(source: Atom.Atom<EnvironmentThreadState>, r
         get.setSelf(null);
       }
       current = next;
-      if (next === undefined || unsubscribeTick !== undefined) return;
-      previousAt = lastGrowthAt = performance.now();
-      unsubscribeTick = secondTick.subscribe(sample);
+      if (next === undefined) return;
+      if (unsubscribeTick === undefined) {
+        previousAt = lastGrowthAt = performance.now();
+        unsubscribeTick = secondTick.subscribe(sample);
+      } else if (samples.length === 0 && next.text.length > previousText.length) {
+        // A short reply can finish before the next shared tick.
+        sample();
+      }
     });
     if (current !== undefined) unsubscribeTick = secondTick.subscribe(sample);
     get.addFinalizer(stop);
