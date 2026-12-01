@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   KIN_CHOICE_UNDO_ACTION,
+  KinChatError,
   KinMessageId,
   type KinWidget,
   KinWidgetId,
@@ -397,6 +398,60 @@ const KIN_CARD_FIXTURES = {
  * One entry's records, by its name: drawn as offered (`ready`), changed under the card (`change`),
  * then restored and offered again (`again`); `witness` is what a run changes.
  */
+/** A company mailbox's proposal waiting on its card, as `KinConnections.askFor` stores it. */
+const mailFixture = Effect.fn("test.mailFixture")(function* (env: Env, name: ActionName) {
+  const askId = `ask_${name.replace(".", "_")}`;
+  yield* env.sql`INSERT INTO kin_connections (org_id, connection_id, preset, label, kind,
+      url_host, auth, reach, state, created_at, updated_at)
+    VALUES (${orgId}, 'juniper-mail', 'google', 'Gmail', 'builtin', '', 'oauth', 'closed',
+      'active', ${started}, ${started})
+    ON CONFLICT DO NOTHING`;
+  yield* env.sql`INSERT INTO kin_connection_asks (org_id, ask_id, connection_id, tool_name,
+      pin_digest, payload_json, agent_id, wakeup_id, chat_id, widget_id, proposed_at)
+    VALUES (${orgId}, ${askId}, 'juniper-mail', 'mail_send', 'pin', '{}', ${env.lead.agentId},
+      ${env.lead.wakeupId}, ${env.direct.chatId}, ${`guard-${name}`}, ${started})`;
+  const ctx: PrepareCtx = { by: "host", orgId };
+  return {
+    ready: { input: { connectionAskId: askId }, ctx },
+    change: env.sql`UPDATE kin_connection_asks SET state = 'stale',
+        reason = 'The mailbox it would go from was disconnected, so nothing was sent.'
+      WHERE org_id = ${orgId} AND ask_id = ${askId}`.pipe(Effect.asVoid),
+    again: env.sql`UPDATE kin_connection_asks SET state = 'open', reason = NULL,
+        widget_id = ${`run-${name}`}
+      WHERE org_id = ${orgId} AND ask_id = ${askId}`.pipe(
+      Effect.as({ input: { connectionAskId: askId }, ctx }),
+    ),
+    witness: env.sql`SELECT state, decided_by AS "decidedBy" FROM kin_connection_asks
+      WHERE org_id = ${orgId} AND ask_id = ${askId}`,
+  };
+});
+/**
+ * The connection's own Confirm, as far as a mail entry reaches it: the proposal moves once, as the
+ * person who tapped. Its checks are `MailEndToEnd.test.ts`'s.
+ */
+const connectionsStub = Layer.unwrap(
+  Effect.map(SqlClient.SqlClient, (sql) =>
+    Layer.mock(KinConnections)({
+      answerAsk: (input) =>
+        sql<{ askId: string }>`UPDATE kin_connection_asks
+            SET state = ${input.confirmed ? "sending" : "declined"}, decided_by = ${input.personId}
+          WHERE org_id = ${input.orgId} AND ask_id = ${input.askId ?? ""}
+            AND widget_id = ${input.widgetId} AND state = 'open'
+          RETURNING ask_id AS "askId"`.pipe(
+          Effect.orDie,
+          Effect.flatMap(([moved]) =>
+            moved === undefined
+              ? Effect.fail(new KinChatError({ reason: "widget_changed", message: "Answered." }))
+              : Effect.succeed({
+                  _tag: input.confirmed ? ("send" as const) : ("declined" as const),
+                  askId: moved.askId,
+                }),
+          ),
+        ),
+    }),
+  ),
+);
+
 const FIXTURES = {
   ...KIN_CARD_FIXTURES,
   "task.done": task("done"),
@@ -613,6 +668,8 @@ const FIXTURES = {
       witness: env.records.get(orgId, invoice.key).pipe(Effect.map((row) => row?.amountMinor)),
     };
   }),
+  "mail.send": (env: Env) => mailFixture(env, "mail.send"),
+  "mail.cancel": (env: Env) => mailFixture(env, "mail.cancel"),
 } satisfies Record<ActionName, unknown>;
 
 /** Meera's tap, as the co-owner, on a card in Rhea's chat. */
@@ -668,7 +725,7 @@ it.effect("every catalogue entry prepares a card, refuses a stale record, and ru
         Effect.result,
       );
       if (staleTap._tag === "Success")
-        assert.match(staleTap.success.title, /^(Nothing was done|Not recorded)$/, name);
+        assert.match(staleTap.success.title, /^(Nothing was done|Not recorded|Not sent)$/, name);
 
       const fresh = yield* again;
       const offered = yield* prepare(name, fresh.input, fresh.ctx);
@@ -681,7 +738,7 @@ it.effect("every catalogue entry prepares a card, refuses a stale record, and ru
       yield* sql.withTransaction(entry.run(offered.plan, ctx)).pipe(Effect.exit);
       assert.strictEqual(JSON.stringify(yield* witness), once, `${name} applied once`);
     }
-  }).pipe(Effect.provide(withConnections)),
+  }).pipe(Effect.provide(connectionsStub.pipe(Layer.provideMerge(layer)))),
 );
 
 // Kin's own cards' actions are the host's alone: no agent turn seals one, through the catalogue,
@@ -772,6 +829,8 @@ it("who may tap each action is the owner level, but for a task's own people", ()
       "money.mark_bill_paid": ["owner_level", true],
       "money.correct_payment": ["owner_level", true],
       "money.invoice_amount": ["owner_level", true],
+      "mail.send": ["owner_level", true],
+      "mail.cancel": ["owner_level", true],
     },
   );
 });

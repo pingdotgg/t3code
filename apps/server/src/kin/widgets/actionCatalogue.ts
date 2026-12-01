@@ -11,11 +11,13 @@ import {
   type KinMemberId,
   type KinOrgId,
   KinPersonId,
+  KinSendTry,
   KinTrimmedText,
   type KinWidget,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -117,6 +119,7 @@ import {
   type LeaverPlan,
   type RecommendPlan,
   type InvoiceAmountPlan,
+  type MailPlan,
   type PaymentPlan,
   type RepaidPlan,
   type WaitedPlan,
@@ -188,6 +191,8 @@ export type ActionTap = {
   readonly personId: KinPersonId;
   readonly memberId: KinMemberId | undefined;
   readonly now: number;
+  /** The sent-mail tick the client sent with the tap, for an entry whose `tapInput` takes it. */
+  readonly checkedSent?: KinSendTry;
 };
 
 /** A person's tap on a sealed plan, inside the tap's transaction. */
@@ -1505,6 +1510,91 @@ const invoiceAmountEntry = define({
   }),
 });
 
+/** A connection's Confirm card: the tap sends or drops the one proposal its plan names. */
+const MailInput = Schema.Struct({ connectionAskId: Schema.String });
+/** The sent-mail tick a Confirm on a mail that may have gone needs (`send.mayHaveGone`). */
+const MailTap = Schema.Struct({ checkedSent: Schema.optionalKey(KinSendTry) });
+const isMailTap = Schema.is(MailTap);
+const MAIL_REFUSAL = "Only the owner or a co-owner confirms what Kin sends, so nothing was sent.";
+/** The connection's Confirm imports much of Kin, so it is read at the call: at load, a cycle. */
+const connectionsNow = Effect.promise(() => import("../connections/ConnectionsService.ts")).pipe(
+  Effect.flatMap((module) => Effect.serviceOption(module.KinConnections)),
+  Effect.flatMap(
+    Option.match({
+      onNone: () =>
+        Effect.fail(new KinChatError({ reason: "unavailable", message: "Kin is unavailable." })),
+      onSome: Effect.succeed,
+    }),
+  ),
+);
+const mailShown = (plan: MailPlan) =>
+  plan.kind === "mail_send"
+    ? { button: "Confirm", line: "Sends what this card shows, as it shows it." }
+    : { button: "Cancel", line: "Drops it, and nothing is sent." };
+const mailEntry = <K extends MailPlan["kind"]>(name: "mail.send" | "mail.cancel", kind: K) =>
+  define({
+    name,
+    kind,
+    protected: true,
+    tapper: "owner_level",
+    sealedBy: "host",
+    input: MailInput,
+    ...(kind === "mail_send" ? { tapInput: MailTap } : {}),
+    shown: mailShown,
+    // Kin seals it as it posts the connection's card, from a proposal still waiting on it.
+    prepare: Effect.fn("KinActionCatalogue.prepareMail")(function* (
+      input: typeof MailInput.Type,
+      ctx: HostCtx,
+    ) {
+      const sql = yield* SqlClient.SqlClient;
+      const [row] = yield* sql<{ state: string }>`SELECT state FROM kin_connection_asks
+        WHERE org_id = ${ctx.orgId} AND ask_id = ${input.connectionAskId}`;
+      if (row?.state !== "open") return yield* refuse("That proposal isn't waiting any more.");
+      const plan: MailPlan = { kind, connectionAskId: input.connectionAskId };
+      return { plan, ...mailShown(plan) };
+    }),
+    check: Effect.fn("KinActionCatalogue.checkMail")(function* (plan: MailPlan, ctx: TapCtx) {
+      if (!ctx.owner) return yield* notAllowed(MAIL_REFUSAL);
+      const sql = yield* SqlClient.SqlClient;
+      const [row] = yield* sql<{ state: string; reason: string | null }>`SELECT state, reason
+        FROM kin_connection_asks
+        WHERE org_id = ${ctx.tap.orgId} AND ask_id = ${plan.connectionAskId}
+          AND widget_id = ${ctx.tap.widget.widgetId}`;
+      // A proposal that went stale under its card (a mailbox gone, a file void) sends nothing.
+      if (row?.state !== "open") {
+        const why = row?.reason ?? "It isn't waiting to be sent any more.";
+        return yield* new CardStale({
+          why,
+          outcome: {
+            title: "Not sent",
+            text: /nothing was sent/i.test(why) ? why : `${why} Nothing was sent.`,
+          },
+        });
+      }
+    }),
+    run: Effect.fn("KinActionCatalogue.runMail")(function* (plan: MailPlan, ctx: TapCtx) {
+      const checked = isMailTap(ctx.values) ? ctx.values.checkedSent : undefined;
+      const asked = yield* (yield* connectionsNow).answerAsk({
+        orgId: ctx.tap.orgId,
+        widgetId: ctx.tap.widget.widgetId,
+        askId: plan.connectionAskId,
+        personId: ctx.tap.personId,
+        confirmed: plan.kind === "mail_send",
+        via: "tap",
+        now: ctx.tap.now,
+        ...(checked === undefined ? {} : { checkedSent: checked }),
+      });
+      if (asked === undefined) return yield* refuse("Kin couldn't find what this card sends.");
+      // A refusal that writes (a void file, an account moved) stands: the card says it went stale.
+      if (asked._tag === "stale") return { title: "Not sent", text: asked.reason };
+      if (asked._tag === "declined")
+        return { title: "Not sent", text: "You cancelled it, so nothing was sent." };
+      return { title: "Confirmed", text: "Kin is sending it now." };
+    }),
+  });
+const mailSendEntry = mailEntry("mail.send", "mail_send");
+const mailCancelEntry = mailEntry("mail.cancel", "mail_cancel");
+
 const ENTRIES = [
   ...KIN_CARD_ENTRIES,
   TASKS.done,
@@ -1518,6 +1608,8 @@ const ENTRIES = [
   markBillPaidEntry,
   correctPaymentEntry,
   invoiceAmountEntry,
+  mailSendEntry,
+  mailCancelEntry,
 ] as const;
 
 type Entry = (typeof ENTRIES)[number];
