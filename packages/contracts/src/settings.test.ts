@@ -501,7 +501,6 @@ describe("ServerSettings notes directory", () => {
     },
     { name: "empty", input: { notesDirectory: "" }, expected: null },
     { name: "blank", input: { notesDirectory: " \t\n " }, expected: null },
-    { name: "null", input: { notesDirectory: null }, expected: null },
     { name: "undefined", input: { notesDirectory: undefined }, expected: null },
     { name: "a number", input: { notesDirectory: 0 }, expected: null },
   ])("decodes a notes directory that is $name in settings and patches", ({ input, expected }) => {
@@ -517,6 +516,23 @@ describe("ServerSettings notes directory", () => {
     );
     expect(settings.notesDirectory).toBe(expected.notesDirectory);
     expect(decodeServerSettingsPatch(input)).toStrictEqual(expected);
+  });
+
+  it("accepts null in a patch to clear the notes directory", () => {
+    expect(decodeServerSettingsPatch({ notesDirectory: null })).toStrictEqual({
+      notesDirectory: null,
+    });
+  });
+
+  it("trims a non-null patch value and rejects one that is empty after trimming", () => {
+    expect(decodeServerSettingsPatch({ notesDirectory: "  /notes  " })).toStrictEqual({
+      notesDirectory: "/notes",
+    });
+    expect(() => decodeServerSettingsPatch({ notesDirectory: "   " })).toThrow();
+  });
+
+  it("never decodes stored settings to a null notes directory", () => {
+    expect(() => decodeServerSettings({ notesDirectory: null })).toThrow();
   });
 });
 

@@ -1970,7 +1970,7 @@ export const ServerSettingsPatch = Schema.Struct({
     }),
   ),
   worktreesDirectory: Schema.optionalKey(TrimmedString),
-  notesDirectory: Schema.optionalKey(TrimmedNonEmptyString),
+  notesDirectory: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
   agentFeedback: Schema.optionalKey(Schema.Struct({ mode: AgentFeedbackMode })),

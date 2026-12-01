@@ -1,9 +1,17 @@
 import type { IssueState, IssueTrackerKind } from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { CircleCheckIcon, CircleDotIcon, CircleSlashIcon, TicketIcon } from "lucide-react";
+import {
+  CircleCheckIcon,
+  CircleDotIcon,
+  CircleSlashIcon,
+  NotebookPenIcon,
+  TicketIcon,
+} from "lucide-react";
+import { msg } from "gt-react";
 
 import { cn } from "~/lib/utils";
 import { JiraIcon, LinearIcon, type Icon } from "~/components/Icons";
+import { m } from "~/i18n/messages";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -22,6 +30,7 @@ export function issueTrackerPresentation(tracker: IssueTrackerKind | string) {
   if (sourceControlClients.find(tracker) !== undefined) {
     return getSourceControlPresentationForKind(tracker);
   }
+  if (tracker === "notes") return { providerName: m(msg("Notes")), Icon: NotebookPenIcon };
   return STANDALONE_TRACKERS[tracker] ?? { providerName: tracker, Icon: TicketIcon };
 }
 

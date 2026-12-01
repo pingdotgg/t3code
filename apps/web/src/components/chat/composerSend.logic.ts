@@ -1,7 +1,18 @@
-import type { EnvironmentId, ThreadContextRecord } from "@t3tools/contracts";
+import {
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  type ChatFileAttachment,
+  type ChatImageAttachment,
+  type EnvironmentId,
+  type IssueSnapshotResult,
+  type ProjectId,
+  type ThreadContextRecord,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { collectInlineContextIds } from "../../lib/composerContextReferences";
+import { type NoteChipRef, noteContextId, noteSnapshotRecords } from "../../lib/noteContext";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
 
 /** Compare immutable user content without copying image bytes or upload metadata. */
@@ -23,6 +34,7 @@ export function composerDraftContentChanged(
     before.threadContexts !== after.threadContexts ||
     before.environmentContexts !== after.environmentContexts ||
     before.slackContexts !== after.slackContexts ||
+    before.noteContexts !== after.noteContexts ||
     before.replyTo !== after.replyTo
   );
 }
@@ -35,6 +47,171 @@ export function referencedThreadContexts(draft: {
   if (draft.threadContexts.length === 0) return [];
   const referenced = new Set(collectInlineContextIds(draft.prompt));
   return draft.threadContexts.filter((record) => referenced.has(record.contextId));
+}
+
+/** Attached notes the prompt still links to, in the order the prompt names them. */
+export function referencedNoteContexts(draft: {
+  readonly prompt: string;
+  readonly noteContexts: ReadonlyArray<NoteChipRef>;
+}): ReadonlyArray<NoteChipRef> {
+  if (draft.noteContexts.length === 0) return [];
+  const byId = new Map<string, NoteChipRef>(
+    draft.noteContexts.map((note) => [noteContextId(note), note]),
+  );
+  return collectInlineContextIds(draft.prompt).flatMap((contextId) => {
+    const note = byId.get(contextId);
+    return note === undefined ? [] : [note];
+  });
+}
+
+export interface SentNote {
+  readonly ref: NoteChipRef;
+  readonly snapshot: IssueSnapshotResult;
+  readonly records: ReturnType<typeof noteSnapshotRecords>;
+}
+
+export type NoteSendPreparation =
+  | {
+      readonly status: "ready";
+      readonly notes: ReadonlyArray<SentNote>;
+      /** The notes' files as the turn sends them: pending uploads the server already holds. */
+      readonly attachments: ReadonlyArray<ChatImageAttachment | ChatFileAttachment>;
+    }
+  | { readonly status: "elsewhere"; readonly note: NoteChipRef }
+  | { readonly status: "failed"; readonly note: NoteChipRef; readonly error: unknown }
+  | { readonly status: "timed-out"; readonly note: NoteChipRef }
+  | { readonly status: "too-many-files"; readonly count: number; readonly max: number };
+
+/**
+ * Reads each note once, in order, as the message is sent. Nothing here touches the draft, so a
+ * note that cannot be read leaves the draft and its chips as they were. `deadline` bounds every
+ * read together; a read still unanswered when it fires counts as failed.
+ */
+export async function prepareNoteSend(input: {
+  readonly notes: ReadonlyArray<NoteChipRef>;
+  readonly environmentId: EnvironmentId;
+  readonly draftAttachmentCount: number;
+  readonly fetchSnapshot: (note: NoteChipRef, signal: AbortSignal) => Promise<IssueSnapshotResult>;
+  readonly deadline: AbortSignal;
+}): Promise<NoteSendPreparation> {
+  const { deadline } = input;
+  // Its files would land in another machine's attachment store, out of this turn's reach.
+  const elsewhere = input.notes.find((note) => note.environmentId !== input.environmentId);
+  if (elsewhere !== undefined) return { status: "elsewhere", note: elsewhere };
+  const expired = new Promise<"expired">((resolve) => {
+    if (deadline.aborted) resolve("expired");
+    else deadline.addEventListener("abort", () => resolve("expired"), { once: true });
+  });
+  const notes: SentNote[] = [];
+  for (const ref of input.notes) {
+    let answer: "expired" | IssueSnapshotResult;
+    try {
+      answer = await Promise.race([input.fetchSnapshot(ref, deadline), expired]);
+    } catch (error) {
+      return deadline.aborted
+        ? { status: "timed-out", note: ref }
+        : { status: "failed", note: ref, error };
+    }
+    if (answer === "expired") return { status: "timed-out", note: ref };
+    notes.push({ ref, snapshot: answer, records: noteSnapshotRecords(ref, answer) });
+  }
+  const attachments = notes.flatMap(({ records }) =>
+    records.files.map((file): ChatImageAttachment | ChatFileAttachment => ({
+      type: file.kind,
+      id: file.attachmentId,
+      name: file.name,
+      mimeType: file.mimeType,
+      sizeBytes: file.sizeBytes,
+    })),
+  );
+  const count = input.draftAttachmentCount + attachments.length;
+  if (count > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+    return { status: "too-many-files", count, max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS };
+  }
+  return { status: "ready", notes, attachments };
+}
+
+export function noteSendFailureCopy(
+  preparation: Exclude<NoteSendPreparation, { readonly status: "ready" }>,
+  resolve: MessageResolver = m,
+): { readonly title: string; readonly description: string } {
+  switch (preparation.status) {
+    case "elsewhere":
+      return {
+        title: resolve(msg("Message not sent")),
+        description: resolve(
+          msg(
+            'The note "{title}" is on another machine. Remove it, or switch back to its machine to send.',
+            { title: preparation.note.title },
+          ),
+        ),
+      };
+    case "failed":
+      return {
+        title: resolve(msg('Couldn\'t read the note "{title}"', { title: preparation.note.title })),
+        description:
+          thrownErrorMessage(preparation.error, resolve) ??
+          resolve(msg("It may have been deleted. Retry, or remove it and send again.")),
+      };
+    case "timed-out":
+      return {
+        title: resolve(msg('Couldn\'t read the note "{title}"', { title: preparation.note.title })),
+        description: resolve(
+          msg("The machine didn't answer in time. Retry, or remove it and send again."),
+        ),
+      };
+    case "too-many-files":
+      return {
+        title: resolve(msg("Message not sent")),
+        description: resolve(
+          msg(
+            "With its notes' files this message carries {count} files, over the limit of {max}. Remove some files or notes, then send again.",
+            { count: preparation.count, max: preparation.max },
+          ),
+        ),
+      };
+  }
+}
+
+/**
+ * Links every sent note to the thread, each on its own: one that fails does not stop the others,
+ * and none of them undoes the send. Returns the notes that could not be linked.
+ */
+export async function linkSentNotes(input: {
+  readonly notes: ReadonlyArray<SentNote>;
+  readonly threadId: ThreadId;
+  readonly projectId: ProjectId;
+  readonly readLinkMetadata: (
+    note: NoteChipRef,
+  ) => Promise<{ readonly url: string; readonly displayKey: string }>;
+  readonly link: (link: {
+    readonly note: NoteChipRef;
+    readonly threadId: ThreadId;
+    readonly projectId: ProjectId;
+    readonly url: string;
+    readonly displayKey: string;
+    readonly title: string;
+  }) => Promise<void>;
+}): Promise<ReadonlyArray<NoteChipRef>> {
+  const outcomes = await Promise.all(
+    input.notes.map(async ({ ref, snapshot }) => {
+      try {
+        const { url, displayKey } = await input.readLinkMetadata(ref);
+        await input.link({
+          note: ref,
+          threadId: input.threadId,
+          projectId: input.projectId,
+          url,
+          displayKey,
+          title: snapshot.title,
+        });
+        return null;
+      } catch {
+        return ref;
+      }
+    }),
+  );
+  return outcomes.filter((note): note is NoteChipRef => note !== null);
 }
 
 /** Why a send waits for the user to pick a machine when no machine was chosen automatically. */

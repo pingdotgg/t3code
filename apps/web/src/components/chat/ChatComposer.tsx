@@ -128,10 +128,12 @@ import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
+import { noteChipRefsEqual, noteContextReference } from "../../lib/noteContext";
 import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
 import {
   type QueuedAttachmentContextBinding,
   reconcileAttachmentContextReferences,
+  reconcileRetainedNotes,
   reconcileRetainedRecords,
   useRetainedContextPayloads,
 } from "./composerContextUndo";
@@ -185,6 +187,7 @@ import {
 import {
   ComposerContextActionsContext,
   composerContextRecordsFromDraft,
+  composerNoteContextsFromDraft,
 } from "../composerContextPresentation";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import {
@@ -803,6 +806,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerThreadContexts = attachmentDraft.threadContexts;
   const composerEnvironmentContexts = composerDraft.environmentContexts;
   const composerSlackContexts = composerDraft.slackContexts;
+  const composerNoteContexts = attachmentDraft.noteContexts;
   const {
     pendingSnapShotAnimations,
     pendingSnapShotIds,
@@ -905,6 +909,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     environmentId,
     uploadsByImageId,
   });
+  const composerNoteContextsById = composerNoteContextsFromDraft(composerNoteContexts);
   const needsReattachFileCount = composerFiles.filter(composerFileNeedsReattach).length;
   const fileStagingLimit = fileAttachmentStagingLimit({
     attachmentUploadsCapabilityKnown,
@@ -1489,6 +1494,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (store) => store.addPreviewAnnotation,
   );
   const addComposerDraftThreadContexts = useComposerDraftStore((store) => store.addThreadContexts);
+  const addComposerDraftNoteContexts = useComposerDraftStore((store) => store.addNoteContexts);
+  const setComposerDraftNoteContexts = useComposerDraftStore((store) => store.setNoteContexts);
   const setComposerDraftThreadContexts = useComposerDraftStore((store) => store.setThreadContexts);
   const addComposerDraftEnvironmentContexts = useComposerDraftStore(
     (store) => store.addEnvironmentContexts,
@@ -1921,6 +1928,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setComposerDraftSlackContexts(composerDraftTarget, slacks.next);
     }
 
+    const notes = reconcileRetainedNotes({
+      referencedContextIds: referenced,
+      live: composerNoteContexts,
+      retained: retained.notes,
+    });
+    if (notes.changed) {
+      setComposerDraftNoteContexts(attachmentDraftTarget, notes.next);
+    }
+
     for (const comment of composerReviewComments) {
       const contextId = reviewCommentContextId(comment.id);
       if (!referenced.has(contextId)) {
@@ -2327,6 +2343,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       });
       if (applied) {
         addComposerDraftThreadContexts(attachmentDraftTarget, [record], {
+          appendReference: false,
+        });
+        setComposerHighlightedItemId(null);
+      }
+      return;
+    }
+    if (item.type === "note") {
+      if (trigger.kind !== "path") return;
+      const replacement = `${formatInlineContextReference(noteContextReference(item.note))} `;
+      const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
+        snapshot.value,
+        trigger.rangeEnd,
+        replacement,
+      );
+      const applied = applyPromptReplacement(trigger.rangeStart, replacementRangeEnd, replacement, {
+        expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
+      });
+      if (applied) {
+        addComposerDraftNoteContexts(attachmentDraftTarget, [item.note], {
           appendReference: false,
         });
         setComposerHighlightedItemId(null);
@@ -3312,6 +3347,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       return inserted;
     },
+    onNote: (note) => {
+      if (attachmentDraft.noteContexts.some((held) => noteChipRefsEqual(held, note))) return true;
+      const inserted = insertComposerTextAtEndStable(
+        `${formatInlineContextReference(noteContextReference(note))} `,
+        { ensureLeadingBoundary: true },
+      );
+      if (inserted) {
+        addComposerDraftNoteContexts(attachmentDraftTarget, [note], { appendReference: false });
+      }
+      return inserted;
+    },
     setDragActive: setIsDragOverComposer,
     onInsertRejected: () => {
       toastManager.add({
@@ -4187,6 +4233,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     value={activePendingProgress ? activePendingProgress.customAnswer : prompt}
                     cursor={composerCursor}
                     contextRecords={composerContextRecords}
+                    noteContexts={composerNoteContextsById}
                     buildContextClipboardFragment={buildContextClipboardFragmentStable}
                     importContextFragment={importContextFragmentStable}
                     skills={selectedProviderSkills}

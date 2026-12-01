@@ -29,6 +29,8 @@ import {
   type ModelSelection,
   type PreviewAnnotationPayload,
   type ResponseContextRecord,
+  type ChatFileAttachment,
+  type ChatImageAttachment,
   type ScopedThreadRef,
   type ThreadContextRecord,
   type ThreadId,
@@ -108,10 +110,23 @@ import { environmentPresentations } from "../../state/presentation";
 import {
   approvalRedirectNotice,
   composerDraftContentChanged,
+  linkSentNotes,
   loadBalancingSendWarning,
   multipleModelSendBlock,
+  type NoteSendPreparation,
+  noteSendFailureCopy,
+  prepareNoteSend,
+  referencedNoteContexts,
   referencedThreadContexts,
+  type SentNote,
 } from "./composerSend.logic";
+import { type NoteChipRef, noteChipRefsEqual } from "../../lib/noteContext";
+import {
+  fetchNoteSnapshot,
+  linkNoteToThread,
+  NOTE_SNAPSHOT_DEADLINE_MS,
+  readNoteLinkMetadata,
+} from "../../state/notes";
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage } from "./useSideChat";
 import { type ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -200,6 +215,12 @@ function withReplyReference(prompt: string, replyTo: ResponseContextRecord | nul
 function draftHasNonPromptContent(target: ComposerThreadTarget) {
   const draft = useComposerDraftStore.getState().getComposerDraft(target);
   return draft ? composerDraftHasUserContent({ ...draft, prompt: "" }) : false;
+}
+
+function draftNotesIn(target: ComposerThreadTarget, prompt: string) {
+  const noteContexts =
+    useComposerDraftStore.getState().getComposerDraft(target)?.noteContexts ?? [];
+  return referencedNoteContexts({ prompt, noteContexts });
 }
 
 type PendingThreadRequests = ReturnType<typeof usePendingThreadRequests>;
@@ -433,7 +454,77 @@ export function useComposerSend(input: ComposerSendInput) {
     respondingRequestIdsRef.current = respondingRequestIds;
   }, [pendingApprovals, respondingRequestIds]);
 
-  const onSend = async (
+  const removeNoteChip = (note: NoteChipRef) => {
+    const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+    if (!draft) return;
+    useComposerDraftStore.getState().setNoteContexts(
+      composerDraftTarget,
+      draft.noteContexts.filter((candidate) => !noteChipRefsEqual(candidate, note)),
+    );
+    if (currentRouteThreadKeyRef.current !== routeThreadKey) return;
+    const prompt =
+      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
+    promptRef.current = prompt;
+    composerRef.current?.resetCursorState({ prompt });
+  };
+  const reportNoteSendFailure = (
+    preparation: Exclude<NoteSendPreparation, { readonly status: "ready" }>,
+    retry: () => void,
+  ) => {
+    const copy = noteSendFailureCopy(preparation);
+    const note = "note" in preparation ? preparation.note : null;
+    const retryable = preparation.status === "failed" || preparation.status === "timed-out";
+    const toastId = toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: copy.title,
+        description: copy.description,
+        ...(retryable
+          ? {
+              actionProps: {
+                children: m(msg("Retry")),
+                onClick: () => {
+                  toastManager.close(toastId);
+                  if (currentRouteThreadKeyRef.current === routeThreadKey) retry();
+                },
+              },
+            }
+          : {}),
+        ...(note === null
+          ? {}
+          : {
+              data: {
+                secondaryActionProps: {
+                  children: m(msg("Remove note")),
+                  onClick: () => {
+                    toastManager.close(toastId);
+                    removeNoteChip(note);
+                  },
+                },
+              },
+            }),
+      }),
+    );
+  };
+  const reportUnlinkedNotes = (unlinked: ReadonlyArray<NoteChipRef>) => {
+    if (unlinked.length === 0) return;
+    toastManager.add(
+      stackedThreadToast({
+        type: "warning",
+        title: m(
+          msg(
+            "{count, plural, one {The message was sent, but its note wasn't linked to the thread} other {The message was sent, but # notes weren't linked to the thread}}",
+            { count: unlinked.length },
+          ),
+        ),
+        description: unlinked.map((note) => note.title).join(", "),
+      }),
+    );
+  };
+
+  // Named so a note's Retry can send again without reaching back through `onSendWithRouting`,
+  // which wraps this and would make the callback capture itself.
+  const onSend = async function sendComposerMessage(
     e?: { preventDefault: () => void },
     dispatchMode: ComposerDispatchMode = "auto",
     submissionIntent: ComposerSubmissionIntent = "foreground",
@@ -445,7 +536,7 @@ export function useComposerSend(input: ComposerSendInput) {
       readonly prompt: string;
       readonly sendContext: ReturnType<NonNullable<ComposerHandleRef["current"]>["getSendContext"]>;
     },
-  ) => {
+  ): Promise<void> {
     e?.preventDefault();
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
@@ -674,6 +765,17 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
       if (warnStrandedThreadContext(prompt, sendCtx.threadContexts)) return;
+      // A side chat is created by the fork, which neither reads notes nor reports its thread to link.
+      if (draftNotesIn(composerDraftTarget, prompt).length > 0) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: m(msg("Side chat not started")),
+            description: m(msg("Notes can't go in a side chat yet. Remove them, then send again.")),
+          }),
+        );
+        return;
+      }
       const snapshot = snapshotComposerSend({
         ...sendCtx,
         prompt,
@@ -856,6 +958,20 @@ export function useComposerSend(input: ComposerSendInput) {
         );
         return;
       }
+      // A queued message keeps the notes it was sent with; a note added while editing would need
+      // reading now, ahead of a send that has not happened.
+      if (draftNotesIn(composerDraftTarget, promptForSend).length > 0) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: m(msg("Queued message not updated")),
+            description: m(
+              msg("Notes can't be added to a queued message. Remove them, or send a new message."),
+            ),
+          }),
+        );
+        return;
+      }
       // Edit mode repurposes the composer: sending saves the queued message
       // in place instead of dispatching a new turn.
       await queuedRunEdit.saveEdit(
@@ -1006,19 +1122,23 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const threadIdForSend = activeThread.id;
-    const sendSnapshot = snapshotComposerSend({
-      prompt: promptForSend,
-      images: composerImages,
-      files: composerFiles,
-      terminalContexts: composerTerminalContexts,
-      sendableTerminalContexts: sendableComposerTerminalContexts,
-      previewAnnotations: composerPreviewAnnotations,
-      reviewComments: composerReviewComments,
-      threadContexts: composerThreadContexts,
-      environmentContexts: composerEnvironmentContexts,
-      slackContexts: composerSlackContexts,
-      replyTo,
-    });
+    const sendNotes = draftNotesIn(composerDraftTarget, promptForSend);
+    const sendSnapshot = {
+      ...snapshotComposerSend({
+        prompt: promptForSend,
+        images: composerImages,
+        files: composerFiles,
+        terminalContexts: composerTerminalContexts,
+        sendableTerminalContexts: sendableComposerTerminalContexts,
+        previewAnnotations: composerPreviewAnnotations,
+        reviewComments: composerReviewComments,
+        threadContexts: composerThreadContexts,
+        environmentContexts: composerEnvironmentContexts,
+        slackContexts: composerSlackContexts,
+        replyTo,
+      }),
+      noteContexts: sendNotes,
+    };
     const {
       files: composerFilesSnapshot,
       attachments: composerAttachmentsSnapshot,
@@ -1139,6 +1259,65 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
     }
+    let sentNotes: ReadonlyArray<SentNote> = [];
+    let noteAttachments: ReadonlyArray<ChatImageAttachment | ChatFileAttachment> = [];
+    if (sendNotes.length > 0) {
+      // Each started thread would claim the same pending copies of the notes' files.
+      if (multipleModelSelections !== null) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: m(msg("Notes can't go to multiple models yet")),
+            description: m(msg("Remove the notes, or send to one model.")),
+          }),
+        );
+        return;
+      }
+      const draftBeforeNotes = useComposerDraftStore
+        .getState()
+        .getComposerDraft(composerDraftTarget);
+      sendInFlightRef.current = true;
+      const showsWait = isCurrentRouteThread();
+      if (showsWait) {
+        beginLocalDispatch({
+          submissionIntent:
+            submissionIntent === "background" && !isLocalDraftThread
+              ? "foreground"
+              : submissionIntent,
+        });
+      }
+      const preparation = await prepareNoteSend({
+        notes: sendNotes,
+        environmentId,
+        draftAttachmentCount: composerAttachmentsSnapshot.length,
+        fetchSnapshot: fetchNoteSnapshot,
+        deadline: AbortSignal.timeout(NOTE_SNAPSHOT_DEADLINE_MS),
+      }).finally(() => {
+        sendInFlightRef.current = false;
+        if (showsWait && isCurrentRouteThread()) resetLocalDispatch();
+      });
+      if (preparation.status !== "ready") {
+        // The live draft is read again on retry, so a stale detached prompt is not replayed.
+        reportNoteSendFailure(preparation, () => {
+          void sendComposerMessage(undefined, dispatchMode, submissionIntent, directAnnotation);
+        });
+        return;
+      }
+      if (
+        composerDraftContentChanged(
+          draftBeforeNotes,
+          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+        )
+      ) {
+        setThreadError(
+          threadIdForSend,
+          m(msg("Draft changed while preparing this message. Review it and send again.")),
+        );
+        return;
+      }
+      sentNotes = preparation.notes;
+      noteAttachments = preparation.attachments;
+    }
     // Records bind attachments by the id each side knows: the local id for the optimistic
     // row, the upload id (or local id on the data-URL path) on the wire; the server
     // rebinds them to the persisted id.
@@ -1150,6 +1329,7 @@ export function useComposerSend(input: ComposerSendInput) {
         threadContexts: composerThreadContextsSnapshot,
         environmentContexts: composerEnvironmentContextsSnapshot,
         slackContexts: composerSlackContextsSnapshot,
+        notes: sentNotes.map(({ records }) => records),
         replyTo,
         attachments: composerAttachmentsSnapshot.map((attachment, index) => ({
           attachment,
@@ -1644,7 +1824,7 @@ export function useComposerSend(input: ComposerSendInput) {
           message: {
             messageId: messageIdForSend,
             role: "user",
-            attachments: turnAttachmentsResult.value,
+            attachments: [...turnAttachmentsResult.value, ...noteAttachments],
             ...withMessageContext({
               text: outgoingMessageText,
               context: buildOutgoingMessageContext(
@@ -1705,6 +1885,15 @@ export function useComposerSend(input: ComposerSendInput) {
             scopeThreadRef(environmentId, threadIdForSend),
             checkoutPullRequestUrl,
           );
+        }
+        if (sentNotes.length > 0) {
+          void linkSentNotes({
+            notes: sentNotes,
+            threadId: threadIdForSend,
+            projectId: activeProject.id,
+            readLinkMetadata: readNoteLinkMetadata,
+            link: linkNoteToThread,
+          }).then(reportUnlinkedNotes);
         }
         setKeepFullHistory(routeThreadKey, false);
         if (freshArm !== undefined) disarmFreshSession(routeThreadKey, freshArm);

@@ -2,6 +2,8 @@ import { PullRequestContextMetadata } from "@t3tools/contracts";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { Option, Schema } from "effect";
 
+import { NOTE_DRAG_MIME, NoteChipRef } from "../../lib/noteContext";
+
 export const COMPOSER_MENTION_DRAG_TYPE = "application/x-t3code-composer-mention";
 
 export const COMPOSER_PULL_REQUEST_DRAG_TYPE = "application/x-t3code-pull-request";
@@ -10,6 +12,11 @@ const PullRequestDragPayload = Schema.fromJsonString(PullRequestContextMetadata)
 const decodePullRequestPayload = Schema.decodeUnknownOption(PullRequestDragPayload);
 
 export const encodePullRequestDragPayload = Schema.encodeSync(PullRequestDragPayload);
+
+const NoteDragPayload = Schema.fromJsonString(NoteChipRef);
+const decodeNotePayload = Schema.decodeUnknownOption(NoteDragPayload);
+
+export const encodeNoteDragPayload = Schema.encodeSync(NoteDragPayload);
 
 export function composerMentionFromTreePath(treePath: string): string | null {
   const relativePath = treePath.replace(/\/+$/, "");
@@ -21,7 +28,9 @@ export function composerMentionFromTreePath(treePath: string): string | null {
 
 export function dataTransferHasComposerMention(types: ReadonlyArray<string>): boolean {
   return (
-    types.includes(COMPOSER_MENTION_DRAG_TYPE) || types.includes(COMPOSER_PULL_REQUEST_DRAG_TYPE)
+    types.includes(COMPOSER_MENTION_DRAG_TYPE) ||
+    types.includes(COMPOSER_PULL_REQUEST_DRAG_TYPE) ||
+    types.includes(NOTE_DRAG_MIME)
   );
 }
 
@@ -42,6 +51,8 @@ interface ComposerMentionDragEvent {
 export interface ComposerMentionDropHost {
   insertMentionAtEnd(text: string): boolean;
   insertPullRequestAtEnd(pullRequest: PullRequestContextMetadata): boolean;
+  /** Attaches a dropped note; a composer without it leaves note drags to the editor. */
+  onNote?(note: NoteChipRef): boolean;
   setDragActive(active: boolean): void;
   onInsertRejected(): void;
 }
@@ -57,7 +68,12 @@ export function makeComposerMentionDragHandlers(
 ): ComposerMentionDragHandlers {
   // Stop native propagation so the editor cannot process claimed drags.
   const claim = (event: ComposerMentionDragEvent): boolean => {
-    if (!dataTransferHasComposerMention(event.dataTransfer.types)) {
+    const { types } = event.dataTransfer;
+    const claimable =
+      types.includes(COMPOSER_MENTION_DRAG_TYPE) ||
+      types.includes(COMPOSER_PULL_REQUEST_DRAG_TYPE) ||
+      (host.onNote !== undefined && types.includes(NOTE_DRAG_MIME));
+    if (!claimable) {
       return false;
     }
     event.preventDefault();
@@ -89,6 +105,13 @@ export function makeComposerMentionDragHandlers(
           event.dataTransfer.getData(COMPOSER_PULL_REQUEST_DRAG_TYPE),
         );
         if (Option.isSome(pullRequest) && !host.insertPullRequestAtEnd(pullRequest.value)) {
+          host.onInsertRejected();
+        }
+        return;
+      }
+      if (host.onNote !== undefined && event.dataTransfer.types.includes(NOTE_DRAG_MIME)) {
+        const note = decodeNotePayload(event.dataTransfer.getData(NOTE_DRAG_MIME));
+        if (Option.isSome(note) && !host.onNote(note.value)) {
           host.onInsertRejected();
         }
         return;

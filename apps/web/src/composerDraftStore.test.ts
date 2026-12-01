@@ -80,6 +80,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { createMemoryStorage } from "./lib/storage";
 
 import {
+  addComposerDraftNoteContexts,
   COMPOSER_DRAFT_STORAGE_KEY,
   subscribeComposerDraftModelReconciliation,
   deriveEffectiveComposerModelState,
@@ -108,7 +109,11 @@ import {
   environmentContextRecord,
   terminalContextReference,
 } from "./lib/composerContextRecords";
-import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
+import type { NoteChipRef } from "./lib/noteContext";
 import {
   copiedComposerAttachmentFile,
   rememberCopiedComposerAttachments,
@@ -830,6 +835,78 @@ describe("composerDraftStore thread contexts", () => {
       attached,
     ]);
     expect(hydrated.draftsByThreadKey[scopedThreadKey(threadRef)]?.prompt).toBe(draft?.prompt);
+  });
+});
+
+describe("composerDraftStore note contexts", () => {
+  const threadId = ThreadId.make("thread-with-note");
+  const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
+  const note: NoteChipRef = {
+    environmentId: TEST_ENVIRONMENT_ID,
+    projectId: ProjectId.make("project-1"),
+    tracker: "notes",
+    host: "notes",
+    scope: "notes",
+    key: "2026-12-01-abc12345",
+    title: "Flaky login",
+  };
+  const noteTokens = (prompt: string | undefined) =>
+    collectComposerContextReferences(prompt ?? "").filter(({ kind }) => kind === "note");
+
+  beforeEach(resetComposerDraftStore);
+
+  it("attaches a note once, whichever project picked it, with one chip that survives persistence", () => {
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(threadRef, "Fix");
+    addComposerDraftNoteContexts(threadRef, [note]);
+    addComposerDraftNoteContexts(threadRef, [{ ...note, projectId: ProjectId.make("project-2") }]);
+
+    const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
+    expect(draft?.noteContexts).toEqual([note]);
+    expect(noteTokens(draft?.prompt).map(({ label }) => label)).toEqual(["Flaky login"]);
+    expect(draft?.prompt.startsWith("Fix ")).toBe(true);
+
+    const merge = useComposerDraftStore.persist.getOptions().merge!;
+    const hydrated = merge(
+      JSON.parse(
+        JSON.stringify(partializeComposerDraftStoreState(useComposerDraftStore.getState())),
+      ),
+      useComposerDraftStore.getInitialState(),
+    );
+    expect(hydrated.draftsByThreadKey[scopedThreadKey(threadRef)]?.noteContexts).toEqual([note]);
+  });
+
+  it("drops a persisted note that is not a note reference", () => {
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(threadRef, "Fix");
+    addComposerDraftNoteContexts(threadRef, [note]);
+    const persisted = JSON.parse(
+      JSON.stringify(partializeComposerDraftStoreState(useComposerDraftStore.getState())),
+    );
+    persisted.draftsByThreadKey[scopedThreadKey(threadRef)].noteContexts.push({
+      ...note,
+      tracker: "github",
+    });
+    const hydrated = useComposerDraftStore.persist.getOptions().merge!(
+      persisted,
+      useComposerDraftStore.getInitialState(),
+    );
+    expect(hydrated.draftsByThreadKey[scopedThreadKey(threadRef)]?.noteContexts).toEqual([note]);
+  });
+
+  it("attaches without a chip when asked not to append one", () => {
+    addComposerDraftNoteContexts(threadRef, [note], { appendReference: false });
+    const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
+    expect(draft?.noteContexts).toEqual([note]);
+    expect(noteTokens(draft?.prompt)).toEqual([]);
+  });
+
+  it("removing the only chip removes its token and the otherwise empty draft", () => {
+    addComposerDraftNoteContexts(threadRef, [note]);
+    expect(noteTokens(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt)).toHaveLength(1);
+
+    useComposerDraftStore.getState().setNoteContexts(threadRef, []);
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toBeUndefined();
   });
 });
 

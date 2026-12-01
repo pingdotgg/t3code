@@ -32,12 +32,13 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ExternalLinkIcon,
+  GitBranchIcon,
   TagIcon,
   UserPlusIcon,
   UsersIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { m } from "~/i18n/messages";
@@ -47,6 +48,9 @@ import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { fetchNoteSnapshot } from "~/state/notes";
+import { formatBytes } from "~/lib/formatBytes";
+import type { NoteChipRef } from "~/lib/noteContext";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
@@ -83,6 +87,12 @@ import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 import { ReactionBar } from "../pullRequest/PullRequestReactions";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { issueTrackerPresentation, issueStatePresentation } from "./issuePresentation";
+import {
+  NOTE_ACTION_DEADLINE_MS,
+  noteChipRefFromEntry,
+  noteStateChoices,
+  settleWithin,
+} from "./noteSelection.logic";
 
 function IssueReactionBar({
   reactions,
@@ -427,6 +437,183 @@ function IssueEventText({
   );
 }
 
+function NoteRepositoryRow({
+  environmentId,
+  reference,
+  repository,
+  canEdit,
+}: {
+  environmentId: EnvironmentId;
+  reference: IssueRef;
+  repository: string | undefined;
+  canEdit: boolean;
+}) {
+  const gt = useGT();
+  const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const write = async (next: string | null) => {
+    setSaving(true);
+    const result = await update({ environmentId, input: { ...reference, repository: next } });
+    setSaving(false);
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: m(msg("The repository could not be changed")),
+        description: readableFailure(
+          squashAtomCommandFailure(result),
+          m(msg("The request failed.")),
+        ),
+      });
+      return;
+    }
+    refreshIssueLists(environmentId);
+    setDraft(null);
+  };
+  return (
+    <PullRequestMetaRow icon={<GitBranchIcon className="size-3.5" />} label={gt("Repository")}>
+      {draft === null ? (
+        <span className="group flex min-w-0 items-center gap-1">
+          {repository === undefined ? (
+            <span className="text-muted-foreground">
+              <T context="no repository">None</T>
+            </span>
+          ) : (
+            <span className="min-w-0 truncate font-mono">{repository}</span>
+          )}
+          {canEdit ? (
+            <PullRequestEditButton
+              aria-label={gt("Edit repository")}
+              onClick={() => setDraft(repository ?? "")}
+            />
+          ) : null}
+        </span>
+      ) : (
+        <form
+          className="flex min-w-0 flex-wrap items-center gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const next = draft.trim();
+            if (next === (repository ?? "")) setDraft(null);
+            else void write(next.length > 0 ? next : null);
+          }}
+        >
+          <Input
+            autoFocus
+            className="min-w-40 flex-1"
+            aria-label={gt("Repository")}
+            placeholder={gt("owner/name")}
+            value={draft}
+            disabled={saving}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+              event.preventDefault();
+              event.stopPropagation();
+              setDraft(null);
+            }}
+          />
+          <Button type="submit" size="sm" disabled={saving}>
+            <T>Save</T>
+          </Button>
+          {repository === undefined ? null : (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={saving}
+              onClick={() => void write(null)}
+            >
+              <T>Clear</T>
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={saving}
+            onClick={() => setDraft(null)}
+          >
+            <T>Cancel</T>
+          </Button>
+        </form>
+      )}
+    </PullRequestMetaRow>
+  );
+}
+
+type NoteAttachmentsState =
+  | { readonly status: "loading" }
+  | {
+      readonly status: "ready";
+      readonly files: ReadonlyArray<{ readonly name: string; readonly sizeBytes: number }>;
+    }
+  | { readonly status: "failed"; readonly message: string };
+
+function NoteAttachmentList({ note, onRetry }: { note: NoteChipRef; onRetry: () => void }) {
+  const [state, setState] = useState<NoteAttachmentsState>({ status: "loading" });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the note's files from the server once its section opens
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchNoteSnapshot(note, controller.signal).then(
+      (snapshot) => {
+        if (!controller.signal.aborted) setState({ status: "ready", files: snapshot.attachments });
+      },
+      (error: unknown) => {
+        if (controller.signal.aborted) return;
+        setState({
+          status: "failed",
+          message:
+            error instanceof Error && error.message ? error.message : m(msg("The request failed.")),
+        });
+      },
+    );
+    return () => controller.abort();
+  }, [note]);
+  if (state.status === "loading") {
+    return (
+      <p className="text-sm text-muted-foreground">
+        <T>Loading…</T>
+      </p>
+    );
+  }
+  if (state.status === "failed") {
+    return (
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-destructive">{state.message}</span>
+        <Button size="xs" variant="outline" onClick={onRetry}>
+          <T>Retry</T>
+        </Button>
+      </div>
+    );
+  }
+  if (state.files.length === 0) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        <T>No attachments.</T>
+      </p>
+    );
+  }
+  return (
+    <ul className="flex flex-col gap-1 text-sm">
+      {state.files.map((file) => (
+        <li key={file.name} className="flex min-w-0 items-baseline gap-2">
+          <span className="min-w-0 truncate">{file.name}</span>
+          <span className="shrink-0 text-xs text-muted-foreground">
+            {formatBytes(file.sizeBytes)}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Files are listed by name and size only; the section's content mounts, and so reads, once it is opened. */
+function NoteAttachments({ note }: { note: NoteChipRef }) {
+  const [attempt, setAttempt] = useState(0);
+  return <NoteAttachmentList key={attempt} note={note} onRetry={() => setAttempt((n) => n + 1)} />;
+}
+
 const issueScrollPositions = new LRUCache<number>(128, 64 * 1024);
 
 export function IssueDetailPanel({
@@ -523,6 +710,15 @@ export function IssueDetailPanel({
   const otherStates = access.states;
   const tracker = issueTrackerPresentation(detail.tracker);
   const currentState = issueStatePresentation(detail.state);
+  const note = noteChipRefFromEntry({
+    environmentId,
+    projectId: reference.projectId,
+    tracker: detail.tracker,
+    host: reference.host ?? detail.host,
+    scope: detail.scope,
+    key: detail.key,
+    title: detail.title,
+  });
 
   const host = reference.host === undefined ? {} : { host: reference.host };
   const openEventSource = (source: IssueEventReference) => {
@@ -579,23 +775,32 @@ export function IssueDetailPanel({
   const moveTo = async (state: string) => {
     if (changingState) return;
     setChangingState(true);
-    const result = await setState({
-      environmentId,
-      input: { ...reference, state },
-    });
+    const change = () => setState({ environmentId, input: { ...reference, state } });
+    // A note's host may never answer; the shown state stays what was last confirmed either way.
+    const settled =
+      note === null
+        ? ({ status: "ok", value: await change() } as const)
+        : await settleWithin(change, NOTE_ACTION_DEADLINE_MS);
     setChangingState(false);
-    if (result._tag === "Failure") {
-      toastManager.add({
-        type: "error",
-        title: m(msg("The state could not be changed")),
-        description: readableFailure(
-          squashAtomCommandFailure(result),
-          m(msg("The tracker refused it.")),
-        ),
-      });
-      return;
-    }
-    refreshIssueLists(environmentId);
+    let cause: unknown = null;
+    if (settled.status === "ok") {
+      if (settled.value._tag !== "Failure") {
+        refreshIssueLists(environmentId);
+        return;
+      }
+      cause = squashAtomCommandFailure(settled.value);
+    } else if (settled.status === "failed") cause = settled.error;
+    toastManager.add({
+      type: "error",
+      title: m(msg("The state could not be changed")),
+      description:
+        settled.status === "timed-out"
+          ? m(msg("The server did not answer."))
+          : readableFailure(cause, m(msg("The tracker refused it."))),
+      ...(note === null
+        ? {}
+        : { actionProps: { children: m(msg("Retry")), onClick: () => void moveTo(state) } }),
+    });
   };
 
   const currentStateIcon = (
@@ -604,6 +809,10 @@ export function IssueDetailPanel({
       className={cn("size-3.5 shrink-0", currentState.toneClassName)}
     />
   );
+  const stateChoices =
+    note === null
+      ? otherStates.map((state) => ({ state, reopen: false }))
+      : noteStateChoices(otherStates, detail.state);
   const stateControl: ReactNode =
     otherStates.length > 0 ? (
       <Menu>
@@ -622,7 +831,7 @@ export function IssueDetailPanel({
           <ChevronDownIcon aria-hidden className="size-3" />
         </MenuTrigger>
         <MenuPopup align="end">
-          {otherStates.map((state) => {
+          {stateChoices.map(({ state, reopen }) => {
             const presentation = issueStatePresentation(state);
             return (
               <MenuItem key={state.name} onClick={() => void moveTo(state.name)}>
@@ -630,7 +839,7 @@ export function IssueDetailPanel({
                   aria-hidden
                   className={cn("size-3.5 shrink-0", presentation.toneClassName)}
                 />
-                {state.name}
+                {reopen ? gt("Reopen") : state.name}
               </MenuItem>
             );
           })}
@@ -668,21 +877,27 @@ export function IssueDetailPanel({
             <span className="min-w-0 truncate font-medium text-muted-foreground">
               {detail.scope}
             </span>
-            <InlineButton
-              className={cn("shrink-0 font-medium", currentState.toneClassName)}
-              aria-label={gt("Open {issue} on {provider}", {
-                issue: detail.displayKey,
-                provider: tracker.providerName,
-              })}
-              render={<a href={detail.url} target="_blank" rel="noopener noreferrer" />}
-              onClick={(event) => {
-                event.preventDefault();
-                void openLink(detail.url, { event }).catch(console.error);
-              }}
-            >
-              {detail.displayKey}
-              <ExternalLinkIcon aria-hidden className="size-2.5" />
-            </InlineButton>
+            {note === null ? (
+              <InlineButton
+                className={cn("shrink-0 font-medium", currentState.toneClassName)}
+                aria-label={gt("Open {issue} on {provider}", {
+                  issue: detail.displayKey,
+                  provider: tracker.providerName,
+                })}
+                render={<a href={detail.url} target="_blank" rel="noopener noreferrer" />}
+                onClick={(event) => {
+                  event.preventDefault();
+                  void openLink(detail.url, { event }).catch(console.error);
+                }}
+              >
+                {detail.displayKey}
+                <ExternalLinkIcon aria-hidden className="size-2.5" />
+              </InlineButton>
+            ) : (
+              <span className={cn("shrink-0 font-medium", currentState.toneClassName)}>
+                {detail.displayKey}
+              </span>
+            )}
             <span className="flex-1" />
             {stateControl}
             <IssueThreadLinks
@@ -774,7 +989,7 @@ export function IssueDetailPanel({
           )}
 
           <PullRequestMetaLine className="mt-2 min-h-5 text-xs text-muted-foreground">
-            <PullRequestActorLabel actor={detail.author} />
+            {note === null ? <PullRequestActorLabel actor={detail.author} /> : null}
             <span>
               <T>
                 opened <Var>{formatRelativeTimeLabel(detail.createdAt, undefined, messages)}</Var>
@@ -794,13 +1009,15 @@ export function IssueDetailPanel({
             )}
           </PullRequestMetaLine>
 
-          <WorkflowRunsAbout
-            environmentId={environmentId}
-            item={{
-              subject: detail.url,
-              issue: { ...reference, host: reference.host ?? detail.host },
-            }}
-          />
+          {note === null ? (
+            <WorkflowRunsAbout
+              environmentId={environmentId}
+              item={{
+                subject: detail.url,
+                issue: { ...reference, host: reference.host ?? detail.host },
+              }}
+            />
+          ) : null}
 
           <div className="mt-4 space-y-2">
             <PullRequestMetaRow icon={<TagIcon className="size-3.5" />} label={gt("Labels")}>
@@ -832,30 +1049,39 @@ export function IssueDetailPanel({
                 ) : null}
               </span>
             </PullRequestMetaRow>
-            <PullRequestMetaRow icon={<UsersIcon className="size-3.5" />} label={gt("Assignees")}>
-              <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                {detail.assignees.length === 0 ? (
-                  <span className="text-muted-foreground">
-                    <T context="no assignees">None</T>
-                  </span>
-                ) : (
-                  detail.assignees.map((actor) => (
-                    <PullRequestActorLabel key={actor.login} actor={actor} />
-                  ))
-                )}
-                {detail.capabilities.assignees ? (
-                  <IssueAssigneePicker
-                    environmentId={environmentId}
-                    reference={reference}
-                    detail={detail}
-                    allowed={canAssign}
-                    disabledReason={
-                      blocked ?? gt("Changing assignees needs triage access on this tracker.")
-                    }
-                  />
-                ) : null}
-              </span>
-            </PullRequestMetaRow>
+            {note === null ? (
+              <PullRequestMetaRow icon={<UsersIcon className="size-3.5" />} label={gt("Assignees")}>
+                <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  {detail.assignees.length === 0 ? (
+                    <span className="text-muted-foreground">
+                      <T context="no assignees">None</T>
+                    </span>
+                  ) : (
+                    detail.assignees.map((actor) => (
+                      <PullRequestActorLabel key={actor.login} actor={actor} />
+                    ))
+                  )}
+                  {detail.capabilities.assignees ? (
+                    <IssueAssigneePicker
+                      environmentId={environmentId}
+                      reference={reference}
+                      detail={detail}
+                      allowed={canAssign}
+                      disabledReason={
+                        blocked ?? gt("Changing assignees needs triage access on this tracker.")
+                      }
+                    />
+                  ) : null}
+                </span>
+              </PullRequestMetaRow>
+            ) : (
+              <NoteRepositoryRow
+                environmentId={environmentId}
+                reference={reference}
+                repository={detail.repository}
+                canEdit={canEdit}
+              />
+            )}
           </div>
         </div>
 
@@ -907,6 +1133,16 @@ export function IssueDetailPanel({
           </div>
         </PullRequestSection>
 
+        {note === null ? null : (
+          <PullRequestSection
+            key={`attachments:${detail.url}`}
+            title={gt("Attachments")}
+            defaultOpen={false}
+          >
+            <NoteAttachments note={note} />
+          </PullRequestSection>
+        )}
+
         {detail.linkedPullRequests.length > 0 ? (
           <PullRequestSection key={`linked:${detail.url}`} title={gt("Linked pull requests")}>
             <div className="flex flex-col gap-1">
@@ -932,101 +1168,109 @@ export function IssueDetailPanel({
           </PullRequestSection>
         ) : null}
 
-        <PullRequestSection
-          key={`activity:${detail.url}`}
-          title={
-            detail.commentCount > 0
-              ? gt("Activity ({count})", { count: detail.commentCount })
-              : gt("Activity")
-          }
-        >
-          <div className="flex flex-col gap-3">
-            {nextCursor !== null ? (
-              <Button
-                size="sm"
-                variant="outline"
-                className="self-start"
-                disabled={!canLoadOlder}
-                onClick={() => void loadOlder()}
-              >
-                {loadingOlder ? <T>Loading…</T> : <T>Load older comments</T>}
-              </Button>
-            ) : null}
-            {timeline.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                <T>Nothing has happened here yet.</T>
-              </p>
-            ) : null}
-            {timeline.map((item) =>
-              item.kind === "comment" ? (
-                <article
-                  key={`c:${item.comment.id}`}
-                  className={cn(
-                    "flex flex-col gap-2 rounded-lg border border-border/60 p-3",
-                    item.comment.internal && "border-warning/32 bg-warning-surface",
-                  )}
+        {note === null ? (
+          <PullRequestSection
+            key={`activity:${detail.url}`}
+            title={
+              detail.commentCount > 0
+                ? gt("Activity ({count})", { count: detail.commentCount })
+                : gt("Activity")
+            }
+          >
+            <div className="flex flex-col gap-3">
+              {nextCursor !== null ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="self-start"
+                  disabled={!canLoadOlder}
+                  onClick={() => void loadOlder()}
                 >
-                  <h3>
-                    <PullRequestMetaLine className="text-xs text-muted-foreground">
-                      <PullRequestActorLabel actor={item.comment.author} />
-                      {item.comment.internal ? (
-                        <Badge size="sm" variant="warning">
-                          {gt("Internal note")}
-                        </Badge>
-                      ) : null}
-                      {item.comment.url ? (
-                        <InlineButton
-                          tone="muted"
-                          render={
-                            <a href={item.comment.url} target="_blank" rel="noopener noreferrer" />
-                          }
-                          onClick={(event) => {
-                            event.preventDefault();
-                            void openLink(item.comment.url!, { event }).catch(console.error);
-                          }}
-                        >
-                          {formatRelativeTimeLabel(item.comment.createdAt, undefined, messages)}
-                        </InlineButton>
-                      ) : (
-                        <span>
-                          {formatRelativeTimeLabel(item.comment.createdAt, undefined, messages)}
-                        </span>
-                      )}
-                    </PullRequestMetaLine>
-                  </h3>
-                  <PullRequestCommentBody
-                    text={item.comment.body}
-                    cwd={cwd}
-                    environmentId={environmentId}
-                    threadRef={threadRef}
-                  />
-                  {item.comment.reactions !== undefined ? (
-                    <IssueReactionBar
-                      reactions={item.comment.reactions}
-                      canReact={canReact}
-                      subjectId={item.comment.id}
+                  {loadingOlder ? <T>Loading…</T> : <T>Load older comments</T>}
+                </Button>
+              ) : null}
+              {timeline.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  <T>Nothing has happened here yet.</T>
+                </p>
+              ) : null}
+              {timeline.map((item) =>
+                item.kind === "comment" ? (
+                  <article
+                    key={`c:${item.comment.id}`}
+                    className={cn(
+                      "flex flex-col gap-2 rounded-lg border border-border/60 p-3",
+                      item.comment.internal && "border-warning/32 bg-warning-surface",
+                    )}
+                  >
+                    <h3>
+                      <PullRequestMetaLine className="text-xs text-muted-foreground">
+                        <PullRequestActorLabel actor={item.comment.author} />
+                        {item.comment.internal ? (
+                          <Badge size="sm" variant="warning">
+                            {gt("Internal note")}
+                          </Badge>
+                        ) : null}
+                        {item.comment.url ? (
+                          <InlineButton
+                            tone="muted"
+                            render={
+                              <a
+                                href={item.comment.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              />
+                            }
+                            onClick={(event) => {
+                              event.preventDefault();
+                              void openLink(item.comment.url!, { event }).catch(console.error);
+                            }}
+                          >
+                            {formatRelativeTimeLabel(item.comment.createdAt, undefined, messages)}
+                          </InlineButton>
+                        ) : (
+                          <span>
+                            {formatRelativeTimeLabel(item.comment.createdAt, undefined, messages)}
+                          </span>
+                        )}
+                      </PullRequestMetaLine>
+                    </h3>
+                    <PullRequestCommentBody
+                      text={item.comment.body}
+                      cwd={cwd}
                       environmentId={environmentId}
-                      reference={reference}
+                      threadRef={threadRef}
                     />
-                  ) : null}
-                </article>
-              ) : (
-                <PullRequestMetaLine
-                  key={`e:${item.event.id}`}
-                  className="px-1 text-xs text-muted-foreground"
-                >
-                  <PullRequestActorLabel actor={item.event.actor} />
-                  <IssueEventText
-                    event={item.event}
-                    sentence={issueEventSentence(item.event, messages)}
-                    onOpen={openEventSource}
-                  />
-                  <span>{formatRelativeTimeLabel(item.event.createdAt, undefined, messages)}</span>
-                </PullRequestMetaLine>
-              ),
-            )}
-          </div>
-        </PullRequestSection>
+                    {item.comment.reactions !== undefined ? (
+                      <IssueReactionBar
+                        reactions={item.comment.reactions}
+                        canReact={canReact}
+                        subjectId={item.comment.id}
+                        environmentId={environmentId}
+                        reference={reference}
+                      />
+                    ) : null}
+                  </article>
+                ) : (
+                  <PullRequestMetaLine
+                    key={`e:${item.event.id}`}
+                    className="px-1 text-xs text-muted-foreground"
+                  >
+                    <PullRequestActorLabel actor={item.event.actor} />
+                    <IssueEventText
+                      event={item.event}
+                      sentence={issueEventSentence(item.event, messages)}
+                      onOpen={openEventSource}
+                    />
+                    <span>
+                      {formatRelativeTimeLabel(item.event.createdAt, undefined, messages)}
+                    </span>
+                  </PullRequestMetaLine>
+                ),
+              )}
+            </div>
+          </PullRequestSection>
+        ) : null}
       </div>
 
       {detail.capabilities.comment ? (

@@ -7,9 +7,12 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
+import * as Mime from "effect/http/Mime";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import {
   IssueOperationError,
   IssueTrackerKind,
@@ -34,6 +37,9 @@ import {
   type IssueRef,
   type IssueScopeRef,
   type IssueSetStateInput,
+  type IssueSnapshotAttachment,
+  type IssueSnapshotInput,
+  type IssueSnapshotResult,
   type IssueTemplateList,
   type IssueTrackerSummary,
   type IssueTrackerProjectBinding,
@@ -42,6 +48,11 @@ import {
   type OrchestrationProjectShell,
   type ProjectId,
 } from "@t3tools/contracts";
+import {
+  NOTES_HOST,
+  NOTES_SCOPE,
+  NOTES_TRACKER_KIND,
+} from "@t3tools/issue-tracker-notes/server/driver";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
   IssueTrackerError,
@@ -55,6 +66,16 @@ import {
 import { asIssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
 import { parseUrl } from "@t3tools/shared/url";
 
+import {
+  attachmentFileExtension,
+  createPendingAttachmentId,
+  parseAttachmentUuid,
+  parseThreadSegmentFromAttachmentId,
+  PENDING_ATTACHMENT_THREAD_SEGMENT,
+  resolveAttachmentPathById,
+} from "../attachmentStore.ts";
+import * as ServerConfig from "../config.ts";
+import { inferImageExtension, SAFE_IMAGE_FILE_EXTENSIONS } from "../imageMime.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -190,6 +211,8 @@ const readOnly = (operation: string) =>
       "This issue belongs to a repository outside the selected project and cannot be changed from here.",
   });
 
+const NOTES_KIND = IssueTrackerKind.make(NOTES_TRACKER_KIND);
+
 const unsupported = (operation: string, what: string) =>
   new IssueOperationError({ operation, detail: `This tracker does not support ${what}.` });
 
@@ -207,6 +230,13 @@ export class IssueService extends Context.Service<
       input: IssueCandidatesInput,
     ) => Effect.Effect<IssueCandidates, IssueError>;
     readonly create: (input: IssueCreateInput) => Effect.Effect<IssueCreateResult, IssueError>;
+    /**
+     * The issue as it is now, with each attachment copied into the pending attachment store under a
+     * fresh id, so the message that carries it owns files the issue can no longer change.
+     */
+    readonly snapshot: (
+      input: IssueSnapshotInput,
+    ) => Effect.Effect<IssueSnapshotResult, IssueError>;
     readonly comment: (input: IssueCommentInput) => Effect.Effect<void, IssueError>;
     readonly update: (input: IssueUpdateInput) => Effect.Effect<void, IssueError>;
     readonly setState: (input: IssueSetStateInput) => Effect.Effect<void, IssueError>;
@@ -244,6 +274,9 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
+  const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const details = yield* Cache.makeWith((read: DetailRead) => read.lookup, {
     capacity: DETAIL_CACHE_CAPACITY,
     timeToLive: (exit) => (Exit.isSuccess(exit) ? DETAIL_CACHE_TTL : Duration.zero),
@@ -268,9 +301,15 @@ const make = Effect.gen(function* () {
     }));
   };
 
+  /** Every project has notes, after its real trackers so a default scope never lands there. */
+  const notesBinding: ReadonlyArray<ProjectTrackerBinding> =
+    registry.get(NOTES_KIND) === null
+      ? []
+      : [{ tracker: NOTES_KIND, host: NOTES_HOST, scope: NOTES_SCOPE, accountId: null }];
+
   /**
-   * Where a project's issues live: its bound standalone tracker, its git host's, or both. The
-   * tracker bound in Settings leads, as the one the user chose for the project.
+   * Where a project's issues live: its bound standalone tracker, its git host's, or both, then
+   * notes. The tracker bound in Settings leads, as the one the user chose for the project.
    */
   const resolveProjectTracker = (
     project: OrchestrationProjectShell,
@@ -282,7 +321,7 @@ const make = Effect.gen(function* () {
     ).pipe(
       Effect.map((repositoryIdentity) => {
         const gitHost = resolveGitHostBindings({ ...project, repositoryIdentity });
-        return [...resolveStandaloneBindings(binding), ...gitHost];
+        return [...resolveStandaloneBindings(binding), ...gitHost, ...notesBinding];
       }),
     );
 
@@ -723,24 +762,130 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  /** A pending upload's file, or why the id cannot be used; the upload keeps no name beyond its file's. */
+  const resolvePendingUploads = (ids: ReadonlyArray<string>) =>
+    Effect.forEach(ids, (attachmentId) => {
+      const filePath =
+        parseAttachmentUuid(attachmentId) !== null &&
+        parseThreadSegmentFromAttachmentId(attachmentId) === PENDING_ATTACHMENT_THREAD_SEGMENT
+          ? resolveAttachmentPathById({ attachmentsDir, attachmentId })
+          : null;
+      if (filePath === null) {
+        return Effect.fail(
+          new IssueOperationError({
+            operation: "create",
+            detail: `Attachment ${attachmentId} is not a pending upload, or it expired.`,
+          }),
+        );
+      }
+      const name = path.basename(filePath);
+      return Effect.succeed({
+        name,
+        mimeType: Option.getOrElse(Mime.getType(name), () => "application/octet-stream"),
+        path: filePath,
+      });
+    });
+
   const create: IssueService["Service"]["create"] = (input) =>
     requireWritable(input, "create").pipe(
-      Effect.flatMap((project) =>
-        project.api.create === undefined || !project.api.capabilities.create
-          ? Effect.fail(unsupported("create", "filing issues"))
-          : project.api
-              .create({
-                cwd: project.project.workspaceRoot,
-                host: project.host,
-                scope: project.scope,
-                title: input.title,
-                body: input.body,
-                labels: input.labels,
-                assignees: input.assignees,
-              })
-              .pipe(Effect.mapError(toIssueError("create"))),
-      ),
+      Effect.flatMap((project) => {
+        if (project.api.create === undefined || !project.api.capabilities.create) {
+          return Effect.fail(unsupported("create", "filing issues"));
+        }
+        const createInTracker = project.api.create;
+        const attachmentIds = input.attachmentIds ?? [];
+        if (attachmentIds.length > 0 && project.api.capabilities.attachments !== true) {
+          return Effect.fail(unsupported("create", "attachments"));
+        }
+        return resolvePendingUploads(attachmentIds).pipe(
+          Effect.flatMap((attachments) =>
+            createInTracker({
+              cwd: project.project.workspaceRoot,
+              host: project.host,
+              scope: project.scope,
+              title: input.title,
+              body: input.body,
+              labels: input.labels,
+              assignees: input.assignees,
+              repository: input.repository,
+              attachments,
+            }).pipe(Effect.mapError(toIssueError("create"))),
+          ),
+        );
+      }),
     );
+
+  const snapshot: IssueService["Service"]["snapshot"] = Effect.fn("IssueService.snapshot")(
+    function* (input) {
+      const project = yield* requireProject(input);
+      const { listAttachments } = project.api;
+      if (listAttachments === undefined || project.api.capabilities.attachments !== true) {
+        return yield* unsupported("snapshot", "attachments");
+      }
+      const target = {
+        cwd: project.project.workspaceRoot,
+        host: project.host,
+        scope: project.scope,
+        key: input.key,
+      };
+      // Not `detail`: its cache can serve a body up to half a minute old, and a snapshot is the
+      // note as it is at send time.
+      const issue = yield* project.api
+        .getIssue(target)
+        .pipe(Effect.mapError(toIssueError("snapshot")));
+      const files = yield* listAttachments(target).pipe(Effect.mapError(toIssueError("snapshot")));
+      const copied: string[] = [];
+      const attachments = yield* Effect.forEach(files, (file) =>
+        Effect.gen(function* () {
+          const imageExtension = inferImageExtension({
+            mimeType: file.mimeType,
+            fileName: file.name,
+          });
+          // Mirrors an upload: an image's id carries no extension and its file the inferred one.
+          const kind: IssueSnapshotAttachment["kind"] =
+            file.mimeType.startsWith("image/") &&
+            file.mimeType !== "image/svg+xml" &&
+            SAFE_IMAGE_FILE_EXTENSIONS.has(imageExtension)
+              ? "image"
+              : "file";
+          const extension = kind === "image" ? imageExtension : attachmentFileExtension(file.name);
+          const attachmentId = createPendingAttachmentId(kind === "file" ? extension : undefined);
+          const destination = path.join(attachmentsDir, `${attachmentId}${extension}`);
+          yield* fs.makeDirectory(attachmentsDir, { recursive: true });
+          yield* fs.copyFile(file.path, destination);
+          copied.push(destination);
+          return {
+            attachmentId,
+            name: file.name,
+            mimeType: file.mimeType,
+            sizeBytes: file.sizeBytes,
+            kind,
+          } satisfies IssueSnapshotAttachment;
+        }),
+      ).pipe(
+        Effect.onError(() =>
+          Effect.forEach(copied, (copy) => fs.remove(copy, { force: true }).pipe(Effect.ignore), {
+            discard: true,
+          }),
+        ),
+        Effect.mapError(
+          (cause) =>
+            new IssueOperationError({
+              operation: "snapshot",
+              detail: "The attachments could not be copied.",
+              cause,
+            }),
+        ),
+      );
+      return {
+        title: issue.title,
+        state: issue.state,
+        repository: issue.repository ?? null,
+        body: issue.body,
+        attachments,
+      };
+    },
+  );
 
   const comment: IssueService["Service"]["comment"] = (input) =>
     requireWritable(input, "comment").pipe(
@@ -775,7 +920,8 @@ const make = Effect.gen(function* () {
     requireWritable(input, "update").pipe(
       Effect.flatMap((project) => {
         const { capabilities } = project.api;
-        const wantsWords = input.title !== undefined || input.body !== undefined;
+        const wantsWords =
+          input.title !== undefined || input.body !== undefined || input.repository !== undefined;
         if (!wantsWords && input.labels === undefined && input.assignees === undefined) {
           return Effect.fail(
             new IssueOperationError({ operation: "update", detail: "Nothing to change." }),
@@ -798,6 +944,7 @@ const make = Effect.gen(function* () {
             body: input.body,
             labels: input.labels,
             assignees: input.assignees,
+            repository: input.repository,
           })
           .pipe(
             Effect.mapError(toIssueError("update")),
@@ -1041,6 +1188,7 @@ const make = Effect.gen(function* () {
     templates: traced("templates", templates),
     candidates: interactive(traced("candidates", candidates)),
     create: interactive(traced("create", create)),
+    snapshot: interactive(snapshot),
     comment: interactive(traced("comment", comment)),
     update: interactive(traced("update", update)),
     setState: interactive(traced("setState", setState)),

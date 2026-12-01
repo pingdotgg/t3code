@@ -34,6 +34,7 @@ import { collapseExpandedComposerCursor } from "../../composer-logic";
 import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
 import { compressImageForStash } from "../../lib/imageCompression";
 import { formatInlineContextReference } from "~/lib/composerContextReferences";
+import { noteChipFromRecord, noteStashRecord } from "~/lib/noteContext";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { countPreparingComposerImages } from "./preparingComposerImages";
@@ -161,6 +162,8 @@ export function useComposerStash(input: {
     (store) => store.setEnvironmentContexts,
   );
   const setComposerDraftSlackContexts = useComposerDraftStore((store) => store.setSlackContexts);
+  const setComposerDraftNoteContexts = useComposerDraftStore((store) => store.setNoteContexts);
+  const addComposerDraftNoteContexts = useComposerDraftStore((store) => store.addNoteContexts);
   const [isStashMenuOpen, setIsStashMenuOpen] = useState(false);
   // Each stash bumps the key; the badge replays its one-shot pulse animation per key.
   const [stashPulseKey, setStashPulseKey] = useState(0);
@@ -182,12 +185,15 @@ export function useComposerStash(input: {
     if (pendingUserInputs.length === 0) return false;
     const hasMachines = menuEntry.records?.some((record) => record.kind === "environment");
     const hasSlack = menuEntry.records?.some((record) => record.kind === "slack");
-    if (!hasMachines && !hasSlack) return false;
+    const hasNotes = menuEntry.records?.some((record) => noteChipFromRecord(record) !== null);
+    if (!hasMachines && !hasSlack && !hasNotes) return false;
     toastManager.add({
       type: "error",
       title: hasMachines
         ? m(msg("Stashed machines can't go in an answer"))
-        : m(msg("Stashed Slack conversations can't go in an answer")),
+        : hasSlack
+          ? m(msg("Stashed Slack conversations can't go in an answer"))
+          : m(msg("Stashed notes can't go in an answer")),
       description: m(msg("Restore this prompt after the agent's question is answered.")),
     });
     return true;
@@ -250,6 +256,14 @@ export function useComposerStash(input: {
     const rewrittenContextIds = entry.records
       ? importContextRecords(entry.records, null, composerDraftTarget)
       : new Map<string, string>();
+    // The restored prompt keeps each note's reference as written, so only the chips come back.
+    const stashedNotes = (entry.records ?? []).flatMap((record) => {
+      const note = noteChipFromRecord(record);
+      return note === null ? [] : [note];
+    });
+    if (stashedNotes.length > 0) {
+      addComposerDraftNoteContexts(composerDraftTarget, stashedNotes, { appendReference: false });
+    }
     // A reply only makes sense in the thread that holds the response, and one already pending wins.
     const stashedReply = entry.records?.find(isResponseContextRecord);
     if (
@@ -541,6 +555,7 @@ export function useComposerStash(input: {
       ...composerThreadContexts,
       ...(getComposerDraft(composerDraftTarget)?.environmentContexts ?? []),
       ...(getComposerDraft(composerDraftTarget)?.slackContexts ?? []),
+      ...(getComposerDraft(composerDraftTarget)?.noteContexts ?? []).map(noteStashRecord),
       ...readTerminalContexts().map(terminalContextRecord),
       ...composerReviewComments.map(reviewCommentContextRecord),
       ...composerPreviewAnnotations.map((annotation) =>
@@ -675,6 +690,7 @@ export function useComposerStash(input: {
       setComposerDraftThreadContexts(stashTarget, []);
       setComposerDraftEnvironmentContexts(stashTarget, []);
       setComposerDraftSlackContexts(stashTarget, []);
+      setComposerDraftNoteContexts(stashTarget, []);
       setComposerDraftReplyTo(stashTarget, null);
       for (const comment of composerReviewComments) {
         removeComposerDraftReviewComment(stashTarget, comment.id);

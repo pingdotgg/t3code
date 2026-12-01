@@ -12,7 +12,7 @@ import type {
 } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { videoMimeType } from "@t3tools/shared/video";
-import { MessageCircleIcon, MousePointerClickIcon } from "lucide-react";
+import { MessageCircleIcon, MousePointerClickIcon, NotebookTextIcon } from "lucide-react";
 import { createContext, type ReactElement, type ReactNode, use } from "react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
@@ -43,6 +43,7 @@ import {
   uploadedAttachmentContextRecord,
 } from "~/lib/composerContextRecords";
 import type { TerminalContextDraft } from "~/lib/terminalContext";
+import { NOTE_CONTEXT_KIND, type NoteChipRef, noteContextId } from "~/lib/noteContext";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { isQueuedFileAttachment, isQueuedImageAttachment } from "./chat/queuedMessageEdit";
 import { ComposerPendingTerminalContextChip } from "./chat/ComposerPendingTerminalContexts";
@@ -94,6 +95,11 @@ export type ComposerDraftContextRecord =
   | { kind: "thread"; record: ThreadContextRecord }
   | { kind: "environment"; record: EnvironmentContextRecord }
   | { kind: "slack"; record: SlackContextRecord };
+
+// Kept apart from `ComposerDraftContextRecord`, whose kinds each name a chip accent and icon.
+type ComposerPresentationEntry =
+  | ComposerDraftContextRecord
+  | { kind: typeof NOTE_CONTEXT_KIND; record: NoteChipRef };
 
 export {
   ComposerContextActionsContext,
@@ -199,6 +205,17 @@ export function composerContextRecordsFromDraft(input: {
   }
   return records;
 }
+
+/** The draft's note chips by context id, for `ComposerNoteContextsContext`. */
+export function composerNoteContextsFromDraft(
+  noteContexts: ReadonlyArray<NoteChipRef>,
+): ReadonlyMap<string, NoteChipRef> {
+  return new Map(noteContexts.map((note) => [noteContextId(note), note]));
+}
+
+export const ComposerNoteContextsContext = createContext<ReadonlyMap<string, NoteChipRef>>(
+  new Map(),
+);
 
 function ContextChip(props: {
   icon: ReactElement;
@@ -523,7 +540,7 @@ interface ComposerContextRenderContext {
 }
 
 const composerContextPresentationRegistry = createContextPresentationRegistry<
-  ComposerDraftContextRecord,
+  ComposerPresentationEntry,
   ComposerContextRenderContext,
   ReactElement
 >({
@@ -536,6 +553,7 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
     "thread",
     "environment",
     "slack",
+    NOTE_CONTEXT_KIND,
   ],
   handlers: [
     {
@@ -642,6 +660,23 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
           <UnresolvedContextChip label={context.label} />
         ),
     },
+    {
+      kind: NOTE_CONTEXT_KIND,
+      canRender: (entry) => entry.kind === NOTE_CONTEXT_KIND,
+      render: (entry, context, definition) =>
+        entry.kind === NOTE_CONTEXT_KIND ? (
+          <ContextChip
+            icon={<NotebookTextIcon />}
+            label={entry.record.title}
+            kindLabel={msg("Note")}
+            details={entry.record.title}
+            detailsMode={definition.capabilities.details}
+            kind="file"
+          />
+        ) : (
+          <UnresolvedContextChip label={context.label} />
+        ),
+    },
   ],
   fallback: (_kind, _entry, context) => <UnresolvedContextChip label={context.label} />,
 });
@@ -652,7 +687,11 @@ export function ComposerContextReferenceChip(props: {
   label: string;
 }): ReactElement {
   const records = use(ComposerContextRecordsContext);
-  return composerContextPresentationRegistry.render(props.kind, records.get(props.contextId), {
-    label: props.label,
-  });
+  const notes = use(ComposerNoteContextsContext);
+  const note = props.kind === NOTE_CONTEXT_KIND ? notes.get(props.contextId) : undefined;
+  return composerContextPresentationRegistry.render(
+    props.kind,
+    note === undefined ? records.get(props.contextId) : { kind: NOTE_CONTEXT_KIND, record: note },
+    { label: props.label },
+  );
 }

@@ -76,6 +76,16 @@ export interface IssueTarget extends IssueScopeTarget {
 export type TrackerIssueSummary = Omit<IssueSummary, "tracker" | "host" | "scope">;
 export type TrackerIssueLink = Pick<TrackerIssueSummary, "title" | "url" | "displayKey">;
 
+export interface TrackerAttachmentUpload {
+  readonly name: string;
+  readonly mimeType: string;
+  readonly path: string;
+}
+
+export interface TrackerAttachmentFile extends TrackerAttachmentUpload {
+  readonly sizeBytes: number;
+}
+
 export interface TrackerIssuePage {
   readonly items: ReadonlyArray<TrackerIssueSummary>;
   /** Where the next slice starts, or null once the tracker has nothing more. Opaque. */
@@ -147,13 +157,16 @@ export interface IssueTrackerApi {
     input: IssueTarget & { readonly cursor: string },
   ) => Effect.Effect<IssueCommentsPage, IssueTrackerError>;
 
-  /** Only called when `capabilities.create` is true. */
+  /** Only called when `capabilities.create` is true; `attachments` only with `capabilities.attachments`. */
   readonly create?: (
     input: IssueScopeTarget & {
       readonly title: string;
       readonly body: string;
       readonly labels: ReadonlyArray<string>;
       readonly assignees: ReadonlyArray<string>;
+      readonly repository?: string | undefined;
+      /** Files to copy into the issue, named as the user knew them; `path` is on this machine. */
+      readonly attachments?: ReadonlyArray<TrackerAttachmentUpload> | undefined;
     },
   ) => Effect.Effect<IssueCreateResult, IssueTrackerError>;
 
@@ -175,8 +188,15 @@ export interface IssueTrackerApi {
       readonly body?: string | undefined;
       readonly labels?: ReadonlyArray<string> | undefined;
       readonly assignees?: ReadonlyArray<string> | undefined;
+      /** Null clears it. */
+      readonly repository?: string | null | undefined;
     },
   ) => Effect.Effect<void, IssueTrackerError>;
+
+  /** Only called when `capabilities.attachments` is true. */
+  readonly listAttachments?: (
+    input: IssueTarget,
+  ) => Effect.Effect<ReadonlyArray<TrackerAttachmentFile>, IssueTrackerError>;
 
   /**
    * Moves the issue to the state `getIssue` listed under that name, and refuses any other: the

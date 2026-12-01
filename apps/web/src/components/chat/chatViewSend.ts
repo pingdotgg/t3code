@@ -51,6 +51,7 @@ import { readPreparedConnection } from "../../state/session";
 import { recallComposerMessage } from "./composerPromptHistory";
 import { fileContextReference, imageContextReference } from "../../lib/composerContextRecords";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
+import { type NoteChipRef, noteContextId } from "../../lib/noteContext";
 
 // Kept per route so a send in flight, and the multiple-model selections, survive
 // ChatView remounting while the user navigates.
@@ -330,7 +331,7 @@ function withRestored<T>(
  */
 export function restoreComposerDraft(
   draftTarget: ScopedThreadRef | DraftId,
-  snapshot: ComposerSendSnapshot,
+  snapshot: ComposerSendSnapshot & { readonly noteContexts?: ReadonlyArray<NoteChipRef> },
 ): ComposerImageAttachment[] {
   const store = useComposerDraftStore.getState();
   const current = store.getComposerDraft(draftTarget);
@@ -369,6 +370,10 @@ export function restoreComposerDraft(
   store.setSlackContexts(
     draftTarget,
     withRestored(current?.slackContexts, snapshot.slackContexts, (record) => record.contextId),
+  );
+  store.setNoteContexts(
+    draftTarget,
+    withRestored(current?.noteContexts, snapshot.noteContexts ?? [], noteContextId),
   );
   return images;
 }
