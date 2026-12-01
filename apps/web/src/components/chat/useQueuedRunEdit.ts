@@ -438,6 +438,12 @@ export function useQueuedRunEdit(input: {
       draftBeforeCancel,
       useComposerDraftStore.getState().getComposerDraft(draftTarget),
     );
+    if (changedDuringCancel) {
+      // The stash entry holds these uploads, so the recovery must not release them.
+      for (const file of draftBeforeCancel?.files ?? []) {
+        useComposerDraftStore.getState().removeFile(draftTarget, file.id);
+      }
+    }
     if (finishRemoval(!changedDuringCancel) && !changedDuringCancel) {
       // Clears the draft without releasing the uploads the stash entry now holds.
       move.clearComposer();

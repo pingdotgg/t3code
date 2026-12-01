@@ -470,6 +470,19 @@ describe("useQueuedRunEdit", () => {
       await beginChangedEdit(hook);
       const editTarget = requireHook(hook).draftTarget;
       const move = { unstash: vi.fn(), clearComposer: vi.fn() };
+      const stashedFile = new File(["report"], "report.pdf", { type: "application/pdf" });
+      if (typed) {
+        useComposerDraftStore.getState().addFiles(editTarget, [
+          {
+            type: "file",
+            id: "stashed-file",
+            name: stashedFile.name,
+            mimeType: stashedFile.type,
+            sizeBytes: stashedFile.size,
+            file: stashedFile,
+          },
+        ]);
+      }
 
       let removal: Promise<boolean> | undefined;
       await act(() => {
@@ -489,6 +502,10 @@ describe("useQueuedRunEdit", () => {
       expect(move.clearComposer).toHaveBeenCalledTimes(cleared);
       expect(requireHook(hook).isEditing).toBe(prompt !== undefined);
       expect(useComposerDraftStore.getState().getComposerDraft(editTarget)?.prompt).toBe(prompt);
+      // The stash entry owns the file, so the run-left-queue recovery must not release it.
+      if (typed) {
+        expect(useComposerDraftStore.getState().getComposerDraft(editTarget)?.files).toEqual([]);
+      }
       expect(mocks.cancelQueuedRun).toHaveBeenCalledExactlyOnceWith({
         environmentId: THREAD_A.environmentId,
         input: { threadId: THREAD_A.threadId, runId: RUN },
