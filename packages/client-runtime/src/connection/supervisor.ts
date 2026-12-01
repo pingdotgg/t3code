@@ -163,6 +163,9 @@ export interface EnvironmentSupervisorOptions {
   readonly initiallyDesired?: boolean;
   /** The status the caller already read, so a new supervisor does not read it again. */
   readonly initialNetwork?: NetworkStatus;
+  /** The route that last reached a validated session, saved by `rememberRoute`. */
+  readonly lastRouteId?: string | undefined;
+  readonly rememberRoute?: (routeId: string) => Effect.Effect<void>;
   readonly learnRoutes?: (input: {
     readonly activeRoute: ConnectionRoute;
     readonly reported: ReadonlyArray<ReportedEndpoint>;
@@ -351,6 +354,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const currentEntry = yield* Ref.make(entry);
   const currentRoutes = Ref.get(currentEntry).pipe(Effect.map(connectionRoutes));
   const preferredRouteId = yield* Ref.make(Option.none<string>());
+  const lastRouteId = yield* Ref.make(options?.lastRouteId);
   const routeCooldowns = yield* Ref.make<ReadonlyMap<string, bigint>>(new Map());
   // Outlives sessions so a reconnect shows a refusal seen earlier; a route leaves once it connects.
   const refusedRoutes = yield* Ref.make(NO_REFUSED_ROUTES);
@@ -578,11 +582,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     lastFailure: ConnectionAttemptError | null,
     synchronizedRoutes: Ref.Ref<number>,
   ) {
-    return yield* driver.connect(yield* attemptEntry, (progress) =>
-      (progress.stage === "synchronizing"
-        ? Ref.update(synchronizedRoutes, (count) => count + 1)
-        : Effect.void
-      ).pipe(Effect.andThen(reportProgress(attempt, nextGeneration, lastFailure, progress))),
+    // A switch to a better route that answered must not also dial the route it leaves.
+    const switching = Option.isSome(yield* Ref.get(preferredRouteId));
+    return yield* driver.connect(
+      yield* attemptEntry,
+      (progress) =>
+        (progress.stage === "synchronizing"
+          ? Ref.update(synchronizedRoutes, (count) => count + 1)
+          : Effect.void
+        ).pipe(Effect.andThen(reportProgress(attempt, nextGeneration, lastFailure, progress))),
+      { lastRouteId: switching ? undefined : yield* Ref.get(lastRouteId) },
     );
   });
 
@@ -1173,6 +1182,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       retryAt: null,
       refusedRouteIds,
     });
+    if ((yield* Ref.getAndSet(lastRouteId, activeRouteId)) !== activeRouteId) {
+      yield* options?.rememberRoute?.(activeRouteId) ?? Effect.void;
+    }
 
     const connectedExit = yield* Effect.raceFirst(
       connectedLease.session.closed.pipe(

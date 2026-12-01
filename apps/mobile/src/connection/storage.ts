@@ -3,6 +3,7 @@ import {
   registerConnectionInCatalog,
   removeConnectionFromCatalog,
   setConnectionEnabledInCatalog,
+  setLastConnectedRouteInCatalog,
   setRoutesInCatalog,
   removeCatalogValue,
   replaceCatalogValue,
@@ -13,6 +14,7 @@ import { TokenStore } from "@t3tools/client-runtime/authorization";
 import {
   ConnectionTransientError,
   CredentialStore,
+  EnvironmentRegistry,
   ProfileStore,
   PullRequestRoutingPermissions,
   makePullRequestRoutingPermissions,
@@ -161,6 +163,21 @@ export const layer = Layer.effectContext(
         })),
     });
     return Context.make(Persistence.ConnectionTargetStore, targetStore).pipe(
+      Context.add(EnvironmentRegistry.LastConnectedRoutes, {
+        get: (environmentId) =>
+          catalog.read.pipe(
+            Effect.map((document) => document.lastConnectedRouteIds?.[environmentId]),
+            Effect.orElseSucceed(() => undefined),
+          ),
+        remember: (environmentId, routeId) =>
+          catalog
+            .update((document) => setLastConnectedRouteInCatalog(document, environmentId, routeId))
+            .pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Could not remember the last connected route.", error),
+              ),
+            ),
+      }),
       Context.add(PullRequestRoutingPermissions, githubRoutingPermissions),
       Context.add(Persistence.ConnectionRegistrationStore, registrationStore),
       Context.add(ProfileStore.ConnectionProfileStore, profileStore),

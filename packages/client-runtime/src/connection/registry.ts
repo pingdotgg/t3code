@@ -219,6 +219,20 @@ export class EnvironmentRegistry extends Context.Service<
   }
 >()("@t3tools/client-runtime/connection/registry/EnvironmentRegistry") {}
 
+/**
+ * Remembers, per environment, the route that last reached a validated session,
+ * so the next cold start can dial it early. Platforms without it never dial early.
+ */
+export class LastConnectedRoutes extends Context.Reference<{
+  readonly get: (environmentId: EnvironmentId) => Effect.Effect<string | undefined>;
+  readonly remember: (environmentId: EnvironmentId, routeId: string) => Effect.Effect<void>;
+}>("@t3tools/client-runtime/connection/registry/LastConnectedRoutes", {
+  defaultValue: () => ({
+    get: () => Effect.undefined,
+    remember: () => Effect.void,
+  }),
+}) {}
+
 interface EnvironmentServiceScope {
   readonly entry: ConnectionCatalogEntry;
   readonly supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"];
@@ -239,6 +253,7 @@ export const make = Effect.gen(function* () {
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
+  const lastConnectedRoutes = yield* LastConnectedRoutes;
   const persistedTargets = yield* storage.list;
   const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
   const loadRoute = Effect.fn("EnvironmentRegistry.loadRoute")(function* (
@@ -387,6 +402,8 @@ export const make = Effect.gen(function* () {
             // before an enabled, compatible environment starts connecting.
             initiallyDesired: entry.enabled && entry.unsupportedReason === undefined,
             initialNetwork: yield* SubscriptionRef.get(networkStatus),
+            lastRouteId: yield* lastConnectedRoutes.get(environmentId),
+            rememberRoute: (routeId) => lastConnectedRoutes.remember(environmentId, routeId),
             learnRoutes: (input) => learnRoutes({ environmentId, ...input }),
           }).pipe(
             Effect.provideService(Connectivity.Connectivity, connectivity),

@@ -54,7 +54,13 @@ import * as RpcSession from "../rpc/session.ts";
 import { presentConnectionState } from "./presentation.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
-import { connectionRouteId, entryWithRoutes, isLearned, mergeLearnedRoutes } from "./routes.ts";
+import {
+  connectionRouteId,
+  earlyDialRoute,
+  entryWithRoutes,
+  isLearned,
+  mergeLearnedRoutes,
+} from "./routes.ts";
 
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -276,13 +282,23 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
     return { prepared, session } satisfies ConnectionDriver.RouteConnection;
   });
 
+  const lastRouteIds: Array<string | undefined> = [];
   const connect = Effect.fn("TestConnectionDriver.connect")(function* (
     entry: ConnectionCatalogEntry,
     reportProgress: (progress: ConnectionDriver.ConnectionDriverProgress) => Effect.Effect<void>,
+    connectOptions?: { readonly lastRouteId?: string | undefined },
   ) {
+    lastRouteIds.push(connectOptions?.lastRouteId);
     yield* reportProgress({ stage: "preparing" });
-    return yield* ConnectionDriver.connectOverRoutes(entry, checkRoute, (route) =>
-      connectRoute(route.target, reportProgress),
+    const early = earlyDialRoute(entry, connectOptions?.lastRouteId);
+    return yield* ConnectionDriver.connectOverRoutes(
+      entry,
+      checkRoute,
+      (route, report) => connectRoute(route.target, report),
+      {
+        reportProgress,
+        ...(early === undefined ? {} : { earlyRouteId: connectionRouteId(early.target) }),
+      },
     );
   });
 
@@ -321,6 +337,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
 
   return {
     dependencies: layerDependencies,
+    lastRouteIds,
     prepareCount,
     sessionCount,
     releaseCount,
@@ -410,6 +427,59 @@ describe("EnvironmentSupervisor", () => {
       // Going live does not publish the early session again.
       expect(publications.pollUnsafe()).toBeUndefined();
       yield* Fiber.interrupt(publications);
+    }),
+  );
+
+  it.effect("dials the last connected route early and shows it only once it is chosen", () =>
+    Effect.gen(function* () {
+      const remembered: Array<string> = [];
+      const harness = yield* makeHarness({
+        prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+        checkRoute: (route) =>
+          route.target._tag === "RelayConnectionTarget"
+            ? Effect.succeed("unchecked")
+            : Effect.never,
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
+        initiallyDesired: true,
+        lastRouteId: "relay",
+        rememberRoute: (routeId) => Effect.sync(() => remembered.push(routeId)),
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* TestClock.adjust("100 millis");
+      expect(yield* Ref.get(harness.prepareCount)).toBe(1);
+      expect(yield* SubscriptionRef.get(supervisor.earlySession!)).toEqual(Option.none());
+
+      yield* TestClock.adjust("400 millis");
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      expect(Option.map(yield* SubscriptionRef.get(supervisor.prepared), (p) => p.target)).toEqual(
+        Option.some(RELAY_TARGET),
+      );
+      expect(harness.lastRouteIds).toEqual(["relay"]);
+      // The remembered route connected again, so nothing is written.
+      expect(remembered).toEqual([]);
+    }),
+  );
+
+  it.effect("remembers a route only when the connected route changes", () =>
+    Effect.gen(function* () {
+      const remembered: Array<string> = [];
+      const harness = yield* makeHarness({
+        prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+        rememberRoute: (routeId) => Effect.sync(() => remembered.push(routeId)),
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* harness.closeLatestSession();
+      yield* awaitState(supervisor.state, (state) => state.phase !== "connected");
+      yield* supervisor.retryNow;
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+      expect(remembered).toEqual(["primary"]);
+      expect(harness.lastRouteIds).toEqual([undefined, "primary"]);
     }),
   );
 
