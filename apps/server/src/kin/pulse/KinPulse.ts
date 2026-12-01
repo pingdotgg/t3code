@@ -37,7 +37,6 @@ import { CHIEF_OF_STAFF_DOMAIN, ENGINEERING_DOMAIN, liveLead } from "../lead/org
 import * as KinShell from "../shell/KinShell.ts";
 import { sectionOfKey, sectionOfSense, type SectionId } from "../shell/sections.ts";
 import { ownerLevelPeople } from "../people/KinAccess.ts";
-import { leaverCardsAgain } from "../people/leaver.ts";
 import { postCountryAsk } from "../work/countryAsk.ts";
 import { dayIn } from "../work/money.ts";
 import { ownerZone, promiseOnDeal, startOfDay, storedPrincipal } from "../work/recordRows.ts";
@@ -1055,6 +1054,8 @@ export const tick = Effect.fn("KinPulse.tick")(function* (orgId: KinOrgId, at: n
       });
       yield* postCountryAsk(ctx);
       // A leaver's card that ran out while they still hold clients comes back to the owners.
+      // Read at the call: `people/leaver.ts` reaches the chat service, which reaches this module.
+      const { leaverCardsAgain } = yield* Effect.promise(() => import("../people/leaver.ts"));
       yield* leaverCardsAgain(orgId);
       // A person's own task, due now: an agent makes its first piece for them (`draftWake.ts`).
       const drafted = yield* draftWakes({

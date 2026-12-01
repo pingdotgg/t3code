@@ -461,7 +461,9 @@ it.effect(
         yield* tickAt(ctx, NOW);
         const [first] = yield* factAsks(ctx);
         assert.strictEqual(first!.expiresAt, first!.askedAt + 30 * DAY);
-        const later = first!.expiresAt + HOUR;
+        // Thirty days of test clock is slow; the ask's end is pulled close instead.
+        yield* ctx.sql`UPDATE kin_asks SET expires_at = ${NOW + HOUR} WHERE org_id = ${ctx.orgId}`;
+        const later = NOW + 2 * HOUR;
         yield* TestClock.setTime(later);
         yield* ctx.chats.sweepAsks(ctx.orgId, later);
         assert.strictEqual((yield* factAsks(ctx))[0]!.ending, "expired");
@@ -473,7 +475,7 @@ it.effect(
         const open = (yield* cards(ctx)).filter((one) => !one.closed);
         assert.deepStrictEqual(
           open.map((one) => [one.who, one.question]),
-          [[arjunId, "Zoya's W-1 Revised pilot quote has waited on you for 36 days. Where is it?"]],
+          [[arjunId, "Zoya's W-1 Revised pilot quote has waited on you for 6 days. Where is it?"]],
         );
         assert.deepStrictEqual(yield* waitingOn(ctx, open[0]!.widgetId), [{ personId: arjunId }]);
         // Arjun's task is done: the card closes with it, and no pass offers it again.
@@ -505,7 +507,9 @@ it.effect(
         yield* tickAt(ctx, NOW);
         const [first] = yield* factAsks(ctx);
         assert.strictEqual(first!.expiresAt, first!.askedAt + 30 * DAY);
-        const later = first!.expiresAt + HOUR;
+        // Thirty days of test clock is slow; the ask's end is pulled close instead.
+        yield* ctx.sql`UPDATE kin_asks SET expires_at = ${NOW + HOUR} WHERE org_id = ${ctx.orgId}`;
+        const later = NOW + 2 * HOUR;
         yield* TestClock.setTime(later);
         yield* ctx.chats.sweepAsks(ctx.orgId, later);
         assert.strictEqual((yield* factAsks(ctx))[0]!.ending, "expired");
