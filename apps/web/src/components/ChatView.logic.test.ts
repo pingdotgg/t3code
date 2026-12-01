@@ -22,6 +22,7 @@ import {
   deriveAvailableRevertTurnCounts,
   deriveThreadPendingBackgroundTasks,
   resolveProactiveTurnDiffAction,
+  shouldRefocusComposerOnWindowFocus,
 } from "./ChatView.logic";
 import {
   isThreadEnvironmentLocked,
@@ -1832,4 +1833,14 @@ describe("resolveThreadErrorBanner", () => {
   ])("$name", ({ input, expected }) => {
     expect(resolveThreadErrorBanner(input)).toEqual(expected);
   });
+});
+
+it("keeps focus where Tab out of an embedded page put it on window return", () => {
+  const button = { tagName: "BUTTON", closest: () => null, getAttribute: () => null };
+  expect(shouldRefocusComposerOnWindowFocus(button, null)).toBe(true);
+  expect(shouldRefocusComposerOnWindowFocus(button, null, true)).toBe(false);
+  expect(
+    shouldRefocusComposerOnWindowFocus({ ...button, tagName: "BODY" }, null, true),
+    "a click on blank space after the page still returns to the composer",
+  ).toBe(true);
 });

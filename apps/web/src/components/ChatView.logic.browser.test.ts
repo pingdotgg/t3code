@@ -98,21 +98,3 @@ it("refocuses the composer on window return from a clicked area after a bare key
     false,
   );
 });
-
-it("keeps focus where Tab out of an embedded page put it on window return", async () => {
-  const button = document.createElement("button");
-  button.textContent = "Toggle terminal";
-  document.body.append(button);
-  using _button = { [Symbol.dispose]: () => button.remove() };
-
-  button.focus();
-  expect(
-    shouldRefocusComposerOnWindowFocus(document.activeElement, document.getSelection(), true),
-  ).toBe(false);
-
-  button.blur();
-  expect(
-    shouldRefocusComposerOnWindowFocus(document.activeElement, document.getSelection(), true),
-    "a click on blank space after the page still returns to the composer",
-  ).toBe(true);
-});
