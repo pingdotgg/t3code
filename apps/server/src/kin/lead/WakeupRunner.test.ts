@@ -4640,6 +4640,40 @@ describe("WakeupRunner", () => {
     },
   );
 
+  it.effect("a fresh wake that refuses a marked parent takes none of its outside stamps", () => {
+    const fixture = outsideFixture();
+    const road = (fork: boolean) =>
+      Effect.gen(function* () {
+        const sql = yield* seedCarry;
+        fixture.use(sql);
+        yield* wake("clean");
+        const [clean] = yield* carryRows;
+        yield* markOutside({ orgId, wakeupId: clean!.wakeupId }, "web:invented-host.example");
+        yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside"));
+        yield* Fiber.join(yield* run());
+        const outside = (yield* carryRows).at(-1)!;
+        return {
+          fork: outside.threadId.startsWith(forkPrefix),
+          sent: outside.sent,
+          reason: outside.reason,
+          stamp: yield* outsideStamp({ orgId, wakeupId: outside.wakeupId }),
+        };
+      }).pipe(
+        Effect.provide(
+          carryHarness({ prepare: fixture.prepare, settings: { kinSessionFork: fork } }),
+        ),
+        provideDeterministicTestRuntime,
+      );
+    return Effect.gen(function* () {
+      const today = yield* road(false);
+      const forked = yield* road(true);
+      assert.include(forked, { fork: true, sent: "fresh", reason: "marked" });
+      // Its own outside read stays; the refused parent's source does not ride along.
+      assert.strictEqual(forked.stamp, today.stamp);
+      assert.notInclude(forked.stamp, "invented-host.example");
+    });
+  });
+
   it.effect.each([false, true])(
     "a same-chat compaction summary survives an outside wake (fork %s)",
     (enabled) => {

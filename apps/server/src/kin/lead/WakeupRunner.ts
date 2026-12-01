@@ -2964,8 +2964,9 @@ const make = Effect.gen(function* () {
                   contextTokens: facts.contextTokens,
                 });
               }
-              // Explicit inheritance is tied to the session whose facts were checked.
-              if (sent !== "fresh" || summarized || parentThread !== undefined)
+              // Only what the turn is shown of the old session, carried, copied or summarized,
+              // brings that session's marks; a fresh turn starts with its own alone.
+              if (sent !== "fresh" || summarized)
                 yield* inheritSession({
                   orgId,
                   wakeupId,
