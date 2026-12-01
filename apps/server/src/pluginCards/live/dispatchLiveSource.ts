@@ -45,7 +45,7 @@ import {
   summarizeInitiative,
 } from "./dispatchLiveSummary.ts";
 
-export type DispatchLiveSnapshot = Pick<
+type DispatchLiveSnapshot = Pick<
   PluginLiveState,
   "initiatives" | "children" | "closedInitiatives" | "readAt" | "readFailure"
 >;
