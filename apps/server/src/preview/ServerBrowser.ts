@@ -183,7 +183,23 @@ const EDITABLE_AT_POINT_SCRIPT = `({ x, y }) => {
     element.addEventListener("", measure);
     element.dispatchEvent(event);
     element.removeEventListener("", measure);
-    return { frame: element, point: point ?? localPoint() };
+    if (point || event.target === element) return { frame: element, point: point ?? localPoint() };
+    // A script-disabled shadow root has neither a listener reply nor a retained event target.
+    // A bounding rectangle can map the point only while the frame's axes follow the viewport.
+    for (let node = element; node; node = node.parentElement ?? node.getRootNode().host) {
+      const css = getComputedStyle(node);
+      if ([css.transform, css.rotate, css.scale, css.perspective, css.offsetPath].some(value => value !== "none")) {
+        return false;
+      }
+    }
+    const rect = element.getBoundingClientRect();
+    return {
+      frame: element,
+      point: {
+        x: (x - rect.left) * element.offsetWidth / rect.width - element.clientLeft - parseFloat(style.paddingLeft),
+        y: (y - rect.top) * element.offsetHeight / rect.height - element.clientTop - parseFloat(style.paddingTop),
+      },
+    };
   }
   if (element.isContentEditable) return true;
   if (element.tagName === "TEXTAREA") return !element.disabled && !element.readOnly;

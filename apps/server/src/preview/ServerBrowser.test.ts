@@ -3109,6 +3109,27 @@ it.live("the viewer opens the keyboard only for a text field inside a cross-orig
   ).pipe(Effect.provide(layer)),
 );
 
+it.live("a frame probe uses the input's position inside a sandboxed declarative shadow root", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const inner = `<div><template shadowrootmode="open">
+        <iframe style="position:absolute; left:100px; top:0; width:300px; border:0"
+          srcdoc="<input style='position:absolute; left:120px; top:0; width:90px; height:40px'>"></iframe>
+      </template></div>`;
+      const { page, viewer } = yield* realSelectPage(
+        `<iframe sandbox style="position:absolute; inset:0; width:450px; height:150px; border:0"
+          src="data:text/html,${encodeURIComponent(inner)}"></iframe>`,
+      );
+      yield* Effect.promise(() =>
+        page.frameLocator("iframe").frameLocator("iframe").getByRole("textbox").waitFor(),
+      );
+      for (const x of [150, 250]) yield* viewer.input({ type: "probe", x, y: 20 });
+      const replies = (yield* Queue.clear(viewer.output)).filter((item) => item._tag === "probe");
+      expect(replies.map((reply) => reply.editable)).toEqual([false, true]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live("a click on a native select offers its options to the viewer and takes its choice", () =>
   Effect.scoped(
     Effect.gen(function* () {
