@@ -1,7 +1,19 @@
 #!/usr/bin/env bash
 # rocc telemetry guard: fails (exit 1) if a phone-home endpoint or the expo-observe package
-# reappears after a rebase onto upstream, or if the analytics stub marker is gone.
+# reappears after a rebase onto upstream, if the analytics stub marker is gone, if a third-party
+# analytics SDK becomes a dependency, or if telemetry code starts reading provider sign-in files.
+#
+#   bash scripts/rocc-telemetry-guard.sh              static checks (CI and fork-rebase.sh run these)
+#   bash scripts/rocc-telemetry-guard.sh --runtime    also the idle-launch egress check
+#                                                     (scripts/rocc-egress-check.mjs; needs a built dist
+#                                                     and Node 26 on PATH; extra args are passed through)
 set -u
+
+runtime=0
+if [ "${1:-}" = "--runtime" ]; then
+  runtime=1
+  shift
+fi
 
 cd "$(git rev-parse --show-toplevel)"
 
@@ -53,7 +65,30 @@ if ! git grep -qF -e "$MARKER" -- "$STUB_FILE"; then
   fail=1
 fi
 
+# Third-party analytics and error-reporting SDKs, as dependencies in any package.json or the lockfile.
+SDK_PATTERN='["'"'"'/ ](@sentry/|posthog|@segment/|mixpanel|@amplitude/|@datadog/|statsig|@vercel/analytics|@axiomhq/|expo-insights)'
+hits=$(git grep -nIE -e "$SDK_PATTERN" -- '*package.json' pnpm-lock.yaml ":(exclude).repos" || true)
+if [ -n "$hits" ]; then
+  echo "rocc-telemetry-guard: analytics SDK dependency found:"
+  echo "$hits" | sed 's/^/  /'
+  fail=1
+fi
+
+# Upstream's analytics once identified users by reading Codex and Claude sign-in files and hashing
+# the account IDs. Telemetry code must not touch provider credential files again.
+CREDS_PATTERN='\.codex|\.claude|auth\.json|credentials'
+hits=$(git grep -nIE -e "$CREDS_PATTERN" -- 'apps/*/src/telemetry/*' 'packages/*/src/*telemetry*' ':!*.test.ts' || true)
+if [ -n "$hits" ]; then
+  echo "rocc-telemetry-guard: telemetry code references provider credential files:"
+  echo "$hits" | sed 's/^/  /'
+  fail=1
+fi
+
 if [ "$fail" -ne 0 ]; then
   exit 1
 fi
 echo "rocc-telemetry-guard: ok"
+
+if [ "$runtime" -eq 1 ]; then
+  node scripts/rocc-egress-check.mjs "$@" || exit $?
+fi

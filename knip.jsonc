@@ -45,6 +45,9 @@
         "setup-worktree.ts",
         "sign-macos.ts",
         "prepare-server-compile-cache.cjs",
+        // rocc: run by rocc-telemetry-guard.sh --runtime, which preloads the hook by path.
+        "rocc-egress-check.mjs",
+        "rocc-egress-hook.mjs",
         "smoke-desktop-app.ts",
         "verify-windows-desktop-artifact.ts",
       ],
