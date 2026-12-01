@@ -688,3 +688,74 @@ it.effect(
       });
     }).pipe(Effect.provide(layer)),
 );
+
+// A payment card whose bank row changed since it was drawn does nothing, and its fact is told again
+// on the next pass, as a card that is not an ask is: the tap's rollback keeps that retell.
+it.effect("a stale payment ask does nothing and still tells its payment again", () =>
+  Effect.gen(function* () {
+    const { direct, chat, records, sql } = yield* seed();
+    const writer = {
+      actor: { _tag: "person", personId: rhea.personId },
+      askedBy: rhea.personId,
+      via: "owner",
+    } as const;
+    const owner = { _tag: "person", personId: rhea.personId } as const;
+    const { row: client } = yield* records.create(orgId, writer, {
+      list: "clients",
+      title: "Juniper Cold Chain",
+      owner,
+      originKey: "client",
+    });
+    yield* defineList(orgId, yield* proposalFor(orgId, { template: "invoices" }), started);
+    const { row: invoice } = yield* records.create(orgId, writer, {
+      list: "invoices",
+      title: "Shipment audit",
+      owner,
+      partyId: client.recordId,
+      amount: { minor: 400_00, currency: "INR" },
+      originKey: "invoice",
+    });
+    yield* sql`UPDATE kin_records SET state = 'waiting', date_at = ${started - 10 * DAY_MS},
+      fields_json = json_set(fields_json, '$.number', 'TID-1')
+      WHERE org_id = ${orgId} AND record_id = ${invoice.recordId}`;
+    const bankList = yield* ensureBankList(orgId, started);
+    const { row: credit } = yield* records.create(
+      orgId,
+      { actor: { _tag: "system" }, via: "owner" },
+      {
+        list: bankList.id,
+        title: "CR JUNIPER COLD CHAIN TID-1",
+        owner,
+        amount: { minor: 400_00, currency: "INR" },
+        dateAt: started - DAY_MS,
+        fields: { direction: "credit", reference: "INVENTED-00001", account: "Invented Bank 0001" },
+        originKey: "credit",
+      },
+    );
+    const lead = yield* askTurn("bank-check", direct.chatId);
+    const opened = yield* proposeMoney(lead, { kind: "record_payment", target: credit.key });
+    const { widget } = yield* chat.readAsk([rhea], opened.askId);
+    // Rhea was told of the payment.
+    const fact = `payment_seen:${credit.key}`;
+    yield* sql`INSERT INTO kin_pulse_told (org_id, person_id, fact_key, event_id, sig, told_at)
+      VALUES (${orgId}, ${rhea.personId}, ${fact}, 'told-1', 'sig', ${started})`;
+    // The bank row changes after the card was drawn: the tap does nothing.
+    yield* records.update(orgId, writer, credit.key, { notes: "Checked against the statement." });
+    yield* chat
+      .act(rhea, {
+        widgetId: widget.widgetId,
+        revision: widget.revision,
+        actionId: "choose",
+        value: "option-1",
+        clientActionId: "stale",
+      })
+      .pipe(Effect.exit);
+    assert.isNotNull((yield* chat.readAsk([rhea], opened.askId)).widget.closedAt);
+    assert.strictEqual((yield* records.get(orgId, invoice.key))!.paid, 0);
+    assert.deepStrictEqual(
+      yield* sql`SELECT fact_key AS fact FROM kin_pulse_told WHERE org_id = ${orgId}
+        AND fact_key = ${fact}`,
+      [],
+    );
+  }).pipe(Effect.provide(layer)),
+);

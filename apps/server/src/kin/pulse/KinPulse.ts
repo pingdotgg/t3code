@@ -51,6 +51,7 @@ import { projectSenses } from "./senses/projects.ts";
 import { iso, type SenseContext, type SensedFact } from "./senses/shared.ts";
 import { systemSenses } from "./senses/system.ts";
 import { workSenses } from "./senses/work.ts";
+import { ToldAgain } from "./toldAgain.ts";
 import { fromConnections, noOutside, poll } from "./outside.ts";
 import { alertsOnMail } from "../work/statements/alertMail.ts";
 import { DAY_MS } from "./thresholds.ts";
@@ -1416,8 +1417,13 @@ export const layer = Layer.effectDiscard(
  * it still holds, and nothing happens when it no longer does.
  */
 export const retell = Effect.fn("KinPulse.retell")(function* (orgId: KinOrgId, factKey: string) {
-  const sql = yield* SqlClient.SqlClient;
-  yield* sql`DELETE FROM kin_pulse_told WHERE org_id = ${orgId} AND fact_key = ${factKey}`;
-  yield* sql`UPDATE kin_pulse_facts SET woke_at = NULL
-    WHERE org_id = ${orgId} AND fact_key = ${factKey}`;
+  const again = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DELETE FROM kin_pulse_told WHERE org_id = ${orgId} AND fact_key = ${factKey}`;
+    yield* sql`UPDATE kin_pulse_facts SET woke_at = NULL
+      WHERE org_id = ${orgId} AND fact_key = ${factKey}`;
+  });
+  const log = yield* Effect.serviceOption(ToldAgain);
+  if (Option.isSome(log)) log.value.push(again);
+  yield* again;
 });

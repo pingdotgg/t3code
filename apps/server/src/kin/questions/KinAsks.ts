@@ -41,6 +41,7 @@ import { KinEventQueue } from "../lead/KinEventQueue.ts";
 import { mayReadChat, turnAsker } from "../lead/Audience.ts";
 import { OUTSIDE_ASK, outsideStamp, stampEvent, storedStamp } from "../lead/OutsideContent.ts";
 import { answerFromWords } from "./answerFromWords.ts";
+import { ToldAgain, type TellAgain } from "../pulse/toldAgain.ts";
 import { ownerLevel } from "../people/KinAccess.ts";
 import { holdFor } from "../triggers/quietHold.ts";
 import { hoursStartAfter } from "../triggers/quietHours.ts";
@@ -1146,13 +1147,17 @@ const make = Effect.gen(function* () {
     }
     // Hide this ask from a plan's own record-close moot hook. Roll back that reservation if stale.
     const plan = sealed?.plan;
+    // What a stale run tells again is rolled back with it: it is told again after.
+    const toldAgain: Array<TellAgain> = [];
     const ran =
       input.via === "tap" && plan !== undefined
         ? yield* sql
             .withTransaction(
               Effect.gen(function* () {
                 yield* beginEnding(row, "answered");
-                const outcome = yield* input.run(plan, input.checkedSent);
+                const outcome = yield* input
+                  .run(plan, input.checkedSent)
+                  .pipe(Effect.provideService(ToldAgain, toldAgain));
                 if (outcome.refused === true || isStalePlan(outcome)) {
                   const text = `This changed since the card was made: ${outcome.text}`.slice(
                     0,
@@ -1171,6 +1176,7 @@ const make = Effect.gen(function* () {
             )
         : undefined;
     if (ran !== undefined && "_tag" in ran) {
+      for (const again of toldAgain) yield* again;
       // Distinct from a moot: the card was asked, and its tap found its record changed.
       yield* end(row, "stale", now, {
         title: "Nothing was done",
