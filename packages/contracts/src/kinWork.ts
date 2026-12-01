@@ -645,6 +645,8 @@ export const KinListStateCounts = Schema.Struct({
   all: NonNegativeInt,
   states: Schema.Array(Schema.Struct({ state: KinRecordState, count: NonNegativeInt })),
   late: NonNegativeInt,
+  /** Expenses only: Paid ones whose money left this month, as Money's spent counts them. */
+  thisMonth: Schema.optional(NonNegativeInt),
 });
 export type KinListStateCounts = typeof KinListStateCounts.Type;
 

@@ -62,6 +62,7 @@ import { milestoneLinks, principalText } from "./projectSpine.ts";
 import { keyNamedFor, personSeesRecord, sheetExtras } from "./recordComments.ts";
 import { movePage, nudge as nudgeHolder } from "./workMoves.ts";
 import { bankMatches } from "./bankMatches.ts";
+import { dayIn, monthOf, shiftMonth } from "./money.ts";
 import { findBankList } from "./statements/bankList.ts";
 import { checkedFrom, dealFor, dealLink, theirsHolder } from "./promises.ts";
 import { isBuiltIn, listDef, listEntryFor, unknownList } from "./registers.ts";
@@ -679,18 +680,33 @@ const tabCounts = Effect.fn("KinWork.tabCounts")(function* (
 ) {
   const records = yield* KinRecords;
   const def = yield* listDef(orgId, list).pipe(workFailure);
-  const { states: _states, open: _open, late: _late, ...rest } = filter;
-  const count = (narrow: Pick<QueryInput, "states" | "late">) =>
+  // A tab is a state, late, or for Expenses this month's spending: none keeps another's window.
+  const { states: _states, open: _open, late: _late, spent: _spent, ...rest } = filter;
+  const count = (narrow: Pick<QueryInput, "states" | "late" | "spent">) =>
     records
       .query(orgId, { ...rest, ...narrow, offset: 0, limit: 1 })
       .pipe(Effect.map((page) => page.total));
+  const thisMonth = list === "expenses" ? yield* monthWindow(orgId, filter.at ?? 0) : undefined;
   return {
     all: yield* count({}),
     states: yield* Effect.forEach(def?.states ?? [], (state) =>
       count({ states: [state] }).pipe(Effect.map((n) => ({ state, count: n }))),
     ),
     late: yield* count({ late: true }),
+    ...(thisMonth === undefined
+      ? {}
+      : { thisMonth: yield* count({ states: ["done"], spent: thisMonth }) }),
   };
+});
+
+/** This month in the owner's zone, as a spent window: what Expenses' month tab asks. */
+const monthWindow = Effect.fn("KinWork.monthWindow")(function* (orgId: KinOrgId, at: number) {
+  const zone = yield* ownerZone(orgId).pipe(workFailure);
+  const month = monthOf(dayIn(at, zone));
+  const first = `${month}-01`;
+  const fromAt = endOfDay(first, zone) - DAY_MS + 1;
+  const toAt = endOfDay(`${shiftMonth(month, 1)}-01`, zone) - DAY_MS + 1;
+  return { from: first, to: dayIn(toAt - 1, zone), fromAt, toAt };
 });
 
 /** Per client: how many entries, what is owed, and of that what is overdue as Money counts it. */

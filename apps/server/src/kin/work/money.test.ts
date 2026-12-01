@@ -8415,6 +8415,55 @@ describe("money answers", () => {
       }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("an expenses list counts each tab, this month's as Money's spent counts it", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      yield* TestClock.setTime(Date.parse("2026-10-25T06:00:00.000Z"));
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at, access)
+        VALUES ('meera', ${orgId}, 'meera', 'Meera', ${at}, 'co_owner')`;
+      yield* defined(3, { template: "expenses" });
+      const records = yield* KinRecords.KinRecords;
+      const spend = (key: string, day: string, state: "open" | "done", fields = {}) =>
+        records.create(orgId, system, {
+          owner,
+          originKey: key,
+          list: "expenses",
+          title: `Invented ${key}`,
+          state,
+          amount: inr(1_000),
+          dateAt: on(day),
+          fields,
+        });
+      yield* spend("rent", "2026-10-01", "done");
+      yield* spend("fonts", "2026-10-12", "done");
+      yield* spend("august", "2026-09-28", "done");
+      yield* spend("unpaid", "2026-10-20", "open");
+      // Paid by a partner and not paid back: it hasn't left the company, so not this month's.
+      yield* spend("owed", "2026-10-03", "done", { fundedBy: "person:meera" });
+      const page = yield* OwnerWork.list(people, {
+        orgId,
+        list: "expenses",
+        states: ["done"],
+        kept: true,
+        spentFrom: "2026-10-01",
+        spentTo: "2026-10-31",
+        stateCounts: true,
+      });
+      assert.deepStrictEqual(page.stateCounts, {
+        all: 5,
+        states: [
+          { state: "open", count: 1 },
+          { state: "done", count: 4 },
+          { state: "dropped", count: 0 },
+        ],
+        late: 0,
+        thisMonth: page.total,
+      });
+      assert.strictEqual(page.total, 2);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect(
     "count what partners are owed as going out, and their expenses in runway only once repaid",
     () =>
