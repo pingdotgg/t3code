@@ -275,14 +275,15 @@ export function CloudVoiceConfiguration({
           provider: "custom",
           environmentId: id,
           model: model.trim(),
-          endpoint: endpoint.trim(),
+          // The grant must equal the stored URL, which keeps its old spelling when only a slash changed.
+          endpoint: endpointChanged ? endpoint.trim() : savedEndpoint,
         }
       : routed && isModelId(model)
         ? { kind: "cloud", provider: "openrouter", environmentId: id, model }
         : { kind: "cloud", provider: provider as "openai" | "xai", environmentId: id };
   const enable = () => chooseAudioDestination(destination());
-  // A changed URL clears the saved key on the server, so the user must enter it again.
-  const endpointNeedsKey = endpointChanged && credential === undefined;
+  // A changed URL clears the saved key on the server, even a kept reference, so a new one is needed.
+  const endpointNeedsKey = endpointChanged && !keyChanged;
   const canSubmit = routed
     ? modelChosen &&
       endpointReady &&
