@@ -250,6 +250,21 @@ describe("document preview contents", () => {
     );
   });
 
+  it("shows LibreOffice superscript and subscript runs raised or lowered with \\up and \\dn", () => {
+    // LibreOffice Writer writes x² and H₂O as \up and \dn with an \updnprop destination, not \super.
+    const source = String.raw`{\rtf1\ansi{\pard x}{{\*\updnprop8000}\up8
+2}{
+ and H}{{\*\updnprop8000}\dn2
+2}{
+O, then {\up0 level} again.}
+\par}`;
+    const result = openRtf(bytes(source));
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>x<sup>2</sup> and H<sub>2</sub>O, then level again.<br></p>",
+    );
+  });
+
   it("keeps RTF footnotes after blank source lines", () => {
     const source = String.raw`{\rtf1 A{\super\chftn}{\*${"\r\n".repeat(40)}\footnote\pard{\super\chftn} Comment.}B}`;
     const result = openRtf(bytes(source));
@@ -851,6 +866,18 @@ Third}`;
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]!.html).toBe(
       "<p>A <span><strong><em><u><s>styled</s></u></em></strong></span> <span>plain</span></p>",
+    );
+  });
+
+  it("resets bold inside an ODT span styled at normal weight", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="B" style:family="text"><style:text-properties fo:font-weight="bold"/></style:style><style:style style:name="N" style:family="text"><style:text-properties fo:font-weight="normal"/></style:style><style:style style:name="I" style:family="text"><style:text-properties fo:font-style="italic"/></style:style></office:automatic-styles><office:body><office:text><text:p><text:span text:style-name="B">Bold <text:span text:style-name="N">normal</text:span> <text:span text:style-name="I">inherited</text:span> bold</text:span></text:p></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p><span><strong>Bold <span data-odf-normal-weight>normal</span> <span><em>inherited</em></span> bold</strong></span></p>",
     );
   });
 

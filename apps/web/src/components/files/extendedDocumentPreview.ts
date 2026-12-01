@@ -93,7 +93,7 @@ function odfStyleHidden(
   return undefined;
 }
 // Writer saves bold, italic, underline and strikethrough as character style properties, like RTF's \b, \i, \ul and \strike.
-function odfStyleMarks(styles: Map<string, XmlNode>, name = ""): string[] {
+function odfStyleMarks(styles: Map<string, XmlNode>, name = "") {
   const found: Partial<Record<string, string>> = {};
   let style = styles.get(`auto\ntext\n${name}`) ?? styles.get(`common\ntext\n${name}`);
   for (const seen = new Set<XmlNode>(); style && !seen.has(style);) {
@@ -109,12 +109,13 @@ function odfStyleMarks(styles: Map<string, XmlNode>, name = ""): string[] {
     style = styles.get(`common\ntext\n${style.attrs["style:parent-style-name"] ?? ""}`);
   }
   const on = (key: string) => !!found[key] && found[key] !== "none" && found[key] !== "normal";
-  return [
+  const marks = [
     ...(/^(?:bold|[6-9]00)$/.test(found["fo:font-weight"] ?? "") ? ["strong"] : []),
     ...(on("fo:font-style") ? ["em"] : []),
     ...(on("style:text-underline-style") ? ["u"] : []),
     ...(on("style:text-line-through-style") ? ["s"] : []),
   ];
+  return { marks, normalWeight: /^(?:normal|400)$/.test(found["fo:font-weight"] ?? "") };
 }
 // Writer recomputes hidden-text and hidden-paragraph fields from text:condition on load and ignores
 // the saved text:is-hidden, so only a literal condition can be decided here; others stay undecided.
@@ -282,9 +283,11 @@ async function odfHtml(
   const tag =
     Number.isSafeInteger(level) && level >= 1 ? `h${Math.min(level, 6)}` : tags[node.name];
   if (!tag || (tag === "span" && childHidden)) return children;
-  const content = (
-    node.name === "text:span" ? odfStyleMarks(listStyles, node.attrs["text:style-name"]) : []
-  ).reduceRight((html, mark) => `<${mark}>${html}</${mark}>`, children);
+  const { marks, normalWeight } =
+    node.name === "text:span"
+      ? odfStyleMarks(listStyles, node.attrs["text:style-name"])
+      : { marks: [], normalWeight: false };
+  const content = marks.reduceRight((html, mark) => `<${mark}>${html}</${mark}>`, children);
   const count =
     tag === "tr"
       ? repeat(node.attrs["table:number-rows-repeated"], TABLE_PREVIEW_MAX_ROWS)
@@ -309,6 +312,7 @@ async function odfHtml(
     if (node.attrs["xml:id"]) listEnds.set(node.attrs["xml:id"], last);
   }
   let attributes = start === undefined ? "" : ` ${tag === "ol" ? "start" : "value"}="${start}"`;
+  if (normalWeight) attributes += " data-odf-normal-weight";
   const format = numberingLevel?.attrs["style:num-format"] ?? "";
   if (/^[aAiI]$/.test(format)) attributes += ` type="${format}"`;
   // Spans on repeated cells or rows would multiply past the preview's table limits.
@@ -937,6 +941,9 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       else if (word === "super") state.script = "sup";
       else if (word === "sub") state.script = "sub";
       else if (word === "nosupersub") state.script = null;
+      // \up and \dn raise or lower by half-points; LibreOffice writes them for x² and H₂O.
+      else if (word === "up" || word === "dn")
+        state.script = arg === 0 ? null : word === "up" ? "sup" : "sub";
       else if (word === "deleted") state.deleted = arg !== 0;
       else if (word === "v") state.hiddenText = arg !== 0;
       // \intbl is a paragraph property, so it lasts until \pard resets the paragraph.

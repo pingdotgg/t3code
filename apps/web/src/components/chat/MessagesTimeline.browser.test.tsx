@@ -1580,6 +1580,48 @@ describe("MessagesTimeline messages", () => {
     }
   });
 
+  it("dismisses the minimap preview card on Escape while keeping focus on the jump button", async () => {
+    await using screen = await renderTimeline(
+      [0, 1, 2].flatMap((i) => [
+        message(`Question ${i}`, {}, `user-${i}`),
+        message(`Answer ${i}`, { role: "assistant" }, `assistant-${i}`),
+      ]),
+    );
+    const minimap = screen.getByTestId("timeline-minimap");
+    const jumpButton = minimap.getByRole("button", { name: /^Jump to message:/ });
+    await expect.element(jumpButton).toBeVisible();
+
+    const escapes: Array<{ target: "pane" | "window"; defaultPrevented: boolean }> = [];
+    const listeners = new AbortController();
+    using _cleanup = { [Symbol.dispose]: () => listeners.abort() };
+    const onEscape = (target: "pane" | "window") => (e: KeyboardEvent) => {
+      if (e.key === "Escape") escapes.push({ target, defaultPrevented: e.defaultPrevented });
+    };
+    const opts = { signal: listeners.signal };
+    minimap.element().parentElement!.addEventListener("keydown", onEscape("pane"), opts);
+    window.addEventListener("keydown", onEscape("window"), opts);
+
+    await act(() => {
+      (jumpButton.element() as HTMLElement).focus();
+    });
+    await expect.element(jumpButton).toHaveFocus();
+    const previewCard = jumpButton.getByText(/^Question \d$/);
+    await expect.element(previewCard).toBeVisible();
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(previewCard).not.toBeInTheDocument();
+    await expect.element(jumpButton).toHaveFocus();
+    await vi.waitFor(() => expect(escapes).toEqual([]));
+
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() =>
+      expect(escapes).toEqual([
+        { target: "pane", defaultPrevented: false },
+        { target: "window", defaultPrevented: false },
+      ]),
+    );
+  });
+
   it("preserves XML-like tags and comparisons in user messages as text", async () => {
     const source = [
       'Without reading a file, do you have <global-agent-instructions scope="workspace">',

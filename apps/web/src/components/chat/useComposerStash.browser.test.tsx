@@ -20,6 +20,16 @@ import {
 import { BackgroundThreadContext } from "./backgroundThread";
 import { ToastProvider, toastManager } from "../ui/toast";
 import { useComposerStash } from "./useComposerStash";
+import { fileContextReference } from "../../lib/composerContextRecords";
+import {
+  collectInlineContextIds,
+  formatInlineContextReference,
+} from "../../lib/composerContextReferences";
+
+vi.mock(import("../../lib/attachmentUploadQueue"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  verifyStashedAttachmentUpload: async () => ({ status: "verified" as const }),
+}));
 
 type StashInput = Parameters<typeof useComposerStash>[0];
 
@@ -565,4 +575,71 @@ it("leaves the stash and focus alone on Mod+S while a dialog or context menu is 
       "Saved prompt",
     ]);
   });
+});
+
+it("restores a stashed prompt without a chip for a file the composer already holds", async () => {
+  const target = DraftId.make("stash-restore-duplicate-file");
+  using _draft = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const environmentId = EnvironmentId.make("stash-env");
+  const held = {
+    type: "file" as const,
+    id: "held-report",
+    name: "report.pdf",
+    mimeType: "application/pdf",
+    sizeBytes: 4,
+    file: new File(["%PDF"], "report.pdf", { type: "application/pdf" }),
+  };
+  useComposerDraftStore.getState().addFiles(target, [held], { appendReference: true });
+  usePromptStashStore.getState().stashEntry({
+    id: "stash-with-duplicate-file",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    prompt: `Summarise ${formatInlineContextReference(
+      fileContextReference({ ...held, id: "stashed-report", file: null }),
+    )} please`,
+    attachments: [],
+    files: [
+      {
+        id: "stashed-report",
+        name: "report.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 4,
+        attachmentId: "uploaded-report",
+        environmentId,
+      },
+    ],
+    droppedImageNames: [],
+  });
+  const promptRef = { current: useComposerDraftStore.getState().getComposerDraft(target)!.prompt };
+  const input: StashInput = {
+    ...queuedEditInput(target, promptRef),
+    readAttachmentDraft: () => ({
+      images: [],
+      files: useComposerDraftStore.getState().getComposerDraft(target)!.files,
+    }),
+  };
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <RestoreHarness input={input} />
+    </ToastProvider>,
+  );
+
+  await act(() => {
+    screen.container.querySelector("button")!.click();
+  });
+
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries).toEqual([]);
+  });
+  const draft = useComposerDraftStore.getState().getComposerDraft(target)!;
+  const chipIds = collectInlineContextIds(draft.prompt);
+  const fileIds = new Set(draft.files.map((file) => `file_${file.id}`));
+  expect(chipIds.filter((id) => !fileIds.has(id))).toEqual([]);
 });
