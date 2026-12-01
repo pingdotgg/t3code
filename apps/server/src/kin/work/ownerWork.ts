@@ -62,7 +62,7 @@ import { milestoneLinks, principalText } from "./projectSpine.ts";
 import { keyNamedFor, personSeesRecord, sheetExtras } from "./recordComments.ts";
 import { movePage, nudge as nudgeHolder } from "./workMoves.ts";
 import { checkedFrom, dealFor, dealLink, theirsHolder } from "./promises.ts";
-import { isBuiltIn, listDef, listEntryFor, unknownList } from "./registers.ts";
+import { isBankRegister, isBuiltIn, listDef, listEntryFor, unknownList } from "./registers.ts";
 import { type AssignNotice, movedNotices, tellOnTasks, toldWhenBack } from "./assignNotices.ts";
 import { teamAgent as theTeamAgent } from "../lead/LeadAccess.ts";
 import {
@@ -320,8 +320,11 @@ const cansOf = Effect.fn("KinWork.cansOf")(function* (
   entries: ReadonlyArray<CanEntry>,
 ) {
   const defs = new Map<string, Effect.Success<ReturnType<typeof listDef>>>();
-  for (const registerId of new Set(entries.map((entry) => entry.registerId)))
+  const banks = new Set<string>();
+  for (const registerId of new Set(entries.map((entry) => entry.registerId))) {
     defs.set(registerId, yield* listDef(orgId, registerId).pipe(workFailure));
+    if (yield* isBankRegister(orgId, registerId).pipe(workFailure)) banks.add(registerId);
+  }
   const known = entries.flatMap((entry) => {
     const def = defs.get(entry.registerId);
     return def === undefined ? [] : [{ ...entry, states: def.states }];
@@ -350,7 +353,7 @@ const cansOf = Effect.fn("KinWork.cansOf")(function* (
           !samePrincipal(entry.owner, { _tag: "person", personId: viewer.person.personId }),
         mark: edits,
         unmark: edits,
-        share: !UNSHARED.has(entry.registerId),
+        share: !UNSHARED.has(entry.registerId) && !banks.has(entry.registerId),
         confirm: edits && !entry.confirmed && entry.state !== "dropped",
         repeat: entry.registerId === "work",
         links: edits,
@@ -1790,14 +1793,22 @@ export const share = Effect.fn("KinWork.share")(function* (
       Effect.forEach([...new Set(input.keys)], (key) =>
         found(input.orgId, { key }).pipe(
           Effect.flatMap((row) =>
-            UNSHARED.has(row.registerId)
-              ? Effect.fail(
-                  new KinChatError({
-                    reason: "invalid_state",
-                    message: `${key.slice(0, 40)} isn't shared on its own: tasks, docs and list entries are.`,
-                  }),
-                )
-              : records.update(input.orgId, ownerWriter(person), key, { team: input.shared }),
+            Effect.gen(function* () {
+              // The bank's lines are the owner level's alone, however its list is named.
+              if (yield* isBankRegister(input.orgId, row.registerId))
+                return yield* new KinChatError({
+                  reason: "invalid_state",
+                  message: `${key.slice(0, 40)} is a bank line: those stay with the owner and co-owners.`,
+                });
+              if (UNSHARED.has(row.registerId))
+                return yield* new KinChatError({
+                  reason: "invalid_state",
+                  message: `${key.slice(0, 40)} isn't shared on its own: tasks, docs and list entries are.`,
+                });
+              return yield* records.update(input.orgId, ownerWriter(person), key, {
+                team: input.shared,
+              });
+            }),
           ),
         ),
       ),

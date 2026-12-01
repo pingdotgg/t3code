@@ -326,10 +326,9 @@ export const gatherFacts = Effect.fn("KinDocFacts.gather")(function* (
       );
       continue;
     }
-    // Bank transactions may live in a list the owner kept before Kin made its own.
+    // The bank's rows are in its marked list, which may be one the owner kept before Kin made its own.
     const list =
-      (yield* listDef(orgId, source.list)) ??
-      (source.list === BANK_LIST ? yield* findBankList(orgId) : undefined);
+      source.list === BANK_LIST ? yield* findBankList(orgId) : yield* listDef(orgId, source.list);
     // A list the org doesn't keep has no entries that month: an empty table, not a missing one.
     if (list === undefined) {
       tables.set(input.name, []);

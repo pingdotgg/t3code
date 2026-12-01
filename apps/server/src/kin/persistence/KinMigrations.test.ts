@@ -33,6 +33,7 @@ import { billPhotoPreviewId } from "../work/billPhotoForModel.ts";
 import CardTapDeliveries from "./migrations/K237_CardTapDeliveries.ts";
 
 import { assert, describe, it } from "@effect/vitest";
+import { KinOrgId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -2214,6 +2215,11 @@ describe("Kin migrations", () => {
         // The removed-rule migrations read mail rules, absent in this cut-down database.
         yield* sql`CREATE TABLE kin_mail_rules (org_id TEXT, rule_id TEXT, state TEXT,
           updated_at INTEGER, monthly_cap INTEGER NOT NULL CHECK (monthly_cap BETWEEN 1 AND 1000))`;
+        // K251 marks the bank's list among the company's lists, by name or by its rows.
+        yield* sql`CREATE TABLE kin_registers (org_id TEXT, register_id TEXT, name TEXT,
+          built_in INTEGER NOT NULL DEFAULT 0, archived_at INTEGER, definition_json TEXT)`;
+        yield* sql`CREATE TABLE kin_records (org_id TEXT, register_id TEXT, origin_key TEXT,
+          created_at INTEGER)`;
         for (const [id, name] of kinMigrations.filter(([id]) => id <= 235))
           yield* sql`INSERT INTO kin_sql_migrations (migration_id, name) VALUES (${id}, ${name})`;
         yield* sql`INSERT INTO kin_bill_reads (org_id, sha256, attachment_id, chat_id, message_id, name,
@@ -3045,12 +3051,173 @@ describe("Kin migrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
+  it.effect("K251 marks each company's bank list once, the one the bank resolved to by name", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`DROP INDEX kin_registers_bank_register`;
+      yield* sql`ALTER TABLE kin_registers DROP COLUMN bank_register`;
+      yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id >= 251`;
+      const lists: ReadonlyArray<readonly [string, string, string, number | null]> = [
+        // A live adopted list wins over Kin's own archived one, whatever its case and spaces.
+        ["adopted", "bank_transactions", "Bank transactions", 5],
+        ["adopted", "imported", "  bank TRANSACTIONS ", null],
+        // Kin's own list wins over another live list by the name.
+        ["canonical", "bank_transactions", "Bank transactions", null],
+        ["canonical", "aaa_ledger", "Bank transactions", null],
+        // A lone archived one is still the bank.
+        ["archived", "old_ledger", "Bank Transactions", 5],
+        // No list by the name: nothing marked.
+        ["none", "ledger", "Ledger", null],
+      ];
+      for (const org of new Set(lists.map(([org]) => org)))
+        yield* sql`INSERT INTO kin_orgs (org_id, name, created_at) VALUES (${org}, ${org}, 1)`;
+      for (const [index, [org, id, name, archivedAt]] of lists.entries())
+        yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, built_in,
+          created_at, archived_at) VALUES (${org}, ${id}, ${name}, ${`P${index}`}, 0, 1, ${archivedAt})`;
+      const marks = sql<{ org: string; id: string }>`SELECT org_id AS org, register_id AS id
+        FROM kin_registers WHERE bank_register = 1 ORDER BY org_id`;
+      const expected = [
+        { org: "adopted", id: "imported" },
+        { org: "archived", id: "old_ledger" },
+        { org: "canonical", id: "bank_transactions" },
+      ];
+      assert.deepStrictEqual(yield* runKinMigrations(), [[251, "BankRegister"]]);
+      assert.deepStrictEqual(yield* marks, expected);
+      // One marked list a company: a second is refused.
+      const second = yield* Effect.exit(sql`UPDATE kin_registers SET bank_register = 1
+        WHERE org_id = 'canonical' AND register_id = 'aaa_ledger'`);
+      assert.isTrue(Exit.isFailure(second));
+      // Run again, it marks nothing more.
+      yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id >= 251`;
+      assert.deepStrictEqual(yield* runKinMigrations(), [[251, "BankRegister"]]);
+      assert.deepStrictEqual(yield* marks, expected);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "K251 marks by the bank rows a list holds when none bears the name, never a team list",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`DROP INDEX kin_registers_bank_register`;
+        yield* sql`ALTER TABLE kin_registers DROP COLUMN bank_register`;
+        yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id >= 251`;
+        const team = '{"team":true,"teamSince":0,"sensitive":false}';
+        const lists: ReadonlyArray<readonly [string, string, string, string | null]> = [
+          // Most statement or alert rows wins.
+          ["most", "aa_ledger", "Ledger A", null],
+          ["most", "bb_ledger", "Ledger B", null],
+          // A tie goes to the newest such row.
+          ["tie", "aa_ledger", "Ledger A", null],
+          ["tie", "bb_ledger", "Ledger B", null],
+          // The name still comes first, rows or not.
+          ["named", "aa_ledger", "Ledger A", null],
+          ["named", "bb_ledger", "Bank Transactions", null],
+          // A team list is the team's: by name, by Kin's own id, or by its rows.
+          ["team", "bank_transactions", "Bank transactions", team],
+          ["team", "aa_ledger", "Bank transactions", team],
+          ["team", "bb_ledger", "Ledger B", team],
+          // Rows of another origin are no evidence.
+          ["manual", "aa_ledger", "Ledger A", null],
+        ];
+        const rows: ReadonlyArray<readonly [string, string, string, number]> = [
+          ["most", "aa_ledger", "bank:a1", 1],
+          ["most", "aa_ledger", "alert:a2", 2],
+          ["most", "bb_ledger", "bank:b1", 1],
+          ["most", "bb_ledger", "bank:b2", 1],
+          ["most", "bb_ledger", "alert:b3", 1],
+          ["tie", "aa_ledger", "bank:a1", 9],
+          ["tie", "bb_ledger", "alert:b1", 5],
+          ["named", "aa_ledger", "bank:a1", 1],
+          ["team", "bb_ledger", "bank:b1", 1],
+          ["manual", "aa_ledger", "bank-credit:x", 1],
+          ["manual", "aa_ledger", "import:x", 1],
+        ];
+        for (const org of new Set(lists.map(([org]) => org)))
+          yield* sql`INSERT INTO kin_orgs (org_id, name, created_at) VALUES (${org}, ${org}, 1)`;
+        for (const [index, [org, id, name, definition]] of lists.entries())
+          yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, built_in,
+          created_at, definition_json)
+          VALUES (${org}, ${id}, ${name}, ${`P${index}`}, 0, 1, ${definition ?? "{}"})`;
+        for (const [index, [org, id, origin, at]] of rows.entries())
+          yield* sql`INSERT INTO kin_records (org_id, record_id, register_id, key, title, owner_kind,
+          owner_id, created_by_kind, created_by_id, origin_key, created_at, updated_at)
+          VALUES (${org}, ${`R${index}`}, ${id}, ${`R-${index}`}, 'Invented row', 'person',
+            'fixture-owner', 'person', 'fixture-owner', ${origin}, ${at}, ${at})`;
+        assert.deepStrictEqual(yield* runKinMigrations(), [[251, "BankRegister"]]);
+        assert.deepStrictEqual(
+          yield* sql`SELECT org_id AS org, register_id AS id FROM kin_registers
+          WHERE bank_register = 1 ORDER BY org_id`,
+          [
+            { org: "most", id: "bb_ledger" },
+            { org: "named", id: "bb_ledger" },
+            { org: "tie", id: "aa_ledger" },
+          ],
+        );
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("K251 and Kin's first adoption take the same lists by the bank's name", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const { bankListToBe } = yield* Effect.promise(
+        () => import("../work/statements/bankList.ts"),
+      );
+      const { presetDefinition } = yield* Effect.promise(() => import("../work/registers.ts"));
+      const preset = presetDefinition("expenses", "INR");
+      const shapes: ReadonlyArray<
+        readonly [
+          string,
+          { builtIn?: number; archived?: number; team?: boolean; kinsTeam?: true },
+          boolean,
+        ]
+      > = [
+        ["plain", {}, true],
+        ["archived", { archived: 5 }, true],
+        ["not-team", { team: false }, true],
+        ["team", { team: true }, false],
+        ["archived-team", { team: true, archived: 5 }, false],
+        ["built-in", { builtIn: 1 }, false],
+        // A team-shaped list with Kin's own id is no more the bank than any team list.
+        ["beside-kins-team", { kinsTeam: true }, true],
+      ];
+      for (const [org, shape] of shapes) {
+        yield* sql`INSERT INTO kin_orgs (org_id, name, created_at) VALUES (${org}, ${org}, 1)`;
+        const definition = JSON.stringify(
+          shape.team === undefined ? preset : { ...preset, team: shape.team, teamSince: 0 },
+        );
+        yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, built_in,
+          created_at, archived_at, definition_json) VALUES (${org}, 'ledger', 'Bank transactions',
+          'LDG', ${shape.builtIn ?? 0}, 1, ${shape.archived ?? null}, ${definition})`;
+        if (shape.kinsTeam)
+          yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, built_in,
+            created_at, definition_json) VALUES (${org}, 'bank_transactions', 'Kin ledger', 'BNK',
+            0, 1, ${JSON.stringify({ ...preset, team: true, teamSince: 0 })})`;
+      }
+      const runtime: Array<boolean> = [];
+      for (const [org] of shapes)
+        runtime.push((yield* bankListToBe(KinOrgId.make(org)))?.id === "ledger");
+      yield* sql`DROP INDEX kin_registers_bank_register`;
+      yield* sql`ALTER TABLE kin_registers DROP COLUMN bank_register`;
+      yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id >= 251`;
+      yield* runKinMigrations();
+      const migrated: Array<boolean> = [];
+      for (const [org] of shapes)
+        migrated.push(
+          (yield* sql`SELECT 1 FROM kin_registers WHERE org_id = ${org}
+            AND register_id = 'ledger' AND bank_register = 1`).length === 1,
+        );
+      const expected = shapes.map(([, , taken]) => taken);
+      assert.deepStrictEqual([runtime, migrated], [expected, expected]);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("K250 upgrades a K249-shaped database and preserves a promised default", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* sql`DROP TABLE kin_asks`;
       yield* sql`ALTER TABLE kin_messages DROP COLUMN ask_ref_json`;
-      yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id = 250`;
+      yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id >= 250`;
       yield* sql`INSERT INTO kin_orgs (org_id, name, created_at) VALUES ('tidewater', 'Tidewater Freight', 1)`;
       yield* sql`INSERT INTO kin_questions
         (org_id, question_id, agent_id, person_id, chat_id, kind, question, default_label, safe,
@@ -3059,15 +3226,21 @@ describe("Kin migrations", () => {
           'File it', 1, 1, 2, 2, 'open')`;
       const legacy = sql`SELECT * FROM kin_questions`;
       const before = yield* legacy;
-      assert.deepStrictEqual(yield* runKinMigrations(), [[250, "Asks"]]);
+      assert.deepStrictEqual(yield* runKinMigrations(), [
+        [250, "Asks"],
+        [251, "BankRegister"],
+      ]);
       assert.deepStrictEqual(yield* legacy, before);
       assert.isEmpty(yield* sql`SELECT 1 FROM kin_asks`);
       assert.lengthOf(
         yield* sql`SELECT 1 FROM pragma_table_info('kin_messages') WHERE name = 'ask_ref_json'`,
         1,
       );
-      yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id = 250`;
-      assert.deepStrictEqual(yield* runKinMigrations(), [[250, "Asks"]]);
+      yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id >= 250`;
+      assert.deepStrictEqual(yield* runKinMigrations(), [
+        [250, "Asks"],
+        [251, "BankRegister"],
+      ]);
       assert.deepStrictEqual(yield* legacy, before);
     }).pipe(Effect.provide(layer)),
   );

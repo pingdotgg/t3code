@@ -21,6 +21,7 @@ import {
   KinMemberId,
   KinMessageId,
   KinFinanceRpcs,
+  type KinListDefinition,
   KinOrgId,
   KinPersonId,
   KinRecordId,
@@ -110,6 +111,7 @@ import { comment } from "./workComments.ts";
 import * as WorkComments from "./workComments.ts";
 import * as WorkStream from "./workStream.ts";
 import { defineList, proposalFor, presetDefinition, presetList } from "./registers.ts";
+import { ensureBankList, findBankList } from "./statements/bankList.ts";
 import { KinChatHub } from "../chat/KinChatHub.ts";
 import * as ChatHub from "../chat/KinChatHub.ts";
 import { agentChanges, ownerLevelUndoAgentChange } from "../lead/agentChanges.ts";
@@ -5591,6 +5593,299 @@ it.effect(
         ["Juniper Cold Chain private project", false, false],
       ]);
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "an adopted bank list stays the owner's: a lead or teammate gets no row and no count",
+  () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      const [rhea, zoya] = [owner, mate];
+      yield* places(1, 1, 0);
+      // The owner's own list by that name, adopted as the bank register (`ensureBankList`).
+      yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, built_in,
+        created_at, definition_json)
+      VALUES (${orgId}, 'imported_bank', 'Bank transactions', 'IMB', 0, 0, ${JSON.stringify({
+        ...presetDefinition("expenses", "INR"),
+        sensitive: true,
+      })})`;
+      assert.strictEqual((yield* ensureBankList(orgId, 0)).id, "imported_bank");
+      const led = yield* ownerTask("Invented project Zoya leads", {
+        list: "projects",
+        owner: { _tag: "person", personId: mateId },
+      });
+      const inLed = yield* ownerTask("Invented bank line in a led project", {
+        list: "imported_bank",
+        projectId: led.recordId,
+      });
+      const shared = yield* ownerTask("Invented bank line shared with the team", {
+        list: "imported_bank",
+        team: true,
+      });
+      const reach = Effect.gen(function* () {
+        // Refused or empty: either way, no row and no count reaches them.
+        const page = yield* OwnerWork.list([zoya], { orgId, list: "imported_bank" }).pipe(
+          Effect.orElseSucceed(() => ({ records: [], total: 0 })),
+        );
+        const opened = [];
+        for (const one of [inLed, shared])
+          opened.push(
+            Exit.isSuccess(yield* Effect.exit(OwnerWork.get([zoya], { orgId, key: one.key }))),
+          );
+        return [page.records.length, page.total, opened];
+      });
+      // A lead with Money off: not their project's bank line, nor its count.
+      assert.deepStrictEqual(yield* reach, [0, 0, [false, false]]);
+      // With Money on, the team's money lists still never hold the bank.
+      yield* places(1, 1, 1);
+      assert.deepStrictEqual(yield* reach, [0, 0, [false, false]]);
+      // The owner reads both.
+      const own = yield* OwnerWork.list([rhea], { orgId, list: "imported_bank" });
+      assert.strictEqual(own.total, 2);
+    }).pipe(Effect.provide(layer)),
+);
+
+// The bank register is a mark Kin sets when it makes or adopts the list, not the list's name.
+const ledger = (id: string, name: string) =>
+  defineList(
+    orgId,
+    {
+      _tag: "new",
+      id,
+      name,
+      prefix: id === "review_ledger" ? "RVW" : "OTH",
+      definition: { ...presetDefinition("expenses", "INR"), sensitive: false },
+    },
+    0,
+  );
+const marked = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  return (yield* sql<{ id: string }>`SELECT register_id AS id FROM kin_registers
+    WHERE org_id = ${orgId} AND bank_register = 1`).map((one) => one.id);
+});
+
+it.effect("renaming an adopted bank list keeps its rows the owner's", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    yield* places(1, 1, 0);
+    yield* ledger("review_ledger", "Bank transactions");
+    const bank = yield* ensureBankList(orgId, 0);
+    const project = yield* ownerTask("Invented project Zoya leads", {
+      list: "projects",
+      owner: { _tag: "person", personId: mateId },
+    });
+    yield* ownerTask("Invented bank line", { list: bank.id, projectId: project.recordId });
+    const read = OwnerWork.list([mate], { orgId, list: bank.id, totalsBy: "none" }).pipe(
+      Effect.map((page) => page.total),
+    );
+    assert.strictEqual(yield* read, 0);
+    yield* OwnerMoney.updateList([owner], {
+      orgId,
+      list: bank.id,
+      rev: bank.rev,
+      name: "Prior ledger",
+    });
+    // Renamed, it is still the bank: still the owner's alone, and still the one Kin reads.
+    assert.strictEqual(yield* read, 0);
+    assert.strictEqual((yield* findBankList(orgId))?.id, bank.id);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a list that only shares the bank's name is an ordinary list", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    yield* places(1, 1, 1);
+    const bank = yield* ensureBankList(orgId, 0);
+    // Made by Kin where the company keeps none: the canonical list, marked.
+    assert.deepStrictEqual([bank.id, yield* marked], ["bank_transactions", ["bank_transactions"]]);
+    yield* ledger("review_ledger", "Bank transactions");
+    assert.strictEqual((yield* findBankList(orgId))?.id, bank.id);
+    yield* ownerTask("Invented normal row", { list: "review_ledger", team: true });
+    assert.strictEqual((yield* OwnerWork.list([mate], { orgId, list: "review_ledger" })).total, 1);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a team list by the bank's name is never taken as the bank", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    yield* places(1, 1, 1);
+    yield* ledger("review_ledger", "Bank transactions");
+    const def = (yield* OwnerMoney.lists([owner], { orgId })).lists.find(
+      (one) => one.list === "review_ledger",
+    )!;
+    yield* OwnerMoney.updateList([owner], { orgId, list: def.list, rev: def.rev, team: true });
+    yield* ownerTask("Invented team row", { list: "review_ledger" });
+    // Kin makes its own instead, and the team keeps what it had.
+    assert.strictEqual((yield* ensureBankList(orgId, 0)).id, "bank_transactions");
+    assert.deepStrictEqual(yield* marked, ["bank_transactions"]);
+    assert.strictEqual((yield* OwnerWork.list([mate], { orgId, list: "review_ledger" })).total, 1);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("Kin marks the bank list it makes or adopts, and nothing unmarks or shares it", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    // Adopted: the owner's own list by the bank's name, marked as Kin takes it.
+    yield* ledger("review_ledger", "Bank transactions");
+    assert.deepStrictEqual(yield* marked, []);
+    const bank = yield* ensureBankList(orgId, 0);
+    assert.deepStrictEqual([bank.id, yield* marked], ["review_ledger", ["review_ledger"]]);
+    const line = yield* ownerTask("Invented bank line", { list: bank.id });
+    const refused = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      Effect.exit(effect).pipe(Effect.map(Exit.isFailure));
+    // Never a team list, nor a row shared on its own, by any route.
+    assert.isTrue(
+      yield* refused(
+        OwnerMoney.updateList([owner], { orgId, list: bank.id, rev: bank.rev, team: true }),
+      ),
+    );
+    assert.isTrue(
+      yield* refused(OwnerWork.share([owner], { orgId, keys: [line.key], shared: true })),
+    );
+    assert.isFalse((yield* OwnerWork.get([owner], { orgId, key: line.key })).can?.share);
+    // A rename and an archive leave the mark; a later list by the old name isn't the bank.
+    const renamed = yield* OwnerMoney.updateList([owner], {
+      orgId,
+      list: bank.id,
+      rev: bank.rev,
+      name: "Prior ledger",
+      archived: true,
+    });
+    yield* ledger("other_ledger", "Bank transactions");
+    assert.deepStrictEqual(yield* marked, ["review_ledger"]);
+    assert.strictEqual((yield* ensureBankList(orgId, 0)).id, "review_ledger");
+    assert.strictEqual(renamed.list, "review_ledger");
+    // That ordinary list may be opened to the team like any other.
+    const other = (yield* OwnerMoney.lists([owner], { orgId })).lists.find(
+      (one) => one.list === "other_ledger",
+    )!;
+    assert.isFalse(
+      yield* refused(
+        OwnerMoney.updateList([owner], { orgId, list: "other_ledger", rev: other.rev, team: true }),
+      ),
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("K251 marks a renamed list by the bank rows it holds, so a lead reads none of them", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    yield* places(1, 1, 0);
+    yield* defineList(
+      orgId,
+      {
+        _tag: "new",
+        id: "review_ledger",
+        name: "Prior ledger",
+        prefix: "RVW",
+        definition: { ...presetDefinition("expenses", "INR"), sensitive: true },
+      },
+      0,
+    );
+    const project = yield* ownerTask("Invented project Zoya leads", {
+      list: "projects",
+      owner: { _tag: "person", personId: mateId },
+    });
+    const line = yield* ownerTask("Invented earlier bank line", {
+      list: "review_ledger",
+      projectId: project.recordId,
+      originKey: "bank:1234567890abcdef1234567890abcdef",
+      amount: { minor: 12345, currency: "INR" },
+      sensitive: true,
+    });
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DROP INDEX kin_registers_bank_register`;
+    yield* sql`ALTER TABLE kin_registers DROP COLUMN bank_register`;
+    const { default: migrate } = yield* Effect.promise(
+      () => import("../persistence/migrations/K251_BankRegister.ts"),
+    );
+    yield* migrate;
+    assert.strictEqual((yield* OwnerWork.get([owner], { orgId, key: line.key })).key, line.key);
+    const opened = yield* Effect.result(OwnerWork.get([mate], { orgId, key: line.key }));
+    const page = yield* OwnerWork.list([mate], {
+      orgId,
+      list: line.registerId,
+      totalsBy: "none",
+    });
+    assert.deepStrictEqual(
+      [
+        opened._tag === "Failure" ? opened.failure.reason : "opened",
+        page.total,
+        page.totals?.total,
+      ],
+      ["not_found", 0, []],
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("only the current bank register carries the marker, not Kin's archived own list", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const sql = yield* SqlClient.SqlClient;
+    const definition = JSON.stringify(presetDefinition("expenses", "GBP"));
+    yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, built_in,
+      created_at, archived_at, definition_json, bank_register)
+      VALUES (${orgId}, 'bank_transactions', 'Archived canonical', 'BNK', 0, 0, 1, ${definition}, 0),
+        (${orgId}, 'ledger', 'Active register', 'LDG', 0, 0, NULL, ${definition}, 1)`;
+    assert.strictEqual((yield* findBankList(orgId))?.id, "ledger");
+    const marked = (read: { readonly lists: ReadonlyArray<KinListDefinition> }) =>
+      read.lists.filter((one) => one.bankRegister === true).map((one) => one.list);
+    assert.deepStrictEqual(marked(yield* OwnerMoney.lists([owner], { orgId, archived: true })), [
+      "ledger",
+    ]);
+    for (const list of ["bank_transactions", "ledger"]) {
+      const def = (yield* OwnerMoney.lists([owner], { orgId, archived: true })).lists.find(
+        (one) => one.list === list,
+      )!;
+      const stored = yield* OwnerMoney.updateList([owner], { orgId, list, rev: def.rev });
+      assert.strictEqual(stored.bankRegister, list === "ledger" ? true : undefined);
+    }
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("the owner's agent finds no bank row by key or words, whatever list kind it asks", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    yield* defineList(
+      orgId,
+      {
+        _tag: "new",
+        id: "expenses",
+        name: "Ordinary expenses",
+        prefix: "EXP",
+        definition: presetDefinition("expenses", "INR"),
+      },
+      0,
+    );
+    const def = (yield* OwnerMoney.lists([owner], { orgId })).lists.find(
+      (one) => one.list === "expenses",
+    )!;
+    yield* OwnerMoney.updateList([owner], {
+      orgId,
+      list: def.list,
+      rev: def.rev,
+      name: "Bank transactions",
+    });
+    const bank = yield* ensureBankList(orgId, 0);
+    assert.strictEqual(bank.id, "expenses");
+    yield* OwnerMoney.updateList([owner], {
+      orgId,
+      list: bank.id,
+      rev: bank.rev,
+      name: "Prior ledger",
+    });
+    const line = yield* ownerTask("Quinceledger line", { list: bank.id });
+    yield* turn();
+    for (const text of [line.key, "Quinceledger"])
+      for (const kinds of [["expenses" as const], undefined]) {
+        const hits = (yield* LeadDocs.searchTool(scopeOf(lead), { text, kinds })).hits;
+        assert.notInclude(
+          hits.map((hit) => hit.key),
+          line.key,
+        );
+      }
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect("a member without Money finds no bill suggestion, by any word, closed or not", () =>

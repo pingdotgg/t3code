@@ -305,10 +305,13 @@ const decide = Effect.fn("KinImport.undoPlan")(function* (
   }
   const lists: Array<UndoReport["lists"][number]> = [];
   for (const list of made) {
-    const [held] = yield* sql<{ n: number }>`SELECT COUNT(*) AS n FROM kin_records
-      WHERE org_id = ${orgId} AND register_id = ${list}`;
+    const [held] = yield* sql<{ n: number; bank: number }>`SELECT
+      (SELECT COUNT(*) FROM kin_records WHERE org_id = ${orgId} AND register_id = ${list}) AS n,
+      EXISTS (SELECT 1 FROM kin_registers WHERE org_id = ${orgId} AND register_id = ${list}
+        AND bank_register = 1) AS bank`;
     const left = (held?.n ?? 0) - gone.filter((one) => one.registerId === list).length;
-    lists.push({ list, action: left === 0 ? "remove" : "keep", entries: left });
+    // Kin took it as the bank register since: it stays, as the bank's list always does.
+    lists.push({ list, action: left === 0 && held?.bank !== 1 ? "remove" : "keep", entries: left });
   }
 
   const report: UndoReport = {
@@ -445,7 +448,7 @@ export const undoBatch = Effect.fn("KinImport.undo")(function* (
       for (const one of lists)
         if (one.action === "remove")
           yield* sql`DELETE FROM kin_registers WHERE org_id = ${orgId} AND register_id = ${one.list}
-            AND NOT EXISTS (SELECT 1 FROM kin_records WHERE org_id = ${orgId} AND register_id = ${one.list})`;
+            AND bank_register = 0 AND NOT EXISTS (SELECT 1 FROM kin_records WHERE org_id = ${orgId} AND register_id = ${one.list})`;
       const report =
         refused.length === 0
           ? plan.report

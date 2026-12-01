@@ -5,7 +5,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type { KinChatService } from "../chat/KinChatService.ts";
 import { staleAsksAbout } from "../connections/ConnectionRows.ts";
 import { closeQuestionsAbout } from "../questions/openQuestions.ts";
-import { listDef, stateLabel } from "../work/registers.ts";
+import { isBankRegister, listDef, stateLabel } from "../work/registers.ts";
 
 export type ClosedSubject = {
   readonly orgId: KinOrgId;
@@ -40,10 +40,7 @@ export const closeSubject = Effect.fn("KinOpen.closeSubject")(function* (
     : input.registerId === "work"
       ? "Closed with its task"
       : "Closed";
-  const explained =
-    state === "done" &&
-    (input.registerId === "bank_transactions" ||
-      def?.name.trim().toLowerCase() === "bank transactions");
+  const explained = state === "done" && (yield* isBankRegister(orgId, input.registerId));
   const text = doc
     ? `${title}: ${key} was deleted.`
     : explained

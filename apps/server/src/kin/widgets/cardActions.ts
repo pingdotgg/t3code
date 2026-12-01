@@ -52,6 +52,7 @@ import { viewOf } from "../work/leadWork.ts";
 import { repeatOf } from "../work/recordRows.ts";
 import {
   defineProposed,
+  isBankRegister,
   listDef,
   listPlace,
   proposalToCreate,
@@ -340,7 +341,11 @@ const drawRun = Effect.fn("KinCardActions.drawRun")(function* (
           if (
             def === undefined ||
             def.builtIn !== null ||
-            listSectionRefused({ ...def, payments: def.payments === true ? 1 : null })
+            listSectionRefused({
+              id: def.id,
+              payments: def.payments === true ? 1 : null,
+              bankRegister: (yield* isBankRegister(orgId, def.id)) ? 1 : 0,
+            })
           )
             return yield* refuse(
               `${row.key} is not a task or an entry of the company's own lists.`,

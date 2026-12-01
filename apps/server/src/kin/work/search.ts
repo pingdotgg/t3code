@@ -21,6 +21,7 @@ import {
 } from "./searchIndex.ts";
 import { findBankList } from "./statements/bankList.ts";
 import {
+  bankRow,
   clientsPlaceSeenBy,
   leadsEntryProject,
   leadsProject,
@@ -187,6 +188,10 @@ export const search = Effect.fn("KinSearch.search")(function* (
   const onTeamList = shared.length === 0 ? sql`0 = 1` : sql`r.register_id IN ${sql.in(shared)}`;
   const visible = [
     sql`r.org_id = ${orgId}`,
+    // The bank's rows only through the bank opt-in, whatever kind or key was asked for.
+    bank === undefined
+      ? sql`NOT ${bankRow(sql)}`
+      : sql`(NOT ${bankRow(sql)} OR r.register_id = ${bank.id})`,
     // A money list labels every entry private, so a teammate finds what Money shows them, and
     // their own priced draft as they read it.
     ...(input.viewer === "team"
@@ -277,13 +282,7 @@ export const search = Effect.fn("KinSearch.search")(function* (
           WHERE ${sql.and([...visible, sql`r.key IN ${sql.in(keys)}`])}
           ORDER BY r.key`).filter((row) => {
           if (keyRegisters.includes(row.registerId)) return true;
-          if (
-            !allKeys ||
-            row.registerId === "deals" ||
-            row.registerId === "bank_transactions" ||
-            row.name?.trim().toLowerCase() === "bank transactions"
-          )
-            return false;
+          if (!allKeys || row.registerId === "deals") return false;
           const section = sectionOfRegister(row) ?? sectionOfList(row.id);
           return section === null || KinShell.sectionOn(shell, section);
         });

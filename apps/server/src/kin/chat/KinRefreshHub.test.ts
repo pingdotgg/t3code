@@ -752,9 +752,10 @@ describe("KinRefreshHub", () => {
       ],
       // Lists read only rows a company defined (`built_in = 0`). The deals files write the built-in
       // deals row's stages and pipeline flag, and KinRecords a built-in row and the next number,
-      // which no list read selects.
+      // which no list read selects. The bank list's mark moves `workLists` as it is set.
       kin_registers: [
         "work/registers.ts",
+        "work/statements/bankList.ts",
         "work/ownerMoney.ts",
         "work/companyProfile.ts",
         "work/importUndo.ts",

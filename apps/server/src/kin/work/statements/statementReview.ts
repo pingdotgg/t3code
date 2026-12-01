@@ -45,9 +45,9 @@ import { fundingOf } from "../reimbursement.ts";
 import { type AlertCheck, alertCheck } from "./bankAlerts.ts";
 import {
   BANK_CREDIT_ORIGIN,
+  bankListToBe,
   bankStates,
   directionOf,
-  findBankList,
   type KnownRow,
   knownRows,
 } from "./bankList.ts";
@@ -527,7 +527,7 @@ export const buildReview = Effect.fn("KinStatements.buildReview")(function* (
   const { accountId: _accountId, ...legacy } = read;
   const statement =
     stored !== undefined && stored.statement.accountId === undefined ? legacy : read;
-  const def = yield* findBankList(orgId);
+  const def = yield* bankListToBe(orgId);
   const found = yield* knownRows(orgId, def, statement, statementId);
   const known = new Map(found.known);
   const missing: Array<Missing> = [];

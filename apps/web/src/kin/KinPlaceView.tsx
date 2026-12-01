@@ -85,6 +85,7 @@ import { useKinSectionOn, useKinShell } from "./useKinShell";
 import {
   kinSectionNamed,
   kinSectionNamedWords,
+  kinListSectionOf,
   kinSectionOf,
   kinSectionOffLine,
   kinSectionOffNotice,
@@ -479,7 +480,11 @@ export function KinPlaceView({
   const changes = useKinWorkChanges(props);
   // Each place hands over to its own agent: Money to the books, the rest to the Chief of staff.
   const agent = useKinAskAgent(props, place);
-  const lists = useKinLists(props, { enabled: ready && place === "docs", archived: true });
+  // A linked list's own page reads the same lists; its section notice goes by the definition.
+  const lists = useKinLists(props, {
+    enabled: ready && (place === "docs" || (askedRecord !== null && "list" in askedRecord)),
+    archived: true,
+  });
   const moneyLists = useKinLists(props, { enabled: ready && place === "money", money: true });
   const [adding, setAdding] = useState<Adding>(null);
   const searching = dialog === "search";
@@ -570,7 +575,7 @@ export function KinPlaceView({
     section === null ? null : kinSectionOffLine(shell, section, ownerLevel);
   const recordSection = (shown: KinRecordWhere): KinSectionId | null =>
     "list" in shown
-      ? kinSectionOf({ list: shown.list })
+      ? kinListSectionOf(shown.list, kinListsOf(lists))
       : "party" in shown || "project" in shown
         ? "clients"
         : place === "money" || place === "clients"

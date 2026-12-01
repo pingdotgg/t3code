@@ -501,8 +501,24 @@ export const unknownList = (id: string) =>
     message: `There is no list ${id.slice(0, 40)}. A new list is proposed with list_define first.`,
   });
 const invalid = (message: string) => new KinChatError({ reason: "invalid_state", message });
-export const teamListRefusal = (id: string, name: string, sensitive?: boolean) =>
-  TEAM_LIST_RESERVED.includes(id) || name.trim().toLowerCase() === "bank transactions"
+/**
+ * Whether `id` is the company's bank register: Kin's own id, or the list Kin marked as the bank
+ * when it made or adopted it (`ensureBankList`). A name is just a name.
+ */
+export const isBankRegister = Effect.fn("KinRegisters.isBankRegister")(function* (
+  orgId: KinOrgId,
+  id: string,
+) {
+  if (id === "bank_transactions") return true;
+  const sql = yield* SqlClient.SqlClient;
+  const [row] = yield* sql<{ one: number }>`SELECT 1 AS one FROM kin_registers
+    WHERE org_id = ${orgId} AND register_id = ${id} AND bank_register = 1`;
+  return row !== undefined;
+});
+
+/** `bank` is whether the list is the bank register (`isBankRegister`): never a team list. */
+export const teamListRefusal = (id: string, bank: boolean, sensitive?: boolean) =>
+  TEAM_LIST_RESERVED.includes(id) || bank
     ? invalid("A built-in list can't be opened to the team.")
     : sensitive === true
       ? invalid("A sensitive list can't be opened to the team. Unmark it as sensitive first.")
@@ -746,6 +762,7 @@ export const toDefinition = (
   def: ListDef,
   open: number,
   accept?: ReadonlyArray<string>,
+  bank = false,
 ): KinListDefinition => {
   const numbering = numberingOf(def);
   return {
@@ -770,6 +787,7 @@ export const toDefinition = (
     ...(def.check !== undefined && accept?.includes("check") ? { check: def.check } : {}),
     sensitive: def.sensitive,
     ...(def.team === undefined ? {} : { team: def.team, teamSince: def.teamSince ?? null }),
+    ...(bank ? { bankRegister: true as const } : {}),
     amount: def.amount,
     currency: def.currency,
     ...shownLabels(def.categoryLabels),
@@ -1153,7 +1171,7 @@ export const proposalFor = Effect.fn("KinRegisters.proposalFor")(function* (
   if (!Array.isArray(fields)) return yield* fields;
   if (input.list !== undefined) {
     if (input.team === true) {
-      const reserved = teamListRefusal(input.list, input.list);
+      const reserved = teamListRefusal(input.list, false);
       if (reserved !== undefined) return yield* reserved;
     }
     const def = yield* listDef(orgId, input.list);
@@ -1161,7 +1179,7 @@ export const proposalFor = Effect.fn("KinRegisters.proposalFor")(function* (
     if (def.builtIn !== null)
       return yield* invalid(`${def.name} is built in; its fields are fixed.`);
     if (input.team === true) {
-      const refused = teamListRefusal(def.id, def.name, def.sensitive);
+      const refused = teamListRefusal(def.id, yield* isBankRegister(orgId, def.id), def.sensitive);
       if (refused !== undefined) return yield* refused;
     }
     // A field named again with new choices adds those choices to it.
@@ -1188,7 +1206,11 @@ export const proposalFor = Effect.fn("KinRegisters.proposalFor")(function* (
     ];
     if (
       input.section === true &&
-      listSectionRefused({ ...def, payments: def.payments === true ? 1 : null })
+      listSectionRefused({
+        id: def.id,
+        payments: def.payments === true ? 1 : null,
+        bankRegister: (yield* isBankRegister(orgId, def.id)) ? 1 : 0,
+      })
     )
       return yield* invalid(
         `${def.name} has its place in Kin already, so it can't be a section of its own.`,
@@ -1216,7 +1238,7 @@ export const proposalFor = Effect.fn("KinRegisters.proposalFor")(function* (
   if (named === undefined)
     return yield* invalid("Name the list, start from a template, or say which list to add to.");
   if (input.team === true) {
-    const reserved = teamListRefusal(named, input.name ?? named);
+    const reserved = teamListRefusal(named, false);
     if (reserved !== undefined) return yield* reserved;
   }
   const { pending, ...money } = yield* companyMoneyState(orgId);
@@ -1287,7 +1309,7 @@ export const proposalFor = Effect.fn("KinRegisters.proposalFor")(function* (
     definition,
   };
   const refused =
-    (definition.team === true ? teamListRefusal(named, name, definition.sensitive) : undefined) ??
+    (definition.team === true ? teamListRefusal(named, false, definition.sensitive) : undefined) ??
     checkDraft(draft);
   if (refused !== undefined) return yield* refused;
   if ((yield* listDef(orgId, draft.id)) !== undefined)
@@ -1432,7 +1454,7 @@ export const defineList = Effect.fn("KinRegisters.defineList")(function* (
       },
     };
     const refused =
-      (made.team === true ? teamListRefusal(draft.id, draft.name, made.sensitive) : undefined) ??
+      (made.team === true ? teamListRefusal(draft.id, false, made.sensitive) : undefined) ??
       checkDraft(draft);
     if (refused !== undefined) return yield* refused;
     const taken = yield* sql<{ id: string; prefix: string }>`SELECT register_id AS id,
@@ -1454,7 +1476,7 @@ export const defineList = Effect.fn("KinRegisters.defineList")(function* (
     const def = yield* listDef(orgId, proposal.id);
     if (def === undefined || def.builtIn !== null) return yield* unknownList(proposal.id);
     if (proposal.team === true) {
-      const refused = teamListRefusal(def.id, def.name, def.sensitive);
+      const refused = teamListRefusal(def.id, yield* isBankRegister(orgId, def.id), def.sensitive);
       if (refused !== undefined) return yield* refused;
     }
     const next = extended({ ...def, ...teamListChange(def, proposal.team, now) }, proposal);
@@ -1546,8 +1568,9 @@ export const carryOut = Effect.fn("KinRegisters.carryOut")(function* (input: {
   const section =
     sectionOfRegister({
       id: proposal.id,
-      name: register?.name ?? null,
       payments: payments === true ? 1 : null,
+      bankRegister:
+        proposal._tag !== "new" && (yield* isBankRegister(input.orgId, proposal.id)) ? 1 : 0,
     }) ?? sectionOfList(proposal.id);
   if (section !== null) {
     const shell = yield* KinShell.get(input.orgId);

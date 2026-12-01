@@ -30,7 +30,7 @@ import {
   kinBillToName,
   kinIsBillToField,
 } from "./kinBillTo.ts";
-import { kinListSections, kinSectionSwitchOn } from "./kinShell.ts";
+import { kinIsBankRegister, kinListSections, kinSectionSwitchOn } from "./kinShell.ts";
 import {
   formatKinMoney,
   KIN_DEFAULT_HOME_CURRENCY,
@@ -1923,13 +1923,17 @@ export const kinListCanTogglePayments = (def: KinListDefinition) =>
   def.amount && !def.builtIn && def.list !== "invoices";
 
 /** Whether the list's settings offer opening it to the team: a company-made list that isn't sensitive. */
-export const kinListCanOpenToTeam = (def: KinListDefinition) => def.team === true || teamable(def);
+export const kinListCanOpenToTeam = (
+  def: Pick<KinListDefinition, "list" | "builtIn" | "sensitive" | "team" | "bankRegister">,
+) => def.team === true || teamable(def);
 
-const teamable = (def: KinListDefinition) =>
+const teamable = (
+  def: Pick<KinListDefinition, "list" | "builtIn" | "sensitive" | "bankRegister">,
+) =>
   !def.builtIn &&
   !def.sensitive &&
   !(KIN_LISTS_NEVER_TEAM as ReadonlyArray<string>).includes(def.list) &&
-  def.name.trim().toLowerCase() !== "bank transactions";
+  !kinIsBankRegister(def);
 
 /**
  * The whole team sees this entry through its team list, as the host's `personSees` decides: an
