@@ -5593,6 +5593,56 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
+it.effect(
+  "an adopted bank list stays the owner's: a lead or teammate gets no row and no count",
+  () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      const [rhea, zoya] = [owner, mate];
+      yield* places(1, 1, 0);
+      // The owner's own list by that name, adopted as the bank register (`findBankList`).
+      yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, built_in,
+        created_at, definition_json)
+      VALUES (${orgId}, 'imported_bank', 'Bank transactions', 'IMB', 0, 0, ${JSON.stringify({
+        ...presetDefinition("expenses", "INR"),
+        sensitive: true,
+      })})`;
+      const led = yield* ownerTask("Invented project Zoya leads", {
+        list: "projects",
+        owner: { _tag: "person", personId: mateId },
+      });
+      const inLed = yield* ownerTask("Invented bank line in a led project", {
+        list: "imported_bank",
+        projectId: led.recordId,
+      });
+      const shared = yield* ownerTask("Invented bank line shared with the team", {
+        list: "imported_bank",
+        team: true,
+      });
+      const reach = Effect.gen(function* () {
+        // Refused or empty: either way, no row and no count reaches them.
+        const page = yield* OwnerWork.list([zoya], { orgId, list: "imported_bank" }).pipe(
+          Effect.orElseSucceed(() => ({ records: [], total: 0 })),
+        );
+        const opened = [];
+        for (const one of [inLed, shared])
+          opened.push(
+            Exit.isSuccess(yield* Effect.exit(OwnerWork.get([zoya], { orgId, key: one.key }))),
+          );
+        return [page.records.length, page.total, opened];
+      });
+      // A lead with Money off: not their project's bank line, nor its count.
+      assert.deepStrictEqual(yield* reach, [0, 0, [false, false]]);
+      // With Money on, the team's money lists still never hold the bank.
+      yield* places(1, 1, 1);
+      assert.deepStrictEqual(yield* reach, [0, 0, [false, false]]);
+      // The owner reads both.
+      const own = yield* OwnerWork.list([rhea], { orgId, list: "imported_bank" });
+      assert.strictEqual(own.total, 2);
+    }).pipe(Effect.provide(layer)),
+);
+
 it.effect("a member without Money finds no bill suggestion, by any word, closed or not", () =>
   Effect.gen(function* () {
     yield* seed;

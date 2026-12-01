@@ -54,6 +54,15 @@ const NOT_LISTS = [
   "bank_transactions",
 ];
 
+/**
+ * `r` is a bank row: Kin's own register, or the owner's list by that name that Kin adopted as it
+ * (`findBankList`). The bank stays the owner's however the register came to be.
+ */
+const bankRow = (sql: SqlClient.SqlClient) =>
+  sql`(r.register_id = 'bank_transactions' OR EXISTS (SELECT 1 FROM kin_registers bk
+    WHERE bk.org_id = r.org_id AND bk.register_id = r.register_id AND bk.built_in = 0
+      AND lower(trim(bk.name)) = 'bank transactions'))`;
+
 /** A place the owner switched on for this person (`kin_people.sees_*`). */
 const placeOn = (
   sql: SqlClient.SqlClient,
@@ -312,8 +321,7 @@ const legacyPersonSees = (sql: SqlClient.SqlClient, personId: KinPersonId | Stat
         OR r.assigned_by_person_id = ${personId}))))
   OR (r.register_id IN ('work', 'milestones') AND NOT ${sensitiveNow(sql)}
     AND (r.team_shared = 1 OR ${onProject(sql, personId)}))
-  OR (${ownLabelOff(sql)} AND r.register_id <> 'bank_transactions'
-    AND ${inLedProject(sql, personId)})
+  OR (${ownLabelOff(sql)} AND NOT ${bankRow(sql)} AND ${inLedProject(sql, personId)})
   OR (NOT ${sensitiveNow(sql)} AND (
     (r.register_id = 'projects' AND ${onProject(sql, personId, sql`r.record_id`)})
     OR (r.register_id IN ('clients', 'contacts') AND ${placeOn(sql, personId, "sees_clients")})
@@ -327,7 +335,8 @@ const legacyPersonSees = (sql: SqlClient.SqlClient, personId: KinPersonId | Stat
   OR ${ownMoneyDraft(sql, personId)}
   OR (r.register_id = 'deals' AND NOT ${keySensitive(sql)}
     AND ${placeOn(sql, personId, "sees_clients")})
-  OR (r.register_id NOT IN ${sql.in(NOT_LISTS)} AND ${teamListRow(sql, personId)})) END), 0)`;
+  OR (r.register_id NOT IN ${sql.in(NOT_LISTS)} AND NOT ${bankRow(sql)}
+    AND ${teamListRow(sql, personId)})) END), 0)`;
 
 /** A team list adds its unlabelled entries from its opening on; it takes nothing the older rule gives. */
 export const personSees = (sql: SqlClient.SqlClient, personId: KinPersonId | Statement.Fragment) =>
