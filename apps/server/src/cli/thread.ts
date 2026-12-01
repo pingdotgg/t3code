@@ -1096,7 +1096,8 @@ const threadSendCommand = Command.make("send", {
             { threadId, message, mode: "queue", ...output },
             OrchestratorMcpThreadSendResult,
           );
-          if (flags.wait) {
+          // fork: bots. A queued send always names its run; only an inbox send has none.
+          if (flags.wait && sent.runId !== undefined) {
             return yield* finishRun(tools, {
               threadId,
               runId: sent.runId,
