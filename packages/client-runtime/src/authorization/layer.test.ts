@@ -1168,6 +1168,47 @@ describe("RemoteEnvironmentAuthorization", () => {
     }),
   );
 
+  it.effect.each([
+    { name: "does not answer", descriptor: () => new Response("gone", { status: 502 }) },
+    {
+      name: "answers as another environment",
+      descriptor: () => Response.json({ ...DESCRIPTOR, environmentId: "environment-2" }),
+    },
+  ])("asks the relay again after a cached endpoint with a header upgrade $name", ({ descriptor }) =>
+    Effect.gen(function* () {
+      const moved = {
+        ...ENDPOINT,
+        httpBaseUrl: "https://moved.example.test",
+        wsBaseUrl: "wss://moved.example.test",
+      };
+      const harness = yield* makeHarness({
+        initialToken: persistedToken(),
+        bootstrap: { ...BOOTSTRAP, endpoint: moved },
+        responses: [
+          descriptor(),
+          Response.json(DESCRIPTOR),
+          accessToken("replacement-access-token"),
+        ],
+        upgradeHeaders: true,
+      });
+
+      const { cached, renewed } = yield* Effect.gen(function* () {
+        const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+        const cached = yield* remote.authorizeDpop({ expectedEnvironmentId: ENVIRONMENT_ID });
+        yield* Effect.flip(cached.checkDescriptor ?? Effect.die("no check"));
+        const renewed = yield* remote.authorizeDpop({ expectedEnvironmentId: ENVIRONMENT_ID });
+        return { cached, renewed };
+      }).pipe(Effect.provide(harness.layer));
+
+      expect(cached.httpBaseUrl).toBe(ENDPOINT.httpBaseUrl);
+      expect(yield* Ref.get(harness.bootstrapCalls)).toBe(1);
+      expect(renewed).toMatchObject({
+        httpBaseUrl: moved.httpBaseUrl,
+        socketHeaders: { authorization: "DPoP replacement-access-token" },
+      });
+    }),
+  );
+
   it.effect("removes a newly refreshed token when websocket ticket authorization fails", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({

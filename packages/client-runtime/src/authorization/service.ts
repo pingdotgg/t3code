@@ -772,6 +772,13 @@ export const make = Effect.gen(function* () {
               actual: descriptor.environmentId,
             }),
         ),
+        // Signing a cached token's upgrade asks its endpoint nothing, so this read is the
+        // first to find an endpoint that died or moved. The retry then asks the relay again.
+        Effect.tapError(() =>
+          tokenLock.withPermits(1)(
+            removeRejectedToken(input.expectedEnvironmentId, token.accessToken),
+          ),
+        ),
         Effect.provideService(HttpClient.HttpClient, httpClient),
       );
     // A cached token comes without a descriptor. That read needs no ticket, so
