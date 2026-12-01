@@ -930,6 +930,8 @@ export const make = Effect.gen(function* BrowserSessionMake() {
                     systemPreferences.getMediaAccessStatus(device) === "granted")
                 );
               }
+              // Electron consults this for every File System Access grant, overriding the read grant the native picker gives.
+              if (permission === "fileSystem") return details?.fileAccessType === "readable";
               return ALLOWED_PREVIEW_PERMISSIONS.has(permission);
             },
           );
