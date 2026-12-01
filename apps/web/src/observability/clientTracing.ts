@@ -127,6 +127,7 @@ async function applyClientTracingConfig(): Promise<void> {
       exportIntervalMs,
       ...safeErrorLogAttributes(error),
     });
+    activeConfigKey = null;
     return;
   }
 
