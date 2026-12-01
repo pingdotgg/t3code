@@ -35,6 +35,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
+import { externalEntryEvents } from "../orchestration-v2/ExternalHistory.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -656,6 +657,56 @@ it.effect("re-import brings a continued transcript into an import thread with no
         (message) => message.text,
       ),
     ).toEqual(["Fix it", "Fixed", "Continue in the terminal", "Continued in the terminal"]);
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect("re-import leaves a thread the live terminal sync holds history in unchanged", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
+    const sink = yield* EventSink.EventSinkV2;
+    const first = candidate(
+      CLAUDE_MODEL_SELECTION,
+      "9c4d5e6f-7a8b-4c9d-8e1f-2a3b4c5d6e7f",
+      "claudeAgent",
+    );
+    const threadId = importId(first);
+    yield* (yield* makeImporter([first])).run;
+    yield* sink.write({
+      events: externalEntryEvents({
+        threadId,
+        entry: { uuid: "terminal-1", role: "user", text: "Typed in the terminal", createdAt: now },
+        rangeRunId: undefined,
+        occurredAt: now,
+      }),
+    });
+    const snapshot = Effect.all({
+      records: projections.getThreadRecords(threadId, ["messages", "runs", "providerThreads"]),
+      runtime: runtimes.getByThreadId({ threadId }),
+    });
+    const before = yield* snapshot;
+
+    const continued = candidate(
+      CLAUDE_MODEL_SELECTION,
+      first.source.providerSessionId,
+      "claudeAgent",
+    );
+    continued.source.size = 200;
+    continued.source.mtimeMs = 3;
+    continued.thread.messages.push(
+      { role: "user", text: "Continue", createdAt: timestamp },
+      { role: "assistant", text: "Continued", createdAt: timestamp },
+    );
+    const importer = yield* makeImporter([continued]);
+
+    expect(yield* importer.run).toEqual({ importedCount: 0, skippedCount: 0 });
+    expect(importer.published).toEqual([]);
+    expect(yield* snapshot).toEqual(before);
+    expect(before.records.messages.map((message) => message.text)).toEqual([
+      "Fix it",
+      "Fixed",
+      "Typed in the terminal",
+    ]);
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 

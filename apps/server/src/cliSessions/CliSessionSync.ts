@@ -10,7 +10,6 @@ import {
   type MessageId,
   type OrchestrationV2AppThread,
   type PluginLiveCliSession,
-  ProjectId,
   ProviderDriverKind,
   type ProviderSessionId,
   ThreadId,
@@ -53,6 +52,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import { importedThreadRows } from "../project/AgentSessionImporter.ts";
+import { resolveSessionCheckout } from "../project/AgentSessionScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { resolveClaudeHomePath } from "../provider/Drivers/ClaudeHome.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -223,6 +223,8 @@ const make = Effect.gen(function* () {
   const launchParents = new Map<string, string | null>();
   // Lineage is fixed at creation, so a spawned session waits for its parent's thread to exist.
   const awaitingParent = new Map<string, string>();
+  // Sessions no project held, with the project list they were last placed against.
+  const unplaced = new Map<string, string>();
 
   const saveState = Effect.suspend(() => {
     if (!stateDirty) return Effect.void;
@@ -286,21 +288,25 @@ const make = Effect.gen(function* () {
     return found.length === 1 ? found[0]! : null;
   });
 
-  const linkedWorktreeOf = Effect.fn("CliSessionSync.linkedWorktreeOf")(function* (cwd: string) {
-    const dotGit = yield* fs.readFileString(path.join(cwd, ".git")).pipe(Effect.option);
-    const pointer = Option.isSome(dotGit) ? /^gitdir:\s*(.+)$/m.exec(dotGit.value) : null;
-    if (pointer === null) return null;
-    const gitDir = path.resolve(cwd, pointer[1]!.trim());
-    const commonDir = yield* fs.readFileString(path.join(gitDir, "commondir")).pipe(Effect.option);
-    if (Option.isNone(commonDir)) return null;
-    const mainGitDir = path.resolve(gitDir, commonDir.value.trim());
-    if (path.basename(mainGitDir) !== ".git") return null;
-    const head = yield* fs
-      .readFileString(path.join(gitDir, "HEAD"))
-      .pipe(Effect.orElseSucceed(() => ""));
+  const realPathOr = (target: string) =>
+    fs.realPath(target).pipe(Effect.orElseSucceed(() => target));
+
+  const admittingProjects = Effect.fn("CliSessionSync.admittingProjects")(function* () {
+    const active = (yield* projects.listShells()).filter(
+      (project) => (project.archivedAt ?? null) === null,
+    );
+    const roots = yield* Effect.forEach(
+      active,
+      (project) =>
+        Effect.map(realPathOr(project.workspaceRoot), (workspaceRoot) => ({
+          id: project.id,
+          workspaceRoot,
+        })),
+      { concurrency: 8 },
+    );
     return {
-      mainCheckout: path.dirname(mainGitDir),
-      branch: /^ref: refs\/heads\/(.+)$/.exec(head.trim())?.[1] ?? null,
+      roots,
+      key: roots.map((project) => `${project.id}\u0000${project.workspaceRoot}`).join("\n"),
     };
   });
 
@@ -551,6 +557,9 @@ const make = Effect.gen(function* () {
       }
       return;
     }
+    const admitting = yield* admittingProjects();
+    // Re-reading a transcript that found no project is wasted until the project list changes.
+    if (unplaced.get(sessionId) === admitting.key) return;
     const filePath = input.filePath ?? (yield* findTranscript(sessionId));
     // A session that has not written its first prompt has no transcript yet; look again later.
     if (filePath === null) return;
@@ -569,30 +578,39 @@ const make = Effect.gen(function* () {
       return;
     }
     const read = readTranscript(bytes.value, 0);
+    const sessionCwd = path.resolve(cwd);
+    const realCwd = yield* realPathOr(sessionCwd);
     const placement = placeSession({
       sessionId,
-      cwd: path.resolve(cwd),
-      homeDir,
-      projects: (yield* projects.listShells()).map((project) => ({
-        id: project.id,
-        workspaceRoot: project.workspaceRoot,
-      })),
-      linkedWorktree: yield* linkedWorktreeOf(cwd),
+      cwd: realCwd,
+      checkout: yield* resolveSessionCheckout(sessionCwd).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+      ),
+      projects: admitting.roots,
       names: [attachment?.name ?? null, read.agentName, read.customTitle],
       pairSessionIds: yield* pairSessionIds(),
     });
     if (placement._tag === "Skip") {
-      skipped.add(sessionId);
+      // Adding a project that covers the folder admits the session on a later refresh.
+      if (placement.reason === "no-project") unplaced.set(sessionId, admitting.key);
+      else skipped.add(sessionId);
       return;
     }
+    unplaced.delete(sessionId);
+    const { projectId, worktree } = placement;
     const parentSessionId = attachment === null ? null : yield* launchParentOf(attachment);
     const decision = decideSpawn({
       sessionId,
       parentSessionId,
       serverSessionId,
-      cwd: path.resolve(cwd),
+      cwd: sessionCwd,
       homeDir,
-      atProjectRoot: placement._tag === "Project" && placement.worktree === null,
+      atProjectRoot:
+        worktree === null &&
+        admitting.roots.some(
+          (project) => project.id === projectId && project.workspaceRoot === realCwd,
+        ),
       sessionThreads: input.sessionThreads,
     });
     if (decision._tag === "Hidden") {
@@ -618,17 +636,6 @@ const make = Effect.gen(function* () {
         rootThreadId: parent.lineage.rootThreadId,
       };
     }
-    const projectId =
-      placement._tag === "Project"
-        ? placement.projectId
-        : (yield* projects.bootstrap({
-            commandId: CommandId.make(`cli-sync:project:${sessionId}`),
-            projectId: ProjectId.make(`cli-sync:${sessionId}`),
-            title: path.basename(placement.workspaceRoot),
-            workspaceRoot: placement.workspaceRoot,
-          })).project.id;
-    const worktree = placement._tag === "Project" ? placement.worktree : null;
-
     const now = yield* DateTime.now;
     const firstAt = toDateTime(read.entries[0]?.createdAt ?? null, now);
     const lastAt = toDateTime(read.entries.at(-1)?.createdAt ?? null, now);
@@ -684,7 +691,6 @@ const make = Effect.gen(function* () {
       skipped.add(sessionId);
       return;
     }
-    const cwdForResume = worktree?.path ?? cwd;
     yield* runtimes.upsert(
       {
         threadId,
@@ -695,7 +701,7 @@ const make = Effect.gen(function* () {
         status: "stopped",
         lastSeenAt: DateTime.formatIso(lastAt),
         resumeCursor: { threadId, resume: sessionId },
-        runtimePayload: { cwd: cwdForResume },
+        runtimePayload: { cwd: sessionCwd },
       },
       { onConflict: "ignore" },
     );
@@ -836,6 +842,9 @@ const make = Effect.gen(function* () {
     // A finished session stays without a thread; a later process for it is looked up afresh.
     for (const sessionId of awaitingParent.keys()) {
       if (!attachments.has(sessionId)) awaitingParent.delete(sessionId);
+    }
+    for (const sessionId of unplaced.keys()) {
+      if (!attachments.has(sessionId)) unplaced.delete(sessionId);
     }
     for (const key of launchParents.keys()) {
       if (!attachments.has(key.slice(0, key.lastIndexOf(":")))) launchParents.delete(key);

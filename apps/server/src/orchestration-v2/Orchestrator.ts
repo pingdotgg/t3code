@@ -6317,25 +6317,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ];
       yield* Ref.update(events, (existing) => [...existing, ...historyEvents]);
 
-      let current = thread;
-      const unsettled =
-        command.activity === "live" && entries.some((entry) => entry.role === "user")
-          ? unsettledByNewWork(current, now)
-          : undefined;
-      if (unsettled !== undefined) {
-        yield* emit(
-          events,
-          command,
-        )({
-          type: "thread.unsettled",
-          threadId,
-          providerInstanceId: unsettled.providerInstanceId,
-          occurredAt: now,
-          payload: unsettled,
-        });
-        current = unsettled;
-      }
-      const updated = externalHistoryThreadUpdate(current, {
+      const updated = externalHistoryThreadUpdate(thread, {
         title: command.title,
         newestEntryAt: entries.reduce<DateTime.Utc | undefined>(
           (newest, entry) =>
