@@ -400,9 +400,8 @@ function addAcpUsage(
 }
 
 /**
- * Maps one per-turn usage sample (flavors with reportsPerTurnPromptUsage)
- * directly onto TurnTokenUsage: the response's counters already cover exactly
- * this prompt.
+ * Maps one PromptResponse.usage sample onto TurnTokenUsage. ACP defines the
+ * counters as this turn's tokens, so no session baseline applies.
  */
 export function acpPerTurnPromptUsage(
   usage: EffectAcpSchema.Usage | null | undefined,
@@ -798,11 +797,6 @@ export interface AcpAdapterV2Flavor {
     readonly isStart: (update: EffectAcpSchema.SessionUpdate) => boolean;
     readonly bound: Duration.Input;
   };
-  /**
-   * The agent's PromptResponse.usage counters read per-turn. The ACP spec
-   * leaves usage semantics open, so this stays unset until proven live.
-   */
-  readonly reportsPerTurnPromptUsage?: boolean;
   /** Antigravity 1.5+ usage: inputTokens leaves out cachedReadTokens, while outputTokens already includes thoughtTokens. */
   readonly geminiPromptUsage?: boolean;
   /**
@@ -10085,8 +10079,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ...(status === "running" || status === "pending"
             ? {}
             : {
-                // The prompt tap only captures usage for flavors that declared
-                // per-turn counters, so undeclared agents stay unavailable here.
                 turnTokenUsage: acpPerTurnPromptUsage(
                   context.promptUsage,
                   context.subagents.size > 0,
@@ -10901,7 +10893,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             // response must not flip a settled turn.
             Effect.tap((result) =>
               Effect.suspend(() => {
-                if (flavor.reportsPerTurnPromptUsage === true && !context.finalized) {
+                // ACP defines PromptResponse.usage as this turn's tokens. Agents that
+                // report session totals violate that contract and are fixed upstream.
+                if (!context.finalized) {
                   context.promptUsage = addAcpUsage(context.promptUsage, result.usage);
                 }
                 return superseded()
