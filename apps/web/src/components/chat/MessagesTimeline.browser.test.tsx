@@ -2445,7 +2445,7 @@ describe("MessagesTimeline attachments", () => {
         ],
       }),
     ]);
-    expect(screen.container.querySelector(`img[alt="${name}"]`)).not.toBeNull();
+    await expect.element(screen.getByRole("img", { name })).toBeVisible();
   });
 
   it.each(["image", "file"] as const)(
