@@ -74,6 +74,8 @@ import {
 } from "./commandPaletteItems";
 import { parseActiveThreadPath, type HardwareKeyboardCommand } from "./hardwareKeyboardCommands";
 import { threadJumpIndex } from "./threadKeyboardShortcuts";
+import { isOthersOpenThread } from "../threads/messageAuthors";
+import { currentMessageAuthorName } from "../../state/message-author";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
@@ -559,7 +561,12 @@ export function CommandPalette(props: {
     // A pick sends its open with the query, always, so the server records it;
     // the thread screen then skips its own open. The open thread is no pick.
     if (thread && !item.secondary) claimThreadOpen(thread.environmentId, thread.id, Date.now());
-    if (thread && thread.lastVisitedAt !== undefined && !item.secondary) {
+    if (
+      thread &&
+      thread.lastVisitedAt !== undefined &&
+      !item.secondary &&
+      !isOthersOpenThread(thread, currentMessageAuthorName())
+    ) {
       void visitThread({
         environmentId: thread.environmentId,
         input: {
