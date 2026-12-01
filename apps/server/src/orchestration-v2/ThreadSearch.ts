@@ -75,7 +75,13 @@ const SearchRequest = Schema.Struct({
   match: Schema.NullOr(Schema.String),
   /** Tokens every hit must contain, as typed or as their GLOB folding case and Latin accents. */
   substrings: Schema.fromJsonString(
-    Schema.Array(Schema.Struct({ token: Schema.String, accentInsensitive: Schema.String })),
+    Schema.Array(
+      Schema.Struct({
+        token: Schema.String,
+        accentInsensitive: Schema.String,
+        accented: Schema.Boolean,
+      }),
+    ),
   ),
   /** For each short word outside ASCII, the spellings a hit must contain one of. */
   shortSpellings: Schema.fromJsonString(Schema.Array(Schema.Array(Schema.String))),
@@ -137,8 +143,9 @@ const accentedForms = Map.groupBy(
   ].filter((char) => /^[a-z]$/.test(foldSearchQuery(char))),
   (char) => foldSearchQuery(char),
 );
-// Only text that may hold one of those letters (by UTF-8 lead byte) needs the GLOB:
-// lower() already folds ASCII case.
+const ACCENTED_LATIN = new Set([...accentedForms.values()].flat());
+// Only an accented token, or text that may hold one of those letters (by UTF-8
+// lead byte), needs the GLOB: lower() already folds ASCII case.
 const MESSAGE_HOLDS_ACCENTED_LATIN = [
   ...new Set(
     [...accentedForms.values()].flat().map((char) => Buffer.from(char).toString("hex", 0, 1)),
@@ -189,6 +196,7 @@ function buildMessageSearch(
     substrings: (indexed ? narrowing : [...long, ...narrowing]).map((token) => ({
       token,
       accentInsensitive: accentInsensitiveGlob(token),
+      accented: Array.from(token).some((char) => ACCENTED_LATIN.has(char)),
     })),
     shortSpellings: short.filter((token) => NON_ASCII.test(token)).map(shortTokenSpellings),
   };
@@ -370,7 +378,7 @@ export const messageHitsQuery = (
           json_each(${substrings}) AS substring
         WHERE instr(lower(message.text), json_extract(substring.value, '$.token')) = 0
           AND NOT (
-            (${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
+            (json_extract(substring.value, '$.accented') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
             AND message.text GLOB json_extract(substring.value, '$.accentInsensitive')
           )
       )
