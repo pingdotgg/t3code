@@ -53,14 +53,36 @@ function leadingExternalLinkTextLength(text: string): number {
   return Array.from(text.slice(0, 2))[0]?.length ?? 0;
 }
 
+const BREAKABLE_WORD_MIN_LENGTH = 17;
+const MAX_SLASH_BREAK_OPPORTUNITIES = 64;
+
+function slashBreakableWord(word: string): ReactNode {
+  if (!word.includes("/")) return word;
+  const parts: ReactNode[] = [];
+  let start = 0;
+  let breaks = 0;
+  for (const match of word.matchAll(/\/+(?!$)/g)) {
+    if (breaks >= MAX_SLASH_BREAK_OPPORTUNITIES) break;
+    // Keep protocol slashes attached to the host that follows.
+    if (match.index > 0 && word[match.index - 1] === ":") continue;
+    const end = match.index + match[0].length;
+    parts.push(word.slice(start, end), <wbr key={end} />);
+    start = end;
+    breaks += 1;
+  }
+  if (parts.length === 0) return word;
+  parts.push(word.slice(start));
+  return parts;
+}
+
 // Keep short labels such as PR numbers intact in narrow table columns.
-function breakableExternalLinkText(text: string): ReactNode[] {
+function breakableExternalLinkText(text: string, leadingLength: number): ReactNode[] {
   return Array.from(text.matchAll(/\s+|\S+/g), ({ 0: word, index: start }) =>
-    word.length <= 16 ? (
+    word.length + (start === 0 ? leadingLength : 0) < BREAKABLE_WORD_MIN_LENGTH ? (
       word
     ) : (
       <span key={start} className="[overflow-wrap:anywhere]">
-        {word}
+        {slashBreakableWord(word)}
       </span>
     ),
   );
@@ -83,7 +105,7 @@ export function MarkdownExternalLinkContent({
           <MarkdownLinkFavicon host={host} />
           {plainText.slice(0, leadingLength)}
         </span>
-        {breakableExternalLinkText(plainText.slice(leadingLength))}
+        {breakableExternalLinkText(plainText.slice(leadingLength), leadingLength)}
       </>
     );
   }
@@ -99,7 +121,7 @@ export function MarkdownExternalLinkContent({
           <MarkdownLinkFavicon host={host} />
           {firstChild.slice(0, leadingLength)}
         </span>
-        {breakableExternalLinkText(firstChild.slice(leadingLength))}
+        {breakableExternalLinkText(firstChild.slice(leadingLength), leadingLength)}
         {childNodes.slice(1)}
       </>
     );
