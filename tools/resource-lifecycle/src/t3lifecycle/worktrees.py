@@ -2,13 +2,12 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
-from typing import Iterable
 
 from .config import Config
 from .docker import CommandRunner, dir_size
-from .model import Decision, WorktreeState, iso, parse_timestamp, utcnow
+from .model import Decision, WorktreeState, utcnow
 from .t3state import T3Snapshot
 
 
@@ -34,7 +33,9 @@ def git_dirty(runner: CommandRunner, path: str) -> tuple[bool, str]:
     ok, output = _git(
         runner,
         path,
-        ["status", "--porcelain=v1", "-z", "--ignore-submodules=none", "--untracked-files=all"],
+        # Do not let a read-only audit refresh and write the index.
+        ["--no-optional-locks", "status", "--porcelain=v1", "-z",
+         "--ignore-submodules=none", "--untracked-files=all"],
         timeout=60,
     )
     if not ok:
@@ -46,7 +47,25 @@ def git_dirty(runner: CommandRunner, path: str) -> tuple[bool, str]:
     return False, "clean"
 
 
+def _registered_worktrees(runner: CommandRunner, path: str) -> list[str] | None:
+    """Return Git's registered worktree paths, main worktree first."""
+    ok, output = _git(runner, path, ["worktree", "list", "--porcelain"])
+    if not ok:
+        return None
+    entries: list[str] = []
+    for line in output.splitlines():
+        if line.startswith("worktree "):
+            entries.append(line[len("worktree ") :].strip())
+    return entries
+
+
 def is_linked_worktree(runner: CommandRunner, path: str) -> bool:
+    """True only for a path Git itself registers as a linked worktree.
+
+    A `.git` file with a `gitdir:` pointer is not sufficient: a standalone
+    checkout created with `--separate-git-dir` also has one, but deleting it
+    would remove a primary checkout rather than a disposable worktree.
+    """
     git_path = Path(path) / ".git"
     if not git_path.is_file():
         return False
@@ -54,10 +73,41 @@ def is_linked_worktree(runner: CommandRunner, path: str) -> bool:
         text = git_path.read_text(errors="ignore").strip()
     except OSError:
         return False
-    return text.startswith("gitdir: ")
+    if not text.startswith("gitdir: "):
+        return False
+    entries = _registered_worktrees(runner, path)
+    if not entries:
+        return False
+    target = os.path.realpath(path)
+    registered = {os.path.realpath(entry) for entry in entries}
+    if target not in registered:
+        return False
+    # The first entry is the main working tree; it is never an orphan worktree.
+    if os.path.realpath(entries[0]) == target:
+        return False
+    return True
 
 
-def _mtime(path: Path) -> datetime | None:
+def remove_linked_worktree(runner: CommandRunner, path: str) -> tuple[bool, str]:
+    """Remove a registered worktree through Git without --force.
+
+    Git refuses when the worktree is locked, dirty, or otherwise protected. A
+    refusal leaves it in place and is reported to the caller.
+    """
+    entries = _registered_worktrees(runner, path)
+    if not entries:
+        return False, "git worktree registration could not be read"
+    target = os.path.realpath(path)
+    if target == os.path.realpath(entries[0]):
+        return False, "path is the main working tree, not a linked worktree"
+    result = runner.run(
+        ["git", "-C", entries[0], "worktree", "remove", path], timeout=120
+    )
+    output = (result.stderr or result.stdout).strip()
+    return result.ok, output
+
+
+def mtime(path: Path) -> datetime | None:
     try:
         return datetime.fromtimestamp(path.stat().st_mtime, tz=utcnow().tzinfo)
     except OSError:
@@ -127,7 +177,7 @@ def audit_worktrees(
             thread_ids=thread_ids,
             active_thread_ids=active,
             referenced=True,
-            mtime=_mtime(target),
+            mtime=mtime(target),
             size_bytes=size,
         )
 
@@ -164,18 +214,19 @@ def audit_worktrees(
             continue
         audit.orphans.append(str(candidate))
         if candidate.is_dir():
+            dirty, dirty_reason = git_dirty(runner, str(candidate))
             audit.states.setdefault(
                 str(candidate),
                 WorktreeState(
                     path=str(candidate),
                     exists=True,
                     is_git_worktree=is_linked_worktree(runner, str(candidate)),
-                    dirty=git_dirty(runner, str(candidate))[0],
-                    dirty_reason=git_dirty(runner, str(candidate))[1],
+                    dirty=dirty,
+                    dirty_reason=dirty_reason,
                     thread_ids=(),
                     active_thread_ids=(),
                     referenced=False,
-                    mtime=_mtime(candidate),
+                    mtime=mtime(candidate),
                     size_bytes=dir_size(candidate) if include_sizes else None,
                 ),
             )
@@ -192,7 +243,18 @@ def plan_worktrees(
     decisions: list[Decision] = []
     for path, state in sorted(audit.states.items()):
         if not state.referenced:
-            age_days = (now - state.mtime).total_seconds() / 86400 if state.mtime else float("inf")
+            if state.mtime is None:
+                decisions.append(
+                    Decision(
+                        "worktree",
+                        path,
+                        "kept",
+                        "orphan modification time is unknown; refusing to assume it is old",
+                        bytes=state.size_bytes or 0,
+                    )
+                )
+                continue
+            age_days = (now - state.mtime).total_seconds() / 86400
             if state.dirty:
                 decisions.append(
                     Decision(
@@ -290,7 +352,9 @@ def plan_worktrees(
     return decisions
 
 
-def audit_scratch(config: Config, snapshot: T3Snapshot) -> list[Decision]:
+def audit_scratch(
+    config: Config, snapshot: T3Snapshot, *, include_sizes: bool = True
+) -> list[Decision]:
     root = Path(config.paths.scratch_dir)
     decisions: list[Decision] = []
     if not snapshot.verified:
@@ -300,6 +364,11 @@ def audit_scratch(config: Config, snapshot: T3Snapshot) -> list[Decision]:
     if not root.exists():
         return decisions
     referenced = {os.path.realpath(path) for path in snapshot.worktree_threads}
+    project_roots = {
+        os.path.realpath(project.workspace_root)
+        for project in snapshot.projects.values()
+        if project.workspace_root
+    }
     now = utcnow()
     try:
         children = [child for child in root.iterdir() if child.is_dir() and not child.is_symlink()]
@@ -311,9 +380,26 @@ def audit_scratch(config: Config, snapshot: T3Snapshot) -> list[Decision]:
             continue
         if any(_inside(real, ref) or _inside(ref, real) for ref in referenced):
             continue
-        mtime = _mtime(child)
-        age_days = (now - mtime).total_seconds() / 86400 if mtime else float("inf")
-        size = dir_size(child)
+        # A registered project can live directly under the scratch directory.
+        if any(
+            real == project or _inside(real, project) or _inside(project, real)
+            for project in project_roots
+        ):
+            continue
+        mtime_value = mtime(child)
+        if mtime_value is None:
+            decisions.append(
+                Decision(
+                    "scratch",
+                    str(child),
+                    "kept",
+                    "orphan scratch modification time is unknown; refusing to assume it is old",
+                    bytes=dir_size(child) if include_sizes else 0,
+                )
+            )
+            continue
+        age_days = (now - mtime_value).total_seconds() / 86400
+        size = dir_size(child) if include_sizes else 0
         if age_days < config.retention.scratch_orphan_days:
             reason = f"orphan scratch is {age_days:.1f} days old; retention is {config.retention.scratch_orphan_days} days"
             outcome = "kept"

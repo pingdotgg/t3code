@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -90,11 +91,19 @@ def _parse_json(text: str) -> Any:
         return None
 
 
-def _inspect_matches(requested: str, resource: dict[str, Any]) -> bool:
+def _int_value(value: Any) -> int | None:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return None
+
+
+def _inspect_matches(requested: str, resource: dict[str, Any], *, exact_names: bool = False) -> bool:
     """Match a requested Docker ID/name against an inspect response.
 
     `docker network ls -q` returns a short ID while inspect returns the full ID,
-    so allow a prefix match once the requested value is ID-length.
+    so allow a prefix match once the requested value is ID-length. Volume names
+    are not IDs: a prefix must never match a different volume.
     """
     for field in ("Id", "Name"):
         candidate = resource.get(field)
@@ -102,6 +111,8 @@ def _inspect_matches(requested: str, resource: dict[str, Any]) -> bool:
             continue
         if candidate == requested:
             return True
+        if exact_names:
+            continue
         if len(requested) >= 12 and candidate.startswith(requested):
             return True
         if len(candidate) >= 12 and requested.startswith(candidate):
@@ -137,7 +148,9 @@ def classify_volume(mountpoint: str) -> str:
     root = Path(mountpoint)
     try:
         if (root / "PG_VERSION").exists():
-            version = (root / "PG_VERSION").read_text(errors="ignore").strip()
+            version = _read_bounded_regular(root / "PG_VERSION")
+            if version is None:
+                return "unknown"
             return f"postgres:{version}" if version else "postgres"
         if (root / "dump.rdb").exists() or (root / "appendonly.aof").exists():
             return "redis"
@@ -152,6 +165,39 @@ def classify_volume(mountpoint: str) -> str:
     return "unknown"
 
 
+def _read_bounded_regular(path: Path, limit: int = 64) -> str | None:
+    """Read a small regular file without blocking on a FIFO or following links."""
+    try:
+        mode = os.lstat(path).st_mode
+    except OSError:
+        return None
+    if not stat.S_ISREG(mode):
+        return None
+    try:
+        with path.open("rb") as handle:
+            return handle.read(limit).decode("utf-8", "ignore").strip()
+    except OSError:
+        return None
+
+
+def volume_instance_id(mountpoint: str) -> str:
+    """Return a per-instance marker for a Docker volume's backing store.
+
+    Docker volumes have no immutable ID. The `_data` directory's device/inode
+    pair changes when a same-name volume is recreated, unlike Docker 24's
+    second-precision `CreatedAt`. An unavailable marker means no identity.
+    """
+    if not mountpoint:
+        return ""
+    try:
+        st = os.lstat(mountpoint)
+    except OSError:
+        return ""
+    if not stat.S_ISDIR(st.st_mode):
+        return ""
+    return f"{st.st_dev}:{st.st_ino}"
+
+
 class DockerClient:
     def __init__(self, runner: CommandRunner | None = None) -> None:
         self.runner = runner or CommandRunner()
@@ -161,7 +207,9 @@ class DockerClient:
         result = self.runner.run(["docker", "version", "--format", "{{.Server.Version}}"])
         return result.ok
 
-    def _inspect(self, kind: str, ids: list[str]) -> list[dict[str, Any]]:
+    def _inspect(
+        self, kind: str, ids: list[str], *, exact_names: bool = False
+    ) -> list[dict[str, Any]]:
         if not ids:
             return []
         result = self.runner.run(["docker", kind, "inspect", *ids])
@@ -184,17 +232,31 @@ class DockerClient:
                 f"docker {kind} inspect returned {len(value)} of {len(ids)} "
                 "requested resources; inventory is incomplete"
             )
-        missing = [
-            requested
-            for requested in ids
-            if not any(_inspect_matches(requested, item) for item in value)
-        ]
+        missing: list[str] = []
+        ambiguous: list[str] = []
+        for requested in ids:
+            matches = [
+                item
+                for item in value
+                if _inspect_matches(requested, item, exact_names=exact_names)
+            ]
+            if not matches:
+                missing.append(requested)
+            elif len({id(item) for item in matches}) > 1:
+                ambiguous.append(requested)
         if missing:
             preview = ", ".join(missing[:5])
             suffix = "" if len(missing) <= 5 else f" (+{len(missing) - 5} more)"
             self.warnings.append(
                 f"docker {kind} inspect could not verify {len(missing)} requested "
                 f"resource(s): {preview}{suffix}"
+            )
+        if ambiguous:
+            preview = ", ".join(ambiguous[:5])
+            suffix = "" if len(ambiguous) <= 5 else f" (+{len(ambiguous) - 5} more)"
+            self.warnings.append(
+                f"docker {kind} inspect returned ambiguous records for "
+                f"{len(ambiguous)} requested resource(s): {preview}{suffix}"
             )
         return value
 
@@ -217,20 +279,44 @@ class DockerClient:
             )
         ids = [line.strip() for line in ids_result.stdout.splitlines() if line.strip()]
         for raw in self._inspect("container", ids):
-            config = raw.get("Config") or {}
-            state = raw.get("State") or {}
-            mounts = raw.get("Mounts") or []
+            config = raw.get("Config")
+            state = raw.get("State")
+            mounts = raw.get("Mounts", [])
+            raw_id = raw.get("Id")
+            if (
+                not isinstance(config, dict)
+                or not isinstance(state, dict)
+                or not isinstance(mounts, list)
+                or any(not isinstance(mount, dict) for mount in mounts)
+                or not isinstance(raw_id, str)
+                or not raw_id
+            ):
+                inv.errors.append(
+                    "docker container inspect returned malformed Config/State/Mounts/Id "
+                    f"for a record; inventory is incomplete"
+                )
+                continue
+            labels = LabelSet.parse(config.get("Labels"))
+            image_id = raw.get("Image")
+            size_bytes = _int_value(raw.get("SizeRw"))
+            if size_bytes is None:
+                inv.errors.append(
+                    "docker container inspect returned a non-numeric SizeRw; "
+                    "inventory is incomplete"
+                )
+                continue
             containers.append(
                 DockerContainer(
-                    id=str(raw.get("Id") or "")[:64],
+                    id=str(raw_id)[:64],
                     name=str(raw.get("Name") or "").lstrip("/"),
                     image=str(config.get("Image") or ""),
                     state=str(state.get("Status") or ""),
                     status=str(state.get("Status") or ""),
                     created_at=parse_timestamp(raw.get("Created")),
-                    labels=LabelSet.parse(config.get("Labels")),
-                    mounts=[m for m in mounts if isinstance(m, dict)],
-                    size_bytes=int(raw.get("SizeRw") or 0),
+                    labels=labels,
+                    mounts=mounts,
+                    size_bytes=size_bytes,
+                    image_id=str(image_id) if isinstance(image_id, str) else "",
                 )
             )
         inv.containers = containers
@@ -240,7 +326,10 @@ class DockerClient:
             for mount in container.mounts:
                 if mount.get("Type") == "volume" and mount.get("Name"):
                     in_use_volumes.setdefault(str(mount["Name"]), []).append(container.name)
-            if container.image:
+            # Use Docker's resolved image ID, not the mutable tag reference.
+            if container.image_id:
+                in_use_images.setdefault(container.image_id, []).append(container.name)
+            elif container.image:
                 in_use_images.setdefault(container.image, []).append(container.name)
 
         volume_names_result = self.runner.run(["docker", "volume", "ls", "-q"])
@@ -251,10 +340,21 @@ class DockerClient:
             )
         volume_names = [line.strip() for line in volume_names_result.stdout.splitlines() if line.strip()]
         volumes: list[DockerVolume] = []
-        for raw in self._inspect("volume", volume_names):
-            name = str(raw.get("Name") or "")
+        for raw in self._inspect("volume", volume_names, exact_names=True):
+            name = raw.get("Name")
+            mountpoint = raw.get("Mountpoint")
+            if (
+                not isinstance(name, str)
+                or not name
+                or not isinstance(mountpoint, str)
+                or not isinstance(raw.get("Driver", ""), str)
+            ):
+                inv.errors.append(
+                    "docker volume inspect returned malformed Name/Mountpoint/Driver "
+                    "for a record; inventory is incomplete"
+                )
+                continue
             labels = LabelSet.parse(raw.get("Labels"))
-            mountpoint = str(raw.get("Mountpoint") or "")
             anonymous = (
                 labels.get("com.docker.volume.anonymous") is not None
                 or (len(name) == 64 and all(c in "0123456789abcdef" for c in name))
@@ -271,6 +371,7 @@ class DockerClient:
                     size_bytes=size,
                     content_kind=classify_volume(mountpoint) if mountpoint else "unknown",
                     anonymous=anonymous,
+                    instance_id=volume_instance_id(mountpoint),
                 )
             )
         inv.volumes = volumes
@@ -284,13 +385,26 @@ class DockerClient:
             )
         network_ids = [line.strip() for line in network_ids_result.stdout.splitlines() if line.strip()]
         for raw in self._inspect("network", network_ids):
+            attached_raw = raw.get("Containers", {})
+            raw_id = raw.get("Id")
+            if (
+                not isinstance(attached_raw, dict)
+                or any(not isinstance(item, dict) for item in attached_raw.values())
+                or not isinstance(raw_id, str)
+                or not raw_id
+            ):
+                inv.errors.append(
+                    "docker network inspect returned malformed Containers/Id for a "
+                    "record; inventory is incomplete"
+                )
+                continue
             attached: list[str] = []
-            for container in (raw.get("Containers") or {}).values():
-                if isinstance(container, dict) and container.get("Name"):
+            for container in attached_raw.values():
+                if container.get("Name"):
                     attached.append(str(container["Name"]))
             networks.append(
                 DockerNetwork(
-                    id=str(raw.get("Id") or ""),
+                    id=str(raw_id),
                     name=str(raw.get("Name") or ""),
                     driver=str(raw.get("Driver") or ""),
                     labels=LabelSet.parse(raw.get("Labels")),
@@ -309,24 +423,50 @@ class DockerClient:
             )
         image_ids = sorted({line.strip() for line in image_ids_result.stdout.splitlines() if line.strip()})
         for raw in self._inspect("image", image_ids):
-            repo_tags = raw.get("RepoTags") or []
-            image_id = str(raw.get("Id") or "")
+            repo_tags = raw.get("RepoTags", [])
+            config = raw.get("Config", {})
+            image_id = raw.get("Id")
+            if (
+                not isinstance(repo_tags, list)
+                or any(not isinstance(tag, str) for tag in repo_tags)
+                or not isinstance(config, dict)
+                or not isinstance(image_id, str)
+                or not image_id
+            ):
+                inv.errors.append(
+                    "docker image inspect returned malformed RepoTags/Config/Id for a "
+                    "record; inventory is incomplete"
+                )
+                continue
             names = in_use_images.get(image_id, [])
             if not names:
                 for tag in repo_tags:
                     if isinstance(tag, str):
                         names.extend(in_use_images.get(tag, []))
-            repository, _, tag = " ".join(repo_tags).partition(":") if repo_tags else ("", "", "")
+            if repo_tags and repo_tags[0] != "<none>:<none>":
+                repository, _, tag = repo_tags[0].rpartition(":")
+                if not repository:
+                    repository, tag = tag, ""
+            else:
+                repository, tag = "", ""
+            size_bytes = _int_value(raw.get("Size"))
+            if size_bytes is None:
+                inv.errors.append(
+                    "docker image inspect returned a non-numeric Size; inventory is "
+                    "incomplete"
+                )
+                continue
             images.append(
                 DockerImage(
                     id=image_id,
                     repository=repository,
                     tag=tag,
-                    labels=LabelSet.parse((raw.get("Config") or {}).get("Labels")),
+                    labels=LabelSet.parse(config.get("Labels")),
                     created_at=parse_timestamp(raw.get("Created")),
-                    size_bytes=int(raw.get("Size") or 0),
+                    size_bytes=size_bytes,
                     in_use_by=tuple(sorted(set(names))),
                     dangling=not repo_tags or repo_tags == ["<none>:<none>"],
+                    repo_tags=tuple(repo_tags),
                 )
             )
         inv.images = images
@@ -355,7 +495,11 @@ class DockerClient:
         return self.runner.run(["docker", "network", "rm", name_or_id], timeout=60)
 
     def remove_image(self, image_id: str) -> CommandResult:
-        return self.runner.run(["docker", "image", "rm", image_id], timeout=120)
+        # --no-prune keeps Docker from deleting untagged parent images that never
+        # passed ownership or retention checks.
+        return self.runner.run(
+            ["docker", "image", "rm", "--no-prune", image_id], timeout=120
+        )
 
     def prune_build_cache(self, until_hours: int, keep_bytes: int) -> CommandResult:
         args = ["docker", "builder", "prune", "--force"]

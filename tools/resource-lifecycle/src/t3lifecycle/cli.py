@@ -3,10 +3,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import sys
+from dataclasses import fields
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 from .adoption import (
     AdoptionError,
@@ -14,19 +15,20 @@ from .adoption import (
     find_target,
     register_adoption,
 )
-from .config import Config, ConfigError, load_config
+from .config import Config, ConfigError, PathsConfig, load_config
 from .docker import CommandRunner, DockerClient
 from .executor import build_plan, print_report, run_cleanup
 from .model import (
     Ownership,
+    Report,
     human_bytes,
     iso,
     ownership_problem,
     resource_identity,
     utcnow,
 )
-from .registry import Registry
-from .reporting import FileLock, LockBusy
+from .registry import Registry, RegistryError
+from .reporting import FileLock, LockBusy, send_alert
 from .storage import evaluate, snapshot
 from .t3state import load_t3_snapshot
 
@@ -38,20 +40,34 @@ def _load(args: argparse.Namespace) -> Config:
     if not path and Path(DEFAULT_CONFIG).exists():
         path = DEFAULT_CONFIG
     if args.base_dir and not path:
-        from .config import PathsConfig
-
         config = load_config()
         config.paths = PathsConfig(base_dir=args.base_dir).resolve()
         return config
     config = load_config(path)
     if args.base_dir and path:
-        old_base = config.paths.base_dir
-        new_base = os.path.expanduser(args.base_dir)
-        for field in ("state_dir", "worktrees_dir", "scratch_dir"):
-            value = getattr(config.paths, field)
-            if value.startswith(old_base + os.sep):
-                setattr(config.paths, field, new_base + value[len(old_base) :])
-        config.paths.base_dir = new_base
+        old_base = os.path.realpath(os.path.expanduser(config.paths.base_dir))
+        new_base = os.path.realpath(os.path.expanduser(args.base_dir))
+        if old_base != new_base:
+            for field in fields(PathsConfig):
+                if field.name == "base_dir":
+                    continue
+                value = getattr(config.paths, field.name)
+                value_real = os.path.realpath(os.path.expanduser(value))
+                try:
+                    contained = (
+                        value_real != old_base
+                        and os.path.commonpath([value_real, old_base]) == old_base
+                    )
+                except ValueError:
+                    contained = False
+                if contained:
+                    relative = os.path.relpath(value_real, old_base)
+                    setattr(
+                        config.paths,
+                        field.name,
+                        os.path.join(new_base, relative),
+                    )
+            config.paths.base_dir = new_base
     return config
 
 
@@ -122,6 +138,30 @@ def cmd_auto(args: argparse.Namespace) -> int:
             "action": "none",
             "reason": threshold.reason,
         }
+        # Warning-level alerts are reporting-only: send them without running any
+        # cleanup, but do not suppress the configured webhook/command.
+        if threshold.level == "warning":
+            alert_report = Report(
+                schema=1,
+                mode="automatic",
+                dry_run=config.safety.dry_run,
+                started_at=utcnow(),
+                finished_at=utcnow(),
+                storage_before=current,
+                storage_after=current,
+                threshold={
+                    "level": threshold.level,
+                    "usedPercent": threshold.used_percent,
+                    "reason": threshold.reason,
+                    "warningPercent": config.storage.warning_percent,
+                    "routinePercent": config.storage.routine_percent,
+                    "aggressivePercent": config.storage.aggressive_percent,
+                    "criticalPercent": config.storage.critical_percent,
+                },
+            )
+            errors = send_alert(config, alert_report)
+            if errors:
+                payload["alertErrors"] = errors
         print(json.dumps(payload) if args.json else threshold.reason)
         return 0
     with _lock(config, blocking=False):
@@ -228,6 +268,9 @@ def cmd_adopt(args: argparse.Namespace) -> int:
     except AdoptionError as exc:
         print(f"adoption refused: {exc}", file=sys.stderr)
         return 1
+    except RegistryError as exc:
+        print(f"adoption refused: {exc}", file=sys.stderr)
+        return 1
     print(f"adopted {target.kind} {target.name} for task {ownership.task_id}")
     print(f"registry: {config.registry_path}")
     print(
@@ -248,6 +291,9 @@ def cmd_release(args: argparse.Namespace) -> int:
     except LockBusy as exc:
         print(str(exc), file=sys.stderr)
         return 1
+    except RegistryError as exc:
+        print(f"release refused: {exc}", file=sys.stderr)
+        return 1
     if removed:
         print(f"released {args.kind} {args.name}")
     else:
@@ -259,6 +305,10 @@ def cmd_verify(args: argparse.Namespace) -> int:
     """Check registry entries still exist and still describe the same resources."""
     config = _load(args)
     registry = Registry.load(config.registry_path)
+    if registry.load_failed:
+        for warning in registry.warnings:
+            print(warning, file=sys.stderr)
+        return 1
     runner = CommandRunner()
     client = DockerClient(runner)
     inventory = client.inventory(measure_volumes=False)
@@ -273,7 +323,9 @@ def cmd_verify(args: argparse.Namespace) -> int:
             for c in inventory.containers
         },
         "volume": {
-            v.name: resource_identity("volume", v.name, created_at=v.created_at)
+            v.name: resource_identity(
+                "volume", v.name, docker_id=v.instance_id, created_at=v.created_at
+            )
             for v in inventory.volumes
         },
         "network": {
@@ -339,7 +391,12 @@ def cmd_labels(args: argparse.Namespace) -> int:
     if args.format == "json":
         print(json.dumps(labels, indent=2))
     elif args.format == "args":
-        print(" ".join(f"--label {key}={value}" for key, value in labels.items()))
+        print(
+            " ".join(
+                f"--label {shlex.quote(f'{key}={value}')}"
+                for key, value in labels.items()
+            )
+        )
     else:
         for key, value in labels.items():
             print(f"{key}={value}")

@@ -135,9 +135,11 @@ Decision pipeline:
    ID, valid lifecycle) and apply lifecycle, retention, task retirement,
    attachment, and level gates.
 7. Execute only at routine or above, re-reading Docker and T3 state immediately
-   before each destructive action and revalidating identity, ownership, task
-   retirement, attachment/classification, retention, and references. A container
-   that was just stopped is re-inventoried and revalidated again before removal.
+   before each destructive Docker, worktree, scratch, or Playwright action and
+   revalidating identity, ownership, task retirement, attachment/classification,
+   retention, and references. A container that was just stopped is re-inventoried
+   and revalidated again before removal. Native package-manager cache commands are
+   excluded from the T3 re-read and remain behind the separate `[caches]` opt-in.
 8. Write the report, action journal, history, and alert. Individual failures are
    recorded and never abort the sweep.
 
@@ -301,10 +303,13 @@ trade-off.
 3. Run `audit`; compare the report with this document.
 4. Run `inventory` and record before/after disk usage.
 5. Adopt only resources whose task ownership is confirmed.
-6. Apply one manual sweep with `clean --apply` during a quiet period and review
+6. Set `safety.dry_run = false` in the config (or pass `clean --apply --force`)
+   after reviewing the audit. Without this, `clean --apply` exits with code 2
+   and writes no action journal.
+7. Apply one manual sweep with `clean --apply` during a quiet period and review
    `actions.ndjson`.
-7. Enable `t3-lifecycle.timer` (hourly, persistent, 5-minute jitter).
-8. After one retention window, consider enabling data-volume removal.
+8. Enable `t3-lifecycle.timer` (hourly, persistent, 5-minute jitter).
+9. After one retention window, consider enabling data-volume removal.
 
 The tool never restarts or signals T3 Code. A failed cleanup cannot interrupt an
 active session; the only shared resource is the read-only SQLite handle.

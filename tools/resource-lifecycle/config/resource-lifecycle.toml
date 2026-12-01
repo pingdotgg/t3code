@@ -1,8 +1,8 @@
 # t3-lifecycle configuration
 #
 # Copy to /etc/t3code/resource-lifecycle.toml and edit. Every value shown is the
-# built-in default unless noted. Thresholds are percentages of the filesystem
-# under paths.base_dir (the mount containing it, not the directory itself).
+# built-in default unless noted. Thresholds measure the filesystem selected by
+# storage.check_mount, not necessarily the filesystem containing paths.base_dir.
 
 [paths]
 base_dir = "/opt/t3code"
@@ -61,13 +61,16 @@ require_verified_adoption = true
 # after a final git status check.
 worktree_mode = "report"
 scratch_mode = "report"
+# Running containers are always protected. This switch cannot be disabled;
+# use stop_retired_running_containers for the explicit opt-in stop path.
 protect_running_containers = true
 # Requires an explicit opt-in because it stops a running workload.
 stop_retired_running_containers = false
 build_cache_prune = true
 
 [caches]
-enabled = true
+# Separate opt-in from Docker cleanup. Even routine native actions mutate caches.
+enabled = false
 npm = true
 uv = true
 pip = true

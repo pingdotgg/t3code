@@ -33,10 +33,12 @@ def parse_timestamp(value: Any) -> datetime | None:
     if text.endswith("Z"):
         text = text[:-1] + "+00:00"
     try:
-        return datetime.fromisoformat(text)
+        parsed = datetime.fromisoformat(text)
     except ValueError:
         # `docker ps` human ages are not timestamps; caller should use inspect.
         return None
+    # Offset-free strings must not reach UTC age arithmetic as naive datetimes.
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
 def iso(value: datetime | None) -> str | None:
@@ -166,21 +168,52 @@ class Ownership:
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any], prefix: str = "io.t3code") -> Ownership:
+        if not isinstance(raw, dict):
+            raise ValueError("ownership record must be a JSON object")
+
+        def text(key: str, default: str = "") -> str:
+            value = raw.get(key)
+            if value is None:
+                return default
+            if not isinstance(value, str):
+                raise ValueError(f"ownership field {key!r} must be a string")
+            return value
+
+        def boolean(key: str, default: bool = False) -> bool:
+            value = raw.get(key)
+            if value is None:
+                return default
+            if not isinstance(value, bool):
+                raise ValueError(f"ownership field {key!r} must be a JSON boolean")
+            return value
+
+        schema = raw.get("schema")
+        if schema is None:
+            schema = 1
+        if isinstance(schema, bool) or not isinstance(schema, int):
+            raise ValueError("ownership field 'schema' must be an integer")
+        created_raw = raw.get("createdAt")
+        if created_raw is not None and not isinstance(created_raw, str):
+            raise ValueError("ownership field 'createdAt' must be a string or null")
+        created_at = parse_timestamp(created_raw)
+        if created_raw and created_at is None:
+            raise ValueError("ownership field 'createdAt' is not a valid timestamp")
+
         return cls(
-            managed=bool(raw.get("managed")),
-            owner=str(raw.get("owner") or ""),
-            project_id=str(raw.get("projectId") or ""),
-            worktree_id=str(raw.get("worktreeId") or ""),
-            task_id=str(raw.get("taskId") or ""),
-            session_id=str(raw.get("sessionId") or ""),
-            resource_type=str(raw.get("resourceType") or ""),
-            role=str(raw.get("role") or ""),
-            created_at=parse_timestamp(raw.get("createdAt")),
-            lifecycle=str(raw.get("lifecycle") or ""),
-            schema=int(raw.get("schema") or 1),
-            source=str(raw.get("source") or "registry"),
-            verified=bool(raw.get("verified")),
-            identity=str(raw.get("identity") or ""),
+            managed=boolean("managed"),
+            owner=text("owner"),
+            project_id=text("projectId"),
+            worktree_id=text("worktreeId"),
+            task_id=text("taskId"),
+            session_id=text("sessionId"),
+            resource_type=text("resourceType"),
+            role=text("role"),
+            created_at=created_at,
+            lifecycle=text("lifecycle"),
+            schema=schema,
+            source=text("source", "registry"),
+            verified=boolean("verified"),
+            identity=text("identity"),
         )
 
 
@@ -194,7 +227,8 @@ def resource_identity(
     """Stable fingerprint that changes when a resource is recreated.
 
     Docker names are reusable. Containers, networks, and images have immutable IDs;
-    volumes do not, so their creation timestamp is part of the fingerprint.
+    volumes do not, so callers must pass a per-instance marker (the backing store
+    device/inode) as ``docker_id``. Without that marker no volume identity exists.
     """
     raw = "\0".join((kind, name, docker_id, iso(created_at) or ""))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
@@ -260,6 +294,7 @@ class Thread:
     latest_run_status: str | None = None
     session_cwds: tuple[str, ...] = ()
     pending_request: bool = False
+    session_running: bool = False
 
     @property
     def retired(self) -> bool:
@@ -268,7 +303,12 @@ class Thread:
     @property
     def live_activity(self) -> bool:
         """Live work protects resources even when the thread is archived/deleted."""
-        return bool(self.active_run or self.pending_request or self.session_cwds)
+        return bool(
+            self.active_run
+            or self.pending_request
+            or self.session_cwds
+            or self.session_running
+        )
 
     @property
     def active_run(self) -> bool:
@@ -311,6 +351,9 @@ class DockerContainer:
     labels: LabelSet
     mounts: list[dict[str, Any]] = field(default_factory=list)
     size_bytes: int = 0
+    # Immutable image ID resolved by Docker; the configured image reference is
+    # a mutable tag and cannot prove which image the container actually runs.
+    image_id: str = ""
 
 
 @dataclass(slots=True)
@@ -324,6 +367,9 @@ class DockerVolume:
     size_bytes: int = 0
     content_kind: str = "unknown"
     anonymous: bool = False
+    # Per-instance marker for the backing store. Docker volumes have no immutable
+    # ID; without this, a same-name replacement cannot be distinguished.
+    instance_id: str = ""
 
 
 @dataclass(slots=True)
@@ -346,6 +392,7 @@ class DockerImage:
     size_bytes: int
     in_use_by: tuple[str, ...] = ()
     dangling: bool = False
+    repo_tags: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)
@@ -405,12 +452,25 @@ class StorageSnapshot:
     used_bytes: int
     available_bytes: int
     used_percent: float
+    available: bool = True
+    error: str = ""
 
     @classmethod
     def from_statvfs(cls, mount: str) -> StorageSnapshot:
         import os
 
-        st = os.statvfs(mount)
+        try:
+            st = os.statvfs(mount)
+        except OSError as exc:
+            return cls(
+                mount=mount,
+                total_bytes=0,
+                used_bytes=0,
+                available_bytes=0,
+                used_percent=0.0,
+                available=False,
+                error=str(exc),
+            )
         total = st.f_blocks * st.f_frsize
         available = st.f_bavail * st.f_frsize
         free = st.f_bfree * st.f_frsize
@@ -431,6 +491,8 @@ class StorageSnapshot:
             "usedBytes": self.used_bytes,
             "availableBytes": self.available_bytes,
             "usedPercent": self.used_percent,
+            "available": self.available,
+            "error": self.error or None,
         }
 
 

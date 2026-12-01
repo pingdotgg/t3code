@@ -5,7 +5,6 @@ import json
 import os
 import subprocess
 import urllib.request
-from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -60,21 +59,29 @@ def append_journal(state_dir: Path, record: dict) -> None:
 def journal_decisions(config: Config, report: Report) -> None:
     for decision in report.decisions:
         if decision.outcome in {"removed", "failed"}:
-            append_journal(
-                config.state_path,
-                {
-                    "mode": report.mode,
-                    "dryRun": report.dry_run,
-                    "kind": decision.kind,
-                    "name": decision.name,
-                    "action": decision.action,
-                    "outcome": decision.outcome,
-                    "reason": decision.reason,
-                    "bytes": decision.bytes,
-                    "taskId": decision.task_id or None,
-                    "error": decision.error or None,
-                },
-            )
+            # One unwritable journal line must not discard the remaining
+            # outcomes or stop the report from being written.
+            try:
+                append_journal(
+                    config.state_path,
+                    {
+                        "mode": report.mode,
+                        "dryRun": report.dry_run,
+                        "kind": decision.kind,
+                        "name": decision.name,
+                        "action": decision.action,
+                        "outcome": decision.outcome,
+                        "reason": decision.reason,
+                        "bytes": decision.bytes,
+                        "taskId": decision.task_id or None,
+                        "error": decision.error or None,
+                    },
+                )
+            except OSError as exc:
+                report.errors.append(
+                    f"could not append action journal entry for {decision.kind} "
+                    f"{decision.name}: {exc}"
+                )
 
 
 def write_report(config: Config, report: Report) -> Path:
@@ -151,13 +158,13 @@ def send_alert(config: Config, report: Report) -> list[str]:
                 "report": report.to_dict(),
             }
         ).encode()
-        request = urllib.request.Request(
-            config.alerts.webhook_url,
-            data=body,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
         try:
+            request = urllib.request.Request(
+                config.alerts.webhook_url,
+                data=body,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
             with urllib.request.urlopen(request, timeout=10) as response:
                 if response.status >= 400:
                     errors.append(f"webhook returned HTTP {response.status}")

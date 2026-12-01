@@ -19,18 +19,33 @@ from t3lifecycle.adoption import (
     find_target,
     register_adoption,
 )
-from t3lifecycle.caches import CacheScan, CacheUsage, plan_caches, scan_caches
+from t3lifecycle.caches import (
+    CacheScan,
+    CacheUsage,
+    execute_cache_decision,
+    plan_caches,
+    scan_caches,
+)
 from t3lifecycle.config import (
     CacheConfig,
     Config,
+    ConfigError,
     PathsConfig,
     RetentionConfig,
     SafetyConfig,
     StorageConfig,
+    load_config,
 )
-from t3lifecycle.cli import cmd_adopt
+from t3lifecycle.cli import _load, cmd_adopt, cmd_verify
 from t3lifecycle.docker import CommandResult, CommandRunner, DockerClient
-from t3lifecycle.executor import _execute_docker, _remove_scratch, _remove_worktree, run_cleanup
+from t3lifecycle.executor import (
+    _execute_docker,
+    _remove_browser,
+    _remove_scratch,
+    _remove_worktree,
+    build_plan,
+    run_cleanup,
+)
 from t3lifecycle.model import (
     Decision,
     DockerContainer,
@@ -44,6 +59,7 @@ from t3lifecycle.model import (
     StorageSnapshot,
     Thread,
     WorktreeState,
+    parse_timestamp,
     resource_identity,
 )
 from t3lifecycle.policy import (
@@ -54,11 +70,16 @@ from t3lifecycle.policy import (
     plan_networks,
     plan_volumes,
 )
-from t3lifecycle.registry import Registry
-from t3lifecycle.reporting import FileLock, LockBusy
-from t3lifecycle.storage import evaluate
+from t3lifecycle.registry import Registry, RegistryError
+from t3lifecycle.reporting import FileLock, LockBusy, send_alert
+from t3lifecycle.storage import evaluate, snapshot as storage_snapshot
 from t3lifecycle.t3state import T3Snapshot, load_t3_snapshot, task_is_retired
-from t3lifecycle.worktrees import WorktreeAudit, audit_scratch, plan_worktrees
+from t3lifecycle.worktrees import (
+    WorktreeAudit,
+    audit_scratch,
+    is_linked_worktree,
+    plan_worktrees,
+)
 
 NOW = datetime.now(timezone.utc)
 OLD = NOW - timedelta(days=60)
@@ -140,7 +161,9 @@ def managed_labels(kind: str = "volume", **extra: str) -> LabelSet:
     return LabelSet(values)
 
 
-def volume_ownership(name: str, task_id: str, *, created=OLD, lifecycle="retired") -> Ownership:
+def volume_ownership(
+    name: str, task_id: str, *, created=OLD, lifecycle="retired", instance_id=None
+) -> Ownership:
     return Ownership(
         managed=True,
         owner="t3code",
@@ -150,7 +173,12 @@ def volume_ownership(name: str, task_id: str, *, created=OLD, lifecycle="retired
         lifecycle=lifecycle,
         source="adoption",
         verified=True,
-        identity=resource_identity("volume", name, created_at=created),
+        identity=resource_identity(
+            "volume",
+            name,
+            docker_id=f"vol-{name}" if instance_id is None else instance_id,
+            created_at=created,
+        ),
     )
 
 
@@ -191,6 +219,7 @@ def volume(
     content_kind="config",
     anonymous=False,
     size=1024,
+    instance_id=None,
 ):
     return DockerVolume(
         name=name,
@@ -202,6 +231,7 @@ def volume(
         size_bytes=size,
         content_kind=content_kind,
         anonymous=anonymous,
+        instance_id=f"vol-{name}" if instance_id is None else instance_id,
     )
 
 
@@ -393,14 +423,13 @@ class DockerInventoryTests(unittest.TestCase):
                 self.assertTrue(any(expected in error for error in inv.errors))
 
     def test_warnings_do_not_leak_between_inventory_calls(self):
-        runner = StubRunner([("docker", "volume", "inspect", "v1")])
-        runner.run = lambda args, timeout=None, check=False: (  # type: ignore[assignment]
-            CommandResult([str(a) for a in args], 1, "", "inspect failed")
-            if list(args)[:2] == ["docker", "volume"]
-            else CommandResult([str(a) for a in args], 0, "", "")
+        runner = StubRunner(
+            outputs={("docker", "volume", "ls", "-q"): "v1\n"},
+            fail_commands=[("docker", "volume", "inspect", "v1")],
         )
         client = DockerClient(runner)
-        self.assertTrue(client.inventory().errors)
+        first = client.inventory()
+        self.assertTrue(any("inspect failed" in error for error in first.errors))
         client.runner = StubRunner()
         self.assertEqual(client.inventory().errors, [])
 
@@ -426,6 +455,15 @@ class PlanningTests(unittest.TestCase):
                 + plan_networks(ctx, inv)
                 + plan_volumes(ctx, inv)
                 + plan_images(ctx, inv)
+            )
+            self.assertEqual(
+                {(decision.kind, decision.name) for decision in decisions},
+                {
+                    ("container", "legacy"),
+                    ("network", "legacy-net"),
+                    ("volume", "anon"),
+                    ("image", "legacy:latest"),
+                },
             )
             self.assertTrue(all(decision.outcome == "kept" for decision in decisions))
             self.assertTrue(all("unowned" in decision.reason for decision in decisions))
@@ -530,11 +568,13 @@ class PlanningTests(unittest.TestCase):
                 ]
             )
             decisions = plan_volumes(context(config, snapshot, registry), inv)
+            self.assertEqual(len(decisions), 2)
             self.assertTrue(all(decision.outcome == "kept" for decision in decisions))
             self.assertTrue(all("allow_data_volume_removal" in decision.reason for decision in decisions))
 
             config.safety.allow_data_volume_removal = True
             decisions = plan_volumes(context(config, snapshot, registry), inv)
+            self.assertEqual(len(decisions), 2)
             self.assertTrue(all(decision.outcome == "planned" for decision in decisions))
 
     def test_unknown_volume_uses_data_volume_protection(self):
@@ -720,6 +760,7 @@ class CacheTests(unittest.TestCase):
     def test_native_cache_commands_are_preferred(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = make_config(Path(tmp))
+            config.caches.enabled = True
             for key in ("npm", "uv", "pnpm", "playwright", "corepack"):
                 path = Path(getattr(config.paths, f"{key}_cache" if key != "pnpm" else "pnpm_store"))
                 path.mkdir(parents=True)
@@ -733,13 +774,20 @@ class CacheTests(unittest.TestCase):
             )
             decisions = plan_caches(config, scan, "routine")
             actions = {decision.name: decision.action for decision in decisions}
-            self.assertEqual(actions[config.paths.npm_cache], "cmd:npm cache verify")
-            self.assertEqual(actions[config.paths.uv_cache], "cmd:uv cache prune")
-            self.assertEqual(actions[config.paths.pnpm_store], "cmd:pnpm store prune")
+            self.assertTrue(actions[config.paths.npm_cache].startswith("cmd:npm cache verify"))
+            self.assertTrue(actions[config.paths.uv_cache].startswith("cmd:uv cache prune"))
+            self.assertTrue(actions[config.paths.pnpm_store].startswith("cmd:pnpm store prune"))
+
+    def test_cache_cleanup_is_disabled_by_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(Path(tmp))
+            scan = CacheScan(entries=[CacheUsage("npm", config.paths.npm_cache, 10, True)])
+            self.assertEqual(plan_caches(config, scan, "critical"), [])
 
     def test_playwright_referenced_revisions_are_protected(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = make_config(Path(tmp))
+            config.caches.enabled = True
             project = Path(tmp) / "repo"
             manifest = project / "node_modules" / "playwright-core" / "browsers.json"
             manifest.parent.mkdir(parents=True)
@@ -759,6 +807,7 @@ class CacheTests(unittest.TestCase):
     def test_playwright_unreadable_manifest_protects_everything(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = make_config(Path(tmp))
+            config.caches.enabled = True
             project = Path(tmp) / "repo"
             manifest = project / "node_modules" / "playwright-core" / "browsers.json"
             manifest.parent.mkdir(parents=True)
@@ -867,11 +916,12 @@ class ExecutorTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.config = make_config(self.root)
-        # Force the cleanup branch regardless of the real filesystem usage in CI.
-        self.config.storage.warning_percent = 1
-        self.config.storage.routine_percent = 2
-        self.config.storage.aggressive_percent = 3
-        self.config.storage.critical_percent = 4
+        # Force the routine cleanup branch regardless of the real filesystem usage
+        # in CI; the explicit low-pressure test overrides this with a patched evaluate.
+        self.config.storage.warning_percent = 0
+        self.config.storage.routine_percent = 0
+        self.config.storage.aggressive_percent = 101
+        self.config.storage.critical_percent = 102
         self.config.storage.min_free_gib = 0.0
         self.client = FakeDockerClient
         self.client.inventory_data = inventory()
@@ -1156,6 +1206,53 @@ class ExecutorTests(unittest.TestCase):
         self.assertEqual(entry.outcome, "kept")
         self.assertIn("ownership is no longer valid", entry.reason)
 
+    def test_running_container_retention_is_rechecked_before_stop(self):
+        self._state_file()
+        thread_id = "thread-1"
+        self.config.safety.stop_retired_running_containers = True
+        labels = managed_labels(kind="container", **{"io.t3code.task": thread_id})
+        self.client.inventory_data = inventory(
+            containers=[container("c1", state="running", labels=labels)]
+        )
+        with mock.patch(
+            "t3lifecycle.executor._age_too_young",
+            return_value="age is below retention",
+        ):
+            result = self._run(dry_run=False)
+        self.assertNotIn(("stop", "id-c1"), self.client.calls)
+        entry = next(d for d in result.report.decisions if d.kind == "container")
+        self.assertEqual(entry.outcome, "kept")
+        self.assertIn("no longer meets retention", entry.reason)
+
+    def test_t3_state_is_read_after_the_docker_inventory(self):
+        self._state_file()
+        self.config.safety.build_cache_prune = False
+        thread_id = "thread-1"
+        registry = Registry.load(self.config.registry_path)
+        registry.put("volume", "v1", volume_ownership("v1", thread_id))
+        registry.save()
+        self.client.inventory_data = inventory(volumes=[volume("v1")])
+        order: list[str] = []
+
+        def recording_inventory(measure_volumes=True):
+            order.append("inventory")
+            return self.client.inventory_data
+
+        real_load = load_t3_snapshot
+
+        def recording_load(config):
+            order.append("state")
+            return real_load(config)
+
+        with mock.patch.object(
+            self.client, "inventory", side_effect=recording_inventory
+        ), mock.patch(
+            "t3lifecycle.executor.load_t3_snapshot", side_effect=recording_load
+        ):
+            self._run(dry_run=False)
+        # The final apply-time pair must be Docker inventory, then fresh T3 state.
+        self.assertEqual(order[-2:], ["inventory", "state"])
+
     def test_below_threshold_does_not_execute_planned_actions(self):
         self._state_file()
         thread_id = "thread-1"
@@ -1182,6 +1279,175 @@ class ExecutorTests(unittest.TestCase):
         self.assertEqual(entry.outcome, "kept")
         self.assertEqual(self.client.calls, [])
 
+
+    def test_executor_rechecks_dirty_worktree_before_volume_delete(self):
+        worktree = self.root / "repo"
+        worktree.mkdir()
+        make_state(self.root, deleted=True, worktree_path=str(worktree))
+        thread_id = "thread-1"
+        registry = Registry.load(self.config.registry_path)
+        registry.put("volume", "v1", volume_ownership("v1", thread_id))
+        registry.save()
+        ctx = context(self.config, load_t3_snapshot(self.config))
+        decision = plan_volumes(ctx, inventory(volumes=[volume("v1")]))[0]
+        self.assertEqual(decision.outcome, "planned")
+        self.client.inventory_data = inventory(volumes=[volume("v1")])
+        with mock.patch(
+            "t3lifecycle.executor.git_dirty",
+            return_value=(True, "uncommitted changes (1 path)"),
+        ), mock.patch("t3lifecycle.executor.DockerClient", self.client):
+            _execute_docker(
+                self.config, CommandRunner(), mock.Mock(warnings=[]), None, decision
+            )
+        self.assertEqual(decision.outcome, "kept")
+        self.assertIn("no longer verifiably clean", decision.reason)
+        self.assertEqual(self.client.calls, [])
+
+    def test_inventory_failure_latches_docker_actions_for_the_sweep(self):
+        self._state_file()
+        thread_id = "thread-1"
+        self.client.inventory_data = inventory(
+            volumes=[
+                volume("v1", labels=managed_labels(**{"io.t3code.task": thread_id})),
+                volume("v2", labels=managed_labels(**{"io.t3code.task": thread_id})),
+            ]
+        )
+        registry = Registry.load(self.config.registry_path)
+        registry.put("volume", "v1", volume_ownership("v1", thread_id))
+        registry.put("volume", "v2", volume_ownership("v2", thread_id))
+        registry.save()
+
+        base = self.client
+
+        class FlakyClient(base):
+            calls = 0
+
+            def inventory(self, measure_volumes=True):
+                FlakyClient.calls += 1
+                inv = super().inventory(measure_volumes)
+                if FlakyClient.calls > 1:
+                    inv.errors.append("docker inspect returned malformed JSON")
+                return inv
+
+        with mock.patch("t3lifecycle.executor.DockerClient", FlakyClient):
+            result = run_cleanup(self.config, mode="manual", dry_run=False)
+        volume_entries = [d for d in result.report.decisions if d.kind == "volume"]
+        self.assertTrue(volume_entries)
+        self.assertTrue(all(d.outcome != "removed" for d in volume_entries))
+        self.assertEqual(self.client.calls, [])
+
+    def test_journal_failure_does_not_prevent_report(self):
+        self._state_file()
+        thread_id = "thread-1"
+        self.client.inventory_data = inventory(
+            containers=[
+                container("c1", labels=managed_labels(kind="container", **{"io.t3code.task": thread_id}))
+            ]
+        )
+        with mock.patch(
+            "t3lifecycle.executor.journal_decisions", side_effect=OSError("disk full")
+        ):
+            result = self._run(dry_run=False)
+        self.assertTrue(any("action journal" in error for error in result.report.errors))
+        self.assertTrue((self.config.state_path / "latest.json").exists())
+        entry = next(d for d in result.report.decisions if d.kind == "container")
+        self.assertEqual(entry.outcome, "removed")
+
+    def test_pressure_drop_skips_previously_planned_actions(self):
+        self._state_file()
+        thread_id = "thread-1"
+        self.client.inventory_data = inventory(
+            containers=[
+                container("c1", labels=managed_labels(kind="container", **{"io.t3code.task": thread_id}))
+            ]
+        )
+        routine = mock.Mock(
+            level="routine", used_percent=80.0, reason="routine",
+            should_cleanup=True, aggressive=False, critical=False,
+        )
+        warning = mock.Mock(
+            level="warning", used_percent=71.0, reason="warning",
+            should_cleanup=False, aggressive=False, critical=False,
+        )
+        with mock.patch(
+            "t3lifecycle.executor.evaluate", side_effect=[routine, warning]
+        ):
+            result = self._run(dry_run=False)
+        entry = next(d for d in result.report.decisions if d.kind == "container")
+        self.assertEqual(entry.outcome, "kept")
+        self.assertIn("storage pressure fell", entry.reason)
+        self.assertEqual(self.client.calls, [])
+
+    def test_scratch_is_rechecked_for_retention_before_removal(self):
+        self._state_file()
+        target = self.root / "scratch" / "fresh"
+        target.mkdir(parents=True)
+        (target / "file").write_text("data")
+        decision = Decision(
+            "scratch", str(target), "planned", "orphan", action="remove-orphan-scratch"
+        )
+        _remove_scratch(self.config, mock.Mock(warnings=[]), decision)
+        self.assertEqual(decision.outcome, "kept")
+        self.assertIn("retention", decision.reason)
+        self.assertTrue(target.exists())
+
+    def test_worktree_uses_git_remove_and_keeps_locked_tree(self):
+        self._state_file()
+        target = self.root / "worktrees" / "locked"
+        target.mkdir(parents=True)
+        decision = Decision(
+            "worktree", str(target), "planned", "orphan", action="remove-orphan-worktree"
+        )
+        with mock.patch("t3lifecycle.executor.is_linked_worktree", return_value=True), \
+             mock.patch("t3lifecycle.executor.git_dirty", return_value=(False, "clean")), \
+             mock.patch("t3lifecycle.executor.worktree_mtime", return_value=OLD), \
+             mock.patch(
+                 "t3lifecycle.executor.remove_linked_worktree",
+                 return_value=(False, "worktree is locked"),
+             ):
+            _remove_worktree(self.config, mock.Mock(warnings=[]), decision)
+        self.assertEqual(decision.outcome, "kept")
+        self.assertIn("locked", decision.reason)
+        self.assertTrue(target.exists())
+
+    def test_browser_removal_uses_live_manifest_references(self):
+        self._state_file()
+        manifest = self.root / "repo" / "node_modules" / "playwright-core" / "browsers.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text(
+            json.dumps({"browsers": [{"name": "chromium", "revision": 1255}]})
+        )
+        target = Path(self.config.paths.playwright_cache) / "firefox-9999"
+        target.mkdir(parents=True)
+        (target / "file").write_text("x")
+        old = (NOW - timedelta(days=60)).timestamp()
+        os.utime(target, (old, old))
+        decision = Decision(
+            "cache", str(target), "planned", "old browser", action="remove-browser"
+        )
+        _remove_browser(self.config, mock.Mock(warnings=[]), decision)
+        self.assertEqual(decision.outcome, "removed")
+        self.assertFalse(target.exists())
+
+    def test_browser_removal_keeps_newly_referenced_revision(self):
+        self._state_file()
+        manifest = self.root / "repo" / "node_modules" / "playwright-core" / "browsers.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text(
+            json.dumps({"browsers": [{"name": "firefox", "revision": 9999}]})
+        )
+        target = Path(self.config.paths.playwright_cache) / "firefox-9999"
+        target.mkdir(parents=True)
+        (target / "file").write_text("x")
+        old = (NOW - timedelta(days=60)).timestamp()
+        os.utime(target, (old, old))
+        decision = Decision(
+            "cache", str(target), "planned", "old browser", action="remove-browser"
+        )
+        _remove_browser(self.config, mock.Mock(warnings=[]), decision)
+        self.assertEqual(decision.outcome, "kept")
+        self.assertIn("now referenced", decision.reason)
+        self.assertTrue(target.exists())
 
 class FailClosedTests(unittest.TestCase):
     def test_incomplete_state_keeps_managed_resource(self):
@@ -1442,7 +1708,7 @@ class WorktreeSafetyTests(unittest.TestCase):
             )
             _remove_worktree(config, mock.Mock(warnings=[]), decision)
             self.assertEqual(decision.outcome, "kept")
-            self.assertIn("cleanliness could not be proven", decision.reason)
+            self.assertIn("refusing", decision.reason)
             self.assertTrue(target.exists())
 
     def test_referenced_scratch_directory_is_not_deleted(self):
@@ -1474,6 +1740,330 @@ class WorktreeSafetyTests(unittest.TestCase):
             self.assertEqual(decision.outcome, "failed")
             self.assertIn("outside", decision.error)
             self.assertTrue(outside.exists())
+
+
+class RegressionTests(unittest.TestCase):
+    def test_malformed_registry_is_treated_as_denial_and_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "registry.json"
+            for payload in (
+                "[]",
+                '{"schema":"x","resources":{}}',
+                '{"schema":1,"resources":{"volume:v1":null}}',
+                '{"schema":1,"resources":{"volume:v1":{"managed":"false"}}}',
+            ):
+                with self.subTest(payload=payload):
+                    path.write_text(payload)
+                    registry = Registry.load(path)
+                    self.assertTrue(registry.load_failed)
+                    with self.assertRaises(RegistryError):
+                        registry.save()
+                    self.assertEqual(path.read_text(), payload)
+
+    def test_naive_timestamp_is_normalised_to_utc(self):
+        parsed = parse_timestamp("2026-11-01T12:00:00")
+        self.assertIsNotNone(parsed)
+        self.assertIsNotNone(parsed.tzinfo)
+        self.assertEqual(parsed.utcoffset(), timedelta(0))
+
+    def test_volume_without_backing_store_identity_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(Path(tmp))
+            thread = make_thread(deleted=True)
+            snapshot = make_snapshot([thread])
+            decisions = plan_volumes(
+                context(config, snapshot),
+                inventory(
+                    volumes=[
+                        volume(
+                            "v1",
+                            labels=managed_labels(**{"io.t3code.task": thread.id}),
+                            instance_id="",
+                        )
+                    ]
+                ),
+            )
+            self.assertEqual(decisions[0].outcome, "kept")
+            self.assertIn("stable volume identity", decisions[0].reason)
+
+    def test_volume_adoption_requires_stable_identity(self):
+        with self.assertRaises(AdoptionError):
+            find_target(inventory(volumes=[volume("v1", instance_id="")]), "volume", "v1")
+
+    def test_config_rejects_inverted_data_retention_and_wrong_types(self):
+        config = Config()
+        config.retention.volume_days = 14
+        config.retention.data_volume_days = 1
+        with self.assertRaises(ConfigError):
+            config.retention.validate()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.toml"
+            path.write_text('[safety]\nallow_data_volume_removal = "false"\n')
+            with self.assertRaises(ConfigError):
+                load_config(path)
+
+    def test_unavailable_check_mount_disables_auto_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(Path(tmp))
+            config.storage.check_mount = str(Path(tmp) / "missing")
+            current = storage_snapshot(config)
+            self.assertFalse(current.available)
+            self.assertFalse(evaluate(config, current).should_cleanup)
+
+    def test_thread_payload_with_wrong_shape_invalidates_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = make_config(root)
+            make_state(root, deleted=True)
+            db = sqlite3.connect(root / "userdata" / "statev2.sqlite")
+            db.execute(
+                "UPDATE orchestration_v2_projection_threads SET payload_json = '[]'"
+            )
+            db.commit()
+            db.close()
+            snapshot = load_t3_snapshot(config)
+            self.assertFalse(snapshot.verified)
+            self.assertTrue(any("JSON object" in warning for warning in snapshot.warnings))
+
+    def test_database_path_with_uri_delimiters_is_readable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "srv#t3"
+            root.mkdir()
+            config = make_config(root)
+            make_state(root, deleted=True)
+            snapshot = load_t3_snapshot(config)
+            self.assertTrue(snapshot.verified)
+            self.assertIn("thread-1", snapshot.threads)
+
+    def test_running_session_without_cwd_protects_task(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = make_config(root)
+            make_state(root, deleted=True)
+            db = sqlite3.connect(root / "userdata" / "statev2.sqlite")
+            db.execute(
+                "INSERT INTO orchestration_v2_projection_provider_sessions VALUES (?,?,?,?,?,?,?,?,?)",
+                ("session-1", "thread-1", "opencode", "running", None, OLD.isoformat(), "{}", None, None),
+            )
+            db.commit()
+            db.close()
+            snapshot = load_t3_snapshot(config)
+            self.assertTrue(snapshot.threads["thread-1"].session_running)
+            self.assertFalse(
+                task_is_retired(snapshot, "thread-1", now=NOW, recent_hours=24)
+            )
+
+    def test_settings_with_non_object_json_is_a_warning_not_a_crash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = make_config(root)
+            make_state(root, deleted=True)
+            (root / "userdata" / "settings.json").write_text("[]")
+            snapshot = load_t3_snapshot(config)
+            self.assertTrue(snapshot.available)
+            self.assertTrue(any("must contain a JSON object" in w for w in snapshot.warnings))
+
+    def test_playwright_manifest_with_wrong_shape_protects_browsers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(Path(tmp))
+            config.caches.enabled = True
+            project = Path(tmp) / "repo"
+            manifest = project / "node_modules" / "playwright-core" / "browsers.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text("[]")
+            snapshot = make_snapshot([], projects=[Project("p", "p", str(project))])
+            cache = Path(config.paths.playwright_cache)
+            (cache / "chromium-1").mkdir(parents=True)
+            decisions = plan_caches(config, scan_caches(config, snapshot), "critical")
+            self.assertTrue(all(decision.outcome == "kept" for decision in decisions))
+
+    def test_scratch_project_workspace_is_protected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = make_config(root)
+            workspace = root / "scratch" / "demo"
+            workspace.mkdir(parents=True)
+            decisions = audit_scratch(
+                config,
+                make_snapshot([], projects=[Project("p", "p", str(workspace))]),
+                include_sizes=False,
+            )
+            self.assertEqual(decisions, [])
+
+    def test_unknown_scratch_mtime_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = make_config(root)
+            (root / "scratch" / "demo").mkdir(parents=True)
+            with mock.patch("t3lifecycle.worktrees.mtime", return_value=None):
+                decisions = audit_scratch(
+                    config, make_snapshot([]), include_sizes=False
+                )
+            self.assertEqual(decisions[0].outcome, "kept")
+            self.assertIn("unknown", decisions[0].reason)
+
+    def test_paused_container_is_not_scheduled_for_removal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(Path(tmp))
+            thread = make_thread(deleted=True)
+            snapshot = make_snapshot([thread])
+            decisions = plan_containers(
+                context(config, snapshot),
+                inventory(
+                    containers=[
+                        container(
+                            "c1",
+                            state="paused",
+                            labels=managed_labels(
+                                kind="container", **{"io.t3code.task": thread.id}
+                            ),
+                        )
+                    ]
+                ),
+            )
+            self.assertEqual(decisions[0].outcome, "kept")
+            self.assertIn("not a stopped state", decisions[0].reason)
+
+    def test_docker_timestamp_beats_old_created_at_label(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(Path(tmp))
+            thread = make_thread(deleted=True)
+            snapshot = make_snapshot([thread])
+            labels = managed_labels(
+                kind="container",
+                **{"io.t3code.task": thread.id, "io.t3code.created-at": OLD.isoformat()},
+            )
+            decisions = plan_containers(
+                context(config, snapshot),
+                inventory(
+                    containers=[container("c1", labels=labels, created=NOW)]
+                ),
+            )
+            self.assertEqual(decisions[0].outcome, "kept")
+            self.assertIn("retention", decisions[0].reason)
+
+    def test_build_cache_requires_verified_t3_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(Path(tmp))
+            unverified = T3Snapshot(available=False, complete=False, database="gone")
+            self.assertEqual(
+                plan_build_cache(context(config, unverified, level="critical")), []
+            )
+
+    def test_image_usage_uses_resolved_image_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = StubRunner(
+                outputs={
+                    ("docker", "version"): "24.0.0\n",
+                    ("docker", "ps", "-aq", "--no-trunc"): "container-1\n",
+                    ("docker", "container", "inspect", "container-1"): json.dumps(
+                        [
+                            {
+                                "Id": "container-1",
+                                "Name": "/c1",
+                                "Image": "sha256:image-a",
+                                "Created": OLD.isoformat(),
+                                "Config": {"Image": "app:latest", "Labels": {}},
+                                "State": {"Status": "running"},
+                                "Mounts": [],
+                                "SizeRw": 1,
+                            }
+                        ]
+                    ),
+                    ("docker", "volume", "ls", "-q"): "",
+                    ("docker", "network", "ls", "-q"): "",
+                    ("docker", "image", "ls", "-aq", "--no-trunc"): "sha256:image-a\nsha256:image-b\n",
+                    ("docker", "image", "inspect", "sha256:image-a", "sha256:image-b"): json.dumps(
+                        [
+                            {
+                                "Id": "sha256:image-a",
+                                "RepoTags": ["app:latest"],
+                                "Created": OLD.isoformat(),
+                                "Size": 1,
+                                "Config": {"Labels": {}},
+                            },
+                            {
+                                "Id": "sha256:image-b",
+                                "RepoTags": ["app:latest"],
+                                "Created": OLD.isoformat(),
+                                "Size": 1,
+                                "Config": {"Labels": {}},
+                            },
+                        ]
+                    ),
+                }
+            )
+            inv = DockerClient(runner).inventory(measure_volumes=False)
+            self.assertEqual(inv.errors, [])
+            by_id = {image.id: image for image in inv.images}
+            self.assertEqual(by_id["sha256:image-a"].in_use_by, ("c1",))
+            self.assertEqual(by_id["sha256:image-b"].in_use_by, ())
+
+    def test_invalid_webhook_url_records_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(Path(tmp))
+            config.alerts.webhook_url = "not a url"
+            report = mock.Mock()
+            report.threshold = {"level": "warning"}
+            report.storage_after = StorageSnapshot("/", 1, 1, 0, 50.0)
+            report.reclaimed_bytes = 0
+            report.counts = {}
+            report.to_dict.return_value = {}
+            errors = send_alert(config, report)
+            self.assertTrue(errors)
+            self.assertIn("webhook failed", errors[0])
+
+    def test_verify_fails_when_registry_cannot_be_loaded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = argparse.Namespace(config=None, base_dir=str(root))
+            loaded = _load(args)
+            loaded.state_path.mkdir(parents=True, exist_ok=True)
+            loaded.registry_path.write_text("[]")
+            self.assertEqual(cmd_verify(args), 1)
+
+    def test_base_dir_rebase_only_rewrites_contained_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config_path = root / "config.toml"
+            config_path.write_text(
+                "[paths]\n"
+                'base_dir = "/opt/t3code"\n'
+                'scratch_dir = "/opt/t3code/../shared/scratch"\n'
+            )
+            args = argparse.Namespace(config=str(config_path), base_dir="/srv/t3")
+            config = _load(args)
+            # A path escaping the old base must not be rewritten into the new one.
+            self.assertEqual(
+                os.path.realpath(config.paths.scratch_dir),
+                os.path.realpath("/opt/shared/scratch"),
+            )
+            self.assertTrue(config.paths.state_dir.startswith("/srv/t3/"))
+            self.assertEqual(config.paths.base_dir, "/srv/t3")
+
+    def test_cache_command_reports_measured_reclaim_not_estimate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "cache"
+            target.mkdir()
+            file_path = target / "payload"
+            file_path.write_text("0123456789")
+
+            class Runner:
+                def run(self, argv, timeout=None):
+                    file_path.unlink()
+                    return CommandResult([str(a) for a in argv], 0, "", "")
+
+            decision = Decision(
+                "cache",
+                str(target),
+                "planned",
+                "npm cache verify",
+                bytes=999999,
+                action="cmd:true",
+            )
+            execute_cache_decision(decision, Runner(), dry_run=False)
+            self.assertEqual(decision.outcome, "removed")
+            self.assertEqual(decision.bytes, len("0123456789"))
 
 
 class ConcurrencyTests(unittest.TestCase):

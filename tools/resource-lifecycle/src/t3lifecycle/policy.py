@@ -27,6 +27,9 @@ from .worktrees import WorktreeAudit
 
 DATA_ROLES = {"postgres", "postgresql", "redis", "mysql", "mariadb", "database", "db", "data"}
 DATA_CONTENT_PREFIXES = ("postgres", "redis", "mysql", "leveldb")
+# Docker states that are safe for removal without an extra stop. "paused",
+# "restarting", and "removing" are not removable and are kept for the operator.
+REMOVABLE_CONTAINER_STATES = {"created", "exited", "dead"}
 
 
 @dataclass(slots=True)
@@ -83,6 +86,11 @@ def resolve_ownership(
     A compose project name is not ownership evidence: projects are user-named and
     can coincidentally start with "t3-".
     """
+    if registry.load_failed:
+        # The registry may contain a corrupt denial for this exact resource.
+        # Falling back to labels here would let a malformed record authorise
+        # cleanup, so no ownership is reported at all.
+        return None
     entry = registry.get(kind, name)
     if entry is not None:
         # A registry record is authoritative even when malformed: do not let
@@ -214,7 +222,11 @@ def plan_containers(ctx: CleanupContext, inventory: DockerInventory) -> list[Dec
                     )
                 )
                 continue
-            running_age = _age(ownership.created_at or container.created_at, now)
+            dirty = ctx.task_dirty_worktree(task_id)
+            if dirty:
+                decisions.append(Decision(**base, outcome="kept", reason=dirty))
+                continue
+            running_age = _age(container.created_at, now)
             if running_age is None:
                 decisions.append(
                     Decision(
@@ -245,7 +257,19 @@ def plan_containers(ctx: CleanupContext, inventory: DockerInventory) -> list[Dec
                 )
             )
             continue
-        age_seconds_value = _age(ownership.created_at or container.created_at, now)
+        if container.state not in REMOVABLE_CONTAINER_STATES:
+            decisions.append(
+                Decision(
+                    **base,
+                    outcome="kept",
+                    reason=(
+                        f"container state {container.state or 'unknown'!r} is not a stopped "
+                        "state that can be removed automatically"
+                    ),
+                )
+            )
+            continue
+        age_seconds_value = _age(container.created_at, now)
         if age_seconds_value is None:
             decisions.append(
                 Decision(**base, outcome="kept", reason="container creation time is unknown")
@@ -315,7 +339,7 @@ def plan_networks(ctx: CleanupContext, inventory: DockerInventory) -> list[Decis
                 )
             )
             continue
-        age_seconds_value = _age(ownership.created_at or network.created_at, now)
+        age_seconds_value = _age(network.created_at, now)
         if age_seconds_value is None:
             decisions.append(
                 Decision(**base, outcome="kept", reason="network creation time is unknown")
@@ -361,7 +385,9 @@ def plan_volumes(ctx: CleanupContext, inventory: DockerInventory) -> list[Decisi
     now = ctx.now
     for volume in sorted(inventory.volumes, key=lambda v: v.name):
         ownership = ctx.ownership_for("volume", volume.name, volume.labels)
-        identity = resource_identity("volume", volume.name, created_at=volume.created_at)
+        identity = resource_identity(
+            "volume", volume.name, docker_id=volume.instance_id, created_at=volume.created_at
+        )
         base = {
             "kind": "volume",
             "name": volume.name,
@@ -382,6 +408,18 @@ def plan_volumes(ctx: CleanupContext, inventory: DockerInventory) -> list[Decisi
             decisions.append(blocked)
             continue
         assert ownership is not None
+        if not volume.instance_id:
+            decisions.append(
+                Decision(
+                    **base,
+                    outcome="kept",
+                    reason=(
+                        "stable volume identity (backing store marker) is unavailable; "
+                        "refusing to assume a same-name volume is the adopted instance"
+                    ),
+                )
+            )
+            continue
         if volume.in_use_by:
             decisions.append(
                 Decision(
@@ -395,7 +433,7 @@ def plan_volumes(ctx: CleanupContext, inventory: DockerInventory) -> list[Decisi
         retention_days = (
             ctx.config.retention.data_volume_days if data_volume else ctx.config.retention.volume_days
         )
-        age_seconds_value = _age(ownership.created_at or volume.created_at, now)
+        age_seconds_value = _age(volume.created_at, now)
         if age_seconds_value is None:
             decisions.append(
                 Decision(
@@ -481,7 +519,7 @@ def plan_images(ctx: CleanupContext, inventory: DockerInventory) -> list[Decisio
                 )
             )
             continue
-        age_seconds_value = _age(ownership.created_at or image.created_at, now)
+        age_seconds_value = _age(image.created_at, now)
         if age_seconds_value is None:
             decisions.append(
                 Decision(**base, outcome="kept", reason="image creation time is unknown")
@@ -522,6 +560,10 @@ def plan_images(ctx: CleanupContext, inventory: DockerInventory) -> list[Decisio
 
 def plan_build_cache(ctx: CleanupContext) -> list[Decision]:
     if not ctx.config.safety.build_cache_prune:
+        return []
+    # BuildKit pruning is host-wide rather than ownership-scoped, so it stays
+    # behind the same fail-closed T3 state gate as every other destructive action.
+    if not ctx.state_verified:
         return []
     if ctx.level not in {"routine", "aggressive", "critical"}:
         return []

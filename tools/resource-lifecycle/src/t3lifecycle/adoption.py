@@ -53,10 +53,20 @@ def find_target(inventory: Any, kind: str, name: str) -> AdoptionTarget:
         resource = next((v for v in inventory.volumes if v.name == name), None)
         if resource is None:
             raise AdoptionError(f"volume {name!r} not found")
+        if not resource.instance_id:
+            raise AdoptionError(
+                f"volume {name!r} has no stable backing-store identity; refusing to adopt "
+                "it for automatic deletion"
+            )
         return AdoptionTarget(
             kind,
             resource.name,
-            resource_identity("volume", resource.name, created_at=resource.created_at),
+            resource_identity(
+                "volume",
+                resource.name,
+                docker_id=resource.instance_id,
+                created_at=resource.created_at,
+            ),
             resource.created_at,
         )
     if kind == "network":
@@ -76,10 +86,15 @@ def find_target(inventory: Any, kind: str, name: str) -> AdoptionTarget:
             ),
             resource.created_at,
         )
-    resource = next(
-        (i for i in inventory.images if i.id == name or f"{i.repository}:{i.tag}" == name),
-        None,
-    )
+    def matches_image(image: Any) -> bool:
+        if image.id == name:
+            return True
+        tags = set(getattr(image, "repo_tags", ()) or ())
+        if image.repository and image.tag:
+            tags.add(f"{image.repository}:{image.tag}")
+        return name in tags
+
+    resource = next((i for i in inventory.images if matches_image(i)), None)
     if resource is None:
         raise AdoptionError(f"image {name!r} not found")
     return AdoptionTarget(

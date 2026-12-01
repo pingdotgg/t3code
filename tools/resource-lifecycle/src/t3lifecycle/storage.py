@@ -19,12 +19,35 @@ class ThresholdDecision:
 
 def snapshot(config: Config) -> StorageSnapshot:
     mount = config.storage.check_mount
-    if not Path(mount).exists():
-        mount = "/"
+    if not mount or not Path(mount).exists():
+        # Never substitute "/" for an explicitly configured filesystem: pressure
+        # on a different mount must not authorise cleanup of this one.
+        return StorageSnapshot(
+            mount=mount or "(empty)",
+            total_bytes=0,
+            used_bytes=0,
+            available_bytes=0,
+            used_percent=0.0,
+            available=False,
+            error="configured storage.check_mount does not exist",
+        )
     return StorageSnapshot.from_statvfs(mount)
 
 
 def evaluate(config: Config, current: StorageSnapshot) -> ThresholdDecision:
+    if not current.available:
+        return ThresholdDecision(
+            level="none",
+            used_percent=current.used_percent,
+            reason=(
+                f"storage check mount {current.mount} is unavailable "
+                f"({current.error or 'unknown error'}); automatic cleanup skipped"
+            ),
+            should_cleanup=False,
+            aggressive=False,
+            critical=False,
+        )
+
     pct = current.used_percent
     s = config.storage
     if pct >= s.critical_percent:
@@ -39,7 +62,8 @@ def evaluate(config: Config, current: StorageSnapshot) -> ThresholdDecision:
         level = "none"
 
     low_free = current.available_bytes < s.min_free_gib * 1024**3
-    if low_free and level in {"none", "warning"}:
+    promoted_by_free_space = low_free and level in {"none", "warning"}
+    if promoted_by_free_space:
         level = "routine"
 
     reason_map = {
@@ -49,9 +73,19 @@ def evaluate(config: Config, current: StorageSnapshot) -> ThresholdDecision:
         "aggressive": f"filesystem at {pct:.1f}%; aggressive cleanup threshold {s.aggressive_percent}% reached",
         "critical": f"filesystem at {pct:.1f}%; critical threshold {s.critical_percent}% reached",
     }
-    reason = reason_map[level]
-    if low_free:
-        reason += f" (free space {current.available_bytes / 1024**3:.1f} GiB below minimum {s.min_free_gib} GiB)"
+    if promoted_by_free_space:
+        reason = (
+            f"filesystem at {pct:.1f}%; free space "
+            f"{current.available_bytes / 1024**3:.1f} GiB below minimum "
+            f"{s.min_free_gib} GiB, promoting to routine cleanup"
+        )
+    else:
+        reason = reason_map[level]
+        if low_free:
+            reason += (
+                f" (free space {current.available_bytes / 1024**3:.1f} GiB below "
+                f"minimum {s.min_free_gib} GiB)"
+            )
     return ThresholdDecision(
         level=level,
         used_percent=pct,

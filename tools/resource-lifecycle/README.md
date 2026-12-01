@@ -20,7 +20,10 @@ These are enforced in code, not just documented:
   record means `kept`, always. `safety.allow_unowned` is rejected at config load.
 - **No global prune.** `docker system prune --volumes`, `docker volume prune`,
   and `docker image prune` are never issued. The tool removes only resources it
-  can name and has verified.
+  can name and has verified. The documented exception is the opt-in
+  `docker builder prune` (BuildKit), which is host-wide and therefore only runs
+  with verified T3 state, `safety.build_cache_prune` enabled, and the configured
+  age/keep-storage limits.
 - **Adoption is explicit and durable.** Labels on existing Docker containers and
   volumes cannot be changed in place, so pre-existing resources are registered
   in `registry.json` by an operator with `adopt --confirm`. Until then they are
@@ -53,11 +56,15 @@ These are enforced in code, not just documented:
   disposable. Database/cache volumes also require
   `safety.allow_data_volume_removal = true` and a longer retention window.
 - **Re-check before delete.** The executor re-reads Docker and T3 state
-  immediately before each destructive action, then revalidates the resource
-  identity, ownership record, task retirement, volume attachment/classification,
-  retention, and worktree reference/session state. A resource that changed or
-  became active after planning is skipped. A running container that is stopped is
-  re-inventoried and revalidated again before removal.
+  immediately before each destructive Docker, worktree, scratch, or Playwright
+  action, then revalidates the resource identity, ownership record, task
+  retirement, volume attachment/classification, retention, and worktree
+  reference/session state. A resource that changed or became active after
+  planning is skipped. A running container that is stopped is re-inventoried and
+  revalidated again before removal. Native package-manager cache commands
+  (`npm`, `uv`, `pip`, `pnpm`, `yarn`, `corepack`) are an explicit exception:
+  they run the external tool against the configured cache path and do not
+  re-read T3 state; they remain behind the separate `[caches]` opt-in.
 - **One sweep at a time.** An advisory file lock covers cleanup, `adopt`, and
   `release`, so registry updates cannot race a sweep.
 - **Dry-run by default.** `safety.dry_run = true` ships on. `audit` never writes.
@@ -70,7 +77,7 @@ These are enforced in code, not just documented:
 | --- | --- |
 | Worktrees | Reported only by default; T3 Code's built-in cleanup owns deletion. Optional `delete-orphans` removes only linked git worktrees that are clean and unreferenced past retention, after a final reference check and `git status`. |
 | Scratch folders | Reported only by default; orphan removal is opt-in. |
-| Containers | Managed, stopped, past retention, task retired, worktree clean. Running containers are kept unless `safety.stop_retired_running_containers = true`, which stops and re-checks before removal. |
+| Containers | Managed, stopped, past retention, task retired, worktree clean. Running containers are always protected (`safety.protect_running_containers` cannot be disabled) unless `safety.stop_retired_running_containers = true`, which stops and re-checks before removal. |
 | Networks | Managed, unused, past retention, task retired. |
 | Volumes | Managed, unattached, task retired, past retention. DB/cache and unclassifiable volumes need the data-volume retention and extra opt-in. |
 | Images | Managed, unused, past retention; removal only at aggressive/critical. |
@@ -106,11 +113,17 @@ pipx install .
 python3 -m pip install .
 
 install -D -m 0644 config/resource-lifecycle.toml /etc/t3code/resource-lifecycle.toml
-install -D -m 0755 bin/t3-lifecycle /usr/local/bin/t3-lifecycle  # only for a source checkout
 install -D -m 0644 deploy/t3-lifecycle.service /etc/systemd/system/t3-lifecycle.service
 install -D -m 0644 deploy/t3-lifecycle.timer /etc/systemd/system/t3-lifecycle.timer
 systemctl daemon-reload
 ```
+
+For `pipx install .`, point the service `ExecStart` at the absolute path of the
+pipx-installed console script (usually `~/.local/bin/t3-lifecycle` or
+`/root/.local/bin/t3-lifecycle`). Do not copy the checkout launcher
+`bin/t3-lifecycle` to `/usr/local/bin` for a pipx install: it resolves relative
+to its own directory and invokes the system Python, which cannot import the pipx
+environment. Copy that launcher only when you installed from a source checkout.
 
 Do not enable the timer until the audit looks correct.
 
@@ -177,6 +190,10 @@ volumes:
       io.t3code.task: "${T3_TASK_ID:?set T3_TASK_ID}"
       io.t3code.resource: "volume"
       io.t3code.role: "postgres"
+      # Missing or invalid lifecycle metadata makes the volume ineligible. Start
+      # active; retirement requires an explicit transition (for example a label
+      # update on the managed resource or an adoption record lifecycle change).
+      io.t3code.state: "active"
 ```
 
 Required labels: `io.t3code.managed=true`, `io.t3code.owner` (must match the

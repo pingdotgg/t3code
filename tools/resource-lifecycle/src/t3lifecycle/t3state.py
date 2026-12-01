@@ -88,13 +88,22 @@ def task_is_retired(
 
 
 def _decode_json(raw: Any) -> dict[str, Any]:
+    """Decode a projection payload, rejecting a valid JSON value of the wrong shape.
+
+    A syntactically valid ``[]`` or ``null`` must not be treated as an empty
+    object: for a thread that would silently drop its worktree reference.
+    """
     if not raw:
         return {}
     try:
         value = json.loads(raw)
-        return value if isinstance(value, dict) else {}
-    except (TypeError, ValueError):
-        return {}
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"projection payload is not valid JSON: {exc}") from exc
+    if not isinstance(value, dict):
+        raise ValueError(
+            f"projection payload must be a JSON object, not {type(value).__name__}"
+        )
+    return value
 
 
 def _read_settings(base: Path) -> tuple[dict[str, Any], list[str]]:
@@ -106,6 +115,8 @@ def _read_settings(base: Path) -> tuple[dict[str, Any], list[str]]:
         return {}, [f"T3 settings not found at {path}"]
     except (OSError, ValueError) as exc:
         return {}, [f"could not read T3 settings at {path}: {exc}"]
+    if not isinstance(data, dict):
+        return {}, [f"T3 settings at {path} must contain a JSON object"]
     cleanup = data.get("storageCleanup")
     if not isinstance(cleanup, dict):
         return {}, warnings
@@ -133,7 +144,11 @@ def load_t3_snapshot(config: Config) -> T3Snapshot:
         warnings=warnings,
     )
     try:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5)
+        # Build the URI with pathlib so characters such as '#' or '?' are
+        # percent-encoded instead of being parsed as URI fragments.
+        conn = sqlite3.connect(
+            f"{db_path.absolute().as_uri()}?mode=ro", uri=True, timeout=5
+        )
     except sqlite3.Error as exc:
         snapshot.warnings.append(f"could not open T3 state database read-only: {exc}")
         return snapshot
@@ -239,8 +254,12 @@ def _load_sessions(conn: sqlite3.Connection, snapshot: T3Snapshot) -> None:
             continue
         payload = _decode_json(row["payload_json"])
         cwd = payload.get("cwd")
-        if row["status"] == "running" and isinstance(cwd, str) and cwd:
-            thread.session_cwds = tuple(sorted({*thread.session_cwds, cwd}))
+        if row["status"] == "running":
+            # A running provider session protects its task even when the cwd is
+            # missing, unreadable, or malformed.
+            thread.session_running = True
+            if isinstance(cwd, str) and cwd:
+                thread.session_cwds = tuple(sorted({*thread.session_cwds, cwd}))
 
 
 def _load_runtime_requests(conn: sqlite3.Connection, snapshot: T3Snapshot) -> None:

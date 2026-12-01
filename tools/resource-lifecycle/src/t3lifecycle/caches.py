@@ -1,12 +1,10 @@
 from __future__ import annotations
 
 import json
-import os
-import shutil
+import shlex
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
-from typing import Iterable
 
 from .config import Config
 from .docker import CommandRunner, dir_size
@@ -76,7 +74,16 @@ def playwright_referenced_dirs(snapshot: T3Snapshot) -> set[str]:
             except (OSError, ValueError):
                 # Unknown dependencies: protect everything.
                 return set()
-            for browser in data.get("browsers", []):
+            # A syntactically valid manifest of the wrong shape is not an empty
+            # dependency list; protect every browser rather than crash the sweep.
+            if not isinstance(data, dict):
+                return set()
+            browsers = data.get("browsers")
+            if not isinstance(browsers, list):
+                return set()
+            for browser in browsers:
+                if not isinstance(browser, dict):
+                    return set()
                 name = str(browser.get("name") or "")
                 revision = browser.get("revision")
                 if not name or revision is None:
@@ -87,13 +94,15 @@ def playwright_referenced_dirs(snapshot: T3Snapshot) -> set[str]:
     return referenced
 
 
-def scan_caches(config: Config, snapshot: T3Snapshot) -> CacheScan:
+def scan_caches(
+    config: Config, snapshot: T3Snapshot, *, include_sizes: bool = True
+) -> CacheScan:
     result = CacheScan()
     if config.caches.enabled:
         for name, attr, hint in CACHE_SPECS:
             path = Path(getattr(config.paths, attr))
             exists = path.exists()
-            size = dir_size(path) if exists else 0
+            size = dir_size(path) if exists and include_sizes else 0
             detail = hint
             if name == "playwright" and exists:
                 versions = sorted(
@@ -112,11 +121,17 @@ def _cache_enabled(config: Config, name: str) -> bool:
     return config.caches.enabled and bool(getattr(config.caches, name, False))
 
 
+def _cache_action(template: str, path: str) -> str:
+    return "cmd:" + template.format(path=shlex.quote(path))
+
+
 def plan_caches(
     config: Config,
     scan: CacheScan,
     level: str,
     now: datetime | None = None,
+    *,
+    include_sizes: bool = True,
 ) -> list[Decision]:
     now = now or utcnow()
     aggressive = level in {"aggressive", "critical"}
@@ -135,7 +150,9 @@ def plan_caches(
                         "planned",
                         "npm cache clean --force (aggressive policy)",
                         bytes=entry.bytes,
-                        action="cmd:npm cache clean --force",
+                        action=_cache_action(
+                            "npm cache clean --force --cache {path}", entry.path
+                        ),
                     )
                 )
             else:
@@ -146,7 +163,7 @@ def plan_caches(
                         "planned",
                         "npm cache verify (native garbage collection; keeps reusable tarballs)",
                         bytes=entry.bytes,
-                        action="cmd:npm cache verify",
+                        action=_cache_action("npm cache verify --cache {path}", entry.path),
                     )
                 )
         elif entry.name == "uv":
@@ -158,7 +175,7 @@ def plan_caches(
                         "planned",
                         "uv cache clean (aggressive policy)",
                         bytes=entry.bytes,
-                        action="cmd:uv cache clean",
+                        action=_cache_action("uv cache clean --cache-dir {path}", entry.path),
                     )
                 )
             else:
@@ -169,7 +186,7 @@ def plan_caches(
                         "planned",
                         "uv cache prune (native; removes dangling entries and stale environments)",
                         bytes=entry.bytes,
-                        action="cmd:uv cache prune",
+                        action=_cache_action("uv cache prune --cache-dir {path}", entry.path),
                     )
                 )
         elif entry.name == "pip":
@@ -181,7 +198,9 @@ def plan_caches(
                         "planned",
                         "pip cache purge (aggressive policy)",
                         bytes=entry.bytes,
-                        action="cmd:python3 -m pip cache purge",
+                        action=_cache_action(
+                            "python3 -m pip cache purge --cache-dir {path}", entry.path
+                        ),
                     )
                 )
         elif entry.name == "corepack":
@@ -193,7 +212,10 @@ def plan_caches(
                         "planned",
                         "corepack cache clean (aggressive policy; package managers re-download)",
                         bytes=entry.bytes,
-                        action="cmd:corepack cache clean",
+                        action=_cache_action(
+                            "/usr/bin/env COREPACK_HOME={path} corepack cache clean",
+                            entry.path,
+                        ),
                     )
                 )
         elif entry.name == "pnpm":
@@ -204,7 +226,9 @@ def plan_caches(
                     "planned",
                     "pnpm store prune (native; removes unreferenced packages)",
                     bytes=entry.bytes,
-                    action="cmd:pnpm store prune",
+                    action=_cache_action(
+                        "pnpm store prune --store-dir {path}", entry.path
+                    ),
                 )
             )
         elif entry.name == "yarn" and aggressive:
@@ -215,11 +239,17 @@ def plan_caches(
                     "planned",
                     "yarn cache clean (aggressive policy)",
                     bytes=entry.bytes,
-                    action="cmd:yarn cache clean",
+                    action=_cache_action(
+                        "yarn cache clean --cache-folder {path}", entry.path
+                    ),
                 )
             )
         elif entry.name == "playwright":
-            decisions.extend(_plan_playwright(config, entry, scan, aggressive, now))
+            decisions.extend(
+                _plan_playwright(
+                    config, entry, scan, aggressive, now, include_sizes=include_sizes
+                )
+            )
     return decisions
 
 
@@ -229,6 +259,8 @@ def _plan_playwright(
     scan: CacheScan,
     aggressive: bool,
     now: datetime,
+    *,
+    include_sizes: bool = True,
 ) -> list[Decision]:
     root = Path(entry.path)
     if not root.is_dir():
@@ -246,10 +278,10 @@ def _plan_playwright(
             )
         ]
     decisions: list[Decision] = []
-    removable: list[Path] = []
     for child in sorted(root.iterdir(), key=lambda p: _browser_sort_key(p.name)):
         if not child.is_dir() or child.is_symlink():
             continue
+        size = dir_size(child) if include_sizes else 0
         if child.name in referenced or any(child.name.startswith(name + "-") for name in referenced):
             decisions.append(
                 Decision(
@@ -257,11 +289,23 @@ def _plan_playwright(
                     str(child),
                     "kept",
                     "browser revision is referenced by an active project",
-                    bytes=dir_size(child),
+                    bytes=size,
                 )
             )
             continue
-        mtime = datetime.fromtimestamp(child.stat().st_mtime, tz=now.tzinfo)
+        try:
+            mtime = datetime.fromtimestamp(child.stat().st_mtime, tz=now.tzinfo)
+        except OSError:
+            decisions.append(
+                Decision(
+                    "cache",
+                    str(child),
+                    "kept",
+                    "browser revision modification time is unknown; refusing to assume it is old",
+                    bytes=size,
+                )
+            )
+            continue
         age_days = (now - mtime).total_seconds() / 86400
         if age_days < config.retention.playwright_days:
             decisions.append(
@@ -270,7 +314,7 @@ def _plan_playwright(
                     str(child),
                     "kept",
                     f"browser revision is {age_days:.1f} days old; retention is {config.retention.playwright_days} days",
-                    bytes=dir_size(child),
+                    bytes=size,
                 )
             )
             continue
@@ -281,19 +325,18 @@ def _plan_playwright(
                     str(child),
                     "kept",
                     "unreferenced browser revision; removal requires aggressive cleanup",
-                    bytes=dir_size(child),
+                    bytes=size,
                 )
             )
             continue
-        removable.append(child)
         decisions.append(
             Decision(
                 "cache",
                 str(child),
                 "planned",
                 "unreferenced browser revision older than retention",
-                bytes=dir_size(child),
-                action="rm-path",
+                bytes=size,
+                action="remove-browser",
             )
         )
     return decisions
@@ -312,8 +355,6 @@ def execute_cache_decision(
         decision.reason += " [dry-run]"
         return
     if action.startswith("cmd:"):
-        import shlex
-
         command = action[4:]
         argv = shlex.split(command)
         before = dir_size(Path(decision.name)) if Path(decision.name).exists() else 0
@@ -326,13 +367,8 @@ def execute_cache_decision(
         else:
             decision.outcome = "failed"
             decision.error = (result.stderr or result.stdout).strip()[:2000]
-    elif action == "rm-path":
-        target = Path(decision.name)
-        before = dir_size(target)
-        try:
-            shutil.rmtree(target)
-            decision.outcome = "removed"
-            decision.bytes = before
-        except OSError as exc:
-            decision.outcome = "failed"
-            decision.error = str(exc)
+    else:
+        # Filesystem paths are removed only by the executor's revalidating
+        # Playwright handler, never straight from a planned decision.
+        decision.outcome = "failed"
+        decision.error = f"unsupported cache action {action!r}"

@@ -10,11 +10,17 @@ from typing import Any
 from .model import Ownership, iso, utcnow
 
 
+class RegistryError(RuntimeError):
+    """An existing registry could not be trusted; writes are refused."""
+
+
 @dataclass(slots=True)
 class Registry:
     path: Path
     resources: dict[str, Ownership] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    # Distinguished from a missing file: a failed read must never be replaced.
+    load_failed: bool = False
 
     @classmethod
     def load(cls, path: Path) -> Registry:
@@ -24,32 +30,84 @@ class Registry:
         try:
             raw = json.loads(path.read_text())
         except (OSError, ValueError) as exc:
-            registry.warnings.append(f"could not read ownership registry {path}: {exc}")
-            return registry
-        for key, value in (raw.get("resources") or {}).items():
-            if isinstance(value, dict):
+            return registry._invalid(f"could not read ownership registry {path}: {exc}")
+        if not isinstance(raw, dict):
+            return registry._invalid(
+                f"ownership registry {path} must contain a JSON object, not "
+                f"{type(raw).__name__}"
+            )
+        schema = raw.get("schema")
+        if schema is not None and (
+            isinstance(schema, bool) or not isinstance(schema, int)
+        ):
+            return registry._invalid(
+                f"ownership registry {path} has a non-integer schema"
+            )
+        resources = raw.get("resources", {})
+        if not isinstance(resources, dict):
+            return registry._invalid(
+                f"ownership registry {path} 'resources' must be a JSON object"
+            )
+        parsed: dict[str, Ownership] = {}
+        for key, value in resources.items():
+            if not isinstance(key, str) or not key:
+                return registry._invalid(
+                    f"ownership registry {path} has an invalid resource key"
+                )
+            if not isinstance(value, dict):
+                return registry._invalid(
+                    f"ownership registry {path} entry {key!r} must be a JSON object"
+                )
+            try:
                 ownership = Ownership.from_dict(value)
-                # Everything persisted in this file is an adoption record and must
-                # carry an identity fingerprint, even if the file was hand-edited.
-                if ownership.source not in {"registry", "adoption"}:
-                    ownership.source = "registry"
-                registry.resources[key] = ownership
+            except ValueError as exc:
+                return registry._invalid(
+                    f"ownership registry {path} entry {key!r} is invalid: {exc}"
+                )
+            # Everything persisted in this file is an adoption record and must
+            # carry an identity fingerprint, even if the file was hand-edited.
+            if ownership.source not in {"registry", "adoption"}:
+                ownership.source = "registry"
+            parsed[key] = ownership
+        registry.resources = parsed
         return registry
+
+    def _invalid(self, warning: str) -> Registry:
+        # A malformed registry cannot distinguish "no record" from "corrupt
+        # record", so it must not authorise label fallback or be overwritten.
+        self.resources = {}
+        self.load_failed = True
+        self.warnings.append(warning + "; Docker cleanup is disabled until it is repaired")
+        return self
 
     @staticmethod
     def key(kind: str, name: str) -> str:
         return f"{kind}:{name}"
 
     def get(self, kind: str, name: str) -> Ownership | None:
+        if self.load_failed:
+            return None
         return self.resources.get(self.key(kind, name))
 
     def put(self, kind: str, name: str, ownership: Ownership) -> None:
+        if self.load_failed:
+            raise RegistryError(
+                "ownership registry could not be loaded; refusing to overwrite it"
+            )
         self.resources[self.key(kind, name)] = ownership
 
     def remove(self, kind: str, name: str) -> bool:
+        if self.load_failed:
+            raise RegistryError(
+                "ownership registry could not be loaded; refusing to overwrite it"
+            )
         return self.resources.pop(self.key(kind, name), None) is not None
 
     def save(self) -> None:
+        if self.load_failed:
+            raise RegistryError(
+                "ownership registry could not be loaded; refusing to overwrite it"
+            )
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "schema": 1,

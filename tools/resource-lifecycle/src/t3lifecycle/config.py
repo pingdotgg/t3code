@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import math
 import os
 import tomllib
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
 from typing import Any
 
@@ -89,12 +90,19 @@ class RetentionConfig:
     def validate(self) -> None:
         for f in fields(self):
             value = getattr(self, f.name)
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ConfigError(f"{f.name} must be an integer")
             if f.name == "build_cache_keep_bytes":
                 if value < 0:
                     raise ConfigError(f"{f.name} must be >= 0")
                 continue
             if value < 0:
                 raise ConfigError(f"{f.name} must be >= 0")
+        if self.data_volume_days <= self.volume_days:
+            raise ConfigError(
+                "data_volume_days must be greater than volume_days; data volumes "
+                "require the longer retention window"
+            )
 
 
 @dataclass(slots=True)
@@ -118,11 +126,17 @@ class SafetyConfig:
             raise ConfigError(
                 "safety.allow_unowned is not supported; unowned Docker resources are never deleted"
             )
+        if not self.protect_running_containers:
+            raise ConfigError(
+                "safety.protect_running_containers cannot be disabled; running containers "
+                "are always protected except for the stop_retired_running_containers opt-in"
+            )
 
 
 @dataclass(slots=True)
 class CacheConfig:
-    enabled: bool = True
+    # Native cache cleanup is a separate opt-in from Docker cleanup.
+    enabled: bool = False
     npm: bool = True
     uv: bool = True
     pip: bool = True
@@ -177,16 +191,38 @@ class Config:
         return self.state_path / "registry.json"
 
 
+def _type_error(where: str, key: str, expected: str) -> ConfigError:
+    return ConfigError(f"{where}.{key} must be {expected}")
+
+
 def _merge_dataclass(instance: Any, values: dict[str, Any], where: str) -> None:
     allowed = {f.name for f in fields(instance)}
     for key, value in values.items():
         if key not in allowed:
             raise ConfigError(f"unknown config key: {where}.{key}")
-        if isinstance(value, dict):
-            nested = getattr(instance, key)
-            _merge_dataclass(nested, value, f"{where}.{key}")
-        else:
-            setattr(instance, key, value)
+        current = getattr(instance, key)
+        if is_dataclass(current):
+            if not isinstance(value, dict):
+                raise _type_error(where, key, "a table")
+            _merge_dataclass(current, value, f"{where}.{key}")
+            continue
+        # TOML decodes booleans as bool, which is also an int subclass. Validate
+        # against the declared default so "false" and nan cannot enable switches.
+        if isinstance(current, bool):
+            if not isinstance(value, bool):
+                raise _type_error(where, key, "a boolean")
+        elif isinstance(current, int):
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise _type_error(where, key, "an integer")
+        elif isinstance(current, float):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise _type_error(where, key, "a finite number")
+            if not math.isfinite(float(value)):
+                raise _type_error(where, key, "a finite number")
+        elif isinstance(current, str):
+            if not isinstance(value, str):
+                raise _type_error(where, key, "a string")
+        setattr(instance, key, value)
 
 
 def load_config(path: str | os.PathLike[str] | None = None) -> Config:
