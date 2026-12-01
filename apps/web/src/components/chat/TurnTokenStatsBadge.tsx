@@ -1,9 +1,7 @@
 import { createContext } from "react";
-import { ClockIcon, GaugeIcon, InfoIcon } from "lucide-react";
 
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
-  compactDuration,
   compactTokens,
   formatTurnTokenStats,
   hasNoTurnUsage,
@@ -99,41 +97,12 @@ function TurnTokenStatsTooltip({ stats }: { readonly stats: TurnTokenStats }) {
         </div>
       ) : null}
 
-      <div className="grid grid-cols-2 gap-2">
-        <div className="rounded-md border border-border/60 px-2 py-1.5">
-          <div className="mb-0.5 flex items-center gap-1 text-2xs text-muted-foreground">
-            <ClockIcon className="size-3" />
-            <span>Duration</span>
-          </div>
-          <div className="font-mono text-xs tabular-nums text-foreground">
-            {compactDuration(stats.durationMs)}
-          </div>
-        </div>
-        <div className="rounded-md border border-border/60 px-2 py-1.5">
-          <div className="mb-0.5 flex items-center gap-1 text-2xs text-muted-foreground">
-            <GaugeIcon className="size-3" />
-            <span>Throughput</span>
-          </div>
-          <div className="font-mono text-xs tabular-nums text-foreground">
-            {stats.tps === null ? "-" : `${stats.tps.toFixed(1)} tok/s`}
-          </div>
-        </div>
-      </div>
-
       {stats.model ? (
         <div className="flex items-center justify-between gap-3 text-2xs text-muted-foreground">
           <span>Model</span>
           <span className="truncate font-mono text-foreground">{stats.model}</span>
         </div>
       ) : null}
-
-      <div className="flex items-start gap-1.5 border-t border-border/60 pt-2 text-2xs leading-relaxed text-muted-foreground">
-        <InfoIcon className="mt-0.5 size-3 shrink-0" />
-        <span>
-          Output tokens / wall time. Includes tool runs, approval waits and network latency, so it
-          reads below the model's raw decode speed.
-        </span>
-      </div>
     </div>
   );
 }
