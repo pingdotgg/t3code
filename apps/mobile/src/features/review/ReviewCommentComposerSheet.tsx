@@ -21,7 +21,7 @@ import { setPendingConnectionError } from "../../state/use-remote-environment-re
 import { appendReviewCommentToDraft } from "../../state/use-thread-composer-state";
 import {
   clearReviewCommentTarget,
-  formatReviewCommentContext,
+  reviewCommentComposerDraft,
   getReviewUnifiedLineNumber,
   getSelectedReviewCommentLines,
   useReviewCommentTarget,
@@ -100,7 +100,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
       ? firstNumber !== null
         ? gt("Line {line}", { line: firstNumber })
         : gt("File comment")
-      : firstNumber !== null && lastNumber !== null
+      : firstNumber !== null && lastNumber !== null && firstNumber < lastNumber
         ? gt("Lines {first}-{last}", { first: firstNumber, last: lastNumber })
         : gt("{count, plural, one {{count} lines selected} other {{count} lines selected}}", {
             count: selectedLines.length,
@@ -147,7 +147,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
     appendReviewCommentToDraft({
       environmentId,
       threadId,
-      text: formatReviewCommentContext(target, commentText),
+      draft: reviewCommentComposerDraft(target, commentText),
       attachments: attachmentsRef.current,
     });
     scheduleUnusedComposerAttachmentCleanup(attachmentsRef.current);
