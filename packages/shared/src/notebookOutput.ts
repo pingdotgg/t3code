@@ -17,13 +17,9 @@ export function notebookStreamText(
   const lines = text.split(/(\r?\n)/u);
   for (let index = 0; index < lines.length; index += 2) {
     const line = lines[index]!;
-    if (!ERASE_IN_LINE.test(line)) {
-      lines[index] = stripControls(line);
-      continue;
-    }
-    // NUL padding can appear inside cursor commands and string delimiters as well as erases.
-    const replay = line.replaceAll("\0", "");
-    lines[index] = terminalOutputReplayLineEdits(replay) ?? stripControls(replay);
+    lines[index] = ERASE_IN_LINE.test(line)
+      ? (terminalOutputReplayLineEdits(line) ?? stripControls(line))
+      : stripControls(line);
   }
   return terminalOutputCollapseRedraws(lines.join(""));
 }
