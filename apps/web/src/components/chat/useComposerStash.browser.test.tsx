@@ -820,8 +820,101 @@ it.each(fileCases)("leaves no dead chip when the file is $state", async ({ expir
   expect(chipIds.filter((id) => !fileIds.has(id))).toEqual([]);
 });
 
-it("restores the prompt without a broken image chip when the draft is at its attachment limit", async () => {
-  const target = DraftId.make("stash-restore-overflow-image");
+const attachmentLimitCases = [
+  { state: "attached images", preparing: 0, staleRefs: false },
+  {
+    state: "a just-finished paste the composer has yet to see and one still preparing",
+    preparing: 1,
+    staleRefs: true,
+  },
+];
+
+it.each(attachmentLimitCases)(
+  "restores the prompt without a broken image chip when $state fill the attachment limit",
+  async ({ preparing, staleRefs }) => {
+    const target = DraftId.make("stash-restore-overflow-image");
+    const store = useComposerDraftStore.getState();
+    using _draft = {
+      [Symbol.dispose]: () => store.clearComposerContent(target),
+    };
+    using _stash = {
+      [Symbol.dispose]: () => {
+        writePromptStashStorageForTest("");
+        removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+      },
+    };
+    const image = {
+      id: "stashed-screenshot",
+      name: "screenshot.png",
+      mimeType: "image/png",
+      sizeBytes: 68,
+      dataUrl:
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+    };
+    store.addImages(
+      target,
+      hydrateImagesFromPersisted(
+        Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - preparing }, (_, index) => ({
+          ...image,
+          id: `held-image-${index}`,
+          name: `held-image-${index}.png`,
+        })),
+      ),
+    );
+    const preparingIds = new Set(
+      Array.from({ length: preparing }, (_, index) => `pasted-${index}`),
+    );
+    addPreparingComposerImages(
+      target,
+      [...preparingIds].map((id) => ({
+        id,
+        name: `${id}.png`,
+        file: new File(["png"], `${id}.png`, { type: "image/png" }),
+        hidden: false,
+      })),
+    );
+    using _preparing = {
+      [Symbol.dispose]: () => removePreparingComposerImages(target, preparingIds),
+    };
+    usePromptStashStore.getState().stashEntry({
+      id: "stash-with-overflow-image",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      prompt: `Review ${formatInlineContextReference({
+        kind: "image",
+        contextId: `image_${image.id}`,
+        label: image.name,
+      })} please`,
+      attachments: [image],
+      droppedImageNames: [],
+    });
+    const input: StashInput = {
+      ...queuedEditInput(target, { current: "" }),
+      readAttachmentDraft: () => {
+        const draft = store.getComposerDraft(target)!;
+        return staleRefs ? { ...draft, images: draft.images.slice(0, -1) } : draft;
+      },
+    };
+    await using screen = await render(
+      <ToastProvider timeout={0}>
+        <RestoreHarness input={input} />
+      </ToastProvider>,
+    );
+
+    await act(() => {
+      screen.container.querySelector("button")!.click();
+    });
+    await vi.waitFor(() => {
+      expect(usePromptStashStore.getState().entries).toEqual([]);
+    });
+    const draft = store.getComposerDraft(target)!;
+    expect(draft.images).toHaveLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS - preparing);
+    expect(collectInlineContextIds(draft.prompt)).toEqual([]);
+    expect(draft.prompt).toBe("Review please");
+  },
+);
+
+it("leaves a preparing image its attachment slot when restoring a stashed file", async () => {
+  const target = DraftId.make("stash-restore-file-beside-preparing-image");
   const store = useComposerDraftStore.getState();
   using _draft = {
     [Symbol.dispose]: () => store.clearComposerContent(target),
@@ -832,33 +925,46 @@ it("restores the prompt without a broken image chip when the draft is at its att
       removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
     },
   };
-  const image = {
-    id: "stashed-screenshot",
-    name: "screenshot.png",
-    mimeType: "image/png",
-    sizeBytes: 68,
-    dataUrl:
-      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
-  };
   store.addImages(
     target,
     hydrateImagesFromPersisted(
-      Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }, (_, index) => ({
-        ...image,
+      Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 }, (_, index) => ({
         id: `held-image-${index}`,
         name: `held-image-${index}.png`,
+        mimeType: "image/png",
+        sizeBytes: 68,
+        dataUrl:
+          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
       })),
     ),
   );
+  addPreparingComposerImages(target, [
+    {
+      id: "pasted",
+      name: "shot.png",
+      file: new File(["png"], "shot.png", { type: "image/png" }),
+      hidden: false,
+    },
+  ]);
+  using _preparing = {
+    [Symbol.dispose]: () => removePreparingComposerImages(target, new Set(["pasted"])),
+  };
+  const environmentId = EnvironmentId.make("stash-env");
   usePromptStashStore.getState().stashEntry({
-    id: "stash-with-overflow-image",
+    id: "stash-with-file",
     createdAt: "2026-01-01T00:00:00.000Z",
-    prompt: `Review ${formatInlineContextReference({
-      kind: "image",
-      contextId: `image_${image.id}`,
-      label: image.name,
-    })} please`,
-    attachments: [image],
+    prompt: "Summarise",
+    attachments: [],
+    files: [
+      {
+        id: "stashed-report",
+        name: "report.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 4,
+        attachmentId: "uploaded-report",
+        environmentId,
+      },
+    ],
     droppedImageNames: [],
   });
   const input: StashInput = {
@@ -877,8 +983,5 @@ it("restores the prompt without a broken image chip when the draft is at its att
   await vi.waitFor(() => {
     expect(usePromptStashStore.getState().entries).toEqual([]);
   });
-  const draft = store.getComposerDraft(target)!;
-  expect(draft.images).toHaveLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
-  expect(collectInlineContextIds(draft.prompt)).toEqual([]);
-  expect(draft.prompt).toBe("Review please");
+  expect(store.getComposerDraft(target)!.files).toEqual([]);
 });
