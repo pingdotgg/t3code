@@ -723,6 +723,7 @@ function makeCodexReplayTurn(input: {
 }
 
 function codexReplayPreamble(input: {
+  readonly cwd?: string;
   readonly nativeThreadId: string;
   readonly nativeTurnId: string;
   readonly prompt: string;
@@ -825,7 +826,7 @@ function codexReplayPreamble(input: {
         params: {
           threadId: input.nativeThreadId,
           input: [{ type: "text", text: input.sentPrompt ?? input.prompt }],
-          cwd: "/workspace",
+          cwd: input.cwd ?? "/workspace",
           model: "gpt-5.4",
           approvalPolicy: "never",
           approvalsReviewer: "user",
@@ -2337,6 +2338,263 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ),
         ),
       ),
+  );
+
+  it.effect.each([
+    { name: "a sibling's open and later requests", decision: "acceptAlways", shared: true },
+    { name: "a session grant", decision: "acceptForSession", shared: true },
+    { name: "not a one-time approval", decision: "accept", shared: false },
+    { name: "not a decline", decision: "decline", shared: false },
+    { name: "not another tool", decision: "acceptAlways", tool: "page_delete", shared: false },
+    { name: "not another server", decision: "acceptAlways", server: "other", shared: false },
+    {
+      name: "not an app connector",
+      decision: "acceptAlways",
+      bothServer: "codex_apps",
+      shared: false,
+    },
+    {
+      name: "not an always-prompt tool",
+      decision: "acceptAlways",
+      persist: ["always"],
+      shared: false,
+    },
+    { name: "not a fork of the parent", decision: "acceptAlways", lineage: "fork", shared: false },
+    {
+      name: "not another parent's subagent",
+      decision: "acceptAlways",
+      parent: "other",
+      shared: false,
+    },
+    {
+      name: "not another mode",
+      decision: "acceptAlways",
+      mode: "approval-required",
+      shared: false,
+    },
+    { name: "not another checkout", decision: "acceptAlways", cwd: "/worktree", shared: false },
+  ] as ReadonlyArray<{
+    readonly name: string;
+    readonly decision: "acceptAlways" | "acceptForSession" | "accept" | "decline";
+    readonly tool?: string;
+    readonly server?: string;
+    readonly bothServer?: string;
+    readonly persist?: ReadonlyArray<string>;
+    readonly lineage?: "fork";
+    readonly parent?: string;
+    readonly mode?: "approval-required";
+    readonly cwd?: string;
+    readonly shared: boolean;
+  }>)("an MCP tool approval covers the subagents of one parent: $name", (testCase) =>
+    Effect.gen(function* () {
+      const turnPolicy = {
+        approvalPolicy: "on-request",
+        sandboxPolicy: { type: "workspaceWrite" },
+      } as const;
+      const runtimePolicy = {
+        ...CODEX_TEST_RUNTIME_POLICY,
+        runtimeMode: "auto-accept-edits",
+        ...turnPolicy,
+      } as const;
+      const first = {
+        nativeThreadId: "native-first",
+        nativeTurnId: "turn-first",
+        prompt: "First.",
+      };
+      const second = {
+        nativeThreadId: "native-second",
+        nativeTurnId: "turn-second",
+        prompt: "Second.",
+      };
+      const elicitation = (
+        id: number,
+        turn: typeof first,
+        serverName: string,
+        toolName: string,
+      ): CodexReplay.CodexAppServerReplayEntry => ({
+        type: "emit_inbound",
+        frame: {
+          id,
+          method: "mcpServer/elicitation/request",
+          params: {
+            threadId: turn.nativeThreadId,
+            turnId: turn.nativeTurnId,
+            serverName,
+            mode: "form",
+            message: `Allow ${serverName} to run tool "${toolName}"?`,
+            requestedSchema: { type: "object", properties: {} },
+            _meta: {
+              codex_approval_kind: "mcp_tool_call",
+              persist: testCase.persist ?? ["session", "always"],
+              tool_name: toolName,
+            },
+          },
+        },
+      });
+      const reply = (
+        id: number,
+        decision: typeof testCase.decision,
+      ): CodexReplay.CodexAppServerReplayEntry => ({
+        type: "expect_outbound",
+        frame: {
+          id,
+          result:
+            decision === "decline"
+              ? { action: "decline" }
+              : {
+                  action: "accept",
+                  ...(decision === "accept"
+                    ? {}
+                    : { _meta: { persist: decision === "acceptAlways" ? "always" : "session" } }),
+                  content: {},
+                },
+        },
+      });
+      const server = testCase.bothServer ?? "wiki";
+      const secondServer = testCase.server ?? server;
+      const tool = testCase.tool ?? "page_read";
+      const preamble = codexReplayPreamble({
+        ...second,
+        ...(testCase.cwd === undefined ? {} : { cwd: testCase.cwd }),
+        turnPolicy,
+      });
+      const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "shared-mcp-approval",
+          entries: [
+            ...codexReplayPreamble({ ...first, turnPolicy }),
+            // The second thread shares the first one's connection, so it has no handshake.
+            ...preamble.slice(3, 5).map((entry) => withReplayRequestId(entry, 4)),
+            ...preamble.slice(5, 7).map((entry) => withReplayRequestId(entry, 5)),
+            ...preamble.slice(7),
+            elicitation(100, first, server, "page_read"),
+            elicitation(101, second, secondServer, tool),
+            ...(testCase.shared
+              ? [
+                  reply(101, "acceptForSession"),
+                  reply(100, testCase.decision),
+                  elicitation(102, second, secondServer, tool),
+                  reply(102, "acceptForSession"),
+                ]
+              : [reply(100, testCase.decision), reply(101, "decline")]),
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: second.nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: second.nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        }),
+        (event) =>
+          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
+            ? Queue.offer(pending, event.runtimeRequest)
+            : Effect.void,
+      );
+      const now = yield* DateTime.now;
+      const parentThreadId = ThreadId.make("parent");
+      const startTurn = (
+        turn: typeof first,
+        threadId: ThreadId,
+        providerThread: OrchestrationV2ProviderThread,
+        relationshipToParent: "subagent" | "fork",
+        parent: ThreadId,
+        policy:
+          | typeof runtimePolicy
+          | (Omit<typeof runtimePolicy, "runtimeMode"> & {
+              readonly runtimeMode: "approval-required";
+            }),
+      ) => {
+        const input = makeCodexTestTurnInput({
+          threadId,
+          providerThread,
+          now,
+          attemptId: RunAttemptId.make(`attempt-${turn.nativeTurnId}`),
+          text: turn.prompt,
+        });
+        return harness.runtime.startTurn({
+          ...input,
+          appThread: {
+            ...input.appThread,
+            lineage: { parentThreadId: parent, relationshipToParent, rootThreadId: parentThreadId },
+          },
+          runtimePolicy: policy,
+        });
+      };
+      yield* startTurn(
+        first,
+        harness.threadId,
+        harness.providerThread,
+        "subagent",
+        parentThreadId,
+        runtimePolicy,
+      );
+      const secondThreadId = ThreadId.make("second");
+      const secondProviderThread = yield* harness.runtime.ensureThread({
+        threadId: secondThreadId,
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      yield* startTurn(
+        second,
+        secondThreadId,
+        secondProviderThread,
+        testCase.lineage ?? "subagent",
+        ThreadId.make(testCase.parent ?? parentThreadId),
+        {
+          ...runtimePolicy,
+          ...(testCase.mode === undefined ? {} : { runtimeMode: testCase.mode }),
+          ...(testCase.cwd === undefined ? {} : { cwd: testCase.cwd }),
+        },
+      );
+      const requests = [yield* Queue.take(pending), yield* Queue.take(pending)];
+      const requestOn = (turn: typeof first) =>
+        requests.find((request) => request.providerTurnId?.endsWith(turn.nativeTurnId))!;
+      yield* harness.runtime.respondToRuntimeRequest({
+        requestId: requestOn(first).id,
+        decision: testCase.decision,
+      });
+      if (!testCase.shared) {
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: requestOn(second).id,
+          decision: "decline",
+        });
+      }
+      yield* harness.firstTerminal;
+      assert.equal(yield* Queue.size(pending), 0);
+      const closed = harness.events.flatMap((event): Array<ReadonlyArray<string | undefined>> =>
+        event.type === "runtime_request.updated" && event.runtimeRequest.status !== "pending"
+          ? [[event.threadId, event.runtimeRequest.id, event.runtimeRequest.decision]]
+          : event.type === "turn_item.updated" &&
+              event.turnItem.type === "approval_request" &&
+              event.turnItem.status !== "waiting"
+            ? [[event.turnItem.threadId, event.turnItem.requestId, event.turnItem.status]]
+            : [],
+      );
+      assert.deepEqual(
+        closed,
+        testCase.shared
+          ? [
+              [secondThreadId, requestOn(second).id, "acceptForSession"],
+              [secondThreadId, requestOn(second).id, "completed"],
+            ]
+          : [],
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
   );
 
   it.effect.each([

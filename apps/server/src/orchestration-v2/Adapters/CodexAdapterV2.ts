@@ -132,6 +132,7 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
+  mcpToolCallSessionApproval,
   toMcpElicitationResponse,
 } from "../../provider/CodexMcpElicitation.ts";
 import {
@@ -1660,11 +1661,22 @@ interface PendingCodexSubagentTurnStarted {
   readonly startedAt: DateTime.Utc;
 }
 
+interface CodexMcpToolGrant {
+  readonly scope: ThreadId;
+  readonly granted: Set<string>;
+  readonly key: string;
+}
+
 type PendingCodexRuntimeRequest =
   | {
       readonly type: "approval";
       readonly requestKind: ProviderRequestKind;
       readonly decision: Deferred.Deferred<ProviderApprovalDecision, never>;
+      /** Completed when the same grant is given on another thread's card. */
+      readonly shared?: {
+        readonly grant: CodexMcpToolGrant;
+        readonly given: Deferred.Deferred<void>;
+      };
     }
   | {
       readonly type: "user_input";
@@ -2587,6 +2599,61 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           sessionApprovals.set(nativeThreadId, { runtimeMode, kinds });
           return kinds;
         };
+        // A subagent's thread keeps its own native approvals, so a lasting MCP grant is kept here for
+        // the thread at the top of its subagent chain. Not `rootThreadId`: forks share that.
+        const approvalThreads = new Map<
+          ThreadId,
+          { readonly parentThreadId: ThreadId | null; readonly runtimeMode: RuntimeMode }
+        >();
+        const mcpToolGrants = new Map<ThreadId, Set<string>>();
+        const topSubagentAncestor = (threadId: ThreadId): ThreadId => {
+          let top = threadId;
+          const seen = new Set([top]);
+          for (;;) {
+            const parent = approvalThreads.get(top)?.parentThreadId;
+            if (parent == null || seen.has(parent)) return top;
+            seen.add(parent);
+            top = parent;
+          }
+        };
+        const trackApprovalThread = ({
+          appThread,
+          runtimePolicy,
+        }: ActiveCodexTurnContext["input"]) => {
+          const previous = approvalThreads.get(appThread.id);
+          approvalThreads.set(appThread.id, {
+            parentThreadId:
+              appThread.lineage.relationshipToParent === "subagent"
+                ? appThread.lineage.parentThreadId
+                : null,
+            runtimeMode: runtimePolicy.runtimeMode,
+          });
+          if (previous !== undefined && previous.runtimeMode !== runtimePolicy.runtimeMode) {
+            mcpToolGrants.delete(topSubagentAncestor(appThread.id));
+          }
+        };
+        const mcpToolGrantFor = (
+          context: ActiveCodexTurnContext,
+          payload: CodexSchema.McpServerElicitationRequestParams,
+        ): CodexMcpToolGrant | undefined => {
+          const toolName = mcpToolCallSessionApproval(payload);
+          if (toolName === undefined) return undefined;
+          const { appThread, runtimePolicy } = approvalOwnerCodexTurn(context).owner.input;
+          const scope = topSubagentAncestor(appThread.id);
+          const granted = mcpToolGrants.get(scope) ?? new Set<string>();
+          mcpToolGrants.set(scope, granted);
+          return {
+            scope,
+            granted,
+            // Project config can give one server name a different command in another checkout.
+            key: JSON.stringify([
+              runtimePolicy.runtimeMode,
+              runtimePolicy.cwd,
+              payload.serverName,
+              toolName,
+            ]),
+          };
+        };
         /** Retain settled contexts while background commands run so late item events still project. */
         const settledTurns = yield* Ref.make(new Map<string, ActiveCodexTurnContext>());
         const runningCommandItemsByTurn = yield* Ref.make(
@@ -3017,6 +3084,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           });
           beginTurnTokenUsage(context);
           endSessionApprovalsOnModeChange(context);
+          trackApprovalThread(context.input);
           yield* Ref.update(activeTurns, (current) => {
             const updated = new Map(current);
             updated.set(input.nativeTurnId, context);
@@ -5370,6 +5438,35 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           return { node, request, turnItem };
         });
 
+        const resolveSharedApproval = Effect.fnUntraced(function* ({
+          node,
+          request,
+          turnItem,
+        }: Effect.Success<ReturnType<typeof buildApprovalRequestArtifacts>>) {
+          const now = yield* DateTime.now;
+          yield* emitProviderEvent({
+            type: "runtime_request.updated",
+            driver: CODEX_PROVIDER,
+            threadId: node.threadId,
+            runtimeRequest: {
+              ...request,
+              status: "resolved",
+              resolvedAt: now,
+              decision: "acceptForSession",
+            },
+          });
+          yield* emitProviderEvent({
+            type: "node.updated",
+            driver: CODEX_PROVIDER,
+            node: { ...node, status: "completed", completedAt: now },
+          });
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CODEX_PROVIDER,
+            turnItem: { ...turnItem, status: "completed", completedAt: now, updatedAt: now },
+          });
+        });
+
         const buildUserInputRequestArtifacts = Effect.fn(
           "CodexAdapterV2.buildUserInputRequestArtifacts",
         )(function* (input: {
@@ -6836,6 +6933,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return acceptance;
             }
 
+            const grant = ownRequest === undefined ? mcpToolGrantFor(context, payload) : undefined;
+            if (grant?.granted.has(grant.key)) {
+              return toMcpElicitationResponse(payload, "acceptForSession");
+            }
+
             const nativeRequestId =
               payload.mode === "url"
                 ? payload.elicitationId
@@ -6854,15 +6956,19 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               options: described.options,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            const given = yield* Deferred.make<void>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
                 type: "approval",
                 requestKind: "mcp-elicitation",
                 decision,
+                ...(grant === undefined ? {} : { shared: { grant, given } }),
               });
               return updated;
             });
+            // Granted from another card while this one was being built.
+            if (grant?.granted.has(grant.key)) yield* Deferred.succeed(given, undefined);
             yield* emitProviderEvent({
               type: "node.updated",
               driver: CODEX_PROVIDER,
@@ -6880,7 +6986,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               runtimeRequest: artifacts.request,
             });
 
-            const resolved = yield* Deferred.await(decision).pipe(
+            const answered = yield* Effect.raceFirst(
+              Deferred.await(decision),
+              Deferred.await(given).pipe(Effect.as(undefined)),
+            ).pipe(
               Effect.ensuring(
                 Ref.update(pendingRuntimeRequests, (current) => {
                   const updated = new Map(current);
@@ -6889,6 +6998,28 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 }),
               ),
             );
+            if (answered === undefined && !(yield* Deferred.isDone(decision))) {
+              yield* resolveSharedApproval(artifacts);
+              return toMcpElicitationResponse(payload, "acceptForSession");
+            }
+            const resolved = answered ?? (yield* Deferred.await(decision));
+            if (
+              grant !== undefined &&
+              (resolved === "acceptForSession" || resolved === "acceptAlways") &&
+              // A mode change or unload since the card was shown ended this approval set.
+              mcpToolGrants.get(grant.scope) === grant.granted
+            ) {
+              grant.granted.add(grant.key);
+              for (const pending of (yield* Ref.get(pendingRuntimeRequests)).values()) {
+                if (
+                  pending.type === "approval" &&
+                  pending.shared?.grant.granted === grant.granted &&
+                  pending.shared.grant.key === grant.key
+                ) {
+                  yield* Deferred.succeed(pending.shared.given, undefined);
+                }
+              }
+            }
             const response = toMcpElicitationResponse(payload, resolved);
             // The person's answer in the app is what T3 Code's own request goes by, so it is
             // left with the request before Codex carries a reply back.
@@ -9177,6 +9308,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             function* (unloadInput) {
               const nativeThreadId = yield* getNativeThreadId(unloadInput.providerThread);
               sessionApprovals.delete(nativeThreadId);
+              const unloadedThreadId = unloadInput.providerThread.appThreadId;
+              if (unloadedThreadId != null) {
+                mcpToolGrants.delete(unloadedThreadId);
+                approvalThreads.delete(unloadedThreadId);
+              }
               // Archive also unloads, inline and without thread/closed; resumeNativeThread
               // unarchives it on the next turn.
               if (unloadInput.archive === true) {
