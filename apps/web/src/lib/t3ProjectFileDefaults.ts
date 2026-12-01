@@ -46,7 +46,7 @@ export async function readT3ProjectFile(
   );
 }
 
-/** The project's t3.json from an earlier read, or `undefined` when none has loaded yet. */
+/** The project's settled t3.json, or `undefined` while none has loaded or a refresh is in flight. */
 export function peekT3ProjectFile(
   environmentId: EnvironmentId,
   workspaceRoot: string,
@@ -54,7 +54,7 @@ export function peekT3ProjectFile(
   const result = appAtomRegistry.get(
     getProjectFileQueryAtom(environmentId, workspaceRoot, T3_PROJECT_FILE_NAME),
   );
-  return AsyncResult.isSuccess(result)
+  return AsyncResult.isSuccess(result) && !result.waiting
     ? toT3ProjectFile(environmentId, workspaceRoot, result.value)
     : undefined;
 }
