@@ -10,26 +10,31 @@ final class T3LayoutMetricsView: ExpoView {
 
   // A hinge is a property of the device model, so every view shares the first answer, and the
   // answer is saved for the model. Learning it costs `assumeNoHingeIfSilent`'s wait on a model
-  // without a hinge, and on a foldable the first hinge update can come later than that wait.
+  // without a hinge. On a foldable the first hinge update can come later than that wait, so
+  // "no hinge" is saved only after the longer wait of `saveNoHingeIfQuiet`.
   private static let hingeModelKey = "T3LayoutMetrics.hingeModel"
   private static let model: String = {
     var info = utsname()
     uname(&info)
     return withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
   }()
-  private static var knownHasHinge: Bool? = {
+  // Read once and never written. `launchHasHinge` reads it off the main thread.
+  private static let savedAtLaunch: Bool? = {
     let saved = UserDefaults.standard.string(forKey: hingeModelKey)
     if saved == "\(model)=1" { return true }
     if saved == "\(model)=0" { return false }
     return nil
   }()
+  // Main thread only.
+  private static var knownHasHinge: Bool? = savedAtLaunch
+  private static var knownHasHingeIsSaved = savedAtLaunch != nil
 
   /// The hinge answer JS can read before any view exists: false where no hinge API runs, else
   /// the answer saved for this model, or nil on its first launch.
   static var launchHasHinge: Bool? {
     #if canImport(UIKit, _version: 9127.0.85)
     if #available(iOS 27.1, *) {
-      return knownHasHinge
+      return savedAtLaunch
     }
     #endif
     return false
@@ -37,6 +42,7 @@ final class T3LayoutMetricsView: ExpoView {
 
   private static func remember(hasHinge: Bool) {
     knownHasHinge = hasHinge
+    knownHasHingeIsSaved = true
     UserDefaults.standard.set("\(model)=\(hasHinge ? 1 : 0)", forKey: hingeModelKey)
   }
 
@@ -71,6 +77,7 @@ final class T3LayoutMetricsView: ExpoView {
     super.didMoveToWindow()
     lastMetrics = nil
     assumeNoHingeIfSilent()
+    saveNoHingeIfQuiet()
     publishMetrics()
   }
 
@@ -82,9 +89,21 @@ final class T3LayoutMetricsView: ExpoView {
     guard hasHinge == nil else { return }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
       guard let self, self.window != nil, self.hasHinge == nil else { return }
-      if Self.knownHasHinge == nil { Self.remember(hasHinge: false) }
+      if Self.knownHasHinge == nil { Self.knownHasHinge = false }
       self.hasHinge = Self.knownHasHinge
       self.publishMetrics()
+      self.saveNoHingeIfQuiet()
+    }
+  }
+
+  /// "No hinge" after the wait above is an assumption. Saved at once, it would start a foldable
+  /// as a phone on its next launch if the app exited before the first hinge update. It is saved
+  /// when a view that is still attached has seen no update for longer.
+  private func saveNoHingeIfQuiet() {
+    guard window != nil, hasHinge == false, Self.knownHasHinge == false, !Self.knownHasHingeIsSaved else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+      guard let self, self.window != nil, self.hasHinge == false, !Self.knownHasHingeIsSaved else { return }
+      Self.remember(hasHinge: false)
     }
   }
 
