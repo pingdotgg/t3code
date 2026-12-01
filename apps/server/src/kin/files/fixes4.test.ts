@@ -20,6 +20,7 @@ import {
   orgId,
   owner,
   planOf,
+  rhea,
   setup,
   shown,
 } from "./files.testkit.ts";
@@ -829,6 +830,195 @@ describe("Files, fix 4b's second pass: Empty Trash given up on, then the sweep",
         tree(base),
         [],
         "A's bytes are back in a Trash slot whose row the sweep deleted; no sweep reclaims it",
+      );
+    }));
+});
+
+// Adversarial pass 3 on fix 4b, each finding a test.
+/** Holds the first call of a `NodeFS.promises` method whose arguments match, until `release`. */
+const holdFirst = <K extends "rename" | "rmdir" | "link" | "lstat">(
+  method: K,
+  matches: (args: ReadonlyArray<unknown>) => boolean,
+) => {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const real = (NodeFS.promises[method] as (...args: Array<unknown>) => Promise<unknown>).bind(
+    NodeFS.promises,
+  );
+  let held = false;
+  const spy = vi.spyOn(NodeFS.promises, method).mockImplementation((async (
+    ...args: Array<unknown>
+  ) => {
+    if (!held && matches(args)) {
+      held = true;
+      started.resolve();
+      await release.promise;
+    }
+    return real(...args);
+  }) as any);
+  return { started, release, spy };
+};
+
+/** A doc `d1` titled Plan, filed by the mirror at v1. */
+const mirroredDoc = Effect.gen(function* () {
+  const t = yield* setup;
+  const { sql, files } = t;
+  yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, created_at)
+    VALUES (${orgId}, 'docs', 'Docs', 'D', 1)`;
+  yield* sql`INSERT INTO kin_records (org_id, record_id, register_id, key, title, owner_kind,
+      owner_id, created_by_kind, origin_key, created_at, updated_at, state, team_shared, fields_json)
+    VALUES (${orgId}, 'd1', 'docs', 'D-1', 'Plan', 'person', ${rhea}, 'person', 'seed:d1', 1, 1,
+      'open', 1, '{"home":"company"}')`;
+  const version = (n: number) =>
+    sql`INSERT INTO kin_doc_versions (org_id, record_id, version, body_kind, body, title, kind,
+        summary, operations_json, actor_kind, actor_id, via, origin_key, created_at)
+      VALUES (${orgId}, 'd1', ${n}, 'markdown', ${`# v${n}`}, 'x', 'created', 'New', '[]', 'person',
+        ${rhea}, 'owner', ${`seed:d1:${n}`}, 1)`;
+  yield* version(1);
+  yield* files.syncDocs(orgId);
+  assert.strictEqual(NodeFS.readFileSync(t.onDisk("Company", "Plan.md"), "utf8"), "# v1");
+  return { ...t, version };
+});
+
+describe("Files, fix 4b's third pass: the runner's own put-back and a step still in flight", () => {
+  // Restore [F, X], X back into F. X's relocate has linked X into Company/F and not yet taken
+  // its Trash name away when the tap stops. The put-back returns F to Trash at once, X's link
+  // inside it; X's late step then drops its Trash name and can't reach Company/F to go back.
+  // No other write and no crash: X's bytes end in F's slot while X's row names its own slot.
+  test("4b-3 R1. a Restore interrupted mid-relocate of an item going into a restored folder leaves it where its row says", () =>
+    Effect.gen(function* () {
+      const { files, roleOf, upload } = yield* setup;
+      const company = yield* roleOf("company");
+      const f = itemOf(yield* files.makeFolder(orgId, owner, company, "F"));
+      const x = yield* upload(owner, f.id, "X.txt", "x");
+      itemOf(yield* files.trash(orgId, owner, [x.id]));
+      itemOf(yield* files.trash(orgId, owner, [f.id]));
+      const base = NodeFS.realpathSync(files.trashDir(orgId));
+      const xSlot = NodePath.join(base, x.id, "X.txt");
+      // X's relocate: linked at Company/F/X.txt, its Trash name about to go into staging.
+      const hold = holdFirst("rename", (args) => String(args[0]) === xSlot);
+      try {
+        const run = yield* files.restore(orgId, owner, [f.id, x.id]).pipe(Effect.forkChild);
+        yield* Effect.promise(() => hold.started.promise);
+        yield* Effect.sync(() => run.interruptUnsafe());
+        assert.strictEqual((yield* Fiber.await(run))._tag, "Failure");
+      } finally {
+        hold.release.resolve();
+        yield* diskSettled;
+        hold.spy.mockRestore();
+      }
+      assert.lengthOf((yield* files.list(orgId, owner, { view: "trash" })).items, 2);
+      assert.deepStrictEqual(
+        [NodeFS.existsSync(xSlot), NodeFS.existsSync(NodePath.join(base, f.id, "F", "X.txt"))],
+        [true, false],
+        "X's bytes went back to Trash inside F's slot, not X's own: [X's slot, F's slot]",
+      );
+      itemOf(yield* files.restore(orgId, owner, [f.id, x.id]));
+    }));
+
+  test("4b-3 R1b. a Restore that times out mid-relocate of an item going into a restored folder leaves it where its row says", () =>
+    Effect.gen(function* () {
+      const { files, roleOf, upload } = yield* setup;
+      const company = yield* roleOf("company");
+      const f = itemOf(yield* files.makeFolder(orgId, owner, company, "F"));
+      const x = yield* upload(owner, f.id, "X.txt", "x");
+      itemOf(yield* files.trash(orgId, owner, [x.id]));
+      itemOf(yield* files.trash(orgId, owner, [f.id]));
+      const base = NodeFS.realpathSync(files.trashDir(orgId));
+      const xSlot = NodePath.join(base, x.id, "X.txt");
+      const hold = holdFirst("rename", (args) => String(args[0]) === xSlot);
+      try {
+        const run = yield* files
+          .restore(orgId, owner, [f.id, x.id])
+          .pipe(Effect.exit, Effect.forkChild);
+        yield* Effect.promise(() => hold.started.promise);
+        yield* TestClock.adjust("31 seconds");
+        assert.strictEqual((yield* Fiber.join(run))._tag, "Failure");
+      } finally {
+        hold.release.resolve();
+        yield* diskSettled;
+        hold.spy.mockRestore();
+      }
+      // The person tries again: both come back, X with its text.
+      itemOf(yield* files.restore(orgId, owner, [f.id, x.id]));
+      const { onDisk } = {
+        onDisk: (...parts: Array<string>) => NodePath.join(files.rootDir(orgId), ...parts),
+      };
+      assert.strictEqual(NodeFS.readFileSync(onDisk("Company", "F", "X.txt"), "utf8"), "x");
+    }));
+});
+
+describe("Files, fix 4b's third pass: a replace given up on, landing after the lock is let go", () => {
+  // The Docs mirror's replace times out at its rename; the tap fails and the lock is let go.
+  // The mirror files v2 again and commits it. The late step then lands, and since its run gave
+  // up, goes "back" by copying v1 over the file by path: over the committed v2.
+  test("4b-3 R2. a mirror write that times out and lands after the next write never leaves older bytes under the newer row", () =>
+    Effect.gen(function* () {
+      const { files, onDisk, version, sql } = yield* mirroredDoc;
+      yield* version(2);
+      const target = NodeFS.realpathSync(onDisk("Company", "Plan.md"));
+      const hold = holdFirst(
+        "rename",
+        (args) =>
+          String(args[1]) === target && NodePath.basename(String(args[0])).startsWith(".kin-"),
+      );
+      try {
+        const first = yield* files.syncDoc(orgId, "d1").pipe(Effect.exit, Effect.forkChild);
+        yield* Effect.promise(() => hold.started.promise);
+        yield* TestClock.adjust("31 seconds");
+        assert.strictEqual((yield* Fiber.join(first))._tag, "Failure");
+        // The mirror's next pass files v2 again, and it commits.
+        yield* files.syncDoc(orgId, "d1");
+      } finally {
+        hold.release.resolve();
+        yield* diskSettled;
+        hold.spy.mockRestore();
+      }
+      const [row] = yield* sql<{ v: number }>`SELECT doc_version AS v FROM kin_files
+        WHERE org_id = ${orgId} AND record_id = 'd1'`;
+      assert.strictEqual(row!.v, 2);
+      assert.strictEqual(
+        NodeFS.readFileSync(target, "utf8"),
+        "# v2",
+        "the given-up write's way back copied v1 over the committed v2",
+      );
+    }));
+
+  // The same late way back, when the file was renamed meanwhile (its title changed): it writes
+  // the old name back into the tree with no row, and the next doc of that name can't be filed.
+  test("4b-3 R3. a mirror write that times out and lands after a rename leaves no file without a row", () =>
+    Effect.gen(function* () {
+      const { files, onDisk, version, sql } = yield* mirroredDoc;
+      yield* version(2);
+      const target = NodeFS.realpathSync(onDisk("Company", "Plan.md"));
+      const hold = holdFirst(
+        "rename",
+        (args) =>
+          String(args[1]) === target && NodePath.basename(String(args[0])).startsWith(".kin-"),
+      );
+      try {
+        const first = yield* files.syncDoc(orgId, "d1").pipe(Effect.exit, Effect.forkChild);
+        yield* Effect.promise(() => hold.started.promise);
+        yield* TestClock.adjust("31 seconds");
+        assert.strictEqual((yield* Fiber.join(first))._tag, "Failure");
+        // The doc is retitled; the mirror files v2 and renames the file.
+        yield* sql`UPDATE kin_records SET title = 'Roadmap' WHERE org_id = ${orgId} AND record_id = 'd1'`;
+        yield* files.syncDoc(orgId, "d1");
+      } finally {
+        hold.release.resolve();
+        yield* diskSettled;
+        hold.spy.mockRestore();
+      }
+      const names = NodeFS.readdirSync(NodePath.dirname(target)).filter((name) =>
+        name.endsWith(".md"),
+      );
+      const rows = yield* sql<{ name: string }>`SELECT disk_name AS name FROM kin_files
+        WHERE org_id = ${orgId} AND parent_id IS NOT NULL AND trashed_at IS NULL
+          AND disk_name LIKE '%.md'`;
+      assert.deepStrictEqual(
+        names.toSorted(),
+        rows.map((row) => row.name).toSorted(),
+        "the given-up write landed at the old name, a file no row names",
       );
     }));
 });
