@@ -15,6 +15,16 @@ const CHECKS_VALUES: Record<string, PullRequestListFilters["checks"]> = {
   failure: "failing",
   failing: "failing",
 };
+// GitHub's own PR search qualifiers the list cannot apply: dropped, not read as namespaced
+// labels, so a pasted GitHub query keeps its results. `label:team:x` still reaches such labels.
+const IGNORED_QUALIFIERS = new Set(
+  `archived assignee base closed commenter comments created head in interactions involves
+  language linked mentions merged milestone no org project reactions repo review-involves
+  review-requested reviewed-by sort state team team-review-requested
+  team-review-requested-user updated user user-review-requested`
+    .trim()
+    .split(/\s+/),
+);
 
 // `\"` escapes a quote unless a space, comma or the end follows: then it closes after a literal `\`.
 const QUOTED = String.raw`"((?:[^"\\]|\\"(?![\s,]|$)|\\)*)"`;
@@ -106,18 +116,14 @@ export function parsePullRequestQuery(raw: string): {
         checks = state;
         continue;
       }
-      // GitHub's own search qualifiers, not labels: the list sets scope and order itself.
+      // GitHub's own scope qualifier; only is:draft maps to a filter.
       case "is":
-      case "archived":
-      case "state":
-      case "repo":
-      case "org":
-      case "user":
-      case "sort":
+        if (value.toLowerCase() === "draft") draft = negated ? "hide" : "only";
         continue;
       case "":
         break;
       default:
+        if (IGNORED_QUALIFIERS.has(qualifierKey)) continue;
         // GitHub also scopes PR searches with `type:pr`; keep other `type:*` tokens as labels.
         if (!negated && qualifierKey === "type" && value.toLowerCase() === "pr") continue;
         if (!value.startsWith("/")) {
@@ -153,7 +159,7 @@ export function parsePullRequestQuery(raw: string): {
 }
 
 /** The Filters menu's radio qualifiers: it shows a typed one in place of its own value. */
-const MENU_QUALIFIERS = ["draft", "review", "checks"] as const;
+const MENU_QUALIFIERS = ["author", "draft", "review", "checks"] as const;
 type MenuQualifier = (typeof MENU_QUALIFIERS)[number];
 
 export function pullRequestMenuFilters(
@@ -162,6 +168,7 @@ export function pullRequestMenuFilters(
 ): PullRequestListFilters {
   return {
     ...menuFilters,
+    author: typed.author ?? menuFilters.author,
     draft: typed.draft ?? menuFilters.draft,
     review: typed.review ?? menuFilters.review,
     checks: typed.checks ?? menuFilters.checks,
@@ -201,6 +208,7 @@ export function applyPullRequestFilterChange(
             .trim(),
     filters: {
       ...next,
+      author: changed("author") ? next.author : menuFilters.author,
       draft: changed("draft") ? next.draft : menuFilters.draft,
       review: changed("review") ? next.review : menuFilters.review,
       checks: changed("checks") ? next.checks : menuFilters.checks,

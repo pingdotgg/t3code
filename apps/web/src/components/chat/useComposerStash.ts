@@ -175,20 +175,24 @@ export function useComposerStash(input: {
   };
 
   // Stable, so the check after the verify await sees a question that opened during it.
-  const refuseMachinesInAnswer = useStableCallback((menuEntry: PromptStashEntry) => {
-    // An answer to an agent's question carries no machines, so restoring here would drop them.
-    if (
-      pendingUserInputs.length > 0 &&
-      menuEntry.records?.some((record) => record.kind === "environment")
-    ) {
+  const refuseRestoreDuringQuestion = useStableCallback((menuEntry: PromptStashEntry) => {
+    if (pendingUserInputs.length === 0 && activePendingProgress === null) return false;
+    const restoreAfterQuestion = m(
+      msg("Restore this prompt after the agent's question is answered."),
+    );
+    if (menuEntry.records?.some((record) => record.kind === "environment")) {
       toastManager.add({
         type: "error",
         title: m(msg("Stashed machines can't go in an answer")),
-        description: m(msg("Restore this prompt after the agent's question is answered.")),
+        description: restoreAfterQuestion,
       });
-      return true;
+    } else {
+      toastManager.add({
+        type: "error",
+        title: restoreAfterQuestion,
+      });
     }
-    return false;
+    return true;
   });
 
   const restoreStashEntry = async (menuEntry: PromptStashEntry) => {
@@ -201,7 +205,7 @@ export function useComposerStash(input: {
       });
       return;
     }
-    if (refuseMachinesInAnswer(menuEntry)) return;
+    if (refuseRestoreDuringQuestion(menuEntry)) return;
     setIsStashMenuOpen(false);
 
     // An expired upload restores as a needs-reattach row instead of a reference
@@ -225,7 +229,7 @@ export function useComposerStash(input: {
     if (
       isRevertingCheckpoint() ||
       !isComposerDraftTargetOpen(composerTargetKey(composerDraftTarget)) ||
-      refuseMachinesInAnswer(menuEntry)
+      refuseRestoreDuringQuestion(menuEntry)
     ) {
       return;
     }
@@ -568,6 +572,18 @@ export function useComposerStash(input: {
       });
       return;
     }
+    if (
+      files.some((file) => {
+        const upload = readAttachmentUpload(file.id);
+        return upload?.status === "failed" && upload.environmentId === environmentId;
+      })
+    ) {
+      toastManager.add({
+        type: "error",
+        title: m(msg("Retry or remove failed file uploads before stashing this prompt")),
+      });
+      return;
+    }
     const stashedFiles: PersistedComposerFileAttachment[] = [];
     for (const file of files) {
       if (composerFileNeedsReattach(file)) {
@@ -778,6 +794,7 @@ export function useComposerStash(input: {
     // even when the composer is in a state that can't stash.
     event.preventDefault();
     event.stopPropagation();
+    if (event.repeat) return;
     if (isCommandPaletteOpen() || isRevertingCheckpoint()) return;
     if (pendingUserInputs.length > 0) {
       setIsStashMenuOpen((open) => !open);
