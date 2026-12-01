@@ -1710,6 +1710,11 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.mcpGatewaySignOut,
       onSuccess: ({ environmentId }, registry) => bumpMcpGateway(registry, environmentId),
     }),
+    /** Whether a thread's live session can use one of its MCP servers. */
+    mcpSignInState: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:provider:mcp-sign-in-state",
+      tag: WS_METHODS.providerMcpSignInState,
+    }),
     providerAuthState: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:provider:auth-state",
       tag: WS_METHODS.providerAuthSubscribe,

@@ -1,6 +1,8 @@
 import { assert, it } from "@effect/vitest";
 import { type MilestoneEvent, MilestoneId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
@@ -267,7 +269,7 @@ it.effect("creates a Bot outside any project, from instructions or with a greeti
   }).pipe(provideBots(orchestration));
 });
 
-it.effect("holds a Bot's own tool switch until its turn ends", () => {
+it.effect("holds a Bot's own tool switch until its turn ends, across a restart", () => {
   const orchestration = makeOrchestration();
   const botThread = orchestration.addThread("bot", {
     botConfig: bot,
@@ -279,8 +281,12 @@ it.effect("holds a Bot's own tool switch until its turn ends", () => {
     assert.deepStrictEqual(yield* bots.switchTool(on), { applied: false });
     assert.isUndefined(botThread.toolOverrides);
 
+    // The server restarts before the turn ends; the new service still holds the switch.
+    const restarted = yield* Layer.build(Layer.fresh(BotService.layer)).pipe(
+      Effect.map((context) => Context.get(context, BotService.BotService)),
+    );
     botThread.activeRunId = null;
-    yield* bots.handleMilestone(milestone("turn", { threadId: "bot" }));
+    yield* restarted.handleMilestone(milestone("turn", { threadId: "bot" }));
     assert.deepStrictEqual(botThread.toolOverrides, { mcpServers: { docs: true } });
 
     // Only a Bot switches its tools this way.
@@ -289,5 +295,5 @@ it.effect("holds a Bot's own tool switch until its turn ends", () => {
       bots.switchTool({ ...on, threadId: ThreadId.make("plain") }),
     );
     assert.strictEqual(refused.reason, "not_a_bot");
-  }).pipe(provideBots(orchestration));
+  }).pipe(Effect.scoped, provideBots(orchestration));
 });

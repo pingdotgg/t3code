@@ -206,6 +206,8 @@ import {
   ProviderMcpSignInCompleteResult,
   ProviderMcpSignInError,
   ProviderMcpSignInStartInput,
+  ProviderMcpSignInState,
+  ProviderMcpSignInStateInput,
   ProviderMcpSignInStartResult,
   McpGatewayServerInput,
   McpGatewayServers,
@@ -576,6 +578,7 @@ export const WS_METHODS = {
   mcpGatewaySignInStart: "mcpGateway.signIn.start",
   mcpGatewaySignInComplete: "mcpGateway.signIn.complete",
   mcpGatewaySignOut: "mcpGateway.signOut",
+  providerMcpSignInState: "provider.mcpSignIn.state",
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
   providerAuthStart: "provider.auth.start",
   providerConsumeResetCredit: "provider.consumeResetCredit",
@@ -2015,6 +2018,13 @@ const WsProviderMcpSignInStartRpc = Rpc.make(WS_METHODS.providerMcpSignInStart, 
   error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
 });
 
+/** Null when the thread has no live session to ask. */
+const WsProviderMcpSignInStateRpc = Rpc.make(WS_METHODS.providerMcpSignInState, {
+  payload: ProviderMcpSignInStateInput,
+  success: Schema.NullOr(ProviderMcpSignInState),
+  error: EnvironmentAuthorizationError,
+});
+
 const WsProviderMcpSignInCompleteRpc = Rpc.make(WS_METHODS.providerMcpSignInComplete, {
   payload: ProviderMcpSignInCompleteInput,
   success: ProviderMcpSignInCompleteResult,
@@ -2924,6 +2934,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotCreateRpc,
   WsProviderUploadFeedbackRpc,
   WsProviderMcpSignInStartRpc,
+  WsProviderMcpSignInStateRpc,
   WsProviderMcpSignInCompleteRpc,
   WsMcpGatewayServersRpc,
   WsMcpServerIconsRpc,

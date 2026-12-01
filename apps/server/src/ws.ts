@@ -2867,6 +2867,8 @@ export const layerWsRpc = (
         [WS_METHODS.botStart]: (input) => bots.start(input),
         [WS_METHODS.botCreate]: (input) => bots.create(input),
         [WS_METHODS.providerMcpSignInStart]: (input) => mcpSignIn.start(input),
+        [WS_METHODS.providerMcpSignInState]: (input) =>
+          mcpSignIn.state(input).pipe(Effect.map((state) => state ?? null)),
         [WS_METHODS.providerMcpSignInComplete]: (input) => mcpSignIn.complete(input),
         [WS_METHODS.mcpGatewayServers]: () => mcpSignIn.gatewayServers,
         [WS_METHODS.mcpServerIcons]: () => mcpSignIn.serverIcons,
@@ -3078,7 +3080,9 @@ export const layerWsRpc = (
                 : mcpSignIn
                     .state({ threadId, server: server.name })
                     .pipe(
-                      Effect.map((signIn) => (signIn === undefined ? server : { ...server, signIn })),
+                      Effect.map((signIn) =>
+                        signIn === undefined ? server : { ...server, signIn },
+                      ),
                     ),
             { concurrency: 4 },
           );

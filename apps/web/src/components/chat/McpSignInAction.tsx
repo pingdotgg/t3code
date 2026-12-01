@@ -3,7 +3,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { T, useGT } from "gt-react";
 import { type KeyboardEvent } from "react";
 
-import { formatEnvironmentQueryError } from "../../state/query";
+import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { InlineButton } from "../ui/button";
@@ -32,9 +33,14 @@ export function McpSignInAction({
 }) {
   const gt = useGT();
   const allowed = useAtomValue(threadEnvironment.mcpSignInStart.permissionAtom(environmentId));
-  const signedIn = useAtomValue(
+  const signedInHere = useAtomValue(
     threadEnvironment.mcpSignedInAtom(environmentId, { threadId, server, noticeAt }),
   );
+  // After a reload only the agent's session knows the server is signed in.
+  const live = useEnvironmentQuery(
+    serverEnvironment.mcpSignInState({ environmentId, input: { threadId, server } }),
+  ).data;
+  const signedIn = signedInHere || live?.status === "signedIn";
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, { reportFailure: false });
   const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, { reportFailure: false });
   const input = { threadId, providerThreadId, server };

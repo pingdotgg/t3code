@@ -171,6 +171,18 @@ const WatchesFile = Schema.fromJsonString(
 const decodeWatchesFile = Schema.decodeEffect(WatchesFile);
 const encodeWatchesFile = Schema.encodeEffect(WatchesFile);
 
+const ToolSwitchSchema = Schema.Struct({
+  kind: Schema.Literals(["mcpServers", "skills"]),
+  name: Schema.String,
+  on: Schema.Boolean,
+});
+type ToolSwitch = typeof ToolSwitchSchema.Type;
+const ToolSwitchesFile = Schema.fromJsonString(
+  Schema.Record(Schema.String, Schema.Array(ToolSwitchSchema)),
+);
+const decodeToolSwitchesFile = Schema.decodeEffect(ToolSwitchesFile);
+const encodeToolSwitchesFile = Schema.encodeEffect(ToolSwitchesFile);
+
 export const BOT_WAKING_MILESTONES = [
   "thread.run_settled",
   "thread.needs_input",
@@ -646,15 +658,39 @@ const make = Effect.gen(function* () {
     },
   );
 
-  type ToolSwitch = {
-    readonly kind: keyof ThreadToolOverrides;
-    readonly name: string;
-    readonly on: boolean;
-  };
-  // In memory: a restart ends the turn they wait on, and the Bot can switch again.
-  const pendingToolSwitches = yield* Ref.make<ReadonlyMap<ThreadId, ReadonlyArray<ToolSwitch>>>(
-    new Map(),
+  // On disk too: the Bot was told its switch lands after the turn, so a restart must not drop it.
+  const toolSwitchesPath = path.join(botsDir, "tool-switches.json");
+  const initialToolSwitches = yield* fileSystem.readFileString(toolSwitchesPath).pipe(
+    Effect.catchTags({
+      PlatformError: (error) =>
+        error.reason._tag === "NotFound" ? Effect.succeed("{}") : Effect.fail(error),
+    }),
+    Effect.flatMap(decodeToolSwitchesFile),
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Bot tool switches could not be read; starting with none.", {
+        cause,
+      }).pipe(Effect.as({})),
+    ),
   );
+  const pendingToolSwitches = yield* Ref.make<ReadonlyMap<ThreadId, ReadonlyArray<ToolSwitch>>>(
+    new Map(Object.entries(initialToolSwitches).map(([id, list]) => [ThreadId.make(id), list])),
+  );
+  const updateToolSwitches = (
+    f: (
+      all: ReadonlyMap<ThreadId, ReadonlyArray<ToolSwitch>>,
+    ) => ReadonlyMap<ThreadId, ReadonlyArray<ToolSwitch>>,
+  ) =>
+    Ref.updateAndGet(pendingToolSwitches, f).pipe(
+      Effect.flatMap((next) => encodeToolSwitchesFile(Object.fromEntries(next))),
+      Effect.flatMap((text) =>
+        fileSystem
+          .makeDirectory(botsDir, { recursive: true })
+          .pipe(Effect.andThen(fileSystem.writeFileString(toolSwitchesPath, text))),
+      ),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Bot tool switches could not be saved.", { cause }),
+      ),
+    );
 
   const applyToolSwitches = Effect.fn("BotService.applyToolSwitches")(function* (
     threadId: ThreadId,
@@ -665,7 +701,7 @@ const make = Effect.gen(function* () {
       .findThread(threadId)
       .pipe(Effect.orElseSucceed(() => null));
     if (thread === null || thread.deletedAt !== null) {
-      yield* Ref.update(pendingToolSwitches, (all) => dropFirst(all, threadId, pending.length));
+      yield* updateToolSwitches((all) => dropFirst(all, threadId, pending.length));
       return false;
     }
     // Kept explicit even where settings agree, so a later settings change cannot undo the Bot's choice.
@@ -687,8 +723,7 @@ const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => false),
       );
     // Only what this call applied: a switch made meanwhile waits for the next try.
-    if (applied)
-      yield* Ref.update(pendingToolSwitches, (all) => dropFirst(all, threadId, pending.length));
+    if (applied) yield* updateToolSwitches((all) => dropFirst(all, threadId, pending.length));
     return applied;
   });
 
@@ -696,7 +731,7 @@ const make = Effect.gen(function* () {
     function* (input) {
       if (!(yield* isBot(input.threadId)))
         return yield* new BotError({ threadId: input.threadId, reason: "not_a_bot" });
-      yield* Ref.update(pendingToolSwitches, (all) => {
+      yield* updateToolSwitches((all) => {
         const next = new Map(all);
         next.set(input.threadId, [
           ...(all.get(input.threadId) ?? []),
@@ -957,6 +992,13 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(failed));
     return { threadId: botThreadId };
   });
+
+  // A Bot idle since the restart has no turn end to wait for; a busy one gets them at its next.
+  yield* Effect.forEach(
+    [...(yield* Ref.get(pendingToolSwitches)).keys()],
+    (threadId) => applyToolSwitches(threadId).pipe(Effect.ignoreCause({ log: true })),
+    { discard: true },
+  ).pipe(Effect.forkDetach);
 
   return BotService.of({
     isBot,

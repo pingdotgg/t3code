@@ -123,6 +123,7 @@ import { useThreadShell } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { startShimmerSteps } from "./work-shimmer-steps";
 import { useMcpServerIcon } from "./McpServerIconsContext";
@@ -987,7 +988,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   );
   const [mcpSignInOpen, setMcpSignInOpen] = useState(false);
   const signInNotice = row.projectedItem.item;
-  const mcpSignedIn = useAtomValue(
+  const mcpSignedInHere = useAtomValue(
     signInNotice.type === "system_notice" && signInNotice.mcpSignIn !== undefined
       ? threadEnvironment.mcpSignedInAtom(props.environmentId, {
           threadId: signInNotice.threadId,
@@ -996,6 +997,16 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         })
       : NOT_SIGNED_IN,
   );
+  // After a reload only the agent's session knows the server is signed in.
+  const liveMcpSignIn = useEnvironmentQuery(
+    signInNotice.type === "system_notice" && signInNotice.mcpSignIn !== undefined
+      ? serverEnvironment.mcpSignInState({
+          environmentId: props.environmentId,
+          input: { threadId: signInNotice.threadId, server: signInNotice.mcpSignIn.server },
+        })
+      : null,
+  ).data;
+  const mcpSignedIn = mcpSignedInHere || liveMcpSignIn?.status === "signedIn";
   const streamsOutput =
     useCommandOutputStreaming(props.environmentId) &&
     row.projectedItem.item.type === "command_execution";

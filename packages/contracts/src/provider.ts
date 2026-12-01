@@ -78,6 +78,12 @@ export const ProviderMcpSignInState = Schema.Struct({
 });
 export type ProviderMcpSignInState = typeof ProviderMcpSignInState.Type;
 
+export const ProviderMcpSignInStateInput = Schema.Struct({
+  threadId: ThreadId,
+  server: McpServerName,
+});
+export type ProviderMcpSignInStateInput = typeof ProviderMcpSignInStateInput.Type;
+
 /** Safe to show: never carries the callback URL, codes or tokens. */
 export class ProviderMcpSignInError extends Schema.TaggedError<ProviderMcpSignInError>()(
   "ProviderMcpSignInError",
