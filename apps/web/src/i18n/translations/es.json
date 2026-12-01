@@ -13279,5 +13279,7 @@
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}",
   "0ab16faca23d31b4": "Adjuntar al chat",
   "5fa1bf9356566f49": "Abre el chat del que procede esta captura e inténtalo de nuevo.",
-  "fe58cbefbe807434": "Reintenta o elimina las cargas de archivos fallidas antes de guardar este prompt"
+  "fe58cbefbe807434": "Reintenta o elimina las cargas de archivos fallidas antes de guardar este prompt",
+  "987dc6b9898eff50": "Ejecución del flujo de trabajo",
+  "cc33fdbe7deb587e": "Selecciona primero una ejecución"
 }

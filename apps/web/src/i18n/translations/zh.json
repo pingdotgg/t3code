@@ -13298,5 +13298,7 @@
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {正在搜索 PR} completed {已搜索 PR} failed {搜索 PR 失败} declined {已拒绝搜索 PR} stopped {已停止搜索 PR} other {正在搜索 PR}}",
   "0ab16faca23d31b4": "附加到聊天",
   "5fa1bf9356566f49": "请打开此捕获所属的聊天，然后重试。",
-  "fe58cbefbe807434": "暂存此提示词前，请重试或移除上传失败的文件"
+  "fe58cbefbe807434": "暂存此提示词前，请重试或移除上传失败的文件",
+  "987dc6b9898eff50": "工作流运行",
+  "cc33fdbe7deb587e": "请先选择一次运行"
 }
