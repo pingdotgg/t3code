@@ -1,0 +1,190 @@
+/*
+ * Conn's semantic theme tokens. These are Dark Ocean defaults for standalone use; inside Conn,
+ * `setTheme` overwrites every one of them on <html> (see CONN_THEME_TOKENS in src/sdk/protocol.ts).
+ * Style with these variables, never with fixed colours, so the panel follows the user's theme.
+ */
+:root {
+  color-scheme: dark;
+  --background: #161a1e;
+  --foreground: #fbfcfd;
+  --muted: #1e2328;
+  --muted-foreground: #9b9fa4;
+  --card: #121519;
+  --card-foreground: #fbfcfd;
+  --popover: #2a2f35;
+  --popover-foreground: #fbfcfd;
+  --secondary: #262c33;
+  --secondary-foreground: #fbfcfd;
+  --border: #2b2e32;
+  --ring: #a8b7ca;
+  --primary: #b6c5d7;
+  --primary-foreground: #1b1d20;
+  --accent: #353c45;
+  --accent-foreground: #fbfcfd;
+  --destructive: #ef4444;
+  --destructive-foreground: #f87171;
+  --success: #10b981;
+  --success-foreground: #34d399;
+  --warning: #f59e0b;
+  --warning-foreground: #fbbf24;
+  --info: #3b82f6;
+  --info-foreground: #60a5fa;
+  --code-background: #0d0f12;
+  --shell-field: #25292d;
+  --shell-control: #272b2e;
+  --shell-divider: #2b2e32;
+  --radius: 0.5rem;
+  --control-radius: 0.5rem;
+}
+
+:root[data-appearance="light"] {
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--foreground);
+  font:
+    13px/1.45 system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+}
+
+.panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.panel-header h1 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  font-size: 11px;
+}
+
+.context {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--card-foreground);
+}
+
+.context dt {
+  color: var(--muted-foreground);
+}
+
+.context dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.composer label {
+  color: var(--muted-foreground);
+}
+
+textarea,
+select {
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+  background: var(--shell-field);
+  color: var(--foreground);
+  font: inherit;
+  padding: 6px 8px;
+}
+
+textarea:focus-visible,
+select:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.row {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+button {
+  border: 0;
+  border-radius: var(--control-radius);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font: inherit;
+  font-weight: 500;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+.count {
+  margin-right: auto;
+  align-self: center;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.error {
+  margin: 0;
+  color: var(--destructive-foreground);
+}
+
+.notes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.note {
+  padding: 8px 10px;
+  border-left: 3px solid var(--info);
+  border-radius: var(--radius);
+  background: var(--muted);
+}
+
+.note[data-tone="success"] {
+  border-left-color: var(--success);
+}
+
+.note[data-tone="warning"] {
+  border-left-color: var(--warning);
+}
+
+.empty {
+  margin: 0;
+  color: var(--muted-foreground);
+}

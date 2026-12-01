@@ -1,0 +1,32 @@
+{
+  "id": "starter-panel",
+  "name": "Starter Panel",
+  "icon": "puzzle",
+  "entry": "dist/index.html",
+  "tools": [
+    {
+      "name": "add_note",
+      "description": "Add a note for the current Conn thread and return it with the thread's note count.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 280,
+            "description": "The note text. Leading and trailing whitespace is removed.",
+            "pattern": "\\S"
+          },
+          "tone": {
+            "type": "string",
+            "enum": ["info", "success", "warning"],
+            "description": "Color of the note.",
+            "default": "info"
+          }
+        },
+        "required": ["text"],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

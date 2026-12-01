@@ -14,6 +14,8 @@ const TEST_EXCLUDE = [
   "**/.{idea,git,cache,output,temp}/**",
   // The Conn Server (Rust) has its own checks; its tools/*.test.ts run inside apps/server.
   "apps/conn-server/**",
+  // The standalone panel starter runs these with bun:test.
+  "apps/panels/starter/tests/**",
 ];
 
 // Directories whose tests belong to a package's own test config. desktop also

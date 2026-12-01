@@ -1,0 +1,30 @@
+{
+  "name": "starter-panel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "bun scripts/manifest.ts --check && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test tests/unit",
+    "test:browser": "bun test --timeout 20000 tests/browser",
+    "manifest": "bun scripts/manifest.ts",
+    "verify": "bun run typecheck && bun run test && bun run build && bun run test:browser"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.2.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "oxfmt": "0.74.0",
+    "playwright-core": "^1.50.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0"
+  }
+}
