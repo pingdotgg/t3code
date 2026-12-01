@@ -94,6 +94,34 @@ describe("rightPanelStore", () => {
     ).toEqual(["diff", "device", "files"]);
   });
 
+  it.each(["pull-requests", "labservant"] as const)(
+    "keeps one %s tab through reopening a closed tab and a reload",
+    async (kind) => {
+      const store = useRightPanelStore.getState();
+      const surfaces = () =>
+        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces;
+      store.open(refA, kind);
+      store.open(refA, "diff");
+      store.open(refA, kind);
+      expect(surfaces()).toEqual([
+        { id: kind, kind },
+        { id: "diff", kind: "diff" },
+      ]);
+      store.closeSurface(refA, kind);
+      await reopenClosedView(useClosedViewStore.getState().entries[0]!, {
+        workspaceAvailable: true,
+        openPreview: () => {
+          throw new Error("A singleton tab must not create a browser session");
+        },
+      });
+      await reloadRightPanelStore();
+      expect(surfaces()).toEqual([
+        { id: "diff", kind: "diff" },
+        { id: kind, kind },
+      ]);
+    },
+  );
+
   it("does not save an incidental Files replacement when opening an existing file", () => {
     const store = useRightPanelStore.getState();
     store.openFile(refA, "src/app.ts");

@@ -46,6 +46,12 @@ describe("closedViewStore", () => {
       id: "bad",
       kind: "panel-tab",
       threadRef: refA,
+      surface: { kind: "labservant", id: "labservant:x" },
+    },
+    {
+      id: "bad",
+      kind: "panel-tab",
+      threadRef: refA,
       surface: { kind: "device", id: "device:x", target: {} },
     },
     {
@@ -104,6 +110,11 @@ describe("closedViewStore", () => {
       surface: { id: "side-chat:side", kind: "side-chat", threadId: "side" } as never,
     });
     const publicId = store.remember(diff(refA));
+    const labservantId = store.remember({
+      kind: "panel-tab",
+      threadRef: refA,
+      surface: { id: "labservant", kind: "labservant" },
+    });
     const browserId = store.remember({
       kind: "browser",
       threadRef: refA,
@@ -132,6 +143,7 @@ describe("closedViewStore", () => {
     expect(useClosedViewStore.persist.hasHydrated()).toBe(true);
     expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toEqual([
       browserId,
+      labservantId,
       publicId,
       sideChatId,
     ]);
