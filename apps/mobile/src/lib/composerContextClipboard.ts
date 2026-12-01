@@ -54,7 +54,11 @@ function checkAborted(signal: AbortSignal): void {
 const nativeClipboard = () =>
   requireNativeModule<{
     writeContextClipboard: (text: string, fragment: string) => Promise<void>;
-    attachContextClipboard?: (text: string, fragment: string) => Promise<void>;
+    attachContextClipboard?: (
+      text: string,
+      fragment: string,
+      expectedText?: string,
+    ) => Promise<void>;
   }>("T3ComposerEditor");
 
 export function writeComposerContextClipboard(
@@ -73,6 +77,7 @@ export function writeComposerContextClipboard(
 export function attachComposerContextClipboard(
   text: string,
   fragment: ComposerContextClipboardFragment,
+  expectedText?: string,
 ): Promise<void> {
   const encoded = encodeComposerContextFragment(fragment);
   if (!encoded)
@@ -80,7 +85,10 @@ export function attachComposerContextClipboard(
       new Error(m(msg("This context selection is too large to copy. Select fewer items."))),
     );
   const clipboard = nativeClipboard();
-  return (clipboard.attachContextClipboard ?? clipboard.writeContextClipboard)(text, encoded);
+  if (clipboard.attachContextClipboard) {
+    return clipboard.attachContextClipboard(text, encoded, expectedText ?? text);
+  }
+  return clipboard.writeContextClipboard(text, encoded);
 }
 
 export async function importComposerContextClipboard(

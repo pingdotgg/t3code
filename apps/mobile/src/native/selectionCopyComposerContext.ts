@@ -1,22 +1,34 @@
 import type { ComposerContextClipboardFragment } from "@t3tools/contracts";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  formatComposerContextReference,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
 import type { SelectionCopyEvent } from "react-native-enriched-markdown";
 
 /**
- * Rewrites the clipboard with T3 context metadata when a copied selection includes a context
- * reference backed by `fragment`. Selections without matching records keep the native clipboard.
+ * Attaches T3 context metadata when a copied selection includes a context reference backed by
+ * `fragment`, canonicalizing matched link labels to their record labels. Selections without
+ * matching records leave the native clipboard untouched.
  */
 export function writeCopiedSelectionComposerContext(
   event: Pick<SelectionCopyEvent, "format" | "text">,
   fragment: ComposerContextClipboardFragment,
-  write: (text: string, fragment: ComposerContextClipboardFragment) => Promise<void>,
+  attach: (
+    text: string,
+    fragment: ComposerContextClipboardFragment,
+    expectedText: string,
+  ) => Promise<void>,
 ): boolean {
   if (event.format === "imageUrls") return false;
-  const recordIds = new Set(fragment.records.map((record) => record.contextId));
-  const hasReferencedRecord = collectComposerContextReferences(event.text).some((reference) =>
-    recordIds.has(reference.contextId),
-  );
-  if (!hasReferencedRecord) return false;
-  void write(event.text, fragment).catch(() => {});
+  const recordById = new Map(fragment.records.map((record) => [record.contextId, record]));
+  let matched = false;
+  const canonical = replaceComposerContextReferences(event.text, (reference) => {
+    const record = recordById.get(reference.contextId);
+    if (!record) return reference.source;
+    matched = true;
+    return formatComposerContextReference({ ...reference, label: record.label });
+  });
+  if (!matched) return false;
+  void attach(canonical, fragment, event.text).catch(() => {});
   return true;
 }

@@ -24,45 +24,48 @@ const fragment: ComposerContextClipboardFragment = {
 };
 
 describe("writeCopiedSelectionComposerContext", () => {
-  it("attaches context metadata when a plain or markdown copy includes a referenced record", () => {
-    const write = vi.fn().mockResolvedValue(undefined);
-    const text = "Check [index.ts](t3-context://v1/file/file_1) please";
+  it("attaches context metadata and canonicalizes matched record labels for plain and markdown copies", () => {
+    const attach = vi.fn().mockResolvedValue(undefined);
+    const copied =
+      "Check [short](t3-context://v1/file/file_1) and [other](t3-context://v1/file/unknown_id)";
+    const canonical =
+      "Check [index.ts](t3-context://v1/file/file_1) and [other](t3-context://v1/file/unknown_id)";
 
-    expect(writeCopiedSelectionComposerContext({ format: "plain", text }, fragment, write)).toBe(
-      true,
-    );
-    expect(writeCopiedSelectionComposerContext({ format: "markdown", text }, fragment, write)).toBe(
-      true,
-    );
-    expect(write).toHaveBeenCalledTimes(2);
-    expect(write).toHaveBeenNthCalledWith(1, text, fragment);
-    expect(write).toHaveBeenNthCalledWith(2, text, fragment);
+    expect(
+      writeCopiedSelectionComposerContext({ format: "plain", text: copied }, fragment, attach),
+    ).toBe(true);
+    expect(
+      writeCopiedSelectionComposerContext({ format: "markdown", text: copied }, fragment, attach),
+    ).toBe(true);
+    expect(attach).toHaveBeenCalledTimes(2);
+    expect(attach).toHaveBeenNthCalledWith(1, canonical, fragment, copied);
+    expect(attach).toHaveBeenNthCalledWith(2, canonical, fragment, copied);
   });
 
   it("leaves the native clipboard untouched for image URL copies or selections without matching records", () => {
-    const write = vi.fn().mockResolvedValue(undefined);
+    const attach = vi.fn().mockResolvedValue(undefined);
 
     expect(
       writeCopiedSelectionComposerContext(
         { format: "imageUrls", text: "[index.ts](t3-context://v1/file/file_1)" },
         fragment,
-        write,
+        attach,
       ),
     ).toBe(false);
     expect(
       writeCopiedSelectionComposerContext(
         { format: "plain", text: "Just plain prose with [docs](https://example.com)" },
         fragment,
-        write,
+        attach,
       ),
     ).toBe(false);
     expect(
       writeCopiedSelectionComposerContext(
         { format: "plain", text: "Unknown [other.ts](t3-context://v1/file/other_id)" },
         fragment,
-        write,
+        attach,
       ),
     ).toBe(false);
-    expect(write).not.toHaveBeenCalled();
+    expect(attach).not.toHaveBeenCalled();
   });
 });

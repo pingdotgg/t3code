@@ -56,11 +56,12 @@ enum T3ComposerClipboard {
     UIPasteboard.general.items = [items]
   }
 
-  static func attach(text: String, fragment: String) {
+  static func attach(text: String, fragment: String, expectedText: String? = nil) {
     guard let filtered = filteredFragment(for: text, fragment: fragment) else { return }
     let board = UIPasteboard.general
-    guard board.string == text else { return }
+    guard board.string == (expectedText ?? text) else { return }
     var items = board.items.first ?? ["public.utf8-plain-text": text]
+    items["public.utf8-plain-text"] = text
     let existingHtml: String?
     if let htmlData = items["public.html"] as? Data {
       existingHtml = String(data: htmlData, encoding: .utf8)
@@ -95,8 +96,8 @@ public class T3ComposerEditorModule: Module {
 
   @JS
   @MainActor
-  func attachContextClipboard(text: String, fragment: String) async {
-    T3ComposerClipboard.attach(text: text, fragment: fragment)
+  func attachContextClipboard(text: String, fragment: String, expectedText: String?) async {
+    T3ComposerClipboard.attach(text: text, fragment: fragment, expectedText: expectedText)
   }
 
   public func definition() -> ModuleDefinition {

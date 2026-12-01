@@ -307,20 +307,23 @@ class ComposerPasteTest {
 
   @Test
   fun attachContextClipboardPreservesExistingRichHtml() {
-    val text = "Bold [index.ts](t3-context://v1/file/file_1)"
-    val fragment = """{"version":1,"source":{"environmentId":"env-1"},"records":[{"contextId":"file_1","kind":"file","label":"index.ts"}]}"""
+    val copied = "Bold [short](t3-context://v1/file/file_1)"
+    val canonical = "Bold [index.ts](t3-context://v1/file/file_1)"
+    val fragment =
+      """{"version":1,"source":{"environmentId":"env-1"},""" +
+        """"records":[{"contextId":"file_1","kind":"file","label":"index.ts"}]}"""
     clipboard.setPrimaryClip(
       ClipData.newHtmlText(
         "EnrichedMarkdown",
-        text,
-        "<html><body><b>Bold</b> <a href=\"t3-context://v1/file/file_1\">index.ts</a></body></html>"
+        copied,
+        "<html><body><b>Bold</b> <a href=\"t3-context://v1/file/file_1\">short</a></body></html>"
       )
     )
 
-    T3ComposerClipboard.attach(context, text, fragment)
+    T3ComposerClipboard.attach(context, canonical, fragment, copied)
 
     val item = clipboard.primaryClip?.getItemAt(0)
-    assertEquals(text, item?.text?.toString())
+    assertEquals(canonical, item?.text?.toString())
     val html = item?.htmlText.orEmpty()
     assertTrue(html.startsWith("<html data-t3-context-fragment=\""))
     assertTrue(html.contains("<b>Bold</b>"))
@@ -328,7 +331,9 @@ class ComposerPasteTest {
 
   @Test
   fun attachContextClipboardSkipsWhenClipboardAlreadyChanged() {
-    val fragment = """{"version":1,"source":{"environmentId":"env-1"},"records":[{"contextId":"file_1","kind":"file","label":"index.ts"}]}"""
+    val fragment =
+      """{"version":1,"source":{"environmentId":"env-1"},""" +
+        """"records":[{"contextId":"file_1","kind":"file","label":"index.ts"}]}"""
     clipboard.setPrimaryClip(ClipData.newPlainText("Other", "newer copy"))
 
     T3ComposerClipboard.attach(
