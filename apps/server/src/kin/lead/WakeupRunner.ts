@@ -2953,9 +2953,6 @@ const make = Effect.gen(function* () {
                   beside = undefined;
                   stats = null;
                 }
-                // A summary saved while this wake waited for the chat goes with it, once: today
-                // this wake resets the chat, so the session it summarized is not offered again.
-                if (summarized) yield* sessionContext?.forget(parentThread) ?? Effect.void;
                 yield* Effect.logInfo("Kin outside wake", {
                   wakeupId,
                   mode: sent === "fork" ? "fork" : "throwaway",
@@ -3020,7 +3017,15 @@ const make = Effect.gen(function* () {
                   ),
                   Effect.forkIn(scope),
                 );
-              return { text, freshContext: sent === "fresh", beside, seen, forkSource };
+              return {
+                text,
+                freshContext: sent === "fresh",
+                beside,
+                seen,
+                forkSource,
+                // A summary saved while this wake waited for the chat goes with it, once.
+                consumesSummary: parentThread !== undefined && summarized,
+              };
             });
             const send = yield* (
               sessionContext === undefined
@@ -3035,6 +3040,7 @@ const make = Effect.gen(function* () {
                   beside: undefined,
                   seen: undefined,
                   forkSource: undefined,
+                  consumesSummary: false,
                 };
                 if (parentThread === undefined)
                   return Effect.logWarning("Kin session carry shadow recording failed", {
@@ -3189,6 +3195,10 @@ const make = Effect.gen(function* () {
             row = { ...row, runId: run.id };
             yield* sql`UPDATE kin_wakeups SET run_id = ${run.id}, launched_at = ${yield* Clock.currentTimeMillis}
               WHERE org_id = ${orgId} AND wakeup_id = ${wakeupId} AND agent_id = ${agentId} AND status = 'running'`;
+            // Dispatched with the parent's summary: today this wake resets the chat, so the session
+            // it summarized is not offered again. A wake that fails before dispatch leaves it.
+            if (send.consumesSummary && parentThread !== undefined)
+              yield* sessionContext?.forget(parentThread).pipe(provideSql) ?? Effect.void;
             // A pause or a join that landed during launch found no run to stop; stop it here.
             if ((yield* paused(orgId)) || (yield* isAborted(row)))
               yield* threads.interruptThread({

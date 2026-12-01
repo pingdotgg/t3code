@@ -5373,6 +5373,111 @@ describe("WakeupRunner", () => {
     },
   );
 
+  it.effect("a saved summary is kept when the outside wake fails before it is dispatched", () =>
+    Effect.gen(function* () {
+      const f = outsideFixture();
+      let waiter: Deferred.Deferred<void> | undefined;
+      let ctx: KinSessionContext["Service"];
+      let reject = false;
+      const context = Layer.effect(
+        KinSessionContext,
+        Effect.map(KinSessionContext, (s) => ({
+          ...s,
+          withMaintenance: <A, E, R>(thread: ThreadId, effect: Effect.Effect<A, E, R>) =>
+            (waiter === undefined ? Effect.void : Deferred.succeed(waiter, undefined)).pipe(
+              Effect.andThen(s.withMaintenance(thread, effect)),
+            ),
+        })),
+      ).pipe(Layer.provide(KinSessionContext.layer), Layer.provide(presentFixtureSession));
+      const offers: string[] = [];
+      yield* Effect.gen(function* () {
+        const sql = yield* seedCarry;
+        f.use(sql);
+        ctx = yield* KinSessionContext;
+        yield* wake("first");
+        yield* wake("work");
+        const [first, work] = yield* carryRows;
+        yield* sql`UPDATE kin_wakeups SET cache_measurement = '{"read":30000,"written":3000}'
+        WHERE wakeup_id = ${first!.wakeupId}`;
+        yield* sql`UPDATE kin_wakeups SET carry_json = json_set(carry_json, '$.missed', json('false'))
+        WHERE kind = 'turn'`;
+        yield* sql`INSERT INTO kin_cache_parts SELECT 'review-part', org_id, 'owner', agent_id,
+        model, last_request_at, last_request_at FROM kin_wakeups WHERE wakeup_id = ${work!.wakeupId}`;
+        yield* sql`UPDATE kin_wakeups SET context_tokens = 46000, cache_part = 'review-part'
+        WHERE wakeup_id = ${work!.wakeupId}`;
+        yield* TestClock.adjust("52 minutes");
+        const services = yield* Effect.context<
+          KinEventQueue.KinEventQueue | WakeupRunner.WakeupRunner
+        >();
+        let joinOutside = Effect.void;
+        let requests = 0;
+        yield* SessionCompaction.check({
+          now: Clock.currentTimeMillis,
+          settings: (yield* ServerSettings.ServerSettingsService).getSettings,
+          roster: () => "a".repeat(64),
+          request: (_candidate, _prior, due) =>
+            Effect.gen(function* () {
+              assert.isTrue(yield* due);
+              requests++;
+              const queued = yield* Deferred.make<void>();
+              waiter = queued;
+              const outside = yield* Effect.gen(function* () {
+                yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside-one"));
+                return yield* run();
+              }).pipe(Effect.provideContext(services), Effect.orDie);
+              joinOutside = Fiber.await(outside).pipe(Effect.asVoid);
+              yield* Deferred.await(queued);
+              waiter = undefined;
+              reject = true;
+              return {
+                status: "completed",
+                summary: "REVIEW-ONCE stored work.",
+                usage: { read: 46000, written: 34, input: 5, output: 310, cost: 0.012 },
+              } as const;
+            }),
+        });
+        yield* joinOutside;
+        reject = false;
+        const beforeNext = yield* sql`SELECT summary FROM kin_session_seen`;
+        const outside = (yield* carryRows).findLast((r) => r.threadId !== null)!;
+        assert.strictEqual(requests, 1);
+        assert.isTrue(outside.threadId.startsWith(forkPrefix));
+        assert.isFalse(offers.some((s) => s.includes("REVIEW-ONCE")));
+        // An abandoned preparation never offered the summary; the original clean parent can
+        // retain it without retaining the failed outside request.
+        assert.deepStrictEqual(beforeNext, [{ summary: "REVIEW-ONCE stored work." }]);
+      }).pipe(
+        Effect.provide(
+          harnessWith(
+            {
+              prepare: f.prepare,
+              settings: { kinSessionCarry: true, kinSessionFork: true, kinSessionUpkeep: true },
+              toolOutputs: [{ tool: "memory_search", output: "invented work" }],
+              prepareContent: (input) =>
+                reject && input.text.includes("REVIEW-ONCE")
+                  ? Effect.die("fixture failed before dispatch")
+                  : Effect.succeed(input),
+              beforeTurn: ({ threadId, message }) =>
+                readCarryHook(threadId, ctx).pipe(
+                  Effect.tap(() => Effect.sync(() => offers.push(message?.text ?? ""))),
+                  Effect.asVoid,
+                ),
+            },
+            Layer.mergeAll(
+              context,
+              Layer.succeed(KinBoot, "fixture-boot"),
+              Layer.mock(KinAgentSessions)({
+                recordToolList: () => {},
+                lastToolList: () => "a".repeat(64),
+              }),
+              Layer.mock(KinWorkspace)({ recipes: () => Effect.succeed([]) }),
+            ),
+          ),
+        ),
+      );
+    }).pipe(provideDeterministicTestRuntime),
+  );
+
   it.effect("with the host's own defaults, an outside wake takes today's road", () => {
     const fixture = outsideFixture();
     return Effect.gen(function* () {

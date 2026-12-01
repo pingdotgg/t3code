@@ -335,6 +335,8 @@ type HarnessOptions = {
   readonly onDomainSubscribe?: () => void;
   /** More of T3's events the runner hears, as if a turn outside the fake provider made them. */
   readonly domainEvents?: Queue.Queue<OrchestrationV2DomainEvent>;
+  /** Replaces turn-content preparation, the last step before a wake is dispatched. */
+  readonly prepareContent?: KinTurnContent["Service"]["prepare"];
 };
 
 export function harness(options: HarnessOptions = {}) {
@@ -1004,7 +1006,10 @@ Tidewater Freight`
         });
       }),
     ),
-    Layer.succeed(KinTurnContent, KinTurnContent.of({ prepare: Effect.succeed })),
+    Layer.succeed(
+      KinTurnContent,
+      KinTurnContent.of({ prepare: options.prepareContent ?? Effect.succeed }),
+    ),
     Layer.mock(Memory.Memory)({
       prepareWakeup:
         options.prepare ??
