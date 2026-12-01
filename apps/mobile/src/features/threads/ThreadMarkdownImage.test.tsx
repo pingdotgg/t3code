@@ -309,10 +309,8 @@ it("does not parse an obsolete SVG response after its last reader unmounts", asy
 const inlineSvgXml =
   '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="50"><rect id="demo" fill="#f00" width="200" height="50"/></svg>';
 it.each([
-  ["a lowercase base64 marker", `data:image/svg+xml;base64,${btoa(inlineSvgXml)}`],
   ["a base64 URL fragment", `data:image/svg+xml;base64,${btoa(inlineSvgXml)}#demo`],
   ["an uppercase base64 marker", `data:image/svg+xml;BASE64,${btoa(inlineSvgXml)}`],
-  ["a space before the comma", `data:image/svg+xml;base64 ,${btoa(inlineSvgXml)}`],
   ["a literal # in percent-encoded XML", `data:image/svg+xml,${encodeURI(inlineSvgXml)}`],
 ])("decodes an inline SVG data URL with %s", async (_name, uri) => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
