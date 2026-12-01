@@ -60,8 +60,13 @@ vi.mock("~/state/server", () => ({
 }));
 vi.mock("~/state/review", () => ({
   reviewEnvironment: {
-    diffPreview: ({ input }: { input: { cwd: string; baseRef?: string } }) =>
-      state.repositoryPreviews.get(input.cwd) ?? state.previews.get(input.baseRef ?? null)!,
+    diffPreview: ({
+      input,
+    }: {
+      input: { cwd: string; baseRef?: string; requireRepositoryRoot?: boolean };
+    }) =>
+      state.repositoryPreviews.get(`${input.cwd}:${input.requireRepositoryRoot === true}`) ??
+      state.previews.get(input.baseRef ?? null)!,
     repositories: () => state.repositories,
     branchCommits: () => state.commits,
     diffFilePatch: () => state.patch,
@@ -396,9 +401,11 @@ it.each([false, true])(
 );
 
 it.each(["saved", "draft"] as const)(
-  "switches Changes between the workspace and an initialized submodule in a %s thread",
+  "switches Changes between a nested workspace and a submodule in a %s thread",
   async (threadKind) => {
     using context = setup("main");
+    const workspace = `${cwd}/workspace`;
+    state.thread = { ...state.thread!, worktreePath: workspace };
     const draftId = threadKind === "draft" ? DraftId.make("submodule-review-draft") : undefined;
     using _draft = draftId
       ? { [Symbol.dispose]: () => useComposerDraftStore.getState().clearDraftThread(draftId) }
@@ -409,32 +416,37 @@ it.each(["saved", "draft"] as const)(
         .setProjectDraftThreadId(
           { environmentId: context.threadRef.environmentId, projectId: ProjectId.make("project") },
           draftId,
-          { threadId: context.threadRef.threadId, branch: "dev", worktreePath: cwd },
+          { threadId: context.threadRef.threadId, branch: "dev", worktreePath: workspace },
         );
       state.thread = null;
       state.threadRef = null;
     }
-    const childCwd = `${cwd}/packages/auth`;
+    const childCwd = `${workspace}/packages/auth`;
     state.repositories = Atom.make(
       AsyncResult.success({
         repositories: [
-          { cwd, name: "workspace", path: "", branch: "dev" },
+          { cwd: workspace, name: "workspace", path: "", branch: "dev" },
           { cwd: childCwd, name: "auth", path: "packages/auth", branch: "fix-auth" },
         ],
         truncated: false,
       }),
     );
-    const childPreview = preview();
-    state.repositoryPreviews.set(
-      childCwd,
-      Atom.make(
-        AsyncResult.success({
-          ...childPreview,
-          cwd: childCwd,
-          sources: childPreview.sources.map((source) => ({ ...source, baseRef: "auth-base" })),
-        }),
-      ),
-    );
+    for (const [path, requiresRoot, baseRef] of [
+      [workspace, false, "workspace-base"],
+      [childCwd, true, "auth-base"],
+    ] as const) {
+      const diff = preview();
+      state.repositoryPreviews.set(
+        `${path}:${requiresRoot}`,
+        Atom.make(
+          AsyncResult.success({
+            ...diff,
+            cwd: path,
+            sources: diff.sources.map((source) => ({ ...source, baseRef })),
+          }),
+        ),
+      );
+    }
     await using screen = await render(
       <RegistryContext.Provider value={context.registry}>
         <DiffPanel
@@ -444,6 +456,9 @@ it.each(["saved", "draft"] as const)(
         />
       </RegistryContext.Provider>,
     );
+    await expect
+      .element(screen.getByLabelText("Comparing dev against workspace-base"))
+      .toBeVisible();
     await userEvent.click(
       screen.getByRole("combobox", { name: "Repository: Project folder: dev" }),
     );
@@ -455,6 +470,11 @@ it.each(["saved", "draft"] as const)(
     expect(
       useDiffPanelStore.getState().branchBaseRefByThreadKey[scopedThreadKey(context.threadRef)],
     ).toBeNull();
+    await userEvent.click(screen.getByRole("combobox", { name: "Repository: auth: fix-auth" }));
+    await userEvent.click(page.getByRole("option", { name: /Project folder: dev/ }));
+    await expect
+      .element(screen.getByLabelText("Comparing dev against workspace-base"))
+      .toBeVisible();
   },
 );
 

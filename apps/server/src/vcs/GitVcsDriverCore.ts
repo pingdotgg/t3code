@@ -2130,8 +2130,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             operation,
             command: "git symbolic-ref --quiet HEAD",
             cwd,
-            detail: result.stderr.trim() || "Could not read the current branch.",
+            detail: "Could not read the current branch.",
             exitCode: result.exitCode,
+            stderrLength: result.stderr.length,
+            cause: result.stderr,
           }),
         );
       }),
@@ -5404,7 +5406,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const getReviewRepositories = Effect.fn("getReviewRepositories")(function* (
     input: ReviewRepositoriesInput,
   ) {
-    const probe = <A>(probePath: string, effect: Effect.Effect<A, PlatformError.PlatformError>) =>
+    const probe = <A>(
+      method: "realPath" | "stat" | "exists" | "lstat",
+      effect: Effect.Effect<A, PlatformError.PlatformError>,
+    ) =>
       effect.pipe(
         Effect.catch((cause) =>
           cause.reason._tag === "NotFound"
@@ -5412,9 +5417,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             : Effect.fail(
                 new GitCommandError({
                   operation: "GitVcsDriver.review.repositories",
-                  command: `filesystem probe ${probePath}`,
+                  command: `fs.${method}`,
                   cwd: input.cwd,
-                  detail: cause.message,
+                  detail: "Could not inspect the repository path.",
                   cause,
                 }),
               ),
@@ -5423,10 +5428,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const root = yield* resolveRepositoryPathsUncached(input.cwd);
     if (!root?.worktreeRoot) return { repositories: [], truncated: false };
     const canonicalRoot =
-      (yield* probe(root.worktreeRoot, fileSystem.realPath(root.worktreeRoot))) ??
-      root.worktreeRoot;
+      (yield* probe("realPath", fileSystem.realPath(root.worktreeRoot))) ?? root.worktreeRoot;
     const canonicalWorkspace =
-      (yield* probe(input.cwd, fileSystem.realPath(input.cwd))) ?? path.resolve(input.cwd);
+      (yield* probe("realPath", fileSystem.realPath(input.cwd))) ?? path.resolve(input.cwd);
     const withinRoot = (candidate: string) => {
       const relative = path.relative(canonicalWorkspace, candidate);
       return (
@@ -5452,21 +5456,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         batch,
         (candidate) =>
           Effect.gen(function* () {
-            const real = yield* probe(candidate, fileSystem.realPath(candidate));
+            const real = yield* probe("realPath", fileSystem.realPath(candidate));
             if (!real || (real !== canonicalRoot && !withinRoot(real)) || seen.has(real))
               return null;
             seen.add(real);
-            const stat = yield* probe(real, fileSystem.stat(real));
+            const stat = yield* probe("stat", fileSystem.stat(real));
             if (stat?.type !== "Directory") return null;
             const dotGit = path.join(real, ".git");
-            if (real !== canonicalRoot && !(yield* probe(dotGit, fileSystem.exists(dotGit))))
+            if (real !== canonicalRoot && !(yield* probe("exists", fileSystem.exists(dotGit))))
               return null;
             const repo = yield* resolveRepositoryPathsUncached(real);
             if (!repo?.worktreeRoot) return null;
-            const actualRoot = yield* probe(
-              repo.worktreeRoot,
-              fileSystem.realPath(repo.worktreeRoot),
-            );
+            const actualRoot = yield* probe("realPath", fileSystem.realPath(repo.worktreeRoot));
             // Git otherwise walks out of an uninitialized module into its parent repository.
             if (actualRoot !== real) return null;
             const repository = {
@@ -5487,7 +5488,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             };
             return yield* Effect.gen(function* () {
               const manifestPath = path.join(real, ".gitmodules");
-              const manifestInfo = yield* probe(manifestPath, fileSystem.lstat(manifestPath));
+              const manifestInfo = yield* probe("lstat", fileSystem.lstat(manifestPath));
               if (manifestInfo !== null && manifestInfo.type !== "File") {
                 return yield* new GitCommandError({
                   operation: "GitVcsDriver.review.repositories",
@@ -5852,17 +5853,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             isMissingGitCwdError(error) ? Effect.succeed(null) : Effect.fail(error),
         }),
       ));
-    if (!repository?.worktreeRoot) {
-      return {
-        cwd: input.cwd,
-        generatedAt: yield* DateTime.now,
-        sources: [],
-      };
-    }
-
-    const cwd = repository.worktreeRoot;
+    const cwd = repository?.worktreeRoot;
     const checkout =
-      physicalCwd !== null
+      physicalCwd !== null && cwd !== undefined
         ? yield* Effect.gen(function* () {
             const gitDir = (yield* runGitStdout("GitVcsDriver.review.checkout.gitDir", cwd, [
               "rev-parse",
@@ -5885,6 +5878,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           detail: "The checkout path changed while loading its diff.",
         });
       }
+    }
+    if (!repository || cwd === undefined) {
+      return {
+        cwd: input.cwd,
+        generatedAt: yield* DateTime.now,
+        sources: [],
+      };
     }
     const hashDiff = (diff: string, files: ReadonlyArray<ReviewDiffFileStat>) =>
       digest.digest(Digest.sha256, new TextEncoder().encode(JSON.stringify([diff, files]))).pipe(
@@ -6062,7 +6062,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const incomplete = (ref: string | null, result: typeof dirty) =>
         ref === null ? result : { ...result, files: undefined, stdoutTruncated: true };
       return [incomplete(dirtyRef, dirty), incomplete(review.mergeBase, base)] as const;
-    }).pipe(Effect.scoped);
+    }).pipe(
+      Effect.scoped,
+      Effect.catch((error) =>
+        Effect.gen(function* () {
+          if (yield* trackedCheckoutChanged) return null;
+          return yield* error;
+        }),
+      ),
+    );
     // The token was consumed before the scan, so the retry resolves the comparison fresh.
     if (diffs === null) return yield* getReviewDiffPreview(input);
     const [dirtyTrackedResult, baseResult] = diffs;
@@ -6289,11 +6297,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (repositoryRoot.length === 0) {
       return yield* reviewDiffFileError(input, "Could not resolve the Git repository root.");
     }
+    // Revision reads and working-tree reads must stay in the checkout we validated.
+    const revisionInput = input.requireRepositoryRoot ? { ...input, cwd: repositoryRoot } : input;
     if (input.sourceKind === "commit") {
       if (!input.headRef) {
         return yield* reviewDiffFileError(input, "Selected commit is no longer available.");
       }
-      const commit = yield* resolveReviewCommit(input.cwd, input.headRef);
+      const commit = yield* resolveReviewCommit(revisionInput.cwd, input.headRef);
       if (input.baseRef !== commit.parent) {
         return yield* reviewDiffFileError(
           input,
@@ -6304,10 +6314,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         [
           input.changeType === "new"
             ? Effect.succeed("")
-            : readReviewFileAtRevision(input, commit.parent, input.oldPath),
+            : readReviewFileAtRevision(revisionInput, commit.parent, input.oldPath),
           input.changeType === "deleted"
             ? Effect.succeed("")
-            : readReviewFileAtRevision(input, commit.sha, input.newPath),
+            : readReviewFileAtRevision(revisionInput, commit.sha, input.newPath),
         ],
         { concurrency: 2 },
       );
@@ -6316,12 +6326,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const oldRevision =
       input.sourceKind === "working-tree"
         ? (input.baseRef ?? "HEAD")
-        : (yield* resolveReviewMergeBase(input.cwd, null, input.baseRef ?? undefined)).mergeBase;
+        : (yield* resolveReviewMergeBase(revisionInput.cwd, null, input.baseRef ?? undefined))
+            .mergeBase;
     const [oldContents, newContents] = yield* Effect.all(
       [
         input.changeType === "new"
           ? Effect.succeed("")
-          : readReviewFileAtRevision(input, oldRevision, input.oldPath),
+          : readReviewFileAtRevision(revisionInput, oldRevision, input.oldPath),
         input.changeType === "deleted"
           ? Effect.succeed("")
           : readWorkingTreeReviewFile(input, repositoryRoot),
