@@ -709,6 +709,7 @@ function runStackedAction(
     instructions?: string;
     splitCommits?: boolean;
     featureBranch?: boolean;
+    branchName?: string;
     expectedBranch?: string | null;
     projectId?: ProjectId;
     forceWithLease?: boolean;
@@ -5096,12 +5097,24 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
   );
 
   it.effect.each([
-    { detached: false, dirty: true },
+    { detached: false, dirty: true, branchName: undefined, commitMessage: undefined },
+    {
+      detached: false,
+      dirty: true,
+      branchName: "jm/bugfix/nachweis-pflichtupload",
+      commitMessage: "fix: enable required uploads",
+    },
+    {
+      detached: false,
+      dirty: true,
+      branchName: "jm/bugfix/nachweis-pflichtupload",
+      commitMessage: undefined,
+    },
     { detached: true, dirty: true },
     { detached: true, dirty: false },
   ])(
-    "creates feature branch, commits, and pushes (detached: $detached, dirty: $dirty)",
-    ({ detached, dirty }) =>
+    "creates feature branch, commits, and pushes (detached: $detached, dirty: $dirty, branch: $branchName, message: $commitMessage)",
+    ({ detached, dirty, branchName, commitMessage }) =>
       Effect.gen(function* () {
         const repoDir = yield* makeTempDir("t3code-git-manager-");
         yield* initRepo(repoDir);
@@ -5132,19 +5145,22 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               }),
           },
         });
+        const expectedBranch = branchName ?? "feature/implement-stacked-git-actions";
         const result = yield* runStackedAction(manager, {
           cwd: repoDir,
           action: "commit_push",
           featureBranch: true,
+          ...(branchName ? { branchName } : {}),
+          ...(commitMessage ? { commitMessage } : {}),
         });
 
         expect(result.branch.status).toBe("created");
-        expect(result.branch.name).toBe("feature/implement-stacked-git-actions");
+        expect(result.branch.name).toBe(expectedBranch);
         expect(result.commit.status).toBe(dirty ? "created" : "skipped_no_changes");
         expect(result.push.status).toBe("pushed");
         if (dirty) {
           expect(result.toast).toMatchObject({
-            description: "Implement stacked git actions",
+            description: commitMessage ?? "Implement stacked git actions",
             cta: {
               kind: "run_action",
               label: "Create PR",
@@ -5153,9 +5169,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               },
             },
           });
-          expect(result.toast.title).toMatch(
-            /^Pushed [0-9a-f]{7} to origin\/feature\/implement-stacked-git-actions$/,
-          );
+          expect(result.toast.title).toContain(` to origin/${expectedBranch}`);
         } else {
           expect((yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim()).toBe(headBefore);
         }
@@ -5163,7 +5177,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           yield* runGit(repoDir, ["rev-parse", "--abbrev-ref", "HEAD"]).pipe(
             Effect.map((result) => result.stdout.trim()),
           ),
-        ).toBe("feature/implement-stacked-git-actions");
+        ).toBe(expectedBranch);
 
         const mainSha = yield* runGit(repoDir, ["rev-parse", "main"]).pipe(
           Effect.map((r) => r.stdout.trim()),
@@ -5172,8 +5186,57 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           Effect.map((r) => r.stdout.trim()),
         );
         expect(mergeBase).toBe(mainSha);
-        expect(generatedCount).toBe(1);
+        expect(generatedCount).toBe(branchName ? 0 : 1);
       }),
+  );
+
+  it.effect.each([
+    { branchName: "main", featureBranch: true },
+    { branchName: "invalid..name", featureBranch: true },
+    { branchName: "jm/bugfix/upload", featureBranch: false },
+  ])(
+    "rejects explicit branch $branchName before committing (featureBranch: $featureBranch)",
+    (input) =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello\npending changes\n");
+        const headBefore = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout;
+        const { manager } = yield* makeManager();
+        const result = yield* runStackedAction(manager, {
+          cwd: repoDir,
+          action: "commit",
+          commitMessage: "fix: enable required uploads",
+          ...input,
+        }).pipe(Effect.result);
+        expect(Result.isFailure(result)).toBe(true);
+        expect((yield* runGit(repoDir, ["branch", "--show-current"])).stdout.trim()).toBe("main");
+        expect((yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout).toBe(headBefore);
+        expect((yield* runGit(repoDir, ["diff", "--", "README.md"])).stdout).toContain(
+          "pending changes",
+        );
+      }),
+  );
+
+  it.effect("creates an explicit branch in a clean checkout without generating text", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const { manager } = yield* makeManager({
+        textGeneration: {
+          generateCommitMessage: () => Effect.die("Unexpected text generation"),
+        },
+      });
+      const result = yield* runStackedAction(manager, {
+        cwd: repoDir,
+        action: "create_branch",
+        branchName: "jm/bugfix/upload",
+      });
+      expect(result.branch).toEqual({ status: "created", name: "jm/bugfix/upload" });
+      expect((yield* runGit(repoDir, ["branch", "--show-current"])).stdout.trim()).toBe(
+        "jm/bugfix/upload",
+      );
+    }),
   );
 
   it.effect("does not create a feature branch after a branch switch moves the checkout", () =>

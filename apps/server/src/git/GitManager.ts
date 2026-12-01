@@ -5430,6 +5430,7 @@ export const make = Effect.gen(function* () {
     commitMessage?: string,
     filePaths?: readonly string[],
     branchOnly = false,
+    branchName?: string,
   ) {
     // A detached checkout is identified by its commit; an unborn one has neither.
     const readStartPoint = Effect.fn("GitManager.readStartPoint")(function* (
@@ -5442,6 +5443,29 @@ export const make = Effect.gen(function* () {
       );
     });
     const startPoint = yield* readStartPoint(branch);
+    if (branchName !== undefined) {
+      yield* beforeCheckout;
+      const currentStatus = yield* gitCore.statusDetailsLocal(cwd);
+      if (currentStatus.branch !== branch || (yield* readStartPoint(currentStatus.branch)) !== startPoint) {
+        return yield* new GitManagerError({
+          operation: "runFeatureBranchStep",
+          cwd,
+          detail:
+            "The branch changed while preparing the feature branch. Reopen the commit dialog and try again.",
+        });
+      }
+      yield* Effect.scoped(gitCore.createRef({ cwd, refName: branchName, switchRef: true, ...(startPoint !== null ? { startPoint } : {}) })).pipe(
+        Effect.tap(() => recordCheckout(branchName)),
+        Effect.tapError(() => gitCore.readCurrentBranch(cwd).pipe(
+          Effect.flatMap((current) => current === branchName ? recordCheckout(branchName) : Effect.void), Effect.ignore,
+        )),
+      );
+      return {
+        branchStep: { status: "created" as const, name: branchName },
+        resolvedCommitMessage: commitMessage,
+        resolvedCommitSuggestion: undefined,
+      };
+    }
     const hasChanges = (yield* gitCore.statusDetailsLocal(cwd)).hasWorkingTreeChanges;
     const committedContext =
       (branchOnly && branch === null) || !hasChanges
@@ -6397,7 +6421,15 @@ export const make = Effect.gen(function* () {
               }),
           ),
         );
+        if (input.branchName !== undefined && input.featureBranch === false) {
+          return yield* new GitManagerError({
+            operation: "runStackedAction",
+            cwd: input.cwd,
+            detail: "branchName requires feature branch creation.",
+          });
+        }
         const featureBranch =
+          input.branchName !== undefined ||
           input.action === "create_branch" ||
           (input.featureBranch ??
             (actionSettings.settings.createFeatureBranchOnMain &&
@@ -6539,6 +6571,7 @@ export const make = Effect.gen(function* () {
             input.commitMessage,
             input.filePaths,
             branchOnly || !initialStatus.hasWorkingTreeChanges,
+            input.branchName,
           );
           branchStep = result.branchStep;
           commitMessageForStep = initialStatus.hasWorkingTreeChanges
