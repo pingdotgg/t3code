@@ -66,6 +66,7 @@ const ROUTE_CHECK_TIMEOUT_MS = 2_500;
 // wait the full probe timeout for a LAN the device has already left. A route
 // that misses it connects over relay, then upgrades with a second reconnect.
 const ROUTE_CHECK_HEAD_START_MS = 500;
+const ROUTE_CHECK_LATE_TIMER_GRACE_MS = 50;
 
 /** The host answered a header-authorized upgrade with a refusal, not a network failure. */
 const isUpgradeRefusal = (prepared: PreparedConnection, error: ConnectionAttemptError) =>
@@ -107,7 +108,13 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
     routes.length === 1
       ? []
       : yield* Effect.forEach(routes, (route) => Effect.forkChild(checkRoute(route)));
-  const headStart = yield* Effect.forkChild(Effect.sleep(ROUTE_CHECK_HEAD_START_MS));
+  // In two parts: a busy JS thread runs a late timer before the answers that queued behind it.
+  // The second part gives a check that answered in time its turn before the route goes silent.
+  const headStart = yield* Effect.forkChild(
+    Effect.sleep(ROUTE_CHECK_HEAD_START_MS - ROUTE_CHECK_LATE_TIMER_GRACE_MS).pipe(
+      Effect.andThen(Effect.sleep(ROUTE_CHECK_LATE_TIMER_GRACE_MS)),
+    ),
+  );
   const attemptScope = yield* Scope.Scope;
   let transient: ConnectionAttemptError | undefined;
   // Kept when `transient` is set aside below, so a relay refusal never ends retries.
