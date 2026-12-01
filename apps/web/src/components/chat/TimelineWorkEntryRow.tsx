@@ -373,9 +373,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const revealOutputOnMount = useRef(false);
   const attachCommandOutput = useStableCallback((output: HTMLDivElement | null) => {
     if (!output || !revealOutputOnMount.current) return;
-    revealOutputOnMount.current = false;
     // Let LegendList lay out the expanded row and settle its disclosure anchor.
     const frame = requestAnimationFrame(() => {
+      revealOutputOnMount.current = false;
       const list = ctx.listRef.current;
       const viewport = list?.getScrollableNode();
       if (!list || !(viewport instanceof HTMLElement) || !viewport.contains(output)) return;
