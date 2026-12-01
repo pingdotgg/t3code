@@ -14,10 +14,9 @@ import {
   kinRecentView,
   kinToLookLine,
   type KinBankFigureView,
-  type KinPartnerRowView,
 } from "@t3tools/client-runtime/kin/kinMoneyHome";
 import { kinWorkReadUnreachable } from "@t3tools/client-runtime/kin/kinWorkForms";
-import type { KinListDefinition, KinMoneySummary, KinRecordKey } from "@t3tools/contracts";
+import type { KinListDefinition, KinMoneySummary } from "@t3tools/contracts";
 import { Pressable, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -68,6 +67,9 @@ const Chevron = () => (
   />
 );
 
+/** Spaces that never break, so "₹1,07,200 overdue" moves to the next line whole. */
+const late = (text: string) => text.replaceAll(" ", "\u00A0");
+
 /**
  * A row with its name and line on the left and its exact amounts on the right. The amounts never
  * shrink or cut; the name takes the squeeze, and the line wraps so a status word is never cut.
@@ -114,7 +116,7 @@ export function KinMoneyRow(props: {
             {line}
             {props.late == null ? null : (
               <Text textRole="footnote" className="text-danger-foreground">
-                {line === null ? props.late : ` · ${props.late}`}
+                {line === null ? late(props.late) : ` · ${late(props.late)}`}
               </Text>
             )}
           </Text>
@@ -365,25 +367,13 @@ export function KinMoneyOwed(props: {
   );
 }
 
-/** Opens what a partner figure is made of: the one entry, or the page that lists them. */
-export function useKinOpenPartner(target: KinWorkTarget) {
-  const navigation = useNavigation();
-  const openPage = useKinOpenMoneyPage(target);
-  return (row: Pick<KinPartnerRowView, "keys" | "more">, figure: string) => {
-    const [only] = row.keys;
-    if (row.keys.length === 1 && row.more === 0 && only !== undefined)
-      return navigation.navigate("KinWorkItem", { ...target, task: only as KinRecordKey });
-    if (row.keys.length > 0) openPage("entries", figure);
-  };
-}
-
 /** Who is owed and who holds company money; absent when everyone is even. */
 export function KinMoneyPartners(props: KinWorkTarget) {
   const now = new Date(useNowMinuteMs());
   const cash = useKinCash(props, true).state;
   const outlook = useKinOutlook(props, true).state;
   const rates = useKinRates(props);
-  const open = useKinOpenPartner(props);
+  const openPage = useKinOpenMoneyPage(props);
   const rows = cash._tag === "ready" ? kinPartnerRows(cash.value) : [];
   const toName = outlook._tag === "ready" ? kinOutlookView(outlook.value, rates, now) : null;
   const unnamed = toName === null ? 0 : toName.partners.length + toName.unsaid.length;
@@ -396,7 +386,7 @@ export function KinMoneyPartners(props: KinWorkTarget) {
           label={row.title}
           line={row.line}
           amounts={row.amounts}
-          onPress={row.keys.length === 0 ? null : () => open(row, row.figure)}
+          onPress={() => openPage("entries", row.figure)}
         />
       ))}
       {toName === null ? null : (

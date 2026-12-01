@@ -5,9 +5,11 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   kinBankDetail,
   kinBankHero,
+  kinFigureEntries,
   kinNextDaysLine,
   kinOwedRows,
   kinPartnerRows,
+  kinRatesLine,
   kinRecentView,
   kinToLookLine,
 } from "./kinMoneyHome.ts";
@@ -245,6 +247,7 @@ describe("kinBankDetail", () => {
       ["Bank alert", "Today 2:20 PM", "₹4,82,310.50"],
       ["Last statement you confirmed", "Closed Oct 31", "₹3,96,120.00"],
     ]);
+    // An older host gives the keys alone: the row is the key, as before.
     expect(detail.recorded[0]?.rows.map((row) => [row.label, row.amount, row.key])).toEqual([
       ["Money in", "+₹12,000.00", null],
       ["INV-0405", null, "INV-0405"],
@@ -255,6 +258,33 @@ describe("kinBankDetail", () => {
         line: "Read, waiting for you to confirm",
         look: true,
       },
+    ]);
+  });
+
+  it("names each entry recorded since by what it was, its day and amount, the key quiet", () => {
+    const words: KinNamedFigure = {
+      ...moved,
+      behind: {
+        _tag: "entries",
+        keys: ["INV-0405", "EXP-7"],
+        more: 3,
+        rows: [
+          {
+            key: "INV-0405",
+            title: "Brightwater Foods: menu photography",
+            day: "2026-12-01",
+            money: inr(1_200_000),
+          },
+          { key: "EXP-7", title: "Cloud hosting", day: "2026-11-28", money: inr(-320_000) },
+        ],
+      },
+    };
+    const rows = kinBankDetail(withFigures([balance(), words]), now).recorded[0]?.rows ?? [];
+    expect(rows.map((row) => [row.label, row.line, row.amount, row.key])).toEqual([
+      ["Money in", null, "+₹12,000.00", null],
+      ["Brightwater Foods: menu photography", "Today · INV-0405", "+₹12,000.00", "INV-0405"],
+      ["Cloud hosting", "Nov 28 · EXP-7", "−₹3,200.00", "EXP-7"],
+      ["3 more", null, null, null],
     ]);
   });
 
@@ -365,25 +395,69 @@ describe("kinPartnerRows", () => {
         },
       ]),
     );
-    expect(
-      rows.map(({ title, line, amounts, keys, more }) => ({ title, line, amounts, keys, more })),
-    ).toEqual([
+    expect(rows.map(({ title, line, amounts }) => ({ title, line, amounts }))).toEqual([
       {
         title: "Meera Iyer is owed",
         line: "6 expenses paid personally, since 2 Oct",
         amounts: ["₹18,500"],
-        keys: ["EXP-1", "EXP-2"],
-        more: 4,
       },
-      {
-        title: "Dev Malhotra holds",
-        line: "A refund received personally",
-        amounts: ["₹6,000"],
-        keys: ["EXP-3"],
-        more: 0,
-      },
+      { title: "Dev Malhotra holds", line: "A refund received personally", amounts: ["₹6,000"] },
     ]);
     expect(kinPartnerRows(base)).toEqual([]);
+  });
+});
+
+describe("kinFigureEntries", () => {
+  const owed = (behind: KinNamedFigure["behind"]): KinCash =>
+    withFigures([
+      {
+        name: "partners.owed",
+        label: "Meera Iyer",
+        values: [inr(1_250_000)],
+        asOf: base.asOf,
+        basis: "recorded",
+        line: "2 expenses paid personally, since Nov 20",
+        behind,
+      },
+    ]);
+
+  it("puts the partner's total at the top and words each entry, never a bare key", () => {
+    const page = kinFigureEntries(
+      owed({
+        _tag: "entries",
+        keys: ["EXP-2", "EXP-4"],
+        more: 0,
+        rows: [
+          { key: "EXP-2", title: "Studio lights", day: "2026-11-20", money: inr(1_850_000) },
+          { key: "EXP-4", title: "Returned tripod", day: "2026-11-30", money: inr(-600_000) },
+        ],
+      }),
+      "partners.owed\nMeera Iyer",
+      now,
+    );
+    expect(page).toMatchObject({
+      title: "Meera Iyer is owed",
+      amounts: ["₹12,500"],
+      line: "2 expenses paid personally, since Nov 20",
+    });
+    expect(page?.rows.map((row) => [row.label, row.line, row.amount, row.key])).toEqual([
+      ["Studio lights", "Paid personally · Nov 20 · EXP-2", "₹18,500.00", "EXP-2"],
+      ["Returned tripod", "Refund received personally · Yesterday · EXP-4", "₹6,000.00", "EXP-4"],
+    ]);
+  });
+
+  it("falls back to the keys from an older host, and is null once the figure is gone", () => {
+    const old = owed({ _tag: "entries", keys: ["EXP-2"], more: 1 });
+    expect(
+      kinFigureEntries(old, "partners.owed\nMeera Iyer", now)?.rows.map((row) => [
+        row.label,
+        row.key,
+      ]),
+    ).toEqual([
+      ["EXP-2", "EXP-2"],
+      ["1 more", null],
+    ]);
+    expect(kinFigureEntries(old, "partners.holds\nMeera Iyer", now)).toBeNull();
   });
 });
 
@@ -463,5 +537,47 @@ describe("folds", () => {
     });
     expect(kinToLookLine(suggested, 1)).toBe("2 suggested entries to keep · 1 thing to look at");
     expect(kinToLookLine(summary(), 0)).toBeNull();
+  });
+});
+
+describe("kinRatesLine", () => {
+  const zone = "Asia/Kolkata";
+  const fetched = (lastSuccessAt: string | null, failingSince: string | null = null) => ({
+    rates: [],
+    autoRates: true,
+    rateFetch: { lastDay: lastSuccessAt?.slice(0, 10) ?? null, lastSuccessAt, failingSince },
+  });
+
+  it("says the reference rates Kin uses and when it fetched them, never asking for a rate", () => {
+    expect(kinRatesLine(fetched("2026-12-01T09:00:00.000Z"), now, zone)).toBe(
+      "ECB reference rates, updated today",
+    );
+    expect(kinRatesLine(fetched("2026-11-27T15:10:00.000Z"), now, zone)).toBe(
+      "ECB reference rates, updated Nov 27",
+    );
+    expect(
+      kinRatesLine(
+        {
+          ...fetched("2026-11-30T15:10:00.000Z", "2026-12-01T15:10:00.000Z"),
+          rates: [{ currency: "USD", rate: "84.25", asOf: "2026-11-01" }],
+        },
+        now,
+        zone,
+      ),
+    ).toBe(
+      "ECB reference rates, updated yesterday · the last fetch failed, Kin tries again each day · your own for USD",
+    );
+  });
+
+  it("says plainly when the host never fetched, and what happens next", () => {
+    expect(kinRatesLine({ rates: [], autoRates: true }, now, zone)).toBe(
+      "Not fetched yet. Kin fetches the ECB's rates each day and uses them once it has them",
+    );
+    expect(kinRatesLine(fetched(null, "2026-12-01T15:10:00.000Z"), now, zone)).toBe(
+      "Kin couldn't fetch the ECB's rates yet and tries again each day",
+    );
+    expect(kinRatesLine({ rates: [], autoRates: false }, now, zone)).toBe(
+      "Reference rates are off, so only rates you set are used",
+    );
   });
 });

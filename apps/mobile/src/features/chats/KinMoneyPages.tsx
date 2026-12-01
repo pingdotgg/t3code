@@ -1,12 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { kinChartView } from "@t3tools/client-runtime/kin/kinChart";
-import { KIN_CURRENCY, kinRateLine } from "@t3tools/client-runtime/kin/kinCurrency";
+import { KIN_CURRENCY } from "@t3tools/client-runtime/kin/kinCurrency";
 import { kinDatesAgenda } from "@t3tools/client-runtime/kin/kinDates";
 import { KIN_BANK } from "@t3tools/client-runtime/kin/kinLists";
 import { KIN_MONEY, kinMoneyView, type KinMoneyFigure } from "@t3tools/client-runtime/kin/kinMoney";
-import { KIN_CASH, kinCashView } from "@t3tools/client-runtime/kin/kinMoneyAnswers";
-import { KIN_MONEY_HOME, kinBankDetail } from "@t3tools/client-runtime/kin/kinMoneyHome";
+import { kinCashView } from "@t3tools/client-runtime/kin/kinMoneyAnswers";
+import {
+  KIN_MONEY_HOME,
+  kinBankDetail,
+  kinFigureEntries,
+  kinRatesLine,
+} from "@t3tools/client-runtime/kin/kinMoneyHome";
 import type { KinAttentionOpen } from "@t3tools/client-runtime/kin/kinAttention";
 import {
   EnvironmentId,
@@ -37,13 +42,14 @@ import { kinClient } from "./state/kinClient";
 import {
   kinListsOf,
   useKinAskAgent,
+  useKinCompanyProfile,
   useKinLists,
   useKinMoneySummary,
   useKinRates,
 } from "./state/useKinMoney";
 import { useKinCash } from "./state/useKinMoneyAnswers";
 import { useKinSectionOn } from "./state/useKinShell";
-import { useKinWorkDirectory, type KinWorkTarget } from "./state/useKinWork";
+import { useKinWorkDirectory, useKinWorkZone, type KinWorkTarget } from "./state/useKinWork";
 
 /** A page Money's home opens: In the bank, the month, the next 30 days, To look at, set-up. */
 export function KinMoneyPageScreen({ route }: StaticScreenProps<KinMoneyPageParams>) {
@@ -324,7 +330,10 @@ function LookPage(props: KinWorkTarget) {
   );
 }
 
-/** Everything set once, and the reports: one tap from Money's home. */
+/**
+ * More: the places people go from Money (quotes, expenses, dates, goals, the year and the charts),
+ * then what is set once: bank alerts, statements and exchange rates.
+ */
 function SetupPage(props: KinWorkTarget) {
   const navigation = useNavigation();
   const now = new Date(useNowMinuteMs());
@@ -332,6 +341,8 @@ function SetupPage(props: KinWorkTarget) {
   const cash = useKinCash(props, true).state;
   const rates = useKinRates(props);
   const ratesAllowed = useAtomValue(kinClient.companyRead.permissionAtom(props.environmentId));
+  const profile = useKinCompanyProfile(props, ratesAllowed).state;
+  const { zone } = useKinWorkZone(props);
   const datesAllowed = useAtomValue(kinClient.workDates.permissionAtom(props.environmentId));
   const invoicesOn = useKinSectionOn(props.environmentId, "invoices");
   const lists = useKinLists(props, { enabled: true, money: true });
@@ -346,36 +357,6 @@ function SetupPage(props: KinWorkTarget) {
         const { expenses } = view;
         return (
           <>
-            <KinBankSendersSection {...props} />
-            {cash._tag === "refused" ? null : (
-              <ListSection title={KIN_CASH.title}>
-                {agent === null ? (
-                  <Plain>{cashView?.bank ?? KIN_MONEY.noBank}</Plain>
-                ) : (
-                  <ListActionRow
-                    label={KIN_BANK.upload}
-                    {...(cashView?.bank == null ? {} : { description: cashView.bank })}
-                    onPress={() => agent.ask(KIN_BANK.uploadMessage)}
-                  />
-                )}
-              </ListSection>
-            )}
-            {!ratesAllowed ? null : (
-              <KinFoldSection
-                title={KIN_CURRENCY.rates}
-                summary={
-                  rates === null || rates.rates.length === 0
-                    ? KIN_CURRENCY.setRate
-                    : rates.rates.map((rate) => kinRateLine(rate, rates.home)).join(", ")
-                }
-                onOpen={() =>
-                  navigation.navigate("KinRates", {
-                    environmentId: String(props.environmentId),
-                    orgId: String(props.orgId),
-                  })
-                }
-              />
-            )}
             <View className="gap-2">
               {invoicesOn ? (
                 <KinQuotesSection {...props} seq={null} rates={rates} lists={kinListsOf(lists)} />
@@ -415,8 +396,6 @@ function SetupPage(props: KinWorkTarget) {
               )}
               <KinReceiptsSection {...props} seq={null} />
               <KinGoals {...props} seq={null} />
-            </View>
-            <View className="gap-2">
               <KinFoldSection title={view.yearLabel} summary={null}>
                 <View className="flex-row gap-4 bg-grouped-card px-4 py-2.5">
                   <Figure figure={view.yearReceived} onOpen={openList} />
@@ -462,6 +441,43 @@ function SetupPage(props: KinWorkTarget) {
                 })}
               </KinFoldSection>
             </View>
+            <Text
+              textRole="title"
+              accessibilityRole="header"
+              className="px-2 pt-2 font-t3-bold text-foreground"
+            >
+              {KIN_MONEY_HOME.setupGroup}
+            </Text>
+            <KinBankSendersSection {...props} />
+            {cash._tag === "refused" ? null : (
+              <ListSection title={KIN_MONEY_HOME.statements}>
+                {agent === null ? (
+                  <Plain>{cashView?.bank ?? KIN_MONEY.noBank}</Plain>
+                ) : (
+                  <ListActionRow
+                    label={KIN_BANK.upload}
+                    {...(cashView?.bank == null ? {} : { description: cashView.bank })}
+                    onPress={() => agent.ask(KIN_BANK.uploadMessage)}
+                  />
+                )}
+              </ListSection>
+            )}
+            {!ratesAllowed ? null : (
+              <KinFoldSection
+                title={KIN_CURRENCY.rates}
+                summary={
+                  profile._tag === "ready"
+                    ? kinRatesLine(profile.value, now, zone)
+                    : KIN_MONEY_HOME.loading
+                }
+                onOpen={() =>
+                  navigation.navigate("KinRates", {
+                    environmentId: String(props.environmentId),
+                    orgId: String(props.orgId),
+                  })
+                }
+              />
+            )}
           </>
         );
       }}
@@ -493,30 +509,59 @@ function MonthFigure(props: {
   );
 }
 
-/** The entries behind a partner's or a since-then figure, each opening its entry. */
+/** A partner's figure: its total at the top, then each entry behind it, each opening its entry. */
 function EntriesPage(props: KinWorkTarget & { readonly figure: string }) {
+  const now = new Date(useNowMinuteMs());
   const { state } = useKinCash(props, true);
   const open = useOpenEntry(props);
-  const [name, label] = props.figure.split("\n");
-  const figure =
-    state._tag === "ready"
-      ? (state.value.figures ?? []).find((one) => one.name === name && one.label === label)
-      : undefined;
-  const behind = figure?.behind?._tag === "entries" ? figure.behind : null;
+  const label = props.figure.split("\n")[1];
+  const page = state._tag === "ready" ? kinFigureEntries(state.value, props.figure, now) : null;
   return (
     <Page title={label ?? KIN_MONEY.title}>
       {state._tag === "loading" ? (
         <KinWorkLoading label={KIN_MONEY_HOME.loading} />
-      ) : (
-        <ListSection footer={figure?.line}>
-          {(behind?.keys ?? []).map((key) => (
-            <KinMoneyRow key={key} label={key} onPress={() => open(key as KinRecordKey)} />
-          ))}
-          {behind === null || behind.more === 0 ? null : (
-            <Plain>{KIN_MONEY_HOME.detail.entriesMore(behind.more)}</Plain>
-          )}
-          {behind === null ? <Plain>{KIN_MONEY_HOME.nothingBehind}</Plain> : null}
+      ) : page === null ? (
+        <ListSection>
+          <Plain>{KIN_MONEY_HOME.nothingBehind}</Plain>
         </ListSection>
+      ) : (
+        <>
+          <View accessible className="gap-0.5 px-2">
+            <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
+              {page.title}
+            </Text>
+            {page.amounts.map((amount) => (
+              <Text
+                key={amount}
+                textRole="largeTitle"
+                selectable
+                className="font-t3-bold tabular-nums text-foreground"
+              >
+                {amount}
+              </Text>
+            ))}
+            {page.line === null ? null : (
+              <Text textRole="footnote" className="text-foreground-muted">
+                {page.line}
+              </Text>
+            )}
+          </View>
+          <ListSection>
+            {page.rows.map((row) => {
+              const { key } = row;
+              return (
+                <KinMoneyRow
+                  key={row.id}
+                  label={row.label}
+                  line={row.line}
+                  amounts={row.amount === null ? [] : [row.amount]}
+                  onPress={key === null ? null : () => open(key as KinRecordKey)}
+                />
+              );
+            })}
+            {page.rows.length === 0 ? <Plain>{KIN_MONEY_HOME.nothingBehind}</Plain> : null}
+          </ListSection>
+        </>
       )}
     </Page>
   );

@@ -2,6 +2,8 @@ import {
   kinWhenFormat,
   kinWhenParts,
   type KinCash,
+  type KinCompanyProfile,
+  type KinFigureBehind,
   type KinListDefinition,
   type KinMoneySummary,
   type KinNamedFigure,
@@ -58,7 +60,18 @@ export const KIN_MONEY_HOME = {
   nothingOut: "nothing due out",
   inOut: (received: string, spent: string) => `${received} in · ${spent} out`,
   setup: "Statements, bank alerts, rates and more",
-  setupTitle: "Money set-up",
+  setupTitle: "More",
+  setupGroup: "Set-up",
+  statements: "Statements",
+  rates: {
+    updated: (day: string) => `ECB reference rates, updated ${day}`,
+    own: (currencies: ReadonlyArray<string>) => `your own for ${currencies.join(", ")}`,
+    retrying: "the last fetch failed, Kin tries again each day",
+    never: "Not fetched yet. Kin fetches the ECB's rates each day and uses them once it has them",
+    failing: "Kin couldn't fetch the ECB's rates yet and tries again each day",
+    off: "Reference rates are off, so only rates you set are used",
+    offShort: "reference rates are off",
+  },
   nothingBehind: "Nothing is behind this figure now.",
   loading: "Loading…",
   loadFailed: "Couldn't load the bank figure",
@@ -86,6 +99,8 @@ export const KIN_MONEY_HOME = {
     moneyIn: "Money in",
     moneyOut: "Money out",
     entriesMore: (count: number) => `${count} more`,
+    paid: "Paid personally",
+    refund: "Refund received personally",
     notCounted: "Not counted yet",
     statementTo: (day: string) => `Statement to ${day}`,
     standing: {
@@ -410,7 +425,6 @@ export function kinBankDetail(
   const recorded = named(cash, "cash.moved_since").map((figure) => {
     const moneyIn = partValue(figure, words.moneyIn);
     const moneyOut = partValue(figure, words.moneyOut);
-    const behind = figure.behind?._tag === "entries" ? figure.behind : null;
     return {
       id: currencyOf(figure),
       title: figure.label,
@@ -421,12 +435,7 @@ export function kinBankDetail(
         ...(moneyOut === undefined || moneyOut.minor === 0
           ? []
           : [row("out", { label: words.moneyOut, line: null, amount: signedLine(moneyOut) })]),
-        ...(behind?.keys ?? []).map((key) =>
-          row(`key:${key}`, { label: key, line: null, amount: null, key }),
-        ),
-        ...(behind === null || behind.more === 0
-          ? []
-          : [row("more", { label: words.entriesMore(behind.more), line: null, amount: null })]),
+        ...kinEntryRows(figure.behind, now, zone),
       ],
     };
   });
@@ -460,6 +469,89 @@ export function kinBankDetail(
     notCounted,
     note: estimated ? words.estimateNote : words.note,
   };
+}
+
+/**
+ * The entries behind a figure, each in a person's words with its day and amount and the key quiet
+ * beside the day. An older host gives keys only: those rows are the key alone, as before.
+ */
+function kinEntryRows(
+  behind: KinFigureBehind | undefined,
+  now: Date,
+  zone: string | null,
+  partner = false,
+): ReadonlyArray<KinBankRowView> {
+  if (behind?._tag !== "entries") return [];
+  const words = KIN_MONEY_HOME.detail;
+  const more =
+    behind.more === 0
+      ? []
+      : [
+          {
+            id: "more",
+            label: words.entriesMore(behind.more),
+            line: null,
+            look: false,
+            amount: null,
+            key: null,
+          },
+        ];
+  if (behind.rows === undefined)
+    return [
+      ...behind.keys.map((key) => ({
+        id: `key:${key}`,
+        label: key,
+        line: null,
+        look: false,
+        amount: null,
+        key,
+      })),
+      ...more,
+    ];
+  return [
+    ...behind.rows.map((one, index) => ({
+      id: `row:${one.key}:${index}`,
+      label: one.title.trim() === "" ? one.key : one.title,
+      line: [
+        partner ? (one.money.minor < 0 ? words.refund : words.paid) : null,
+        capital(dayLabel(one.day, now, zone)),
+        one.key,
+      ]
+        .filter((part) => part !== null)
+        .join(" · "),
+      look: false,
+      // A partner's side is in its line; the bank's in and out is in its sign.
+      amount: partner ? exact(positive(one.money)) : signedLine(one.money),
+      key: one.key,
+    })),
+    ...more,
+  ];
+}
+
+/**
+ * The rates row: which rates Kin uses for "about" figures and when it last fetched them. A rate
+ * someone set wins for its currency, so it is named; nothing here asks anyone to set one.
+ */
+export function kinRatesLine(
+  profile: Pick<KinCompanyProfile, "rates" | "autoRates" | "rateFetch">,
+  now: Date,
+  zone: string | null,
+): string {
+  const words = KIN_MONEY_HOME.rates;
+  const own =
+    profile.rates.length === 0 ? null : words.own(profile.rates.map((one) => one.currency));
+  if (!profile.autoRates) return own === null ? words.off : `${capital(own)}; ${words.offShort}`;
+  const fetch = profile.rateFetch ?? null;
+  const at = fetch?.lastSuccessAt ?? null;
+  const first =
+    at === null
+      ? fetch?.failingSince == null
+        ? words.never
+        : words.failing
+      : words.updated(dayLabel(dayOf(at, zone ?? "UTC"), now, zone));
+  return [first, at !== null && fetch?.failingSince != null ? words.retrying : null, own]
+    .filter((part) => part !== null)
+    .join(" · ");
 }
 
 // Recent
@@ -518,9 +610,6 @@ export interface KinPartnerRowView {
   readonly line: string | null;
   /** One per currency, never added across them. */
   readonly amounts: ReadonlyArray<string>;
-  /** The entries behind it, first ones; `more` counts the rest. */
-  readonly keys: ReadonlyArray<KinRecordKey>;
-  readonly more: number;
 }
 
 /** "holds ₹6,000: a refund paid to them" says what the row's title already does. */
@@ -531,7 +620,6 @@ export function kinPartnerRows(cash: KinCash): ReadonlyArray<KinPartnerRowView> 
   return (cash.figures ?? []).flatMap((figure, index) => {
     if (figure.name !== "partners.owed" && figure.name !== "partners.holds") return [];
     const owed = figure.name === "partners.owed";
-    const behind = figure.behind?._tag === "entries" ? figure.behind : null;
     return [
       {
         id: `${figure.name}:${figure.label}:${index}`,
@@ -544,11 +632,34 @@ export function kinPartnerRows(cash: KinCash): ReadonlyArray<KinPartnerRowView> 
               ? figure.line
               : capital(figure.line.replace(HOLDS_PREFIX, "")),
         amounts: figure.values.map((one) => kinMoneyText(positive(one))),
-        keys: behind?.keys ?? [],
-        more: behind?.more ?? 0,
       },
     ];
   });
+}
+
+export interface KinFigureEntriesView {
+  readonly title: string;
+  /** The figure's own total per currency, as its home row shows it. */
+  readonly amounts: ReadonlyArray<string>;
+  readonly line: string | null;
+  readonly rows: ReadonlyArray<KinBankRowView>;
+}
+
+/** A partner's page: the total at the top, then each entry behind it. Null when it is gone. */
+export function kinFigureEntries(
+  cash: KinCash,
+  figure: string,
+  now: Date,
+): KinFigureEntriesView | null {
+  const found = kinPartnerRows(cash).find((one) => one.figure === figure);
+  const named = (cash.figures ?? []).find((one) => `${one.name}\n${one.label}` === figure);
+  if (found === undefined || named === undefined) return null;
+  return {
+    title: found.title,
+    amounts: found.amounts,
+    line: found.line,
+    rows: kinEntryRows(named.behind, now, cash.timeZone, true),
+  };
 }
 
 // Owed
