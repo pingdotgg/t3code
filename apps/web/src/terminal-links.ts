@@ -132,7 +132,9 @@ function collectMatches(
     const start = rawMatch.index + (quotedPath === undefined ? 0 : 1);
     if (start < 0 || raw.length === 0) continue;
 
-    const emphasis = kind === "url" ? (/\*+$/u.exec(line.slice(0, start))?.[0] ?? "") : "";
+    let emphasisStart = start;
+    while (kind === "url" && line.charAt(emphasisStart - 1) === "*") emphasisStart -= 1;
+    const emphasis = line.slice(emphasisStart, start);
     const trimmed = quotedPath === undefined ? trimClosingDelimiters(raw, kind, emphasis) : raw;
     if (trimmed.length === 0) continue;
     if (kind === "path" && isTerminalUrl(trimmed)) continue;
