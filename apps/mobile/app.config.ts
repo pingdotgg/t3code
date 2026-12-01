@@ -124,6 +124,11 @@ const variant = VARIANT_CONFIG[APP_VARIANT];
 const forkAndroidPackage = repoEnv.T3CODE_FORK_ANDROID_PACKAGE?.trim() || undefined;
 const forkAppName = repoEnv.T3CODE_FORK_APP_NAME?.trim() || undefined;
 const forkScheme = repoEnv.T3CODE_FORK_SCHEME?.trim() || undefined;
+const forkAndroidVersionCodeRaw = repoEnv.T3CODE_FORK_ANDROID_VERSION_CODE?.trim();
+const forkAndroidVersionCode =
+  forkAndroidVersionCodeRaw && /^\d+$/.test(forkAndroidVersionCodeRaw)
+    ? Number.parseInt(forkAndroidVersionCodeRaw, 10)
+    : undefined;
 // A build without Firebase configuration receives agent notifications over UnifiedPush instead.
 const androidPush = repoEnv.T3CODE_ANDROID_PUSH?.trim() === "unifiedpush" ? "unifiedpush" : "fcm";
 // Copied thread links open the app. app.t3.codes/.well-known lists every variant's identifiers.
@@ -314,6 +319,7 @@ const config: ExpoConfig = {
   android: {
     icon: variant.assets.appIcon,
     package: forkAndroidPackage ?? variant.androidPackage,
+    ...(forkAndroidVersionCode !== undefined ? { versionCode: forkAndroidVersionCode } : {}),
     ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
       ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
       : {}),
