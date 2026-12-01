@@ -23,6 +23,8 @@ Build and run native Apple clients in `nick-vm`. Follow the shared VM rules in t
 4. **One GUI verification at a time.** Only the orchestrator launches `conn-app` windows or captures screenshots, so concurrent sub-agents do not fight over window focus.
 5. Run Conn Server with a disposable `--state-dir`. Use a read-only snapshot when a test needs real data.
 
+Web-panel hosts can outlive closed tabs. Revoke their Nodes sessions on explicit tab close; switching tabs alone keeps them alive.
+
 ## Workspace boundaries (multi-agent safe)
 
 Keep crate boundaries strict so parallel sub-agents do not collide. The GPUI-free shared core (`conn-client`, `conn-orbit`, `conn-state`, `conn-theme`, `conn-ffi`) lives in the repo-root `crates/` workspace, which the iPhone app (`apps/ios`) also builds on; this workspace keeps the desktop-only crates (`apps/conn-gpui/crates/`). Paths below are repo-relative.

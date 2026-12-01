@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' wss://panel-dev.orbit-panel.test:5173; base-uri 'none'; form-action 'none'"
+    />
+    <link rel="stylesheet" href="./panel.css" />
+    <script type="module" src="./panel.mjs"></script>
+    <title>Nodes Relay</title>
+  </head>
+  <body>
+    <h1>Nodes · panel-dev</h1>
+    <label for="browser">Instance browser ID</label>
+    <input id="browser" autocomplete="off" spellcheck="false" />
+    <div>
+      <button id="attach" disabled>Attach</button> <button id="detach" disabled>Detach</button>
+    </div>
+    <p id="status" role="status">Detached</p>
+    <output id="desktop"></output>
+    <output id="receipt"></output>
+  </body>
+</html>

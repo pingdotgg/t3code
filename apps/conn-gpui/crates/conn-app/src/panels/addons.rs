@@ -1016,18 +1016,11 @@ pub(crate) fn addon_lookup_may_be_stale(
 
 /// Whether `id` names the opt-in `CONN_WEB_PANEL_API_URL` panel: the legacy `api` id with no API
 /// Client add-on to carry that URL.
+#[cfg(feature = "panel-api")]
 #[must_use]
 pub(crate) fn routes_to_configured_web_api(id: &str, addons: &[PanelAddon]) -> bool {
-    #[cfg(feature = "panel-api")]
-    {
-        resolve_addon_id(id, addons) == LEGACY_API_PANEL_ID
-            && super::web_panel::configured_api_panel_url().is_some()
-    }
-    #[cfg(not(feature = "panel-api"))]
-    {
-        let _ = (id, addons);
-        false
-    }
+    resolve_addon_id(id, addons) == LEGACY_API_PANEL_ID
+        && super::web_panel::configured_api_panel_url().is_some()
 }
 
 /// Scans `panels_dir/*/conn-panel.json`, logging and skipping invalid manifests cleanly.

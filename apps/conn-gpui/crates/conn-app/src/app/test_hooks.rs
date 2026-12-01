@@ -108,7 +108,6 @@ impl ConnApp {
         rx
     }
 
-    #[cfg(feature = "panel-database")]
     pub(crate) fn prepare_background_panel_for_test(
         &mut self,
         request: &conn_contract::AgentPanelRequest,

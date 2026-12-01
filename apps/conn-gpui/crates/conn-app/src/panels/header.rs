@@ -1280,12 +1280,13 @@ mod tests {
             assert!(!without.iter().any(|l| l == label), "{label}");
         }
         // MCP and API work in every thread (Nick, 2026-11-30).
-        for label in [
+        let everywhere: &[&str] = &[
             #[cfg(feature = "panel-mcp")]
             "MCP",
             #[cfg(feature = "panel-api")]
             "API",
-        ] {
+        ];
+        for &label in everywhere {
             assert!(without.iter().any(|l| l == label), "{label}");
         }
         #[cfg(feature = "panel-database")]

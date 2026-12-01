@@ -206,7 +206,7 @@ impl<T: GatewayTransport + ?Sized> GatewayTransport for Arc<T> {
 /// - The iOS `.xcframework` link step must link `-framework Security -framework CoreFoundation`.
 /// - On iOS devices, installing the Orbit root CA profile also requires enabling full trust in
 ///   Settings → General → About → Certificate Trust Settings.
-pub(crate) fn platform_tls_config() -> Result<rustls::ClientConfig, rustls::Error> {
+pub fn platform_tls_config() -> Result<rustls::ClientConfig, rustls::Error> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     Ok(rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()?
