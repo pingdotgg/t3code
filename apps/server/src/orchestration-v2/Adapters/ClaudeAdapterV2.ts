@@ -876,6 +876,10 @@ export interface ClaudeAgentSdkQuerySession {
   readonly reconnectMcpServer: (
     server: string,
   ) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
+  /** Adds servers to the running session beside the ones it started with. */
+  readonly addMcpServers?: (
+    servers: NonNullable<ClaudeQueryOptions["mcpServers"]>,
+  ) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   /** Runs an MCP tool without a model turn and returns the server's raw `CallToolResult`. */
   readonly callMcpTool: (input: {
     readonly tool: string;
@@ -1792,6 +1796,8 @@ export const layerQueryRunner: Layer.Layer<
       );
       // Send MCP credentials over stdin to keep them out of SDK argv and inherited command environments.
       const { mcpServers, ...sdkOptions } = input.options;
+      // setMcpServers replaces the whole set, so a server added later goes in with these.
+      let registeredMcpServers = mcpServers;
       // Jobs the agent starts inherit the thread, so port discovery can attribute their servers.
       let resumeSessionAt = sdkOptions.resumeSessionAt;
       let endsOnFailedRequest = false;
@@ -2245,6 +2251,20 @@ export const layerQueryRunner: Layer.Layer<
             try: () => queryRuntime.reconnectMcpServer(server),
             catch: (cause) => queryRunnerError(cause, "reconnectMcpServer"),
           }),
+        addMcpServers: (servers) =>
+          Effect.tryPromise({
+            try: () => {
+              registeredMcpServers = { ...registeredMcpServers, ...servers };
+              return queryRuntime.setMcpServers(registeredMcpServers);
+            },
+            catch: (cause) => queryRunnerError(cause, "setMcpServers"),
+          }).pipe(
+            Effect.flatMap((result) =>
+              Object.keys(result.errors).length === 0
+                ? Effect.void
+                : Effect.fail(queryRunnerError(result.errors, "setMcpServers")),
+            ),
+          ),
         callMcpTool: (call) =>
           Effect.tryPromise({
             try: () =>
@@ -16184,7 +16204,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               server,
               config,
             }) {
-              const unsupported = config === undefined ? undefined : claudeMcpSignInUnsupported(config);
+              const unsupported =
+                config === undefined ? undefined : claudeMcpSignInUnsupported(config);
               if (unsupported !== undefined) {
                 return yield* new ProviderMcpSignInError({ server, detail: unsupported });
               }
@@ -16193,11 +16214,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 const statuses = yield* liveQuery.query.mcpServerStatus.pipe(
                   Effect.orElseSucceed((): ReadonlyArray<ClaudeMcpServerStatus> => []),
                 );
+                // A server added since the session started joins it now, so it can sign in.
                 if (!statuses.some((entry) => entry.name === server)) {
-                  return yield* new ProviderMcpSignInError({
-                    server,
-                    detail: `Claude loads ${server} when its next turn starts. Sign in then.`,
-                  });
+                  const add = liveQuery.query.addMcpServers;
+                  if (add === undefined) {
+                    return yield* new ProviderMcpSignInError({
+                      server,
+                      detail: `Claude loads ${server} when its next turn starts. Sign in then.`,
+                    });
+                  }
+                  yield* add(claudeUserMcpServers([config])).pipe(
+                    Effect.mapError(
+                      () =>
+                        new ProviderMcpSignInError({
+                          server,
+                          detail: `Claude couldn't connect to ${server}.`,
+                        }),
+                    ),
+                  );
                 }
               }
               const authorizationUrl = yield* liveQuery.query.mcpAuthenticate(server).pipe(
