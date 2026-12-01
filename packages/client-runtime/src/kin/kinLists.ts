@@ -30,6 +30,7 @@ import {
   kinBillToName,
   kinIsBillToField,
 } from "./kinBillTo.ts";
+import { kinRecordOwes } from "./kinOwes.ts";
 import { kinListSections, kinSectionSwitchOn } from "./kinShell.ts";
 import {
   formatKinMoney,
@@ -112,6 +113,17 @@ export const kinDraftShowsNoBalance = (
   item.balance !== undefined &&
   item.amount !== undefined &&
   item.balance.minor >= item.amount.minor;
+
+/**
+ * The balance a list prints as owed: none on a draft nothing came in on, nor on an invoice the card
+ * and Money home count as owing nothing (`kinRecordOwes`). Display only, like the draft rule.
+ */
+const kinOwedBalance = (item: Pick<KinRecord, "list" | "state" | "amount" | "balance">) =>
+  item.balance === undefined ||
+  kinDraftShowsNoBalance(item) ||
+  (item.list === "invoices" && item.balance.minor > 0 && !kinRecordOwes(item))
+    ? null
+    : item.balance;
 
 /** An issued invoice's line while some of it is owed: never more certain than the bank. */
 export const kinInvoiceBankText = (
@@ -1263,7 +1275,7 @@ export function kinListColumns(
         numeric: field.type === "money" || field.type === "number",
       })),
     ...(def.amount ? [{ id: "amount", label: KIN_LISTS.entry.amount, numeric: true }] : []),
-    ...(records.some((record) => record.balance !== undefined && !kinDraftShowsNoBalance(record))
+    ...(records.some((record) => kinOwedBalance(record) !== null)
       ? [{ id: "owed", label: KIN_LISTS.entry.left, numeric: true }]
       : []),
   ];
@@ -1286,12 +1298,14 @@ export function kinListRow(
   const date = whenText(record.dateAt, record.dateAllDay ?? true, names, now);
   const due = whenText(record.dueAt, record.dueAllDay, names, now);
   const amount = record.amount === undefined ? null : kinMoneyText(record.amount);
-  const partPaid =
-    record.balance !== undefined &&
+  const owedBalance = kinOwedBalance(record);
+  const owed =
+    owedBalance !== null &&
     record.amount !== undefined &&
-    record.balance.minor > 0 &&
-    record.balance.minor < record.amount.minor;
-  const owed = partPaid ? `${kinMoneyText(record.balance!)} still owed` : null;
+    owedBalance.minor > 0 &&
+    owedBalance.minor < record.amount.minor
+      ? `${kinMoneyText(owedBalance)} still owed`
+      : null;
   // An invoice or quote with no client bills its typed name, said in the client's place.
   const billed = record.party === undefined ? kinBillToName(record.fields) : null;
   const party =
@@ -1325,9 +1339,7 @@ export function kinListRow(
         : { party: billed }
       : { party: record.party.title }),
     ...(record.amount === undefined ? {} : { amount: kinMoneyText(record.amount, true) }),
-    ...(record.balance === undefined || kinDraftShowsNoBalance(record)
-      ? {}
-      : { owed: kinMoneyText(record.balance, true) }),
+    ...(owedBalance === null ? {} : { owed: kinMoneyText(owedBalance, true) }),
   };
   for (const field of def?.fields ?? []) {
     if (kinReceiptInternalField(def?.list, field.key)) continue;

@@ -535,6 +535,13 @@ describe("a list by its definition", () => {
         context,
       ).cells.owed,
     ).toBe("₹0.00");
+    // A Draft with money in, and a Paid invoice with a balance left, owe nothing on the card and
+    // in Money home: their row and column say nothing owed either.
+    for (const state of ["open", "done"] as const) {
+      const row = kinListRow({ ...billed, state }, invoices, context);
+      expect([state, row.cells.owed, row.owed]).toEqual([state, undefined, null]);
+      expect(columnIds([{ ...billed, state }])).not.toContain("owed");
+    }
     expect(kinListRow({ ...drafted, list: undefined }, invoices, context).cells.owed).toBe(
       "₹1,00,000.00",
     );
