@@ -93,6 +93,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -418,15 +419,14 @@ const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("mobile-thread-run-stop:empty"),
 );
 
-// Anchors, the submitted message, follow state and pending scrolls belong to
-// one thread, so the body remounts when the thread changes.
+// Per-thread state resets in place on thread switch so LegendList (via dataKey), ThreadComposer,
+// GlassSurface, and measured column dimensions stay mounted instead of tearing down native trees.
 export function ThreadDetailScreen(props: ThreadDetailScreenProps) {
   const [statusRequests, setStatusRequests] = useState<
     Record<string, BackgroundWorkStopRequest | undefined>
   >({});
   return (
     <ThreadDetailBody
-      key={scopedThreadKey(props.environmentId, props.selectedThread.id)}
       {...props}
       statusRequests={statusRequests}
       setStatusRequests={setStatusRequests}
@@ -561,6 +561,11 @@ function ThreadDetailBody(
   // Aborted when the screen hides or unmounts; a hidden Activity pane keeps its state but re-runs
   // effects when shown, so each show arms a fresh scope.
   const threadScope = useRef(new AbortController());
+  const activeThreadKeyRef = useRef(selectedThreadKey);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks the committed thread key synchronously so post-flush send callbacks ignore stale threads
+  useLayoutEffect(() => {
+    activeThreadKeyRef.current = selectedThreadKey;
+  }, [selectedThreadKey]);
   const [composerHeight, setComposerHeight] = useState<number | null>(null);
   // The composer animates its height and reports a layout every frame. The feed follows those
   // frames on the UI thread through onComposerLayout; this is only an estimate, so committing
@@ -754,10 +759,19 @@ function ThreadDetailBody(
       );
     }
   };
-  const [goalCommandPending, setGoalCommandPending] = useState(false);
+  const [pendingGoalThreadKeys, setPendingGoalThreadKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const goalCommandPending = pendingGoalThreadKeys.has(selectedThreadKey);
   const runGoalCommand = async (command: string) => {
-    if (goalCommandPending || !props.canOperateThread) return;
-    setGoalCommandPending(true);
+    const threadKey = selectedThreadKey;
+    if (pendingGoalThreadKeys.has(threadKey) || !props.canOperateThread) return;
+    setPendingGoalThreadKeys((current) => {
+      if (current.has(threadKey)) return current;
+      const next = new Set(current);
+      next.add(threadKey);
+      return next;
+    });
     // No `finally`: React Compiler cannot lower it.
     try {
       await props.onSendCommand(command);
@@ -767,7 +781,12 @@ function ThreadDetailBody(
         error instanceof Error ? error.message : gt("Try again."),
       );
     }
-    setGoalCommandPending(false);
+    setPendingGoalThreadKeys((current) => {
+      if (!current.has(threadKey)) return current;
+      const next = new Set(current);
+      next.delete(threadKey);
+      return next;
+    });
   };
   const pendingBackgroundWork = presentPendingBackgroundWork(
     props.selectedThread.pendingBackgroundTasks,
@@ -846,6 +865,13 @@ function ThreadDetailBody(
     };
   })();
   const statusLines = [backgroundLine, lifecycleLine].filter((line) => line !== null);
+  const [activeThreadKey, setActiveThreadKey] = useState(selectedThreadKey);
+  if (activeThreadKey !== selectedThreadKey) {
+    setActiveThreadKey(selectedThreadKey);
+    if (anchorMessageId !== null) setAnchorMessageId(null);
+    if (!isAtEnd) setIsAtEnd(true);
+    if (sendingWithKeyboard) setSendingWithKeyboard(false);
+  }
   const floatingStatus = ((): FloatingWorkingStatus | null => {
     const connectionStatus = connectionFloatingStatus(
       {
@@ -1251,6 +1277,7 @@ function ThreadDetailBody(
   // A jump this thread never reached lets go when it closes.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the thread scope, clears its timers and ends a pending message jump when the thread changes
   useEffect(() => {
+    feedTouchStartRef.current = null;
     if (threadScope.current.signal.aborted) threadScope.current = new AbortController();
     const scope = threadScope.current;
     return () => {
@@ -1342,6 +1369,7 @@ function ThreadDetailBody(
   ) => {
     const scope = threadScope.current.signal;
     const targetThreadKey = selectedThreadKey;
+    const isActiveThread = () => !scope.aborted && activeThreadKeyRef.current === targetThreadKey;
     const hasUserMessage = selectedThreadFeed.some(
       (entry) => entry.type === "message" && entry.message.role === "user",
     );
@@ -1384,7 +1412,7 @@ function ThreadDetailBody(
     let dismissingKeyboard = false;
     const messageId = await props.onSendMessage(followUp, declineBeforeDispatch, () => {
       if (
-        scope.aborted ||
+        !isActiveThread() ||
         Platform.OS !== "ios" ||
         !hasUserMessage ||
         !KeyboardController.isVisible()
@@ -1393,11 +1421,14 @@ function ThreadDetailBody(
       setSendingWithKeyboard(true);
       dismissingKeyboard = true;
     });
-    if (messageId === null || scope.aborted) {
+    if (messageId === null) {
       return messageId;
     }
 
     clearUsageLimitsFor(targetThreadKey);
+    if (!isActiveThread()) {
+      return messageId;
+    }
 
     const nextAnchorMessageId = resolveThreadFeedSubmissionAnchor({
       currentAnchorMessageId: anchorMessageId,
@@ -1415,15 +1446,15 @@ function ThreadDetailBody(
     if (dismissingKeyboard || followSubmission) {
       // Commit the optimistic row before UIKit chooses the closing scroll offset.
       requestAnimationFrame(() => {
-        if (scope.aborted) return;
+        if (!isActiveThread()) return;
         // Scrolling freezes the keyboard inset, so wait until dismissal has removed it.
         void KeyboardController.dismiss()
           .then(() => {
-            if (!followSubmission || scope.aborted) return;
+            if (!followSubmission || !isActiveThread()) return;
             return scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false });
           })
           .catch(() => {
-            if (!scope.aborted) freeze.set(false);
+            if (isActiveThread()) freeze.set(false);
           });
       });
     }
@@ -1445,7 +1476,7 @@ function ThreadDetailBody(
     if (
       edited.value &&
       !scope.aborted &&
-      selectedThreadKey === scopedThreadKey(message.environmentId, message.threadId)
+      activeThreadKeyRef.current === scopedThreadKey(message.environmentId, message.threadId)
     ) {
       composerEditorRef.current?.focus();
     }
@@ -1485,11 +1516,14 @@ function ThreadDetailBody(
   };
 
   const handleUseArtifactTemplate = (template: CodexArtifactTemplate) => {
+    const scope = threadScope.current.signal;
+    const targetThreadKey = selectedThreadKey;
     const draftMessage =
       props.composerDraftKey === null ? "" : getComposerDraftSnapshot(props.composerDraftKey).text;
     const nextDraft = appendCodexArtifactTemplateUsePrompt(draftMessage, template);
     if (nextDraft !== draftMessage) props.onChangeDraftMessage(nextDraft);
     requestAnimationFrame(() => {
+      if (scope.aborted || activeThreadKeyRef.current !== targetThreadKey) return;
       composerEditorRef.current?.focus();
       composerEditorRef.current?.setSelection({ start: nextDraft.length, end: nextDraft.length });
     });
@@ -1563,8 +1597,7 @@ function ThreadDetailBody(
             }
           />
           <RenderErrorBoundary
-            key={selectedThreadKey}
-            resetKeys={[props.threadCwd]}
+            resetKeys={[selectedThreadKey, props.threadCwd]}
             renderFallback={(fallback) => (
               <RenderFailureView
                 {...fallback}

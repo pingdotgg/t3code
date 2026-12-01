@@ -1,5 +1,5 @@
 import { useGT } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import Animated, {
   cubicBezier,
   runOnJS,
@@ -37,18 +37,26 @@ export function WorkspaceInspectorPane(props: {
     inspectorSupported && panes.auxiliaryPaneVisible && (props.active ?? true);
   const resizeStartWidth = useRef(0);
   const [resizing, setResizing] = useState(false);
+  // Keep panes mounted until the close width animation finishes, then release heavy previews.
+  const [panesVisible, setPanesVisible] = useState(inspectorVisible);
+  if (inspectorVisible && !panesVisible) {
+    setPanesVisible(true);
+  }
 
   const inspectorProgress = useSharedValue(inspectorVisible ? 1 : 0);
   const { renderedInspectorWidth } = props;
   const reduceMotion = useReducedMotion();
 
-  const onClosed = props.onClosed;
+  const handleInspectorClosed = useEffectEvent(() => {
+    setPanesVisible(false);
+    props.onClosed?.();
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates the Reanimated inspector progress and width shared values when visibility or width changes
   useEffect(() => {
     inspectorProgress.set(
       withTiming(inspectorVisible ? 1 : 0, WORKSPACE_PANE_TIMING, (finished) => {
-        if (finished === true && !inspectorVisible && onClosed !== undefined) {
-          runOnJS(onClosed)();
+        if (finished === true && !inspectorVisible) {
+          runOnJS(handleInspectorClosed)();
         }
       }),
     );
@@ -56,14 +64,7 @@ export function WorkspaceInspectorPane(props: {
     renderedInspectorWidth.set(
       resizing ? targetWidth : withTiming(targetWidth, WORKSPACE_PANE_TIMING),
     );
-  }, [
-    inspectorProgress,
-    inspectorVisible,
-    inspectorWidth,
-    onClosed,
-    renderedInspectorWidth,
-    resizing,
-  ]);
+  }, [inspectorProgress, inspectorVisible, inspectorWidth, renderedInspectorWidth, resizing]);
 
   const inspectorStyle = useAnimatedStyle(
     () => ({
@@ -114,7 +115,11 @@ export function WorkspaceInspectorPane(props: {
           style={inspectorStyle}
         >
           <Animated.View className="flex-1" style={inspectorContentStyle}>
-            <InspectorPanes content={props.content} onClose={props.onClose} />
+            <InspectorPanes
+              content={props.content}
+              visible={panesVisible}
+              onClose={props.onClose}
+            />
           </Animated.View>
         </Animated.View>
       ) : null}

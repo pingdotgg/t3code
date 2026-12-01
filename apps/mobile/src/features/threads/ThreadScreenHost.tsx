@@ -2,6 +2,7 @@ import {
   createContext,
   useContext,
   useLayoutEffect,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
@@ -147,8 +148,20 @@ export function ThreadScreenBinding({
   ...props
 }: ThreadDetailScreenProps & { readonly header?: ReactNode }) {
   const store = useContext(ThreadScreenContext)!;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the route's thread screen props to the external store the outlet reads
+  const lastRef = useRef<{
+    readonly props: ThreadDetailScreenProps;
+    readonly header?: ReactNode;
+  } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the route's thread screen props to the external store only when props or header changed
   useLayoutEffect(() => {
+    if (
+      lastRef.current !== null &&
+      Object.is(lastRef.current.header, header) &&
+      shallowEqual(lastRef.current.props, props)
+    ) {
+      return;
+    }
+    lastRef.current = { props, header };
     store.publish({ props, header });
   });
   return null;
@@ -162,9 +175,21 @@ export function ThreadScreenFallback({
   readonly header?: ReactNode;
 }) {
   const store = useContext(ThreadScreenContext)!;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the fallback content and header to the external store the outlet reads
+  const lastRef = useRef<{ readonly fallback: ReactNode; readonly header?: ReactNode } | null>(
+    null,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the fallback content and header to the external store only when they changed
   useLayoutEffect(() => {
-    store.publish({ fallback: children, header });
+    if (
+      lastRef.current !== null &&
+      Object.is(lastRef.current.fallback, children) &&
+      Object.is(lastRef.current.header, header)
+    ) {
+      return;
+    }
+    const next = { fallback: children, header };
+    lastRef.current = next;
+    store.publish(next);
   });
   return null;
 }

@@ -140,14 +140,16 @@ export function useThreadSettingsSheetPresentation(input: {
     isEditorFocusedRef.current = focused;
   };
 
-  // Called when the composer unmounts: cancels a queued presentation frame, the
+  // Called on thread switch or unmount: cancels a queued presentation frame, the
   // dismissal restore timer, and any focus-restore retries still in flight.
   const dispose = () => {
     isActiveRef.current = false;
     openingIdRef.current += 1;
     focusRestoreIdRef.current += 1;
+    restoreFocusAfterDismissRef.current = false;
     restorePendingRef.current = false;
     clearDismissRestoreTimer();
+    setPhase("closed");
   };
 
   return {

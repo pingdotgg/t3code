@@ -5,6 +5,8 @@ import {
   useEnabledNavigationTabs,
 } from "./navigation-tabs";
 import {
+  memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -29,6 +31,7 @@ import {
   NativeWorkspaceTabActivityContext,
   WorkspaceColumnMetricsContext,
   WorkspaceSlotOptionsContext,
+  WorkspaceSlotOptionsWriterContext,
 } from "../../../native/v5-workspace-context";
 import type { NativeLayoutMetrics } from "../../../lib/reserved-regions";
 import { useCompactWorkspaceTabs, useSystemWorkspaceTabBar } from "./useSystemWorkspaceTabBar";
@@ -42,7 +45,7 @@ const PULL_REQUEST_ICON = require("../../../../assets/icons/pull-request.png");
 const ISSUE_ICON = require("../../../../assets/icons/issue.png");
 
 /** Retain each native controller tree; removing its root can leave RNS's stack empty. */
-function RetainedWorkspaceTab(props: {
+const RetainedWorkspaceTab = memo(function RetainedWorkspaceTab(props: {
   readonly slot: string;
   readonly tab: NavigationTab;
   readonly active: boolean;
@@ -59,7 +62,7 @@ function RetainedWorkspaceTab(props: {
   useLayoutEffect(() => {
     activeRef.current = props.active;
   }, [props.active]);
-  const isActive = () => activeRef.current;
+  const isActive = useCallback(() => activeRef.current, []);
   // Bound to this slot's tab, so a hidden slot keeps the page it showed while its search state
   // stays live.
   const slotAtom = useMemo(
@@ -94,20 +97,29 @@ function RetainedWorkspaceTab(props: {
       children: props.children,
       headerOnly: true,
     });
-  const activity = {
-    active: props.active,
-    isActive,
-    headerOnly: content?.headerOnly === true,
-  };
-  const [optionsByRoute, setOptionsByRoute] = useState<ReadonlyMap<string, object>>(new Map());
-  // Stable, so writers and the cleanups that depend on them don't re-run on every write.
-  const setRouteOptions = (routeKey: string, options: object) =>
-    setOptionsByRoute((current) =>
-      new Map(current).set(routeKey, { ...current.get(routeKey), ...options }),
-    );
-  const slotOptions = { byRoute: optionsByRoute, set: setRouteOptions };
-  const mounted = content !== null && !content.headerOnly;
   const headerOnly = content?.headerOnly === true;
+  const activity = useMemo(
+    () => ({
+      active: props.active,
+      isActive,
+      headerOnly,
+    }),
+    [props.active, isActive, headerOnly],
+  );
+  const [optionsByRoute, setOptionsByRoute] = useState<ReadonlyMap<string, object>>(new Map());
+  // Stable writer identity so NativeStackScreenOptions never re-renders on header writes.
+  const setRouteOptions = useCallback(
+    (routeKey: string, options: object) =>
+      setOptionsByRoute((current) =>
+        new Map(current).set(routeKey, { ...current.get(routeKey), ...options }),
+      ),
+    [],
+  );
+  const slotOptions = useMemo(
+    () => ({ byRoute: optionsByRoute, set: setRouteOptions }),
+    [optionsByRoute, setRouteOptions],
+  );
+  const mounted = content !== null && !content.headerOnly;
   const { slot, setMountedSlots, setPrewarmRequests } = props;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports the slot's mount to the host, which uncovers the tab then
   useEffect(() => {
@@ -143,12 +155,14 @@ function RetainedWorkspaceTab(props: {
   const body = content ? content.children(content.workspace, content.headerOnly) : null;
   return content ? (
     <NativeWorkspaceTabActivityContext value={activity}>
-      <WorkspaceSlotOptionsContext value={slotOptions}>
-        <WorkspaceTabsContext value={content.workspace}>{body}</WorkspaceTabsContext>
-      </WorkspaceSlotOptionsContext>
+      <WorkspaceSlotOptionsWriterContext value={setRouteOptions}>
+        <WorkspaceSlotOptionsContext value={slotOptions}>
+          <WorkspaceTabsContext value={content.workspace}>{body}</WorkspaceTabsContext>
+        </WorkspaceSlotOptionsContext>
+      </WorkspaceSlotOptionsWriterContext>
     </NativeWorkspaceTabActivityContext>
   ) : null;
-}
+});
 
 type SlotWorkspace = NonNullable<ReturnType<typeof useWorkspaceTabs>>;
 

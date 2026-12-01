@@ -20,6 +20,28 @@ import { v2Projection } from "../../../../../packages/client-runtime/src/state/o
 import { useLinkedThreadView } from "../../state/linkedThread";
 import { LinkedThreadView } from "./LinkedThreadSheet";
 
+vi.mock("@legendapp/list/react-native", () => ({
+  LegendList: (props: {
+    readonly data: ReadonlyArray<unknown>;
+    readonly renderItem: (info: { item: unknown; index: number }) => ReactNode;
+    readonly keyExtractor?: (item: unknown, index: number) => string;
+    readonly ListHeaderComponent?: ReactNode;
+    readonly ListEmptyComponent?: ReactNode;
+    readonly ListFooterComponent?: ReactNode;
+  }) => (
+    <div>
+      {props.ListHeaderComponent}
+      {props.data.length === 0
+        ? props.ListEmptyComponent
+        : props.data.map((item, index) => (
+            <div key={props.keyExtractor?.(item, index) ?? index}>
+              {props.renderItem({ item, index })}
+            </div>
+          ))}
+      {props.ListFooterComponent}
+    </div>
+  ),
+}));
 vi.mock("@react-navigation/native", () => ({
   StackActions: {},
   useIsFocused: () => true,
@@ -51,6 +73,9 @@ vi.mock("../../components/ui/Button", () => ({
 }));
 vi.mock("../../components/ui/ScreenContent", () => ({
   ScreenContent: ({ children }: { children: ReactNode }) => children,
+}));
+vi.mock("../../native/NativeScrollViewMarker", () => ({
+  NativeScrollView: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 vi.mock("../../native/SelectableMarkdownText", () => ({ SelectableMarkdownText: () => null }));
 vi.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));

@@ -6,6 +6,7 @@ import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
 function setup() {
   const root = createRoot(document.createElement("div"));
   let queue: ReturnType<typeof useSubmitAfterNativeImages>;
+  let draftKey = "draft";
   let generation = 0;
   let blocked = false;
   const onSubmit = vi.fn();
@@ -13,7 +14,7 @@ function setup() {
   const onPasteImages = () => new Promise<boolean>((resolve) => preparations.push(resolve));
   function Probe() {
     const current = useSubmitAfterNativeImages({
-      draftKey: "draft",
+      draftKey,
       readResetGeneration: () => generation,
       blocked,
       onPasteImages,
@@ -33,6 +34,10 @@ function setup() {
       return queue!;
     },
     onSubmit,
+    setDraftKey(value: string) {
+      draftKey = value;
+      render();
+    },
     setBlocked(value: boolean) {
       blocked = value;
       render();
@@ -111,4 +116,14 @@ it("waits for other attachment preparation and sends once after all images join 
   state.setBlocked(true);
   state.setBlocked(false);
   expect(state.onSubmit).toHaveBeenCalledOnce();
+});
+
+it("scopes pending paste deferrals to their originating draft across thread switches", async () => {
+  using state = setup();
+  const paste = state.queue.pasteImages(["image"]);
+  state.setDraftKey("other-draft");
+  expect(state.queue.deferSend()).toBe(false);
+  await state.finish(true);
+  await paste;
+  expect(state.onSubmit).not.toHaveBeenCalled();
 });
