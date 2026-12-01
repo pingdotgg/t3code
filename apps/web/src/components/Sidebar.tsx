@@ -1117,7 +1117,7 @@ function SidebarHubSection(props: {
         (member) => folderMemberDropAssignment(member, workspace) !== null,
       );
       if (members.length === 0) return;
-      if (project.memberProjects.length === 1) {
+      if (members.length === 1) {
         void applyDropAssignment(environmentId, folderMemberDropAssignment(members[0]!, workspace));
       } else {
         setFolderDrop({ environmentId, project, workspace, members });
@@ -1219,12 +1219,7 @@ function SidebarHubSection(props: {
                       onClick={() => addDroppedCheckout(member)}
                     >
                       <span className="flex min-w-0 flex-col text-left">
-                        <span>
-                          {member.environmentLabel ??
-                            (member.environmentId === folderDrop.environmentId
-                              ? gt("Local")
-                              : member.environmentId)}
-                        </span>
+                        <span>{member.environmentLabel ?? member.environmentId}</span>
                         <span className="break-all text-xs text-muted-foreground">
                           {member.workspaceRoot}
                         </span>

@@ -435,103 +435,124 @@ describe("sidebar thread row shortcuts", () => {
 });
 
 describe("sidebar project folder drops", () => {
-  it.each([false, true])(
-    "adds the selected checkout to a workspace (grouped: %s)",
-    async (grouped) => {
-      const repositoryIdentity = {
-        canonicalKey: "github.com/example/atlas",
-        locator: {
-          source: "git-remote" as const,
-          remoteName: "origin",
-          remoteUrl: "https://github.com/example/atlas.git",
+  it.each([
+    { name: "a lone checkout", grouped: false, remoteInWorkspace: false },
+    { name: "the chosen checkout of a grouped folder", grouped: true, remoteInWorkspace: false },
+    { name: "the only checkout left to add", grouped: true, remoteInWorkspace: true },
+  ])("adds $name to a workspace", async ({ grouped, remoteInWorkspace }) => {
+    const repositoryIdentity = {
+      canonicalKey: "github.com/example/atlas",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/example/atlas.git",
+      },
+    };
+    const local = { ...project("Atlas"), repositoryIdentity };
+    const remote = {
+      ...local,
+      id: ProjectId.make("Atlas-mac"),
+      environmentId: EnvironmentId.make("mac"),
+      workspaceRoot: "/Users/dev/Atlas",
+    };
+    const workspace = {
+      metaProjectId: MetaProjectId.make("release"),
+      title: "Release workspace",
+      description: null,
+      pinned: false,
+      archived: false,
+      pmThreads: [],
+      crossCuttingThreads: [],
+      repositories: remoteInWorkspace
+        ? [
+            {
+              environmentId: remote.environmentId,
+              projectId: remote.id,
+              title: remote.title,
+              workspaceRoot: remote.workspaceRoot,
+              role: "other",
+              environmentBadge: {
+                environmentId: remote.environmentId,
+                label: "mac",
+                isLocal: false,
+                online: true,
+              },
+              threads: [],
+              missing: false,
+            },
+          ]
+        : [],
+    };
+    using settings = new DisposableStack();
+    const previousSettings = getClientSettings();
+    settings.defer(() => __setClientSettingsForTests(previousSettings));
+    settings.defer(() => vi.mocked(usePrimaryEnvironmentId).mockReset());
+    settings.defer(() => vi.mocked(useMetaProjectTree).mockReset());
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarLayout: "projects",
+      sidebarProjectGroupingMode: "repository",
+    });
+    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(local.environmentId);
+    vi.mocked(useProjects).mockReturnValue(grouped ? [local, remote] : [local]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([]);
+    vi.mocked(useMetaProjectTree).mockReturnValue({
+      data: { metaProjects: [workspace], uncategorizedRepositories: [] },
+      dataUpdatedAt: 0,
+      error: null,
+      failure: null,
+      isPending: false,
+      isSuccess: true,
+      refresh: () => {},
+    });
+    using _permission = vi
+      .spyOn(metaProjectEnvironment.addMember, "permissionAtom")
+      .mockReturnValue(Atom.make(true));
+    using addMember = vi.spyOn(metaProjectEnvironment.addMember, "run").mockReturnValue(
+      Effect.succeed({
+        metaProject: {
+          id: workspace.metaProjectId,
+          title: workspace.title,
+          description: null,
+          instructionsMd: "",
+          members: [],
+          threadLinks: [],
+          pinnedAt: null,
+          archivedAt: null,
+          deletedAt: null,
+          createdAt: local.createdAt,
+          updatedAt: local.updatedAt,
         },
-      };
-      const local = { ...project("Atlas"), repositoryIdentity };
-      const remote = {
-        ...local,
-        id: ProjectId.make("Atlas-mac"),
-        environmentId: EnvironmentId.make("mac"),
-        workspaceRoot: "/Users/dev/Atlas",
-      };
-      const workspace = {
-        metaProjectId: MetaProjectId.make("release"),
-        title: "Release workspace",
-        description: null,
-        pinned: false,
-        archived: false,
-        pmThreads: [],
-        crossCuttingThreads: [],
-        repositories: [],
-      };
-      using settings = new DisposableStack();
-      const previousSettings = getClientSettings();
-      settings.defer(() => __setClientSettingsForTests(previousSettings));
-      settings.defer(() => vi.mocked(usePrimaryEnvironmentId).mockReset());
-      settings.defer(() => vi.mocked(useMetaProjectTree).mockReset());
-      __setClientSettingsForTests({
-        ...DEFAULT_CLIENT_SETTINGS,
-        sidebarLayout: "projects",
-        sidebarProjectGroupingMode: "repository",
-      });
-      vi.mocked(usePrimaryEnvironmentId).mockReturnValue(local.environmentId);
-      vi.mocked(useProjects).mockReturnValue(grouped ? [local, remote] : [local]);
-      vi.mocked(useQuietThreadShells).mockReturnValue([]);
-      vi.mocked(useMetaProjectTree).mockReturnValue({
-        data: { metaProjects: [workspace], uncategorizedRepositories: [] },
-        dataUpdatedAt: 0,
-        error: null,
-        failure: null,
-        isPending: false,
-        isSuccess: true,
-        refresh: () => {},
-      });
-      using _permission = vi
-        .spyOn(metaProjectEnvironment.addMember, "permissionAtom")
-        .mockReturnValue(Atom.make(true));
-      using addMember = vi.spyOn(metaProjectEnvironment.addMember, "run").mockReturnValue(
-        Effect.succeed({
-          metaProject: {
-            id: workspace.metaProjectId,
-            title: workspace.title,
-            description: null,
-            instructionsMd: "",
-            members: [],
-            threadLinks: [],
-            pinnedAt: null,
-            archivedAt: null,
-            deletedAt: null,
-            createdAt: local.createdAt,
-            updatedAt: local.updatedAt,
-          },
-        }),
-      );
-      await using screen = await render(
-        <SidebarProvider>
-          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-        </SidebarProvider>,
-      );
-      const folder = screen.getByRole("button", { name: "Atlas", exact: true });
-      const target = screen.getByRole("button", { name: /^Release workspace/ });
-      await userEvent.dragAndDrop(folder, target);
-      if (grouped) {
-        const dialog = page.getByRole("dialog");
-        await expect.element(dialog.getByText(remote.workspaceRoot)).toBeVisible();
-        expect(addMember).not.toHaveBeenCalled();
-        await userEvent.click(dialog.getByRole("button", { name: /mac/ }));
-      }
-      const added = grouped ? remote : local;
-      await vi.waitFor(() =>
-        expect(addMember).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
-          environmentId: local.environmentId,
-          input: {
-            metaProjectId: workspace.metaProjectId,
-            member: { environmentId: added.environmentId, projectId: added.id, role: "other" },
-          },
-        }),
-      );
-      await expect.element(folder).toHaveAttribute("aria-expanded", "true");
-    },
-  );
+      }),
+    );
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const folder = screen.getByRole("button", { name: "Atlas", exact: true });
+    const target = screen.getByRole("button", { name: /^Release workspace/ });
+    await userEvent.dragAndDrop(folder, target);
+    const chooses = grouped && !remoteInWorkspace;
+    if (chooses) {
+      const dialog = page.getByRole("dialog");
+      await expect.element(dialog.getByText(remote.workspaceRoot)).toBeVisible();
+      expect(addMember).not.toHaveBeenCalled();
+      await userEvent.click(dialog.getByRole("button", { name: /mac/ }));
+    }
+    const added = chooses ? remote : local;
+    await vi.waitFor(() =>
+      expect(addMember).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+        environmentId: local.environmentId,
+        input: {
+          metaProjectId: workspace.metaProjectId,
+          member: { environmentId: added.environmentId, projectId: added.id, role: "other" },
+        },
+      }),
+    );
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await expect.element(folder).toHaveAttribute("aria-expanded", "true");
+  });
 });
 
 describe("sidebar settled pagination", () => {

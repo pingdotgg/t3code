@@ -113,8 +113,10 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       data-testid="sidebar-project-folder"
       className="group/project-folder relative mt-2 list-none first:mt-0"
     >
-      <button
-        type="button"
+      {/* Not a <button>: Firefox never starts a drag from one. */}
+      <div
+        role="button"
+        tabIndex={0}
         data-sidebar-row={rowId}
         aria-expanded={!collapsed}
         draggable={props.onFolderDrag !== undefined}
@@ -126,6 +128,12 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         }}
         onDragEnd={() => props.onFolderDrag?.(null)}
         onClick={() => props.onToggle(group)}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return;
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          props.onToggle(group);
+        }}
         onContextMenu={handleContextMenu}
         className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&[draggable=true]]:cursor-grab"
       >
@@ -150,7 +158,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             collapsed && "-rotate-90",
           )}
         />
-      </button>
+      </div>
       {/* Sits over the count, which hides on hover or focus, and left of the chevron. */}
       <span
         className={cn(
