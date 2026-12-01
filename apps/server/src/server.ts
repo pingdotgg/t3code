@@ -1,5 +1,6 @@
 import * as KinPeopleHttp from "./kin/people/http.ts";
 import * as KinExportHttp from "./kin/work/exportHttp.ts";
+import * as KinFilesHttp from "./kin/files/http.ts";
 import * as KinVisualFonts from "./kin/visualFonts.ts";
 import * as KinGitHubAppSetupHttp from "./kin/github/appSetupHttp.ts";
 import * as KinGitHubHookHttp from "./kin/github/hookHttp.ts";
@@ -938,6 +939,7 @@ const layerMakeRoutes = Layer.mergeAll(
     GuestHttp.layer,
     KinPeopleHttp.layer,
     KinExportHttp.layer,
+    KinFilesHttp.layer,
     KinGitHubAppSetupHttp.layer,
     KinGitHubHookHttp.layer,
     LinkThreadHttp.layer,
