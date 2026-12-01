@@ -1767,7 +1767,14 @@ const CODEX_T3_MCP_SERVERS: ReadonlySet<string> = new Set([
   CODEX_T3_MCP_SERVER,
   CODEX_T3_DIRECT_MCP_SERVER,
 ]);
-const CODEX_DIRECT_ONLY_T3_TOOLS = ["t3_thread_wait", "delegate_task"];
+// Calls that wait on the user, too: from Code Mode the model gets control back, ends its turn
+// and the card closes unanswered.
+const CODEX_DIRECT_ONLY_T3_TOOLS = [
+  "t3_thread_wait",
+  "delegate_task",
+  "request_secret",
+  "t3_mcp_sign_in",
+];
 
 /** Names of the stdio MCP servers in a `config/read` config, the ones Codex starts per thread. */
 function codexStdioMcpServerNames(mcpServers: unknown): ReadonlyArray<string> {
@@ -8737,25 +8744,26 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ),
           );
         /** The server as the thread's Codex sees it, or undefined when the thread doesn't have it. */
-        const mcpServerAuth = Effect.fn("CodexAdapterV2.mcpServerAuth")(
-          function* (providerThread: OrchestrationV2ProviderThread, server: string) {
-            const threadId = yield* getNativeThreadId(providerThread);
-            const response = yield* withLoadedThread(
-              providerThread,
-              threadId,
-              ensureInitialized.pipe(
-                Effect.andThen(
-                  client.request("mcpServerStatus/list", {
-                    threadId,
-                    serverName: server,
-                    detail: "toolsAndAuthOnly",
-                  }),
-                ),
+        const mcpServerAuth = Effect.fn("CodexAdapterV2.mcpServerAuth")(function* (
+          providerThread: OrchestrationV2ProviderThread,
+          server: string,
+        ) {
+          const threadId = yield* getNativeThreadId(providerThread);
+          const response = yield* withLoadedThread(
+            providerThread,
+            threadId,
+            ensureInitialized.pipe(
+              Effect.andThen(
+                client.request("mcpServerStatus/list", {
+                  threadId,
+                  serverName: server,
+                  detail: "toolsAndAuthOnly",
+                }),
               ),
-            );
-            return response.data.find((entry) => entry.name === server);
-          },
-        );
+            ),
+          );
+          return response.data.find((entry) => entry.name === server);
+        });
         const mcpApps: ProviderAdapter.ProviderAdapterV2McpApps = {
           listTools: Effect.fn("CodexAdapterV2.listTools")(
             function* (toolsInput) {

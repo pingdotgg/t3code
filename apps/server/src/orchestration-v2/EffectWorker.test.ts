@@ -116,7 +116,6 @@ function layerExecutorFor(input: {
       ProviderSessionManager.ProviderSessionManagerV2,
       ProviderSessionManager.ProviderSessionManagerV2.of({
         shutdown: Effect.void,
-        agentTools: () => Effect.die("unused agentTools"),
         checkCompatible: () => Effect.void,
         open: () => Effect.die("unused open"),
         get: () => Effect.succeedNone,

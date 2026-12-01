@@ -259,8 +259,6 @@ export type ProviderSessionManagerV2Error = typeof ProviderSessionManagerV2Error
 
 export interface ProviderSessionManagerV2Shape {
   readonly shutdown: Effect.Effect<void>;
-  /** The MCP servers and skills a session of this thread would get now. */
-  readonly agentTools: (threadId: ThreadId) => Effect.Effect<McpProviderSessionTools>;
   readonly open: (input: {
     readonly threadId: ThreadId;
     readonly providerSessionId: ProviderSessionId;
@@ -3651,8 +3649,6 @@ export const layerWithOptions = (
 
       return ProviderSessionManagerV2.of({
         shutdown,
-        agentTools: (threadId) =>
-          agentAccessSettings(threadId).pipe(Effect.map((access) => access.tools)),
         checkCompatible: Effect.fn("ProviderSessionManagerV2.checkCompatible")(function* (input) {
           const live = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
           yield* checkDriver(input, live?.runtime.driver ?? (yield* lookupAdapter(input)).driver);

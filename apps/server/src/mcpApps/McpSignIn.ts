@@ -44,6 +44,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { parseCredentialDestination } from "../mcp/mcpUpstreamDestination.ts";
 import { resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 
 /**
@@ -103,6 +104,7 @@ const make = Effect.gen(function* () {
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const eventSink = yield* EventSink.EventSinkV2;
   const ids = yield* IdAllocator.IdAllocatorV2;
+  const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const signedIn = new Map<string, DateTime.Utc>();
   const signInKey = (threadId: ThreadId, server: string) => `${threadId}\u0000${server}`;
   const markSignedIn = (threadId: ThreadId, server: string) =>
@@ -295,12 +297,24 @@ const make = Effect.gen(function* () {
     return undefined;
   });
 
-  /** The server as the thread's agents get it now, so a just-added one can sign in too. */
-  const config = (threadId: ThreadId, server: string) =>
-    providerSessions.agentTools(threadId).pipe(
-      Effect.map((tools) => tools.servers.find((candidate) => candidate.name === server)),
-      Effect.orElseSucceed(() => undefined),
-    );
+  /**
+   * The server as configured for the thread now, switched on or not: a Bot's own switch lands
+   * only once its turn ends, and the sign-in comes first.
+   */
+  const config = Effect.fn("McpSignIn.config")(
+    function* (threadId: ThreadId, server: string) {
+      if (Option.isNone(serverSettings)) return undefined;
+      const settings = yield* serverSettings.value.getSettings;
+      const { thread } = yield* threadManagement.getThreadRecords(threadId, []);
+      const effective = applyThreadToolOverrides(
+        resolveProjectSettings(settings, thread.projectId).settings,
+        thread.toolOverrides,
+      );
+      const transport = effective.mcpServers[server]?.transport;
+      return transport === undefined ? undefined : ({ name: server, transport } as const);
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
 
   const resolve = Effect.fn("McpSignIn.resolve")(function* (input: ProviderMcpSignInStartInput) {
     const session = yield* live(input);
