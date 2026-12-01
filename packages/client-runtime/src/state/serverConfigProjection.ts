@@ -1,6 +1,7 @@
 import {
   worstHostPressureLevel,
   applyServerProviderDeltas,
+  expandModelCapabilities,
   type ServerConfig,
   type ServerConfigStreamEvent,
 } from "@t3tools/contracts";
@@ -77,6 +78,15 @@ export function reuseUnchanged<T>(previous: unknown, next: T): T {
 
 type ServerProviders = ServerConfig["providers"];
 
+/** Servers send shared capability tables only to clients that asked; others pass through. */
+function expandCapabilityTables<T extends Parameters<typeof expandModelCapabilities>[0]>(
+  providers: ReadonlyArray<T>,
+) {
+  return providers.some((provider) => provider.capabilityTable !== undefined)
+    ? providers.map(expandModelCapabilities)
+    : providers;
+}
+
 /**
  * A provider sent with a catalog digest comes without its slash commands and skills. Keep the
  * lists this client holds, stale ones too, until it loads the lists the digest stands for.
@@ -127,7 +137,7 @@ export function applyServerConfigProjection(
         ...event.config,
         providers: withHeldProviderCatalogs(
           Option.getOrUndefined(current)?.config.providers,
-          event.config.providers,
+          expandCapabilityTables(event.config.providers),
         ),
         ...(carriedThemes === undefined ? {} : { environmentThemes: carriedThemes }),
         ...(carriedSources === undefined ? {} : { usageLimitSources: carriedSources }),
@@ -156,8 +166,8 @@ export function applyServerConfigProjection(
         const previous = projection.config.providers;
         const providers =
           event.type === "providerStatuses"
-            ? event.payload.providers
-            : applyServerProviderDeltas(previous, event.payload.providers);
+            ? expandCapabilityTables(event.payload.providers)
+            : applyServerProviderDeltas(previous, expandCapabilityTables(event.payload.providers));
         return {
           config: {
             ...projection.config,
