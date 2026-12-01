@@ -6557,7 +6557,6 @@
   "849af2fa824fea55": "Impossible de démarrer l’enregistrement",
   "a271b4b0bc0bba8e": "Capture d’écran enregistrée",
   "796eb1e3dbd2359e": "Impossible de copier le chemin de la capture d’écran",
-  "ae32c462968b0f93": "Impossible de copier la capture d’écran",
   "d96a16d699f1a6df": "Impossible de prendre la capture d’écran",
   "b18dda39d9585f3e": "Impossible de capturer l’élément sélectionné",
   "cd312dae87fc794f": "L’annotation a été conservée sans la capture d’écran.",
@@ -12219,7 +12218,6 @@
   "5c3e33c17a1c7cf2": "Réveiller",
   "f8fec76a8dea38d4": "Brouillon non envoyé",
   "b0b811c800c8af57": "Désépingler le fil",
-  "461acc49f173eb0b": "Épingler le fil",
   "4fca00950ff1db87": "Régénération du titre",
   "6bf3499c98fc67f2": "Réveillé",
   "4851fe12e61ec84b": "Ignorer la notification Réveillé",
@@ -13280,5 +13278,7 @@
   "38785e57e9d383b9": "Ajouter le projet et déplacer",
   "47d674b1232b75b5": "{count, plural, =1 {Pull requests recherchées} other {Recherche de pull requests effectuée {count} fois}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tentative de recherche de pull requests} other {{count} tentatives de recherche de pull requests}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Recherche de pull requests} completed {Pull requests recherchées} failed {Échec de la recherche de pull requests} declined {Recherche de pull requests refusée} stopped {Recherche de pull requests arrêtée} other {Recherche de pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Recherche de pull requests} completed {Pull requests recherchées} failed {Échec de la recherche de pull requests} declined {Recherche de pull requests refusée} stopped {Recherche de pull requests arrêtée} other {Recherche de pull requests}}",
+  "0ab16faca23d31b4": "Joindre au chat",
+  "5fa1bf9356566f49": "Ouvrez le chat d’où provient cette capture, puis réessayez."
 }

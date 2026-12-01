@@ -6558,7 +6558,6 @@
   "849af2fa824fea55": "Det gick inte att starta inspelningen",
   "a271b4b0bc0bba8e": "Skärmbilden sparades",
   "796eb1e3dbd2359e": "Det gick inte att kopiera skärmbildens sökväg",
-  "ae32c462968b0f93": "Det gick inte att kopiera skärmbilden",
   "d96a16d699f1a6df": "Det gick inte att ta en skärmbild",
   "b18dda39d9585f3e": "Kunde inte fånga det valda elementet",
   "cd312dae87fc794f": "Anteckningen behölls utan skärmbilden.",
@@ -12227,7 +12226,6 @@
   "5c3e33c17a1c7cf2": "Väck",
   "f8fec76a8dea38d4": "Ej skickat utkast",
   "b0b811c800c8af57": "Lossa tråd",
-  "461acc49f173eb0b": "Fäst tråd",
   "4fca00950ff1db87": "Genererar om titeln",
   "6bf3499c98fc67f2": "Väckt",
   "4851fe12e61ec84b": "Stäng aviseringen Väckt",
@@ -13287,5 +13285,7 @@
   "38785e57e9d383b9": "Lägg till projekt och flytta",
   "47d674b1232b75b5": "{count, plural, =1 {Sökte efter pull requests} other {Sökte efter pull requests {count} gånger}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Försökte söka efter pull requests} other {Försökte söka efter pull requests {count} gånger}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Söker efter pull requests} completed {Sökte efter pull requests} failed {Det gick inte att söka efter pull requests} declined {Sökning efter pull requests nekades} stopped {Sökning efter pull requests stoppades} other {Söker efter pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Söker efter pull requests} completed {Sökte efter pull requests} failed {Det gick inte att söka efter pull requests} declined {Sökning efter pull requests nekades} stopped {Sökning efter pull requests stoppades} other {Söker efter pull requests}}",
+  "0ab16faca23d31b4": "Bifoga i chatten",
+  "5fa1bf9356566f49": "Öppna chatten som den här skärmbilden eller inspelningen kommer från och försök igen."
 }
