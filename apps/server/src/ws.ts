@@ -96,6 +96,7 @@ import {
   type ServerLifecycleStreamEvent,
   type ServerProvider,
   serverProviderDeltas,
+  shareModelCapabilities,
   type FilesystemBrowseFailure,
   FilesystemBrowseError,
   AssetWorkspaceContextNotFoundError,
@@ -514,6 +515,27 @@ function withoutWorkspaceSnapshots(
   });
 }
 
+// A probe that finds nothing new still restamps `checkedAt`. Clients that opt into deltas get that
+// stamp only once the one they hold is this old, so a quiet provider costs a push per interval
+// instead of one per probe.
+const CHECKED_AT_ONLY_REFRESH_MS = 5 * 60_000;
+
+const onlyCheckedAtChanged = (
+  held: ReadonlyArray<ServerProvider>,
+  next: ReadonlyArray<ServerProvider>,
+) =>
+  held.length === next.length &&
+  next.every((provider, index) => {
+    const base = held[index];
+    if (base === undefined || base.instanceId !== provider.instanceId) return false;
+    if (Date.parse(provider.checkedAt) - Date.parse(base.checkedAt) >= CHECKED_AT_ONLY_REFRESH_MS) {
+      return false;
+    }
+    return (
+      JSON.stringify({ ...base, checkedAt: "" }) === JSON.stringify({ ...provider, checkedAt: "" })
+    );
+  });
+
 // Deltas are taken from the list this client last received, which a late snapshot replaces.
 const withProviderStatusDeltas = (sent: ReadonlyArray<ServerProvider>) =>
   Stream.mapAccum(
@@ -525,6 +547,7 @@ const withProviderStatusDeltas = (sent: ReadonlyArray<ServerProvider>) =>
       if (event.type === "snapshot") return [event.config.providers, [event]];
       if (event.type !== "providerStatuses") return [previous, [event]];
       const { providers } = event.payload;
+      if (onlyCheckedAtChanged(previous, providers)) return [previous, []];
       return [
         providers,
         [
@@ -1880,19 +1903,28 @@ export const layerWsRpc = (
         readonly deferNetworkDiscovery: boolean;
         readonly catalogsPerCwd?: ReadonlySet<string>;
         readonly catalogDigests?: boolean;
+        readonly omitKeybindings?: boolean;
+        readonly modelCapabilityTables?: boolean;
       }) {
-        const keybindingsConfig = yield* keybindings.loadConfigState;
+        const keybindingsConfig =
+          options.omitKeybindings === true
+            ? { keybindings: [], issues: [] }
+            : yield* keybindings.loadConfigState;
         const currentProviders = yield* providerRegistry.getProviders;
         const commandProviders = options.usageLimitsCommand
           ? withUsageLimitsCommands(currentProviders, yield* usageLimitSources.current)
           : currentProviders;
-        const providers = options.workspaceSnapshotsOnDemand
+        const onDemandProviders = options.workspaceSnapshotsOnDemand
           ? withoutWorkspaceSnapshots(
               commandProviders,
               options.catalogsPerCwd,
               options.catalogDigests,
             )
           : commandProviders;
+        const providers =
+          options.modelCapabilityTables === true
+            ? onDemandProviders.map(shareModelCapabilities)
+            : onDemandProviders;
         const settings = ServerSettings.redactServerSettingsForClient(
           yield* serverSettings.getSettings,
           settingsClient,
@@ -3571,8 +3603,12 @@ export const layerWsRpc = (
                     )
                   : Effect.succeed(new Set<string>());
               const catalogDigests = input.providerCatalogDigests === true;
+              const omitKeybindings = input.omitKeybindings === true;
+              const modelCapabilityTables = input.modelCapabilityTables === true;
               // Buffer changes through discovery and the initial snapshot's send.
-              const keybindingsChanges = yield* keybindings.subscribeChanges;
+              const keybindingsChanges = omitKeybindings
+                ? Stream.empty
+                : yield* keybindings.subscribeChanges;
               const settingsChanges = yield* serverSettings.subscribeChanges;
               const remoteTargets = yield* Effect.forkScoped(remoteOpenTargets.resolveTargets(), {
                 startImmediately: true,
@@ -3589,6 +3625,8 @@ export const layerWsRpc = (
                 deferNetworkDiscovery: true,
                 catalogsPerCwd: yield* currentCatalogsPerCwd,
                 catalogDigests,
+                omitKeybindings,
+                modelCapabilityTables,
               });
               const keybindingsUpdates = keybindingsChanges.pipe(
                 Stream.map((event) => ({
@@ -3627,6 +3665,9 @@ export const layerWsRpc = (
                         ),
                       )
                     : Effect.succeed(commandProviders),
+                ),
+                Stream.map((providers) =>
+                  modelCapabilityTables ? providers.map(shareModelCapabilities) : providers,
                 ),
                 // Compare initial paired values with the snapshot; blindly dropping them loses changes between snapshot and subscription.
                 (updates) => Stream.concat(rpcInitialItems([config.providers]), updates),

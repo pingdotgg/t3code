@@ -89,6 +89,11 @@ export const ServerProviderModel = Schema.Struct({
   // application text generation. Absent means supported.
   supportsTextGeneration: Schema.optional(Schema.Boolean),
   capabilities: Schema.NullOr(ModelCapabilities),
+  /**
+   * Sent to clients that ask for capability tables, in place of `capabilities` (then null): the
+   * position of this model's capabilities in its provider's `capabilityTable`.
+   */
+  capabilitiesIndex: Schema.optionalKey(Schema.Int),
 });
 export type ServerProviderModel = typeof ServerProviderModel.Type;
 
@@ -305,6 +310,8 @@ export const ServerProvider = Schema.Struct({
   availability: Schema.optional(ServerProviderAvailability),
   unavailableReason: Schema.optional(TrimmedNonEmptyString),
   models: Schema.Array(ServerProviderModel),
+  /** The distinct capability sets of `models`, which point at them by `capabilitiesIndex`. */
+  capabilityTable: Schema.optionalKey(Schema.Array(ModelCapabilities)),
   // Pickers group `models` under these, in order, by `subProvider`.
   subProviders: Schema.optional(Schema.Array(ServerProviderSubProvider)),
   // Set for the one failed check that follows a ready one: pickers keep offering `models`.
@@ -350,6 +357,45 @@ export type ServerProviderDelta = typeof ServerProviderDelta.Type;
 const sameJson = (left: unknown, right: unknown) =>
   left === right || JSON.stringify(left) === JSON.stringify(right);
 
+type WithCapabilityTable = {
+  readonly models?: ReadonlyArray<ServerProviderModel> | undefined;
+  readonly capabilityTable?: ReadonlyArray<ModelCapabilities> | undefined;
+};
+
+/** Sends each distinct model capability set once, as the provider's `capabilityTable`. */
+export function shareModelCapabilities(provider: ServerProvider): ServerProvider {
+  const table: ModelCapabilities[] = [];
+  const indexes = new Map<string, number>();
+  const models = provider.models.map((model) => {
+    if (model.capabilities === null) return model;
+    const key = JSON.stringify(model.capabilities);
+    let index = indexes.get(key);
+    if (index === undefined) {
+      index = table.length;
+      indexes.set(key, index);
+      table.push(model.capabilities);
+    }
+    return { ...model, capabilities: null, capabilitiesIndex: index };
+  });
+  return table.length === 0 ? provider : { ...provider, models, capabilityTable: table };
+}
+
+/** Puts each model's capabilities back and drops the table; the reverse of `shareModelCapabilities`. */
+export function expandModelCapabilities<T extends WithCapabilityTable>(
+  provider: T,
+): Omit<T, "capabilityTable"> {
+  const { capabilityTable, ...rest } = provider;
+  if (capabilityTable === undefined || provider.models === undefined) return rest;
+  return {
+    ...rest,
+    models: provider.models.map(({ capabilitiesIndex, ...model }) =>
+      capabilitiesIndex === undefined
+        ? model
+        : { ...model, capabilities: capabilityTable[capabilitiesIndex] ?? null },
+    ),
+  };
+}
+
 /** Leaves each provider's models, slash commands, and skills out when `previous` has the same. */
 export function serverProviderDeltas(
   previous: ReadonlyArray<ServerProvider>,
@@ -359,10 +405,15 @@ export function serverProviderDeltas(
   return next.map((provider) => {
     const base = held.get(provider.instanceId);
     if (base === undefined) return provider;
-    const { models, slashCommands, skills, ...rest } = provider;
+    const { models, slashCommands, skills, capabilityTable, ...rest } = provider;
+    const sameModels =
+      sameJson(base.models, models) && sameJson(base.capabilityTable, capabilityTable);
     return {
       ...rest,
-      ...(sameJson(base.models, models) ? {} : { models }),
+      // The table travels with the models whose indexes point into it.
+      ...(sameModels
+        ? {}
+        : { models, ...(capabilityTable === undefined ? {} : { capabilityTable }) }),
       ...(sameJson(base.slashCommands, slashCommands) ? {} : { slashCommands }),
       ...(sameJson(base.skills, skills) ? {} : { skills }),
     };
