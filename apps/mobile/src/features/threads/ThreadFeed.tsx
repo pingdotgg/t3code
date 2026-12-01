@@ -93,13 +93,14 @@ import {
   parseThreadLinkHref,
   threadLinkRefs,
 } from "@t3tools/shared/threadLinks";
-import { PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shared/promptLinks";
+import { PROMPT_LINK_MAX_PROMPT_LENGTH, sanitizeLinkedPrompt } from "@t3tools/shared/promptLinks";
 import {
   parseComposerContextHref,
   collectComposerContextReferences,
   replaceComposerContextReferences,
   formatComposerContextReference,
 } from "@t3tools/shared/composerContextReferences";
+import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { ComposerContextSheet } from "../../components/ComposerContextSheet";
 import { writeComposerContextClipboard } from "../../lib/composerContextClipboard";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
@@ -451,7 +452,12 @@ function UserMessageCopyButton(props: {
     />
   );
   const linkText = replaceComposerContextReferences(props.text, (reference) => reference.label);
-  if (linkText.length > PROMPT_LINK_MAX_PROMPT_LENGTH) return button;
+  if (
+    linkText.length > PROMPT_LINK_MAX_PROMPT_LENGTH ||
+    sanitizeLinkedPrompt(linkText).text.length === 0
+  ) {
+    return button;
+  }
   return (
     <Menu
       actions={USER_MESSAGE_COPY_MENU_ACTIONS.map((action) => ({
@@ -2536,12 +2542,12 @@ function renderFeedEntry(
                   environmentId={senderRef?.environmentId ?? props.environmentId}
                   senderThreadId={senderRef?.threadId}
                   {...(message.linkedSender ? { senderTitle: message.linkedSender.title } : {})}
-                  summary={
+                  summary={composerFileLinksToPlainText(
                     replaceComposerContextReferences(presentation.text, (ref) => ref.label)
                       .split(/\r?\n/)
                       .find((line) => line.trim().length > 0)
-                      ?.trim() ?? ""
-                  }
+                      ?.trim() ?? "",
+                  ).trim()}
                   expanded={foldExpanded}
                   onToggle={() => props.onToggleWorkRow(foldRowId, entry.id)}
                   iconSubtleColor={iconSubtleColor}

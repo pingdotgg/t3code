@@ -9,6 +9,7 @@ describe("commandProgramName", () => {
     ['bash -euo pipefail -c "ls -la"', "ls"],
     ["zsh -ofunctionargzero -c 'echo hi'", "echo"],
     ['bash +x +o history -c "ls -la"', "ls"],
+    ['bash -lc "echo $(echo "hello world")"', "echo"],
     // fish runs `--` itself as the script; "printf ok" is a positional argument
     ['fish -c -- "printf ok"', "--"],
     ["zsh -lc 'CI=1 env -u DEBUG sudo -u root vp test run'", "vp"],
@@ -28,6 +29,13 @@ describe("commandProgramName", () => {
     ["pwsh -Command '& “./build;release.ps1”'", "build;release.ps1”"],
   ])("unwraps shell scripts without executing them: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
+  });
+
+  it.each([
+    'VAR="' + "$((".repeat(5000) + "echo hi" + ") )".repeat(5000) + '" && pnpm test',
+    'VAR="' + "$((a<<b ".repeat(5000) + ") )".repeat(5000) + '" && pnpm test',
+  ])("settles many non-arithmetic $(( openings without rescanning: %#", (command) => {
+    expect(commandProgramName(command)).toBe("pnpm");
   });
 
   it.each([
@@ -121,6 +129,21 @@ describe("commandProgramName", () => {
     ["true && git --version", "git"],
     ["[ -d /tmp ] || exit 1; make", "make"],
     ["work=$(mktemp -d) || exit 1; make", "make"],
+    ['DIR="$(python3 -c "import sys; print(sys.version)")" && pnpm test', "pnpm"],
+    ['VAR="${FOO:-"a; b"}" && pnpm test', "pnpm"],
+    ['VAR="${FOO#*{}" && pnpm test', "pnpm"],
+    ['VAR="$(\n  # don\'t break\n  echo hi\n)" && pnpm test', "pnpm"],
+    ['VAR="$(echo $# "c")" && pnpm test', "pnpm"],
+    ['VAR="$(echo foo\\ # literal "c")" && pnpm test', "pnpm"],
+    ['VAR="$(cat <<EOF\n(\nEOF\n)" && pnpm test', "pnpm"],
+    ['VAR="${FOO:-don\'t}" && pnpm test', "pnpm"],
+    ['VAR="$( (echo hi)# don\'t break\n)" && pnpm test', "pnpm"],
+    ['VAR="$( (( x = 1 << 2 ))\necho hi\n)" && pnpm test', "pnpm"],
+    ['VAR="$(cat <(echo hi)# "c")" && pnpm test', "pnpm"],
+    ['VAR="$(cat <<OUT <(cat <<IN\ninner\nIN\n)\nouter\nOUT\n)" && pnpm test', "pnpm"],
+    ['VAR="${FOO#\'"\'}" && pnpm test', "pnpm"],
+    ['VAR="$((echo hi)# don\'t break\n)" && pnpm test', "pnpm"],
+    ['VAR="$(( (1 << 2) ))" && pnpm test', "pnpm"],
   ])("skips shell setup commands and uses the next useful program: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
@@ -247,6 +270,7 @@ describe("commandDisplayText with shell option terminators", () => {
   it.each([
     ['bash -lc -- "printf ok"', "printf ok"],
     ['bash -eo pipefail -c "printf ok"', "printf ok"],
+    ['bash -lc "echo $(echo "hello world")"', 'echo $(echo "hello world")'],
     ['fish -c -- "printf ok"', 'fish -c -- "printf ok"'],
     ['bash -c -- "printf ok" arg0', 'bash -c -- "printf ok" arg0'],
     ["ksh -onoclobber run.sh", "ksh -onoclobber run.sh"],

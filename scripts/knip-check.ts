@@ -37,7 +37,6 @@ const EXPORT_WORKSPACES = [
   "packages/provider-opencode",
   "packages/provider-cursor",
   "packages/provider-fx",
-  "packages/provider-grok",
   "packages/provider-kiro",
   "packages/provider-vibe",
   "packages/vibe-app-server",

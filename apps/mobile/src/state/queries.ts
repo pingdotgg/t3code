@@ -29,7 +29,7 @@ import {
   type ThreadSearchResultsState,
   type ThreadSearchScope,
 } from "@t3tools/client-runtime/state/thread-search";
-import { THREAD_SEARCH_QUERY_MAX_LENGTH } from "@t3tools/contracts";
+import { THREAD_SEARCH_QUERY_MAX_LENGTH, trimAsciiWhitespace } from "@t3tools/contracts";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
@@ -181,13 +181,16 @@ export function useComposerPullRequestSearch(input: {
         limit: 20,
       });
     }
-    const words = (query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+    const words = (query ?? "").normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean);
     const found = [...(exactEntry ? [exactEntry] : []), ...(list.data?.entries ?? [])].filter(
       (entry) =>
         entry.projectId === input.projectId &&
         entry.repository.toLowerCase() === input.repository?.toLowerCase() &&
         words.every((word) =>
-          `${entry.title} ${entry.headBranch} ${entry.baseBranch}`.toLowerCase().includes(word),
+          `${entry.title} ${entry.headBranch} ${entry.baseBranch}`
+            .normalize("NFC")
+            .toLowerCase()
+            .includes(word),
         ),
     );
     const unique = new Map<string, (typeof found)[number]>();
@@ -291,7 +294,7 @@ export function useBranches(input: {
   readonly cwd: string | null;
   readonly query?: string | null;
 }) {
-  const query = input.query?.trim() ?? "";
+  const query = trimAsciiWhitespace(input.query ?? "");
   return useEnvironmentQuery(
     input.environmentId !== null && input.cwd !== null
       ? vcsEnvironment.listRefs({
@@ -310,7 +313,7 @@ export function usePaginatedBranches(
   target: VcsRefTarget & { readonly refKind?: VcsListRefsInput["refKind"] },
 ) {
   const resolve = useMessages();
-  const query = target.query?.trim() ?? "";
+  const query = trimAsciiWhitespace(target.query ?? "");
   const { refKind } = target;
   const targetKey =
     target.environmentId !== null && target.cwd !== null
