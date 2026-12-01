@@ -49,9 +49,12 @@ const KIN_MONEY_LISTS = {
   void: "Void",
   paid: "Paid",
   paidOn: (day: string) => `Paid ${day}`,
+  credited: "Credited",
   accepted: "Accepted",
   toPay: "To pay",
   late: (days: number) => (days === 1 ? "1 day late" : `${days} days late`),
+  lateToday: "Overdue today",
+  wasDue: (day: string) => `Was due ${day}`,
   dueToday: "Due today",
   dueTomorrow: "Due tomorrow",
   dueIn: (days: number) => `Due in ${days} days`,
@@ -87,7 +90,9 @@ export function kinListTabs(
     if (counts === null) return undefined;
     if (id === "all") return counts.all;
     if (id === "late") return counts.late;
-    if (id === "month") return counts.thisMonth;
+    // A count of another month than the tab's is no count of it.
+    if (id === "month")
+      return counts.month === undefined || counts.month === month ? counts.thisMonth : undefined;
     return counts.states.find((one) => one.state === id)?.count;
   };
   return chips.map((chip) => {
@@ -97,11 +102,14 @@ export function kinListTabs(
 }
 
 /**
- * The month Expenses' month tab counts and opens, `2026-11`: the one the host counted, else this
- * month in the company's time zone. The phone's own zone never decides it.
+ * The month Expenses' month tab counts and opens, `2026-11`: this month in the company's time
+ * zone, so a count held from before its midnight never passes last month off as this one. With
+ * no zone known, the month the host counted. The phone's own zone never decides it.
  */
 export function kinListMonth(counts: KinListStateCounts | null, context: KinListContext): string {
-  return counts?.month ?? dayOf(context.now.getTime(), context.names.zone ?? null).slice(0, 7);
+  const zone = context.names.zone ?? null;
+  if (zone !== null) return dayOf(context.now.getTime(), zone).slice(0, 7);
+  return counts?.month ?? dayOf(context.now.getTime(), null).slice(0, 7);
 }
 
 const dayFormat = kinWhenFormat("date", { zone: "UTC" });
@@ -168,11 +176,23 @@ const signed = (record: KinRecord) => {
   return way === "credit" && size > 0 ? `+${text}` : text;
 };
 
-/** When it falls due, from today: "Due in 5 days", or the red "18 days late". */
-function duePhrase(record: KinRecord, today: string, zone: string | null) {
-  if (record.dueAt === null) return { line: null, late: null };
-  const days = daysBetween(today, dayAt(record.dueAt, zone));
-  if (days < 0) return { line: null, late: KIN_MONEY_LISTS.late(-days) };
+/**
+ * When it falls due, from today: "Due in 5 days", or the red "18 days late". Whether it is late is
+ * the host's (`record.late`), to the instant; the calendar only words it.
+ */
+function duePhrase(
+  record: KinRecord,
+  dueAt: string | null,
+  today: string,
+  zone: string | null,
+  now: Date,
+) {
+  if (dueAt === null) return { line: null, late: null };
+  const days = daysBetween(today, dayAt(dueAt, zone));
+  if (record.late)
+    return { line: null, late: days < 0 ? KIN_MONEY_LISTS.late(-days) : KIN_MONEY_LISTS.lateToday };
+  if (days < 0)
+    return { line: KIN_MONEY_LISTS.wasDue(dateText(dayAt(dueAt, zone), now)), late: null };
   return {
     line:
       days === 0
@@ -222,18 +242,14 @@ function standing(
         return {
           ...plain,
           status:
-            days?.paidOn === undefined
-              ? words.paid
-              : words.paidOn(dateText(days.paidOn, context.now)),
+            days?.credited === true
+              ? words.credited
+              : days?.paidOn === undefined
+                ? words.paid
+                : words.paidOn(dateText(days.paidOn, context.now)),
         };
       // With no due date of its own, it falls due by its client's terms, on the host's day.
-      const due = duePhrase(
-        record.dueAt === null && days?.dueAt !== undefined
-          ? { ...record, dueAt: days.dueAt }
-          : record,
-        today,
-        zone,
-      );
+      const due = duePhrase(record, record.dueAt ?? days?.dueAt ?? null, today, zone, context.now);
       return { ...plain, status: due.line, late: due.late };
     }
     case "quotes": {
@@ -268,7 +284,7 @@ function standing(
         partner === null ? null : refund ? words.refundHeld(partner) : words.toRepay(partner);
       if (record.state === "dropped") return { ...plain, status: words.void };
       if (record.state === "open") {
-        const due = duePhrase(record, today, zone);
+        const due = duePhrase(record, record.dueAt, today, zone, context.now);
         return {
           status: joined([category, def.stateLabels?.open ?? words.toPay, due.line, repay]),
           late: due.late,
@@ -501,7 +517,10 @@ const tabless = (filter: KinListFilter): KinListFilter => ({
   spent: null,
 });
 
-/** One page's answer folded into what the list held: a first page starts again. */
+/**
+ * One page's answer folded into what the list held. A first page starts again: what it doesn't
+ * carry, the host has none of, so nothing from before stands beside its rows.
+ */
 export function kinListBeside(
   before: KinListBeside | null,
   filter: KinListFilter,
@@ -519,7 +538,7 @@ export function kinListBeside(
   for (const one of result.days ?? []) days.set(one.key, one);
   const counts =
     result.stateCounts ??
-    (before !== null && kinListSameFilter(tabless(before.filter), tabless(filter))
+    (!fresh && before !== null && kinListSameFilter(tabless(before.filter), tabless(filter))
       ? before.counts
       : null);
   return {

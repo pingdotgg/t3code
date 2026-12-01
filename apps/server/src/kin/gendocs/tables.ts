@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- a workbook is a small zip written in memory; zlib's deflate and crc32 are synchronous and exact.
 import * as NodeZlib from "node:zlib";
 
-import { formatKinMoney } from "@t3tools/contracts";
+import { formatKinMoney, kinBankDirection } from "@t3tools/contracts";
 
 import type { Money, Sheet, Value } from "./recipe.ts";
 
@@ -26,6 +26,15 @@ const valueAt = (row: Row, field: string): unknown => {
   const [name = "", part] = field.split(".");
   const value = row[name];
   return part === "currency" ? (isMoney(value) ? value.currency : null) : value;
+};
+
+/**
+ * Groups read by a rule rather than as written: a bank row by its way in the list's own words, as
+ * Money reads it, so "Money out" and "debit" total together; one whose way it can't tell is listed
+ * with its label but in no total.
+ */
+const GROUPED_BY_RULE: Readonly<Record<string, (value: unknown) => string | null>> = {
+  field_direction: kinBankDirection,
 };
 
 /** One sheet's rows as cells, with a total per currency under each money column. */
@@ -56,9 +65,15 @@ export const sheetCells = (rows: ReadonlyArray<Row>, sheet: Sheet): ReadonlyArra
       ),
     ),
   ].toSorted();
-  const groupOf = (row: Row) =>
-    sheet.totalsBy === undefined ? "" : String(valueAt(row, sheet.totalsBy) ?? "");
-  const groups = [...new Set(rows.map(groupOf))].toSorted();
+  const groupOf = (row: Row) => {
+    if (sheet.totalsBy === undefined) return "";
+    const value = valueAt(row, sheet.totalsBy);
+    const rule = GROUPED_BY_RULE[sheet.totalsBy];
+    return rule === undefined ? String(value ?? "") : rule(value);
+  };
+  const groups = [
+    ...new Set(rows.map(groupOf).filter((group): group is string => group !== null)),
+  ].toSorted();
   const totals = (groups.length === 0 ? [""] : groups).flatMap((group) =>
     currencies.map((currency) =>
       sheet.columns.map((column, index): Cell => {

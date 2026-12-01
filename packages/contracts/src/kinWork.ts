@@ -685,8 +685,10 @@ export const KinInvoiceRowDays = Schema.Struct({
   key: KinRecordKey,
   /** An issued invoice's due, its client's terms counted where it has no date of its own. */
   dueAt: Schema.optional(IsoDateTime),
-  /** A paid invoice's last payment day, in the owner's time zone. */
+  /** A paid invoice's last payment day, in the owner's time zone; a credit note is none. */
   paidOn: Schema.optional(KinDay),
+  /** A closed invoice a credit note settled with no payment: credited, never paid. */
+  credited: Schema.optional(Schema.Literal(true)),
 });
 export type KinInvoiceRowDays = typeof KinInvoiceRowDays.Type;
 
@@ -756,9 +758,9 @@ export const KinWorkListResult = Schema.Struct({
   counts: Schema.optional(KinWorkMoveCounts),
   /** Asked for with `stateCounts`. */
   stateCounts: Schema.optional(KinListStateCounts),
-  /** Asked for with `partyTotals`: most entries first, at most 50. */
+  /** Asked for with `partyTotals`: most entries first, at most 50 clients, and entries with none. */
   parties: Schema.optional(Schema.Array(KinListPartyTotals)),
-  /** With `parties`: how many more clients the filter holds than `parties` lists. */
+  /** With `parties`: how many more clients the filter holds than `parties` lists; never "none". */
   partiesOmitted: Schema.optional(NonNegativeInt),
   /** Asked for with `matches`: one per explained bank row of this page that links an entry. */
   matched: Schema.optional(Schema.Array(KinBankRowMatch)),

@@ -176,6 +176,7 @@ describe("kinMoneyListRow", () => {
       key: "INV-3",
       title: "Kestrel Labs: brand refresh" as never,
       state: "waiting",
+      late: true,
       dueAt: "2026-10-25T18:29:59.999Z",
       amount: inr(6_000_000),
       balance: inr(4_000_000),
@@ -199,6 +200,17 @@ describe("kinMoneyListRow", () => {
       "Paid Nov 3 · INV-5",
     );
     expect(kinMoneyListRow(paid, invoices, context).line).toBe("Paid · INV-5");
+    // A credit note settled it with no payment: credited, never "Paid" on the credit's day.
+    const credited = { key: "INV-5", credited: true as const };
+    expect(kinMoneyListRow(paid, invoices, context, { days: credited }).line).toBe(
+      "Credited · INV-5",
+    );
+    // Past its day but not owed as the host counts it: no red, only when it was due.
+    const settled = record({ key: "INV-9", state: "waiting", dueAt: "2026-11-03T18:29:59.999Z" });
+    expect(kinMoneyListRow(settled, invoices, context)).toMatchObject({
+      line: "Was due Nov 3 · INV-9",
+      late: null,
+    });
     // Due by its client's terms, with no date of its own: late from the day the host gives.
     const terms = record({ key: "INV-7", state: "waiting", late: true });
     const due = { key: "INV-7", dueAt: "2026-11-07T06:00:00.000Z" };
@@ -272,7 +284,7 @@ describe("kinMoneyListRow", () => {
     expect(kinMoneyListRow(usd, expenses, context, { rates: reference }).about).toBe(
       "about ₹8,257",
     );
-    const toPay = record({ key: "EXP-3", dueAt: "2026-11-10T18:29:59.999Z" });
+    const toPay = record({ key: "EXP-3", late: true, dueAt: "2026-11-10T18:29:59.999Z" });
     expect(kinMoneyListRow(toPay, expenses, context)).toMatchObject({
       line: "To pay · EXP-3",
       late: "2 days late",
@@ -285,10 +297,13 @@ describe("kinListMonth", () => {
     // 22:00 UTC on November 30 is December in India, whatever zone the phone is in.
     // @effect-diagnostics-next-line globalDate:off
     const late = { ...context, now: new Date("2026-11-30T22:00:00Z") };
+    const november = { all: 1, states: [], late: 0, thisMonth: 1, month: "2026-11" };
     expect(kinListMonth(null, late)).toBe("2026-12");
-    expect(
-      kinListMonth({ all: 1, states: [], late: 0, thisMonth: 1, month: "2026-11" }, late),
-    ).toBe("2026-11");
+    // A count held from before the company's midnight doesn't make November this month.
+    expect(kinListMonth(november, late)).toBe("2026-12");
+    // With no zone to tell, the month the host counted, not the phone's.
+    const unzoned = { ...late, names: { ...late.names, zone: null } };
+    expect(kinListMonth(november, unzoned)).toBe("2026-11");
   });
 });
 
@@ -439,5 +454,72 @@ describe("kinListBeside", () => {
     // Other words are another list: no count carries over.
     const searched = { ...KIN_LIST_DEFAULT_FILTER, text: "swiggy" };
     expect(kinListBesideFor(second, searched).counts).toBeNull();
+  });
+});
+
+// The re-check's probes (recheck-money-lists.md), one per finding.
+describe("Money's list rows, second review", () => {
+  it("bank debit, credit, unknown, posted reversal and partner refund", () => {
+    const amounts = ["Money out", "Money in", "Unlisted", "credit"].map(
+      (direction) =>
+        kinMoneyListRow(record({ amount: inr(10_000), fields: { direction } }), bank, context)
+          .amount,
+    );
+    expect(amounts).toEqual(["−₹100.00", "+₹100.00", "₹100.00", "+₹100.00"]);
+    const refund = record({
+      key: "EXP-5",
+      state: "done",
+      amount: inr(-10_000),
+      fields: { fundedBy: "person:meera", reimbursement: "owed" },
+    });
+    expect(kinMoneyListRow(refund, expenses, context).line).toBe(
+      "Refund received personally by Meera Iyer · EXP-5",
+    );
+  });
+
+  it("an invoice already overdue earlier today does not read Due today", () => {
+    const invoice = record({
+      key: "INV-8",
+      state: "waiting",
+      late: true,
+      amount: inr(10_000),
+      dueAt: "2026-11-12T01:00:00.000Z",
+    });
+    const row = kinMoneyListRow(invoice, invoices, context);
+    expect([row.late !== null, row.line.startsWith("Due today")]).toEqual([true, false]);
+  });
+
+  it("the month shortcut is the company's current month, not a held answer's", () => {
+    // @effect-diagnostics-next-line globalDate:off
+    const local = { ...context, now: new Date("2026-11-30T22:00:00Z") };
+    const all = KIN_LIST_DEFAULT_FILTER;
+    const nov = kinListBeside(
+      null,
+      all,
+      {},
+      { stateCounts: { all: 1, states: [], late: 0, month: "2026-11", thisMonth: 1 } },
+    );
+    const decMonth = kinListMonth(kinListBesideFor(nov, all).counts, local);
+    const monthChip = kinListTabs(expenses, all, decMonth, kinListBesideFor(nov, all).counts).find(
+      (chip) => chip.id === "month",
+    )!;
+    // November's count is no count of December's tab.
+    expect([monthChip.label, monthChip.filter.spent?.from, monthChip.count]).toEqual([
+      "December",
+      "2026-12-01",
+      null,
+    ]);
+  });
+
+  it("an accepted empty first page clears tab counts its host did not return", () => {
+    const filter = KIN_LIST_DEFAULT_FILTER;
+    const before = kinListBeside(
+      null,
+      filter,
+      {},
+      { stateCounts: { all: 8, states: [], late: 5 } },
+    );
+    const emptyPage = kinListBeside(before, filter, {}, {});
+    expect(kinListBesideFor(emptyPage, filter).counts).toBeNull();
   });
 });

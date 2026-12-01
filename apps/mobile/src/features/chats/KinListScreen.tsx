@@ -511,6 +511,11 @@ function KinListEntries(
           kinListRow(record, def, context, { party: filter.party?.key ?? null }),
         );
   const month = kinListMonth(beside.counts, context);
+  const countedMonth = beside.counts?.month;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the company's month turned over under a held count, so the host is asked for this month's
+  useEffect(() => {
+    if (countedMonth !== undefined && countedMonth !== month) refresh();
+  }, [countedMonth, month, refresh]);
   const tabs = worded ? kinListTabs(def, filter, month, beside.counts) : [];
   const items: ReadonlyArray<KinListItem> = table
     ? []

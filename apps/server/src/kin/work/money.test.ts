@@ -7793,6 +7793,7 @@ describe("money answers", () => {
             money: inr(-1_200),
             day: "2026-11-11",
             state: "unexplained",
+            direction: "debit",
           },
         ]);
         // The agent quotes the alert's balance and no estimate.
@@ -9747,3 +9748,27 @@ describe("money answers", () => {
       }).pipe(Effect.provide(layer)),
   );
 });
+
+it.effect("an agent's invoice list carries no lateness worked out from a client's terms", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    yield* TestClock.setTime(NOW);
+    const sql = yield* SqlClient.SqlClient;
+    yield* presetList(orgId, "invoices", NOW);
+    yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, built_in, created_at)
+      VALUES (${orgId}, 'clients', 'Clients', 'C', 1, 0) ON CONFLICT DO NOTHING`;
+    const issued = NOW - 20 * 86_400_000;
+    yield* sql`INSERT INTO kin_records (org_id,record_id,register_id,key,title,owner_kind,owner_id,
+      created_by_kind,origin_key,created_at,updated_at,confirmed,fields_json)
+      VALUES (${orgId},'review-client','clients','C-938','Invented client','person',${ownerId},
+        'system','review-client',0,0,1,'{"terms":"Net 15"}')`;
+    yield* sql`INSERT INTO kin_records (org_id,record_id,register_id,key,title,owner_kind,owner_id,
+      created_by_kind,origin_key,created_at,updated_at,confirmed,state,amount_minor,currency,party_id,date_at)
+      VALUES (${orgId},'review-terms','invoices','INV-938','Invented issued invoice','person',${ownerId},
+        'system','review-terms',${issued},${issued},1,'waiting',10000,'INR','review-client',${issued})`;
+    yield* turn(99, "Read the invoice list");
+    const answer = yield* LeadWork.query(scope, { list: "invoices" });
+    const row = answer.records.find((one) => one.key === "INV-938")!;
+    assert.deepStrictEqual([row.due, row.late], [undefined, undefined]);
+  }).pipe(Effect.provide(layer)),
+);

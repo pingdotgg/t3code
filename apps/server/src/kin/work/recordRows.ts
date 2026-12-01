@@ -129,9 +129,9 @@ export type RecordRow = {
   readonly withheld: number;
   /** Its list's entries are paid over time: Invoices, or a list whose definition says so. */
   readonly takesPayments: number;
-  /** An issued invoice's due as Overdue counts it (`invoiceDue`); absent from narrower reads. */
+  /** An issued invoice's due as its reader may know it (`invoiceDayColumns`); Money's list only. */
   readonly invoiceDueAt?: number | null;
-  /** A paid invoice's last payment day, not voided; absent from narrower reads. */
+  /** A paid invoice's last payment day, not voided nor a credit; Money's list only. */
   readonly paidOn?: string | null;
 };
 
@@ -362,13 +362,36 @@ export const invoiceDue = (sql: SqlClient.SqlClient) => sql`COALESCE(r.due_at,
       )})`,
   )})`;
 
-/** `owedInvoices`' overdue in SQL, for an invoice `r`: counted, issued, a balance left, past due. */
-export const overdueInvoice = (sql: SqlClient.SqlClient, now: number) => sql`(
+/**
+ * `r`'s due as a reader may know it: by its client's terms too (`invoiceDue`) for the owner level,
+ * who reads terms; else only the due date it was given.
+ */
+const dueKnown = (sql: SqlClient.SqlClient, terms: boolean) =>
+  terms ? invoiceDue(sql) : sql`r.due_at`;
+
+/**
+ * `owedInvoices`' overdue in SQL, for an invoice `r`: counted, issued, a balance left, past due.
+ * Without `terms`, past the due date it was given only, for a reader who doesn't read terms.
+ */
+export const overdueInvoice = (sql: SqlClient.SqlClient, now: number, terms = true) => sql`(
   r.register_id = 'invoices' AND ${countedEntry(sql)} AND r.state = 'waiting'
   AND r.amount_minor IS NOT NULL AND r.amount_minor > (SELECT COALESCE(SUM(p.amount_minor), 0)
     FROM kin_record_payments p
     WHERE p.org_id = r.org_id AND p.record_id = r.record_id AND p.voided_at IS NULL)
-  AND ${invoiceDue(sql)} < ${now})`;
+  AND ${dueKnown(sql, terms)} < ${now})`;
+
+/**
+ * For Money's own invoice list, beside `selectRecords`: an issued invoice's due as the reader may
+ * know it (`dueKnown`), and a paid one's last payment day. A credit note is no payment, so an
+ * invoice a credit alone settled has no paid day.
+ */
+export const invoiceDayColumns = (sql: SqlClient.SqlClient, terms: boolean) => sql`,
+    CASE WHEN r.register_id = 'invoices' AND r.state = 'waiting' THEN ${dueKnown(sql, terms)}
+      END AS "invoiceDueAt",
+    CASE WHEN r.register_id = 'invoices' AND r.state = 'done' THEN (SELECT MAX(p.paid_on)
+      FROM kin_record_payments p WHERE p.org_id = r.org_id AND p.record_id = r.record_id
+        AND p.voided_at IS NULL
+        AND NOT (p.withheld = 1 AND p.origin_key LIKE 'credit_note:%')) END AS "paidOn"`;
 
 /**
  * Issued invoices still owed, oldest due first: counted, issued (waiting), with an amount and a
@@ -471,11 +494,6 @@ export const selectRecords = (sql: SqlClient.SqlClient, extra = sql``, shell = t
       WHERE p.org_id = r.org_id AND p.record_id = r.record_id AND p.voided_at IS NULL
         AND p.withheld = 1 AND p.origin_key LIKE 'credit_note:%') AS credited,
     ${takesPayments(sql)} AS "takesPayments",
-    CASE WHEN r.register_id = 'invoices' AND r.state = 'waiting' THEN ${invoiceDue(sql)}
-      END AS "invoiceDueAt",
-    CASE WHEN r.register_id = 'invoices' AND r.state = 'done' THEN (SELECT MAX(p.paid_on)
-      FROM kin_record_payments p WHERE p.org_id = r.org_id AND p.record_id = r.record_id
-        AND p.voided_at IS NULL) END AS "paidOn",
     pa.key AS "partyKey", pa.title AS "partyTitle", pa.category AS "partyCategory",
     pj.key AS "projectKey",
     pj.title AS "projectTitle",
@@ -533,8 +551,9 @@ const refOf = (recordId: string | null, key: string | null, title: string | null
     : { recordId: KinRecordId.make(recordId), key, title: title as KinRecord["title"] };
 
 /**
- * Whether an entry is late at `now`. An invoice is as Overdue counts it (`overdueInvoice`): issued,
- * kept, a balance left, past its due with its client's terms counted. A draft is owed by nobody.
+ * Whether an entry is late at `now`. In Money's own invoice list (`invoiceDayColumns`) an invoice
+ * is as Overdue counts it (`overdueInvoice`): issued, kept, a balance left, past its due as the
+ * reader may know it. A draft is owed by nobody. Every other read keeps its own due date's rule.
  */
 const lateAt = (row: RecordRow, now: number) => {
   if (row.registerId !== "invoices" || row.invoiceDueAt === undefined)

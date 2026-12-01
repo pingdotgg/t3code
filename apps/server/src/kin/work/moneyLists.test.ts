@@ -14,10 +14,14 @@ import { KinIdentity } from "../chat/KinIdentity.ts";
 import * as KinEventQueue from "../lead/KinEventQueue.ts";
 import * as KinPersistence from "../persistence/KinPersistence.ts";
 import * as KinRecords from "./KinRecords.ts";
+import { sheetCells } from "../gendocs/tables.ts";
+import { recentMoney } from "./moneyAnswers.ts";
+import * as OwnerClients from "./ownerClients.ts";
 import * as OwnerMoney from "./ownerMoney.ts";
 import * as OwnerWork from "./ownerWork.ts";
 import { iso, owedInvoices } from "./recordRows.ts";
 import { presetList } from "./registers.ts";
+import { ensureBankList } from "./statements/bankList.ts";
 
 // Money's lists as the phone reads them: their counts, clients and days agree with Money's own.
 // Invented company, people and amounts only.
@@ -221,4 +225,182 @@ describe("Money's lists", () => {
       assert.deepStrictEqual([page.stateCounts?.thisMonth, page.total], [1, 1]);
     }).pipe(Effect.provide(layer)),
   );
+});
+
+// The re-check's probes (recheck-money-lists.md), one per finding.
+describe("Money's lists, second review", () => {
+  it.effect("invoices with no client are their own bucket, never an omitted client", () =>
+    Effect.gen(function* () {
+      const sql = yield* seed("Asia/Kolkata");
+      yield* presetList(orgId, "invoices", now);
+      yield* clients(sql);
+      yield* sql`WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<50)
+        INSERT INTO kin_records (org_id,record_id,register_id,key,title,owner_kind,owner_id,
+          created_by_kind,origin_key,created_at,updated_at,confirmed)
+        SELECT ${orgId}, printf('c%03d',x), 'clients', 'C-'||x, 'Invented client '||x, 'person',
+          ${ownerId}, 'system', 'client-'||x, 0, 0, 1 FROM n`;
+      yield* sql`WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<101)
+        INSERT INTO kin_records (org_id,record_id,register_id,key,title,owner_kind,owner_id,
+          created_by_kind,origin_key,created_at,updated_at,confirmed,state,party_id,amount_minor,
+          currency,due_at)
+        SELECT ${orgId}, 'i'||x, 'invoices', 'INV-'||x, 'Invented invoice '||x, 'person', ${ownerId},
+          'system', 'invoice-'||x, 0, 0, 1, 'waiting',
+          CASE WHEN x=101 THEN NULL ELSE printf('c%03d',((x-1)%50)+1) END, 10000, 'INR', 1000 FROM n`;
+      const page = yield* OwnerWork.list([owner], { orgId, list: "invoices", partyTotals: true });
+      assert.deepStrictEqual(
+        [page.parties?.filter((group) => group.party !== null).length, page.partiesOmitted ?? 0],
+        [50, 0],
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("late false is the complement of late true for invoices", () =>
+    Effect.gen(function* () {
+      const sql = yield* seed("Asia/Kolkata");
+      yield* presetList(orgId, "invoices", now);
+      yield* clients(sql);
+      const issued = now - 20 * DAY;
+      yield* sql`INSERT INTO kin_records (org_id,record_id,register_id,key,title,owner_kind,owner_id,
+        created_by_kind,origin_key,created_at,updated_at,confirmed,fields_json)
+        VALUES (${orgId},'client','clients','C-1','Invented client','person',${ownerId},
+          'system','client',0,0,1,'{"terms":"Net 15"}')`;
+      yield* sql`INSERT INTO kin_records (org_id,record_id,register_id,key,title,owner_kind,owner_id,
+         created_by_kind,origin_key,created_at,updated_at,confirmed,state,amount_minor,currency,party_id,date_at,due_at)
+        VALUES (${orgId},'issued','invoices','INV-1','Invented issued','person',${ownerId},
+          'system','issued',0,0,1,'waiting',10000,'INR','client',${issued},NULL),
+          (${orgId},'draft','invoices','INV-2','Invented draft','person',${ownerId},
+          'system','draft',0,0,1,'open',10000,'INR','client',NULL,1000)`;
+      const records = yield* KinRecords.KinRecords;
+      const query = (late: boolean) =>
+        records.query(orgId, { list: "invoices", late, at: now, invoiceDue: "terms" });
+      const yes = yield* query(true);
+      const no = yield* query(false);
+      assert.deepStrictEqual(
+        [yes.rows.map((row) => row.key), no.rows.map((row) => row.key)],
+        [["INV-1"], ["INV-2"]],
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("a teammate does not get the due day derived from owner-level client terms", () =>
+    Effect.gen(function* () {
+      const sql = yield* seed("Asia/Kolkata");
+      yield* presetList(orgId, "invoices", now);
+      yield* clients(sql);
+      const member = { _tag: "person" as const, orgId, personId: KinPersonId.make("member") };
+      yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at, sees_money, sees_clients)
+        VALUES (${member.personId}, ${orgId}, 'member', 'Member', '', 1, 1)`;
+      const issued = now - 20 * DAY;
+      yield* sql`INSERT INTO kin_records (org_id,record_id,register_id,key,title,owner_kind,owner_id,
+        created_by_kind,origin_key,created_at,updated_at,confirmed,fields_json)
+        VALUES (${orgId},'client','clients','C-1','Invented client','person',${ownerId},
+          'system','client',0,0,1,'{"terms":"Net 15"}')`;
+      yield* sql`INSERT INTO kin_records (org_id,record_id,register_id,key,title,owner_kind,owner_id,
+         created_by_kind,origin_key,created_at,updated_at,confirmed,state,amount_minor,currency,party_id,date_at,team_shared)
+        VALUES (${orgId},'issued','invoices','INV-1','Invented issued','person',${ownerId},
+          'system','issued',${issued},${issued},1,'waiting',10000,'INR','client',${issued},1)`;
+      const client = yield* OwnerClients.party([member], { orgId, key: "C-1" });
+      const page = yield* OwnerWork.list([member], { orgId, list: "invoices", invoiceDays: true });
+      assert.deepStrictEqual(
+        [
+          client.party.terms,
+          page.records.map((row) => [row.key, row.dateAt, row.late ?? false]),
+          page.days,
+        ],
+        [null, [["INV-1", iso(issued), false]], undefined],
+      );
+      // The owner, who reads the terms, keeps the day they give.
+      const owners = yield* OwnerWork.list([owner], { orgId, list: "invoices", invoiceDays: true });
+      assert.deepStrictEqual(
+        owners.days?.map((one) => one.dueAt),
+        [iso(issued + 15 * DAY)],
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("an invoice settled only by a credit note is credited, with no payment day", () =>
+    Effect.gen(function* () {
+      const sql = yield* seed("Asia/Kolkata");
+      yield* presetList(orgId, "invoices", now);
+      yield* sql`INSERT INTO kin_records (org_id,record_id,register_id,key,title,owner_kind,owner_id,
+        created_by_kind,origin_key,created_at,updated_at,confirmed,state,amount_minor,currency)
+        VALUES (${orgId},'invoice','invoices','INV-1','Invented invoice','person',${ownerId},'system',
+        'invoice',${now},${now},1,'waiting',10000,'INR')`;
+      const records = yield* KinRecords.KinRecords;
+      yield* records.pay(
+        orgId,
+        { actor: { _tag: "person", personId: ownerId }, via: "owner", creditNote: true },
+        "INV-1",
+        {
+          amount: { minor: 10000, currency: "INR" },
+          paidOn: "2026-11-03",
+          originKey: "credit_note:invented",
+          withheld: true,
+        },
+      );
+      const page = yield* OwnerWork.list([owner], { orgId, list: "invoices", invoiceDays: true });
+      assert.deepStrictEqual(
+        [page.records[0]?.state, page.days],
+        ["done", [{ key: "INV-1", credited: true }]],
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("a bank row's way is one rule in Recent and in the list's totals", () =>
+    Effect.gen(function* () {
+      const sql = yield* seed("Asia/Kolkata");
+      const bank = yield* ensureBankList(orgId, now);
+      const fixtures = [
+        ["debit", "Money out", 10000],
+        ["credit", "Money in", 20000],
+        ["unknown", "Unlisted", 30000],
+        ["reversal", "credit", 10000],
+      ] as const;
+      for (const [name, direction, amount] of fixtures)
+        yield* sql`INSERT INTO kin_records (org_id,record_id,register_id,key,title,owner_kind,owner_id,
+          created_by_kind,origin_key,created_at,updated_at,confirmed,state,amount_minor,currency,fields_json)
+          VALUES (${orgId},${name},${bank.id},${"BNK-" + name},${name},'person',${ownerId},'system',
+          ${name},${now},${now},1,'done',${amount},'INR',${JSON.stringify({ direction })})`;
+      const recent = yield* recentMoney(orgId, bank, now);
+      assert.deepStrictEqual(
+        fixtures.map(([name]) => {
+          const row = recent.find((one) => one.title === name);
+          return [row?.money.minor, row !== undefined && "direction" in row ? row.direction : null];
+        }),
+        [
+          [-10000, "debit"],
+          [20000, "credit"],
+          [30000, "unknown"],
+          [10000, "credit"],
+        ],
+      );
+      const records = yield* KinRecords.KinRecords;
+      const sums = yield* records.totals(orgId, { list: bank.id, at: now });
+      assert.deepStrictEqual(
+        [sums.moneyIn, sums.moneyOut, sums.net].map((total) => total?.[0]?.minor),
+        [30000, 10000, 20000],
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it("the accountant's bank sheet totals each way once, and leaves the unknown out", () => {
+    const rows = ["Money out", "debit", "Unlisted", "credit"].map((field_direction) => ({
+      field_direction,
+      amount: { minor: 10000, currency: "INR" },
+    }));
+    const cells = sheetCells(rows, {
+      name: "Bank transactions",
+      input: "bank",
+      file: "bank.csv",
+      columns: [
+        { header: "Direction", field: "field_direction" },
+        { header: "Amount", field: "amount" },
+      ],
+      totalsBy: "field_direction",
+    });
+    assert.deepStrictEqual(cells.slice(5), [
+      [{ text: "Total credit" }, { number: "100.00", currency: "INR" }],
+      [{ text: "Total debit" }, { number: "200.00", currency: "INR" }],
+    ]);
+  });
 });

@@ -638,3 +638,24 @@ describe("kinRatesLine", () => {
     );
   });
 });
+
+it("a bank row of unknown direction reads unsigned in Recent, as in its list", () => {
+  const view = kinRecentView(
+    {
+      ...base,
+      recent: [
+        {
+          key: "BT-9",
+          title: "Unknown direction",
+          line: "Bank transactions",
+          money: { minor: 10_000, currency: "INR" },
+          day: "2026-12-01",
+          state: "unexplained",
+          direction: "unknown",
+        },
+      ],
+    },
+    now,
+  );
+  expect(view?.rows[0]?.amount).toBe("₹100.00");
+});

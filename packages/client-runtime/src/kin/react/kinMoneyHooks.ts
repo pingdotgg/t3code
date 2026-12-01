@@ -216,7 +216,9 @@ export function makeKinMoneyHooks<R, ER>(app: KinHookApp<R, ER>, uses: KinMoneyU
             setBeside(null);
             return;
           }
+          // A first page's sums are the read's: none there means none, not the last read's.
           if (value.totals !== undefined) setTotals({ filter, totals: value.totals });
+          else if (input.cursor === undefined) setTotals(null);
           setBeside((before) => kinListBeside(before, filter, input, value));
         },
         rows: () =>

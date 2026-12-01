@@ -115,6 +115,7 @@ import {
   encodeRepeat,
   type FieldChange,
   type Principal,
+  invoiceDayColumns,
   overdueInvoice,
   isClosed,
   isSuggestion,
@@ -500,6 +501,12 @@ export type QueryInput = {
   readonly view?: ReadonlyArray<KinPersonId>;
   /** Server-only, never from a client: soonest due first, whatever the state. */
   readonly order?: "dueFirst" | "newest";
+  /**
+   * Server-only, for Money's own invoice list: rows carry each invoice's due and paid day, and an
+   * invoice falls due by its client's terms too (`terms`, for the owner level, who reads them) or
+   * by its own due date only (`stored`). Without it a row's late is its due date's alone.
+   */
+  readonly invoiceDue?: "terms" | "stored";
   /** Server-only, never from a client: nothing a coding-agent key may not reach, before the limit. */
   readonly withoutSensitive?: boolean;
 };
@@ -4239,9 +4246,12 @@ const make = Effect.gen(function* () {
       where.push(sql`r.state IN ${sql.in(input.states)}`);
     else if (input.open === true) where.push(sql`r.state NOT IN ('done', 'dropped')`);
     else if (input.open === false) where.push(sql`r.state IN ('done', 'dropped')`);
-    // An invoice is late as Overdue counts it: issued, kept, owed, past due by its terms too.
-    if (input.late === true && input.list === "invoices") where.push(overdueInvoice(sql, now));
-    else if (input.late === true)
+    // An invoice is late as Overdue counts it: issued, kept, owed, past a due the reader may know.
+    // Not late is exactly the rest, so a draft or a suggestion is in that set, never in late.
+    if (input.late !== undefined && input.list === "invoices") {
+      const overdue = overdueInvoice(sql, now, input.invoiceDue === "terms");
+      where.push(input.late ? overdue : sql`NOT COALESCE(${overdue}, 0)`);
+    } else if (input.late === true)
       where.push(sql`r.due_at < ${now} AND r.state NOT IN ('done', 'dropped')`);
     else if (input.late === false)
       where.push(sql`(r.due_at IS NULL OR r.due_at >= ${now} OR r.state IN ('done', 'dropped'))`);
@@ -4312,10 +4322,14 @@ const make = Effect.gen(function* () {
                   : sql`r.state IN ('done', 'dropped'), r.due_at IS NULL, r.due_at,
                   ${moneyDay(sql)} DESC, r.created_at DESC, r.key`;
         const viewer = queryViewer(input);
-        const extra =
+        const seen =
           viewer === undefined || TEAM_LIST_RESERVED.includes(list)
             ? sql``
             : sql`, ${listMoneySeenBy(sql, viewer)} AS "listMoneyVisible"`;
+        const extra =
+          input.invoiceDue === undefined
+            ? seen
+            : sql`${seen}${invoiceDayColumns(sql, input.invoiceDue === "terms")}`;
         const rows = yield* sql<RecordRow>`${selectRecords(sql, extra)} WHERE ${filter}
           ORDER BY ${order}
           LIMIT ${limit} OFFSET ${Math.max(input.offset ?? 0, 0)}`;

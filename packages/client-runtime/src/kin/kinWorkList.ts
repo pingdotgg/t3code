@@ -135,8 +135,8 @@ export function createKinPagedList<
     page: { readonly limit: number; readonly cursor?: string },
   ) => Promise<AtomCommandResult<Page, unknown>>;
   /**
-   * A page the list took, as it takes it, so what came beside it shows with its rows; null when
-   * the host refused the read, so nothing beside the rows outlives them.
+   * A page the list took, told in the same step its rows are shown, so what came beside it is
+   * never newer or older than they are; null when the host refused a read, as the rows go too.
    */
   readonly took?: (filter: Filter, cursor: string | undefined, page: Page | null) => void;
   /** What makes two rows the same one. */
@@ -184,6 +184,14 @@ export function createKinPagedList<
     options.onChange(state);
   };
 
+  /** Nothing held stands: a refusal means the rows are no longer theirs, nor their figures. */
+  const refused = (filter: Filter, from: string | undefined, failed: unknown) => {
+    if (kinWorkDenied(failed)) options.took?.(filter, from, null);
+    shownFor = null;
+    cursor = null;
+    set({ ...emptyState<Filter, Row>(state.filter), loading: false, failed });
+  };
+
   const afterRead = () => {
     running = false;
     const seen = announced;
@@ -202,6 +210,8 @@ export function createKinPagedList<
     let next: string | null = null;
     let seq: number | null = null;
     let total = 0;
+    // What came beside each page, told only once its rows are the ones shown.
+    const pages: Array<readonly [string | undefined, Page]> = [];
     do {
       const from = next ?? undefined;
       const result = await options.read(filter, {
@@ -211,18 +221,14 @@ export function createKinPagedList<
       if (mine !== generation) return;
       if (!AsyncResult.isSuccess(result)) {
         const failed = squashAtomCommandFailure(result);
-        if (kinWorkDenied(failed)) options.took?.(filter, from, null);
         // Rows read for other words can't stand in for these, so only the same filter's stay up,
-        // and only through a failure that may pass: a refusal means they are no longer theirs.
+        // with what came beside them, and only through a failure that may pass.
         if (shownFor !== null && sameFilter(shownFor, state.filter) && !kinWorkDenied(failed))
           set({ refreshing: false, stale: true });
-        else {
-          shownFor = null;
-          set({ ...emptyState<Filter, Row>(state.filter), loading: false, failed });
-        }
+        else refused(filter, from, failed);
         return afterRead();
       }
-      options.took?.(filter, from, result.value);
+      pages.push([from, result.value]);
       records = append(records, result.value.rows);
       next = result.value.nextCursor;
       total = result.value.total;
@@ -232,6 +238,7 @@ export function createKinPagedList<
     cursor = next;
     drifted = false;
     shownFor = state.filter;
+    for (const [from, page] of pages) options.took?.(filter, from, page);
     set({
       records,
       total,
@@ -338,7 +345,11 @@ export function createKinPagedList<
           more: cursor !== null,
           loadingMore: false,
         });
-      } else set({ loadingMore: false, moreFailed: true });
+      } else {
+        const failed = squashAtomCommandFailure(result);
+        if (kinWorkDenied(failed)) refused(state.filter, from, failed);
+        else set({ loadingMore: false, moreFailed: true });
+      }
       afterRead();
     },
     /** Reads again now: the retry after a failure, and pull to refresh. */

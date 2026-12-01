@@ -755,3 +755,100 @@ describe("kinPeoplePicker", () => {
     ]);
   });
 });
+
+// The re-check's pager probes (recheck-money-lists.md, finding 2).
+describe("a list's pages and their figures", () => {
+  function reviewPager() {
+    const waiting: Array<(result: AtomCommandResult<KinWorkListResult, unknown>) => void> = [];
+    const took: Array<[string, number | null]> = [];
+    const entries = createKinListEntries({
+      initial: { text: "" },
+      sameFilter: (a, b) => a.text === b.text,
+      query: (filter) => ({ orgId, list: "invoices", text: filter.text, partyTotals: true }),
+      read: () => new Promise((resolve) => waiting.push(resolve)),
+      onChange: () => {},
+      schedule: () => () => {},
+      rows: () => null,
+      took: (_input, filter, value) => took.push([filter.text, value?.seq ?? null]),
+    });
+    const answer = (index: number, value: KinWorkListResult | null) =>
+      waiting[index]!(
+        value === null
+          ? AsyncResult.failure(
+              Cause.fail(new KinChatError({ reason: "not_allowed", message: "Not yours." })),
+            )
+          : AsyncResult.success(value),
+      );
+    const flush = async () => {
+      for (let i = 0; i < 8; ++i) await Promise.resolve();
+    };
+    return { entries, answer, took, flush, waiting };
+  }
+
+  it("drops a success after a newer success, after refusal, and after a filter change", async () => {
+    const { entries, answer, took, flush } = reviewPager();
+    entries.start();
+    entries.refresh();
+    answer(1, page(2, 1, 1, 2));
+    await flush();
+    answer(0, page(1, 1, 1, 1));
+    await flush();
+    expect(took).toEqual([["", 2]]);
+    entries.refresh();
+    entries.refresh();
+    answer(3, null);
+    await flush();
+    answer(2, page(1, 1, 1, 3));
+    await flush();
+    expect(took).toEqual([
+      ["", 2],
+      ["", null],
+    ]);
+    expect(entries.getState().records).toEqual([]);
+    entries.refresh();
+    entries.setFilter({ text: "only this client" });
+    answer(5, page(2, 1, 1, 6));
+    await flush();
+    answer(4, page(1, 1, 1, 5));
+    await flush();
+    expect(took).toEqual([
+      ["", 2],
+      ["", null],
+      ["only this client", 6],
+    ]);
+    expect(entries.getState().records.map((row) => row.key)).toEqual(["W-2"]);
+  });
+
+  it("a refused next page clears the held rows and their figures together", async () => {
+    const { entries, answer, took, flush } = reviewPager();
+    entries.start();
+    answer(0, page(1, 50, 51, 1));
+    await flush();
+    const more = entries.loadMore();
+    answer(1, null);
+    await more;
+    expect([took, entries.getState().records.length]).toEqual([
+      [
+        ["", 1],
+        ["", null],
+      ],
+      0,
+    ]);
+  });
+
+  it("a refresh over several pages publishes its figures only when its rows commit", async () => {
+    const { entries, answer, took, flush, waiting } = reviewPager();
+    entries.start();
+    answer(0, page(1, 50, 51, 1));
+    await flush();
+    const more = entries.loadMore();
+    answer(1, page(51, 1, 51, 1));
+    await more;
+    expect(entries.getState().seq).toBe(1);
+    entries.refresh();
+    answer(2, page(1, 50, 52, 2));
+    await flush();
+    expect(waiting).toHaveLength(4);
+    expect([entries.getState().seq, took.at(-1)?.[1]]).toEqual([1, 1]);
+  });
+});

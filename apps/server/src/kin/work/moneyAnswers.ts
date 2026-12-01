@@ -823,6 +823,7 @@ export const recentMoney = Effect.fn("KinMoneyAnswers.recent")(function* (
         day: dayIn(row.at, zone),
         state:
           row.state === "done" || row.state === "dropped" ? BANK_STATE[row.state] : "unexplained",
+        direction: direction ?? "unknown",
       } as const;
     });
   }

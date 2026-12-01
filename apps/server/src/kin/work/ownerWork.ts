@@ -471,8 +471,14 @@ export const list = Effect.fn("KinWork.list")(function* (
   input: KinWorkListInput,
   connection?: CodingAgentConnection,
 ) {
-  if (connection === undefined)
-    return yield* listAs(yield* viewerOf(people, input.orgId), input, { orAlsoOn: true });
+  if (connection === undefined) {
+    const viewer = yield* viewerOf(people, input.orgId);
+    // A client's terms are the owner level's: a teammate's invoice falls due by its own date only.
+    return yield* listAs(viewer, input, {
+      orAlsoOn: true,
+      ...(input.list === "invoices" ? { invoiceDue: viewer.teammate ? "stored" : "terms" } : {}),
+    });
+  }
   const held: KinWorkListInput = {
     orgId: input.orgId,
     owner: { _tag: "person", personId: connection.personId },
@@ -507,7 +513,7 @@ export const listSeen = Effect.fn("KinWork.listSeen")(function* (
 const listAs = Effect.fn("KinWork.listAs")(function* (
   viewer: Viewer,
   input: KinWorkListInput,
-  internal: Pick<QueryInput, "order" | "withoutSensitive" | "orAlsoOn"> = {},
+  internal: Pick<QueryInput, "order" | "withoutSensitive" | "orAlsoOn" | "invoiceDue"> = {},
 ) {
   // A task's amount is the owner's, so sums and money filters over tasks are too.
   if (
@@ -595,6 +601,7 @@ const listAs = Effect.fn("KinWork.listAs")(function* (
     ...(input.repo === undefined ? {} : { repo: input.repo }),
     ...(input.text === undefined ? {} : { text: input.text }),
     ...(viewer.teammate ? { team: viewer.person.personId } : {}),
+    ...(internal.invoiceDue === undefined ? {} : { invoiceDue: internal.invoiceDue }),
     at,
   };
   const byMove = input.byMove === true && (input.list === undefined || input.list === "work");
@@ -752,17 +759,22 @@ const partyTotalsOf = Effect.fn("KinWork.partyTotals")(function* (
     true,
   );
   const overdue = new Map((late.groups ?? []).map((group) => [group.group, group.owed ?? []]));
-  const shown = (owed.groups ?? []).slice(0, PARTIES_SHOWN);
-  const omitted = (owed.groups ?? []).length - shown.length;
+  // The cap and its count are of named clients; entries with none are one bucket of their own.
+  const named = (owed.groups ?? []).filter((group) => group.group !== null);
+  const shown = [
+    ...named.slice(0, PARTIES_SHOWN),
+    ...(owed.groups ?? []).filter((group) => group.group === null),
+  ];
+  const omitted = named.length - Math.min(named.length, PARTIES_SHOWN);
   const ids = shown.flatMap((group) => (group.group === null ? [] : [group.group]));
   const sql = yield* SqlClient.SqlClient;
-  const named =
+  const titled =
     ids.length === 0
       ? []
       : yield* sql<{ id: string; key: string; title: string }>`SELECT record_id AS id, key, title
           FROM kin_records WHERE org_id = ${orgId} AND record_id IN ${sql.in(ids)}
           ORDER BY record_id`.pipe(workFailure);
-  const refs = new Map(named.map((one) => [one.id, { key: one.key, title: one.title }]));
+  const refs = new Map(titled.map((one) => [one.id, { key: one.key, title: one.title }]));
   const parties = shown.flatMap((group) => {
     const party = group.group === null ? null : refs.get(group.group);
     if (party === undefined) return [];
@@ -793,12 +805,18 @@ const invoiceDaysOf = (rows: ReadonlyArray<RecordRow>, shown: ReadonlySet<string
         ? iso(row.invoiceDueAt)
         : undefined;
     const paidOn = row.paidOn ?? undefined;
-    if (dueAt === undefined && paidOn === undefined) return [];
+    const credited =
+      row.state === "done" &&
+      paidOn === undefined &&
+      row.paidOn !== undefined &&
+      (row.credited ?? 0) > 0;
+    if (dueAt === undefined && paidOn === undefined && !credited) return [];
     return [
       {
         key: row.key,
         ...(dueAt === undefined ? {} : { dueAt }),
         ...(paidOn === undefined ? {} : { paidOn }),
+        ...(credited ? { credited: true as const } : {}),
       },
     ];
   });
