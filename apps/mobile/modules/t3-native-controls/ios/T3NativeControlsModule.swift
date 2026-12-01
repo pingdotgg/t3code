@@ -69,6 +69,15 @@ public final class T3NativeControlsModule: Module {
       try T3DpopKeys.sign(privateKey: privateKey, signingInput: signingInput)
     }
 
+    // On the JS thread: a launch connect signs before the UI modules load. P-256 is well under 1 ms.
+    Function("dpopKeyMatchesSync") { (privateKey: Data, publicKey: Data) -> Bool in
+      try T3DpopKeys.matches(privateKey: privateKey, publicKey: publicKey)
+    }
+
+    Function("signDpopSync") { (privateKey: Data, signingInput: Data) -> Data in
+      try T3DpopKeys.sign(privateKey: privateKey, signingInput: signingInput)
+    }
+
     AsyncFunction("presentVideo") { (url: URL, title: String, sourceIdentifier: String, identifier: String, promise: Promise) in
       try self.presentVideo(
         url: url,
