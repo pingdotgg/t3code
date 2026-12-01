@@ -103,7 +103,7 @@ function PdfDocument(props: {
   );
 }
 
-// Keep signed URL renewals from reloading the same revision; a retry takes the latest URL.
+// Keep signed URL renewals from reloading the same revision.
 function PdfDocumentRevision(props: {
   src: string;
   title: string;
@@ -113,7 +113,7 @@ function PdfDocumentRevision(props: {
   threadRef: ScopedThreadRef | undefined;
   actions?: ReactNode;
 }) {
-  const [src, setSrc] = useState(props.src);
+  const [src] = useState(props.src);
   const openLink = useOpenLink(props.threadRef);
   // The Electron shell does not enable PDF plugins. WebKit embeds on iOS
   // expose only the first page, even when pdfViewerEnabled reports support.
@@ -132,12 +132,11 @@ function PdfDocumentRevision(props: {
   ) : (
     <Suspense fallback={<FileSurfaceLoading />}>
       <PdfViewer
-        src={src}
+        src={props.src}
         title={props.title}
         positionKey={props.positionKey}
         initialView={props.initialView}
         onViewChange={props.onViewChange}
-        onRetry={() => setSrc(props.src)}
         onOpenLink={(url, event) => {
           void openLink(url, { event }).catch((cause: unknown) => console.error(cause));
         }}
