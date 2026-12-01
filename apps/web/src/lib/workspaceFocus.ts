@@ -5,7 +5,7 @@ import { dismissContextMenu } from "../contextMenuFallback";
 import { findLayoutTab, selectFocusedTab } from "../layout/layoutModel";
 import { selectIntendedLayout, useLayoutStore } from "../layout/layoutStore";
 import { layoutRoutePage } from "../layout/pageNavigation";
-import { isWorkspaceTabPageKind } from "../layout/pageRegistry";
+import { isWorkspaceTabPageKind } from "../layout/pageRoutes";
 import { useRightPanelStore } from "../rightPanelStore";
 
 const AREA_SELECTOR = "[data-workspace-area]";

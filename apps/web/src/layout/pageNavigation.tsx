@@ -9,21 +9,21 @@ import {
   type LayoutTabDestination,
 } from "./layoutModel";
 import { useLayoutStore } from "./layoutStore";
-import { WORKSPACE_PAGE_REGISTRY, WORKSPACE_TAB_PAGE_KINDS, workspacePage } from "./pageRegistry";
+import { WORKSPACE_PAGE_ROUTES, WORKSPACE_TAB_PAGE_KINDS, workspacePageRoute } from "./pageRoutes";
 
-/** The page tab a URL shows in the layout. Settings and Usage open as modals over it instead. */
+/** The page tab a URL shows in the layout. Settings and Usage open as modals over the layout instead. */
 export function layoutRoutePage(location: {
   pathname: string;
   href: string;
 }): LayoutPageContent | null {
   const kind = WORKSPACE_TAB_PAGE_KINDS.find(
-    (tabKind) => WORKSPACE_PAGE_REGISTRY[tabKind].path === location.pathname,
+    (tabKind) => WORKSPACE_PAGE_ROUTES[tabKind].path === location.pathname,
   );
   return kind ? { kind, href: location.href } : null;
 }
 
 export function layoutPageHref(content: LayoutPageContent): string {
-  const page = workspacePage(content.kind);
+  const page = workspacePageRoute(content.kind);
   const url = new URL(content.href ?? page.defaultHref(), "http://t3.invalid");
   if (page.opensAs === "modal" || !page.keepsPaneParam) url.searchParams.delete("pane");
   return `${url.pathname}${url.search}${url.hash}`;
@@ -59,7 +59,7 @@ export function useLayoutPageLocation(): {
 export function useOpenLayoutPage() {
   const navigate = useNavigate();
   return (kind: LayoutPageKind, destination?: LayoutTabDestination, replaceTabId?: string) => {
-    if (workspacePage(kind).opensAs === "modal") {
+    if (workspacePageRoute(kind).opensAs === "modal") {
       return navigate({ href: layoutPageHref({ kind }) }).then(() => {
         if (replaceTabId) useLayoutStore.getState().closeTab(replaceTabId);
       });

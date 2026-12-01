@@ -34,7 +34,7 @@ import {
 import { readThreadLineage } from "../state/entities";
 import type { ThreadRouteTarget } from "../threadRoutes";
 import { useLayoutStore } from "./layoutStore";
-import { isWorkspaceTabPageKind, WORKSPACE_PAGE_REGISTRY } from "./pageRegistry";
+import { isWorkspaceTabPageKind, WORKSPACE_PAGE_ROUTES } from "./pageRoutes";
 import { followLayoutCompanions, restoreThreadSidePaneFill } from "./openRules";
 import type { LauncherSurfaceKind } from "../components/SurfaceLauncher";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
@@ -158,7 +158,7 @@ function rememberClosedPage(
   if (!isLayoutPageContent(content) || !isWorkspaceTabPageKind(content.kind)) return;
   useClosedViewStore.getState().remember({
     kind: "page",
-    threadRef: WORKSPACE_PAGE_REGISTRY[content.kind].closedViewRef,
+    threadRef: WORKSPACE_PAGE_ROUTES[content.kind].closedViewRef,
     page: content.kind,
     ...(content.href === undefined ? {} : { href: content.href }),
     paneId: location.pane.id,

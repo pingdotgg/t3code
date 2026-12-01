@@ -60,7 +60,7 @@ import { selectFocusedTab } from "../layout/layoutModel";
 import { useLayoutStore } from "../layout/layoutStore";
 import { isLayoutDragActive } from "../layout/layoutDrag";
 import { layoutRoutePage } from "../layout/pageNavigation";
-import { isWorkspaceTabPageKind } from "../layout/pageRegistry";
+import { isWorkspaceTabPageKind } from "../layout/pageRoutes";
 import { isModalDialogOpen } from "../lib/modalDialog";
 import { SidebarChromeBrand, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
