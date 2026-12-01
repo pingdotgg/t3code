@@ -272,12 +272,14 @@ export function cancelPreparingComposerImages(targetKey: string): void {
 /**
  * Holds a send made while the target still has images compressing, and runs it once they finish,
  * so the turn includes them. Returns false when nothing is compressing and the caller should send.
+ * A change to `revision` (the content the send would carry) drops the held send.
  */
-export function useSubmitAfterPreparingImages(targetKey: string, blocked = false) {
+export function useSubmitAfterPreparingImages(targetKey: string, blocked = false, revision = "") {
   const preparing = usePreparingComposerImages(targetKey);
   const pendingRef = useRef<{
     readonly targetKey: string;
     readonly cancelGeneration: number;
+    readonly revision: string;
     readonly submit: () => void;
   } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends only after the render where the compressed images joined the draft
@@ -286,6 +288,7 @@ export function useSubmitAfterPreparingImages(targetKey: string, blocked = false
     if (!pending) return;
     if (
       pending.targetKey !== targetKey ||
+      pending.revision !== revision ||
       pending.cancelGeneration !== (cancelGenerations.get(targetKey) ?? 0)
     ) {
       pendingRef.current = null;
@@ -295,12 +298,13 @@ export function useSubmitAfterPreparingImages(targetKey: string, blocked = false
     pendingRef.current = null;
     // After the composer's later effects have synced its draft refs to this render.
     queueMicrotask(pending.submit);
-  }, [preparing, targetKey, blocked]);
+  }, [preparing, targetKey, blocked, revision]);
   return useStableCallback((submit: () => void) => {
     if (countPreparingComposerImages(targetKey) === 0) return false;
     pendingRef.current = {
       targetKey,
       cancelGeneration: cancelGenerations.get(targetKey) ?? 0,
+      revision,
       submit,
     };
     return true;
