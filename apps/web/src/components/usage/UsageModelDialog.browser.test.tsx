@@ -5,7 +5,7 @@ import {
   UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
-import { Schema } from "effect";
+import { Cause, Option, Schema } from "effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -201,5 +201,46 @@ describe("UsageModelDialog", () => {
 
     registry.set(week, AsyncResult.success(summary("2026-11-24", 3)));
     await expect.element(dialog.getByRole("cell", { name: "$3.00" })).toBeVisible();
+  });
+
+  it("drops the retained window once the next window fails", async () => {
+    const { registry, month, week } = setup();
+    registry.set(month, AsyncResult.success(summary("2026-11-01", 10)));
+    const ui = (input: UsageSummaryInput) => (
+      <RegistryContext.Provider value={registry}>
+        <ModelDialogOnUsage input={input} />
+      </RegistryContext.Provider>
+    );
+    await using screen = await render(ui(window("2026-11-01")), { router: false });
+    const dialog = page.getByRole("dialog");
+    await expect.element(dialog.getByRole("cell", { name: "$10.00" })).toBeVisible();
+
+    await screen.rerender(ui(window("2026-11-24")));
+    await expect.element(dialog.getByRole("cell", { name: "$10.00" })).toBeVisible();
+
+    registry.set(week, AsyncResult.failure(Cause.fail(new Error("scan failed"))));
+    await expect.element(dialog).not.toBeInTheDocument();
+  });
+
+  it("keeps the selected window's figures when its refresh fails", async () => {
+    const { registry, month } = setup();
+    const answered = AsyncResult.success(summary("2026-11-01", 10));
+    registry.set(month, answered);
+    await using _screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <ModelDialogOnUsage input={window("2026-11-01")} />
+      </RegistryContext.Provider>,
+      { router: false },
+    );
+    const dialog = page.getByRole("dialog");
+    await expect.element(dialog.getByRole("cell", { name: "$10.00" })).toBeVisible();
+
+    registry.set(
+      month,
+      AsyncResult.failure(Cause.fail(new Error("scan failed")), {
+        previousSuccess: Option.some(answered),
+      }),
+    );
+    await expect.element(dialog.getByRole("cell", { name: "$10.00" })).toBeVisible();
   });
 });

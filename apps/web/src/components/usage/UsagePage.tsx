@@ -559,7 +559,10 @@ export function UsagePage() {
               />
             ) : shown === null ? (
               <UsageSkeleton />
-            ) : !canReadDiagnostics ? (
+            ) : !canReadDiagnostics ||
+              selectedEnvironments.every(
+                (environment) => environment.summary === null && environment.error !== null,
+              ) ? (
               <div className="space-y-2 py-12 text-center text-sm text-muted-foreground">
                 {selectedEnvironments.map((environment) => (
                   <p key={environment.environmentId}>
