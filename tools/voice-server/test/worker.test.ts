@@ -177,6 +177,35 @@ NodeTest.test("an unclear recording fails at once instead of sending guessed wor
   NodeAssert.deepEqual(sent, []);
 });
 
+NodeTest.test(
+  "a cloud-only host fails at once and tells the phone to move the recording",
+  async () => {
+    const { store, worker, add } = await harness(
+      {
+        cloudOnly: true,
+        transcribe: async () =>
+          Promise.reject(new Error("gils-voice refused with 429 cap-reached")),
+      },
+      sender(),
+    );
+    await add("job-elsewhere");
+    await worker.runNext();
+    NodeAssert.equal(store.get("job-elsewhere")?.status, "failed");
+    NodeAssert.equal(store.get("job-elsewhere")?.elsewhere, true);
+  },
+);
+
+NodeTest.test("a host with whisper.cpp keeps retrying a failed transcription itself", async () => {
+  const { store, worker, add } = await harness(
+    { transcribe: async () => Promise.reject(new Error("every engine failed")) },
+    sender(),
+  );
+  await add("job-retries");
+  await worker.runNext();
+  NodeAssert.equal(store.get("job-retries")?.status, "queued");
+  NodeAssert.equal(store.get("job-retries")?.elsewhere, undefined);
+});
+
 NodeTest.test("sending retries while T3 is down, then gives up with the words kept", async () => {
   let online = false;
   const sent: string[] = [];

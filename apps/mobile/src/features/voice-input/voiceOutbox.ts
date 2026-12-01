@@ -87,6 +87,8 @@ export type VoiceJob = {
   /** Missing from services older than the hand-over. */
   readonly mode?: "draft" | "send";
   readonly steer?: boolean;
+  /** Failed there, but another voice server may still do it (the cloud past its daily cap). */
+  readonly elsewhere?: boolean;
 };
 
 export type VoiceOutboxPhase = "recording" | "uploading" | "processing" | "no-speech" | "failed";
@@ -239,6 +241,11 @@ export type VoiceHandoffTarget = {
   readonly ownerKey: string;
   /** Whose voice service takes the recording. */
   readonly environmentId: string;
+  /**
+   * Where the thread lives when that is not `environmentId`: the service there (the cloud) only
+   * transcribes, and the phone sends the words.
+   */
+  readonly threadEnvironmentId?: string;
   /** Null for a draft without a thread yet; such recordings can only return to the draft. */
   readonly threadId: string | null;
   /** The service only sends text, so attachments have to leave through the composer. */
@@ -390,6 +397,10 @@ export class VoiceOutbox {
         error: null,
         createdAt: this.dependencies.now(),
         environmentId: target.environmentId,
+        ...(target.threadEnvironmentId !== undefined &&
+        target.threadEnvironmentId !== target.environmentId
+          ? { threadEnvironmentId: target.threadEnvironmentId }
+          : {}),
       });
     };
     return {
@@ -575,7 +586,9 @@ export class VoiceOutbox {
         ?.retry(id)
         .catch(() => {});
       this.lastChange.delete(id);
-      await this.persist({ ...item, phase: "processing", error: null });
+      // Asked again by the user, so every host gets another turn after this one.
+      const { triedEnvironmentIds: _, ...again } = item;
+      await this.persist({ ...again, phase: "processing", error: null });
       this.schedulePoll();
     });
   }
@@ -790,6 +803,10 @@ export class VoiceOutbox {
           uploadingSince: this.dependencies.now(),
         });
       }
+      return;
+    }
+    // The cloud past its cap, say: a host with its own whisper may still do it.
+    if (job.status === "failed" && job.elsewhere === true && (await this.moveOn(item, client))) {
       return;
     }
     if (job.status === "failed") {
@@ -1033,17 +1050,20 @@ export class VoiceOutbox {
     item: VoiceOutboxItem,
     client: VoiceServerClient | null,
   ): Promise<void> {
+    if (item.environmentId === undefined || !this.isStuck(item)) return;
+    if (!(await this.moveOn(item, client))) await this.failIfHung(item);
+  }
+
+  /** False when every connected host had the recording already, so it stays where it is. */
+  private async moveOn(item: VoiceOutboxItem, client: VoiceServerClient | null): Promise<boolean> {
     const from = item.environmentId;
-    if (from === undefined || !this.isStuck(item)) return;
+    if (from === undefined) return false;
     const tried = new Set([...(item.triedEnvironmentIds ?? []), from]);
     const next = this.dependencies.availableEnvironments().find((id) => !tried.has(id));
-    if (next === undefined) {
-      await this.failIfHung(item);
-      return;
-    }
+    if (next === undefined) return false;
     // A host that answers is told first; one already sending keeps the recording.
     if (client && item.phase === "processing") {
-      if ((await client.claim(item.id).catch(() => null)) === "too-late") return;
+      if ((await client.claim(item.id).catch(() => null)) === "too-late") return true;
     }
     const moved: VoiceOutboxItem = {
       ...item,
@@ -1062,6 +1082,7 @@ export class VoiceOutbox {
     // Rewrites the upload metadata: the new host must not send into a thread it does not have.
     await this.dependencies.store.adoptAudio(moved);
     await this.upload(moved);
+    return true;
   }
 
   private isStuck(item: VoiceOutboxItem): boolean {

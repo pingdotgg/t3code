@@ -9,6 +9,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
 import { createVoiceInputTarget } from "./voiceInputSession";
+import { CLOUD_VOICE_ID } from "./voiceAccess";
 import { chooseVoiceEnvironment, voiceOutbox } from "./voiceOutboxRuntime";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
@@ -69,10 +70,11 @@ export function useVoiceInputController(input: {
     const environmentId = serverTarget
       ? chooseVoiceEnvironment(String(serverTarget.environmentId))
       : null;
-    // Only the service's own environment can receive a message from it; another one transcribes
-    // into the draft and the phone sends.
+    // Only the service's own environment can receive a message from it; another host transcribes
+    // into the draft and the phone sends. The cloud keeps the thread: the phone sends its words.
+    const viaCloud = environmentId === CLOUD_VOICE_ID;
     const threadId =
-      serverTarget && environmentId === String(serverTarget.environmentId)
+      serverTarget && (viaCloud || environmentId === String(serverTarget.environmentId))
         ? serverTarget.threadId
         : null;
     const handoff =
@@ -80,6 +82,7 @@ export function useVoiceInputController(input: {
         ? voiceOutbox.createHandoff({
             ownerKey,
             environmentId,
+            ...(viaCloud ? { threadEnvironmentId: String(serverTarget.environmentId) } : {}),
             threadId,
             sendsThroughDraft: serverTarget.sendsThroughDraft,
             readDraftText: () => captured.readDraftMessage() ?? "",

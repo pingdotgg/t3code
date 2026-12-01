@@ -44,12 +44,20 @@ import {
   voiceThreadStartOf,
 } from "./voiceThreadMessages";
 import {
+  CLOUD_VOICE_ID,
   pickVoiceEnvironment,
   updateVoiceServers,
   type VoiceAccessAnswer,
   type VoiceServers,
 } from "./voiceAccess";
-import { createVoiceServerClient, readVoiceServers, writeVoiceServers } from "./voiceServer";
+import {
+  createVoiceServerClient,
+  readCloudExpiry,
+  readVoiceServers,
+  requestCloudAccess,
+  writeCloudExpiry,
+  writeVoiceServers,
+} from "./voiceServer";
 
 type VoiceClient = VoiceServerClient & VoiceLiveClient;
 
@@ -117,9 +125,13 @@ function clientFor(environmentId: string | undefined): VoiceClient | null {
 }
 
 const voiceLivePreview = new VoiceLivePreview({
-  // The preview streams to the service that will get the finished recording.
-  getClient: () =>
-    clientFor(voiceOutbox.getSnapshot().find((item) => item.phase === "recording")?.environmentId),
+  // The preview streams to the service that will get the finished recording; the cloud makes none.
+  getClient: () => {
+    const environmentId = voiceOutbox
+      .getSnapshot()
+      .find((item) => item.phase === "recording")?.environmentId;
+    return environmentId === CLOUD_VOICE_ID ? null : clientFor(environmentId);
+  },
   readAudio: readRecordedBytes,
 });
 
@@ -127,6 +139,7 @@ export const voiceOutbox = new VoiceOutbox({
   store: voiceOutboxFileStore,
   getClient: clientFor,
   renewAccess: async (environmentId) => {
+    if (environmentId === CLOUD_VOICE_ID) return renewCloudAccess({ force: true });
     const id = environmentId ?? legacyEnvironmentId;
     if (id !== null) await lookUpVoiceAccess(EnvironmentId.make(id));
   },
@@ -417,7 +430,55 @@ function lookUpVoiceAccess(environmentId: EnvironmentId): Promise<void> {
     applyServers(next);
   });
   serverWrites = write.catch(() => {});
-  return write;
+  // A host in reach is the chance to get or renew the token for the cloud.
+  return write.then(() => renewCloudAccess({ force: false }));
+}
+
+/** Renewed this long before it ends, so weeks away from every host never leave the phone without it. */
+const CLOUD_RENEW_BEFORE_MS = 30 * 86_400_000;
+let cloudExpiresAt: number | null = null;
+let cloudRenewal: Promise<void> | null = null;
+
+/**
+ * The cloud transcribes without a host, with a token a connected host asks gils-voice for. Asked
+ * once it is missing or ends within a month, or at once when the cloud refused it (`force`).
+ */
+function renewCloudAccess(options: { readonly force: boolean }): Promise<void> {
+  if (cloudRenewal) return cloudRenewal;
+  if (
+    !options.force &&
+    servers.has(CLOUD_VOICE_ID) &&
+    cloudExpiresAt !== null &&
+    cloudExpiresAt - Date.now() > CLOUD_RENEW_BEFORE_MS
+  ) {
+    return Promise.resolve();
+  }
+  const hosts = appAtomRegistry
+    .get(connectedEnvironmentIdsAtom)
+    .map((id) => servers.get(String(id)))
+    .filter((url): url is string => url !== undefined);
+  if (hosts.length === 0) return Promise.resolve();
+  cloudRenewal = (async () => {
+    for (const hostUrl of hosts) {
+      const grant = await requestCloudAccess(hostUrl, currentMessageAuthorName() ?? "").catch(
+        () => null,
+      );
+      if (!grant) continue;
+      const write = serverWrites.then(async () => {
+        const next = new Map(servers).set(CLOUD_VOICE_ID, grant.url);
+        await writeVoiceServers(next, servers, legacyEnvironmentId);
+        await writeCloudExpiry(grant.expiresAt);
+        cloudExpiresAt = grant.expiresAt;
+        applyServers(next);
+      });
+      serverWrites = write.catch(() => {});
+      await write;
+      return;
+    }
+  })().finally(() => {
+    cloudRenewal = null;
+  });
+  return cloudRenewal;
 }
 
 // A voice URL lasts a day; renewing well before keeps an offline stretch from outliving it.
@@ -482,6 +543,7 @@ export function startVoiceOutbox(): void {
   void readVoiceServers()
     .then(async (stored) => {
       legacyEnvironmentId = stored.legacyEnvironmentId;
+      cloudExpiresAt = await readCloudExpiry();
       // Written whole once: endpoint files of a migrated list do not exist yet.
       await writeVoiceServers(stored.servers, new Map(), legacyEnvironmentId);
       applyServers(stored.servers);

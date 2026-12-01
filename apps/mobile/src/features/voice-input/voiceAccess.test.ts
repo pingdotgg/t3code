@@ -37,6 +37,20 @@ describe("pickVoiceEnvironment", () => {
     ["waits for the own one when none is connected", all, "pop-os", [], "pop-os"],
     ["takes any known one for a new chat without a connection", all, null, [], "pc"],
     ["finds nothing without services", servers({}), "pc", ["pc"], null],
+    [
+      "takes the cloud first, even with the thread's own environment connected",
+      servers({ pc: "https://pc/v", cloud: "https://voice/d/t" }),
+      "pc",
+      ["pc"],
+      "cloud",
+    ],
+    [
+      "takes the cloud with no host reachable",
+      servers({ cloud: "https://voice/d/t" }),
+      "pc",
+      [],
+      "cloud",
+    ],
   ])("%s", (_name, known, thread, connected, expected) => {
     expect(pickVoiceEnvironment(known, thread, connected)).toBe(expected);
   });

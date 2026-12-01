@@ -88,6 +88,41 @@ export async function writeVoiceServers(
   // A removed service keeps its endpoint file: uploads queued for it retry once it is back.
 }
 
+const CLOUD_EXPIRY_STORAGE_KEY = "t3code.voice-cloud-expires-at";
+
+export async function readCloudExpiry(): Promise<number | null> {
+  const value = Number(await SecureStore.getItemAsync(CLOUD_EXPIRY_STORAGE_KEY));
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+export const writeCloudExpiry = (expiresAt: number) =>
+  SecureStore.setItemAsync(CLOUD_EXPIRY_STORAGE_KEY, String(expiresAt));
+
+/**
+ * Asks a host's voice service for a cloud token: the URL it answers works like a voice service,
+ * with the token in its path. Null from a host whose service is older than the cloud.
+ */
+export async function requestCloudAccess(
+  hostUrl: string,
+  label: string,
+): Promise<{ readonly url: string; readonly expiresAt: number } | null> {
+  const response = await fetchAnswer(`${hostUrl}/v1/cloud`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ label }),
+  });
+  if (!response.ok) return null;
+  const body = (await response.json().catch(() => null)) as {
+    readonly url?: unknown;
+    readonly expiresAt?: unknown;
+  } | null;
+  return typeof body?.url === "string" &&
+    body.url.startsWith("https://") &&
+    typeof body.expiresAt === "number"
+    ? { url: body.url, expiresAt: body.expiresAt }
+    : null;
+}
+
 /** A busy host may take the connection and never answer; the outbox must not wait on it. */
 const ANSWER_TIMEOUT_MS = 10_000;
 

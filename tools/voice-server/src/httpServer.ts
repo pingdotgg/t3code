@@ -10,6 +10,7 @@ import {
   type JobStore,
   type SendTarget,
 } from "./jobStore.ts";
+import type { CloudGrant } from "./cloudGrant.ts";
 import type { ProgressTracker } from "./progress.ts";
 
 const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
@@ -42,6 +43,8 @@ export type HttpOptions = {
   readonly now?: () => number;
   readonly log?: (message: string) => void;
   readonly progress?: ProgressTracker;
+  /** Gets the phone a token for gils-voice, so it transcribes there without a host; see cloudGrant.ts. */
+  readonly cloudGrant?: (label: string) => Promise<CloudGrant>;
 };
 
 const sha256 = (value: string) => NodeCrypto.createHash("sha256").update(value).digest();
@@ -112,6 +115,7 @@ function publicJob({ store, progress, now }: HttpOptions, job: Job) {
       ? Math.max(0, Math.ceil((job.nextAttemptAt - (now ?? Date.now)()) / 1000))
       : null,
     speaker: job.speaker ?? null,
+    ...(job.status === "failed" && job.elsewhere ? { elsewhere: true } : {}),
   };
 }
 
@@ -268,6 +272,23 @@ export function createHttpServer(options: HttpOptions): NodeHttp.Server {
       sendJson(response, 200, { environmentId: options.environmentId });
       return;
     }
+    if (request.method === "POST" && pathname === "/v1/cloud") {
+      const body = await readBody(request, MAX_META_BYTES);
+      if (!options.cloudGrant) return sendJson(response, 404, { error: "not-found" });
+      let label = "";
+      try {
+        const value = JSON.parse(body?.toString("utf8") || "{}") as { readonly label?: unknown };
+        if (typeof value.label === "string") label = value.label;
+      } catch {
+        // A label is only for the device list.
+      }
+      try {
+        return sendJson(response, 200, await options.cloudGrant(label));
+      } catch (error) {
+        options.log?.(`cloud grant failed: ${String(error)}`);
+        return sendJson(response, 502, { error: "cloud-grant-failed" });
+      }
+    }
     const liveId = /^\/v1\/live\/([^/]+)$/.exec(pathname)?.[1];
     if (request.method === "PUT" && liveId && isValidJobId(liveId)) {
       return receiveLiveAudio(request, response, liveId, searchParams, options);
@@ -361,7 +382,13 @@ export function createHttpServer(options: HttpOptions): NodeHttp.Server {
         id,
         delivers
           ? { status: "sending", attempts: 0, nextAttemptAt: 0, lastError: null }
-          : { status: "queued", attempts: 0, nextAttemptAt: 0, acceptUnclear: true },
+          : {
+              status: "queued",
+              attempts: 0,
+              nextAttemptAt: 0,
+              acceptUnclear: true,
+              elsewhere: false,
+            },
         now,
       );
       options.onJobCreated();

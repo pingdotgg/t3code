@@ -1,7 +1,13 @@
 /** What a connected environment said about its voice service; "unknown" when it could not say. */
 export type VoiceAccessAnswer = { readonly url: string } | { readonly url: null } | "unknown";
 
-/** Voice endpoints by environment id: every host runs its own voice service. */
+/**
+ * The gils-voice Worker, kept among the voice servers under this id. It transcribes without any
+ * host, so it goes first; it never sends into a thread, so the phone sends its words.
+ */
+export const CLOUD_VOICE_ID = "cloud";
+
+/** Voice endpoints by environment id (plus the cloud): every host runs its own voice service. */
 export type VoiceServers = ReadonlyMap<string, string>;
 
 /**
@@ -25,16 +31,16 @@ export function updateVoiceServers(
 }
 
 /**
- * Where a recording goes. The thread's own environment first: its service then sends the message
- * itself, on the machine that runs the thread. Otherwise any other connected environment with a
- * voice service transcribes it, and the phone sends the words. A known but unconnected service is
- * the last resort: the upload waits for it in the background.
+ * Where a recording goes: the cloud first, and the hosts when it refuses one (see the outbox).
+ * Then the thread's own environment, whose service sends the message itself; then any connected
+ * one, and the phone sends the words; a known but unconnected service last, uploading later.
  */
 export function pickVoiceEnvironment(
   servers: VoiceServers,
   threadEnvironmentId: string | null,
   connectedEnvironmentIds: ReadonlyArray<string>,
 ): string | null {
+  if (servers.has(CLOUD_VOICE_ID)) return CLOUD_VOICE_ID;
   const connected = connectedEnvironmentIds.filter((id) => servers.has(id));
   if (threadEnvironmentId !== null && connected.includes(threadEnvironmentId)) {
     return threadEnvironmentId;

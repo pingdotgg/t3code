@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { fits, parseCap, shortfall, utcDay, validSeconds } from "./domain/budget.ts";
-import { toRecognition } from "./domain/recognition.ts";
+import { toRecognition, type Recognition } from "./domain/recognition.ts";
 import {
   EMPTY,
   parseAuthor,
@@ -9,6 +9,26 @@ import {
   type Vocabulary,
 } from "./domain/vocabulary.ts";
 import { bearerToken, parseHostTokens, type HostToken } from "./domain/hostTokens.ts";
+import {
+  DEVICE_TOKEN_TTL_MS,
+  newDeviceToken,
+  parseDeviceLabel,
+  splitDevicePath,
+} from "./domain/devices.ts";
+import {
+  estimatedSeconds,
+  isValidJobId,
+  JOB_KEPT_MS,
+  MAX_DIRECT_AUDIO_BYTES,
+  publicJob,
+  REFUSAL_MESSAGES,
+  splitUpload,
+  STALE_TRANSCRIPTION_MS,
+  UNCLEAR_MESSAGE,
+  type CloudJob,
+  type Refusal,
+} from "./domain/jobs.ts";
+import { finishTranscript } from "./domain/transcript.ts";
 
 interface Env {
   AI?: Ai;
@@ -43,6 +63,186 @@ export class Ledger extends DurableObject<Env> {
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS vocabulary (
       revision INTEGER PRIMARY KEY, prompt TEXT NOT NULL, corrections TEXT NOT NULL,
       author TEXT NOT NULL, saved_at INTEGER NOT NULL)`);
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS devices (
+      id TEXT PRIMARY KEY, hash TEXT NOT NULL UNIQUE, label TEXT NOT NULL, host TEXT NOT NULL,
+      created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, revoked_at INTEGER)`);
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS jobs (
+      device_id TEXT NOT NULL, id TEXT NOT NULL, status TEXT NOT NULL, transcript TEXT,
+      held_transcript TEXT, speaker TEXT, last_error TEXT, elsewhere INTEGER NOT NULL DEFAULT 0,
+      audio_seconds REAL NOT NULL, started_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+      PRIMARY KEY (device_id, id))`);
+  }
+
+  createDevice(hash: string, label: string, host: string, now: number) {
+    const id = crypto.randomUUID();
+    const expiresAt = now + DEVICE_TOKEN_TTL_MS;
+    this.ctx.storage.sql.exec(
+      `INSERT INTO devices (id, hash, label, host, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)`,
+      id,
+      hash,
+      label,
+      host,
+      now,
+      expiresAt,
+    );
+    // Expired tokens are of no use; revoked ones stay a month so the list shows what happened.
+    this.ctx.storage.sql.exec(
+      `DELETE FROM devices WHERE expires_at < ?1 OR revoked_at < ?1 - 30 * 86400000`,
+      now,
+    );
+    return { id, expiresAt };
+  }
+
+  devices() {
+    return this.ctx.storage.sql
+      .exec<{
+        id: string;
+        label: string;
+        host: string;
+        created_at: number;
+        expires_at: number;
+        revoked_at: number | null;
+      }>(
+        `SELECT id, label, host, created_at, expires_at, revoked_at FROM devices ORDER BY created_at`,
+      )
+      .toArray()
+      .map((row) => ({
+        id: row.id,
+        label: row.label,
+        issuedBy: row.host,
+        createdAt: row.created_at,
+        expiresAt: row.expires_at,
+        revokedAt: row.revoked_at,
+      }));
+  }
+
+  revokeDevice(id: string, now: number): boolean {
+    const changed = this.ctx.storage.sql.exec(
+      `UPDATE devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`,
+      now,
+      id,
+    ).rowsWritten;
+    this.ctx.storage.sql.exec(`DELETE FROM jobs WHERE device_id = ?`, id);
+    return changed > 0;
+  }
+
+  deviceFor(hash: string, now: number): string | null {
+    const row = this.ctx.storage.sql
+      .exec<{ id: string }>(
+        `SELECT id FROM devices WHERE hash = ? AND revoked_at IS NULL AND expires_at > ?`,
+        hash,
+        now,
+      )
+      .toArray()[0];
+    return row?.id ?? null;
+  }
+
+  job(deviceId: string, id: string): CloudJob | null {
+    const row = this.ctx.storage.sql
+      .exec<{
+        id: string;
+        status: CloudJob["status"];
+        transcript: string | null;
+        held_transcript: string | null;
+        speaker: string | null;
+        last_error: string | null;
+        elsewhere: number;
+        audio_seconds: number;
+        started_at: number;
+      }>(`SELECT * FROM jobs WHERE device_id = ? AND id = ?`, deviceId, id)
+      .toArray()[0];
+    return row
+      ? {
+          id: row.id,
+          status: row.status,
+          transcript: row.transcript,
+          heldTranscript: row.held_transcript,
+          speaker: row.speaker,
+          lastError: row.last_error,
+          elsewhere: row.elsewhere === 1,
+          audioSeconds: row.audio_seconds,
+          startedAt: row.started_at,
+        }
+      : null;
+  }
+
+  /**
+   * Starts a transcription unless one runs or ran already: a retried upload gets that job. A run
+   * that never ended (its request died) counts as gone after a while, so the upload redoes it.
+   */
+  beginJob(
+    deviceId: string,
+    id: string,
+    speaker: string | null,
+    audioSeconds: number,
+    now: number,
+  ): { readonly started: boolean; readonly job: CloudJob } {
+    const existing = this.job(deviceId, id);
+    if (
+      existing &&
+      (existing.status !== "transcribing" || now - existing.startedAt < STALE_TRANSCRIPTION_MS)
+    ) {
+      return { started: false, job: existing };
+    }
+    this.ctx.storage.sql.exec(`DELETE FROM jobs WHERE updated_at < ?`, now - JOB_KEPT_MS);
+    this.ctx.storage.sql.exec(
+      `INSERT OR REPLACE INTO jobs (device_id, id, status, speaker, audio_seconds, started_at, updated_at)
+       VALUES (?, ?, 'transcribing', ?, ?, ?, ?)`,
+      deviceId,
+      id,
+      speaker,
+      audioSeconds,
+      now,
+      now,
+    );
+    return { started: true, job: this.job(deviceId, id)! };
+  }
+
+  finishJob(
+    deviceId: string,
+    id: string,
+    result: Pick<CloudJob, "status" | "transcript" | "heldTranscript" | "lastError" | "elsewhere">,
+    now: number,
+  ): CloudJob | null {
+    this.ctx.storage.sql.exec(
+      `UPDATE jobs SET status = ?, transcript = ?, held_transcript = ?, last_error = ?, elsewhere = ?,
+       updated_at = ? WHERE device_id = ? AND id = ?`,
+      result.status,
+      result.transcript,
+      result.heldTranscript,
+      result.lastError,
+      result.elsewhere ? 1 : 0,
+      now,
+      deviceId,
+      id,
+    );
+    return this.job(deviceId, id);
+  }
+
+  /** Unclear words go out as they are; any other failure is forgotten, so the phone uploads again. */
+  retryJob(deviceId: string, id: string, now: number): CloudJob | null {
+    const job = this.job(deviceId, id);
+    if (job?.status !== "failed") return job;
+    if (job.heldTranscript !== null) {
+      return this.finishJob(
+        deviceId,
+        id,
+        {
+          status: "done",
+          transcript: job.heldTranscript,
+          heldTranscript: null,
+          lastError: null,
+          elsewhere: false,
+        },
+        now,
+      );
+    }
+    this.forgetJob(deviceId, id);
+    return null;
+  }
+
+  forgetJob(deviceId: string, id: string): void {
+    this.ctx.storage.sql.exec(`DELETE FROM jobs WHERE device_id = ? AND id = ?`, deviceId, id);
   }
 
   private used(day: string): number {
@@ -176,6 +376,56 @@ async function findHost(header: string | null, env: Env): Promise<HostToken | un
   return parsed.tokens.get(await sha256(token));
 }
 
+type WhisperInput = {
+  readonly audio: string;
+  readonly seconds: number;
+  readonly language: string | undefined;
+  readonly prompt: string | undefined;
+};
+
+type WhisperResult =
+  | { readonly ok: true; readonly recognition: Recognition; readonly budget: Budget }
+  | {
+      readonly ok: false;
+      readonly error: Refusal;
+      readonly status: number;
+      readonly detail?: string;
+      readonly budget?: Budget;
+    };
+
+/** Books the seconds under the shared cap, then runs the model; both hosts and phones come here. */
+async function runWhisper(
+  env: Env,
+  ledger: DurableObjectStub<Ledger>,
+  input: WhisperInput,
+): Promise<WhisperResult> {
+  // gils-budget takes the AI binding away near the account's limit; callers then fall back.
+  if (!env.AI) return { ok: false, error: "ai-unavailable", status: 503 };
+  const day = utcDay(Date.now());
+  const cap = parseCap(env.DAILY_CAP_SECONDS);
+  const reservation = await ledger.reserve(day, input.seconds, cap);
+  if (!reservation.ok) {
+    const { ok: _, ...budget } = reservation;
+    return { ok: false, error: "cap-reached", status: 429, budget };
+  }
+  let output: unknown;
+  try {
+    output = await env.AI.run(MODEL, {
+      audio: input.audio,
+      task: "transcribe",
+      vad_filter: true,
+      ...(input.language ? { language: input.language } : {}),
+      ...(input.prompt ? { initial_prompt: input.prompt } : {}),
+    });
+  } catch (error) {
+    return { ok: false, error: "ai-failed", status: 502, detail: String(error).slice(0, 300) };
+  }
+  const recognition = toRecognition(output);
+  const extra = shortfall(input.seconds, recognition.duration);
+  if (extra > 0) await ledger.addSeconds(day, extra);
+  return { ok: true, recognition, budget: await ledger.budget(day, cap) };
+}
+
 type TranscribeBody = { audio?: unknown; seconds?: unknown; language?: unknown; prompt?: unknown };
 
 async function transcribe(
@@ -195,39 +445,196 @@ async function transcribe(
     return bad("audio");
   }
   if (!validSeconds(body.seconds)) return bad("seconds");
-  const language =
-    typeof body.language === "string" && LANGUAGE.test(body.language) ? body.language : undefined;
-  const prompt =
-    typeof body.prompt === "string" && body.prompt.trim() ? body.prompt.slice(0, 1_500) : undefined;
-  // gils-budget takes the AI binding away near the account's limit; hosts then fall back.
-  if (!env.AI) return bad("ai-unavailable", 503);
-
-  const day = utcDay(Date.now());
-  const cap = parseCap(env.DAILY_CAP_SECONDS);
-  const reservation = await ledger.reserve(day, body.seconds, cap);
-  if (!reservation.ok) return json({ error: "cap-reached", budget: reservation }, 429);
-
-  let output: unknown;
-  try {
-    output = await env.AI.run(MODEL, {
-      audio: body.audio,
-      task: "transcribe",
-      vad_filter: true,
-      ...(language ? { language } : {}),
-      ...(prompt ? { initial_prompt: prompt } : {}),
-    });
-  } catch (error) {
-    return json({ error: "ai-failed", detail: String(error).slice(0, 300) }, 502);
+  const result = await runWhisper(env, ledger, {
+    audio: body.audio,
+    seconds: body.seconds,
+    language:
+      typeof body.language === "string" && LANGUAGE.test(body.language) ? body.language : undefined,
+    prompt:
+      typeof body.prompt === "string" && body.prompt.trim()
+        ? body.prompt.slice(0, 1_500)
+        : undefined,
+  });
+  if (!result.ok) {
+    return json(
+      {
+        error: result.error,
+        ...(result.detail ? { detail: result.detail } : {}),
+        ...(result.budget ? { budget: result.budget } : {}),
+      },
+      result.status,
+    );
   }
-  const recognition = toRecognition(output);
-  const extra = shortfall(body.seconds, recognition.duration);
-  if (extra > 0) await ledger.addSeconds(day, extra);
-  return json({ ...recognition, budget: await ledger.budget(day, cap) });
+  return json({ ...result.recognition, budget: result.budget });
 }
 
-async function route(request: Request, env: Env, path: string): Promise<Response> {
+function toBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let index = 0; index < bytes.length; index += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+  }
+  return btoa(binary);
+}
+
+/** Workers AI fails now and then (t3code#145); one more try before a host takes over. */
+const WHISPER_TRIES = 2;
+
+async function transcribeUpload(
+  env: Env,
+  ledger: DurableObjectStub<Ledger>,
+  deviceId: string,
+  id: string,
+  audio: Uint8Array,
+  language: string | undefined,
+): Promise<CloudJob | null> {
+  const refuse = (error: Refusal) =>
+    ledger.finishJob(
+      deviceId,
+      id,
+      {
+        status: "failed",
+        transcript: null,
+        heldTranscript: null,
+        lastError: REFUSAL_MESSAGES[error],
+        elsewhere: true,
+      },
+      Date.now(),
+    );
+  if (audio.length > MAX_DIRECT_AUDIO_BYTES) return refuse("too-large");
+  const vocabulary = (await ledger.vocabulary()) ?? EMPTY;
+  const input = {
+    audio: toBase64(audio),
+    seconds: estimatedSeconds(audio.length),
+    language,
+    prompt: vocabulary.prompt.trim() ? vocabulary.prompt.slice(0, 1_500) : undefined,
+  };
+  let result = await runWhisper(env, ledger, input);
+  for (
+    let tries = 1;
+    !result.ok && result.error === "ai-failed" && tries < WHISPER_TRIES;
+    tries++
+  ) {
+    result = await runWhisper(env, ledger, input);
+  }
+  if (!result.ok) return refuse(result.error);
+  const finished = finishTranscript(result.recognition, vocabulary.corrections, false);
+  return ledger.finishJob(
+    deviceId,
+    id,
+    finished.kind === "words"
+      ? {
+          status: "done",
+          transcript: finished.text,
+          heldTranscript: null,
+          lastError: null,
+          elsewhere: false,
+        }
+      : {
+          status: "failed",
+          transcript: null,
+          heldTranscript: finished.text,
+          lastError: UNCLEAR_MESSAGE,
+          elsewhere: false,
+        },
+    Date.now(),
+  );
+}
+
+const JOB_PATH = /^\/v1\/jobs\/([^/]+)(\/ack|\/retry|\/claim|\/send)?$/;
+const LIVE_PATH = /^\/v1\/live\/[^/]+$/;
+
+/** A phone with its device token, speaking the job calls of a host's voice service. */
+async function deviceRoute(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  ledger: DurableObjectStub<Ledger>,
+  deviceId: string,
+  path: string,
+): Promise<Response> {
+  const method = request.method;
+  if (method === "GET" && path === "/v1/info") return json({ environmentId: "cloud" });
+  // No live preview here: the upload then always starts at the first byte.
+  if (LIVE_PATH.test(path)) return bad("not-found", 404);
+  const match = JOB_PATH.exec(path);
+  const id = match?.[1];
+  if (!id || !isValidJobId(id)) return bad("not-found", 404);
+  const action = match?.[2];
+  const now = Date.now();
+  if (method === "PUT" && !action) {
+    const length = Number(request.headers.get("content-length") ?? 0);
+    if (length > MAX_DIRECT_AUDIO_BYTES + 300 * 1024) {
+      // Read as accepted, so the phone's upload stops retrying; the job sends it to a host.
+      const begun = await ledger.beginJob(deviceId, id, null, estimatedSeconds(length), now);
+      const job = begun.started
+        ? await ledger.finishJob(
+            deviceId,
+            id,
+            {
+              status: "failed",
+              transcript: null,
+              heldTranscript: null,
+              lastError: REFUSAL_MESSAGES["too-large"],
+              elsewhere: true,
+            },
+            now,
+          )
+        : begun.job;
+      return json(publicJob(job ?? begun.job, now), 201);
+    }
+    const upload = splitUpload(new Uint8Array(await request.arrayBuffer()));
+    if (!upload) return bad("invalid-upload");
+    const begun = await ledger.beginJob(
+      deviceId,
+      id,
+      upload.meta.speaker,
+      estimatedSeconds(upload.audio.length),
+      now,
+    );
+    if (!begun.started) return json(publicJob(begun.job, now), 200);
+    const running = transcribeUpload(env, ledger, deviceId, id, upload.audio, upload.meta.language);
+    // A phone that drops the connection still finds the words when it asks again.
+    ctx.waitUntil(running.catch(() => {}));
+    const job = await running;
+    return json(publicJob(job ?? begun.job, Date.now()), 201);
+  }
+  if (method === "GET" && !action) {
+    const job = await ledger.job(deviceId, id);
+    return job ? json(publicJob(job, now)) : bad("not-found", 404);
+  }
+  if (method === "POST" && action === "/ack") {
+    await ledger.forgetJob(deviceId, id);
+    return json({ ok: true });
+  }
+  if (method === "POST" && action === "/retry") {
+    const job = await ledger.retryJob(deviceId, id, now);
+    return job ? json(publicJob(job, now)) : bad("not-found", 404);
+  }
+  // Nothing here sends a message, so there is nothing to keep from sending.
+  if (method === "POST" && action === "/claim") {
+    const job = await ledger.job(deviceId, id);
+    return job ? json(publicJob(job, now)) : bad("not-found", 404);
+  }
+  if (method === "POST" && action === "/send") return bad("not-found", 404);
+  return bad("method-not-allowed", 405);
+}
+
+async function route(request: Request, env: Env, host: HostToken, path: string): Promise<Response> {
   const ledger = env.LEDGER.get(env.LEDGER.idFromName("ledger"));
   const method = request.method;
+  if (method === "POST" && path === "/v1/devices") {
+    const token = newDeviceToken();
+    const label = parseDeviceLabel(await request.json().catch(() => null));
+    const device = await ledger.createDevice(await sha256(token), label, host.host, Date.now());
+    return json({ ...device, token }, 201);
+  }
+  if (method === "GET" && path === "/v1/devices") return json({ devices: await ledger.devices() });
+  const deviceId = /^\/v1\/devices\/([0-9a-f-]{36})$/.exec(path)?.[1];
+  if (method === "DELETE" && deviceId) {
+    return (await ledger.revokeDevice(deviceId, Date.now()))
+      ? json({ ok: true })
+      : bad("not-found", 404);
+  }
   if (method === "POST" && path === "/v1/transcribe") return transcribe(request, env, ledger);
   if (method === "GET" && path === "/v1/budget") {
     const day = utcDay(Date.now());
@@ -258,11 +665,19 @@ async function route(request: Request, env: Env, path: string): Promise<Response
 }
 
 export default {
-  async fetch(request, env): Promise<Response> {
+  async fetch(request, env, ctx): Promise<Response> {
     const path = new URL(request.url).pathname;
     if (path === "/health") return json({ ok: true });
+    const device = splitDevicePath(path);
+    if (device) {
+      const ledger = env.LEDGER.get(env.LEDGER.idFromName("ledger"));
+      const deviceId = await ledger.deviceFor(await sha256(device.token), Date.now());
+      // 401 makes the phone ask a host for a new token.
+      if (!deviceId) return bad("unauthorized", 401);
+      return deviceRoute(request, env, ctx, ledger, deviceId, device.rest);
+    }
     const host = await findHost(request.headers.get("authorization"), env);
     if (!host) return bad("unauthorized", 401);
-    return route(request, env, path);
+    return route(request, env, host, path);
   },
 } satisfies ExportedHandler<Env>;

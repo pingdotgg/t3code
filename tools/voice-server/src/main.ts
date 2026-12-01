@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import { decodeToWav, isSilent, run, T3CliSender, WhisperTranscriber } from "./adapters.ts";
 import { dataDirectory, readConfig, showsLivePreview, writeLink } from "./config.ts";
 import { CloudEngine, type Engine, engineOrder, LocalEngine } from "./engines.ts";
+import { requestCloudGrant } from "./cloudGrant.ts";
 import { createHttpServer } from "./httpServer.ts";
 import { JobStore } from "./jobStore.ts";
 import { LiveTranscriber } from "./live.ts";
@@ -100,6 +101,7 @@ async function serve(): Promise<void> {
     live,
     log,
     progress,
+    cloudGrant: (label) => requestCloudGrant(config.cloud, label),
   });
   server.requestTimeout = 0;
   server.listen(config.port, "127.0.0.1", () => {

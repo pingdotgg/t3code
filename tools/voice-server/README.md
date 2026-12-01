@@ -1,10 +1,10 @@
 # Voice server
 
-Transcribes recordings from the Android app and sends them into T3 Code threads. It runs next to T3 Code on every host and changes nothing in it: messages go out through the `t3` CLI, so a busy thread gets them as its next turn.
+Transcribes recordings from the Android app and sends them into T3 Code threads. The app sends a recording to the cloud first ([cloud/](cloud/README.md#phones)) and to a host only when the cloud cannot take it (daily cap, failure, too long) or no cloud token is there yet. It runs next to T3 Code on every host and changes nothing in it: messages go out through the `t3` CLI, so a busy thread gets them as its next turn.
 
 ## Engines
 
-`engines` in `config.json` sets the order (default `["cloud", "local"]`); a failing engine hands the recording to the next. **Only a host with an NVIDIA GPU runs `local`**: `install.sh` sets every other Linux host to `["cloud"]`, also on an existing config at each update (t3code#175: pop-os and debian-nils are too weak for it). Such a host never starts whisper-server, makes no live preview and has no transcription model; its whisper.cpp build serves only the Silero speech gate. When the cloud fails there, the job retries and ends as failed with the audio kept, like any failing transcription.
+`engines` in `config.json` sets the order (default `["cloud", "local"]`); a failing engine hands the recording to the next. **Only a host with an NVIDIA GPU runs `local`**: `install.sh` sets every other Linux host to `["cloud"]`, also on an existing config at each update (t3code#175: pop-os and debian-nils are too weak for it). Such a host never starts whisper-server, makes no live preview and has no transcription model; its whisper.cpp build serves only the Silero speech gate. When the cloud fails there, the job ends failed at once with `elsewhere: true`, and the phone moves the recording to the next connected host, so it reaches one with whisper.cpp.
 
 `"livePreview": false` in `config.json` turns the preview off on a host that runs `local` (gerrit-pc since 2026-11-29: the cloud is enough, whisper should run only when the cloud fails). The phone still streams the audio, so the final upload stays short, but no preview text comes back and nothing warms whisper-server up; it starts only when the local engine takes a recording.
 
@@ -34,6 +34,8 @@ Both copy the service to `~/.t3-voice/app`, write `~/.t3-voice/config.json` once
 ## How the phone reaches it
 
 The service listens on loopback only. At start it writes `~/.t3-voice/t3-link.json` with its port, a fresh token and the environment it sends into. The T3 server of that environment reads the file and proxies `/api/voice/*` here, so the phone uses the connection it already has to T3 (LAN, Tailscale or T3 Connect) and needs no pairing. A T3 server of another environment, such as a dev server, offers no voice service.
+
+The phone also gets its cloud token here: `POST /v1/cloud` asks the `gils-voice` Worker for a device token with this host's token and answers `{ url, expiresAt }` (404 on a host without one, 502 when the Worker refuses).
 
 The name in `[Voice message from Nils]` is the author name set on the phone. Clients hide the marker. Without a name the marker stays `[Voice message]`.
 
