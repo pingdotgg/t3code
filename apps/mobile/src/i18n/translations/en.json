@@ -4708,6 +4708,8 @@
   "d003061fa3b5a8db": "No conversation yet",
   "e0677699664e568d": "Ask the agent to inspect the repo, run a command, or continue the active thread.",
   "173dd4633f88ceeb": "Loading earlier activity…",
+  "0c15d90f20cb2f51": "Loading skipped activity…",
+  "65ae00fc71156f86": "Load skipped activity",
   "0c9977bf1b84eef1": "Load earlier activity",
   "ded43a280aed9f20": "Open thread",
   "5097fdc4275cdf52": "Automation",
