@@ -13132,5 +13132,6 @@
   "d786d7324f9feab6": "Copy path on {environment}",
   "a47b4493cfad3433": "Remove from T3 Code on {environment}…",
   "0ad8139b912ad4fa": "Remove from T3 Code…",
-  "aed763efb0a6d555": "New thread"
+  "aed763efb0a6d555": "New thread",
+  "6e84ecf5a4e51f07": "{count, plural, one {At least {count} thread} other {At least {count} threads}}"
 }

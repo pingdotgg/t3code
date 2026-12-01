@@ -2,11 +2,13 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   isListedSettledThread,
+  projectThreadCount,
   settledShelfFrontier,
   sortOlderSettledScopes,
   unloadedOlderSettledCount,
   wantedOlderSettledPages,
   type OlderSettledScope,
+  type ProjectThreadCount,
 } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
@@ -120,5 +122,21 @@ export function readUnloadedThreadCount(
         (member) => member.environmentId === thread.environmentId && member.id === thread.projectId,
       ),
     ),
+  });
+}
+
+/** The thread count a project menu shows and a removal confirm deletes. */
+export function readProjectThreadCount(
+  members: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly id: ProjectId }>,
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+): ProjectThreadCount {
+  return projectThreadCount({
+    olderSettled: (environmentId) =>
+      appAtomRegistry.get(olderSettledThreads.olderSettledAtom(environmentId)),
+    projects: members.map((member) => ({
+      environmentId: member.environmentId,
+      projectId: member.id,
+    })),
+    threads,
   });
 }

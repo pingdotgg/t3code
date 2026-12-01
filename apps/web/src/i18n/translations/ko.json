@@ -13067,5 +13067,6 @@
   "d786d7324f9feab6": "{environment}의 경로 복사",
   "a47b4493cfad3433": "{environment}에서 T3 Code 등록 제거…",
   "0ad8139b912ad4fa": "T3 Code에서 제거…",
-  "aed763efb0a6d555": "새 스레드"
+  "aed763efb0a6d555": "새 스레드",
+  "6e84ecf5a4e51f07": "{count, plural, other {스레드 {count}개 이상}}"
 }

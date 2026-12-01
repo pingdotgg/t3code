@@ -166,6 +166,7 @@ import {
 } from "../state/environments";
 import {
   readThreadShell,
+  readThreadShells,
   useAllEnvironmentProjectSnapshotsReady,
   useDelegatedUnderParent,
   useProjects,
@@ -177,6 +178,7 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import {
+  readProjectThreadCount,
   readUnloadedThreadCount,
   useOlderSettledShelf,
   useOlderSettledShelfGrowth,
@@ -1023,6 +1025,11 @@ function SidebarHubSection(props: {
       if (group !== null) setProjectGroupPinned(group, pinned);
     },
     copyPath: (path) => copyPathToClipboard(path, { path }),
+    readThreadCount: (ref) =>
+      readProjectThreadCount(
+        [{ environmentId: ref.environmentId, id: ref.projectId }],
+        readThreadShells(),
+      ),
     openSettings: (ref) => {
       const project = findCheckout(ref);
       if (project === undefined) return;

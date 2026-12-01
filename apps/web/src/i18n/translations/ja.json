@@ -13072,5 +13072,6 @@
   "d786d7324f9feab6": "{environment} のパスをコピー",
   "a47b4493cfad3433": "{environment} の登録を T3 Code から削除…",
   "0ad8139b912ad4fa": "T3 Code から登録を削除…",
-  "aed763efb0a6d555": "新しいスレッド"
+  "aed763efb0a6d555": "新しいスレッド",
+  "6e84ecf5a4e51f07": "{count, plural, other {{count} 件以上のスレッド}}"
 }

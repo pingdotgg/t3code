@@ -13149,5 +13149,6 @@
   "d786d7324f9feab6": "复制 {environment} 上的路径",
   "a47b4493cfad3433": "从 {environment} 上的 T3 Code 中移除…",
   "0ad8139b912ad4fa": "从 T3 Code 中移除…",
-  "aed763efb0a6d555": "新建会话"
+  "aed763efb0a6d555": "新建会话",
+  "6e84ecf5a4e51f07": "{count, plural, other {至少 {count} 个会话}}"
 }

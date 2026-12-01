@@ -13118,5 +13118,6 @@
   "d786d7324f9feab6": "Copiar ruta en {environment}",
   "a47b4493cfad3433": "Quitar de T3 Code en {environment}…",
   "0ad8139b912ad4fa": "Quitar de T3 Code…",
-  "aed763efb0a6d555": "Nuevo hilo"
+  "aed763efb0a6d555": "Nuevo hilo",
+  "6e84ecf5a4e51f07": "{count, plural, one {Al menos {count} hilo} other {Al menos {count} hilos}}"
 }

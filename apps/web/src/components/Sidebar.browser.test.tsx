@@ -384,6 +384,11 @@ describe("sidebar thread row shortcuts", () => {
     const threadRef = scopeThreadRef(thread.environmentId, thread.id);
     const previousSettings = getClientSettings();
     using stack = new DisposableStack();
+    // The shortcuts show and hide through the app's classes.
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, confirmThreadArchive: true });
     const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
@@ -417,12 +422,24 @@ describe("sidebar thread row shortcuts", () => {
       </SidebarProvider>,
     );
     const row = screen.getByRole("button", { name: /Thread 0/ }).first();
-    await userEvent.hover(row);
+    const pin = screen.getByRole("button", { name: "Pin thread" });
+    // The shortcuts fade with their container, which a visibility check does not see.
+    const shortcutOpacity = () => getComputedStyle(pin.element().parentElement!).opacity;
+    expect(shortcutOpacity()).toBe("0");
 
-    await userEvent.click(screen.getByRole("button", { name: "Pin thread" }));
+    // Keyboard only: focusing the row shows its shortcuts, and they stay while Tab moves on.
+    await userEvent.keyboard("{Shift}");
+    row.element().closest<HTMLElement>("[data-sidebar-row]")!.focus();
+    await vi.waitFor(() => expect(shortcutOpacity()).toBe("1"));
+    await userEvent.tab();
+    await expect.element(pin).toHaveFocus();
+    expect(shortcutOpacity()).toBe("1");
+    await userEvent.keyboard("{Enter}");
     expect(pinThread).toHaveBeenCalledExactlyOnceWith(threadRef);
+    expect(screen.router?.state.location.pathname).toBe("/");
 
     // A declined confirmation keeps the thread; the next confirmed click archives it.
+    await userEvent.hover(row);
     const archive = screen.getByRole("button", { name: "Archive thread" });
     await userEvent.click(archive);
     await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));

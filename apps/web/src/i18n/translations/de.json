@@ -13123,5 +13123,6 @@
   "d786d7324f9feab6": "Pfad auf {environment} kopieren",
   "a47b4493cfad3433": "Aus T3 Code auf {environment} entfernen…",
   "0ad8139b912ad4fa": "Aus T3 Code entfernen…",
-  "aed763efb0a6d555": "Neuer Thread"
+  "aed763efb0a6d555": "Neuer Thread",
+  "6e84ecf5a4e51f07": "{count, plural, one {Mindestens {count} Thread} other {Mindestens {count} Threads}}"
 }

@@ -13123,5 +13123,6 @@
   "d786d7324f9feab6": "Copier le chemin sur {environment}",
   "a47b4493cfad3433": "Retirer de T3 Code sur {environment}…",
   "0ad8139b912ad4fa": "Retirer de T3 Code…",
-  "aed763efb0a6d555": "Nouveau fil"
+  "aed763efb0a6d555": "Nouveau fil",
+  "6e84ecf5a4e51f07": "{count, plural, one {Au moins {count} fil} other {Au moins {count} fils}}"
 }
