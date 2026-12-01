@@ -148,3 +148,59 @@ it("forwards custom headers to the native socket factory", () => {
   ctor("ws://host.test/ws", { headers: { authorization: "Bearer secret" } });
   assert.deepStrictEqual(capturedHeaders, { authorization: "Bearer secret" });
 });
+
+it("buffers messages received before open and flushes them right after open", () => {
+  const native = new FakeNativeSocket();
+  const socket = makeConstructor(() => native)("ws://host.test/ws");
+  const events: Array<string> = [];
+  socket.addEventListener("open", () => events.push("open"));
+  socket.addEventListener("message", (event) =>
+    events.push(`message:${String((event as { data?: unknown }).data)}`),
+  );
+
+  native.emitMessage("early-1");
+  native.emitMessage("early-2");
+  assert.deepStrictEqual(events, []);
+
+  native.emitOpen();
+  assert.deepStrictEqual(events, ["open", "message:early-1", "message:early-2"]);
+});
+
+it.effect("fails and closes when a native send stalls on a half-open socket", () =>
+  Effect.gen(function* () {
+    const native = new FakeNativeSocket();
+    native.send = () => new Promise<void>(() => {});
+    const socket = yield* Socket.makeWebSocket("ws://host.test/ws").pipe(
+      Effect.provideService(
+        Socket.WebSocketConstructor,
+        makeConstructor(() => native, { sendTimeoutMs: 20 }),
+      ),
+    );
+    const reader = yield* socket.reader.pipe(Effect.forkScoped);
+    yield* Effect.yieldNow;
+    native.emitOpen();
+    const { pull } = yield* Fiber.join(reader);
+    const writer = yield* socket.writer;
+    yield* writer.write("ping");
+
+    const error = yield* Effect.flip(pull);
+    assert.strictEqual(error.reason._tag, "SocketReadError");
+    assert.strictEqual(native.closed, true);
+  }).pipe(Effect.scoped),
+);
+
+it("still closes cleanly when native close throws", () => {
+  const native = new FakeNativeSocket();
+  native.close = () => {
+    throw new Error("already disposed");
+  };
+  const socket = makeConstructor(() => native)("ws://host.test/ws");
+  let closedCode: number | undefined;
+  socket.addEventListener("close", (event) => {
+    closedCode = (event as { code?: number }).code;
+  });
+  native.emitOpen();
+  socket.close(1000);
+  assert.strictEqual(socket.readyState, 3);
+  assert.strictEqual(closedCode, 1000);
+});

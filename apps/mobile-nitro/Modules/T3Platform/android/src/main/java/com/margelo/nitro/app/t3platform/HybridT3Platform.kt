@@ -117,6 +117,8 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
   override fun getAppState(): String = "active"
 
+  override fun getLastBackgroundDurationMs(): Double? = null
+
   override fun setAppStateListener(listener: Callback<(state: String) -> Unit>?) = Unit
 
   override fun getNetworkPath(): NetworkPath = NetworkPath("unknown", "none")

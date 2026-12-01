@@ -30,6 +30,10 @@ final class HybridT3Platform: HybridT3PlatformSpec {
 
   func getAppState() throws -> String { DeviceSignals.shared.appState }
 
+  func getLastBackgroundDurationMs() throws -> Double? {
+    DeviceSignals.shared.lastBackgroundDurationMs
+  }
+
   func setAppStateListener(listener: (any Callback<(String), Void>)?) throws {
     DeviceSignals.shared.appStateListener = listener
   }
@@ -345,15 +349,25 @@ private final class DeviceSignals: @unchecked Sendable {
 
   private let lock = NSLock()
   private var state = "active"
+  private var backgroundedAtMs: Double?
+  private var completedBackgroundDurationMs: Double?
   private var path = NetworkPath(status: "unknown", kind: "none")
   private var onAppState: (any Callback<(String), Void>)?
   private var onNetworkPath: (any Callback<(NetworkPath), Void>)?
   private let monitor = NWPathMonitor()
 
   private init() {
-    DispatchQueue.main.async {
-      MainActor.assumeIsolated {
-        self.update(state: Self.describe(UIApplication.shared.applicationState))
+    if Thread.isMainThread {
+      let initial = MainActor.assumeIsolated { Self.describe(UIApplication.shared.applicationState) }
+      self.state = initial
+      if initial == "background" {
+        self.backgroundedAtMs = Date().timeIntervalSince1970 * 1_000
+      }
+    } else {
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          self.update(state: Self.describe(UIApplication.shared.applicationState))
+        }
       }
     }
     let center = NotificationCenter.default
@@ -361,6 +375,9 @@ private final class DeviceSignals: @unchecked Sendable {
       (UIApplication.didBecomeActiveNotification, "active"),
       (UIApplication.willResignActiveNotification, "inactive"),
       (UIApplication.didEnterBackgroundNotification, "background"),
+      (UIScene.didActivateNotification, "active"),
+      (UIScene.willDeactivateNotification, "inactive"),
+      (UIScene.didEnterBackgroundNotification, "background"),
     ]
     for (name, value) in notifications {
       center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -374,6 +391,7 @@ private final class DeviceSignals: @unchecked Sendable {
   }
 
   var appState: String { lock.withLock { state } }
+  var lastBackgroundDurationMs: Double? { lock.withLock { completedBackgroundDurationMs } }
   var networkPath: NetworkPath { lock.withLock { path } }
 
   var appStateListener: (any Callback<(String), Void>)? {
@@ -387,9 +405,21 @@ private final class DeviceSignals: @unchecked Sendable {
   }
 
   private func update(state next: String) {
+    let nowMs = Date().timeIntervalSince1970 * 1_000
     let listener: (any Callback<(String), Void>)? = lock.withLock {
       guard state != next else { return nil }
       state = next
+      if next == "background" {
+        backgroundedAtMs = nowMs
+        completedBackgroundDurationMs = nil
+      } else if next == "active" {
+        if let started = backgroundedAtMs {
+          completedBackgroundDurationMs = max(0, nowMs - started)
+          backgroundedAtMs = nil
+        } else {
+          completedBackgroundDurationMs = nil
+        }
+      }
       return onAppState
     }
     listener?.callAndForget(next)

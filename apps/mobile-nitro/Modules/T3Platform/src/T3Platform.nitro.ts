@@ -102,6 +102,13 @@ export declare class T3Platform extends HybridObject {
   /** The app's state: `active`, `inactive` or `background`. */
   getAppState(): string;
 
+  /**
+   * Milliseconds spent in `background` before the most recent transition to `active`, recorded
+   * natively so iOS background suspension cannot skew JS timestamps. `undefined` when the last
+   * activation did not come from `background` (e.g. Control Center or initial launch).
+   */
+  getLastBackgroundDurationMs(): number | undefined;
+
   /** Calls `listener` on the main thread with each new app state; `undefined` removes it. */
   setAppStateListener(listener: ((state: string) => void) | undefined): void;
 

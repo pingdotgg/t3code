@@ -57,6 +57,7 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
     }
     let freshDelegate = T3WebSocketDelegate()
     self.task = T3StartupNetwork.session.webSocketTask(with: request)
+    self.task.maximumMessageSize = 16 * 1024 * 1024
     self.delegate = freshDelegate
     self.preconnected = nil
     try super.init()
@@ -101,15 +102,8 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
   func setOnMessage(listener: (any Callback<(Variant_ArrayBuffer_String), Void>)?) throws {
     queue.async {
       self.onMessage = listener
-      guard listener != nil, !self.isClosed else { return }
-      if !self.pendingMessages.isEmpty {
-        let queued = self.pendingMessages
-        self.pendingMessages.removeAll()
-        self.pendingByteCount = 0
-        for message in queued {
-          self.emitMessage(message)
-        }
-      }
+      guard listener != nil, self.isOpened, !self.isClosed else { return }
+      self.flushPendingMessages()
     }
   }
 
@@ -136,6 +130,9 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
       guard !self.isClosed, !self.isOpened else { return }
       self.isOpened = true
       self.onOpened?.callAndForget(())
+      if self.onMessage != nil {
+        self.flushPendingMessages()
+      }
     }
   }
 
@@ -167,7 +164,7 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
   private func didReceive(_ message: URLSessionWebSocketTask.Message) {
     queue.async {
       guard !self.isClosed else { return }
-      if self.onMessage == nil {
+      if !self.isOpened || self.onMessage == nil {
         let byteCount: Int
         switch message {
         case .string(let text): byteCount = text.utf8.count
@@ -185,6 +182,16 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
       } else {
         self.emitMessage(message)
       }
+    }
+  }
+
+  private func flushPendingMessages() {
+    guard !pendingMessages.isEmpty else { return }
+    let queued = pendingMessages
+    pendingMessages.removeAll()
+    pendingByteCount = 0
+    for message in queued {
+      emitMessage(message)
     }
   }
 
@@ -236,6 +243,15 @@ private final class T3WebSocketDelegate: NSObject, URLSessionWebSocketDelegate, 
     didOpenWithProtocol protocol: String?
   ) {
     socket?.didOpen()
+  }
+
+  func urlSession(
+    _ session: URLSession,
+    webSocketTask: URLSessionWebSocketTask,
+    didCloseWith closeCode: URLSessionWebSocketTask.CloseCode,
+    reason: Data?
+  ) {
+    socket?.didComplete(error: nil)
   }
 
   func urlSession(

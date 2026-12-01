@@ -28,6 +28,7 @@ import {
 } from "../features/notifications/pushRegistration.ts";
 import { CLERK_PUBLISHABLE_KEY, CLERK_RELAY_JWT_TEMPLATE } from "../cloud/config.ts";
 import { connectionAtomRuntime, relayAtomRuntime } from "../connection/runtime.ts";
+import { onAppStateChange } from "../platform/deviceSignals.ts";
 import { markStartupPhase } from "../platform/startupTrace.ts";
 import { environmentCatalog } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -82,6 +83,17 @@ let clerk: T3Clerk | undefined;
 const nativeClerk = () => (clerk ??= new T3Clerk());
 
 let started: Promise<void> | undefined;
+let retryOnActiveInstalled = false;
+
+function ensureRetryOnActive(): void {
+  if (retryOnActiveInstalled) return;
+  retryOnActiveInstalled = true;
+  onAppStateChange((state) => {
+    if (state === "active" && !appAtomRegistry.get(cloudAccountLoadedAtom)) {
+      void startCloudAccount().catch(() => undefined);
+    }
+  });
+}
 
 const readRelayClerkToken = async () => {
   markStartupPhase("Clerk relay token started");
@@ -127,6 +139,7 @@ function restoreClerkSession(): Promise<void> {
 
 /** Configures Clerk and restores a stored session. Call once at app start; later calls share it. */
 export function startCloudAccount(): Promise<void> {
+  ensureRetryOnActive();
   started ??= restoreClerkSession()
     .then(() => {
       activate();

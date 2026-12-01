@@ -31,6 +31,7 @@ final class T3PreconnectedWebSocket: @unchecked Sendable {
   init(request: URLRequest, authorization: String, ttl: TimeInterval) {
     self.authorization = authorization
     self.task = T3StartupNetwork.session.webSocketTask(with: request)
+    self.task.maximumMessageSize = 16 * 1024 * 1024
     self.delegate = T3PreconnectDelegate()
     self.delegate.owner = self
     self.task.delegate = self.delegate
@@ -94,6 +95,15 @@ private final class T3PreconnectDelegate: NSObject, URLSessionWebSocketDelegate,
     didOpenWithProtocol protocol: String?
   ) {
     owner?.handleOpen()
+  }
+
+  func urlSession(
+    _ session: URLSession,
+    webSocketTask: URLSessionWebSocketTask,
+    didCloseWith closeCode: URLSessionWebSocketTask.CloseCode,
+    reason: Data?
+  ) {
+    owner?.handleComplete(error: nil)
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
@@ -326,6 +336,7 @@ public final class T3StartupPrefetch: @unchecked Sendable {
       URLQueryItem(name: "clientOs", value: "iOS"),
       URLQueryItem(name: "connectionMethod", value: "direct"),
       URLQueryItem(name: "orchestrationProtocol", value: "2"),
+      URLQueryItem(name: "frameParts", value: "1"),
       URLQueryItem(name: "clientCapabilities", value: "settingsSecretReferences,httpUsageLimitSources"),
     ]
     return components.url

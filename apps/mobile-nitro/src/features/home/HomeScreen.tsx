@@ -240,7 +240,10 @@ function useConnectionStatus() {
   const [since, setSince] = useState(() => (hasStatus ? Date.now() : null));
   // oxlint-disable-next-line react/purity -- reads the clock only in the render-phase adjustment that runs when the status appears
   if (hasStatus !== (since !== null)) setSince(hasStatus ? Date.now() : null);
-  const shown = useDeadlinePassed(since === null ? null : since + STATUS_SHOW_DELAY_MS);
+  const effectiveSince = hasStatus ? since : null;
+  const shown = useDeadlinePassed(
+    effectiveSince === null ? null : effectiveSince + STATUS_SHOW_DELAY_MS,
+  );
   return shown ? presentation : null;
 }
 

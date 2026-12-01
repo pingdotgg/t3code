@@ -13,6 +13,10 @@ export function currentAppState(): string {
   return t3Platform().getAppState();
 }
 
+export function lastBackgroundDurationMs(): number | undefined {
+  return t3Platform().getLastBackgroundDurationMs();
+}
+
 export function currentNetworkPath(): NetworkPath {
   return t3Platform().getNetworkPath();
 }

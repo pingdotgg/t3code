@@ -204,9 +204,9 @@ export function NavigationBar(props: {
       railCompose={props.railCompose ?? false}
       materialBackground={props.materialBackground ?? false}
       minimization={props.minimization ?? "never"}
-      {...(title?.status === undefined || title.status.label === ""
-        ? {}
-        : { statusTitle: title.status.label })}
+      statusTitle={
+        title?.status === undefined || title.status.label === "" ? undefined : title.status.label
+      }
       statusProgress={title?.status?.progress ?? false}
       statusColor={theme.muted}
       statusIconColor={theme.iconMuted}

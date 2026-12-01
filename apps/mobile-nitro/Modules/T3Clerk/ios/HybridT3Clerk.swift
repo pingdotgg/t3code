@@ -33,6 +33,9 @@ final class HybridT3Clerk: HybridT3ClerkSpec {
       while !withObservationTracking({ clerk.isLoaded }, onChange: { continuation.yield(()) }) {
         guard await iterator.next() != nil else {
           try Task.checkCancellation()
+          if !clerk.isLoaded {
+            throw RuntimeError("Timed out loading Clerk session.")
+          }
           return
         }
       }

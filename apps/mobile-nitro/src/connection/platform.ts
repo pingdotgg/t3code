@@ -21,10 +21,12 @@ import { m as mNow } from "../i18n/messages.ts";
 import {
   currentAppState,
   currentNetworkPath,
+  lastBackgroundDurationMs,
   onAppStateChange,
   onNetworkPathChange,
 } from "../platform/deviceSignals.ts";
 import { appAtomRegistry } from "../state/registry.ts";
+import { resolveNitroApplicationActiveWakeup } from "./appStateWakeups.ts";
 import * as EnvironmentCache from "./cache.ts";
 
 const unsupported = (feature: string) =>
@@ -33,10 +35,7 @@ const unsupported = (feature: string) =>
     detail: `${feature} environments are only available in the desktop app.`,
   });
 
-// Like apps/mobile's connection platform: real connectivity, plus wakeups when the app returns to
-// the foreground or the network path changes. They reset the retry backoff and run the resume
-// health check, which finds sockets iOS closed while the app was suspended.
-const LONG_BACKGROUND_MS = 10_000;
+const CLERK_TOKEN_TIMEOUT = "15 seconds";
 
 const networkStatus = (path: NetworkPath) =>
   path.status === "online" || path.status === "offline" ? path.status : "unknown";
@@ -93,15 +92,14 @@ const applicationActiveChanges = Stream.callback<
           backgroundedAtMs = Date.now();
           return;
         }
-        // iOS goes inactive without suspending for Control Center, alerts and the app switcher.
-        if (state !== "active" || backgroundedAtMs === null) return;
-        Queue.offerUnsafe(
-          queue,
-          Date.now() - backgroundedAtMs >= LONG_BACKGROUND_MS
-            ? "application-active-long"
-            : "application-active-probe",
-        );
+        if (state !== "active") return;
+        const wakeup = resolveNitroApplicationActiveWakeup({
+          nativeBackgroundDurationMs: lastBackgroundDurationMs(),
+          fallbackBackgroundedAtMs: backgroundedAtMs,
+          nowMs: Date.now(),
+        });
         backgroundedAtMs = null;
+        if (wakeup !== null) Queue.offerUnsafe(queue, wakeup);
       });
     }),
     (stop) => Effect.sync(stop),
@@ -139,13 +137,23 @@ const layerCapabilities = Layer.succeedContext(
             ),
           });
         }
-        const token = yield* session
-          .readClerkToken()
-          .pipe(
-            Effect.mapError(
-              (error) => new ConnectionTransientError({ reason: "network", detail: error.message }),
-            ),
-          );
+        const token = yield* session.readClerkToken().pipe(
+          Effect.mapError(
+            (error) => new ConnectionTransientError({ reason: "network", detail: error.message }),
+          ),
+          Effect.timeoutOrElse({
+            duration: CLERK_TOKEN_TIMEOUT,
+            orElse: () =>
+              Effect.fail(
+                new ConnectionTransientError({
+                  reason: "timeout",
+                  detail: mNow(
+                    msg("The {product} session is unavailable.", { product: "T3 Connect" }),
+                  ),
+                }),
+              ),
+          }),
+        );
         if (token === null) {
           return yield* new ConnectionBlockedError({
             reason: "authentication",

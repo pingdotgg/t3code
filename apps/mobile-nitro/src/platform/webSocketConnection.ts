@@ -25,22 +25,34 @@ const CONNECTING = 0;
 const OPEN = 1;
 const CLOSING = 2;
 const CLOSED = 3;
+const DEFAULT_SEND_TIMEOUT_MS = 15_000;
+
+export interface ConnectionOptions {
+  /** Max time a single native `send()` may stay pending before the socket is treated as dead. */
+  readonly sendTimeoutMs?: number;
+}
 
 /** WHATWG-shaped socket over Nitro's listener-based WebSocket, for Effect's `Socket`. */
 export class Connection implements Socket.WebSocketLike {
   readyState: number = CONNECTING;
 
   readonly #native: NativeSocket;
+  readonly #sendTimeoutMs: number;
   readonly #listeners = new Map<EventType, Array<Listener>>();
   readonly #subscriptions: ReadonlyArray<Subscription>;
   // Nitro only keeps order between sends that were awaited, and Effect writes synchronously.
   readonly #outbox: Array<string | ArrayBuffer> = [];
+  // Native receive loops can deliver a frame before `didOpen` runs on JS; hold until OPEN.
+  readonly #pendingMessages: Array<string | ArrayBuffer> = [];
   #draining = false;
   #localCloseCode: number | undefined;
   #failed = false;
+  #deferClose = false;
+  #deferredClosePending = false;
 
-  constructor(native: NativeSocket) {
+  constructor(native: NativeSocket, options?: ConnectionOptions) {
     this.#native = native;
+    this.#sendTimeoutMs = options?.sendTimeoutMs ?? DEFAULT_SEND_TIMEOUT_MS;
     this.#subscriptions = [
       native.addOnOpenedListener(() => this.#handleOpen()),
       native.addOnMessageReceivedListener((data) => this.#handleMessage(data)),
@@ -88,7 +100,40 @@ export class Connection implements Socket.WebSocketLike {
     this.readyState = CLOSING;
     this.#localCloseCode = code;
     this.#outbox.length = 0;
-    this.#native.close();
+    this.#pendingMessages.length = 0;
+    try {
+      this.#native.close();
+    } catch {
+      this.#handleClose();
+    }
+  }
+
+  #sendWithTimeout(payload: string | ArrayBuffer): Promise<void> {
+    if (this.#sendTimeoutMs <= 0 || !Number.isFinite(this.#sendTimeoutMs)) {
+      return this.#native.send(payload);
+    }
+    return new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        reject(new Error(`WebSocket send timed out after ${this.#sendTimeoutMs}ms`));
+      }, this.#sendTimeoutMs);
+      this.#native.send(payload).then(
+        () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve();
+        },
+        (cause: unknown) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          reject(cause instanceof Error ? cause : new Error(String(cause)));
+        },
+      );
+    });
   }
 
   async #drain(): Promise<void> {
@@ -97,11 +142,20 @@ export class Connection implements Socket.WebSocketLike {
       while (this.#outbox.length > 0 && this.readyState === OPEN) {
         const next = this.#outbox.shift()!;
         try {
-          await this.#native.send(next);
+          await this.#sendWithTimeout(next);
         } catch (cause) {
-          // The error listener reports terminal failures; a lost write ends the session either way.
-          this.#handleError(cause instanceof Error ? cause : new Error(String(cause)));
+          if (this.readyState >= CLOSING) return;
+          const error = cause instanceof Error ? cause : new Error(String(cause));
+          // Tear down the native socket before dispatching error, while holding any synchronous
+          // close callback until after error so listeners always observe error-then-close.
+          this.#deferClose = true;
           this.close(1006);
+          this.#deferClose = false;
+          this.#handleError(error);
+          if (this.#deferredClosePending) {
+            this.#deferredClosePending = false;
+            this.#handleClose();
+          }
           return;
         }
       }
@@ -114,9 +168,20 @@ export class Connection implements Socket.WebSocketLike {
     if (this.readyState !== CONNECTING) return;
     this.readyState = OPEN;
     this.#dispatch("open", { type: "open" });
+    if (this.#pendingMessages.length > 0 && this.readyState === OPEN) {
+      const queued = this.#pendingMessages.splice(0);
+      for (const data of queued) {
+        if (this.readyState !== OPEN) break;
+        this.#dispatch("message", { type: "message", data });
+      }
+    }
   }
 
   #handleMessage(data: string | ArrayBuffer): void {
+    if (this.readyState === CONNECTING) {
+      this.#pendingMessages.push(data);
+      return;
+    }
     if (this.readyState !== OPEN) return;
     this.#dispatch("message", { type: "message", data });
   }
@@ -129,6 +194,10 @@ export class Connection implements Socket.WebSocketLike {
 
   #handleClose(): void {
     if (this.readyState === CLOSED) return;
+    if (this.#deferClose) {
+      this.#deferredClosePending = true;
+      return;
+    }
     this.readyState = CLOSED;
     for (const subscription of this.#subscriptions) subscription.remove();
     // Nitro reports no close code: 1005 is the spec's "no status received".
@@ -155,10 +224,11 @@ export class Connection implements Socket.WebSocketLike {
 export const makeConstructor =
   (
     open: (url: string, headers?: Readonly<Record<string, string>>) => NativeSocket,
+    connectionOptions?: ConnectionOptions,
   ): Socket.WebSocketConstructor["Service"] =>
   (url, options) => {
     if (options === undefined || (Array.isArray(options) && options.length === 0)) {
-      return new Connection(open(url));
+      return new Connection(open(url), connectionOptions);
     }
     if (
       typeof options === "object" &&
@@ -166,7 +236,7 @@ export const makeConstructor =
       (options.protocols === undefined ||
         (Array.isArray(options.protocols) && options.protocols.length === 0))
     ) {
-      return new Connection(open(url, options.headers));
+      return new Connection(open(url, options.headers), connectionOptions);
     }
     throw new TypeError("WebSocket subprotocols are not supported by React Nitro");
   };
