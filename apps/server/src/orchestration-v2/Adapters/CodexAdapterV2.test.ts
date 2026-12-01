@@ -10125,6 +10125,191 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  const rootInterruptIndex = interruptSubagentCommandTranscript.entries.findIndex(
+    (entry) => entry.type === "expect_outbound" && entry.label === "turn/interrupt/root",
+  );
+  const rollbackWithRunningSubagentTranscript = () =>
+    makeCodexReplayTranscript({
+      scenario: "codex-rollback-running-subagent",
+      entries: [
+        ...interruptSubagentCommandTranscript.entries.slice(0, rootInterruptIndex),
+        {
+          type: "emit_inbound",
+          label: "turn/completed/root",
+          frame: {
+            method: "turn/completed",
+            params: {
+              threadId: INTERRUPT_NATIVE_THREAD,
+              turn: makeCodexReplayTurn({ id: INTERRUPT_NATIVE_TURN, status: "completed" }),
+            },
+          },
+        },
+        {
+          type: "expect_outbound",
+          label: "turn/interrupt/child",
+          frame: {
+            id: 4,
+            method: "turn/interrupt",
+            params: {
+              threadId: INTERRUPT_CHILD_NATIVE_THREAD,
+              turnId: INTERRUPT_CHILD_NATIVE_TURN,
+            },
+          },
+        },
+        { type: "emit_inbound", label: "turn/interrupt/child", frame: { id: 4, result: {} } },
+        {
+          type: "expect_outbound",
+          label: "thread/backgroundTerminals/terminate/child",
+          frame: {
+            id: 5,
+            method: "thread/backgroundTerminals/terminate",
+            params: { threadId: INTERRUPT_CHILD_NATIVE_THREAD, processId: "57682" },
+          },
+        },
+        {
+          type: "emit_inbound",
+          label: "thread/backgroundTerminals/terminate/child",
+          frame: { id: 5, result: { terminated: true } },
+        },
+        {
+          type: "expect_outbound",
+          label: "thread/read",
+          frame: {
+            id: 6,
+            method: "thread/read",
+            params: { threadId: INTERRUPT_NATIVE_THREAD, includeTurns: false },
+          },
+        },
+        {
+          type: "emit_inbound",
+          label: "thread/read",
+          frame: {
+            id: 6,
+            result: {
+              thread: {
+                id: INTERRUPT_NATIVE_THREAD,
+                historyMode: "paginated",
+                status: { type: "idle" },
+              },
+            },
+          },
+        },
+        {
+          type: "expect_outbound",
+          label: "thread/turns/list",
+          frame: {
+            id: 7,
+            method: "thread/turns/list",
+            params: {
+              threadId: INTERRUPT_NATIVE_THREAD,
+              cursor: null,
+              limit: 100,
+              sortDirection: "desc",
+              itemsView: "summary",
+            },
+          },
+        },
+        {
+          type: "emit_inbound",
+          label: "thread/turns/list",
+          frame: {
+            id: 7,
+            result: {
+              data: [{ id: INTERRUPT_NATIVE_TURN, items: [], status: "completed", error: null }],
+              nextCursor: null,
+            },
+          },
+        },
+        {
+          type: "expect_outbound",
+          label: "thread/revert",
+          frame: {
+            id: 8,
+            method: "thread/revert",
+            params: { threadId: INTERRUPT_NATIVE_THREAD, beforeTurnId: INTERRUPT_NATIVE_TURN },
+          },
+        },
+        {
+          type: "emit_inbound",
+          label: "thread/revert",
+          frame: {
+            id: 8,
+            result: codexReplayThreadResult({
+              nativeThreadId: INTERRUPT_NATIVE_THREAD,
+              forkedFromId: null,
+            }),
+          },
+        },
+        { type: "runtime_exit", status: "success" },
+      ],
+    });
+
+  it.effect(
+    "rolling back a thread interrupts a native subagent still running after its parent turn",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeCodexReplayHarness(rollbackWithRunningSubagentTranscript());
+        const now = yield* DateTime.now;
+
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make("attempt-codex-rollback-running-subagent"),
+            text: INTERRUPT_PROMPT,
+          }),
+        );
+        yield* harness.until(() =>
+          harness.events.some(
+            (event) =>
+              event.type === "provider_turn.updated" &&
+              event.threadId === harness.threadId &&
+              event.providerTurn.status === "completed",
+          ),
+        );
+        const rootTurn = codexReplaySourceTurn({
+          id: "provider-turn-rollback-running-subagent",
+          ordinal: 1,
+          nativeId: INTERRUPT_NATIVE_TURN,
+          providerThreadId: harness.providerThread.id,
+          now,
+        });
+
+        yield* harness.runtime.rollbackThread({
+          providerThread: harness.providerThread,
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("checkpoint-rollback-running-subagent"),
+            appRunOrdinal: 0,
+          },
+          providerThreadTurns: [rootTurn],
+        });
+
+        const childTurnUpdates = harness.events.filter(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "provider_turn.updated" }
+          > =>
+            event.type === "provider_turn.updated" &&
+            event.providerTurn.nativeTurnRef?.nativeId === INTERRUPT_CHILD_NATIVE_TURN,
+        );
+        assert.equal(childTurnUpdates.at(-1)?.providerTurn.status, "interrupted");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   const interruptSubagentTurnAfterStopTranscript = makeCodexReplayTranscript({
     scenario: "codex-interrupt-subagent-turn-after-stop",
     entries: [
