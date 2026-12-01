@@ -128,11 +128,11 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       return;
     }
     if (event.key === "Enter") {
-      // Let buttons inside the drawer handle Enter natively instead of restoring.
+      // Enter on a restore button follows the highlight, which can move without focus.
       if (
         drawer.contains(target) &&
         target instanceof Element &&
-        target.closest("button[aria-label]")
+        target.closest("button[aria-label]:not([data-stash-restore])")
       ) {
         return;
       }
