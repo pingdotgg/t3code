@@ -132,6 +132,7 @@ describe("embeddedScripts", () => {
     [`python3 -c'print(1)'`, "python", "print(1)"],
     [`python3 -uc'print(1)'`, "python", "print(1)"],
     [`python3 -uXdev -c'print(42)'`, "python", "print(42)"],
+    [`python3 --check-hash-based-pycs always -c 'print(42)'`, "python", "print(42)"],
     [`node -pe 'process.version'`, "javascript", "process.version"],
     [`perl -E 'say 1'`, "perl", "say 1"],
     [`perl -e'print 1'`, "perl", "print 1"],
