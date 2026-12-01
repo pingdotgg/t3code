@@ -238,6 +238,18 @@ async function readChapter(archive: JSZip, path: string, mime: string): Promise<
   };
 }
 
+function cssUnescape(value: string) {
+  return value.replace(
+    /\\(?:([\da-f]{1,6})(?:\r\n|[ \t\r\n\f])?|\r\n|[\r\n\f]|([\s\S]))/gi,
+    (_, hex: string | undefined, char: string | undefined) => {
+      if (!hex) return char ?? "";
+      const code = Number.parseInt(hex, 16);
+      const valid = code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff);
+      return String.fromCodePoint(valid ? code : 0xfffd);
+    },
+  );
+}
+
 function localPath(archive: JSZip, base: string, href: string) {
   const path = archivePath(base, href.trim());
   if (path && archive.file(path)) return path;
@@ -658,10 +670,12 @@ export async function openEpub(archive: JSZip) {
       let result = "";
       let end = 0;
       for (const match of css.matchAll(
-        /\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\burl\(\s*(?:"([^"]*)"|'([^']*)'|([^\s)]*))\s*\)/gi,
+        /\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\burl\(\s*(?:"((?:\\[\s\S]|[^"\\])*)"|'((?:\\[\s\S]|[^'\\])*)'|((?:\\(?:[\da-f]{6}|[\da-f]{1,5}(?![\da-f]))(?:\r\n|[ \t\r\n\f])?|\\[^\da-f]|[^\s()\\])*))\s*\)/gi,
       )) {
-        const href = match[1] ?? match[2] ?? match[3];
-        if (href === undefined || href.startsWith("#")) continue;
+        const raw = match[1] ?? match[2] ?? match[3];
+        if (raw === undefined) continue;
+        const href = /^data:/i.test(raw) ? raw : cssUnescape(raw);
+        if (href.startsWith("#")) continue;
         const data = /^data:/i.test(href)
           ? embeddedAsset(
               href.replace(/\\(?:\r\n|[\r\n\f])/g, ""),
