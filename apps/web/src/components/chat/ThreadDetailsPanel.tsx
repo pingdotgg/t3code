@@ -275,6 +275,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             ) : null,
           repositories: show.repositories ? (
             <ThreadRepositorySections
+              key={`${props.environmentId}:${props.threadId}`}
               environmentId={props.environmentId}
               threadId={props.threadId}
               projectId={props.projectId}
