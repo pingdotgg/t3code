@@ -23,6 +23,8 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { AtomCommandResult } from "../state/runtime.ts";
+import { KIN_LIST_DEFAULT_FILTER, kinListQuery, kinListSameFilter } from "./kinLists.ts";
+import { kinListBeside, kinListBesideFor, type KinListBeside } from "./kinMoneyLists.ts";
 import { KIN_WORK_DEFAULT_FILTER, type KinWorkAssignee } from "./kinWork.ts";
 import {
   KIN_PICKER_COPY,
@@ -353,6 +355,66 @@ describe("createKinWorkList", () => {
 });
 
 describe("createKinListEntries", () => {
+  it("reads again from the top when a next page repeats a row it holds, taking nothing from that page", async () => {
+    const waiting: Array<(result: AtomCommandResult<KinWorkListResult, unknown>) => void> = [];
+    let held: KinListBeside | null = null;
+    const entries = createKinListEntries({
+      initial: KIN_LIST_DEFAULT_FILTER,
+      sameFilter: kinListSameFilter,
+      query: (request) => kinListQuery(orgId, "invoices", request),
+      read: () => new Promise((resolve) => waiting.push(resolve)),
+      onChange: () => {},
+      schedule: () => () => {},
+      rows: () => null,
+      took: (input, accepted, value) => {
+        held = value === null ? null : kinListBeside(held, accepted, input, value);
+      },
+    });
+    const shown = () => {
+      const state = entries.getState();
+      return [
+        state.records.length,
+        state.total,
+        state.records.find((one) => one.key === "INV-50")?.rev,
+        kinListBesideFor(held, state.filter).days.get("INV-50"),
+      ];
+    };
+    const row = { ...record(50), key: "INV-50", state: "done" as const };
+    const first = page(1, 50, 51, 10);
+    entries.start();
+    waiting[0]!(
+      AsyncResult.success({
+        ...first,
+        records: [...first.records.slice(0, 49), row],
+        days: [{ key: row.key, paidOn: "2026-11-02" }],
+      }),
+    );
+    await vi.waitFor(() => expect(entries.getState().seq).toBe(10));
+    const more = entries.loadMore();
+    // The list moved while the next page was read: the same invoice comes back at its next rev.
+    waiting[1]!(
+      AsyncResult.success({
+        ...page(51, 1, 51, 11),
+        records: [{ ...row, rev: 2 }],
+        days: [{ key: row.key, credited: true }],
+      }),
+    );
+    await more;
+    expect(shown()).toEqual([50, 51, 1, { key: row.key, paidOn: "2026-11-02" }]);
+
+    const moved = page(1, 50, 50, 11);
+    waiting[2]!(
+      AsyncResult.success({
+        ...moved,
+        records: [...moved.records.slice(0, 49), { ...row, rev: 2 }],
+        days: [{ key: row.key, credited: true }],
+      }),
+    );
+    await vi.waitFor(() => expect(entries.getState().seq).toBe(11));
+    expect(shown()).toEqual([50, 50, 2, { key: row.key, credited: true }]);
+    expect(entries.getState().more).toBe(false);
+  });
+
   it("hands on what came beside a page only once the list takes it, and nothing after a refusal", async () => {
     const waiting: Array<(result: AtomCommandResult<KinWorkListResult, unknown>) => void> = [];
     const took: Array<number | null> = [];

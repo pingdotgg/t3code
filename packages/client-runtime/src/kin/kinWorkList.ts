@@ -157,10 +157,10 @@ export function createKinPagedList<
   } | null;
 }) {
   type State = KinPagedListState<Filter, Row>;
-  const append = (held: ReadonlyArray<Row>, page: ReadonlyArray<Row>) => {
-    // A row that moved up between two page reads would otherwise show twice.
+  // A next page repeating a held row means the list moved between the reads: start again.
+  const repeats = (held: ReadonlyArray<Row>, page: ReadonlyArray<Row>) => {
     const seen = new Set(held.map(options.idOf));
-    return [...held, ...page.filter((row) => !seen.has(options.idOf(row)))];
+    return page.some((row) => seen.has(options.idOf(row)));
   };
   const sameFilter = options.sameFilter;
   const now = options.now ?? kinNowMs;
@@ -206,7 +206,7 @@ export function createKinPagedList<
     const mine = ++generation;
     running = true;
     const { filter } = state;
-    let records: ReadonlyArray<Row> = [];
+    const records: Array<Row> = [];
     let next: string | null = null;
     let seq: number | null = null;
     let total = 0;
@@ -228,8 +228,9 @@ export function createKinPagedList<
         else refused(filter, from, failed);
         return afterRead();
       }
+      if (repeats(records, result.value.rows)) return load(want);
       pages.push([from, result.value]);
-      records = append(records, result.value.rows);
+      records.push(...result.value.rows);
       next = result.value.nextCursor;
       total = result.value.total;
       // The first page's number: a change during the later pages reads everything again.
@@ -336,11 +337,15 @@ export function createKinPagedList<
       const from = cursor;
       const result = await options.read(state.filter, { limit: KIN_WORK_PAGE, cursor });
       if (mine !== generation) return;
+      if (AsyncResult.isSuccess(result) && repeats(state.records, result.value.rows)) {
+        running = false;
+        return reread();
+      }
       if (AsyncResult.isSuccess(result)) {
         options.took?.(state.filter, from, result.value);
         cursor = result.value.nextCursor;
         set({
-          records: append(state.records, result.value.rows),
+          records: [...state.records, ...result.value.rows],
           total: result.value.total,
           more: cursor !== null,
           loadingMore: false,

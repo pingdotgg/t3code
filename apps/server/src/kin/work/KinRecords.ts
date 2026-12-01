@@ -116,6 +116,7 @@ import {
   type FieldChange,
   type Principal,
   invoiceDayColumns,
+  invoiceDue,
   overdueInvoice,
   isClosed,
   isSuggestion,
@@ -4246,12 +4247,14 @@ const make = Effect.gen(function* () {
       where.push(sql`r.state IN ${sql.in(input.states)}`);
     else if (input.open === true) where.push(sql`r.state NOT IN ('done', 'dropped')`);
     else if (input.open === false) where.push(sql`r.state IN ('done', 'dropped')`);
-    // An invoice is late as Overdue counts it: issued, kept, owed, past a due the reader may know.
-    // Not late is exactly the rest, so a draft or a suggestion is in that set, never in late.
-    if (input.late !== undefined && input.list === "invoices") {
+    // Money's lists: late as Overdue counts it (issued, kept, owed, past a due the reader may know),
+    // and not late exactly the rest. Elsewhere late is the stored deadline its rows carry.
+    if (input.late !== undefined && input.list === "invoices" && input.invoiceDue !== undefined) {
       const overdue = overdueInvoice(sql, now, input.invoiceDue === "terms");
       where.push(input.late ? overdue : sql`NOT COALESCE(${overdue}, 0)`);
-    } else if (input.late === true)
+    } else if (input.late === true && input.kept === true && input.list === "invoices")
+      where.push(sql`${invoiceDue(sql)} < ${now} AND r.state NOT IN ('done', 'dropped')`);
+    else if (input.late === true)
       where.push(sql`r.due_at < ${now} AND r.state NOT IN ('done', 'dropped')`);
     else if (input.late === false)
       where.push(sql`(r.due_at IS NULL OR r.due_at >= ${now} OR r.state IN ('done', 'dropped'))`);

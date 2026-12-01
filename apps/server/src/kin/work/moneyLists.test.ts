@@ -388,16 +388,20 @@ describe("Money's lists, second review", () => {
       field_direction,
       amount: { minor: 10000, currency: "INR" },
     }));
-    const cells = sheetCells(rows, {
-      name: "Bank transactions",
-      input: "bank",
-      file: "bank.csv",
-      columns: [
-        { header: "Direction", field: "field_direction" },
-        { header: "Amount", field: "amount" },
-      ],
-      totalsBy: "field_direction",
-    });
+    const cells = sheetCells(
+      rows,
+      {
+        name: "Bank transactions",
+        input: "bank",
+        file: "bank.csv",
+        columns: [
+          { header: "Direction", field: "field_direction" },
+          { header: "Amount", field: "amount" },
+        ],
+        totalsBy: "field_direction",
+      },
+      true,
+    );
     assert.deepStrictEqual(cells.slice(5), [
       [{ text: "Total credit" }, { number: "100.00", currency: "INR" }],
       [{ text: "Total debit" }, { number: "200.00", currency: "INR" }],

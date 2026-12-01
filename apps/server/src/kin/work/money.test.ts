@@ -9772,3 +9772,32 @@ it.effect("an agent's invoice list carries no lateness worked out from a client'
     assert.deepStrictEqual([row.due, row.late], [undefined, undefined]);
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect.each([
+  ["a kept draft", "open"],
+  ["an issued invoice", "waiting"],
+] as const)(
+  "an agent's late filter agrees with the late on its rows: %s past its stored date",
+  ([, state]) =>
+    Effect.gen(function* () {
+      yield* seed;
+      yield* TestClock.setTime(NOW);
+      const sql = yield* SqlClient.SqlClient;
+      yield* presetList(orgId, "invoices", NOW);
+      yield* sql`INSERT INTO kin_records (org_id,record_id,register_id,key,title,owner_kind,owner_id,
+      created_by_kind,origin_key,created_at,updated_at,confirmed,state,amount_minor,currency,due_at)
+      VALUES (${orgId},'review-late','invoices','INV-997','Invented invoice','person',${ownerId},
+        'system','review-late',0,0,1,${state},10000,'INR',1000)`;
+      yield* turn(99, "Find anything late, and anything not late");
+      const read = (late?: boolean) =>
+        LeadWork.query(scope, {
+          list: "invoices",
+          keys: ["INV-997"],
+          ...(late === undefined ? {} : { late }),
+        }).pipe(Effect.map((answer) => answer.records.map((row) => [row.key, row.late])));
+      assert.deepStrictEqual(
+        [yield* read(), yield* read(true), yield* read(false)],
+        [[["INV-997", true]], [["INV-997", true]], []],
+      );
+    }).pipe(Effect.provide(layer)),
+);

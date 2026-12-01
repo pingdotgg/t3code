@@ -55,6 +55,7 @@ import * as Amounts from "./amounts.ts";
 import { computeData } from "./compute.ts";
 import * as AgentFiles from "./agentFiles.ts";
 import { gatherFacts, jobSensitive } from "./facts.ts";
+import { ensureBankList } from "../work/statements/bankList.ts";
 import { codingAgentSource } from "../lead/OutsideContent.ts";
 import * as LeadDocuments from "./leadDocuments.ts";
 import { answerReceiptCard } from "./receiptProposals.ts";
@@ -2398,6 +2399,12 @@ describe("the accountant's pack", () => {
           ["Invented partner undated", null],
         ],
       );
+      // The bank's sheet is the one the bank's resolver names, never one told by its columns.
+      assert.deepStrictEqual(gathered.bankInputs, []);
+      yield* ensureBankList(orgId, 0);
+      assert.deepStrictEqual((yield* gatherFacts(orgId, recipe, undefined, given)).bankInputs, [
+        "bank",
+      ]);
     }).pipe(Effect.provide(layer)),
   );
 });
