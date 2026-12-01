@@ -870,6 +870,90 @@ function createClaudeHistoryWindow() {
   };
 }
 
+// Codex records a prompt both as an event and as a response copy in the same turn,
+// so its window drops whole turns (an assistant message and the user records after
+// it) and counts each dropped turn's messages the way the parser dedupes them.
+function createCodexHistoryWindow() {
+  const held: Array<DecodedTranscriptRecord | undefined> = [];
+  const turns: Array<{
+    readonly indices: Array<number>;
+    bytes: number;
+    messageCount: number;
+    readonly eventTexts: Set<string>;
+    readonly responseTexts: Array<string>;
+  }> = [];
+  let pinningFirstTurn = true;
+  let seenUser = false;
+  let windowMessageCount = 0;
+  let droppedMessageCount = 0;
+  return {
+    // Takes a record shouldRetainDecodedRecord kept; returns the bytes it released.
+    push: (record: DecodedTranscriptRecord, bytes: number): number => {
+      const index = held.push(record) - 1;
+      const isEvent = record.type === "event_msg" && record.payload?.type === "user_message";
+      const role =
+        record.type === "response_item" && record.payload?.type === "message"
+          ? record.payload.role
+          : undefined;
+      if (!isEvent && role !== "user" && role !== "assistant") return 0;
+      if (pinningFirstTurn && role === "assistant" && seenUser) pinningFirstTurn = false;
+      seenUser ||= isEvent || role === "user";
+      if (pinningFirstTurn) return 0;
+      if (role === "assistant") {
+        turns.push({
+          indices: [],
+          bytes: 0,
+          messageCount: 0,
+          eventTexts: new Set(),
+          responseTexts: [],
+        });
+      }
+      const turn = turns.at(-1);
+      if (turn === undefined) return 0;
+      turn.indices.push(index);
+      turn.bytes += bytes;
+      const text = (
+        isEvent ? (record.payload?.message ?? "") : extractText(record.payload?.content)
+      ).trim();
+      let added = 0;
+      if (text.length > 0) {
+        if (role === "assistant") {
+          added = 1;
+        } else if (isEvent) {
+          turn.eventTexts.add(text);
+          const copy = turn.responseTexts.indexOf(text);
+          if (copy !== -1) turn.responseTexts.splice(copy, 1);
+          added = copy === -1 ? 1 : 0;
+        } else if (!turn.eventTexts.has(text)) {
+          turn.responseTexts.push(text);
+          added = 1;
+        }
+      }
+      turn.messageCount += added;
+      windowMessageCount += added;
+      let released = 0;
+      for (
+        let oldest = turns[0];
+        oldest !== undefined &&
+        turns.length > 1 &&
+        windowMessageCount - oldest.messageCount >= MAX_IMPORTED_MESSAGES;
+        oldest = turns[0]
+      ) {
+        turns.shift();
+        for (const heldIndex of oldest.indices) held[heldIndex] = undefined;
+        windowMessageCount -= oldest.messageCount;
+        droppedMessageCount += oldest.messageCount;
+        released += oldest.bytes;
+      }
+      return released;
+    },
+    // Counts dropped records too, so the record cap applies as it did before the window.
+    size: () => held.length,
+    records: () => held.filter((record) => record !== undefined),
+    droppedMessageCount: () => droppedMessageCount,
+  };
+}
+
 function normalizeForWorktreeMatch(value: string, caseFold: boolean): string {
   const normalized = `${value.replaceAll("\\", "/")}/`;
   return caseFold ? normalized.toLowerCase() : normalized;
@@ -1421,6 +1505,7 @@ export const make = Effect.gen(function* () {
             const readChunk = yield* transcriptChunkReader(file, filePath);
             const records: Array<DecodedTranscriptRecord> = [];
             const claudeHistory = createClaudeHistoryWindow();
+            const codexHistory = createCodexHistoryWindow();
             let cwd = Option.none<string>();
             let claudeFields = emptyClaudeFields;
             let historyBytes = prefix?.historyBytes ?? 0;
@@ -1458,6 +1543,8 @@ export const make = Effect.gen(function* () {
                 if (shouldRetainDecodedRecord(source, decoded.value)) {
                   if (source === "claudeAgent") {
                     historyBytes += recordBytes - claudeHistory.push(decoded.value, recordBytes);
+                  } else if (source === "codex") {
+                    historyBytes += recordBytes - codexHistory.push(decoded.value, recordBytes);
                   } else if (
                     source === "pi" &&
                     decoded.value.type === "message" &&
@@ -1476,7 +1563,9 @@ export const make = Effect.gen(function* () {
               reader = createTranscriptJsonReader(reserve, selectTranscriptPath);
               decoder = new TextDecoder();
               recordStarted = false;
-              return records.length <= MAX_IMPORT_RECORDS;
+              return (
+                (source === "codex" ? codexHistory.size() : records.length) <= MAX_IMPORT_RECORDS
+              );
             };
 
             while (bytesRead < readBytes) {
@@ -1525,8 +1614,16 @@ export const make = Effect.gen(function* () {
               return null;
             return sameTranscriptIdentity(expected, transcriptIdentity(filePath, yield* file.stat))
               ? {
-                  records: source === "claudeAgent" ? claudeHistory.records() : records,
-                  droppedMessageCount: claudeHistory.droppedMessageCount(),
+                  records:
+                    source === "claudeAgent"
+                      ? claudeHistory.records()
+                      : source === "codex"
+                        ? codexHistory.records()
+                        : records,
+                  droppedMessageCount:
+                    source === "codex"
+                      ? codexHistory.droppedMessageCount()
+                      : claudeHistory.droppedMessageCount(),
                   cwd,
                   claudeFields,
                   historyBytes,
@@ -2317,6 +2414,7 @@ export const make = Effect.gen(function* () {
       historyBytes: number,
     ) {
       const prefixes: Array<ReadonlyArray<DecodedTranscriptRecord>> = [];
+      let droppedMessageCount = 0;
       const visited = new Set<string>();
       for (let base = codexHistoryBase(records); base !== undefined;) {
         const filePath = visited.has(base.thread_id)
@@ -2342,11 +2440,12 @@ export const make = Effect.gen(function* () {
         );
         if (inherited === null) return null;
         historyBytes = inherited.historyBytes;
+        droppedMessageCount += inherited.droppedMessageCount;
         // The rollout's own session_meta names the thread; inherited ones may name a fork parent.
         prefixes.unshift(inherited.records.filter((record) => record.type !== "session_meta"));
         base = codexHistoryBase(inherited.records);
       }
-      return prefixes.flat();
+      return { records: prefixes.flat(), droppedMessageCount };
     });
     return Stream.fromIteratorSucceed(eligibleTranscripts.values(), 1).pipe(
       Stream.mapEffect(({ candidate, transcript }) =>
@@ -2429,9 +2528,9 @@ export const make = Effect.gen(function* () {
             },
             inheritedRecords === null
               ? snapshot.records
-              : [...inheritedRecords, ...snapshot.records],
+              : [...inheritedRecords.records, ...snapshot.records],
             snapshot.claudeFields,
-            snapshot.droppedMessageCount,
+            snapshot.droppedMessageCount + (inheritedRecords?.droppedMessageCount ?? 0),
           );
           if (parsedThread === "empty") {
             // null means an unreadable history base, which may hold the conversation.

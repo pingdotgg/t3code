@@ -3282,6 +3282,75 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         expect(thread?.messages[0]).toMatchObject({ role: "user", text: "First prompt" });
         expect(thread?.messages.at(-1)).toMatchObject({ role: "user", text: "Latest prompt" });
         expect(thread?.messages).toHaveLength(200);
+        expect(thread?.omittedMessageCount).toBe(middleCount + 2 - 200);
+      }),
+    );
+
+    it.effect("counts a dropped Codex prompt and its response copy as one message", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const claudeHomePath = yield* makeTempDir("t3code-codex-copies-claude-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-copies-codex-");
+        const workspace = yield* makeTempDir("t3code-codex-copies-workspace-");
+        const sessionId = "019a5f00-0000-7000-8000-0000000000ab";
+        const message = (role: "user" | "assistant", text: string) =>
+          encodeTranscriptRecord({
+            type: "response_item",
+            timestamp: "2026-08-20T10:00:00.000Z",
+            payload: {
+              type: "message",
+              role,
+              content: [{ type: role === "user" ? "input_text" : "output_text", text }],
+            },
+          });
+        const prompt = (text: string) => [
+          encodeTranscriptRecord({
+            type: "event_msg",
+            timestamp: "2026-08-20T10:00:00.000Z",
+            payload: { type: "user_message", message: text },
+          }),
+          message("user", text),
+        ];
+        const turnCount = 300;
+        yield* writeTranscript({
+          filePath: path.join(
+            codexHomePath,
+            "sessions",
+            "2026",
+            "08",
+            "20",
+            `rollout-2026-08-20T10-00-00-${sessionId}.jsonl`,
+          ),
+          contents: [
+            encodeTranscriptRecord({
+              type: "session_meta",
+              payload: { id: sessionId, cwd: workspace },
+            }),
+            ...prompt("First prompt"),
+            ...Array.from({ length: turnCount }, (_, index) => [
+              message("assistant", `Reply ${index}`),
+              ...prompt(`Prompt ${index}`),
+            ]).flat(),
+          ].join("\n"),
+          mtimeMs: nowMs - 60_000,
+        });
+
+        const outcomes = yield* runRecentThreadOutcomes({
+          claudeHomePath,
+          codexHomePath,
+          workspaceRoot: workspace,
+        });
+
+        const thread = outcomes[0]?._tag === "Importable" ? outcomes[0].thread : undefined;
+        expect(thread?.messages[0]).toMatchObject({ role: "user", text: "First prompt" });
+        expect(thread?.messages.at(-1)).toMatchObject({
+          role: "user",
+          text: `Prompt ${turnCount - 1}`,
+        });
+        expect(thread?.messages).toHaveLength(200);
+        expect(thread?.omittedMessageCount).toBe(1 + turnCount * 2 - 200);
       }),
     );
 
