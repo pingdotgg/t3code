@@ -193,9 +193,33 @@ function BotOverview(props: {
         <RoutinesSection botRef={props.threadRef} />
         <ToolsSection botRef={props.threadRef} />
         <WorkersSection botRef={props.threadRef} onOpen={props.onOpenThread} />
+        <PinSection bot={props.bot} botRef={props.threadRef} />
         <MoveSection bot={props.bot} botRef={props.threadRef} />
       </PaneScroll>
     </SheetPane>
+  );
+}
+
+/** A pinned Bot sits above the others on Home as a large avatar. */
+function PinSection(props: {
+  readonly bot: EnvironmentThreadShell;
+  readonly botRef: ScopedThreadRef;
+}) {
+  const gt = useGT();
+  const pin = useAtomCommand(threadEnvironment.pin);
+  const unpin = useAtomCommand(threadEnvironment.unpin);
+  const pinned = props.bot.pinnedAt != null;
+  const input = {
+    environmentId: props.botRef.environmentId,
+    input: { threadId: props.botRef.threadId },
+  };
+  return (
+    <ListSection>
+      <ListActionRow
+        label={pinned ? gt("Unpin Bot") : gt("Pin Bot")}
+        onPress={() => void (pinned ? unpin(input) : pin(input))}
+      />
+    </ListSection>
   );
 }
 

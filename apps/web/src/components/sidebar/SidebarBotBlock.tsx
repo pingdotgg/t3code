@@ -45,23 +45,14 @@ export interface SidebarRename {
   readonly onCancel: () => void;
 }
 
-function BotRow(props: {
-  bot: EnvironmentThreadShell;
-  board: BotWorkersBoard<EnvironmentThreadShell>;
-  isActive: boolean;
-  rename: SidebarRename;
-  onNavigate: (threadRef: ScopedThreadRef) => void;
-  onContextMenu: ThreadContextMenuHandler;
-}) {
-  const gt = useGT();
-  const threadRef = scopeThreadRef(props.bot.environmentId, props.bot.id);
-  const status = resolveBotStatus(props.bot, props.board);
+/** A Bot's avatar reacts to a state change, and now and then fidgets; never a running loop. */
+function useLiveAvatar(state: BotAvatarState) {
   const [hovered, setHovered] = useState(false);
-  const [shownState, setShownState] = useState(status.state);
+  const [shownState, setShownState] = useState(state);
   const [reactingTo, setReactingTo] = useState<BotAvatarState | null>(null);
-  if (shownState !== status.state) {
-    setShownState(status.state);
-    setReactingTo(status.state);
+  if (shownState !== state) {
+    setShownState(state);
+    setReactingTo(state);
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer ends the avatar's short live reaction to a state change
   useEffect(() => {
@@ -70,7 +61,6 @@ function BotRow(props: {
     return () => clearTimeout(timer);
   }, [reactingTo]);
   const [fidgeting, setFidgeting] = useState(false);
-  const state = status.state;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer chain wakes the avatar briefly every few seconds
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
@@ -92,6 +82,91 @@ function BotRow(props: {
     timer = setTimeout(wake, jitter(FIDGET_EVERY_MS + FIDGET_SPREAD_MS));
     return () => clearTimeout(timer);
   }, [state]);
+  return {
+    live: hovered || reactingTo !== null || fidgeting,
+    onPointerEnter: () => setHovered(true),
+    onPointerLeave: () => setHovered(false),
+  };
+}
+
+interface BotEntryProps {
+  bot: EnvironmentThreadShell;
+  board: BotWorkersBoard<EnvironmentThreadShell>;
+  isActive: boolean;
+  rename: SidebarRename;
+  onNavigate: (threadRef: ScopedThreadRef) => void;
+  onContextMenu: ThreadContextMenuHandler;
+}
+
+const openContextMenu =
+  (props: BotEntryProps, threadRef: ScopedThreadRef) =>
+  (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    props.onContextMenu(
+      threadRef,
+      { x: event.clientX, y: event.clientY },
+      contextMenuSourceOf(event),
+    );
+  };
+
+/** A pinned Bot: its avatar large, its name below, side by side with the other pinned Bots. */
+function PinnedBotTile(props: BotEntryProps) {
+  const gt = useGT();
+  const threadRef = scopeThreadRef(props.bot.environmentId, props.bot.id);
+  const status = resolveBotStatus(props.bot, props.board);
+  const { live, onPointerEnter, onPointerLeave } = useLiveAvatar(status.state);
+  return (
+    <li className="w-16">
+      <button
+        type="button"
+        aria-current={props.isActive ? "page" : undefined}
+        aria-label={props.bot.title}
+        onClick={() => props.onNavigate(threadRef)}
+        onPointerEnter={onPointerEnter}
+        onPointerLeave={onPointerLeave}
+        onContextMenu={openContextMenu(props, threadRef)}
+        className={cn(
+          "flex w-full flex-col items-center gap-1 rounded-lg px-1 pt-1.5 pb-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          props.isActive ? "bg-sidebar-row-active" : "hover:bg-sidebar-row-hover",
+        )}
+      >
+        <span className="relative">
+          <BotAvatar
+            threadId={props.bot.id}
+            choice={props.bot.botConfig?.avatar}
+            state={status.state}
+            mood={status.mood}
+            size={36}
+            live={live}
+          />
+          {status.needsYou > 0 ? (
+            <span
+              role="img"
+              aria-label={gt("Needs you")}
+              className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-warning ring-2 ring-sidebar"
+            />
+          ) : null}
+          {status.unread ? (
+            <span
+              role="img"
+              aria-label={gt("Unread")}
+              className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full bg-primary ring-2 ring-sidebar"
+            />
+          ) : null}
+        </span>
+        <span className="w-full truncate text-center text-2xs text-sidebar-foreground">
+          {props.bot.title}
+        </span>
+      </button>
+    </li>
+  );
+}
+
+function BotRow(props: BotEntryProps) {
+  const gt = useGT();
+  const threadRef = scopeThreadRef(props.bot.environmentId, props.bot.id);
+  const status = resolveBotStatus(props.bot, props.board);
+  const { live, onPointerEnter, onPointerLeave } = useLiveAvatar(status.state);
   const avatar = (
     <BotAvatar
       threadId={props.bot.id}
@@ -99,7 +174,7 @@ function BotRow(props: {
       state={status.state}
       mood={status.mood}
       size={20}
-      live={hovered || reactingTo !== null || fidgeting}
+      live={live}
     />
   );
   // An input cannot sit inside the row's button, so renaming swaps the row for a plain one.
@@ -124,16 +199,9 @@ function BotRow(props: {
         type="button"
         aria-current={props.isActive ? "page" : undefined}
         onClick={() => props.onNavigate(threadRef)}
-        onPointerEnter={() => setHovered(true)}
-        onPointerLeave={() => setHovered(false)}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          props.onContextMenu(
-            threadRef,
-            { x: event.clientX, y: event.clientY },
-            contextMenuSourceOf(event),
-          );
-        }}
+        onPointerEnter={onPointerEnter}
+        onPointerLeave={onPointerLeave}
+        onContextMenu={openContextMenu(props, threadRef)}
         className={cn(
           ROW_CLASS,
           props.isActive
@@ -192,7 +260,10 @@ function NewBotRow() {
   );
 }
 
-/** Bots sit above the thread list as their own rows; their workers live on the Bot's page. */
+/**
+ * Bots sit above the thread list as their own rows; their workers live on the Bot's page. Pinned
+ * Bots come first, as avatars side by side.
+ */
 export function SidebarBotBlock(props: {
   botGroups: BotGroups<EnvironmentThreadShell>;
   routeThreadKey: string | null;
@@ -201,33 +272,49 @@ export function SidebarBotBlock(props: {
   onContextMenu: ThreadContextMenuHandler;
 }) {
   const gt = useGT();
+  const entry = (bot: EnvironmentThreadShell): BotEntryProps & { key: string } => {
+    const key = scopedThreadKey(scopeThreadRef(bot.environmentId, bot.id));
+    const board = botWorkersBoard(props.botGroups, key);
+    const routeKey = props.routeThreadKey;
+    // A worker thread opens inside its Bot, so the Bot stays current there.
+    const isActive =
+      routeKey !== null &&
+      (routeKey === key ||
+        [...board.needsYou, ...board.working, ...board.done].some(
+          (member) => scopedThreadKey(scopeThreadRef(member.environmentId, member.id)) === routeKey,
+        ));
+    return {
+      key,
+      bot,
+      board,
+      isActive,
+      rename: props.rename,
+      onNavigate: props.onNavigate,
+      onContextMenu: props.onContextMenu,
+    };
+  };
+  const pinned = props.botGroups.bots.filter((bot) => bot.pinnedAt != null);
+  const rest = props.botGroups.bots.filter((bot) => bot.pinnedAt == null);
   return (
-    <ul aria-label={gt("Bots")} className="mb-2 flex flex-col gap-px">
-      {props.botGroups.bots.map((bot) => {
-        const key = scopedThreadKey(scopeThreadRef(bot.environmentId, bot.id));
-        const board = botWorkersBoard(props.botGroups, key);
-        const routeKey = props.routeThreadKey;
-        // A worker thread opens inside its Bot, so the Bot's row stays current there.
-        const isActive =
-          routeKey !== null &&
-          (routeKey === key ||
-            [...board.needsYou, ...board.working, ...board.done].some(
-              (member) =>
-                scopedThreadKey(scopeThreadRef(member.environmentId, member.id)) === routeKey,
-            ));
-        return (
-          <BotRow
-            key={key}
-            bot={bot}
-            board={board}
-            isActive={isActive}
-            rename={props.rename}
-            onNavigate={props.onNavigate}
-            onContextMenu={props.onContextMenu}
-          />
-        );
-      })}
-      <NewBotRow />
-    </ul>
+    <div className="mb-2">
+      {pinned.length === 0 ? null : (
+        <ul
+          aria-label={gt("Pinned Bots")}
+          className="mb-1 flex flex-wrap justify-center gap-x-1 gap-y-1.5 px-1"
+        >
+          {pinned.map((bot) => {
+            const { key, ...tile } = entry(bot);
+            return <PinnedBotTile key={key} {...tile} />;
+          })}
+        </ul>
+      )}
+      <ul aria-label={gt("Bots")} className="flex flex-col gap-px">
+        {rest.map((bot) => {
+          const { key, ...row } = entry(bot);
+          return <BotRow key={key} {...row} />;
+        })}
+        <NewBotRow />
+      </ul>
+    </div>
   );
 }

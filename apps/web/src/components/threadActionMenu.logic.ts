@@ -193,6 +193,13 @@ function buildBotActionMenuItems(
       icon: "pencil",
       disabled: state.canRename === false,
     },
+    ...(state.supports.pinning
+      ? [
+          state.isPinned
+            ? { id: "unpin" as const, label: resolve(msg("Unpin Bot")), icon: "pin-off" }
+            : { id: "pin" as const, label: resolve(msg("Pin Bot")), icon: "pin" },
+        ]
+      : []),
     ...(state.hasCompletedRun && !state.isRunning
       ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")), icon: "mail-open" }]
       : []),

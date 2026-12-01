@@ -104,6 +104,53 @@ const BotRow = memo(function BotRow(props: {
   );
 });
 
+const PINNED_AVATAR_SIZE = 48;
+
+/** A pinned Bot: its avatar large with its name below, beside the other pinned Bots. */
+const PinnedBotTile = memo(function PinnedBotTile(props: {
+  readonly row: HomeBotRow;
+  readonly selected: boolean;
+  readonly onSelect: (bot: EnvironmentThreadShell) => void;
+}) {
+  const gt = useGT();
+  const { bot, status } = props.row;
+  const spoken = [
+    bot.title,
+    status.needsYou > 0 ? gt("Needs you") : null,
+    status.unread ? gt("Unread") : null,
+  ]
+    .filter((part) => part !== null)
+    .join(", ");
+  return (
+    <RowPressable
+      className={cn("w-[76px] items-center rounded-xl px-1 py-2", props.selected && "bg-subtle")}
+      accessibilityRole="button"
+      accessibilityLabel={spoken}
+      accessibilityState={{ selected: props.selected }}
+      onPress={() => props.onSelect(bot)}
+    >
+      <View>
+        <BotAvatar
+          threadId={bot.id}
+          choice={bot.botConfig?.avatar}
+          state={status.state}
+          mood={status.mood}
+          size={PINNED_AVATAR_SIZE}
+        />
+        {status.needsYou > 0 ? (
+          <View className="absolute -top-0.5 -right-0.5 size-3.5 rounded-full border-2 border-background bg-warning" />
+        ) : null}
+        {status.unread ? (
+          <View className="absolute -right-0.5 -bottom-0.5 size-3.5 rounded-full border-2 border-background bg-primary" />
+        ) : null}
+      </View>
+      <Text className="mt-1.5 w-full text-center text-xs text-foreground" numberOfLines={1}>
+        {bot.title}
+      </Text>
+    </RowPressable>
+  );
+});
+
 function NewBotRow(props: { readonly pane: Pane; readonly onPress: () => void }) {
   const gt = useGT();
   const sidebarPane = props.pane === "sidebar";
@@ -139,7 +186,10 @@ function NewBotRow(props: { readonly pane: Pane; readonly onPress: () => void })
   );
 }
 
-/** Bots above the thread list, then a row to start one where a machine can host it. */
+/**
+ * Bots above the thread list, pinned ones first as large avatars, then a row to start one where
+ * a machine can host it.
+ */
 export function HomeBotSection(props: {
   readonly rows: ReadonlyArray<HomeBotRow>;
   readonly pane: Pane;
@@ -160,10 +210,26 @@ export function HomeBotSection(props: {
         ? props.environmentId
         : null;
   if (props.hidden || (props.rows.length === 0 && newBotEnvironmentId === null)) return null;
+  const pinned = props.rows.filter((row) => row.bot.pinnedAt != null);
+  const rest = props.rows.filter((row) => row.bot.pinnedAt == null);
   return (
     <View>
       <ThreadListV2SectionDivider label={gt("Bots")} pane={props.pane} />
-      {props.rows.map((row) => (
+      {pinned.length === 0 ? null : (
+        <View className="flex-row flex-wrap justify-center gap-x-1 gap-y-2 px-2 pt-1 pb-2">
+          {pinned.map((row) => (
+            <PinnedBotTile
+              key={row.key}
+              row={row}
+              selected={
+                props.selectedThreadKey !== null && row.memberKeys.includes(props.selectedThreadKey)
+              }
+              onSelect={props.onSelectBot}
+            />
+          ))}
+        </View>
+      )}
+      {rest.map((row) => (
         <BotRow
           key={row.key}
           row={row}
