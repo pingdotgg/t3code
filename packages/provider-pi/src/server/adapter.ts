@@ -4194,13 +4194,30 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
                 Effect.ignore,
               );
             }
+            const currentReview =
+              !continuation &&
+              lane === "native" &&
+              turnInput.message.text.trim() === "/review" &&
+              turnInput.message.attachments.length === 0;
             if (
               auto &&
+              !currentReview &&
               (turnInput.message.attachments.length > 0 || /^\s*[/!@]/.test(turnInput.message.text))
             )
               return yield* protocolError(
-                "Codey Auto supports text prompts without slash commands or attachments.",
+                turnInput.message.text.trim() === "/review" &&
+                  turnInput.message.attachments.length === 0
+                  ? "Review in Codey Auto requires the native macOS sandbox; use Supervised or start a native Auto session."
+                  : "Codey Auto accepts text and /review for current changes only, without attachments.",
               );
+            if (currentReview) {
+              const liveState = yield* request({ type: "get_state" }, 2_000);
+              if (recordNumber(liveState, "codeyCurrentReviewVersion") !== 1) {
+                return yield* protocolError(
+                  "This Codey version cannot review current changes in Auto. Update Codey or use Supervised.",
+                );
+              }
+            }
             // Resolve attachments before turn installation so failures cannot strand activeTurn.
             // Inject instructions through before_agent_start; wrapping user text breaks slash-command expansion.
             const compactCommand = continuation
@@ -4300,7 +4317,7 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
                     kind: "turn_start",
                     record: {
                       type: "prompt",
-                      message: payload.message,
+                      message: currentReview ? "/review" : payload.message,
                       streamingBehavior: "steer",
                       ...(payload.images.length === 0 ? {} : { images: payload.images }),
                     },
