@@ -243,7 +243,11 @@ export function kinAskView(
     label: button.label,
     main: index === main,
     does: doesOf(button),
-    line: button.line ?? null,
+    // A card posted before its default buttons carried their line keeps it on the option.
+    line:
+      button.line ??
+      state.options.find((option) => option.optionId === button.id)?.action?.line ??
+      null,
     protected: button.protected === true,
     mayTap: asked.mayTap && (button.protected !== true || ownerLevel),
   }));

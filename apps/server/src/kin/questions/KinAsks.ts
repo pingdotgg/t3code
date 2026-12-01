@@ -533,22 +533,28 @@ const make = Effect.gen(function* () {
       v: KIN_ASK_BLOCKS_VERSION,
       show: card.blocks?.show ?? [],
       ask: card.blocks?.ask ?? [],
-      buttons:
-        card.blocks?.buttons.map((button, i) => ({
-          ...button,
-          ...(plans[i] === undefined
-            ? {}
-            : {
-                label: plans[i].label,
-                line: plans[i].line.slice(0, 200),
-                ...(where.protectedAsk ? { protected: true } : {}),
-              }),
-        })) ??
+      // Default and explicit buttons alike state the sealed action a tap runs, before the tap.
+      buttons: (
+        card.blocks?.buttons ??
         state.options.slice(0, card.options.length).map(({ optionId, label }) => ({
           id: optionId,
           label,
           does: "answer" as const,
-        })),
+        }))
+      ).map((button, i) => {
+        const sealed = plans[i];
+        if (sealed === undefined) return button;
+        const action = Object.entries(ASK_ACTIONS).find(([, kind]) => kind === sealed.plan.kind);
+        return {
+          ...button,
+          ...(card.blocks === undefined && action !== undefined
+            ? { does: { action: action[0] } }
+            : {}),
+          label: sealed.label,
+          line: sealed.line.slice(0, 200),
+          ...(where.protectedAsk ? { protected: true } : {}),
+        };
+      }),
       ...(where.owner ? { status: { text: "Owner or co-owner" } } : {}),
     });
     if (

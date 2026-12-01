@@ -1676,6 +1676,20 @@ it.effect(
         yield* sql`SELECT protected FROM kin_asks WHERE ask_id = ${hosted.askId}`,
         [{ protected: 1 }],
       );
+      // Its default buttons state what the tap will do, as explicit ones do, on every client.
+      assert.deepStrictEqual(
+        (decode(widget.state).blocks as { buttons: ReadonlyArray<unknown> }).buttons,
+        [
+          {
+            id: "option-1",
+            label: "Undo",
+            does: { action: "money.undo_repaid" },
+            line: "Undo BNK-4's repayment to Meera",
+            protected: true,
+          },
+          { id: "option-2", label: "Keep it", does: "answer" },
+        ],
+      );
       // Zoya can't tap it; Meera's tap reaches the catalogue's own Undo check, which finds no such
       // repayment: nothing is undone, and the card stays as it is.
       assert.propertyVal(yield* Effect.flip(chat.act([zoya], tap(widget))), "reason", "not_found");

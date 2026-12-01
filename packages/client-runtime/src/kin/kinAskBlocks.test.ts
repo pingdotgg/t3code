@@ -222,6 +222,39 @@ describe("kinAskView", () => {
     });
   });
 
+  it("a button whose blocks leave out its sealed line shows the option's line before the tap", () => {
+    const view = kinAskView(
+      card(
+        {
+          v: 1,
+          show: [],
+          ask: [],
+          buttons: [
+            { id: "undo", label: "Undo", does: "answer" },
+            { id: "keep", label: "Keep it", does: "answer" },
+          ],
+        },
+        {
+          options: [
+            {
+              optionId: "undo",
+              label: "Undo",
+              action: { line: "Undo BNK-4's repayment to Meera" },
+            },
+            { optionId: "keep", label: "Keep it" },
+          ],
+        },
+      ),
+      meera,
+      toOwners,
+    );
+    if (view.kind !== "blocks") throw new Error("expected blocks");
+    expect(view.buttons.find((button) => button.id === "undo")?.line).toBe(
+      "Undo BNK-4's repayment to Meera",
+    );
+    expect(view.buttons.find((button) => button.id === "keep")?.line).toBeNull();
+  });
+
   it("a malformed or future blocks value draws the legacy question and options", () => {
     for (const blocks of [
       undefined,
