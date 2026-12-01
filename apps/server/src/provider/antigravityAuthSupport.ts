@@ -391,6 +391,8 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly platform?: NodeJS.Platform;
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
+  readonly tempDirectory?: string;
+  readonly includeUserConfiguration?: boolean;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
@@ -527,9 +529,25 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         authSupportError("The Antigravity profile settings could not be written."),
       ),
     );
-  yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
-  if (platform === "win32") {
-    yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
+  if (input.includeUserConfiguration === false) {
+    // Antigravity 1.5 migrates the user's config into a fresh GEMINI_HOME on first run.
+    // Seed the migration sentinels so an isolated suggestion helper cannot inherit hooks or MCP.
+    const configDirectory = path.join(geminiHome, "config");
+    yield* fs.makeDirectory(configDirectory, { recursive: true });
+    for (const [name, contents] of [
+      [".migrated", ""],
+      ["config.json", "{}"],
+      ["hooks.json", "{}"],
+      ["mcp_config.json", "{}"],
+    ] as const) {
+      yield* fs.writeFileString(path.join(configDirectory, name), contents, { mode: 0o600 });
+    }
+  }
+  if (input.includeUserConfiguration !== false) {
+    yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
+    if (platform === "win32") {
+      yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
+    }
   }
   return profile;
 });

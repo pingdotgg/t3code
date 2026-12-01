@@ -68,6 +68,8 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import {
   makeAntigravityAdapterV2,
+  antigravitySuggestionPrompt,
+  antigravitySuggestionText,
   type AntigravityAdapterV2RuntimeInput,
 } from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
@@ -245,6 +247,7 @@ export const AntigravityDriver: ProviderDriver<
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
+      suggestionHome?: string,
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
@@ -273,7 +276,8 @@ export const AntigravityDriver: ProviderDriver<
         ),
       );
       const profile = yield* prepareAntigravityProfile({
-        profileDirectory,
+        profileDirectory: suggestionHome ?? profileDirectory,
+        includeUserConfiguration: suggestionHome === undefined,
         baseEnv: processEnvironment,
         auth,
         userHome,
@@ -281,6 +285,16 @@ export const AntigravityDriver: ProviderDriver<
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.catchTag("PlatformError", (cause) =>
+          Effect.fail(
+            new ProviderSetupError({
+              instanceId,
+              operation: "start",
+              detail: "Could not prepare the Antigravity profile.",
+              cause,
+            }),
+          ),
+        ),
         Effect.mapError((cause) =>
           isNodeRuntimeUnavailableError(cause.cause)
             ? new ProviderSetupError({
@@ -673,6 +687,71 @@ export const AntigravityDriver: ProviderDriver<
       ),
     );
     const defaultModel = currentCatalog.pipe(Effect.map((catalog) => catalog?.defaultChatModel));
+    const textGeneration = yield* makeAntigravityTextGeneration({
+      profileDirectory,
+      defaultModel,
+      withProcess: authFlow.withProcess,
+      makeSuggestionRuntime: Effect.fn("AntigravityDriver.makeSuggestionRuntime")(
+        function* (cwd: string) {
+          const home = yield* fileSystem.makeTempDirectoryScoped({
+            prefix: "t3-antigravity-suggest-",
+          });
+          const { spawn } = yield* prepareSpawn(cwd, processEnvironment, home);
+          const agents = path.join(home, "config", "agents");
+          const data = path.join(home, "antigravity-acp");
+          yield* fileSystem.makeDirectory(agents, { recursive: true });
+          yield* fileSystem.writeFileString(
+            path.join(agents, "t3-suggestion.md"),
+            [
+              "---",
+              "name: t3-suggestion",
+              "description: Predict a short follow-up message.",
+              "tools: []",
+              "mcpServers: []",
+              "plugins: []",
+              "skills: []",
+              'commandExecutionPolicy: "off"',
+              "mainAgent: true",
+              "subagent: false",
+              "---",
+              "Predict the user's next message from the supplied exchange.",
+            ].join("\n"),
+          );
+          const instanceData = path.join(profileDirectory, "antigravity-acp");
+          const token = path.join(instanceData, "acp_token.json");
+          if (yield* fileSystem.exists(token))
+            yield* fileSystem.copyFile(token, path.join(data, "acp_token.json"));
+          return yield* makeAntigravityAcpRuntime({
+            cwd,
+            mcpServers: [],
+            authMethod: auth.authMethod,
+            childProcessSpawner: spawner,
+            spawn: {
+              ...spawn,
+              args: [...spawn.args, "--agent", "t3-suggestion"],
+            },
+          }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
+        },
+        (effect) =>
+          effect.pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderSetupError({
+                  instanceId,
+                  operation: "start",
+                  detail: "Could not prepare the isolated Antigravity suggestion runtime.",
+                  cause,
+                }),
+            ),
+          ),
+      ),
+      makeRuntime: (cwd) =>
+        makeRuntime({
+          cwd,
+          mcpServers: [],
+        }),
+    });
+
     const orchestrationAdapter = yield* makeAntigravityAdapterV2({
       instanceId,
       selfInvocation,
@@ -685,6 +764,14 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ),
       profileDirectory,
+      samplePromptSuggestion: (input) => {
+        const prompt = antigravitySuggestionPrompt(input);
+        if (!prompt) return Effect.undefined;
+        return textGeneration.samplePromptSuggestion(input.modelSelection, prompt).pipe(
+          Effect.map(antigravitySuggestionText),
+          Effect.orElseSucceed(() => undefined),
+        );
+      },
       onSessionStarted: (started, cwd, session) =>
         provider
           .onSessionStarted(started, cwd, session)
@@ -705,17 +792,6 @@ export const AntigravityDriver: ProviderDriver<
           threadId,
         }),
     });
-    const textGeneration = yield* makeAntigravityTextGeneration({
-      profileDirectory,
-      defaultModel,
-      withProcess: authFlow.withProcess,
-      makeRuntime: (cwd) =>
-        makeRuntime({
-          cwd,
-          mcpServers: [],
-        }),
-    });
-
     const refreshModels = Effect.fn("AntigravityDriver.refreshModels")(
       function* () {
         const processScope = yield* Scope.make();
