@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import type {
   PullRequestRef,
+  EnvironmentId,
   PullRequestSummary,
   ScopedThreadRef,
   ThreadPullRequestLink,
@@ -34,11 +35,14 @@ import {
   encodePullRequestDragPayload,
 } from "~/components/chat/composerMentionDrag";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { findProjectOnChangeRequestHost } from "@t3tools/client-runtime/change-request-links";
 import { pullRequestLinkPanelTarget, useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useClientSettings } from "~/hooks/useSettings";
 import { usePrimaryEnvironmentId } from "~/state/environments";
-import { sharedPullRequestSummaryAtom } from "~/state/pullRequests";
+import {
+  linkedThreadPullRequestReference,
+  sharedPullRequestSummaryAtom,
+  useSharedPullRequestSummary,
+} from "~/state/pullRequests";
 import { usePullRequestIntentPrefetch } from "./usePullRequestIntentPrefetch";
 import { cn } from "~/lib/utils";
 import { useShortcutModifierState } from "~/shortcutModifierState";
@@ -106,7 +110,6 @@ function LinkRowImpl({
   line,
   threadRef,
   reference,
-  summary,
   speedMode,
   onUnlink,
   onSetWatching,
@@ -116,7 +119,6 @@ function LinkRowImpl({
   line: PullRequestListLine;
   threadRef: ScopedThreadRef;
   reference: PullRequestRef | null;
-  summary: PullRequestSummary | null;
   speedMode: boolean;
   onUnlink: (link: ThreadPullRequestLink) => void;
   onSetWatching: ((link: ThreadPullRequestLink, watching: boolean) => void) | null;
@@ -133,6 +135,9 @@ function LinkRowImpl({
     : undefined;
   const { link, depth, stack } = line;
   const snapshot = link.snapshot;
+  const summary = useSharedPullRequestSummary(threadRef.environmentId, reference, {
+    restoreDetail: true,
+  });
   const status = summary ?? snapshot;
   const isDraft = status?.isDraft ?? snapshot?.isDraft ?? false;
   const open = status === null || status.state === "open";
@@ -424,16 +429,26 @@ export function ThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   return <EnabledThreadPullRequestsPanel threadRef={threadRef} />;
 }
 
+const linkedOpenCountAtom = Atom.family((key: string) => {
+  const [environmentId, entries] = JSON.parse(key) as [
+    EnvironmentId,
+    ReadonlyArray<readonly [PullRequestRef | null, PullRequestSummary["state"]]>,
+  ];
+  return Atom.make(
+    (get) =>
+      entries.filter(
+        ([reference, fallback]) =>
+          (get(sharedPullRequestSummaryAtom(environmentId, reference, true))?.state ?? fallback) ===
+          "open",
+      ).length,
+  );
+});
+
 function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const thread = useThreadShell(threadRef);
   const issues = thread?.issues ?? [];
   const projects = useProjects();
-  const environmentProjects = projects
-    .filter((project) => project.environmentId === threadRef.environmentId)
-    .toSorted((left, right) =>
-      left.id === thread?.projectId ? -1 : right.id === thread?.projectId ? 1 : 0,
-    );
   // Derive lines before later hooks to preserve compiler caching and avoid LegendList renders.
   const links = visibleThreadPullRequests(thread?.pullRequests ?? []);
   const lines = pullRequestListLines(resolveThreadPullRequestChains(links));
@@ -447,34 +462,26 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
   const capabilities = useServerConfigs().get(threadRef.environmentId)?.environment.capabilities;
   const references = new Map(
-    links.map((link) => {
-      const projectId =
-        capabilities === undefined
-          ? null
-          : (findProjectOnChangeRequestHost(environmentProjects, link)?.id ??
-            thread?.projectId ??
-            null);
-      return [
-        link,
-        projectId === null
-          ? null
-          : { projectId, host: link.host, repository: link.repository, number: link.number },
-      ] as const;
-    }),
+    links.map((link) => [
+      link,
+      capabilities === undefined
+        ? null
+        : linkedThreadPullRequestReference(
+            projects,
+            threadRef.environmentId,
+            thread?.projectId ?? null,
+            link,
+          ),
+    ]),
   );
-  const summaryAtom = Atom.make(
-    (get) =>
-      new Map(
-        [...references].map(([link, reference]) => [
-          link,
-          get(sharedPullRequestSummaryAtom(threadRef.environmentId, reference, true)),
-        ]),
-      ),
+  const openCount = useAtomValue(
+    linkedOpenCountAtom(
+      JSON.stringify([
+        threadRef.environmentId,
+        links.map((link) => [references.get(link) ?? null, link.snapshot?.state ?? "open"]),
+      ]),
+    ),
   );
-  const summaries = useAtomValue(summaryAtom);
-  const openCount = links.filter(
-    (link) => ((summaries.get(link) ?? link.snapshot)?.state ?? "open") === "open",
-  ).length;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const opensInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);
   const prefetch = usePullRequestIntentPrefetch((target) =>
@@ -537,7 +544,6 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const rowInputs = {
     speedMode,
     references,
-    summaries,
     supportsWatch,
     thread,
     opensInApp,
@@ -601,7 +607,6 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
               line={line}
               threadRef={threadRef}
               reference={references.get(line.link) ?? null}
-              summary={summaries.get(line.link) ?? null}
               speedMode={speedMode}
               onUnlink={handleUnlink}
               onSetWatching={supportsWatch ? handleSetWatching : null}

@@ -1,7 +1,6 @@
 import { msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { m, type MessageResolver } from "../i18n/messages";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   threadRuntimeIsActive,
@@ -107,7 +106,11 @@ import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
 import { useTheme } from "~/hooks/useTheme";
 import { useDeviceState } from "~/state/device";
 import type { PreviewPanelInlineSize } from "~/hooks/usePreviewPanelInlineSize";
-import { pullRequestEnvironment, useSharedPullRequestSummary } from "~/state/pullRequests";
+import {
+  pullRequestEnvironment,
+  pullRequestObservationReference,
+  useSharedPullRequestSummary,
+} from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 
@@ -882,18 +885,15 @@ function PullRequestSurfaceIcon({
     },
     capabilities === undefined ? undefined : project?.repositoryIdentity,
   );
-  const identity = project?.repositoryIdentity;
-  // Legacy targets can query through the checkout while their saved links carry a host.
-  const storedHost =
-    reference.host ??
-    (capabilities !== undefined && identity?.provider
-      ? sourceControlClients.changeRequestHost(identity, identity.provider)
-      : undefined);
+  const observationReference = pullRequestObservationReference(
+    reference,
+    project?.repositoryIdentity,
+  );
   const linkedSnapshot = resolvePullRequestTabLink(
     threads,
     resolvedEnvironmentId,
-    storedHost ?? null,
-    reference,
+    observationReference.host ?? null,
+    observationReference,
   )?.snapshot;
   useEnvironmentQuery(
     resolvedEnvironmentId === null || capabilities === undefined || linkedSnapshot != null

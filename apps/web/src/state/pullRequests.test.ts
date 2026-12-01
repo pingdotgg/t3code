@@ -425,25 +425,43 @@ describe("pull request list answers across a reload", () => {
     updatedAt: openMergeRequest.updatedAt,
   };
 
-  it("restores the checkout detail on reload when the hosted snapshot still says open", () => {
-    const environmentId = EnvironmentId.make("gitlab-reloaded");
-    const storage = makeStorage();
-    writePullRequestDetailSnapshot(storage, environmentId, hosted, openMergeRequest);
-    writePullRequestDetailSnapshot(storage, environmentId, checkout, mergedMergeRequest);
-    const projectLookup = vi
-      .spyOn(environmentProjects, "projectAtom")
-      .mockReturnValue(Atom.make(project));
-    vi.stubGlobal("window", { localStorage: storage });
-    try {
-      expect(readPullRequestDetailSnapshot(storage, environmentId, hosted)?.state).toBe("open");
-      expect(
-        useSharedPullRequestSummary(environmentId, checkout, { restoreDetail: true })?.state,
-      ).toBe("merged");
-    } finally {
-      vi.unstubAllGlobals();
-      projectLookup.mockRestore();
-    }
-  });
+  it.each([true, false])(
+    "reconciles checkout and hosted snapshots on reload (checkout merged: %s)",
+    (checkoutMerged) => {
+      const environmentId = EnvironmentId.make(`gitlab-reloaded-${checkoutMerged}`);
+      const storage = makeStorage();
+      writePullRequestDetailSnapshot(
+        storage,
+        environmentId,
+        hosted,
+        checkoutMerged ? openMergeRequest : mergedMergeRequest,
+      );
+      writePullRequestDetailSnapshot(
+        storage,
+        environmentId,
+        checkout,
+        checkoutMerged ? mergedMergeRequest : openMergeRequest,
+      );
+      const projectLookup = vi
+        .spyOn(environmentProjects, "projectAtom")
+        .mockReturnValue(Atom.make(project));
+      vi.stubGlobal("window", { localStorage: storage });
+      try {
+        expect(readPullRequestDetailSnapshot(storage, environmentId, hosted)?.state).toBe(
+          checkoutMerged ? "open" : "merged",
+        );
+        expect(
+          useSharedPullRequestSummary(environmentId, checkout, { restoreDetail: true })?.state,
+        ).toBe("merged");
+        expect(
+          useSharedPullRequestSummary(environmentId, hosted, { restoreDetail: true })?.state,
+        ).toBe("merged");
+      } finally {
+        vi.unstubAllGlobals();
+        projectLookup.mockRestore();
+      }
+    },
+  );
 
   effectIt.effect("shares live observations between GitLab checkout and hosted references", () =>
     Effect.gen(function* () {
@@ -471,6 +489,59 @@ describe("pull request list answers across a reload", () => {
         projectLookup.mockRestore();
       }
     }),
+  );
+
+  effectIt.effect(
+    "shares Azure status between a bare checkout selector and the hosted repository path",
+    () =>
+      Effect.gen(function* () {
+        const environmentId = EnvironmentId.make("azure-checkout");
+        const provider = SourceControlProviderKind.make("azure-devops");
+        const url = "https://dev.azure.com/acme/platform/_git/web/pullrequest/7";
+        const azureCheckout = { ...checkout, repository: "web" };
+        const azureHosted = {
+          ...hosted,
+          host: "dev.azure.com",
+          repository: "acme/platform/_git/web",
+        };
+        const azureProject: EnvironmentProject = {
+          ...project,
+          environmentId,
+          repositoryIdentity: {
+            provider,
+            canonicalKey: "dev.azure.com/acme/platform/_git/web",
+            name: "web",
+            locator: {
+              source: "git-remote",
+              remoteName: "origin",
+              remoteUrl: "https://dev.azure.com/acme/platform/_git/web",
+            },
+          },
+        };
+        const projectLookup = vi
+          .spyOn(environmentProjects, "projectAtom")
+          .mockReturnValue(Atom.make(azureProject));
+        try {
+          const detail = observations.handlers!.detail!;
+          yield* detail(
+            { environmentId, input: azureCheckout },
+            { ...openMergeRequest, provider, url, repository: azureCheckout.repository },
+            registry,
+          );
+          expect(useSharedPullRequestSummary(environmentId, azureHosted)?.state).toBe("open");
+          yield* detail(
+            { environmentId, input: azureHosted },
+            { ...mergedMergeRequest, provider, url, repository: azureHosted.repository },
+            registry,
+          );
+          expect(useSharedPullRequestSummary(environmentId, azureCheckout)?.state).toBe("merged");
+          expect(
+            useSharedPullRequestSummary(environmentId, { ...azureCheckout, repository: "other" }),
+          ).toBeNull();
+        } finally {
+          projectLookup.mockRestore();
+        }
+      }),
   );
 
   effectIt.effect(

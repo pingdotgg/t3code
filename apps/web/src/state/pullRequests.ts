@@ -1,3 +1,5 @@
+import { findProjectOnChangeRequestHost } from "@t3tools/client-runtime/change-request-links";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -24,9 +26,11 @@ import {
   type PullRequestListEntry,
   type PullRequestRef,
   type PullRequestSummary,
+  type RepositoryIdentity,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import {
+  resolveThreadPullRequestBadge,
   threadPullRequestKeyOf,
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
@@ -117,20 +121,37 @@ export function pullRequestListEntryToSummary(entry: PullRequestListEntry): Pull
   };
 }
 
-function checkoutObservationReference(
+function projectRepositoryIdentity(
   get: <A>(atom: Atom.Atom<A>) => A,
   environmentId: EnvironmentId,
   reference: PullRequestRef,
+) {
+  return get(environmentProjects.projectAtom(scopeProjectRef(environmentId, reference.projectId)))
+    ?.repositoryIdentity;
+}
+
+export function pullRequestObservationReference(
+  reference: PullRequestRef,
+  identity: RepositoryIdentity | null | undefined,
 ): PullRequestRef {
-  if (reference.host !== undefined) return reference;
-  const project = get(
-    environmentProjects.projectAtom(scopeProjectRef(environmentId, reference.projectId)),
-  );
-  const identity = project?.repositoryIdentity;
   const host = identity?.provider
     ? sourceControlClients.changeRequestHost(identity, identity.provider)
     : null;
-  return host === null ? reference : { ...reference, host };
+  const selector = identity?.provider
+    ? sourceControlClients.get(identity.provider).repositorySelector?.(identity)
+    : undefined;
+  if (selector !== undefined && !reference.repository.includes("/")) {
+    if (
+      selector?.toLowerCase() !== reference.repository.toLowerCase() ||
+      (reference.host !== undefined && reference.host.toLowerCase() !== host)
+    )
+      return reference;
+    const [projectHost, ...path] = identity?.canonicalKey.split("/") ?? [];
+    if (projectHost && path.length > 0) {
+      return { ...reference, host: projectHost, repository: path.join("/") };
+    }
+  }
+  return host === null || reference.host !== undefined ? reference : { ...reference, host };
 }
 
 function pullRequestSummaryKey(environmentId: EnvironmentId, reference: PullRequestRef): string {
@@ -150,7 +171,10 @@ function checkoutObservationKey(
 ): string {
   return pullRequestSummaryKey(
     environmentId,
-    checkoutObservationReference((atom) => registry.get(atom), environmentId, reference),
+    pullRequestObservationReference(
+      reference,
+      projectRepositoryIdentity((atom) => registry.get(atom), environmentId, reference),
+    ),
   );
 }
 
@@ -468,10 +492,9 @@ export function subscribePullRequestFilesViewedAnswers(
 export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connectionAtomRuntime, {
   acceptedEdit: ({ environmentId, input }, edit, registry) =>
     Effect.map(Clock.currentTimeMillis, (observedAt) => {
-      const reference = checkoutObservationReference(
-        (atom) => registry.get(atom),
-        environmentId,
+      const reference = pullRequestObservationReference(
         input,
+        projectRepositoryIdentity((atom) => registry.get(atom), environmentId, input),
       );
       const saved = registry.get(
         savedPullRequestSummaryAtom(savedPullRequestKey(environmentId, reference)),
@@ -496,7 +519,7 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
       for (const entry of answer.entries) {
         observePullRequestSummary(
           registry,
-          pullRequestSummaryKey(environmentId, entry),
+          checkoutObservationKey(registry, environmentId, entry),
           pullRequestListEntryToSummary(entry),
           observedAt,
         );
@@ -619,13 +642,38 @@ export function observedPullRequestTitle(
   );
 }
 
-const restoredPullRequestDetailAtom = Atom.family((key: string) =>
-  Atom.make(() => {
-    if (key === "") return null;
-    const [environmentId, reference] = JSON.parse(key) as [EnvironmentId, PullRequestRef];
-    return readPullRequestDetailSnapshot(snapshotStorage(), environmentId, reference);
-  }),
-);
+function restoreSharedPullRequestDetail(
+  environmentId: EnvironmentId,
+  reference: PullRequestRef,
+  observationReference: PullRequestRef,
+  identity: RepositoryIdentity | null | undefined,
+): PullRequestSummary | null {
+  const storage = snapshotStorage();
+  let detail = readPullRequestDetailSnapshot(storage, environmentId, reference);
+  if (!identity?.provider || observationReference.host === undefined) return detail;
+
+  const provider = sourceControlClients.get(identity.provider);
+  const hosted = { ...observationReference, host: observationReference.host };
+  if (!provider.isChangeRequestInRepository(identity, hosted)) return detail;
+
+  const checkout = {
+    ...reference,
+    host: provider.checkoutChangeRequestHost(identity) ?? undefined,
+    repository: sourceControlClients.repositorySelector(identity) ?? hosted.repository,
+  };
+  // Each cache key still uses the original RPC selector. Verify the URL before sharing
+  // a snapshot, since a hostless cache entry can predate a change to the checkout's remote.
+  for (const alternate of [hosted, checkout]) {
+    const cached = readPullRequestDetailSnapshot(storage, environmentId, alternate);
+    const link =
+      cached === null ? undefined : sourceControlClients.parseChangeRequestUrl(cached.url)?.link;
+    if (link !== undefined && threadPullRequestKeyOf(link) === threadPullRequestKeyOf(hosted)) {
+      const newest = newestPullRequestSummary(detail, cached);
+      if (newest === cached) detail = cached;
+    }
+  }
+  return detail;
+}
 
 const emptyPullRequestSummaryAtom = Atom.make(null);
 
@@ -636,16 +684,16 @@ const sharedPullRequestSummaries = Atom.family((key: string) => {
     boolean,
   ];
   return Atom.make((get) => {
-    const observationReference = checkoutObservationReference(get, environmentId, reference);
+    const identity = projectRepositoryIdentity(get, environmentId, reference);
+    const observationReference = pullRequestObservationReference(reference, identity);
     const observed = observedPullRequestSummary(
       get(pullRequestObservationsAtom(pullRequestSummaryKey(environmentId, observationReference))),
     );
     const saved = get(
       savedPullRequestSummaryAtom(savedPullRequestKey(environmentId, observationReference)),
     );
-    // The detail panel restores using the RPC reference, including its checkout-based cache key.
     const cached = restoreDetail
-      ? get(restoredPullRequestDetailAtom(JSON.stringify([environmentId, reference])))
+      ? restoreSharedPullRequestDetail(environmentId, reference, observationReference, identity)
       : null;
     const remembered = newestPullRequestSummary(saved, cached);
     const summary = newestPullRequestSummary(remembered, observed);
@@ -683,6 +731,93 @@ export function useSharedPullRequestSummary(
     sharedPullRequestSummaryAtom(environmentId, reference, options.restoreDetail),
   );
 }
+type LinkedPullRequestIdentity = Pick<ThreadPullRequestLink, "host" | "repository" | "number">;
+
+export function linkedThreadPullRequestReference(
+  projects: ReadonlyArray<EnvironmentProject>,
+  environmentId: EnvironmentId,
+  threadProjectId: ProjectId | null,
+  { host, repository, number }: LinkedPullRequestIdentity,
+): PullRequestRef | null {
+  const link = { host, repository, number };
+  const candidates = projects.filter((project) => project.environmentId === environmentId);
+  const own = candidates.find((candidate) => candidate.id === threadProjectId);
+  const ordered =
+    own === undefined ? candidates : [own, ...candidates.filter((candidate) => candidate !== own)];
+  const projectId = findProjectOnChangeRequestHost(ordered, link)?.id ?? threadProjectId;
+  return projectId === null ? null : { projectId, ...link };
+}
+
+const linkedThreadPullRequestSummaries = Atom.family((key: string) => {
+  const [environmentId, projectId, link] = JSON.parse(key) as [
+    EnvironmentId,
+    ProjectId | null,
+    LinkedPullRequestIdentity,
+  ];
+  return Atom.make((get) =>
+    get(
+      sharedPullRequestSummaryAtom(
+        environmentId,
+        linkedThreadPullRequestReference(
+          get(environmentProjects.projectsAtom),
+          environmentId,
+          projectId,
+          link,
+        ),
+        true,
+      ),
+    ),
+  );
+});
+
+function linkedThreadPullRequestSummaryAtom(
+  environmentId: EnvironmentId | null,
+  projectId: ProjectId | null,
+  link: LinkedPullRequestIdentity | null,
+) {
+  if (environmentId === null || link === null) return emptyPullRequestSummaryAtom;
+  const { host, repository, number } = link;
+  return linkedThreadPullRequestSummaries(
+    JSON.stringify([environmentId, projectId, { host, repository, number }]),
+  );
+}
+
+export function useLinkedThreadPullRequestSummary(
+  environmentId: EnvironmentId | null,
+  projectId: ProjectId | null,
+  link: LinkedPullRequestIdentity | null,
+) {
+  return useAtomValue(linkedThreadPullRequestSummaryAtom(environmentId, projectId, link));
+}
+
+const emptyThreadPullRequestBadge = Atom.make(null);
+const threadPullRequestBadges = Atom.family((key: string) => {
+  const [environmentId, projectId, links] = JSON.parse(key) as [
+    EnvironmentId,
+    ProjectId,
+    ReadonlyArray<ThreadPullRequestLink>,
+  ];
+  return Atom.make((get) =>
+    resolveThreadPullRequestBadge(
+      links,
+      (link) =>
+        get(linkedThreadPullRequestSummaryAtom(environmentId, projectId, link)) ?? link.snapshot,
+    ),
+  ).pipe(Atom.withEquality((previous, next) => JSON.stringify(previous) === JSON.stringify(next)));
+});
+
+export function useSharedThreadPullRequestBadge(
+  environmentId: EnvironmentId,
+  projectId: ProjectId | undefined,
+  links: ReadonlyArray<ThreadPullRequestLink> | undefined,
+) {
+  return useAtomValue(
+    projectId === undefined || !links?.length
+      ? emptyThreadPullRequestBadge
+      : threadPullRequestBadges(JSON.stringify([environmentId, projectId, links])),
+  );
+}
+
 export const pullRequestStackAtom = createPullRequestStackAtomFamily(
   connectionAtomRuntime,
   pullRequestEnvironment.refreshes,
