@@ -7,6 +7,7 @@ import {
   isInFlight,
   needsPhone,
   PHONE_SEND_FAILED,
+  waitsForEarlier,
   type VoiceItemProgress,
   type VoiceOutboxItem,
 } from "./voiceOutbox";
@@ -68,7 +69,8 @@ function voiceProgressLabel(item: VoiceOutboxItem, resolve: MessageResolver): st
       ? resolve(msg("Uploading, then sends"))
       : resolve(msg("Uploading", { $context: "voice message status" }));
   }
-  if (item.remoteStatus === "transcribing") {
+  // A message waiting for earlier recordings it carries waits for their transcription.
+  if (item.remoteStatus === "transcribing" || waitsForEarlier(item)) {
     return steers
       ? resolve(msg("Transcribing, then sends"))
       : resolve(msg("Transcribing", { $context: "voice message status" }));

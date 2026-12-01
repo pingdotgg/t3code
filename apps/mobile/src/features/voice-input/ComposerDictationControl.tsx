@@ -364,6 +364,8 @@ export function ComposerVoiceOutbox(props: {
       item.ownerKey === props.ownerKey &&
       item.phase !== "recording" &&
       !isSentVoiceItem(item) &&
+      // Part of a sent message; only a failed one needs Retry or Dismiss here.
+      (item.joinedTo === undefined || item.phase === "failed") &&
       !(props.isNewChat && item.submitDraft),
   );
   return items.map((item) => (

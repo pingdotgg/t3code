@@ -123,6 +123,14 @@ export type VoiceOutboxItem = {
   /** The service steers the running agent with it instead of queueing it. */
   readonly steers?: boolean;
   readonly heldMessage?: VoiceHeldMessage;
+  /**
+   * Earlier dictations of the same draft that go out in this one's message, before its words:
+   * several dictations in a row are one thought. Their words gather in `earlierWords`.
+   */
+  readonly earlierIds?: ReadonlyArray<string>;
+  readonly earlierWords?: Readonly<Record<string, string>>;
+  /** Set on an earlier dictation: the recording whose message carries its words. */
+  readonly joinedTo?: string;
   readonly prefixText: string;
   /** The live words at the end of the recording, shown until the transcript replaces them. */
   readonly previewText?: string;
@@ -243,6 +251,25 @@ export type VoiceHandoffTarget = {
 
 const withTranscript = (prefixText: string, transcript: string) =>
   prefixText ? `${prefixText.trimEnd()}\n\n${transcript}` : transcript;
+
+/** The words of a recording and of the earlier ones it carries, in the order they were spoken. */
+const joinedWords = (item: VoiceOutboxItem, transcript: string) =>
+  [...(item.earlierIds ?? []).map((id) => item.earlierWords?.[id] ?? ""), transcript]
+    .map((words) => words.trim())
+    .filter(Boolean)
+    .join("\n\n");
+
+/** A message's recording that has its words and waits for earlier ones it carries. */
+export const waitsForEarlier = (item: VoiceOutboxItem) =>
+  item.heldMessage !== undefined && item.transcript !== undefined && item.phase === "processing";
+
+/** A dictation into a draft whose words are still on their way, and not yet part of a message. */
+export const isPendingDraftItem = (item: VoiceOutboxItem, ownerKey: string) =>
+  item.ownerKey === ownerKey &&
+  item.mode === "draft" &&
+  !item.heldMessage &&
+  item.joinedTo === undefined &&
+  isInFlight(item);
 
 export const isInFlight = (item: VoiceOutboxItem) =>
   item.phase === "uploading" || item.phase === "processing";
@@ -377,7 +404,16 @@ export class VoiceOutbox {
         });
       },
       recordingFinished: (uri, disposition) => {
-        const mode = target.threadId === null || target.sendsThroughDraft() ? "draft" : disposition;
+        // Earlier dictations still on their way go out in the same message, which the composer
+        // sends: the service would send this recording alone.
+        const joinsEarlier =
+          disposition === "send" &&
+          target.threadId !== null &&
+          this.snapshot.some((item) => isPendingDraftItem(item, target.ownerKey));
+        const mode =
+          target.threadId === null || joinsEarlier || target.sendsThroughDraft()
+            ? "draft"
+            : disposition;
         const prefixText = mode === "send" ? target.readDraftText() : "";
         void this.enqueue(async () => {
           const previewText = this.dependencies.live.getText();
@@ -385,7 +421,7 @@ export class VoiceOutbox {
           if (id === null) await begin(uri);
           const item = this.items.get(id!);
           if (!item) return;
-          const submitDraft = disposition === "send" && mode === "draft";
+          const submitDraft = disposition === "send" && mode === "draft" && !joinsEarlier;
           const finished = {
             ...item,
             mode,
@@ -403,6 +439,7 @@ export class VoiceOutbox {
           if (mode === "send") target.clearDraftText();
           await this.deliver(delivered);
           if (submitDraft) this.dependencies.startThread(target.ownerKey, id!, previewText);
+          if (joinsEarlier) this.dependencies.submitDraft(target.ownerKey);
         });
       },
       recordingDiscarded: () => {
@@ -414,16 +451,11 @@ export class VoiceOutbox {
     };
   }
 
-  /** A recording of this draft whose words are still on their way. */
-  pendingDraftItemId(ownerKey: string): string | null {
-    const pending = this.snapshot.filter(
-      (item) =>
-        item.ownerKey === ownerKey &&
-        item.mode === "draft" &&
-        !item.heldMessage &&
-        isInFlight(item),
-    );
-    return pending.at(-1)?.id ?? null;
+  /** The recordings of this draft whose words are still on their way, oldest first. */
+  pendingDraftItemIds(ownerKey: string): ReadonlyArray<string> {
+    return this.snapshot
+      .filter((item) => isPendingDraftItem(item, ownerKey))
+      .map((item) => item.id);
   }
 
   /**
@@ -437,15 +469,31 @@ export class VoiceOutbox {
     ownerKey: string,
     prefixText: string,
     enqueueMessage: () => Promise<void>,
+    earlierIds: ReadonlyArray<string> = [],
   ): Promise<boolean> {
     return this.enqueue(async () => {
       const item = this.items.get(id);
-      if (!item || item.mode !== "draft" || item.heldMessage || !isInFlight(item)) return false;
+      if (!item || !isPendingDraftItem(item, item.ownerKey)) return false;
+      const earlier = earlierIds.map((earlierId) => this.items.get(earlierId));
+      // One whose words already reached the draft is missing from the message's text.
+      if (earlier.some((other) => !other || !isPendingDraftItem(other, other.ownerKey))) {
+        return false;
+      }
       await this.holdWith(
         item,
-        { ...item, ownerKey, heldMessage: held, submitDraft: false, prefixText },
+        {
+          ...item,
+          ownerKey,
+          heldMessage: held,
+          submitDraft: false,
+          prefixText,
+          ...(earlierIds.length > 0 ? { earlierIds: [...earlierIds], earlierWords: {} } : {}),
+        },
         enqueueMessage,
       );
+      // The message holds the earlier ones through its recording, so these marks only move them
+      // out of the composer; a crash before them leaves nothing to lose.
+      for (const other of earlier) if (other) await this.persist({ ...other, joinedTo: id });
       return true;
     });
   }
@@ -551,9 +599,13 @@ export class VoiceOutbox {
         (item.phase === "uploading" ? "" : item.previewText?.trim()) ||
         "";
       const words = heard ? withTranscript(item.prefixText, heard) : item.prefixText;
+      const carrier = this.carrierOf(item);
       const held = item.heldMessage;
-      if (held) {
+      if (carrier) {
+        await this.joinCarrier(carrier, item, heard);
+      } else if (held) {
         await this.settleHeldMessage(item, held);
+        await this.releaseEarlier(item);
         const left = held.sendsAlone ? heard : words;
         if (left) await this.dependencies.appendDraft(held.draftKey, left);
       } else if (words) await this.dependencies.appendDraft(item.ownerKey, words);
@@ -562,6 +614,7 @@ export class VoiceOutbox {
         ?.acknowledge(id)
         .catch(() => {});
       await this.forget(id);
+      if (carrier) await this.finishWhenComplete(carrier.id);
     });
   }
 
@@ -585,6 +638,8 @@ export class VoiceOutbox {
   poll(): Promise<void> {
     return this.enqueue(async () => {
       for (const listed of [...this.items.values()].filter(isInFlight)) {
+        // Its job is done; it only waits for the earlier recordings it carries.
+        if (waitsForEarlier(listed)) continue;
         const item = await this.settleAbandoned(listed);
         if (!item) continue;
         const client = this.dependencies.getClient(item.environmentId);
@@ -770,6 +825,26 @@ export class VoiceOutbox {
     }
 
     const transcript = job.transcript?.trim() ?? "";
+    const carrier = this.carrierOf(item);
+    if (carrier) {
+      await this.joinCarrier(carrier, item, transcript);
+      await client.acknowledge(item.id);
+      await this.forget(item.id);
+      await this.finishWhenComplete(carrier.id);
+      return;
+    }
+    if (item.earlierIds !== undefined && item.heldMessage) {
+      await this.persist({
+        ...item,
+        phase: "processing",
+        transcript,
+        remoteStatus: job.status,
+        ...(job.speaker && !item.speaker ? { speaker: job.speaker } : {}),
+      });
+      await client.acknowledge(item.id);
+      await this.finishWhenComplete(item.id);
+      return;
+    }
     const held = item.heldMessage;
     if (!transcript) {
       if (held?.sendsAlone) {
@@ -805,6 +880,64 @@ export class VoiceOutbox {
     await client.acknowledge(item.id);
     await this.forget(item.id);
     if (item.submitDraft) this.dependencies.submitDraft(item.ownerKey);
+  }
+
+  /** The recording whose message carries this earlier one's words, while it waits for them. */
+  private carrierOf(item: VoiceOutboxItem): VoiceOutboxItem | null {
+    for (const other of this.items.values()) {
+      if (other.heldMessage && other.earlierIds?.includes(item.id)) return other;
+    }
+    return null;
+  }
+
+  /** Stored with the carrier first, so a crash before the earlier one is forgotten loses nothing. */
+  private async joinCarrier(
+    carrier: VoiceOutboxItem,
+    earlier: VoiceOutboxItem,
+    words: string,
+  ): Promise<void> {
+    if (carrier.earlierWords?.[earlier.id] !== undefined) return;
+    await this.persist({
+      ...carrier,
+      earlierWords: { ...carrier.earlierWords, [earlier.id]: words },
+    });
+  }
+
+  /** Sends the message once its own words and those of every earlier recording are in. */
+  private async finishWhenComplete(id: string): Promise<void> {
+    const item = this.items.get(id);
+    const held = item?.heldMessage;
+    if (!item || !held || !waitsForEarlier(item)) return;
+    const missing = (item.earlierIds ?? []).some(
+      (earlierId) => item.earlierWords?.[earlierId] === undefined && this.items.has(earlierId),
+    );
+    if (missing) return;
+    const words = joinedWords(item, item.transcript ?? "");
+    if (words) {
+      await this.releaseHeldMessage(
+        held,
+        item,
+        withTranscript(item.prefixText, words),
+        voiceMessagePrefix(item.speaker),
+      );
+    } else if (held.sendsAlone) {
+      await this.releaseHeldMessage(held, item, item.prefixText);
+    } else {
+      const { transcript: _, ...rest } = item;
+      await this.persist({ ...rest, prefixText: "", phase: "no-speech" });
+      return;
+    }
+    await this.forget(item.id);
+  }
+
+  /** A message given up without its words leaves its earlier recordings to the draft again. */
+  private async releaseEarlier(item: VoiceOutboxItem): Promise<void> {
+    for (const earlierId of item.earlierIds ?? []) {
+      const earlier = this.items.get(earlierId);
+      if (!earlier) continue;
+      const { joinedTo: _, ...rest } = earlier;
+      await this.persist(rest);
+    }
   }
 
   /** Transcribed but not delivered, for a thread this phone can reach on its own. */

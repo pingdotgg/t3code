@@ -124,7 +124,11 @@ import {
 } from "../voice-input/ComposerDictationControl";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
-import { useVoiceDraftSubmit, useVoiceThreadStart } from "../voice-input/voiceOutboxRuntime";
+import {
+  usePendingVoice,
+  useVoiceDraftSubmit,
+  useVoiceThreadStart,
+} from "../voice-input/voiceOutboxRuntime";
 import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
 import { perfProbe } from "../development/perf-probe-hooks";
 import {
@@ -307,10 +311,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     context: draftContext,
   } = useComposerDraft(composerDraftKey);
   const queuedEdit = props.queuedEdit ?? null;
+  // A dictation still on its way counts: sending then waits for its words.
+  const hasPendingVoice = usePendingVoice(composerDraftKey);
   const hasContent =
     draftMessage.trim().length > 0 ||
     draftAttachments.length > 0 ||
-    (queuedEdit?.existingAttachments.length ?? 0) > 0;
+    (queuedEdit?.existingAttachments.length ?? 0) > 0 ||
+    (hasPendingVoice && queuedEdit === null);
   const showStopAction = !hasContent && props.canStopThread && queuedEdit === null;
   const onResumeQueue = props.onResumeQueue;
   const [resumingQueue, setResumingQueue] = useState(false);

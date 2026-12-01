@@ -29,6 +29,7 @@ import {
 } from "../../state/thread-outbox";
 import { removeThreadOutboxMessage } from "../../state/thread-outbox-removal";
 import {
+  isPendingDraftItem,
   VoiceOutbox,
   type VoiceHeldMessage,
   type VoiceOutboxItem,
@@ -257,6 +258,7 @@ export function holdVoiceThreadMessage(
   draftKey: string,
   typedText: string,
   message: QueuedThreadMessage,
+  earlierIds: ReadonlyArray<string> = [],
 ): Promise<boolean> {
   const held = {
     environmentId: String(message.environmentId),
@@ -272,6 +274,7 @@ export function holdVoiceThreadMessage(
     scopedThreadKey(message.environmentId, message.threadId),
     typedText,
     () => enqueueThreadOutboxMessage(message),
+    earlierIds,
   );
 }
 
@@ -280,20 +283,62 @@ export const setVoiceSteering = (item: VoiceOutboxItem, steers: boolean): Promis
   voiceOutbox.setSteering(item.id, steers);
 
 export const hasPendingVoice = (draftKey: string) =>
-  voiceOutbox.pendingDraftItemId(draftKey) !== null;
+  voiceOutbox.pendingDraftItemIds(draftKey).length > 0;
+
+/** Whether dictations into this draft are still on their way: sending then waits for them. */
+export const usePendingVoice = (draftKey: string) =>
+  useSyncExternalStore(voiceOutbox.subscribe, () =>
+    voiceOutbox.getSnapshot().some((item) => isPendingDraftItem(item, draftKey)),
+  );
 
 /**
- * A message sent while its dictation is still transcribing waits for those words. The service
- * sends it when it can carry all of it, so the phone is free once the audio is uploaded; a
- * message that also changes the thread's settings (`serviceMaySend` false) leaves from the phone.
+ * A message sent while dictations are still transcribing waits for all their words, in the order
+ * spoken. One alone the service sends when it can carry all of it (`serviceMaySend`); several,
+ * each on its own host, are held and sent by the phone.
  */
 export async function enqueueWithPendingVoice(
   draftKey: string,
   message: QueuedThreadMessage,
   options: { readonly serviceMaySend?: boolean } = {},
 ): Promise<void> {
-  const voiceId = voiceOutbox.pendingDraftItemId(draftKey);
-  if (voiceId === null) return enqueueThreadOutboxMessage(message);
+  // An earlier dictation landing in the draft meanwhile is read again with the draft.
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const typed = attempt === 0 ? message.text : getComposerDraftSnapshot(draftKey).text.trim();
+    const pending = voiceOutbox.pendingDraftItemIds(draftKey);
+    if (pending.length < 2) {
+      return enqueueWithOnePendingVoice(draftKey, { ...message, text: typed }, options);
+    }
+    const voiceId = pending.at(-1)!;
+    const earlierIds = pending.slice(0, -1);
+    const snapshot = voiceOutbox.getSnapshot();
+    const words =
+      pending
+        .map((id) => voicePreviewText(snapshot.find((item) => item.id === id)?.previewText))
+        .filter(Boolean)
+        .join("\n\n") || VOICE_MESSAGE_LABEL;
+    const held = {
+      ...message,
+      text: [typed, words].filter(Boolean).join("\n\n"),
+      awaitingVoiceId: voiceId,
+    };
+    if (await holdVoiceThreadMessage(voiceId, draftKey, typed, held, earlierIds)) return;
+  }
+  const draftText = getComposerDraftSnapshot(draftKey).text.trim();
+  return enqueueThreadOutboxMessage({ ...message, text: draftText });
+}
+
+async function enqueueWithOnePendingVoice(
+  draftKey: string,
+  message: QueuedThreadMessage,
+  options: { readonly serviceMaySend?: boolean },
+): Promise<void> {
+  const voiceId = voiceOutbox.pendingDraftItemIds(draftKey).at(-1) ?? null;
+  if (voiceId === null) {
+    // A message of only dictations whose words reached the draft after it was built.
+    const text = message.text || getComposerDraftSnapshot(draftKey).text.trim();
+    if (!text && message.attachments.length === 0) return;
+    return enqueueThreadOutboxMessage({ ...message, text });
+  }
   if (
     options.serviceMaySend &&
     message.attachments.length === 0 &&
