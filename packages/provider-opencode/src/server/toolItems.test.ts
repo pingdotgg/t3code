@@ -169,7 +169,7 @@ describe("openCodeToolTurnItem", () => {
     });
   });
 
-  it("projects glob results as a filename search even when paths look like grep matches", () => {
+  it("keeps glob paths that look like grep matches", () => {
     const item = openCodeToolTurnItem(
       {
         id: TurnItemId.make("glob-item"),
