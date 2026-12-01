@@ -5,6 +5,8 @@ import type { ReactNode } from "react";
 
 import { act, render } from "../../../test/render";
 import {
+  applyThemePalette,
+  getAppliedThemeSyntax,
   getCustomThemes,
   installCustomTheme,
   parseThemeFile,
@@ -154,6 +156,53 @@ async function editorElement(selector: string) {
 }
 
 describe("ThemeEditorPanel", () => {
+  it.each([{ keyword: { color: "#4422cc" } }, undefined])(
+    "previews the draft syntax %j and restores the active syntax on close",
+    async (syntax) => {
+      const active = installCustomTheme(
+        parseThemeFile({
+          version: THEME_FILE_VERSION,
+          name: "Active preview theme",
+          appearance: "light",
+          colors: { canvas: "#ffffff" },
+          syntax: { light: { keyword: { color: "#aa2266" } } },
+        }),
+      );
+      using _active = {
+        [Symbol.dispose]() {
+          removeCustomTheme(active.id);
+          applyThemePalette("light");
+        },
+      };
+      const draft = parseThemeFile({
+        version: THEME_FILE_VERSION,
+        name: "Draft preview theme",
+        appearance: "light",
+        colors: { canvas: "#fafafa" },
+        syntax: { light: syntax },
+      });
+      const restoreTheme = () => applyThemePalette(active.id);
+      restoreTheme();
+
+      {
+        await using _screen = await render(
+          <ThemeEditorPanel
+            open
+            onOpenChange={() => {}}
+            onSaved={() => true}
+            editingTheme={null}
+            seedTheme={draft}
+            initialAppearance="light"
+            restoreTheme={restoreTheme}
+          />,
+        );
+        expect(getAppliedThemeSyntax("light")).toEqual(syntax);
+      }
+
+      expect(getAppliedThemeSyntax("light")).toEqual(active.syntax?.light);
+    },
+  );
+
   it("keeps syntax colors for the existing appearance when merging themes", async () => {
     const target = installCustomTheme(
       parseThemeFile({
@@ -185,7 +234,7 @@ describe("ThemeEditorPanel", () => {
         onSaved={() => true}
         editingTheme={source}
         initialAppearance="dark"
-        restoreTheme={() => {}}
+        restoreTheme={() => applyThemePalette("light")}
       />,
     );
 

@@ -105,6 +105,12 @@ export function notifyThemeSyntaxListeners(): void {
   for (const listener of themeSyntaxListeners) listener();
 }
 
+function setAppliedThemeSyntax(syntax: ThemeDefinition["syntax"]): void {
+  if (appliedThemeSyntax === syntax) return;
+  appliedThemeSyntax = syntax;
+  notifyThemeSyntaxListeners();
+}
+
 export function getThemePreviewAppearance(): ThemeAppearance | null {
   return themePreviewAppearance;
 }
@@ -1772,6 +1778,7 @@ export const THEME_PREVIEW_ID = "__preview";
 export function applyThemeColorPreview(
   colors: ThemeColors,
   appearance: ThemeAppearance,
+  syntax: ThemeDefinition["syntax"],
   css?: string,
 ): void {
   if (typeof document === "undefined") return;
@@ -1787,6 +1794,7 @@ export function applyThemeColorPreview(
   applyThemeCss(css);
   // A draft has no published wallpaper, so the stored theme's must not show under it.
   applyThemeBackground(undefined);
+  setAppliedThemeSyntax(syntax);
   setThemePreviewAppearance(appearance);
 }
 
@@ -1798,10 +1806,7 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
 
   setThemePreviewAppearance(null);
   const palette = getThemeDefinition(theme);
-  if (appliedThemeSyntax !== palette?.syntax) {
-    appliedThemeSyntax = palette?.syntax;
-    notifyThemeSyntaxListeners();
-  }
+  setAppliedThemeSyntax(palette?.syntax);
   applyThemeCss(palette?.css);
   applyThemeBackground(palette?.id);
 
