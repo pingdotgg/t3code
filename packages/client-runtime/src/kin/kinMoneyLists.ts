@@ -1,0 +1,463 @@
+import {
+  kinWhenFormat,
+  kinWhenParts,
+  type KinBankRowMatch,
+  type KinListDefinition,
+  type KinListPartyTotals,
+  type KinListStateCounts,
+  type KinPersonId,
+  type KinRecord,
+  type KinRecordKey,
+  type KinRecordState,
+  type KinWorkListInput,
+  type KinWorkListResult,
+} from "@t3tools/contracts";
+
+import { kinCount } from "./kinCount.ts";
+import {
+  kinCategoryLabel,
+  kinListChips,
+  kinListSameFilter,
+  kinMoneyText,
+  kinRecordName,
+  kinTotalsLines,
+  type KinListChip,
+  type KinListContext,
+  type KinListFilter,
+} from "./kinLists.ts";
+import { kinMoneyListChips } from "./kinMoney.ts";
+import { kinWorkDueLabel, kinWorkName } from "./kinWork.ts";
+
+/**
+ * The lists behind Money's home on the phone: bank lines and expenses by day, invoices by client,
+ * each row worded by what it is and where it stands. Counts and sums are the host's; this only
+ * words and orders what one page of the list holds.
+ */
+
+const KIN_MONEY_LISTS = {
+  unexplained: "Unexplained",
+  ignored: "Ignored",
+  explained: "Explained",
+  matchedTo: (title: string, more: number) =>
+    more === 0 ? `Matched to ${title}` : `Matched to ${title} and ${more} more`,
+  draft: "Draft",
+  void: "Void",
+  paid: "Paid",
+  paidOn: (day: string) => `Paid ${day}`,
+  accepted: "Accepted",
+  toPay: "To pay",
+  late: (days: number) => (days === 1 ? "1 day late" : `${days} days late`),
+  dueToday: "Due today",
+  dueTomorrow: "Due tomorrow",
+  dueIn: (days: number) => `Due in ${days} days`,
+  daysLeft: (days: number) => (days === 1 ? "1 day left" : `${days} days left`),
+  lastDay: "Last day today",
+  expired: "Expired",
+  toRepay: (name: string) => `${name} to be repaid`,
+  noClient: "No client",
+  invoices: (count: number) => kinCount(count, "invoice"),
+  overdue: (amount: string) => `${amount} overdue`,
+  nothingOwed: "Nothing owed",
+  every: (count: number | null) => (count === null ? "Every invoice" : `Every invoice · ${count}`),
+} as const;
+
+const BANK_LIST = "bank_transactions";
+
+/** A tab with the host's count of what it lists; null where the host gave none. */
+export interface KinListTab extends KinListChip {
+  readonly count: string | null;
+}
+
+/** Money's tabs for a list, or its status chips, each with the host's count when it sent one. */
+export function kinListTabs(
+  def: KinListDefinition,
+  filter: KinListFilter,
+  month: string,
+  counts: KinListStateCounts | null,
+): ReadonlyArray<KinListTab> {
+  const chips = kinMoneyListChips(def, filter, month) ?? kinListChips(def, filter);
+  const countOf = (id: string): number | undefined => {
+    if (counts === null) return undefined;
+    if (id === "all") return counts.all;
+    if (id === "late") return counts.late;
+    if (id === "month") return counts.thisMonth;
+    return counts.states.find((one) => one.state === id)?.count;
+  };
+  return chips.map((chip) => {
+    const count = countOf(chip.id);
+    return { ...chip, count: count === undefined ? null : String(count) };
+  });
+}
+
+const dayFormat = kinWhenFormat("date", { zone: "UTC" });
+const dayYearFormat = kinWhenFormat("dateYear", { zone: "UTC" });
+/** "Nov 20", with its year when it isn't this one. */
+const dateText = (day: string, now: Date) =>
+  (day.slice(0, 4) === String(now.getFullYear()) ? dayFormat : dayYearFormat).format(
+    Date.parse(`${day}T00:00:00Z`),
+  );
+
+const dayOf = (ms: number, zone: string | null) => {
+  try {
+    return kinWhenParts(ms, zone ?? "UTC").isoDay;
+  } catch {
+    return kinWhenParts(ms, "UTC").isoDay;
+  }
+};
+const dayAt = (at: string, zone: string | null) => dayOf(Date.parse(at), zone);
+/** Whole days from `from` to `to`, both calendar days. */
+const daysBetween = (from: string, to: string) =>
+  Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+
+/** The day a row belongs to: when it happened, else when it was added. */
+const rowDay = (record: Pick<KinRecord, "dateAt" | "createdAt">, zone: string | null) =>
+  dayAt(record.dateAt ?? record.createdAt, zone);
+
+export interface KinMoneyListRowView {
+  readonly key: KinRecordKey;
+  /** What a tap opens: the entry a bank line was matched to, else the row itself. */
+  readonly opens: KinRecordKey;
+  readonly title: string;
+  readonly line: string;
+  /** The line in orange: something to look at. */
+  readonly look: boolean;
+  /** The red part, after the line: "18 days late". */
+  readonly late: string | null;
+  readonly amount: string | null;
+  /** "₹60,000 still owed" on a part-paid invoice. */
+  readonly owed: string | null;
+  readonly state: KinRecordState;
+  readonly closed: boolean;
+  readonly accessibilityLabel: string;
+}
+
+const DEBIT = /^(debit|dr|out|withdrawal|paid|spent)/;
+const CREDIT = /^(credit|cr|in|deposit|received)/;
+/** A bank line's amount with its way: "+₹12,000.00" in, "−₹3,200.00" out. */
+const signed = (record: KinRecord) => {
+  if (record.amount === undefined) return null;
+  const direction = record.fields?.direction;
+  const way = typeof direction === "string" ? direction.trim().toLowerCase() : "";
+  const size = Math.abs(record.amount.minor);
+  const minor = DEBIT.test(way) ? -size : CREDIT.test(way) ? size : record.amount.minor;
+  const text = kinMoneyText({ ...record.amount, minor }, true);
+  return minor > 0 ? `+${text}` : text;
+};
+
+/** When it falls due, from today: "Due in 5 days", or the red "18 days late". */
+function duePhrase(record: KinRecord, today: string, zone: string | null) {
+  if (record.dueAt === null) return { line: null, late: null };
+  const days = daysBetween(today, dayAt(record.dueAt, zone));
+  if (days < 0) return { line: null, late: KIN_MONEY_LISTS.late(-days) };
+  return {
+    line:
+      days === 0
+        ? KIN_MONEY_LISTS.dueToday
+        : days === 1
+          ? KIN_MONEY_LISTS.dueTomorrow
+          : KIN_MONEY_LISTS.dueIn(days),
+    late: null,
+  };
+}
+
+const joined = (parts: ReadonlyArray<string | null>) =>
+  parts.filter((one) => one !== null && one !== "").join(" · ");
+
+/** Where the row stands, in its list's words: the status part of its line and any red part. */
+function standing(
+  record: KinRecord,
+  def: KinListDefinition,
+  context: KinListContext,
+  match: KinBankRowMatch | undefined,
+) {
+  const words = KIN_MONEY_LISTS;
+  const zone = context.names.zone ?? null;
+  const today = dayOf(context.now.getTime(), zone);
+  const plain = { status: null as string | null, late: null as string | null, look: false };
+  switch (def.list) {
+    case BANK_LIST: {
+      const [first] = match?.to ?? [];
+      if (record.state === "open") return { ...plain, status: words.unexplained, look: true };
+      if (record.state === "dropped") return { ...plain, status: words.ignored };
+      if (first !== undefined)
+        return { ...plain, status: words.matchedTo(first.title, (match?.to.length ?? 1) - 1) };
+      return {
+        ...plain,
+        status:
+          record.listCategory === undefined
+            ? words.explained
+            : kinCategoryLabel(record.listCategory, def),
+      };
+    }
+    case "invoices": {
+      if (record.state === "open") return { ...plain, status: words.draft };
+      if (record.state === "dropped") return { ...plain, status: words.void };
+      if (record.state === "done")
+        return {
+          ...plain,
+          status:
+            record.closedAt === null
+              ? words.paid
+              : words.paidOn(dateText(dayAt(record.closedAt, zone), context.now)),
+        };
+      const due = duePhrase(record, today, zone);
+      return { ...plain, status: due.line, late: due.late };
+    }
+    case "quotes": {
+      if (record.state === "open") return { ...plain, status: words.draft };
+      if (record.state === "done") return { ...plain, status: words.accepted };
+      if (record.state === "dropped")
+        return { ...plain, status: def.stateLabels?.dropped ?? words.void };
+      if (record.dueAt === null) return plain;
+      const left = daysBetween(today, dayAt(record.dueAt, zone));
+      if (left < 0) return { ...plain, late: words.expired };
+      return { ...plain, status: left === 0 ? words.lastDay : words.daysLeft(left) };
+    }
+    case "expenses": {
+      const funded = record.fields?.fundedBy;
+      const settled = record.fields?.reimbursement;
+      // A partner's money: owed back until it is repaid, unless it was given.
+      const owedTo =
+        typeof funded === "string" &&
+        funded.startsWith("person:") &&
+        settled !== "repaid" &&
+        settled !== "not reimbursable"
+          ? kinWorkName(
+              { _tag: "person", personId: funded.slice("person:".length) as KinPersonId },
+              context.names,
+              "You",
+            )
+          : null;
+      const category =
+        record.listCategory === undefined ? null : kinCategoryLabel(record.listCategory, def);
+      const repay = owedTo === null ? null : words.toRepay(owedTo);
+      if (record.state === "dropped") return { ...plain, status: words.void };
+      if (record.state === "open") {
+        const due = duePhrase(record, today, zone);
+        return {
+          status: joined([category, def.stateLabels?.open ?? words.toPay, due.line, repay]),
+          late: due.late,
+          look: repay !== null,
+        };
+      }
+      return { ...plain, status: joined([category, repay]), look: repay !== null };
+    }
+    default:
+      return plain;
+  }
+}
+
+/**
+ * One row of a Money list, in a person's words: a bank line by what it was matched to, an invoice
+ * by how late it is, a quote by the days it has left, an expense by whom it is to be repaid to.
+ * The entry's number is the line's last, quiet part; a bank line has none worth saying.
+ */
+export function kinMoneyListRow(
+  record: KinRecord,
+  def: KinListDefinition,
+  context: KinListContext,
+  options: {
+    readonly match?: KinBankRowMatch | undefined;
+    /** The client the list is narrowed to, which its rows needn't say again. */
+    readonly party?: KinRecordKey | null;
+  } = {},
+): KinMoneyListRowView {
+  const bank = def.list === BANK_LIST;
+  const { status, late, look } = standing(record, def, context, options.match);
+  const party =
+    record.party === undefined || record.party.key === (options.party ?? null)
+      ? null
+      : record.party.title;
+  const partPaid =
+    record.balance !== undefined &&
+    record.amount !== undefined &&
+    record.balance.minor > 0 &&
+    record.balance.minor < record.amount.minor;
+  const amount = bank
+    ? signed(record)
+    : record.amount === undefined
+      ? null
+      : kinMoneyText(record.amount);
+  const owed = partPaid ? `${kinMoneyText(record.balance!)} still owed` : null;
+  const line = joined([
+    status,
+    party,
+    bank ? null : kinRecordName(record.key, record.fields?.number),
+  ]);
+  const [matchedTo] = options.match?.to ?? [];
+  return {
+    key: record.key,
+    opens: bank && record.state === "done" && matchedTo !== undefined ? matchedTo.key : record.key,
+    title: record.title,
+    line,
+    look,
+    late,
+    amount,
+    owed,
+    state: record.state,
+    closed: record.state === "done" || record.state === "dropped",
+    accessibilityLabel: [record.title, amount, owed, line, late]
+      .filter((one) => one !== null && one !== "")
+      .join(". "),
+  };
+}
+
+export interface KinInvoiceClientView {
+  readonly id: string;
+  /** Null for invoices with no client. */
+  readonly party: { readonly key: KinRecordKey; readonly title: string } | null;
+  readonly title: string;
+  readonly line: string;
+  readonly late: string | null;
+  readonly amounts: ReadonlyArray<string>;
+}
+
+/** Each client's invoices as the host adds them up: count, owed, and the overdue part in red. */
+function kinInvoiceClients(
+  parties: ReadonlyArray<KinListPartyTotals>,
+): ReadonlyArray<KinInvoiceClientView> {
+  return parties.map((one, index) => ({
+    id: one.party?.key ?? `none:${index}`,
+    party: one.party,
+    title: one.party?.title ?? KIN_MONEY_LISTS.noClient,
+    line: KIN_MONEY_LISTS.invoices(one.count),
+    late:
+      one.overdue.length === 0
+        ? null
+        : KIN_MONEY_LISTS.overdue(kinTotalsLines(one.overdue).join(" and ")),
+    amounts: one.owed.length === 0 ? [KIN_MONEY_LISTS.nothingOwed] : kinTotalsLines(one.owed),
+  }));
+}
+
+export type KinMoneyListItem =
+  | { readonly kind: "day"; readonly id: string; readonly label: string }
+  | { readonly kind: "row"; readonly id: string; readonly row: KinMoneyListRowView }
+  | { readonly kind: "owing"; readonly id: string; readonly owing: KinInvoiceClientView }
+  | { readonly kind: "every"; readonly id: string; readonly label: string };
+
+/** Whether this list is one Money words its own way on the phone. */
+export const kinMoneyListWorded = (def: Pick<KinListDefinition, "list">) =>
+  def.list === BANK_LIST ||
+  def.list === "expenses" ||
+  def.list === "invoices" ||
+  def.list === "quotes";
+
+/**
+ * What the list shows, in order. Bank lines and expenses under a heading per day, as the host
+ * pages them. Invoices open on their clients when the host sent each one's figures and nothing
+ * narrows the list, with "Every invoice" below; otherwise the rows themselves.
+ */
+export function kinMoneyListItems(input: {
+  readonly def: KinListDefinition;
+  readonly records: ReadonlyArray<KinRecord>;
+  readonly context: KinListContext;
+  readonly filter: KinListFilter;
+  readonly matched: ReadonlyMap<string, KinBankRowMatch>;
+  readonly parties: ReadonlyArray<KinListPartyTotals> | null;
+  /** The person asked for every invoice instead of the clients. */
+  readonly flat: boolean;
+  /** The host's count of every match; null before it answers. */
+  readonly total: number | null;
+  /** The host pages newest first by day; an older one doesn't, so its rows aren't put under days. */
+  readonly dayOrdered: boolean;
+}): ReadonlyArray<KinMoneyListItem> {
+  const { def, context, filter } = input;
+  const zone = context.names.zone ?? null;
+  if (
+    def.list === "invoices" &&
+    !input.flat &&
+    input.parties !== null &&
+    input.parties.length > 0 &&
+    filter.party === null &&
+    !filter.noParty &&
+    filter.text.trim() === ""
+  )
+    return [
+      ...kinInvoiceClients(input.parties).map((owing): KinMoneyListItem => ({
+        kind: "owing",
+        id: `owing:${owing.id}`,
+        owing,
+      })),
+      { kind: "every", id: "every", label: KIN_MONEY_LISTS.every(input.total) },
+    ];
+  const party = filter.party?.key ?? null;
+  const byDay =
+    input.dayOrdered &&
+    (def.list === BANK_LIST || def.list === "expenses") &&
+    filter.groupBy === "none";
+  const items: Array<KinMoneyListItem> = [];
+  let current: string | null = null;
+  for (const record of input.records) {
+    if (byDay) {
+      const day = rowDay(record, zone);
+      if (day !== current) {
+        current = day;
+        items.push({
+          kind: "day",
+          id: `day:${day}`,
+          label: kinWorkDueLabel(day, context.now, zone),
+        });
+      }
+    }
+    const row = kinMoneyListRow(record, def, context, {
+      match: input.matched.get(record.key),
+      party,
+    });
+    items.push({ kind: "row", id: row.key, row });
+  }
+  return items;
+}
+
+/** What the host sent beside a list's pages: counts per tab, clients, and bank matches so far. */
+export interface KinListBeside {
+  readonly filter: KinListFilter;
+  readonly counts: KinListStateCounts | null;
+  readonly parties: ReadonlyArray<KinListPartyTotals> | null;
+  readonly matched: ReadonlyMap<string, KinBankRowMatch>;
+}
+
+const NO_MATCHES: ReadonlyMap<string, KinBankRowMatch> = new Map();
+/** The filter as its tabs leave it: a count per tab holds whichever tab is open. */
+const tabless = (filter: KinListFilter): KinListFilter => ({
+  ...filter,
+  show: "all",
+  late: false,
+  spent: null,
+});
+
+/** One page's answer folded into what the list held: a first page starts again. */
+export function kinListBeside(
+  before: KinListBeside | null,
+  filter: KinListFilter,
+  input: Pick<KinWorkListInput, "cursor">,
+  result: Pick<KinWorkListResult, "stateCounts" | "parties" | "matched">,
+): KinListBeside {
+  const same = before !== null && kinListSameFilter(before.filter, filter);
+  const fresh = input.cursor === undefined || !same;
+  const matched = new Map(fresh ? [] : before.matched);
+  for (const one of result.matched ?? []) matched.set(one.key, one);
+  const counts =
+    result.stateCounts ??
+    (before !== null && kinListSameFilter(tabless(before.filter), tabless(filter))
+      ? before.counts
+      : null);
+  return {
+    filter,
+    counts,
+    parties: result.parties ?? (fresh ? null : before.parties),
+    matched,
+  };
+}
+
+/** What still speaks for the filter shown: counts across its tabs, the rest for it alone. */
+export function kinListBesideFor(beside: KinListBeside | null, filter: KinListFilter) {
+  const same = beside !== null && kinListSameFilter(beside.filter, filter);
+  return {
+    counts:
+      beside !== null && kinListSameFilter(tabless(beside.filter), tabless(filter))
+        ? beside.counts
+        : null,
+    parties: same ? beside.parties : null,
+    matched: same ? beside.matched : NO_MATCHES,
+  };
+}

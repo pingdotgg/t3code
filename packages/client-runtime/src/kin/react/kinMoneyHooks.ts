@@ -13,6 +13,7 @@ import type {
   KinRecord,
   KinRecordKey,
   KinWorkFile,
+  KinWorkListInput,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -33,6 +34,7 @@ import {
   type KinListContext,
   type KinListFilter,
 } from "../kinLists.ts";
+import { kinListBeside, kinListBesideFor, type KinListBeside } from "../kinMoneyLists.ts";
 import type { KinMoneyUse, KinScreenTarget } from "../kinScreenReads.ts";
 import { kinWorkAgent, type KinWorkPlace } from "../kinWorkHome.ts";
 import { kinWorkReadState, type KinWorkReadState } from "../kinWorkForms.ts";
@@ -188,6 +190,8 @@ export function makeKinMoneyHooks<R, ER>(app: KinHookApp<R, ER>, uses: KinMoneyU
     list: KinListId,
     initial: KinListFilter,
     seq: number | null,
+    /** What Money's phone lists ask for beside each page: counts per tab, clients, bank matches. */
+    extras: Pick<KinWorkListInput, "stateCounts" | "partyTotals" | "matches" | "newestFirst"> = {},
   ) {
     const [state, setState] = useState<KinPagedListState<KinListFilter, KinRecord>>(() =>
       kinPagedListInitial(initial),
@@ -196,11 +200,12 @@ export function makeKinMoneyHooks<R, ER>(app: KinHookApp<R, ER>, uses: KinMoneyU
       readonly filter: KinListFilter;
       readonly totals: KinListTotals;
     } | null>(null);
+    const [beside, setBeside] = useState<KinListBeside | null>(null);
     const [entries] = useState(() =>
       createKinListEntries<KinListFilter>({
         initial,
         sameFilter: kinListSameFilter,
-        query: (filter) => kinListQuery(orgId, list, filter),
+        query: (filter) => ({ ...kinListQuery(orgId, list, filter), ...extras }),
         onChange: setState,
         schedule,
         read: async (input, filter) => {
@@ -210,6 +215,8 @@ export function makeKinMoneyHooks<R, ER>(app: KinHookApp<R, ER>, uses: KinMoneyU
           });
           if (AsyncResult.isSuccess(result) && result.value.totals !== undefined)
             setTotals({ filter, totals: result.value.totals });
+          if (AsyncResult.isSuccess(result))
+            setBeside((before) => kinListBeside(before, filter, input, result.value));
           return result;
         },
         rows: () =>
@@ -233,6 +240,7 @@ export function makeKinMoneyHooks<R, ER>(app: KinHookApp<R, ER>, uses: KinMoneyU
       // Totals read for other words or another status can't stand in for these.
       totals:
         totals !== null && kinListSameFilter(totals.filter, state.filter) ? totals.totals : null,
+      beside: kinListBesideFor(beside, state.filter),
     };
   }
 

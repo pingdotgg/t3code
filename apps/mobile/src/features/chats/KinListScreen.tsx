@@ -62,6 +62,14 @@ import {
   kinMoneyListChips,
 } from "@t3tools/client-runtime/kin/kinMoney";
 import { KIN_MONEY_FORMS } from "@t3tools/client-runtime/kin/kinMoneyForms";
+import {
+  kinListTabs,
+  kinMoneyListItems,
+  kinMoneyListWorded,
+  type KinInvoiceClientView,
+  type KinMoneyListItem,
+  type KinMoneyListRowView,
+} from "@t3tools/client-runtime/kin/kinMoneyLists";
 import type { KinWorkRef } from "@t3tools/client-runtime/kin/kinWork";
 import { KIN_WORK_HOME } from "@t3tools/client-runtime/kin/kinWorkHome";
 import type { KinWorkLive } from "@t3tools/client-runtime/kin/kinWorkStream";
@@ -464,12 +472,25 @@ function KinListEntries(
   const shell = useKinShell(environmentId);
   const canInvoice = useAtomValue(kinClient.workNewInvoice.permissionAtom(environmentId));
   const canExpense = useAtomValue(kinClient.workNewExpense.permissionAtom(environmentId));
-  const { state, entries, totals } = useKinListEntries(
+  // Money's own lists ask the host for a count per tab, each client's figures, and bank matches.
+  const worded = kinMoneyListWorded(def);
+  const { state, entries, totals, beside } = useKinListEntries(
     props,
     def.list,
     props.initial,
     props.stale ? null : props.live.seq,
+    worded
+      ? {
+          stateCounts: true,
+          ...(def.list === "invoices" ? { partyTotals: true } : {}),
+          ...(def.list === "bank_transactions" ? { matches: true } : {}),
+          ...(def.list === "bank_transactions" || def.list === "expenses"
+            ? { newestFirst: true }
+            : {}),
+        }
+      : {},
   );
+  const [flat, setFlat] = useState(false);
   const { filter } = state;
   const { refresh } = entries;
   const rev = useRef(def.rev);
@@ -483,6 +504,22 @@ function KinListEntries(
   const rows = state.records.map((record) =>
     kinListRow(record, def, context, { party: filter.party?.key ?? null }),
   );
+  const month = kinWorkDayOf(new Date(nowMs)).slice(0, 7);
+  const tabs = worded ? kinListTabs(def, filter, month, beside.counts) : [];
+  const items: ReadonlyArray<KinListItem> = worded
+    ? kinMoneyListItems({
+        def,
+        records: state.records,
+        context,
+        filter,
+        matched: beside.matched,
+        parties: beside.parties,
+        flat,
+        total: state.total,
+        // Counts come from the same hosts that page newest first.
+        dayOrdered: beside.counts !== null,
+      })
+    : rows.map((row) => ({ kind: "plain", id: row.key, row }));
   const narrowed = kinListFilterLabel(def, filter);
   const { clients } = useKinWorkChoices(props, true);
   const clientsOn = useKinSectionOn(environmentId, "clients");
@@ -561,13 +598,13 @@ function KinListEntries(
             table,
             onTable: setTable,
             onChange: entries.setFilter,
-            month: kinWorkDayOf(new Date(nowMs)).slice(0, 7),
+            month,
           }),
         ]}
         {...(actions.length === 0 ? {} : { actions })}
       />
       <ScreenContent surface="screen">
-        <LegendList<KinListRowView>
+        <LegendList<KinListItem>
           renderScrollComponent={NativeScrollView}
           className="flex-1"
           contentInsetAdjustmentBehavior="automatic"
@@ -577,8 +614,9 @@ function KinListEntries(
           contentContainerStyle={{
             paddingBottom: tab === null ? 96 : kinTabFoot(tab.bottomClearance),
           }}
-          data={table ? [] : rows}
-          keyExtractor={(row) => row.key}
+          data={table ? [] : items}
+          keyExtractor={(item) => item.id}
+          getItemType={(item) => item.kind}
           extraData={state}
           estimatedItemSize={68}
           recycleItems
@@ -634,7 +672,16 @@ function KinListEntries(
                   </ListSection>
                 </View>
               )}
-              {narrowed === null ? null : (
+              {tabs.length === 0 ? null : (
+                <KinListTabStrip
+                  tabs={tabs}
+                  onPick={(next) => {
+                    setFlat(false);
+                    entries.setFilter(next);
+                  }}
+                />
+              )}
+              {narrowed === null || worded ? null : (
                 <View className="flex-row px-4">
                   <Chip
                     label={narrowed}
@@ -783,12 +830,198 @@ function KinListEntries(
               </View>
             )
           }
-          renderItem={({ item: row }) => (
-            <KinListRowLine row={row} facts={facts.get(row.key)} onPress={() => open(row.key)} />
-          )}
+          renderItem={({ item }) => {
+            switch (item.kind) {
+              case "plain":
+                return (
+                  <KinListRowLine
+                    row={item.row}
+                    facts={facts.get(item.row.key)}
+                    onPress={() => open(item.row.key)}
+                  />
+                );
+              case "row":
+                return <KinMoneyListLine row={item.row} onPress={() => open(item.row.opens)} />;
+              case "day":
+                return (
+                  <Text
+                    textRole="footnote"
+                    accessibilityRole="header"
+                    className="px-5 pb-1 pt-4 font-t3-medium text-foreground-muted"
+                  >
+                    {item.label}
+                  </Text>
+                );
+              case "owing":
+                return (
+                  <KinInvoiceClientLine
+                    owing={item.owing}
+                    onPress={() =>
+                      entries.setFilter(
+                        item.owing.party === null
+                          ? { ...filter, noParty: true, party: null }
+                          : { ...filter, noParty: false, party: item.owing.party },
+                      )
+                    }
+                  />
+                );
+              case "every":
+                return (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => setFlat(true)}
+                    className="min-h-12 flex-row items-center px-5 active:opacity-60"
+                  >
+                    <Text textRole="body" className="flex-1 font-t3-medium text-accent-foreground">
+                      {item.label}
+                    </Text>
+                    <SymbolView
+                      name="chevron.right"
+                      size={13}
+                      tintColorClassName="accent-icon-muted"
+                    />
+                  </Pressable>
+                );
+            }
+          }}
         />
       </ScreenContent>
     </View>
+  );
+}
+
+type KinListItem =
+  | { readonly kind: "plain"; readonly id: string; readonly row: KinListRowView }
+  | KinMoneyListItem;
+
+/** Money's tabs, each with the host's count, and any narrowing no tab names; scrolls sideways. */
+function KinListTabStrip(props: {
+  readonly tabs: ReturnType<typeof kinListTabs>;
+  readonly onPick: (filter: KinListFilter) => void;
+}) {
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={{ paddingHorizontal: 16, gap: 8 }}
+    >
+      {props.tabs.map((tab) => (
+        <Chip
+          key={tab.id}
+          label={tab.count === null ? tab.label : `${tab.label} ${tab.count}`}
+          selected={tab.selected}
+          accessibilityLabel={tab.count === null ? tab.label : `${tab.label}, ${tab.count}`}
+          onPress={() => props.onPick(tab.filter)}
+        />
+      ))}
+    </ScrollView>
+  );
+}
+
+/** A Money list's row: what it is, where it stands (orange to look at, red when late), its amount. */
+function KinMoneyListLine(props: {
+  readonly row: KinMoneyListRowView;
+  readonly onPress: () => void;
+}) {
+  const { row } = props;
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={row.accessibilityLabel}
+        onPress={props.onPress}
+        className="min-h-16 flex-row items-start pr-5 active:opacity-60"
+      >
+        <View className="h-12 w-12 items-center justify-center pl-2">
+          <KinWorkStateSymbol state={row.state} />
+        </View>
+        <View className="min-w-0 flex-1 gap-0.5 py-3">
+          <Text
+            textRole="body"
+            numberOfLines={2}
+            className={row.closed ? "text-foreground-muted" : "text-foreground"}
+          >
+            {row.title}
+          </Text>
+          {row.line === "" && row.late === null ? null : (
+            <Text
+              textRole="footnote"
+              numberOfLines={2}
+              className={
+                row.look ? "font-t3-medium text-warning-foreground" : "text-foreground-muted"
+              }
+            >
+              {row.line}
+              {row.late === null ? null : (
+                <Text textRole="footnote" className="font-t3-medium text-danger-foreground">
+                  {`${row.line === "" ? "" : " · "}${keepWhole(row.late)}`}
+                </Text>
+              )}
+            </Text>
+          )}
+        </View>
+        <View className="items-end gap-0.5 py-3 pl-3">
+          {row.amount === null ? null : (
+            <Text textRole="body" className="tabular-nums text-foreground">
+              {row.amount}
+            </Text>
+          )}
+          {row.owed === null ? null : (
+            <Text textRole="footnote" className="tabular-nums text-foreground-muted">
+              {row.owed}
+            </Text>
+          )}
+        </View>
+      </Pressable>
+      <View className="ml-12 h-px bg-border-subtle" />
+    </>
+  );
+}
+
+/** Spaces that never break, so "18 days late" moves to the next line whole. */
+const keepWhole = (text: string) => text.replaceAll(" ", "\u00A0");
+
+/** One client's invoices: how many, what is owed, and the overdue part in red. */
+function KinInvoiceClientLine(props: {
+  readonly owing: KinInvoiceClientView;
+  readonly onPress: () => void;
+}) {
+  const { owing } = props;
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={[owing.title, owing.line, owing.late, ...owing.amounts]
+          .filter((part) => part !== null)
+          .join(". ")}
+        accessibilityHint="Shows this client's invoices"
+        onPress={props.onPress}
+        className="min-h-16 flex-row items-center gap-3 px-5 py-3 active:opacity-60"
+      >
+        <View className="min-w-0 flex-1 gap-0.5">
+          <Text textRole="body" numberOfLines={2} className="text-foreground">
+            {owing.title}
+          </Text>
+          <Text textRole="footnote" className="text-foreground-muted">
+            {owing.line}
+            {owing.late === null ? null : (
+              <Text textRole="footnote" className="font-t3-medium text-danger-foreground">
+                {` · ${keepWhole(owing.late)}`}
+              </Text>
+            )}
+          </Text>
+        </View>
+        <View className="items-end">
+          {owing.amounts.map((amount) => (
+            <Text key={amount} textRole="body" className="tabular-nums text-foreground">
+              {amount}
+            </Text>
+          ))}
+        </View>
+        <SymbolView name="chevron.right" size={13} tintColorClassName="accent-icon-muted" />
+      </Pressable>
+      <View className="ml-5 h-px bg-border-subtle" />
+    </>
   );
 }
 
