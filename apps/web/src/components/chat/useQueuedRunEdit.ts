@@ -76,6 +76,7 @@ import {
   recoverQueuedMessageEdit,
 } from "./queuedMessageEdit";
 import type { EditQueuedRunRequest } from "./QueuedRunsControl";
+import type { QueuedMessageStashMove } from "./useComposerStash";
 
 interface EditingQueuedRun {
   readonly threadId: ThreadId;
@@ -411,11 +412,45 @@ export function useQueuedRunEdit(input: {
     queuedRunEdits.end(editKey);
     focusComposerSoon();
   });
-  const removeEditedRun = useStableCallback(() => {
-    if (editing === null) return;
+  /** Cancels the queued run of an edit already written to the stash. */
+  const removeEditedRun = useStableCallback(async (move: QueuedMessageStashMove) => {
+    // Keeps the edit open, and out of the run-left-queue recovery, until the cancel settles.
+    const finishRemoval = editing === null ? null : queuedRunEdits.startSave(editKey);
+    if (editing === null || finishRemoval === null) {
+      move.unstash();
+      return false;
+    }
     const { threadId, runId } = editing;
-    cancelEdit();
-    void cancelQueuedRun({ environmentId, input: { threadId, runId } });
+    const draftBeforeCancel = useComposerDraftStore.getState().getComposerDraft(draftTarget);
+    const result = await cancelQueuedRun({ environmentId, input: { threadId, runId } });
+    if (result._tag !== "Success") {
+      move.unstash();
+      finishRemoval(false);
+      toastManager.add({
+        type: "error",
+        title: m(msg("Could not move the queued message to the stash")),
+        description: m(msg("The message is still queued.")),
+      });
+      return false;
+    }
+    // Typing during the cancel is not in the stash entry; the run-left-queue recovery keeps it.
+    const changedDuringCancel = composerDraftContentChanged(
+      draftBeforeCancel,
+      useComposerDraftStore.getState().getComposerDraft(draftTarget),
+    );
+    if (changedDuringCancel) {
+      // The stash entry holds these uploads, so the recovery must not release them.
+      for (const file of draftBeforeCancel?.files ?? []) {
+        useComposerDraftStore.getState().removeFile(draftTarget, file.id);
+      }
+    }
+    if (finishRemoval(!changedDuringCancel) && !changedDuringCancel) {
+      // Clears the draft without releasing the uploads the stash entry now holds.
+      move.clearComposer();
+      discardQueuedEditDraft(queuedRunEditDraftId(routeThreadRef, runId));
+      focusComposerSoon();
+    }
+    return true;
   });
   const removeEditingAttachment = useStableCallback((attachmentId: string) => {
     const removed = editing?.existingAttachments.find(

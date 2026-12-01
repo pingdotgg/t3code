@@ -209,7 +209,7 @@ const SHARED_DEFINITIONS_MAX_CHARS = 16 * 1024;
 const SHARED_FOOTNOTES_MAX_CHARS = 64 * 1024;
 const FOOTNOTE_DEFINITION_START = /^ {0,3}\[\^([^\s[\]]+)\]:/;
 const FOOTNOTE_CONTINUATION_INDENT = /^(?: {4}| {0,3}\t)/;
-// Narrower than continuations: list state only clears on lines this does not match.
+// Narrower than continuations: inside a list, spaces then a tab stay list content.
 const BODY_CODE_INDENT = /^(?: {4}|\t)/;
 const LIST_ITEM_START = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|\r?$)/;
 const FOOTNOTE_BLOCK_INTERRUPT = /^ {0,3}(?:>|[-*+](?:[ \t]|\r?$)|\d{1,9}[.)](?:[ \t]|\r?$))/;
@@ -699,7 +699,7 @@ function splitMarkdownBlocks(
         else if (cutPoint) heldCut = lineIndex;
 
         if (isBodyLine !== null && !BLANK_LINE.test(line)) {
-          if (!BODY_CODE_INDENT.test(line)) {
+          if (!(inList ? BODY_CODE_INDENT : FOOTNOTE_CONTINUATION_INDENT).test(line)) {
             inIndentedCode = false;
             inList = LIST_ITEM_START.test(line) || (inList && !afterBlankLine);
           } else if (!inList && (first || afterBlankLine || afterHeading)) {
@@ -836,7 +836,13 @@ function splitMarkdownBlocks(
               ? continued.slice(fenceIndent)
               : "";
           const listCloser =
-            fenceIndent && FENCE_OPEN.test(fenceContent) ? blockCloser(fenceContent) : null;
+            fenceIndent &&
+            (FENCE_OPEN.test(fenceContent) ||
+              SPANNING_BLOCKS.some(
+                ([open]) => open !== DISPLAY_MATH_OPEN && open.test(fenceContent),
+              ))
+              ? blockCloser(fenceContent)
+              : null;
           const indentedListCode: boolean =
             contentColumn > 0 && !canStartBlock && !paragraphOpen && !blank;
           // Indented code has no closing marker. Reprocess the first dedented line outside it.
