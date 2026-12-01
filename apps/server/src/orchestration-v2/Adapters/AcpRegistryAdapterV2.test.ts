@@ -3266,7 +3266,9 @@ describe("AcpRegistryAdapterV2", () => {
         const items = working.flatMap((event) =>
           event.type === "turn_item.updated" ? [event.turnItem] : [],
         );
-        const taskItems = items.filter((item) => item.nativeItemRef?.nativeId.endsWith("toolu_1"));
+        const taskItems = items.filter(
+          (item) => item.nativeItemRef?.nativeId?.endsWith("toolu_1") === true,
+        );
         assert.isNotEmpty(taskItems);
         assert.isTrue(
           taskItems.every((item) => item.type === "subagent"),
@@ -3341,7 +3343,7 @@ describe("AcpRegistryAdapterV2", () => {
         const taskRow = events.findLast(
           (event) =>
             event.type === "turn_item.updated" &&
-            event.turnItem.nativeItemRef?.nativeId.endsWith("toolu_1") === true,
+            event.turnItem.nativeItemRef?.nativeId?.endsWith("toolu_1") === true,
         );
         assert.notEqual(
           taskRow?.type === "turn_item.updated" ? taskRow.turnItem.type : "subagent",

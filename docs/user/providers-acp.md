@@ -49,6 +49,14 @@ provider choices also show the API method. Update Jcode on the server machine if
 missing. Jcode's ACP runtime currently does not use MCP servers supplied by ACP hosts, so Jcode
 sessions cannot call T3 Code's MCP tools.
 
+Recent Jcode builds also report their own work to T3 Code. A message you send while Jcode works
+joins the running turn at its next safe point, such as after the running tool, and shows as unread
+until Jcode reads it. On the Claude Code runtime that point is the end of Claude Code's own turn.
+Jcode swarm workers and Claude Code subagents open as child threads; a Claude Code subagent shows
+its prompt and result but not its inner tool calls. The usage limits view shows the accounts saved
+with `jcode login`, and a usage-limit error shows when the limit resets. Older Jcode builds keep the
+plain ACP behavior.
+
 ## Where agents run
 
 Registry agents always run on the machine that hosts your T3 Code server. That stays true when you
