@@ -1,6 +1,7 @@
 // A project bound to a standalone tracker (Linear) in settings lists it beside its git host's.
 // References outside the project's own repositories (upstream and fork) may be read on the host,
 // but every write must pass through requireWritable.
+import * as ServerSettingsService from "../serverSettings.ts";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -240,6 +241,7 @@ export class IssueService extends Context.Service<
 >()("t3/issue/IssueService") {}
 
 const make = Effect.gen(function* () {
+  const settings = yield* ServerSettingsService.ServerSettingsService;
   const registry = yield* IssueTrackerRegistry.IssueTrackerRegistry;
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
@@ -445,10 +447,28 @@ const make = Effect.gen(function* () {
   const list: IssueService["Service"]["list"] = Effect.fn("IssueService.list")(function* (input) {
     // Trackers name every host so a client narrowed to one can switch to another; only the
     // narrowed host's scopes are read.
-    const { supported, unimplemented } = yield* listProjects({
+    const { githubIssuesEnabled } = yield* settings.getSettings.pipe(
+      Effect.mapError(
+        (cause) =>
+          new IssueOperationError({
+            operation: "list",
+            detail: "Issue source settings could not be read.",
+            cause,
+          }),
+      ),
+    );
+    const candidates = yield* listProjects({
       projectId: input.projectId,
       excludeProjectIds: input.excludeProjectIds,
     });
+    const supported = candidates.supported.filter(
+      (project) => githubIssuesEnabled || project.tracker !== "github",
+    );
+    const unimplemented = new Map(
+      [...candidates.unimplemented].filter(
+        ([, tracker]) => githubIssuesEnabled || tracker.tracker !== "github",
+      ),
+    );
     const host = input.host?.trim().toLowerCase();
     const limit = input.limit ?? DEFAULT_LIST_LIMIT;
     // Worktrees of one repository are separate projects, and every repository of an Azure

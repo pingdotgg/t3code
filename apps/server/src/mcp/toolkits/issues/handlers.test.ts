@@ -1,4 +1,5 @@
 import {
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   IssueTrackerKind,
   ProjectId,
@@ -21,6 +22,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import type { Tool } from "effect/ai";
 
+import * as ServerSettingsService from "../../../serverSettings.ts";
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as IssueTrackerRegistry from "../../../issue/IssueTrackerRegistry.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
@@ -259,6 +261,9 @@ describe("issue toolkit handlers", () => {
         Layer.provide(
           Layer.mergeAll(
             projectLayer,
+            Layer.mock(ServerSettingsService.ServerSettingsService)({
+              getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+            }),
             Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
             Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
               list: () => Effect.succeed(new Map([[PROJECT_ID, { tracker, scope: "ENG" }]])),
@@ -313,6 +318,9 @@ describe("issue toolkit handlers", () => {
         Layer.provide(
           Layer.mergeAll(
             projectLayer,
+            Layer.mock(ServerSettingsService.ServerSettingsService)({
+              getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+            }),
             Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
             Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
               list: () =>

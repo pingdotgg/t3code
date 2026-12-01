@@ -4,6 +4,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
+  DEFAULT_SERVER_SETTINGS,
+  type ServerSettings,
   IssueTrackerAccountId,
   IssueTrackerKind,
   type IssueTrackerProjectBinding,
@@ -25,6 +27,7 @@ import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as ServerSettingsService from "../serverSettings.ts";
 import * as IssueService from "./IssueService.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
@@ -159,6 +162,7 @@ function makeService(input: {
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
   readonly trackers: ReadonlyArray<IssueTrackerApi>;
   readonly bindings?: Record<string, IssueTrackerProjectBinding>;
+  readonly getSettings?: Effect.Effect<ServerSettings>;
   readonly readBindings?: ReturnType<
     IssueTrackerBindings.IssueTrackerBindingsRepository["Service"]["list"]
   >;
@@ -168,6 +172,9 @@ function makeService(input: {
       IssueService.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
+            Layer.mock(ServerSettingsService.ServerSettingsService)({
+              getSettings: input.getSettings ?? Effect.succeed(DEFAULT_SERVER_SETTINGS),
+            }),
             Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
               list: () =>
                 input.readBindings ??
@@ -654,6 +661,55 @@ describe("IssueService with a standalone tracker", () => {
       const missing = yield* service.list({ state: "open", projectId: "missing" as ProjectId });
       expect(missing.scopes).toEqual([]);
       expect(reads).toBe(2);
+    }),
+  );
+
+  it.effect("does not hydrate GitHub issues while disabled and resumes after re-enabling", () =>
+    Effect.gen(function* () {
+      let githubIssuesEnabled = false;
+      let githubRequests = 0;
+      const github = fakeTracker({
+        getViewer: () =>
+          Effect.sync(() => {
+            githubRequests++;
+            return "viewer";
+          }),
+        listIssues: () =>
+          Effect.sync(() => {
+            githubRequests++;
+            return { items: [issue("1")], nextCursor: "next" };
+          }),
+      });
+      const service = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" })],
+        trackers: [github, fakeStandaloneTracker()],
+        bindings: { web: { tracker: LINEAR, scope: "ENG" } },
+        getSettings: Effect.sync(() => ({ ...DEFAULT_SERVER_SETTINGS, githubIssuesEnabled })),
+      });
+      const disabled = yield* service.list({ state: "open", involvement: "assigned" });
+      expect(githubRequests).toBe(0);
+      expect(disabled.trackers.map((tracker) => tracker.tracker)).toEqual([LINEAR]);
+      expect(disabled.scopes?.map((scope) => scope.scope)).toEqual(["ENG"]);
+      const narrowed = yield* service.list({
+        state: "open",
+        host: "github.com",
+        cursors: { "github.com acme/web": "next" },
+      });
+      expect(narrowed.entries).toEqual([]);
+      expect(narrowed.nextCursors).toEqual({});
+      expect(githubRequests).toBe(0);
+      const explicit = yield* service.detail({
+        projectId: "web" as ProjectId,
+        tracker: GITHUB,
+        host: "github.com",
+        scope: "acme/web",
+        key: "1",
+      });
+      expect(explicit.writable).toBe(true);
+      githubIssuesEnabled = true;
+      const enabled = yield* service.list({ state: "open", involvement: "assigned" });
+      expect(githubRequests).toBe(2);
+      expect(enabled.trackers.map((tracker) => tracker.tracker)).toContain(GITHUB);
     }),
   );
 

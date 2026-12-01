@@ -35,6 +35,9 @@ import { useAtomCommand } from "../../../state/use-atom-command";
 import { ConnectionFormField } from "../../connection/ConnectionFormField";
 import type { SettingsTarget } from "../settings-environment-filter";
 import { SettingsProviderRow } from "./SettingsProviderRow";
+import { ListToggleRow } from "../../../components/ui/ListToggleRow";
+import { serverEnvironment } from "../../../state/server";
+import { useAtomValue } from "@effect/atom-react";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 
@@ -87,6 +90,10 @@ function EnvironmentTrackers(props: {
   const messages = useMessages();
   const navigation = useNavigation();
   const { environmentId } = props.environment;
+  const canUpdate = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "save issue sources",
+  });
   const query = useEnvironmentQuery(
     issueTrackerEnvironment.connections({ environmentId, input: {} }),
   );
@@ -95,17 +102,28 @@ function EnvironmentTrackers(props: {
     tracker,
     ...(query.data?.accounts ?? []).filter((account) => account.tracker === tracker.tracker),
   ]);
-  if (trackers.length === 0) {
-    return query.error ? (
+  if (trackers.length === 0 && query.error) {
+    return (
       <SettingsSection title={props.title} footer={query.error}>
         <View className="p-4">
           <Button label={gt("Try again")} tone="secondary" onPress={query.refresh} />
         </View>
       </SettingsSection>
-    ) : null;
+    );
   }
   return (
     <SettingsSection title={props.title}>
+      <ListToggleRow
+        label={gt("GitHub Issues")}
+        description={gt(
+          "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected.",
+        )}
+        value={props.environment.serverConfig.settings.githubIssuesEnabled}
+        disabled={!canUpdate}
+        onValueChange={(githubIssuesEnabled) =>
+          void updateSettings({ environmentId, input: { patch: { githubIssuesEnabled } } })
+        }
+      />
       {trackers.map((tracker, index) => (
         <SettingsProviderRow
           key={`${tracker.tracker}-${tracker.accountId ?? ""}`}

@@ -12084,7 +12084,6 @@
   "12abd0fe135419bc": "pull automático branch padrão checkout atual fast forward upstream",
   "a22700a2aa679898": "Método de merge padrão",
   "c4548ce84893201b": "pull request merge mesclar squash rebase último selecionado",
-  "f6c5ffe0b40ce8e2": "linear jira issues rastreador equipe chave api conectar vincular projeto",
   "a4380762611c94e4": "Controle de versão",
   "2f251b69a6c324f3": "Intervalo do git fetch",
   "deed4a583dfa2c44": "automático remoto branch atualização em segundo plano credenciais chaves de segurança segundos desativado",
@@ -13281,5 +13280,8 @@
   "38785e57e9d383b9": "Adicionar projeto e mover",
   "47d674b1232b75b5": "{count, plural, =1 {Pull requests buscados} other {Pull requests buscados {count} vezes}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tentou buscar pull requests} other {Tentou buscar pull requests {count} vezes}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Pull requests buscados} failed {Falha ao buscar pull requests} declined {Busca de pull requests recusada} stopped {Busca de pull requests interrompida} other {Buscando pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Pull requests buscados} failed {Falha ao buscar pull requests} declined {Busca de pull requests recusada} stopped {Busca de pull requests interrompida} other {Buscando pull requests}}",
+  "d0736cbb08e4e627": "GitHub Issues",
+  "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected.",
+  "dda7b09e2c8adbf7": "github linear jira issues tracker team api key connect bind project disable fetch"
 }
