@@ -478,7 +478,22 @@ it("opens the close dialog when a row is dragged onto Done, and leaves the row i
   expect(router.state.location.search.slug).toBeUndefined();
 });
 
-it("shows a title, thin metric bars, running parts and snapshot ages", async () => {
+it("shows the initiative's title once on its page, under a heading", async () => {
+  using _connected = vi
+    .spyOn(environments, "useConnectedEnvironmentIds")
+    .mockReturnValue([environmentId, secondEnvironmentId]);
+  using _list = vi
+    .spyOn(liveAtoms, "useBoardEnvironments")
+    .mockReturnValue([readyEnvironment(secondEnvironmentId, [liveInitiative("alpha", "Alpha")])]);
+  using _subscription = vi.spyOn(liveAtoms, "useInitiativeBoard").mockReturnValue(board());
+  const router = boardRouter("/board?environmentId=env-b&slug=alpha");
+  // This fixture supplies the board route.
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  await expect.element(screen.getByRole("heading", { level: 1, name: "Alpha" })).toBeVisible();
+  expect(screen.getByText("Alpha", { exact: true }).elements()).toHaveLength(1);
+});
+
+it("shows thin metric bars, running parts and snapshot ages under the board headline", async () => {
   const active = wave(1, "Payment retries", "active", [
     part("part-a", { title: "Payment retries", status: "running" }),
     part("part-b", { title: "Receipt history", status: "gating" }),
@@ -487,7 +502,10 @@ it("shows a title, thin metric bars, running parts and snapshot ages", async () 
   await using screen = await render(
     screenFor(board({ waves: [active], parts: { settled: 1, total: 4 } })),
   );
-  await expect.element(screen.getByRole("heading", { level: 2, name: "Alpha" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("heading", { level: 2, name: "Waiting for the next wave to open." }))
+    .toBeVisible();
+  expect(screen.getByText("Alpha", { exact: true }).elements()).toHaveLength(0);
   await expect
     .element(
       screen.getByText("4 parts in 1 wave · started 5m ago · updated 1m ago", { exact: true }),
@@ -575,22 +593,28 @@ it("replaces the initial placeholders with recovery instructions if no board arr
 });
 
 it("shows the empty board under its slug heading when its title and waves are absent", async () => {
-  await using screen = await render(
-    screenFor(
-      board({
-        title: null,
-        startedAt: null,
-        waves: [],
-        parts: { settled: 0, total: 0 },
-        spend: { state: "unknown", usd: null, ceilingUsd: null },
-      }),
-    ),
+  using _connected = vi
+    .spyOn(environments, "useConnectedEnvironmentIds")
+    .mockReturnValue([environmentId, secondEnvironmentId]);
+  using _list = vi
+    .spyOn(liveAtoms, "useBoardEnvironments")
+    .mockReturnValue([readyEnvironment(secondEnvironmentId, [liveInitiative("alpha", null)])]);
+  using _subscription = vi.spyOn(liveAtoms, "useInitiativeBoard").mockReturnValue(
+    board({
+      title: null,
+      startedAt: null,
+      waves: [],
+      parts: { settled: 0, total: 0 },
+      spend: { state: "unknown", usd: null, ceilingUsd: null },
+    }),
   );
-  await expect.element(screen.getByRole("heading", { level: 2, name: "alpha" })).toBeVisible();
+  const router = boardRouter("/board?environmentId=env-b&slug=alpha");
+  // This fixture supplies the board route.
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  await expect.element(screen.getByRole("heading", { level: 1, name: "alpha" })).toBeVisible();
+  expect(screen.getByText("alpha", { exact: true }).elements()).toHaveLength(1);
   await expect.element(screen.getByText("No parts yet")).toBeVisible();
-  await expect
-    .element(screen.getByText("0 parts in 0 waves · updated 1m ago", { exact: true }))
-    .toBeVisible();
+  await expect.element(screen.getByText(/^0 parts in 0 waves · updated /)).toBeVisible();
   await expect.element(screen.getByText("Unknown", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Nothing", { exact: true })).toBeVisible();
 });
@@ -856,6 +880,22 @@ it.each(["done", "dropped"] as const)(
     await expect.element(dialog.getByText(/--reason=superseded by beta/)).toBeVisible();
     await dialog.getByRole("textbox").fill("   ");
     await expect.element(dialog.getByText(/--reason/)).not.toBeInTheDocument();
+  },
+);
+
+it.each(["done", "dropped"] as const)(
+  "wraps the %s dialog's command block and shows the whole checkout path",
+  async (kind) => {
+    const checkout = `/home/me/${"nested-workspace-directory/".repeat(8)}checkout`;
+    await using _screen = await renderCloseDialog(closeTarget({ kind, checkout }));
+    const dialog = page.getByRole("dialog", {
+      name: kind === "done" ? "Close Alpha?" : "Drop Alpha?",
+    });
+    await expect.element(dialog).toBeVisible();
+    const block = dialog.element().querySelector("pre");
+    expect(block).not.toBeNull();
+    expect(block?.textContent).toContain(`--dir=${checkout}`);
+    expect(block?.scrollWidth).toBeLessThanOrEqual(block?.clientWidth ?? 0);
   },
 );
 
@@ -1624,7 +1664,9 @@ it("offers the chat when the connection lacks answer permission", async () => {
 it("shows no Needs you group when there are no decisions", async () => {
   using env = setup();
   await using screen = await render(env.ui([]));
-  await expect.element(screen.getByRole("heading", { name: "Alpha" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("heading", { level: 2, name: "Waiting for the next wave to open." }))
+    .toBeVisible();
   await expect.element(screen.getByRole("region", { name: "Needs you" })).not.toBeInTheDocument();
 });
 
