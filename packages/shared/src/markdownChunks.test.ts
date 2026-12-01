@@ -1016,4 +1016,24 @@ describe("chunked Markdown footnotes", () => {
       expect(footnotes?.chunkRefs.flat()).toEqual(["a", "b"]);
     },
   );
+
+  it.each([
+    ["a continued quote line", "> `open\n> Quote[^a]`"],
+    ["a list marker that cannot interrupt", "`open\n2. Item[^a]`"],
+  ])("keeps code spans paired across %s", (_name, block) => {
+    const text = [
+      `Filler ${"x".repeat(4100)}`,
+      "",
+      block,
+      "",
+      "Real[^b]",
+      "",
+      "[^a]: First note",
+      "[^b]: Second note",
+    ].join("\n");
+
+    const { chunks, footnotes } = splitMarkdown(text);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(footnotes?.chunkRefs.flat()).toEqual(["b"]);
+  });
 });
