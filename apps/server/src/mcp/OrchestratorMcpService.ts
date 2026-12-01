@@ -3590,7 +3590,7 @@ const make = Effect.gen(function* () {
                     ? {}
                     : { toolOverrides: parent.thread.toolOverrides }),
                   ...(parent.thread.linkOrigin === undefined
-                    ? {}
+                    ? { groupedUnderThreadId: parent.thread.id }
                     : { linkOrigin: parent.thread.linkOrigin }),
                   ...(initialMessage === undefined ? {} : { initialMessage }),
                 })

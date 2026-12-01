@@ -256,6 +256,7 @@ export type ProjectionSettlementCandidate = Pick<
   | "pendingRuntimeRequest"
   | "pendingBackgroundTasks"
   | "pendingGuestMessageCount"
+  | "botConfig"
 > &
   Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt"> & {
     /** Latest user or MCP agent message; automatic server and provider wakes are excluded. */
@@ -604,6 +605,15 @@ export interface ProjectionStoreV2Shape {
     limit: number,
   ) => Effect.Effect<number, ProjectionStoreV2Error>;
   readonly getSubagentCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
+  /** Live threads grouped as workers under this one. Scans thread rows; only grouping uses it. */
+  readonly listGroupedWorkerIds: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
+  /** Live, unarchived Bots: threads with a Bot config. Scans thread rows; only Bots use it. */
+  readonly listBots: () => Effect.Effect<
+    ReadonlyArray<{ readonly threadId: ThreadId; readonly title: string }>,
+    ProjectionStoreV2Error
+  >;
   readonly getRunCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
   /** Child threads of the thread's app-owned tasks, in task order, without decoding the tasks. */
   readonly listAppOwnedChildThreadIds: (
@@ -2106,6 +2116,10 @@ export function threadShellFromProjection(
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.tags?.length ? { tags: projection.thread.tags } : {}),
+    ...(projection.thread.groupedUnderThreadId == null
+      ? {}
+      : { groupedUnderThreadId: projection.thread.groupedUnderThreadId }),
+    ...(projection.thread.botConfig == null ? {} : { botConfig: projection.thread.botConfig }),
     ...(projection.thread.toolOverrides === undefined
       ? {}
       : { toolOverrides: projection.thread.toolOverrides }),
@@ -2415,6 +2429,10 @@ function shellFromState(input: {
     autoSettleDisabledAt: input.state.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
     ...(input.state.thread.tags?.length ? { tags: input.state.thread.tags } : {}),
+    ...(input.state.thread.groupedUnderThreadId == null
+      ? {}
+      : { groupedUnderThreadId: input.state.thread.groupedUnderThreadId }),
+    ...(input.state.thread.botConfig == null ? {} : { botConfig: input.state.thread.botConfig }),
     ...(input.state.thread.toolOverrides === undefined
       ? {}
       : { toolOverrides: input.state.thread.toolOverrides }),
@@ -7143,6 +7161,32 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map((rows) => rows[0]?.count ?? 0),
         Effect.mapError(controlReadError(threadId)),
       );
+    const listGroupedWorkerIds: ProjectionStoreV2Shape["listGroupedWorkerIds"] = Effect.fn(
+      "ProjectionStore.listGroupedWorkerIds",
+    )((threadId) =>
+      sql<{ readonly threadId: string }>`SELECT thread_id AS "threadId"
+        FROM orchestration_v2_projection_threads
+        WHERE deleted_at IS NULL
+          AND json_extract(payload_json, '$.groupedUnderThreadId') = ${threadId}`.pipe(
+        Effect.map((rows) => rows.map((row) => ThreadId.make(row.threadId))),
+        Effect.mapError(controlReadError(threadId)),
+      ),
+    );
+    const listBots: ProjectionStoreV2Shape["listBots"] = Effect.fn("ProjectionStore.listBots")(() =>
+      sql<{ readonly threadId: string; readonly title: string | null }>`SELECT
+          thread_id AS "threadId",
+          title
+        FROM orchestration_v2_projection_threads
+        WHERE deleted_at IS NULL
+          AND archived_at IS NULL
+          AND json_extract(payload_json, '$.botConfig') IS NOT NULL
+        ORDER BY created_at ASC`.pipe(
+        Effect.map((rows) =>
+          rows.map((row) => ({ threadId: ThreadId.make(row.threadId), title: row.title ?? "" })),
+        ),
+        Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+      ),
+    );
     const listAppOwnedChildThreadIds: ProjectionStoreV2Shape["listAppOwnedChildThreadIds"] = (
       threadId,
     ) =>
@@ -10715,6 +10759,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getMessageCount: readOnReader(getMessageCount),
       getTranscriptByteFloor: readOnReader(getTranscriptByteFloor),
       getSubagentCount: readOnReader(getSubagentCount),
+      listGroupedWorkerIds: readOnReader(listGroupedWorkerIds),
+      listBots: readOnReader(listBots),
       getRunCount: readOnReader(getRunCount),
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
       findAppOwnedTaskThreadId: readOnReader(findAppOwnedTaskThreadId),
