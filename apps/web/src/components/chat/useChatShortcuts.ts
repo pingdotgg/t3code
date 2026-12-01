@@ -12,7 +12,10 @@ import type { ComposerHandleRef } from "../../composerHandleContext";
 import { isRightPanelShortcutBlockedByContextMenu } from "../../shortcuts/rightPanelShortcuts";
 import type { BranchToolbarHandle } from "../BranchToolbar";
 import { isInsideComposerFloatingLayer } from "./composerEventScope";
-import { shouldTypeToFocusComposer } from "./composerFocusRedirect";
+import {
+  shouldTypeToFocusComposer,
+  TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
+} from "./composerFocusRedirect";
 import { composerShortcutCommands } from "./composerShortcuts";
 
 /** Returning false lets the key through, except for cycling while a terminal owns focus. */
@@ -29,6 +32,8 @@ const SIDE_CHAT_PANE_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "rightPanel.close",
   "rightPanel.toggleMaximized",
 ]);
+// The narrow right panel renders as a sheet-popup, so it must not block closing itself.
+const OPEN_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
 
 // Composer popups portal out of the side chat pane, so DOM ancestry cannot name their chat;
 // the embedded pane that last took focus or a pointer press owns them instead.
@@ -128,6 +133,8 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     });
     if (!command || (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))) return;
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;
+    const isCloseOrToggle = command === "rightPanel.close" || command === "rightPanel.toggle";
+    if (isCloseOrToggle && document.querySelector(OPEN_LAYER) !== null) return;
     const run =
       input.commands[command] ??
       composerShortcutCommands(input.composerRef, input.branchToolbarRef)[command] ??
