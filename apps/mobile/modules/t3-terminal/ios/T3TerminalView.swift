@@ -221,6 +221,9 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   private var streamedOutput: TerminalOutputBuffer?
   private var pendingVerticalScrollPoints: CGFloat = 0
   private var menuText: String?
+  // The keyboard stops repeating a held delete once nothing precedes the caret, so the field
+  // always starts with this invisible character; deleting it sends DEL and puts it back.
+  private static let inputSentinel = "\u{200B}"
   private var sentInput = ""
   private var app: ghostty_app_t?
   private let callbackRef = TerminalViewRef()
@@ -542,10 +545,10 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     emitInput(String(repeating: "\u{7F}", count: unsent.count) + TerminalInputSequence.normalizingReturn(added))
     sentInput = text
     // A Hangul syllable never spans whitespace; past the cap, keep the last character to compose onto.
-    if text.last?.isWhitespace == true {
+    if text.isEmpty || text.last?.isWhitespace == true {
       resetInputField()
     } else if text.count > 64 {
-      let last = String(text.suffix(1))
+      let last = Self.inputSentinel + String(text.suffix(1))
       inputField.text = last
       sentInput = last
     }
@@ -637,8 +640,8 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   }
 
   func resetInputField() {
-    inputField.text = ""
-    sentInput = ""
+    inputField.text = Self.inputSentinel
+    sentInput = Self.inputSentinel
   }
 
   private func createSurfaceIfPossible() {
