@@ -59,6 +59,8 @@ const isolateClaudeDream = (
     executable: _executable,
     spawnClaudeCodeProcess: _spawn,
     forkSession: _forkSession,
+    sessionId: _sessionId,
+    resume: _resume,
     promptSuggestions: _promptSuggestions,
     settings,
     extraArgs,
@@ -75,6 +77,10 @@ const isolateClaudeDream = (
   const thinking = extraArgs?.["thinking-display"];
   return {
     ...rest,
+    // A dream never resumes a fork's source.
+    ...(options.sessionId === undefined
+      ? { resume: options.resume }
+      : { sessionId: options.sessionId }),
     // The prefix is not reserved, so the wrapper may narrow a thread's mode but never widen it.
     permissionMode: narrowModes.has(permissionMode) ? permissionMode : "acceptEdits",
     settingSources: [],

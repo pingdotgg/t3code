@@ -120,9 +120,12 @@ export const confinedTranscriptProven = Effect.fn("KinSessionAudience.transcript
 );
 
 export const OWNER_CHAT_THREAD_PREFIX = "kin:owner-chat:";
+export const OWNER_FORK_THREAD_PREFIX = "kin:owner-fork:";
 export const MIXED_WAKE_THREAD_PREFIX = "kin:mixed-wake:";
 export const isScopedOwnerWakeThread = (id: string) =>
-  id.startsWith(OWNER_CHAT_THREAD_PREFIX) || id.startsWith(MIXED_WAKE_THREAD_PREFIX);
+  id.startsWith(OWNER_CHAT_THREAD_PREFIX) ||
+  id.startsWith(OWNER_FORK_THREAD_PREFIX) ||
+  id.startsWith(MIXED_WAKE_THREAD_PREFIX);
 
 type Wake = { readonly orgId: KinOrgId; readonly agentId: KinAgentId; readonly wakeupId: string };
 

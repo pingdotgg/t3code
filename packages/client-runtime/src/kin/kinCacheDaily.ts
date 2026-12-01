@@ -8,6 +8,7 @@ export const KIN_CACHE_DAILY_COPY = {
   reading: "reading…",
   failed: "Couldn't read Kin's cache figures.",
   retry: "Retry",
+  byKind: "By kind of work",
 } as const;
 
 /**
@@ -55,6 +56,11 @@ const count = (n: number, one: string) =>
   `${n.toLocaleString("en-US")} ${n === 1 ? one : `${one}s`}`;
 const about = (amount: number) =>
   amount > 0 && amount < 0.001 ? usd(amount) : `about ${usd(amount)}`;
+const sharePart = (share: number | null) =>
+  share === null
+    ? "cache share not available"
+    : // Floored: 97.99% must not read as the 98% the owner asks for.
+      `${Math.floor(share * 100)}% of input read from cache`;
 
 function freshPart(figure: KinCacheDailyResult, resolve: MFunctionType) {
   if (figure.fresh === 0) return "no fresh starts";
@@ -97,10 +103,7 @@ export function kinCacheDayLine(
   if (figure.turns === 0) parts.push(day === "today" ? "no turns yet" : "no turns");
   else {
     parts.push(
-      figure.readShare === null
-        ? "cache share not available"
-        : // Floored: 97.99% must not read as the 98% the owner asks for.
-          `${Math.floor(figure.readShare * 100)}% of input read from cache`,
+      sharePart(figure.readShare),
       figure.costPerTurnUsd === null
         ? "cost per turn not available"
         : `${about(figure.costPerTurnUsd)} a turn`,
@@ -116,6 +119,135 @@ export function kinCacheDayLine(
     );
   const body = parts.join(KIN_CACHE_PART_JOIN);
   return { label, body, text: `${label}: ${body}` };
+}
+
+/**
+ * What woke a turn, by the kind `host/cacheDaily.ts` stores: the event's tag, with check-ins and
+ * GitHub split by what they carried. A kind missing here reads as "Other work", never as its tag.
+ */
+const WAKE_LABELS: Readonly<Record<string, (resolve: MFunctionType) => string>> = {
+  "chat.message": (m) => m(msg("Chat messages")),
+  "chat.reaction": (m) => m(msg("Reactions")),
+  "widget.action": (m) => m(msg("Card taps")),
+  "deferral.due": (m) => m(msg("Reminders and follow-ups")),
+  "record.changed": (m) => m(msg("Task changes")),
+  "task.finished": (m) => m(msg("Finished helper tasks")),
+  "action.resolved": (m) => m(msg("Approvals settled")),
+  "bills.read": (m) => m(msg("Bills")),
+  routine: (m) => m(msg("Briefs and routines")),
+  watchdog: (m) => m(msg("Memory checks")),
+  resume: (m) => m(msg("Catching up after a pause")),
+  "pulse.check_in": (m) => m(msg("Check-ins")),
+  "pulse.outside": (m) => m(msg("Mail arrivals")),
+  "pulse.mail_rule": (m) => m(msg("Mail rules")),
+  "pulse.other": (m) => m(msg("Other updates")),
+  "github.review": (m) => m(msg("GitHub reviews")),
+  "github.review_request": (m) => m(msg("GitHub review requests")),
+  "github.call": (m) => m(msg("GitHub mentions")),
+  "github.label": (m) => m(msg("GitHub labels")),
+  "github.checks": (m) => m(msg("GitHub failing checks")),
+  "github.triage": (m) => m(msg("GitHub triage")),
+  "github.triage_reply": (m) => m(msg("GitHub triage replies")),
+  github: (m) => m(msg("Other GitHub events")),
+};
+const ROAD_LABELS: Readonly<Record<"helpers" | "dream", (resolve: MFunctionType) => string>> = {
+  helpers: (m) => m(msg("Coding helpers")),
+  dream: (m) => m(msg("Nightly memory pass")),
+};
+const otherWork = (m: MFunctionType) => m(msg("Other work"));
+
+type Tokens = KinCacheDailyResult["tokens"];
+type Group = {
+  label: string;
+  count: number;
+  postedNothing: number | null;
+  tokens: Tokens;
+  costUsd: number | null;
+};
+const readShare = ({ input, cacheRead, cacheWrite }: Tokens) => {
+  const all = input + cacheRead + cacheWrite;
+  return all === 0 ? null : cacheRead / all;
+};
+const byCost = (a: Group, b: Group) =>
+  // An unpriced kind can't be ranked against priced ones, so it follows them.
+  (b.costUsd ?? -1) - (a.costUsd ?? -1) || b.count - a.count || a.label.localeCompare(b.label);
+
+function grouped(
+  rows: readonly (Omit<Group, "label"> & { label: (resolve: MFunctionType) => string })[],
+  resolve: MFunctionType,
+) {
+  const groups = new Map<string, Group>();
+  for (const row of rows) {
+    if (row.count === 0) continue;
+    const label = row.label(resolve);
+    const prior = groups.get(label);
+    groups.set(
+      label,
+      prior === undefined
+        ? { ...row, label }
+        : {
+            label,
+            count: prior.count + row.count,
+            postedNothing:
+              prior.postedNothing === null || row.postedNothing === null
+                ? null
+                : prior.postedNothing + row.postedNothing,
+            tokens: {
+              input: prior.tokens.input + row.tokens.input,
+              cacheRead: prior.tokens.cacheRead + row.tokens.cacheRead,
+              cacheWrite: prior.tokens.cacheWrite + row.tokens.cacheWrite,
+              output: prior.tokens.output + row.tokens.output,
+            },
+            costUsd:
+              prior.costUsd === null || row.costUsd === null ? null : prior.costUsd + row.costUsd,
+          },
+    );
+  }
+  return [...groups.values()].sort(byCost);
+}
+
+/**
+ * One day's cost by kind of work, most expensive first, then the coding helpers and the nightly
+ * memory pass. Empty for a server that doesn't send the split, so the page reads as before.
+ */
+export function kinCacheDayBreakdown(
+  figure: KinCacheDailyResult,
+  resolve: MFunctionType = mFallback,
+) {
+  const wakes = grouped(
+    (figure.byWake ?? []).map((wake) => ({
+      label: Object.hasOwn(WAKE_LABELS, wake.kind) ? WAKE_LABELS[wake.kind]! : otherWork,
+      count: wake.turns,
+      postedNothing: wake.postedNothing,
+      tokens: wake.tokens,
+      costUsd: wake.costUsd,
+    })),
+    resolve,
+  );
+  const roads = grouped(
+    (figure.otherRoads ?? []).map((road) => ({
+      label: ROAD_LABELS[road.kind],
+      count: road.threads,
+      postedNothing: null,
+      tokens: road.tokens,
+      costUsd: road.costUsd,
+    })),
+    resolve,
+  );
+  return [
+    ...wakes.map((group) => ({ group, unit: "turn" })),
+    ...roads.map((group) => ({ group, unit: "run" })),
+  ].map(({ group, unit }) => {
+    const parts = [
+      count(group.count, unit),
+      group.costUsd === null ? "cost not available" : about(group.costUsd),
+      sharePart(readShare(group.tokens)),
+    ];
+    if (group.postedNothing !== null && group.postedNothing > 0)
+      parts.push(`${group.postedNothing.toLocaleString("en-US")} posted nothing`);
+    const body = parts.join(KIN_CACHE_PART_JOIN);
+    return { label: group.label, body, text: `${group.label}: ${body}` };
+  });
 }
 
 /** The calendar day before `day` (YYYY-MM-DD), whatever the device's own zone. */

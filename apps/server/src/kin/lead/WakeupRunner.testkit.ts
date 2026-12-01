@@ -60,11 +60,14 @@ import * as KinStop from "./KinStop.ts";
 import * as KinLeadRegistry from "./KinLeadRegistry.ts";
 import * as KinEventQueue from "./KinEventQueue.ts";
 import * as KinIssuedTokens from "../mcp/KinIssuedTokens.ts";
-import { recordAudience, turnAudience } from "./Audience.ts";
+import { recordAudience, turnAudience, turnChat } from "./Audience.ts";
+import { quoteLines } from "./quote.ts";
 import {
   CARRIED_TURN_NOTE,
   KinLeadPrompt,
   KinLeadPromptError,
+  PROMPT_HEADINGS,
+  QUOTE_LABELS,
   renderSessionDelta,
   type KinLeadPromptInput,
 } from "./LeadPrompt.ts";
@@ -258,7 +261,11 @@ type HarnessOptions = {
   readonly failed?: boolean;
   readonly beforeTurn?: ProviderAdapter.ProviderAdapterV2SessionRuntime["startTurn"];
   readonly replyText?: string;
-  readonly toolOutputs?: ReadonlyArray<{ readonly tool: string; readonly output: string }>;
+  readonly toolOutputs?:
+    | ReadonlyArray<{ readonly tool: string; readonly output: string }>
+    | ((threadId: ThreadId) => ReadonlyArray<{ readonly tool: string; readonly output: string }>);
+  readonly turnText?: (input: KinLeadPromptInput) => string | undefined;
+  readonly recentChat?: boolean;
   /** The failed turn's failure code, as an adapter names it. */
   readonly failureCode?: string;
   /** The failed turn's failure text; a full disk names itself here. */
@@ -535,7 +542,11 @@ function parts(options: HarnessOptions) {
                 },
               });
             const finish = Effect.gen(function* () {
-              for (const [offset, result] of (options.toolOutputs ?? []).entries())
+              const outputs =
+                typeof options.toolOutputs === "function"
+                  ? options.toolOutputs(input.threadId)
+                  : options.toolOutputs;
+              for (const [offset, result] of (outputs ?? []).entries())
                 yield* Queue.offer(events, {
                   type: "turn_item.updated",
                   driver,
@@ -912,7 +923,28 @@ function parts(options: HarnessOptions) {
             const index = yield* encodeJson(options.memoryIndex?.() ?? "invented index").pipe(
               Effect.orDie,
             );
-            const sections = { header: "Tidewater Freight" };
+            const recent = options.recentChat
+              ? yield* Effect.gen(function* () {
+                  const chatId = (yield* turnChat(input))?.chatId ?? null;
+                  return yield* sql<{ seq: number; changeSeq: number; body: string }>`
+                    SELECT seq, change_seq AS "changeSeq", body FROM kin_messages
+                    WHERE org_id = ${input.orgId} AND chat_id = ${chatId} AND (author_agent_id = ${input.agentId} OR author_kind = 'human')
+                      AND status = 'posted' ORDER BY seq`;
+                }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.orDie)
+              : [];
+            const sections = {
+              header: "Tidewater Freight",
+              ...(recent.length === 0
+                ? {}
+                : {
+                    recentChat: `${PROMPT_HEADINGS.recentChat}
+
+${quoteLines(
+  QUOTE_LABELS.recentChat,
+  recent.map(({ body }) => body),
+)}`,
+                  }),
+            };
             return {
               full:
                 options.includeRulebook &&
@@ -922,7 +954,7 @@ function parts(options: HarnessOptions) {
                 )) === "owner_only"
                   ? `# Standing rules\n\n${options.standingRules?.() ?? "invented standing"}\n\n${full}`
                   : full,
-              message: "Tidewater message",
+              message: options.turnText?.(input) ?? "Tidewater message",
               confinedDelta: () => sections.header,
               standing: "Tidewater standing",
               standingRules: options.standingRules?.() ?? "invented standing",
@@ -933,9 +965,19 @@ function parts(options: HarnessOptions) {
               delta:
                 input.previous === undefined
                   ? "Tidewater Freight"
-                  : options.memoryIndex === undefined
-                    ? `${CARRIED_TURN_NOTE}\n\nTidewater Freight`
-                    : renderSessionDelta({ sections, index }, input.previous).delta,
+                  : options.memoryIndex === undefined && !options.recentChat
+                    ? `${CARRIED_TURN_NOTE}
+
+Tidewater Freight`
+                    : renderSessionDelta(
+                        {
+                          sections,
+                          index,
+                          recentChatSeqs: recent.map(({ seq }) => seq),
+                          recentChatChangeSeqs: recent.map(({ changeSeq }) => changeSeq),
+                        },
+                        input.previous,
+                      ).delta,
               indexChanged: 0,
               compactInstructions: "",
               workChanges: undefined,

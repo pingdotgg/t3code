@@ -18,6 +18,17 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { SessionDefinitions } from "../sessionDefinitions.ts";
 import { SavedRoster } from "../../host/sessionRoster.ts";
 
+export type ForkBriefing = {
+  readonly carriedText: string;
+  readonly fullText: string;
+  readonly onFresh: Effect.Effect<void>;
+};
+
+type DisposableLaunch = {
+  source: string | undefined;
+  readonly briefing: ForkBriefing | undefined;
+};
+
 type PreparedContext = {
   readonly standing?: string;
   readonly delta?: string;
@@ -90,6 +101,7 @@ const make = Effect.gen(function* () {
   const probe = yield* Effect.serviceOption(KinSessionFileProbe);
   const path = yield* Effect.serviceOption(Path.Path);
   const contexts = new Map<ThreadId, PreparedContext>();
+  const disposables = new Map<ThreadId, DisposableLaunch>();
   const locks = new Map<ThreadId, { readonly lock: Semaphore.Semaphore; users: number }>();
   const withMaintenance = <A, E, R>(thread: ThreadId, effect: Effect.Effect<A, E, R>) =>
     Effect.acquireUseRelease(
@@ -132,6 +144,22 @@ const make = Effect.gen(function* () {
   return {
     withMaintenance,
     forThread: (thread: ThreadId) => contexts.get(thread),
+    registerDisposable: (thread: ThreadId, fork?: ForkBriefing & { readonly source: string }) => {
+      if (fork === undefined) disposables.set(thread, { source: undefined, briefing: undefined });
+      else {
+        const { source, ...briefing } = fork;
+        disposables.set(thread, { source, briefing });
+      }
+    },
+    disposable: (thread: ThreadId): Readonly<DisposableLaunch> | undefined =>
+      disposables.get(thread),
+    takeForkSource: (thread: ThreadId) => {
+      const launch = disposables.get(thread);
+      if (launch === undefined) return undefined;
+      const source = launch.source;
+      launch.source = undefined;
+      return source;
+    },
     trackConfig: (thread: ThreadId, root: string) => projects.set(thread, root),
     present: (session: SeenSession) => {
       if (Option.isSome(probe)) return probe.value.present(session);
@@ -175,6 +203,7 @@ const make = Effect.gen(function* () {
     forget: Effect.fn("KinSessionContext.forget")(
       function* (thread: ThreadId) {
         contexts.delete(thread);
+        disposables.delete(thread);
         projects.delete(thread);
         const sql = yield* SqlClient.SqlClient;
         yield* sql`DELETE FROM kin_session_seen WHERE thread_id = ${thread}`;

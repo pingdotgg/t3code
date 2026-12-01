@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   KIN_CACHE_DAILY_COPY,
+  kinCacheDayBreakdown,
   kinCacheDayLine,
   kinCacheLabel,
 } from "@t3tools/client-runtime/kin/kinCacheDaily";
@@ -8,7 +9,8 @@ import { useMessages } from "gt-react-native";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { View } from "react-native";
+import { useState } from "react";
+import { Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -48,6 +50,32 @@ function DayLine(props: { readonly label: string; readonly body: string }) {
   );
 }
 
+/** Up to a score of kinds a day, so they wait behind one line and keep the screen put. */
+function DayKinds(props: { readonly kinds: ReturnType<typeof kinCacheDayBreakdown> }) {
+  const [open, setOpen] = useState(false);
+  if (props.kinds.length === 0) return null;
+  return (
+    <View className="gap-1">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        hitSlop={12}
+        className="self-start active:opacity-60"
+        onPress={() => setOpen((current) => !current)}
+      >
+        <Text className={`${LINE} font-medium`}>{KIN_CACHE_DAILY_COPY.byKind}</Text>
+      </Pressable>
+      {open ? (
+        <View className="gap-1 pl-3">
+          {props.kinds.map((kind) => (
+            <DayLine key={kind.label} label={kind.label} body={kind.body} />
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 function KinCacheLines(props: {
   readonly environmentId: EnvironmentId;
   readonly label: string | null;
@@ -65,9 +93,14 @@ function KinCacheLines(props: {
       )}
       {days !== null ? (
         [
-          kinCacheDayLine("today", days.day, messages),
-          kinCacheDayLine("yesterday", days.before, messages),
-        ].map((line) => <DayLine key={line.label} label={line.label} body={line.body} />)
+          { ...kinCacheDayLine("today", days.day, messages), figure: days.day },
+          { ...kinCacheDayLine("yesterday", days.before, messages), figure: days.before },
+        ].map((line) => (
+          <View key={line.label} className="gap-1">
+            <DayLine label={line.label} body={line.body} />
+            <DayKinds kinds={kinCacheDayBreakdown(line.figure, messages)} />
+          </View>
+        ))
       ) : failed ? (
         <View className="flex-row flex-wrap items-center gap-3">
           <Text className={LINE}>{KIN_CACHE_DAILY_COPY.failed}</Text>
