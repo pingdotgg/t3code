@@ -9,6 +9,8 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentSubscriptionAtomFamily,
 } from "@t3tools/client-runtime/state/runtime";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import * as Stream from "effect/Stream";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
@@ -16,7 +18,7 @@ import { useServerConfigs } from "../../state/entities";
 import { useConnectedEnvironmentIds } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import type { LabServantEnvironmentSectionsProps } from "./environment";
-import { applyLabServantUpdate, labservantTargetFor } from "./labservantState.logic";
+import { applyLabServantUpdate, labservantTargetAtom } from "./labservantState.logic";
 
 const OUTPUT_LIMIT = 64 * 1024;
 
@@ -81,11 +83,26 @@ export function useLabServantSnapshot(environmentId: EnvironmentId | null) {
   );
 }
 
-/** @public The panel (T9) builds on it. The LabServant target of a thread's project folder. */
+const labservantTargets = Atom.family((key: string) => {
+  const [environmentId, workspaceRoot] = JSON.parse(key) as [EnvironmentId, string];
+  return labservantTargetAtom(labservantLive({ environmentId, input: {} }), workspaceRoot);
+});
+const NO_TARGET = Atom.make<string | null>(null).pipe(Atom.keepAlive);
+
+/**
+ * @public The panel (T9) builds on it. The LabServant target of a thread's project folder. Reads
+ * only the derived target, so ChatView doesn't re-render on every LabServant update.
+ */
 export function useLabServantTargetForProject(
   environmentId: EnvironmentId | null,
   workspaceRoot: string | null,
 ): LabServantEnvironmentSectionsProps["target"] | null {
-  const live = useLabServantSnapshot(environmentId);
-  return labservantTargetFor(live.data, workspaceRoot);
+  const configs = useServerConfigs();
+  const enabled =
+    environmentId !== null && configs.get(environmentId)?.settings.labservant.enabled === true;
+  return useAtomValue(
+    enabled && workspaceRoot !== null
+      ? labservantTargets(JSON.stringify([environmentId, workspaceRoot]))
+      : NO_TARGET,
+  );
 }

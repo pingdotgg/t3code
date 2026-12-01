@@ -49,6 +49,7 @@ import {
   ChevronRight,
   FileDiff,
   Files,
+  FlaskConical,
   Globe2,
   MessagesSquare,
   Plus,
@@ -160,6 +161,8 @@ export interface RightPanelTabsProps {
   onAddDevice: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  /** Present only when the thread's project folder is a LabServant environment or its source. */
+  onAddLabServant?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -341,6 +344,8 @@ function RightPanelEmptyState(props: {
   onAddDevice: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  /** Present only when the thread's project folder is a LabServant environment or its source. */
+  onAddLabServant?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -424,6 +429,19 @@ function RightPanelEmptyState(props: {
             disabledReason:
               props.sideChatDisabledReason ?? messages(SURFACE_UNAVAILABLE_HINTS.sideChat),
             onClick: props.onAddSideChat,
+          },
+        ]
+      : []),
+    ...(props.onAddLabServant
+      ? [
+          {
+            label: msg("LabServant"),
+            description: msg("Health, Git, logs and actions for this environment."),
+            icon: FlaskConical,
+            shortcut: "V",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddLabServant,
           },
         ]
       : []),
@@ -613,6 +631,8 @@ function surfaceTitle(
       return `#${surface.number}`;
     case "pull-requests":
       return resolve(msg("Linked items"));
+    case "labservant":
+      return resolve(msg("LabServant"));
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
@@ -714,6 +734,8 @@ function SurfaceIcon({
       );
     case "pull-requests":
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
+    case "labservant":
+      return <FlaskConical className="size-3 shrink-0" />;
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
     case "thread":
@@ -1226,6 +1248,18 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
           },
         ]
       : []),
+    ...(props.onAddLabServant
+      ? [
+          {
+            label: msg("LabServant"),
+            icon: FlaskConical,
+            shortcut: "V",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddLabServant,
+          },
+        ]
+      : []),
   ] as const;
   const canAddSurface = addSurfaceActions.some((action) => action.available);
 
@@ -1688,6 +1722,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
             onAddSideChat={props.onAddSideChat}
+            onAddLabServant={props.onAddLabServant}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}
             diffAvailable={props.diffAvailable}

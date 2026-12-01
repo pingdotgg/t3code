@@ -3,6 +3,7 @@ import type {
   LabServantSnapshot,
   LabServantUpdate,
 } from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 const mergeById = <T extends { readonly id: string }>(
   current: ReadonlyArray<T>,
@@ -56,3 +57,18 @@ export function labservantTargetFor(
   if (snapshot.source.path !== "" && trimSlash(snapshot.source.path) === root) return "source";
   return snapshot.environments.find((env) => trimSlash(env.path) === root)?.id ?? null;
 }
+
+/**
+ * The target alone, derived from the live snapshot. The registry skips notifying when a derived
+ * value is unchanged, so readers re-render only when the target does, not on every update.
+ */
+export const labservantTargetAtom = (
+  live: Atom.Atom<AsyncResult.AsyncResult<LabServantSnapshot, unknown>>,
+  workspaceRoot: string,
+): Atom.Atom<string | null> =>
+  Atom.make((get) =>
+    labservantTargetFor(
+      AsyncResult.getOrElse(get(live), () => null),
+      workspaceRoot,
+    ),
+  );

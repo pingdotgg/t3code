@@ -2,10 +2,16 @@ import type {
   LabServantEnabledSnapshot,
   LabServantEnvironment,
   LabServantJobSummary,
+  LabServantSnapshot,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { describe, expect, it, onTestFinished } from "vite-plus/test";
 
-import { applyLabServantUpdate, labservantTargetFor } from "./labservantState.logic";
+import {
+  applyLabServantUpdate,
+  labservantTargetAtom,
+  labservantTargetFor,
+} from "./labservantState.logic";
 
 const environment = (id: string, path: string): LabServantEnvironment => ({
   id,
@@ -104,5 +110,34 @@ describe("labservantTargetFor", () => {
     expect(labservantTargetFor(snapshot, "/code/labservant.oslo")).toBe("oslo");
     expect(labservantTargetFor(snapshot, "/code/elsewhere")).toBeNull();
     expect(labservantTargetFor({ enabled: false }, "/code/labservant")).toBeNull();
+  });
+});
+
+describe("labservantTargetAtom", () => {
+  it("notifies readers only when the target changes, not on every snapshot update", () => {
+    const registry = AtomRegistry.make();
+    onTestFinished(() => registry.dispose());
+    const live = Atom.make(AsyncResult.success<LabServantSnapshot>(snapshot));
+    const target = labservantTargetAtom(live, "/code/labservant.oslo");
+    const seen: Array<string | null> = [];
+    onTestFinished(registry.subscribe(target, (value) => seen.push(value)));
+    expect(registry.get(target)).toBe("oslo");
+
+    // A job update replaces the snapshot without touching which folder is which.
+    registry.set(
+      live,
+      AsyncResult.success(
+        applyLabServantUpdate(snapshot, { _tag: "changes", jobs: [job("j4", "running")] })!,
+      ),
+    );
+    expect(seen).toEqual([]);
+
+    registry.set(
+      live,
+      AsyncResult.success(
+        applyLabServantUpdate(snapshot, { _tag: "changes", removedEnvironmentIds: ["oslo"] })!,
+      ),
+    );
+    expect(seen).toEqual([null]);
   });
 });

@@ -23,6 +23,7 @@ import {
   type PersistentThreadTerminalPanelProps,
 } from "../PersistentThreadTerminals";
 import { IssueDetailPanel } from "../issue/IssueDetailPanel";
+import { LabServantPanel } from "../labservant/LabServantPanel";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
@@ -51,6 +52,13 @@ interface RightPanelPullRequestProps {
   readonly linkedPullRequest: ThreadLinkedPullRequest | null;
   readonly branchPullRequest: ThreadLinkedPullRequest | null | undefined;
   readonly onBack: (() => void) | undefined;
+}
+
+interface RightPanelLabServantProps {
+  /** The thread's project folder; the tab shows the environment or source checkout it is. */
+  readonly workspaceRoot: string | null;
+  /** Null where a new terminal would not start in that folder, such as a worktree thread. */
+  readonly onOpenTerminal: (() => void) | null;
 }
 
 interface RightPanelFileProps {
@@ -85,6 +93,7 @@ export function RightPanelSurfaceContent(props: {
   readonly pullRequest: RightPanelPullRequestProps;
   readonly issuesSupported: boolean;
   readonly files: RightPanelFileProps;
+  readonly labservant: RightPanelLabServantProps;
   readonly sideChatParentPanel: SideChatParentPanel;
 }) {
   const { surface, threadRef, visible, onCloseSurface } = props;
@@ -232,6 +241,15 @@ export function RightPanelSurfaceContent(props: {
       );
     case "pull-requests":
       return <ThreadPullRequestsPanel threadRef={threadRef} />;
+    case "labservant":
+      return (
+        <LabServantPanel
+          threadRef={threadRef}
+          workspaceRoot={props.labservant.workspaceRoot}
+          visible={visible && props.activeSurfaceId === surface.id}
+          onOpenTerminal={props.labservant.onOpenTerminal}
+        />
+      );
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (
