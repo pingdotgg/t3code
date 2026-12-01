@@ -180,6 +180,7 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     } else if (
       type === "" ||
       type === "0" ||
+      // Contiguous files are regular files to every extractor.
       type === "7" ||
       type === "5" ||
       // A hard link shares an earlier member's bytes; one without that member is skipped.
