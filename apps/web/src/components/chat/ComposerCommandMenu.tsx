@@ -106,6 +106,8 @@ export type ComposerCommandItem =
       description: string;
     };
 
+const HIDDEN_BY_MODAL = '[aria-hidden="true"], [inert]';
+
 export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   listId: string;
   items: ComposerCommandItem[];
@@ -149,20 +151,17 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
       node instanceof Element && (list.contains(node) || node.closest(owner) !== null);
     const ac = new AbortController();
     const onFocusIn = (event: FocusEvent) => {
-      if (!isOwn(event.target)) {
-        setDescriptionDismissed(true);
-      } else if (!list.closest('[aria-hidden="true"], [inert]')) {
-        const vp = list.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]');
-        if (!vp || vp.scrollTop === highlightScrollTopRef.current) setDescriptionDismissed(false);
-      }
+      if (!isOwn(event.target) || list.closest(HIDDEN_BY_MODAL)) return;
+      const vp = list.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]');
+      if (!vp || vp.scrollTop === highlightScrollTopRef.current) setDescriptionDismissed(false);
     };
     const onFocusOut = (event: FocusEvent) => {
       if (isOwn(event.target) && !isOwn(event.relatedTarget)) setDescriptionDismissed(true);
     };
     const observer = new MutationObserver(() => {
-      if (list.closest('[aria-hidden="true"], [inert]')) setDescriptionDismissed(true);
+      if (list.closest(HIDDEN_BY_MODAL)) setDescriptionDismissed(true);
     });
-    observer.observe(list.ownerDocument.body, {
+    observer.observe(doc.body, {
       subtree: true,
       attributes: true,
       attributeFilter: ["aria-hidden", "inert"],
