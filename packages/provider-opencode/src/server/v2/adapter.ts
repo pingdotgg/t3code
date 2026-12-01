@@ -4439,7 +4439,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         const prompt = promptOf(turn);
         if (prompt !== undefined && (yield* isPrompt(sessionId, prompt))) return prompt;
-        if (operation === "fork" || promptOf(turn) === undefined) {
+        if (operation === "fork" || prompt === undefined) {
           return yield* new ProviderAdapter.ProviderAdapterProtocolError({
             driver: OPENCODE_PROVIDER,
             detail:

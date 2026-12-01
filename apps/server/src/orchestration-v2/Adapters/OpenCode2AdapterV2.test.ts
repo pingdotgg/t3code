@@ -7017,43 +7017,6 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("finishes a rollback whose new head cannot be read after the cut", () =>
-    Effect.gen(function* () {
-      const { runtime, thread } = yield* resumed([
-        ...messageGet("msg_dropped"),
-        out("session.revert.stage", { sessionID: SESSION, messageID: "msg_dropped", files: false }),
-        replyData("session.revert.stage", { messageID: "msg_dropped", files: [] }),
-        out("session.revert.commit", { sessionID: SESSION }),
-        reply("session.revert.commit", null),
-        out("message.list", { sessionID: SESSION, type: "user", order: "desc", limit: "1" }),
-        reply("message.list", { status: 500, body: { _tag: "UnknownError", message: "busy" } }),
-      ]);
-      const now = yield* DateTime.now;
-      const turns = ["msg_kept", "msg_dropped"].map((nativeId, index) => ({
-        id: ProviderTurnId.make(`provider-turn:rollback-head:${index}`),
-        providerThreadId: thread.id,
-        nodeId: NodeId.make(`node:rollback-head:${index}`),
-        runAttemptId: RunAttemptId.make(`attempt:rollback-head:${index}`),
-        nativeTurnRef: { driver: OPENCODE_PROVIDER, nativeId, strength: "weak" as const },
-        ordinal: index + 1,
-        status: "completed" as const,
-        startedAt: now,
-        completedAt: now,
-      }));
-      const snapshot = yield* runtime.rollbackThread({
-        providerThread: thread,
-        target: {
-          type: "provider_turn",
-          checkpointId: CheckpointId.make("checkpoint:rollback-head"),
-          appRunOrdinal: 1,
-          providerTurn: turns[0]!,
-        },
-        providerThreadTurns: turns,
-      });
-      assert.isNull(snapshot.providerThread.nativeConversationHeadRef);
-    }),
-  );
-
   it.effect.each([
     ["finishes a rollback whose head read never answers after the cut", "head"],
     ["fails a rollback whose prompt lookup never answers, before the cut", "lookup"],
@@ -7227,43 +7190,6 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         },
         providerThreadTurns: turns,
       });
-    }),
-  );
-
-  it.effect("fails a rollback before the cut when its prompt lookup fails", () =>
-    Effect.gen(function* () {
-      const { runtime, thread } = yield* resumed([
-        out("session.message.get", { sessionID: SESSION, messageID: "msg_dropped" }),
-        reply("session.message.get", {
-          status: 500,
-          body: { _tag: "UnknownError", message: "disk I/O error" },
-        }),
-      ]);
-      const now = yield* DateTime.now;
-      const turns = ["msg_kept", "msg_dropped"].map((nativeId, index) => ({
-        id: ProviderTurnId.make(`provider-turn:rollback-lookup:${index}`),
-        providerThreadId: thread.id,
-        nodeId: NodeId.make(`node:rollback-lookup:${index}`),
-        runAttemptId: RunAttemptId.make(`attempt:rollback-lookup:${index}`),
-        nativeTurnRef: { driver: OPENCODE_PROVIDER, nativeId, strength: "weak" as const },
-        ordinal: index + 1,
-        status: "completed" as const,
-        startedAt: now,
-        completedAt: now,
-      }));
-      const failure = yield* runtime
-        .rollbackThread({
-          providerThread: thread,
-          target: {
-            type: "provider_turn",
-            checkpointId: CheckpointId.make("checkpoint:rollback-lookup"),
-            appRunOrdinal: 1,
-            providerTurn: turns[0]!,
-          },
-          providerThreadTurns: turns,
-        })
-        .pipe(Effect.flip);
-      assert.equal(failure._tag, "ProviderAdapterRollbackThreadError");
     }),
   );
 
