@@ -559,7 +559,7 @@ function KinChatHeader(props: {
   const identity = (
     <>
       {props.avatar === null ? null : (
-        <KinAvatar avatar={props.avatar} size="sm" face={props.face} />
+        <KinAvatar avatar={props.avatar} size="header" face={props.face} />
       )}
       <WorkspaceBreadcrumb ariaLabel="Chat" className="shrink">
         <WorkspaceBreadcrumbItem current>
