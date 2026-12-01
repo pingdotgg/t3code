@@ -9,6 +9,9 @@ import { outsideStamp } from "../lead/OutsideContent.ts";
 export const OUTSIDE_WORDS_REFUSAL =
   "This turn read outside text, so it can't take an answer from words: leave the card for them to tap.";
 
+export const TAP_ONLY_REFUSAL =
+  "Only their tap answers this card, so nothing was answered: leave it for them to tap, and tell them so in plain words.";
+
 /**
  * SQL over a trusted alias: a message its person typed and posted themselves. Never what their
  * coding agent sent through its key (`chat/keySent.ts`), a copy from elsewhere, or a tap.
@@ -30,10 +33,9 @@ export const refuseOutsideWords = Effect.fn("KinQuestions.refuseOutsideWords")(f
 });
 
 /**
- * The only way a question or ask is answered from words; its callers authorise the asker and the
- * wake. Refuses a turn that read outside text, then picks one message the person typed after the
- * card open now: their reply to that card anywhere in its chat, else their latest, unless that
- * latest replies to something else. Undefined when there is none to take.
+ * The only way a question or ask is answered from words; callers authorise the asker and the wake.
+ * Refuses a turn that read outside text and a tap-only card (a draft review, or a tap that runs a
+ * plan). Takes their reply to the card open now, else their latest unless it replies elsewhere.
  */
 export const answerFromWords = Effect.fn("KinQuestions.answerFromWords")(function* (input: {
   readonly turn: { readonly orgId: KinOrgId; readonly wakeupId: string };
@@ -45,9 +47,26 @@ export const answerFromWords = Effect.fn("KinQuestions.answerFromWords")(functio
     | { readonly askedAt: string };
   /** A later point the answer must follow, as a last Undo's message. */
   readonly afterSeq?: number | undefined;
+  /** The legacy question answered, whose unposted draft is tap-only too. */
+  readonly questionId?: string | undefined;
+  /** Her typed change taken as a draft's Changes first (`redoOf`): the redraft, not an answer. */
+  readonly redraft?: boolean | undefined;
 }) {
   yield* refuseOutsideWords(input.turn);
   const sql = yield* SqlClient.SqlClient;
+  const orgId = input.turn.orgId;
+  const messageId = "messageId" in input.since ? input.since.messageId : "";
+  const tapOnly =
+    input.redraft !== true &&
+    (yield* sql`SELECT 1 FROM kin_widgets w WHERE w.org_id = ${orgId}
+        AND w.message_id = ${messageId}
+        AND (EXISTS (SELECT 1 FROM kin_card_plans p WHERE p.org_id = w.org_id
+            AND p.widget_id = w.widget_id)
+          OR EXISTS (SELECT 1 FROM kin_questions q WHERE q.org_id = w.org_id
+            AND q.draft_json IS NOT NULL AND w.widget_id IN (q.widget_id, q.raise_widget_id)))
+      UNION ALL SELECT 1 FROM kin_questions WHERE org_id = ${orgId}
+        AND question_id = ${input.questionId ?? ""} AND draft_json IS NOT NULL`).length > 0;
+  if (tapOnly) return yield* new KinChatError({ reason: "not_allowed", message: TAP_ONLY_REFUSAL });
   const card = "messageId" in input.since ? input.since : undefined;
   const after =
     "messageId" in input.since

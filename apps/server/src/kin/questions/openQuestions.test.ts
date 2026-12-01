@@ -75,6 +75,7 @@ import { KinRecords } from "../work/KinRecords.ts";
 import { presetDefinition } from "../work/registers.ts";
 import { KinLevelGate } from "../lead/LevelGate.ts";
 import { KinAsks } from "./KinAsks.ts";
+import { TAP_ONLY_REFUSAL } from "./answerFromWords.ts";
 import * as Provision from "../lead/KinLeadProvision.ts";
 import * as Reach from "../lead/Reach.ts";
 import * as People from "../people/KinPeople.ts";
@@ -913,7 +914,7 @@ it.effect("words close an old question only when the card open now runs nothing"
         answer: "Go with it",
       });
       assert.isFalse(closed.ok);
-      assert.match(String(closed.value.message), /needs their own tap/);
+      assert.strictEqual(closed.value.message, TAP_ONLY_REFUSAL);
       assert.strictEqual((yield* questionRow(sql, questionId)).state, "open");
     }).pipe(Effect.provide(layer)),
   ),
@@ -2574,27 +2575,49 @@ it.effect("the owner's Approve writes a sent-up proposal, or queues a turn to ma
       const drainedBut = (keep: string) => sql`UPDATE kin_events SET state = 'done'
         WHERE org_id = ${orgId} AND state = 'queued' AND dedupe_key IS NOT ${keep}`;
       const drained = drainedBut("");
-      // Dev's: Rhea's own words "approve it" answer it, an answer, never the Approve.
+      // Dev's: Rhea types "approve it" and the agent closes the card with it. Only her tap answers
+      // a draft, by either route: refused, the card keeps both buttons, and her tap approves it.
       const dev = yield* sendUp("dev", "Shoot terms: ____");
       const words = yield* wakeOn("chief", "rhea", chatOf("chief"), "approve it");
-      yield* Questions.closeQuestion(
-        {
-          orgId: org,
-          agentId: chief,
-          wakeupId: words,
-          questionId: dev.questionId,
-          outcome: "answered",
-          answer: "approve it",
-          now: IST_MON_1130,
-        },
-        chats,
-        Context.get(team.services, KinEventQueue.KinEventQueue),
+      const byTool = yield* callAs("chief", "kin_ask", {
+        close: dev.questionId,
+        answer: "approve it",
+      });
+      assert.isFalse(byTool.ok);
+      assert.strictEqual(byTool.value.message, TAP_ONLY_REFUSAL);
+      const direct = yield* Effect.flip(
+        Questions.closeQuestion(
+          {
+            orgId: org,
+            agentId: chief,
+            wakeupId: words,
+            questionId: dev.questionId,
+            outcome: "answered",
+            answer: "Changes first",
+            now: IST_MON_1130,
+          },
+          chats,
+          Context.get(team.services, KinEventQueue.KinEventQueue),
+        ),
       );
-      assert.isNull(yield* approvedAt(dev.questionId));
+      assert.strictEqual(direct.message, TAP_ONLY_REFUSAL);
+      assert.deepInclude(yield* questionRow(sql, dev.questionId), { state: "open", answer: null });
+      const devCard = yield* team.widgetOf((yield* team.cardOf(dev.questionId)).widgetId!);
+      assert.isNull(devCard.closedAt);
       assert.deepStrictEqual(
-        (yield* draftWakes).map((one) => one.key),
-        [`question-answered:${dev.questionId}`],
+        (devCard.state as { options: ReadonlyArray<{ label: string }> }).options.map(
+          (one) => one.label,
+        ),
+        ["Approve", "Changes first"],
       );
+      assert.notProperty(devCard.state, "outcome");
+      assert.deepStrictEqual(yield* draftWakes, []);
+      yield* tap(owner, dev.questionId, "option-1", "rhea-approve-dev");
+      assert.deepInclude(yield* questionRow(sql, dev.questionId), {
+        state: "answered",
+        answer: "Approve",
+      });
+      assert.isNotNull(yield* approvedAt(dev.questionId));
 
       // What earlier turns left queued is not this story's: each ask below is woken alone.
       yield* drained;
@@ -4700,31 +4723,28 @@ it.effect("after the owner's Changes first, her redraft comes back to her to app
         answer: null,
       });
       assert.lengthOf(yield* team.answeredWakes, 0);
-      // This round Rhea answers in words, and the agent closes it as Changes first: the same as
-      // her tap. No turn in Zoya's chat, Kin's line there, her card sendable, and Rhea's card
-      // doesn't ask her to say again what she just said.
+      // This round Rhea answers in words, and the agent closes it as Changes first: refused, as
+      // only her tap answers a draft. Her tap does: no turn in Zoya's chat, Kin's line there,
+      // and her card sendable.
       const edit = yield* turnOn("rhea", chatOf("chief"), "Say 3 December, fee 300000.");
       const closedFromWords = yield* callAs("chief", "kin_ask", {
         close: again!.questionId,
         answer: "Changes first",
       });
-      assert.isTrue(closedFromWords.ok, JSON.stringify(closedFromWords.value));
+      assert.isFalse(closedFromWords.ok);
+      assert.strictEqual(closedFromWords.value.message, TAP_ONLY_REFUSAL);
       assert.deepInclude(yield* questionRow(sql, again!.questionId), {
-        state: "answered",
-        answer: "Changes first",
+        state: "open",
+        answer: null,
       });
+      assert.deepInclude((yield* draftOf()).sent, { name: "Rhea Rao" });
+      yield* tap(owner, again!.questionId, "option-2", "rhea-changes-mail-again");
       assert.deepStrictEqual(yield* team.answeredWakes, []);
       assert.strictEqual(
         (yield* team.kinLines(zoyaChat)).at(-1),
         "Rhea Rao wants changes first; the new mail goes back to Rhea Rao to approve.",
       );
       assert.notProperty(yield* draftOf(), "sent");
-      assert.deepInclude(
-        (yield* team.widgetOf((yield* team.cardOf(again!.questionId)).widgetId!)).state,
-        {
-          outcome: { title: "Answered", text: "The new draft comes back to you to approve." },
-        },
-      );
       // While Zoya can't see the mail, Rhea's edit of it is today's edit: nothing goes to her chat.
       const herMessages = sql<{ n: number }>`SELECT COUNT(*) AS n FROM kin_messages
         WHERE org_id = ${orgId} AND chat_id = ${zoyaChat}`;
@@ -4817,15 +4837,15 @@ it.effect("after the owner's Changes first, her redraft comes back to her to app
       assert.lengthOf(yield* drafts, roundsLeft);
       assert.deepStrictEqual(yield* herMessages, leftWith);
 
-      // Rhea answers Arjun's redraft in words: the turn in his chat may send up a new draft, but
-      // no figure of hers is his, since it never was held to him.
+      // Arjun's redraft, answered in words before only a tap answered a draft: the turn in his chat
+      // may send up a new draft, but no figure of hers is his, since it never was held to him.
       const arjunUp = yield* sendUp("arjun", "C-7", "harbourline proposal for arjun");
       yield* tap(owner, arjunUp.questionId, "option-2", "rhea-changes-arjun-7");
       const priced = yield* turnOn("rhea", chatOf("chief"), "Make it 3 lakh a month.");
       assert.deepInclude(yield* proposal(priced), { key: "" });
       const [arjunRedo] = (yield* drafts).slice(-1);
       const holds = yield* turnOn("rhea", chatOf("chief"), "Hold it until January.");
-      yield* Questions.closeQuestion(
+      const closeRedo = Questions.closeQuestion(
         {
           orgId: org,
           agentId: chief,
@@ -4838,6 +4858,14 @@ it.effect("after the owner's Changes first, her redraft comes back to her to app
         chats,
         Context.get(services, KinEventQueue.KinEventQueue),
       );
+      assert.strictEqual((yield* Effect.flip(closeRedo)).message, TAP_ONLY_REFUSAL);
+      const [stored] = yield* sql<{ draft: string }>`SELECT draft_json AS draft FROM kin_questions
+        WHERE question_id = ${arjunRedo!.questionId}`;
+      yield* sql`UPDATE kin_questions SET draft_json = NULL
+        WHERE question_id = ${arjunRedo!.questionId}`;
+      yield* closeRedo;
+      yield* sql`UPDATE kin_questions SET draft_json = ${stored!.draft}
+        WHERE question_id = ${arjunRedo!.questionId}`;
       yield* sql`UPDATE kin_events SET state = 'done' WHERE org_id = ${orgId} AND state = 'queued'
         AND dedupe_key IS NOT ${`question-answered:${arjunRedo!.questionId}`}`;
       const inArjuns = yield* startAgentWakeup({

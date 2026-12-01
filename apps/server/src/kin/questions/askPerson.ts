@@ -424,6 +424,7 @@ export const redoOf = Effect.fn("KinQuestions.redoOf")(function* (
           questionId: onCard[0]!.questionId,
           outcome: "answered",
           answer: CHANGES_FIRST,
+          redraft: true,
           now: yield* Clock.currentTimeMillis,
         },
         chat.value,

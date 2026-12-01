@@ -1200,6 +1200,8 @@ export const closeQuestion = Effect.fn("KinQuestions.close")(function* (
     readonly questionId: string;
     readonly outcome: "answered" | "withdrawn";
     readonly answer?: string | undefined;
+    /** Set only by `redoOf`: her typed change closes her draft as Changes first. */
+    readonly redraft?: boolean | undefined;
     readonly now: number;
   },
   chat: Pick<
@@ -1235,19 +1237,17 @@ export const closeQuestion = Effect.fn("KinQuestions.close")(function* (
       chatId: row.chatId,
       personId: row.personId,
       ...(yield* answerBounds(input.orgId, row)),
+      questionId: row.questionId,
+      redraft: input.redraft,
     });
     if (
       theirs === undefined ||
       !(yield* wokenByTheirWords(input.orgId, input.agentId, input.wakeupId, row))
     )
       return yield* refuse(notTheirWords(who));
-    // The answer is the person's own message, never the asker's words for it, except a draft's
-    // Changes first, which is her tap's status, stored as the tap's. Approve stays a tap.
-    const said = input.answer?.trim().replace(/\.$/, "").toLowerCase();
-    answer =
-      row.draft !== null && said === CHANGES_FIRST.toLowerCase()
-        ? CHANGES_FIRST
-        : oneLine(theirs.body, 200);
+    // The answer is the person's own message, never the asker's words for it, except a redraft's
+    // Changes first, which is her tap's status, stored as the tap's.
+    answer = input.redraft === true ? CHANGES_FIRST : oneLine(theirs.body, 200);
   }
   const neverPosted =
     input.outcome === "withdrawn" &&

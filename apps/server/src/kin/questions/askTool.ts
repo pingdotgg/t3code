@@ -28,7 +28,7 @@ import { ownerLevel } from "../people/KinAccess.ts";
 import { personMiss, personNamed } from "../people/personNamed.ts";
 import { laneFor } from "../reply/replyLane.ts";
 import * as CardActions from "../widgets/cardActions.ts";
-import { ASK_RUNS, isCompanyAskPlan, MONEY_ACTIONS, plansOf } from "../widgets/cardPlans.ts";
+import { ASK_RUNS, MONEY_ACTIONS } from "../widgets/cardPlans.ts";
 import {
   choiceCardState,
   DETAIL_MAX,
@@ -222,17 +222,6 @@ const closeAsk = Effect.fn("KinAskTool.close")(function* (
       ((yield* mayReadChat(lead, legacy.chatId)) ||
         (legacy.forChatId !== null && (yield* mayReadChat(lead, legacy.forChatId))))
     ) {
-      if (answer !== undefined) {
-        const card = legacy.raiseWidgetId ?? legacy.widgetId;
-        const plans = card === null ? [] : [...(yield* plansOf(lead.orgId, card)).values()];
-        if (
-          plans.some(
-            (plan) =>
-              isCompanyAskPlan(plan) || plan.kind === "create_list" || plan.kind === "take_default",
-          )
-        )
-          return yield* denied("This ask needs their own tap; leave out answer to withdraw it.");
-      }
       const closed = yield* closeQuestion(
         {
           ...lead,
