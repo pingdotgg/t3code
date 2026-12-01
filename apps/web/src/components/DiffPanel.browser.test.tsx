@@ -107,7 +107,11 @@ vi.mock("~/browser/useOpenLink", () => ({ useOpenLink: () => async () => {} }));
 vi.mock("./diffs/DiffCommentAnnotation", () => ({ DiffCommentAnnotation: () => null }));
 vi.mock(import("~/assets/assetUrls"), async (original) => ({
   ...(await original()),
-  useAssetUrlState: (environmentId: EnvironmentId | null, resource: AssetResource | null) => {
+  useAssetUrlState: (
+    environmentId: EnvironmentId | null,
+    resource: AssetResource | null,
+    revision?: string | null,
+  ) => {
     const valid =
       environmentId === EnvironmentId.make("environment") &&
       resource !== null &&
@@ -122,7 +126,7 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
     }
     return {
       _tag: "Success" as const,
-      url: "data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==",
+      url: `data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==#${revision ?? ""}`,
       expiresAt: Number.MAX_SAFE_INTEGER,
     };
   },
@@ -405,7 +409,10 @@ it.each([
     ...metadata.sources[0]!,
     files: [{ path, previousPath: null, additions: 0, deletions: 0 }],
   };
-  state.previews.set("main", Atom.make(AsyncResult.success({ ...metadata, sources: [source] })));
+  const previewAtom = Atom.make(
+    AsyncResult.success({ ...metadata, sources: [source] }, { timestamp: 1 }),
+  );
+  state.previews.set("main", previewAtom);
   useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
   await using screen = await render(
     <RegistryContext.Provider value={context.registry}>
@@ -427,7 +434,18 @@ it.each([
   await expect
     .element(screen.getByRole("button", { name: `Collapse ${path}`, exact: true }))
     .toHaveAttribute("aria-expanded", "true");
-  await expect.element(screen.getByRole("img", { name: path })).toBeVisible();
+  const image = screen.getByRole("img", { name: path });
+  await expect.element(image).toBeVisible();
+  const firstSrc = image.element().getAttribute("src") ?? "";
+
+  // Replacing a binary file keeps the diff metadata identical; a refetch must still re-read it.
+  await act(() =>
+    context.registry.set(
+      previewAtom,
+      AsyncResult.success({ ...metadata, sources: [source] }, { timestamp: 2 }),
+    ),
+  );
+  await expect.element(image).not.toHaveAttribute("src", firstSrc);
 });
 
 it("says a turn diff cut off at the server's size limit is incomplete", async () => {
