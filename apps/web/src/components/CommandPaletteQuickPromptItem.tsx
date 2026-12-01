@@ -1,8 +1,6 @@
 import { isHomeThreadId, isListedThreadLineage } from "@t3tools/contracts";
-import {
-  threadRuntimeIsActive,
-  type EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/models";
+import { type EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { useGT } from "gt-react";
 import { MessagesSquareIcon } from "lucide-react";
@@ -16,27 +14,25 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "./CommandPalette.logic";
 import { toastManager } from "./ui/toast";
 
-type BroadcastCandidate = Pick<
-  EnvironmentThreadShell,
-  | "id"
-  | "connectionPhase"
-  | "runtime"
-  | "lineage"
-  | "delegatedFrom"
-  | "archivedAt"
-  | "deletedAt"
-  | "hasPendingApprovals"
-  | "hasPendingUserInput"
-  | "pendingSubagentRequest"
-  | "snoozedUntil"
-  | "snoozedAt"
-  | "latestUserMessageAt"
-  | "pendingUserInputAt"
->;
+type BroadcastCandidate = Parameters<typeof isThreadWorking>[0] &
+  Pick<
+    EnvironmentThreadShell,
+    | "id"
+    | "connectionPhase"
+    | "lineage"
+    | "delegatedFrom"
+    | "archivedAt"
+    | "deletedAt"
+    | "snoozedUntil"
+    | "snoozedAt"
+    | "latestUserMessageAt"
+    | "pendingUserInputAt"
+  >;
 
 /**
- * Top-level chats with a turn in flight. Chats waiting on the user are left out: a message there
- * would read as the answer to their request.
+ * Top-level chats the sidebar shows as working, including those whose turn ended while their
+ * subagents still run. Done chats and chats waiting on the user sit in the list instead: a
+ * message there would read as the answer to their request.
  */
 function quickPromptBroadcastTargets<Thread extends BroadcastCandidate>(
   threads: ReadonlyArray<Thread>,
@@ -45,16 +41,13 @@ function quickPromptBroadcastTargets<Thread extends BroadcastCandidate>(
   return threads.filter(
     (thread) =>
       (thread.connectionPhase === undefined || thread.connectionPhase === "connected") &&
-      threadRuntimeIsActive(thread.runtime) &&
+      isThreadWorking(thread) &&
       thread.lineage.parentThreadId === null &&
       isListedThreadLineage(thread.lineage) &&
       thread.delegatedFrom === null &&
       !isHomeThreadId(thread.id) &&
       thread.archivedAt === null &&
       thread.deletedAt === null &&
-      !thread.hasPendingApprovals &&
-      !thread.hasPendingUserInput &&
-      thread.pendingSubagentRequest == null &&
       !effectiveSnoozed(thread, { now }),
   );
 }
