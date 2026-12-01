@@ -1,4 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts";
+import { getTranslationsSnapshot, GTProvider } from "gt-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import * as Option from "effect/Option";
 import { expect, it, vi } from "vite-plus/test";
@@ -7,6 +8,7 @@ import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { SourceControlAccountSettings } from "./SourceControlAccountSettings";
+import { DiscoveryItemRow } from "./SourceControlSettings";
 
 it("announces the account only while its name is revealed", async () => {
   const definition = sourceControlClients.find("github");
@@ -40,4 +42,24 @@ it("announces the account only while its name is revealed", async () => {
 
   await expect.element(toggle).toHaveAccessibleName(label);
   await expect.element(toggle).not.toHaveTextContent(account);
+});
+
+it("names the Git availability switch in the UI language", async () => {
+  const translations = await getTranslationsSnapshot("de");
+  await using screen = await render(
+    <GTProvider locale="de" translations={translations}>
+      <DiscoveryItemRow
+        item={{
+          kind: "git",
+          implemented: true,
+          label: "Git",
+          status: "available",
+          version: Option.some("2.47.0"),
+          installHint: "Install Git",
+          detail: Option.none(),
+        }}
+      />
+    </GTProvider>,
+  );
+  await expect.element(screen.getByRole("switch")).toHaveAccessibleName("Verfügbarkeit von Git");
 });

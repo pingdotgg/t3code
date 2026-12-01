@@ -266,6 +266,25 @@ describe("serializeRenderedMarkdownFragment", () => {
     expect(paragraph.children.map(inline)).toEqual([["text", value]]);
   });
 
+  it.each(["Type &copy; for the sign", "Use &#35; or &amp; here"])(
+    "copies a literal character reference that the chat shows as text: %s",
+    (value) => {
+      const container = new FakeElement("DIV").append(new FakeText(value));
+      const paragraph = readBack(serializeRenderedMarkdownFragment(asNode(container)));
+      expect(paragraph.children.map(inline)).toEqual([["text", value]]);
+    },
+  );
+
+  // Pull request comments read raw HTML, both in the editor preview and on the forge.
+  it.each([
+    "Literal <em>not emphasized</em> here",
+    "Keep <!-- note -->, <br/> and <?pi?> or a < b<c",
+  ])("copies literal tags that a pull request comment shows as text: %s", (value) => {
+    const container = new FakeElement("DIV").append(new FakeText(value));
+    const paragraph = readBack(serializeRenderedMarkdownFragment(asNode(container)));
+    expect(paragraph.children.map(inline)).toEqual([["text", value]]);
+  });
+
   it("copies bracketed prose that does not read back as display math", () => {
     const value = "Tags [WIP] and [done]";
     const container = new FakeElement("DIV").append(new FakeText(value));

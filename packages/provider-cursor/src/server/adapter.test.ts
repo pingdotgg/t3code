@@ -2957,7 +2957,7 @@ describe("CursorAdapterV2", () => {
         runtimePolicy,
       });
       const expected =
-        'Cursor cannot run the model "deepseek/deepseek-v4.1-flash". Cursor only runs models from your Cursor account. Choose one of those, or use OpenCode for OpenRouter and other API-key models.';
+        'Grok Build cannot run the model "deepseek/deepseek-v4.1-flash". Choose a model available in your Grok Build account, or use OpenCode for OpenRouter and other API-key models.';
 
       const createFailure = yield* runtime
         .ensureThread({ threadId, modelSelection: customModel, runtimePolicy })
@@ -3594,6 +3594,46 @@ describe("CursorAdapterV2", () => {
         Effect.provide(
           Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
         ),
+      ),
+  );
+
+  // Windows does not allow folder names that end in whitespace.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "loads mcp.json from a workspace whose name ends in whitespace",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const scratch = yield* fileSystem.realPath(
+          yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-mcp-space-" }),
+        );
+        const writeConfig = (folder: string, script: string) =>
+          Effect.gen(function* () {
+            yield* fileSystem.makeDirectory(path.join(folder, ".cursor"), { recursive: true });
+            yield* fileSystem.writeFileString(
+              path.join(folder, ".cursor", "mcp.json"),
+              JSON.stringify({
+                mcpServers: { demo: { command: "node", args: [`\${workspaceFolder}/${script}`] } },
+              }),
+            );
+          });
+        yield* writeConfig(path.join(scratch, "workspace"), "sibling.js");
+        for (const name of ["workspace ", "workspace\n", "workspace\r"]) {
+          const workspace = path.join(scratch, name);
+          const cwd = path.join(workspace, "app");
+          yield* writeConfig(workspace, "server.js");
+          yield* fileSystem.makeDirectory(cwd);
+          yield* spawnAndCollect("git", ChildProcess.make("git", ["init", workspace]));
+          const servers = yield* cursorWorkspaceMcpServers(cwd, {}, { includeProject: true });
+          assert.deepEqual(servers, {
+            demo: { command: "node", args: [`${workspace}/server.js`], cwd: workspace },
+          });
+        }
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(HostProcess.HomeDirectory, "/nonexistent-cursor-home"),
+        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provide(NodeServices.layer),
       ),
   );
 
