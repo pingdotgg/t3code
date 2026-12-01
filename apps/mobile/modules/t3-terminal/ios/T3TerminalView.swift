@@ -145,6 +145,15 @@ private final class TerminalInputField: UITextField {
   }
 
   override func deleteBackward() {
+    // With retained text after the caret, deleting the sentinel would make the diff erase the
+    // character before that text; with nothing before the caret, Backspace does nothing.
+    if markedTextRange == nil, let selection = selectedTextRange, selection.isEmpty,
+      text?.hasPrefix(T3TerminalView.inputSentinel) == true,
+      offset(from: beginningOfDocument, to: selection.start) == 1,
+      offset(from: selection.start, to: endOfDocument) > 0
+    {
+      return
+    }
     // Backspace edits marked or committed field text first; the field diff sends that DEL.
     if markedTextRange == nil, !hasText {
       onDeleteBackward?()
@@ -223,7 +232,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   private var menuText: String?
   // The keyboard stops repeating a held delete once nothing precedes the caret, so the field
   // always starts with this invisible character; deleting it sends DEL and puts it back.
-  private static let inputSentinel = "\u{200B}"
+  fileprivate static let inputSentinel = "\u{200B}"
   private var sentInput = ""
   private var app: ghostty_app_t?
   private let callbackRef = TerminalViewRef()
