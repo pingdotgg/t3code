@@ -76,6 +76,15 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
 
   const highlightedEntry = entries.find((entry) => entry.id === highlightedId) ?? entries[0];
   const drawerRef = useRef<HTMLDivElement>(null);
+  const drawerFocusOrigin = useRef<HTMLElement | null>(null);
+
+  const dismiss = () => {
+    const origin = drawerFocusOrigin.current;
+    if (origin?.isConnected && drawerRef.current?.contains(document.activeElement)) {
+      origin.focus({ preventScroll: true });
+    }
+    onClose();
+  };
 
   // Both listeners read entries, highlight and callbacks at event time, so they subscribe
   // once for the menu's lifetime instead of on every highlight change.
@@ -107,7 +116,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      onClose();
+      dismiss();
       return;
     }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -162,7 +171,12 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     const disabledSelector =
       ':disabled, [aria-disabled="true"], [aria-readonly="true"], [contenteditable="false"]';
     if (textbox && !textbox.matches(disabledSelector)) textbox.focus({ preventScroll: true });
-    if (!textbox?.contains(document.activeElement)) drawer.focus({ preventScroll: true });
+    if (!textbox?.contains(document.activeElement)) {
+      drawer.focus({ preventScroll: true });
+      if (document.activeElement === drawer && active instanceof HTMLElement) {
+        drawerFocusOrigin.current = active;
+      }
+    }
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves initial focus when opened from outside the composer and subscribes capture-phase listeners
@@ -190,7 +204,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
         aria-label={gt("Close stash")}
         aria-expanded="true"
         onPointerDown={(event) => event.preventDefault()}
-        onClick={onClose}
+        onClick={dismiss}
       >
         <ComposerBanner.Icon>
           <BookmarkIcon />

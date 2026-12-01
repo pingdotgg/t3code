@@ -196,3 +196,13 @@ it.each([false, true])(
     expect(page.getByRole("status").element().textContent).toBe("Choose an answer");
   },
 );
+
+it("returns focus to the timeline when the close button dismisses the focused drawer", async () => {
+  await using _screen = await render(<Composer initialOpen={false} disabled />);
+  const timeline = page.getByRole("region", { name: "Message timeline" });
+  await focus(timeline.element());
+  await userEvent.click(page.getByRole("button", { name: /Open stash/ }));
+  await userEvent.click(page.getByRole("button", { name: "Close stash" }));
+
+  await expect.element(timeline).toHaveFocus();
+});
