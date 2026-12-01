@@ -130,7 +130,11 @@ pub struct FakeProvider {
     /// as a provider process that exits on its own (systemd's SIGTERM reaches it too).
     process_exit: Option<Arc<tokio::sync::Notify>>,
     #[cfg(test)]
-    pub(crate) steer_receipt: SteerReceiptGate,
+    pub(crate) steer_receipt: TestGate,
+    #[cfg(test)]
+    pub(crate) start_turn_gate: TestGate,
+    #[cfg(test)]
+    pub(crate) decline_injection_gate: TestGate,
     #[cfg(test)]
     pub(crate) late_start_entered: Arc<tokio::sync::Notify>,
     #[cfg(test)]
@@ -147,7 +151,7 @@ pub struct FakeProvider {
 }
 
 #[cfg(test)]
-type SteerReceiptGate = Arc<
+type TestGate = Arc<
     Mutex<
         Option<(
             tokio::sync::oneshot::Sender<()>,
@@ -209,6 +213,10 @@ impl FakeProvider {
             finish_background: Arc::default(),
             #[cfg(test)]
             steer_receipt: Arc::default(),
+            #[cfg(test)]
+            start_turn_gate: Arc::default(),
+            #[cfg(test)]
+            decline_injection_gate: Arc::default(),
             #[cfg(test)]
             late_start_entered: Arc::default(),
             #[cfg(test)]
@@ -345,7 +353,13 @@ struct FakeSession {
     #[cfg(test)]
     goal_stop_check: Arc<Mutex<Option<conn_provider::GoalStopCheck>>>,
     #[cfg(test)]
-    steer_receipt: SteerReceiptGate,
+    steer_receipt: TestGate,
+    #[cfg(test)]
+    start_turn_gate: TestGate,
+    #[cfg(test)]
+    decline_injection_gate: TestGate,
+    #[cfg(test)]
+    closed_notify: Arc<tokio::sync::Notify>,
     #[cfg(test)]
     late_start_entered: Arc<tokio::sync::Notify>,
     #[cfg(test)]
@@ -510,6 +524,12 @@ impl Provider for FakeProvider {
                     goal_stop_check: self.goal_stop_check.clone(),
                     #[cfg(test)]
                     steer_receipt: self.steer_receipt.clone(),
+                    #[cfg(test)]
+                    start_turn_gate: self.start_turn_gate.clone(),
+                    #[cfg(test)]
+                    decline_injection_gate: self.decline_injection_gate.clone(),
+                    #[cfg(test)]
+                    closed_notify: Arc::default(),
                     #[cfg(test)]
                     late_start_entered: self.late_start_entered.clone(),
                     #[cfg(test)]
@@ -773,6 +793,14 @@ impl Session for FakeSession {
                     .unwrap_or("-")
                     .to_owned();
             crate::lock(&self.injected).push((native, input.items));
+            #[cfg(test)]
+            let decline_gate = crate::lock(&self.decline_injection_gate).take();
+            #[cfg(test)]
+            if let Some((entered, release)) = decline_gate {
+                let _ = entered.send(());
+                let _ = release.await;
+                return Ok(false);
+            }
             if self.lose_injection_reply.swap(false, Ordering::SeqCst) {
                 return Err(ProviderError::Failed {
                     operation: "inject_history",
@@ -902,6 +930,26 @@ impl Session for FakeSession {
             );
             let text = input.message.text.clone();
             crate::lock(&self.prompts).push(text.clone());
+            #[cfg(test)]
+            let start_gate = crate::lock(&self.start_turn_gate).take();
+            #[cfg(test)]
+            if let Some((entered, release)) = start_gate {
+                let _ = entered.send(());
+                let closed = self.closed_notify.notified();
+                tokio::pin!(closed);
+                closed.as_mut().enable();
+                if self.closed.load(Ordering::SeqCst) > 0 {
+                    return Err(ProviderError::SessionStopped);
+                }
+                tokio::select! {
+                    () = &mut closed => return Err(ProviderError::SessionStopped),
+                    _ = release => {
+                        if self.closed.load(Ordering::SeqCst) > 0 {
+                            return Err(ProviderError::SessionStopped);
+                        }
+                    }
+                }
+            }
             // `slowstart`: a slow cold start that fails when the session was closed meanwhile.
             if text.starts_with("slowstart") {
                 tokio::time::sleep(std::time::Duration::from_millis(300)).await;
@@ -1636,6 +1684,8 @@ impl Session for FakeSession {
 
     fn close(&self) -> BoxFuture<'_, Closed> {
         self.closed.fetch_add(1, Ordering::SeqCst);
+        #[cfg(test)]
+        self.closed_notify.notify_waiters();
         let delay = self.close_delay;
         let closed = *crate::lock(&self.closes_as);
         let events = crate::lock(&self.events).take();

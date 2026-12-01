@@ -2846,7 +2846,6 @@ impl Engine for SqliteEngine {
             self.inner
                 .shutting_down
                 .store(true, std::sync::atomic::Ordering::SeqCst);
-            self.inner.effects_wake.notify_one();
             // No launch starts after the flag. Admitted ones get their worktree setup
             // cancelled (conn-vcs removes what it made) and a grace to commit or clean up, as
             // T3 closes its preparation scope. A worktree a crash leaves stays on disk, as
@@ -2888,7 +2887,6 @@ impl Engine for SqliteEngine {
         self.inner
             .shutting_down
             .store(true, std::sync::atomic::Ordering::SeqCst);
-        self.inner.effects_wake.notify_one();
     }
 
     fn await_background_tasks(

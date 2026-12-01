@@ -231,6 +231,7 @@ pub(crate) fn insert(
 const CLAIMABLE: &str = "
 SELECT candidate.id FROM effect_outbox AS candidate
 WHERE candidate.status = 'pending'
+  AND (?3 = 1 OR candidate.effect_type != 'provider-turn.start')
   AND (candidate.lane = 'free' OR NOT EXISTS (
     SELECT 1 FROM effect_outbox AS active
     WHERE active.thread_id = candidate.thread_id
@@ -381,11 +382,23 @@ impl Store {
     ///
     /// Ownership is checked while the write lock is held: a dropped or replaced engine claims
     /// nothing, so it cannot take a row that a newer engine on the same store committed.
+    #[cfg(test)]
     pub(crate) fn claim_effects(&self, limit: usize) -> StoreResult<Vec<Claimed>> {
+        self.claim_effects_for_worker(limit, false)
+    }
+
+    /// Claims up to `limit` pending rows. Once `shutting_down` is true, new `provider-turn.start`
+    /// rows stay pending for restart recovery while non-start live controls (runtime answers,
+    /// steers, interrupts, etc.) keep draining.
+    pub(crate) fn claim_effects_for_worker(
+        &self,
+        limit: usize,
+        shutting_down: bool,
+    ) -> StoreResult<Vec<Claimed>> {
         let conn = self.raw();
         conn.execute_batch("BEGIN IMMEDIATE").map_err(err)?;
         let claimed = match owns(conn, self.owner()) {
-            Ok(true) => self.claim_rows(limit),
+            Ok(true) => self.claim_rows(limit, !shutting_down),
             Ok(false) => Ok(vec![]),
             Err(e) => Err(e),
         };
@@ -398,7 +411,7 @@ impl Store {
         claimed
     }
 
-    fn claim_rows(&self, limit: usize) -> StoreResult<Vec<Claimed>> {
+    fn claim_rows(&self, limit: usize, claim_start_turns: bool) -> StoreResult<Vec<Claimed>> {
         let now = self.now_iso();
         let conn = self.raw();
         loop {
@@ -412,14 +425,17 @@ impl Store {
                 ))
                 .map_err(err)?;
             let rows = stmt
-                .query_map(params![limit as i64, now], |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, Option<String>>(3)?,
-                    ))
-                })
+                .query_map(
+                    params![limit as i64, now, i64::from(claim_start_turns)],
+                    |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                            row.get::<_, Option<String>>(3)?,
+                        ))
+                    },
+                )
                 .map_err(err)?
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(err)?;

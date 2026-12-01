@@ -61,6 +61,13 @@ pub(crate) struct TestHooks {
         tokio::sync::oneshot::Sender<()>,
         tokio::sync::oneshot::Receiver<()>,
     )>,
+    /// After `try_start_turn` returns, before `start_turn`'s bookkeeping write: sends, then waits.
+    pub(crate) start_result_pause: Option<(
+        tokio::sync::oneshot::Sender<()>,
+        tokio::sync::oneshot::Receiver<()>,
+    )>,
+    /// Notified each time a claimed effect finishes `settle_ran`.
+    pub(crate) settled: Arc<tokio::sync::Notify>,
     /// The next rollback failure writes fail (`rollback.rs`).
     pub(crate) rollback_result_faults: u32,
 }
@@ -96,24 +103,21 @@ impl Inner {
         let wake = self.effects_wake.clone();
         tokio::spawn(async move {
             loop {
-                // The engine is gone or shutting down: stop claiming new effects.
+                // The engine is gone: stop. Another engine may own the store now.
                 let Some(inner) = weak.upgrade() else { return };
-                if inner.engine_dropped.load(Ordering::SeqCst)
-                    || inner.shutting_down.load(Ordering::SeqCst)
-                {
+                if inner.engine_dropped.load(Ordering::SeqCst) {
                     return;
                 }
+                let shutting_down = inner.shutting_down.load(Ordering::SeqCst);
                 let claimed = inner
-                    .db(|store| store.claim_effects(CLAIM_BATCH))
+                    .db(move |store| store.claim_effects_for_worker(CLAIM_BATCH, shutting_down))
                     .await
                     .unwrap_or_else(|e| {
                         eprintln!("conn-engine: could not claim effects: {e}");
                         vec![]
                     });
-                // Dropped or shutting down while the claim ran: leave the rows to the next start.
-                if inner.engine_dropped.load(Ordering::SeqCst)
-                    || inner.shutting_down.load(Ordering::SeqCst)
-                {
+                // Dropped while the claim ran: leave the rows to the next engine's start.
+                if inner.engine_dropped.load(Ordering::SeqCst) {
                     return;
                 }
                 let worked = !claimed.is_empty();
@@ -122,11 +126,8 @@ impl Inner {
                         if matches!(row.effect, crate::commands::Effect::StartTurn { .. }) {
                             let Ok(guard) = inner.active_turn_starts.clone().try_read_owned()
                             else {
-                                return;
+                                continue;
                             };
-                            if inner.shutting_down.load(Ordering::SeqCst) {
-                                return;
-                            }
                             Some(guard)
                         } else {
                             None
@@ -227,6 +228,8 @@ impl Inner {
                 }
             }
             self.settle_ran(id, outcome.err()).await;
+            #[cfg(test)]
+            crate::lock(&self.worker_hooks).settled.notify_waiters();
         }
         self.effects_wake.notify_one();
     }

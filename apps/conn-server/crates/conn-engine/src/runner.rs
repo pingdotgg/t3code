@@ -232,6 +232,8 @@ struct TurnContext {
 enum StartError {
     /// The run ended before the provider took it (an interrupt or a delete).
     Abandoned,
+    /// Shutdown cut off the start before the provider accepted the turn.
+    ShuttingDown,
     Failed(String),
 }
 
@@ -329,6 +331,14 @@ fn recovery_handoff_turn_item(
 }
 
 impl Inner {
+    fn provider_start_error(&self, err: conn_provider::ProviderError) -> StartError {
+        if self.shutting_down() {
+            StartError::ShuttingDown
+        } else {
+            StartError::Failed(err.to_string())
+        }
+    }
+
     /// Runs a `provider-turn.start` effect. Returns [`EffectSettlement::LeaveUnsettled`] when
     /// shutdown interrupted an unaccepted start so the next start's `reconcile_after_process_loss`
     /// cancels the row and treats the prompt as unaccepted.
@@ -338,6 +348,14 @@ impl Inner {
         run_id: String,
     ) -> crate::engine::EffectSettlement {
         let result = Box::pin(self.try_start_turn(&thread_id, &run_id)).await;
+        #[cfg(test)]
+        {
+            let pause = lock(&self.worker_hooks).start_result_pause.take();
+            if let Some((paused, release)) = pause {
+                let _ = paused.send(());
+                let _ = release.await;
+            }
+        }
         // One write decides, under the store lock, whether Stop got here first: a Stop that
         // commits later sees the start accepted and interrupts the provider turn instead.
         let accepted = result.is_ok();
@@ -360,24 +378,27 @@ impl Inner {
                 .await;
             return crate::engine::EffectSettlement::Settle(Ok(()));
         }
-        // Shutdown cut off a start before the provider accepted it: leave both the run and its
-        // outbox row for restart recovery without failing the run or falsely settling acceptance.
-        if !accepted && self.shutting_down() {
-            return crate::engine::EffectSettlement::LeaveUnsettled;
-        }
-        if let Err(StartError::Failed(message)) = result {
-            if let Some(live) = self.live_thread(&thread_id) {
-                live.take_active();
+        match result {
+            Ok(()) | Err(StartError::Abandoned) => {}
+            // Shutdown cut off a start before the provider accepted it: leave both the run and its
+            // outbox row for restart recovery without failing the run or falsely settling acceptance.
+            Err(StartError::ShuttingDown) => {
+                return crate::engine::EffectSettlement::LeaveUnsettled;
             }
-            self.end_run(
-                &thread_id,
-                &run_id,
-                "failed",
-                Some(failure("provider_error", &message, None)),
-                None,
-                RunEnd::Settled,
-            )
-            .await;
+            Err(StartError::Failed(message)) => {
+                if let Some(live) = self.live_thread(&thread_id) {
+                    live.take_active();
+                }
+                self.end_run(
+                    &thread_id,
+                    &run_id,
+                    "failed",
+                    Some(failure("provider_error", &message, None)),
+                    None,
+                    RunEnd::Settled,
+                )
+                .await;
+            }
         }
         crate::engine::EffectSettlement::Settle(Ok(()))
     }
@@ -657,7 +678,7 @@ impl Inner {
             }
             host.agent_tools(session)
         });
-        let opened = provider
+        let opened = match provider
             .open_session(OpenSessionInput {
                 thread_id: thread_id.into(),
                 provider_session_id: session_id.into(),
@@ -681,10 +702,17 @@ impl Inner {
                 }),
             })
             .await
-            .map_err(|e| {
-                self.unused_tools(thread_id, &instance_id, tools.clone(), reused);
-                e.to_string()
-            })?;
+        {
+            Ok(opened) => opened,
+            Err(_) if self.shutting_down() => {
+                self.unused_tools(thread_id, &instance_id, tools, reused);
+                return Ok(None);
+            }
+            Err(e) => {
+                self.unused_tools(thread_id, &instance_id, tools, reused);
+                return Err(e.to_string());
+            }
+        };
         let session: Arc<dyn Session> = Arc::from(opened.session);
         if provider.driver() == "claudeAgent" && tools.is_some() {
             let inner = Arc::downgrade(self);
@@ -792,6 +820,9 @@ impl Inner {
         thread_id: &str,
         run_id: &str,
     ) -> Result<(), StartError> {
+        if self.shutting_down() {
+            return Err(StartError::ShuttingDown);
+        }
         let (tid, rid) = (thread_id.to_owned(), run_id.to_owned());
         let context = self
             .db(move |store| -> Result<Option<TurnContext>, String> {
@@ -1085,7 +1116,7 @@ impl Inner {
         let mut live = match self.live_thread(thread_id) {
             Some(live) => live,
             // The run stays `starting`; the next server start picks it up (`restart.rs`).
-            None if self.shutting_down() => return Err(StartError::Abandoned),
+            None if self.shutting_down() => return Err(StartError::ShuttingDown),
             None => {
                 match self
                     .open_live(
@@ -1099,6 +1130,7 @@ impl Inner {
                     .await?
                 {
                     Some(live) => live,
+                    None if self.shutting_down() => return Err(StartError::ShuttingDown),
                     None => return Err(StartError::Abandoned),
                 }
             }
@@ -1181,6 +1213,9 @@ impl Inner {
                                 .await?
                             {
                                 Some(fresh) => fresh,
+                                None if self.shutting_down() => {
+                                    return Err(StartError::ShuttingDown);
+                                }
                                 None => return Err(StartError::Abandoned),
                             };
                             let replacement = fresh_live
@@ -1193,7 +1228,7 @@ impl Inner {
                                     existing_provider_thread: None,
                                 })
                                 .await
-                                .map_err(|e| e.to_string())?;
+                                .map_err(|e| self.provider_start_error(e))?;
                             let (tid, rid) = (thread_id.to_owned(), run_id.to_owned());
                             let old_for_item = old_json.clone();
                             let (handoff, turn_item) = self
@@ -1246,7 +1281,7 @@ impl Inner {
                             ));
                             replacement
                         }
-                        Err(err) => return Err(StartError::Failed(err.to_string())),
+                        Err(err) => return Err(self.provider_start_error(err)),
                     }
                 }
             }
@@ -1262,7 +1297,7 @@ impl Inner {
                             existing_provider_thread: Some(existing),
                         })
                         .await
-                        .map_err(|e| e.to_string())?,
+                        .map_err(|e| self.provider_start_error(e))?,
                     // A fork's first turn: the provider forks the source's native thread.
                     None if context.fork.is_some() => {
                         let fork = context.fork.as_mut().map(|f| {
@@ -1273,6 +1308,9 @@ impl Inner {
                         match fork {
                             Some(input) => match live.session.fork_thread(input).await {
                                 Ok(thread) => thread,
+                                Err(_) if self.shutting_down() => {
+                                    return Err(StartError::ShuttingDown);
+                                }
                                 Err(_) => {
                                     let pending =
                                         context.fork.take().ok_or(StartError::Abandoned)?.transfer;
@@ -1327,7 +1365,7 @@ impl Inner {
                                             existing_provider_thread: None,
                                         })
                                         .await
-                                        .map_err(|e| e.to_string())?
+                                        .map_err(|e| self.provider_start_error(e))?
                                 }
                             },
                             None => return Err(StartError::Abandoned),
@@ -1343,7 +1381,7 @@ impl Inner {
                             existing_provider_thread: None,
                         })
                         .await
-                        .map_err(|e| e.to_string())?,
+                        .map_err(|e| self.provider_start_error(e))?,
                 };
                 *lock(&live.loaded_key) = Some(thread_load_key(
                     live.session.as_ref(),
@@ -1578,6 +1616,10 @@ impl Inner {
                 .await;
         }
 
+        if self.shutting_down() {
+            return Err(StartError::ShuttingDown);
+        }
+        let app_thread = from_json(context.thread.clone()).map_err(|e| e.to_string())?;
         let user_text = provider_text(&context.message);
         let delivery = self
             .deliver_handoffs(
@@ -1617,7 +1659,7 @@ impl Inner {
                 .app_context(thread_id.to_owned())
                 .await
                 .unwrap_or_default(),
-            app_thread: from_json(context.thread.clone()).map_err(|e| e.to_string())?,
+            app_thread,
             thread_id: thread_id.into(),
             run_id: run_id.into(),
             run_ordinal: context.run["ordinal"].as_u64().unwrap_or(1) as u32,
@@ -1652,53 +1694,58 @@ impl Inner {
             .db(move |store| store.tx().map(|mut tx| tx.start_abandoned(&rid, false)))
             .await
             .unwrap_or(false);
-        if abandoned || self.shutting_down() {
-            return Err(StartError::Abandoned);
-        }
         // A run the provider asked for (`continuation.requested`) is an agent message with
         // `creationSource: provider`; the provider shows the output it holds for it.
         let mut active_delivery = delivery;
         let mut active_running_json = running_json;
-        let started = match live.session.start_turn(input.clone()).await {
-            Ok(()) => Ok(()),
-            Err(err)
-                if !context.recover_history
-                    && !self.shutting_down()
-                    && native_history::native_session_load_failed(&err) =>
-            {
-                // Restore pending handoff markers for the lost native session before recovering.
-                if let Some(plan) = active_delivery.take()
-                    && let Err(error) = self
-                        .persist_handoffs(thread_id, run_id, plan.handoffs)
+        let started = if abandoned {
+            Err(StartError::Abandoned)
+        } else if self.shutting_down() {
+            Err(StartError::ShuttingDown)
+        } else {
+            match live.session.start_turn(input.clone()).await {
+                Ok(()) => Ok(()),
+                Err(err)
+                    if !context.recover_history
+                        && !self.shutting_down()
+                        && native_history::native_session_load_failed(&err) =>
+                {
+                    // Restore pending handoff markers for the lost native session before recovering.
+                    if let Some(plan) = active_delivery.take()
+                        && let Err(error) = self
+                            .persist_handoffs(thread_id, run_id, plan.handoffs)
+                            .await
+                    {
+                        eprintln!(
+                            "conn-engine: could not restore unsent context handoffs: {error}"
+                        );
+                    }
+                    if self
+                        .has_pending_background_work(thread_id, &live, &active_running_json)
                         .await
-                {
-                    eprintln!("conn-engine: could not restore unsent context handoffs: {error}");
+                        .unwrap_or(true)
+                    {
+                        Err(StartError::Failed(err.to_string()))
+                    } else {
+                        let lost_thread_json = active_running_json.clone();
+                        self.recover_lost_native_session_on_start(
+                            thread_id,
+                            run_id,
+                            &attempt_id,
+                            &root,
+                            &instance,
+                            &mut context,
+                            &lost_thread_json,
+                            &user_text,
+                            &input,
+                            &mut active_delivery,
+                            &mut active_running_json,
+                        )
+                        .await
+                    }
                 }
-                if self
-                    .has_pending_background_work(thread_id, &live, &active_running_json)
-                    .await
-                    .unwrap_or(true)
-                {
-                    Err(StartError::Failed(err.to_string()))
-                } else {
-                    let lost_thread_json = active_running_json.clone();
-                    self.recover_lost_native_session_on_start(
-                        thread_id,
-                        run_id,
-                        &attempt_id,
-                        &root,
-                        &instance,
-                        &mut context,
-                        &lost_thread_json,
-                        &user_text,
-                        &input,
-                        &mut active_delivery,
-                        &mut active_running_json,
-                    )
-                    .await
-                }
+                Err(err) => Err(self.provider_start_error(err)),
             }
-            Err(err) => Err(StartError::Failed(err.to_string())),
         };
         if started.is_ok()
             && let Some(native) = native_thread_id(&active_running_json)
@@ -1827,6 +1874,7 @@ impl Inner {
             .await?
         {
             Some(live) => live,
+            None if self.shutting_down() => return Err(StartError::ShuttingDown),
             None => return Err(StartError::Abandoned),
         };
         let replacement = fresh_live
@@ -1839,7 +1887,7 @@ impl Inner {
                 existing_provider_thread: None,
             })
             .await
-            .map_err(|e| StartError::Failed(e.to_string()))?;
+            .map_err(|e| self.provider_start_error(e))?;
         let mut recovered_json = to_json(&replacement);
         let new_native = native_thread_id(&recovered_json);
         if new_native.is_none() || new_native == old_native {
@@ -1971,6 +2019,9 @@ impl Inner {
                 h["toProviderThreadId"] = stored_running["id"].clone();
             }
         }
+        if self.shutting_down() {
+            return Err(StartError::ShuttingDown);
+        }
         *active_delivery = self
             .deliver_handoffs(
                 &fresh_live,
@@ -2004,11 +2055,22 @@ impl Inner {
         recovered_input.provider_turn_ordinal = u32::try_from(turn_ordinal).unwrap_or(u32::MAX);
         recovered_input.message.text = text;
         *active_running_json = stored_running;
+        let rid = run_id.to_owned();
+        let abandoned = self
+            .db(move |store| store.tx().map(|mut tx| tx.start_abandoned(&rid, false)))
+            .await
+            .unwrap_or(false);
+        if abandoned {
+            return Err(StartError::Abandoned);
+        }
+        if self.shutting_down() {
+            return Err(StartError::ShuttingDown);
+        }
         fresh_live
             .session
             .start_turn(recovered_input)
             .await
-            .map_err(|e| StartError::Failed(e.to_string()))
+            .map_err(|e| self.provider_start_error(e))
     }
 
     /// `deliverContextHandoffs` for this run's ready handoffs: injected into the native
@@ -2102,7 +2164,7 @@ impl Inner {
                     items: crate::handoff::response_items(&plan.messages, &plan.context),
                 })
                 .await
-                .map_err(|e| StartError::Failed(e.to_string()))?;
+                .map_err(|e| self.provider_start_error(e))?;
             if injected {
                 self.persist_handoffs(
                     thread_id,
