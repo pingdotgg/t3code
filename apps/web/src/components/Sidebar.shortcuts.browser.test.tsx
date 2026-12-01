@@ -121,6 +121,15 @@ it("waits on thread navigation shortcuts while a confirmation dialog is open", a
     router: false,
   });
   await expect.element(page.getByText(`Thread ${second.id}`).first()).toBeVisible();
+  // Without app CSS the redesign's inline details card sizes from a canvas that grows with it,
+  // so nothing after it in the page settles; this case does not use it.
+  await act(() => {
+    for (const thread of [first, second]) {
+      useRightPanelStore
+        .getState()
+        .setThreadPanelOpen(scopeThreadRef(ENVIRONMENT_ID, thread.id), "inline", false);
+    }
+  });
 
   const dialog = document.createElement("div");
   dialog.setAttribute("role", "alertdialog");
