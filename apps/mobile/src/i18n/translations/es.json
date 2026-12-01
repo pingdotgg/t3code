@@ -1915,6 +1915,8 @@
   "b42f0ff267623384": "{environment} ejecuta una versión de T3 Code que no puede abrir sus páginas de localhost en este dispositivo. Actualízala allí y vuelve a intentarlo.",
   "69e9c247d0266e9f": "Las páginas del localhost de {environment} se cargan a través de su conexión. Vuelve a intentarlo cuando se reconecte.",
   "301045c720839f4d": "Nada escucha en el puerto {port} de {environment}. Inicia el servidor allí y vuelve a intentarlo.",
+  "a92e2c4e2db9b7a1": "La página nunca salió de este dispositivo, así que {environment} no la recibió. Vuelve a intentarlo.",
+  "3daef0e088da6425": "La página no se cargó desde {environment}. Vuelve a intentarlo.",
   "0b16434dff468d30": "Se rechazó la subida.",
   "bbcd3776bcd3e2c5": "Se descargó {fileName}",
   "f746b1e0bfb2ec4a": "Ahora no",

@@ -1915,6 +1915,8 @@
   "b42f0ff267623384": "{environment} kör en version av T3 Code som inte kan öppna sina localhost-sidor på den här enheten. Uppdatera den där och försök sedan igen.",
   "69e9c247d0266e9f": "Sidor på localhost i {environment} laddas via dess anslutning. Försök igen när den har återanslutit.",
   "301045c720839f4d": "Inget lyssnar på port {port} i {environment}. Starta servern där och försök sedan igen.",
+  "a92e2c4e2db9b7a1": "Sidan lämnade aldrig den här enheten, så {environment} fick den inte. Försök igen.",
+  "3daef0e088da6425": "Sidan kunde inte läsas in från {environment}. Försök igen.",
   "0b16434dff468d30": "Uppladdningen nekades.",
   "bbcd3776bcd3e2c5": "Laddade ned {fileName}",
   "f746b1e0bfb2ec4a": "Inte nu",

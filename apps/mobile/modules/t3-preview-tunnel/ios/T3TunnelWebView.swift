@@ -17,6 +17,7 @@ final class T3TunnelWebView: ExpoView, WKNavigationDelegate {
   private var requestedUrl: URL?
   /// A link that failed before its page committed leaves the old page current, so retry it.
   private var failedUrl: URL?
+  private var acceptedAtStart = 0
   private var observations: [NSKeyValueObservation] = []
   private var reportedScrollY: CGFloat = 0
   private var scrolledDistance: CGFloat = 0
@@ -193,7 +194,19 @@ final class T3TunnelWebView: ExpoView, WKNavigationDelegate {
       let failing = nsError.userInfo[NSURLErrorFailingURLStringErrorKey] as? String
       failedUrl = failing.flatMap(URL.init(string:)) ?? requestedUrl
     }
-    reportError(error)
+    // WebKit couldn't connect to the proxy at all: the listener accepted nothing for this load.
+    let unreached =
+      nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCannotConnectToHost
+      && failedUrl?.host(percentEncoded: false)?.lowercased() == T3Loopback.standInHost
+      && T3TunnelDiagnostics.shared.accepted == acceptedAtStart
+    reportError(error, unreached: unreached)
+    if unreached, let environmentId {
+      T3EnvironmentProxy.forEnvironment(environmentId).restartListening()
+    }
+  }
+
+  func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    acceptedAtStart = T3TunnelDiagnostics.shared.accepted
   }
 
   /// Links and redirects to loopback go to the stand-in host, which is the one the proxy carries.
@@ -223,18 +236,23 @@ final class T3TunnelWebView: ExpoView, WKNavigationDelegate {
     reportError(error)
   }
 
-  private func reportError(_ error: Error) {
+  private func reportError(_ error: Error, unreached: Bool = false) {
     let error = error as NSError
     if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled { return }
+    let proxy = environmentId.map(T3EnvironmentProxy.forEnvironment)
+    let listening = proxy?.isListening == true ? "ready" : "down"
+    let acceptedThisLoad = T3TunnelDiagnostics.shared.accepted - acceptedAtStart
     let failingUrl = (error.userInfo[NSURLErrorFailingURLStringErrorKey] as? String)
       .flatMap(URL.init(string:)).map(T3Loopback.shown)?.absoluteString
     onLoadError([
       "code": error.code,
       "description": error.localizedDescription,
       "url": failingUrl ?? "",
-      "debug": "\(error.domain) \(error.code), port \(proxyPort.map(String.init) ?? "none"), " + T3TunnelDiagnostics.shared.summary,
-      "cause": environmentId
-        .flatMap { T3EnvironmentProxy.forEnvironment($0).lastFailure?.rawValue } ?? "",
+      "debug": "\(error.domain) \(error.code), port \(proxyPort.map(String.init) ?? "none"), "
+        + "listener \(listening), accepted this load \(acceptedThisLoad), "
+        + T3TunnelDiagnostics.shared.summary,
+      // An earlier tunnel's failure says nothing about a load that never reached the listener.
+      "cause": unreached ? "device" : proxy?.lastFailure?.rawValue ?? "",
     ])
   }
 }
@@ -284,6 +302,17 @@ private final class T3EnvironmentProxy {
   func attach(_ view: T3TunnelWebView, onReady: @escaping (UInt16) -> Void) {
     views = views.filter { $0.view != nil } + [WeakView(view: view)]
     ensureListening(onReady)
+  }
+
+  var isListening: Bool { listener?.isListening == true }
+
+  /// Replaces a listener that refused a connection while it still reported ready. iOS may
+  /// reclaim a suspended app's listening socket without telling it (TN2277).
+  func restartListening() {
+    guard waiting.isEmpty else { return }
+    listener?.stop()
+    listener = nil
+    ensureListening { _ in }
   }
 
   /// Starts the listener, or restarts it on its port if iOS tore it down.

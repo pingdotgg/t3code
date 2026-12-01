@@ -1916,6 +1916,8 @@
   "b42f0ff267623384": "{environment} 运行的 T3 Code 版本无法在此设备上打开其 localhost 页面。请在那里更新后重试。",
   "69e9c247d0266e9f": "{environment} 上的 localhost 页面通过其连接加载。重新连接后请再试一次。",
   "301045c720839f4d": "{environment} 上的端口 {port} 没有任何服务在监听。请在那里启动服务器，然后再试一次。",
+  "a92e2c4e2db9b7a1": "页面从未离开此设备，因此 {environment} 没有收到它。请再试一次。",
+  "3daef0e088da6425": "无法从 {environment} 加载页面。请再试一次。",
   "0b16434dff468d30": "上传被拒绝。",
   "bbcd3776bcd3e2c5": "已下载 {fileName}",
   "f746b1e0bfb2ec4a": "暂不",

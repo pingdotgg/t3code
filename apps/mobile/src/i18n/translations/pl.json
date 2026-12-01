@@ -1915,6 +1915,8 @@
   "b42f0ff267623384": "{environment} uruchamia wersję T3 Code, która nie może otwierać swoich stron localhost na tym urządzeniu. Zaktualizuj ją tam, a następnie spróbuj ponownie.",
   "69e9c247d0266e9f": "Strony na localhoście {environment} ładują się przez jego połączenie. Spróbuj ponownie, gdy połączenie wróci.",
   "301045c720839f4d": "Nic nie nasłuchuje na porcie {port} na {environment}. Uruchom tam serwer, a następnie spróbuj ponownie.",
+  "a92e2c4e2db9b7a1": "Strona nie opuściła tego urządzenia, więc nie dotarła do {environment}. Spróbuj ponownie.",
+  "3daef0e088da6425": "Nie udało się wczytać strony z {environment}. Spróbuj ponownie.",
   "0b16434dff468d30": "Wysyłka została odrzucona.",
   "bbcd3776bcd3e2c5": "Pobrano {fileName}",
   "f746b1e0bfb2ec4a": "Nie teraz",

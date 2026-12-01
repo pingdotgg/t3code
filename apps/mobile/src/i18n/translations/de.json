@@ -1915,6 +1915,8 @@
   "b42f0ff267623384": "Auf {environment} läuft eine T3-Code-Version, die ihre localhost-Seiten nicht auf diesem Gerät öffnen kann. Aktualisiere sie dort und versuche es dann erneut.",
   "69e9c247d0266e9f": "Seiten auf dem localhost von {environment} laden über dessen Verbindung. Versuche es erneut, sobald die Verbindung wieder steht.",
   "301045c720839f4d": "Auf {environment} lauscht nichts auf Port {port}. Starte dort den Server und versuche es dann erneut.",
+  "a92e2c4e2db9b7a1": "Die Seite hat dieses Gerät nie verlassen, daher hat {environment} sie nicht gesehen. Versuche es erneut.",
+  "3daef0e088da6425": "Die Seite konnte nicht von {environment} geladen werden. Versuche es erneut.",
   "0b16434dff468d30": "Der Upload wurde abgelehnt.",
   "bbcd3776bcd3e2c5": "{fileName} heruntergeladen",
   "f746b1e0bfb2ec4a": "Nicht jetzt",

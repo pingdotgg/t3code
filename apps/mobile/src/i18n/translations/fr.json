@@ -1915,6 +1915,8 @@
   "b42f0ff267623384": "{environment} exécute une version de T3 Code qui ne peut pas ouvrir ses pages localhost sur cet appareil. Mettez-la à jour là-bas, puis réessayez.",
   "69e9c247d0266e9f": "Les pages du localhost de {environment} passent par sa connexion. Réessaie une fois la connexion rétablie.",
   "301045c720839f4d": "Rien n’écoute sur le port {port} de {environment}. Démarre le serveur là-bas, puis réessaie.",
+  "a92e2c4e2db9b7a1": "La page n’a jamais quitté cet appareil, donc {environment} ne l’a pas reçue. Réessaie.",
+  "3daef0e088da6425": "La page ne s’est pas chargée depuis {environment}. Réessaie.",
   "0b16434dff468d30": "L’envoi a été refusé.",
   "bbcd3776bcd3e2c5": "{fileName} téléchargé",
   "f746b1e0bfb2ec4a": "Pas maintenant",

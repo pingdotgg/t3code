@@ -1915,6 +1915,8 @@
   "b42f0ff267623384": "{environment} runs a version of T3 Code that can't open its localhost pages on this device. Update it there, then try again.",
   "69e9c247d0266e9f": "Pages on {environment}’s localhost load through its connection. Try again once it reconnects.",
   "301045c720839f4d": "Nothing is listening on port {port} on {environment}. Start the server there, then try again.",
+  "a92e2c4e2db9b7a1": "The page never left this device, so {environment} didn't see it. Try again.",
+  "3daef0e088da6425": "The page didn't load from {environment}. Try again.",
   "0b16434dff468d30": "The upload was refused.",
   "bbcd3776bcd3e2c5": "Downloaded {fileName}",
   "f746b1e0bfb2ec4a": "Not now",
