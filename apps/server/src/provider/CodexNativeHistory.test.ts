@@ -4,11 +4,33 @@ import * as CodexClient from "effect-codex-app-server/client";
 import * as CodexReplay from "effect-codex-app-server/replay";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 
 import { readCodexNativeHistory } from "./CodexNativeHistory.ts";
+import recordedNativeHistory from "./testFixtures/codexNativeHistory.json" with { type: "json" };
 
 const historyReplayLayer = (transcript: CodexReplay.CodexAppServerReplayTranscript) =>
   Layer.merge(NodeCrypto.layerDigest, CodexReplay.layerReplay(transcript));
+const decodeReplay = Schema.decodeUnknownSync(CodexReplay.CodexAppServerReplayTranscript);
+
+it.effect("replays initial and incremental reads recorded from a real Codex app-server", () =>
+  Effect.gen(function* () {
+    const client = yield* CodexClient.CodexAppServerClient;
+    const { threadId } = recordedNativeHistory.metadata;
+    const initial = yield* readCodexNativeHistory(client, threadId, undefined);
+    assert.deepStrictEqual(
+      initial?.completedTurns.map((turn) => turn.messages.map((item) => item.text)),
+      [["Synthetic first prompt", "Synthetic first reply"]],
+    );
+    const next = yield* readCodexNativeHistory(client, threadId, initial?.head, initial?.prefix);
+    assert.strictEqual(next?.reusedPrefix, true);
+    assert.lengthOf(next?.turnIds ?? [], 2);
+    assert.deepStrictEqual(
+      next?.completedTurns.map((turn) => turn.messages.map((item) => item.text)),
+      [["Synthetic second prompt", "Synthetic second reply"]],
+    );
+  }).pipe(Effect.provide(historyReplayLayer(decodeReplay(recordedNativeHistory)))),
+);
 
 const threadId = "external-thread";
 const thread = {

@@ -5,6 +5,18 @@ import type {
   OrchestrationV2UserMessageInputIntent,
 } from "@t3tools/contracts";
 
+export const TURN_ITEM_RUN_POSITION_RANGE = 1_000_000;
+export const NATIVE_HISTORY_ITEM_PREFIX = "native-history:";
+
+/** Mirrored turns occupy the gap after the preceding local run (zero before the first run). */
+export function nativeMirrorAfterRunOrdinal(
+  item: Pick<OrchestrationV2TurnItem, "id" | "ordinal" | "runId">,
+): number | undefined {
+  return item.runId === null && item.id.startsWith(NATIVE_HISTORY_ITEM_PREFIX)
+    ? Math.floor(item.ordinal / TURN_ITEM_RUN_POSITION_RANGE)
+    : undefined;
+}
+
 type TimelineRun = Pick<OrchestrationV2Run, "id" | "status"> &
   Partial<Pick<OrchestrationV2Run, "startedAt">>;
 type TimelineRunAttempt = Pick<OrchestrationV2RunAttempt, "runId" | "rootNodeId" | "status">;

@@ -648,20 +648,22 @@ export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(fu
   readonly launchArgs?: string | undefined;
   readonly cwd: string;
   readonly environment?: NodeJS.ProcessEnv | undefined;
+  readonly extendEnv?: boolean | undefined;
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const environment = yield* codexProcessEnvironment(input);
+  const extendEnv = input.extendEnv ?? true;
   const spawnCommand = yield* resolveSpawnCommand(
     input.binaryPath,
     yield* resolveCodexAppServerArgs(input),
-    { env: environment, extendEnv: true },
+    { env: environment, extendEnv },
   );
   const child = yield* spawner
     .spawn(
       ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         cwd: input.cwd,
         env: environment,
-        extendEnv: true,
+        extendEnv,
         forceKillAfter: CODEX_APP_SERVER_PROBE_FORCE_KILL_AFTER,
         shell: spawnCommand.shell,
       }),
@@ -908,6 +910,7 @@ export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(fu
       readonly homePath?: string | undefined;
       readonly launchArgs?: string | undefined;
       readonly environment: NodeJS.ProcessEnv;
+      readonly extendEnv?: boolean | undefined;
     }) =>
       withCodexAppServerClient({ ...launch, cwd: process.cwd() }).pipe(
         Effect.map(({ client }) => client),
@@ -925,6 +928,7 @@ export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(fu
       readonly launchArgs?: string | undefined;
       readonly environment?: NodeJS.ProcessEnv | undefined;
       readonly acquireTimeout?: Duration.Input;
+      readonly extendEnv?: boolean | undefined;
     },
     use: (client: CodexClient.CodexAppServerClient["Service"]) => Effect.Effect<A, E>,
   ) {
@@ -933,6 +937,7 @@ export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(fu
       ...(input.homePath !== undefined ? { homePath: input.homePath } : {}),
       ...(input.launchArgs !== undefined ? { launchArgs: input.launchArgs } : {}),
       environment: providerProbeEnvironment(input.environment ?? process.env),
+      ...(input.extendEnv === undefined ? {} : { extendEnv: input.extendEnv }),
     };
     // Retire helpers for a previous binary, home, credentials, or launch options.
     const stale = Array.from(yield* RcMap.keys(helpers)).filter(

@@ -13,6 +13,7 @@ import type {
   ProviderAdapterV2,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { NATIVE_HISTORY_ITEM_PREFIX } from "@t3tools/shared/orchestrationV2Timeline";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -82,7 +83,7 @@ function historyRemovalEvent(input: {
 
   const nativeThreadPrefix = encodeURIComponent(nativeThread.nativeId) + ":";
   const mirrorPrefix =
-    ProjectionStore.NATIVE_HISTORY_ITEM_PREFIX +
+    NATIVE_HISTORY_ITEM_PREFIX +
     [threadId, providerThread.id].map(encodeURIComponent).join(":") +
     ":";
   const nativeTurns = new Set(nativeTurnIds.map((id) => encodeURIComponent(id)));
@@ -166,8 +167,7 @@ function syncEvents(input: {
   const turnKey = tupleKey(providerThread.nativeThreadRef?.nativeId ?? "", turn.id);
   return turn.messages.flatMap((item) => {
     const base =
-      ProjectionStore.NATIVE_HISTORY_ITEM_PREFIX +
-      tupleKey(threadId, providerThread.id, turnKey, item.id);
+      NATIVE_HISTORY_ITEM_PREFIX + tupleKey(threadId, providerThread.id, turnKey, item.id);
     const turnItemId = TurnItemId.make(base);
     if (storedIds.has(turnItemId)) return [];
     const seconds = item.role === "user" ? turn.startedAt : turn.completedAt;
@@ -283,8 +283,7 @@ function planNativeHistorySync(
   const visible = records.turnItems.filter(isVisibleMessage);
   const synced = visible.filter(
     (item) =>
-      item.providerThreadId === providerThread.id &&
-      item.id.startsWith(ProjectionStore.NATIVE_HISTORY_ITEM_PREFIX),
+      item.providerThreadId === providerThread.id && item.id.startsWith(NATIVE_HISTORY_ITEM_PREFIX),
   );
   const missingMirrors = synced.filter(
     (item) => !knownTurnKeys.has(item.nativeItemRef?.fingerprint ?? ""),

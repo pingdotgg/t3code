@@ -21,7 +21,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { readLocalApi } from "../../localApi";
-import { findRevertCheckpoint } from "../../session-logic";
+import { codexTurnsForRewind, findRevertCheckpoint } from "../../session-logic";
 import { type ChatMessage } from "../../types";
 import { newThreadId } from "~/lib/utils";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -97,6 +97,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     turnCount: number,
     messageId: MessageId,
     restoreFiles?: boolean,
+    confirmedCodexTurnRefs?: ReadonlyArray<string>,
   ) => {
     const localApi = readLocalApi();
     if (
@@ -139,7 +140,11 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       return;
     }
     if (restoreFiles === undefined) {
-      openRevertConfirm(routeThreadKey, { turnCount, messageId });
+      openRevertConfirm(routeThreadKey, {
+        turnCount,
+        messageId,
+        confirmedCodexTurnRefs: codexTurnsForRewind(serverProjection, turnCount),
+      });
       return;
     }
 
@@ -154,6 +159,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       threadId: activeThread.id,
       turnCount,
       restoreFiles,
+      ...(confirmedCodexTurnRefs?.length ? { confirmedCodexTurnRefs } : {}),
       // Keep the live checkpoint identity when command context refetches a bounded window.
       checkpoint: findRevertCheckpoint(serverProjection, turnCount),
       draftTarget: composerDraftTarget,
@@ -180,8 +186,13 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     }
   };
   const onRevertToTurnCountStable = useStableCallback(onRevertToTurnCount);
-  const onConfirmRevert = (turnCount: number, messageId: MessageId, restoreFiles: boolean) => {
-    void onRevertToTurnCount(turnCount, messageId, restoreFiles);
+  const onConfirmRevert = (
+    turnCount: number,
+    messageId: MessageId,
+    restoreFiles: boolean,
+    confirmedCodexTurnRefs: ReadonlyArray<string>,
+  ) => {
+    void onRevertToTurnCount(turnCount, messageId, restoreFiles, confirmedCodexTurnRefs);
   };
   const onConfirmRevertStable = useStableCallback(onConfirmRevert);
 

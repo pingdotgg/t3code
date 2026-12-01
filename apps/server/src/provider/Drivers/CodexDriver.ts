@@ -435,6 +435,7 @@ export const CodexDriver: ProviderDriver<
     }
     const readNativeHistory = yield* makeCodexNativeHistoryReader({
       driver: DRIVER_KIND,
+      instanceId,
       enabled: effectiveConfig.enabled,
       helper: codexHelper,
       launch: Effect.succeed({

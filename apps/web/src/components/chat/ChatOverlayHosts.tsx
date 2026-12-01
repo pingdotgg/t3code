@@ -199,6 +199,7 @@ export function BranchRestoreConfirmHost(props: {
 interface PendingRevert {
   readonly turnCount: number;
   readonly messageId: MessageId;
+  readonly confirmedCodexTurnRefs: ReadonlyArray<string>;
 }
 
 const revertConfirmAtom = makeThreadOverlayAtom<PendingRevert>("revert-confirm");
@@ -217,7 +218,12 @@ export function RevertConfirmHost(props: {
     "checkpoints" | "checkpointScopes"
   > | null;
   readonly worktreePath: string | null;
-  readonly onConfirm: (turnCount: number, messageId: MessageId, restoreFiles: boolean) => void;
+  readonly onConfirm: (
+    turnCount: number,
+    messageId: MessageId,
+    restoreFiles: boolean,
+    confirmedCodexTurnRefs: ReadonlyArray<string>,
+  ) => void;
 }) {
   const pending = useThreadOverlay(revertConfirmAtom, props.threadKey);
   const checkpoint =
@@ -243,7 +249,12 @@ export function RevertConfirmHost(props: {
   const confirm = (restoreFiles: boolean) => {
     if (pending === null || (restoreFiles && fileRestore === null)) return;
     closeThreadOverlay(revertConfirmAtom);
-    props.onConfirm(pending.turnCount, pending.messageId, restoreFiles);
+    props.onConfirm(
+      pending.turnCount,
+      pending.messageId,
+      restoreFiles,
+      pending.confirmedCodexTurnRefs,
+    );
   };
   return (
     <AlertDialog
@@ -269,6 +280,15 @@ export function RevertConfirmHost(props: {
                 Rewind chat to before this message. Your prompt and attachments return to the
                 composer. “Revert files too” also undoes your own edits.
               </T>
+            )}
+            {pending && pending.confirmedCodexTurnRefs.length > 0 && (
+              <span className="mt-2 block">
+                <T>
+                  Both apps will also remove later turns from Codex (
+                  <Var>{pending.confirmedCodexTurnRefs.length}</Var>). To keep the original history,
+                  fork at an earlier turn and continue in the fork.
+                </T>
+              </span>
             )}
           </AlertDialogDescription>
         </AlertDialogHeader>

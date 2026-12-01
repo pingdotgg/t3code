@@ -246,6 +246,7 @@ export interface DismissThreadUserInputInput extends ThreadCommandInput {
 
 export interface RevertThreadCheckpointInput extends ThreadCommandInput {
   readonly restoreFiles?: boolean;
+  readonly confirmedCodexTurnRefs?: ReadonlyArray<string>;
   readonly checkpointId?: string;
   readonly scopeId?: string;
   readonly turnCount?: number;
@@ -1095,10 +1096,16 @@ export const dismissThreadUserInput = Effect.fn("EnvironmentCommands.dismissThre
 
 export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThreadCheckpoint")(
   function* (input: RevertThreadCheckpointInput) {
+    const options = {
+      ...(input.restoreFiles === undefined ? {} : { restoreFiles: input.restoreFiles }),
+      ...(input.confirmedCodexTurnRefs?.length
+        ? { confirmedCodexTurnRefs: input.confirmedCodexTurnRefs }
+        : {}),
+    };
     if (input.checkpointId !== undefined && input.scopeId !== undefined) {
       return yield* dispatch({
         type: "checkpoint.rollback",
-        ...(input.restoreFiles === undefined ? {} : { restoreFiles: input.restoreFiles }),
+        ...options,
         commandId: yield* allocateCommandId(input),
         threadId: input.threadId,
         scopeId: CheckpointScopeId.make(input.scopeId),
@@ -1136,7 +1143,7 @@ export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThrea
     }
     return yield* dispatch({
       type: "checkpoint.rollback",
-      ...(input.restoreFiles === undefined ? {} : { restoreFiles: input.restoreFiles }),
+      ...options,
       commandId: yield* allocateCommandId(input),
       threadId: input.threadId,
       scopeId: checkpoint.scopeId,

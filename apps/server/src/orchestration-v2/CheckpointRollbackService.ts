@@ -37,7 +37,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProjectionStoreV2 } from "./ProjectionStore.ts";
 import { GIT_INDEX_LOCKED_DETAIL } from "../vcs/VcsProcess.ts";
 import * as ProjectStore from "./ProjectStore.ts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { RuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -50,6 +50,8 @@ export class CheckpointRollbackExecutionError extends Schema.TaggedError<Checkpo
   {
     reason: Schema.Literals([
       "rollback-target-invalid",
+      "codex-fork-keeps-history",
+      "codex-run-in-progress",
       "active-provider-changed",
       "provider-turn-unavailable",
       "unexpected-failure",
@@ -63,6 +65,10 @@ export class CheckpointRollbackExecutionError extends Schema.TaggedError<Checkpo
 ) {
   override get message(): string {
     switch (this.reason) {
+      case "codex-fork-keeps-history":
+        return "A fork still uses these Codex turns. Fork at the desired turn and continue there to preserve both conversations.";
+      case "codex-run-in-progress":
+        return "Wait for the active or queued turn to finish, then reopen Edit from here.";
       case "rollback-target-invalid":
         return `Rollback target ${this.checkpointId} for provider thread ${this.providerThreadId} on thread ${this.threadId} is incomplete or invalid.`;
       case "active-provider-changed":
@@ -81,14 +87,18 @@ const isCheckpointRollbackExecutionError = Schema.is(CheckpointRollbackExecution
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 const isCheckpointRestoreError = Schema.is(CheckpointRestoreError);
 const isRuntimePolicyAboveCeilingError = Schema.is(RuntimePolicyAboveCeilingError);
+const isProviderRollbackError = Schema.is(ProviderAdapter.ProviderAdapterRollbackThreadError);
 
 /**
- * The message clients see when a rollback fails. Only a held Git index lock
- * gets its own explanation; other reasons carry internal ids or raw Git
- * output, so they fall back to the generic message.
+ * Expose actionable failures without leaking internal ids or raw provider output.
  */
 export function rollbackFailureClientMessage(error: CheckpointRollbackExecutionError): string {
+  if (error.reason === "codex-fork-keeps-history" || error.reason === "codex-run-in-progress")
+    return error.message;
   if (isRuntimePolicyAboveCeilingError(error.cause)) return error.cause.message;
+  if (isProviderRollbackError(error.cause) && error.cause.reason === "native-history-changed") {
+    return "The Codex history could not be confirmed. Wait for the latest turns to sync, then reopen Edit from here to review them.";
+  }
   const restoreCause = isCheckpointRestoreError(error.cause) ? error.cause.cause : undefined;
   return isVcsProcessExitError(restoreCause) && restoreCause.detail === GIT_INDEX_LOCKED_DETAIL
     ? GIT_INDEX_LOCKED_DETAIL
@@ -102,6 +112,7 @@ export interface CheckpointRollbackServiceV2Shape {
     readonly checkpointId: CheckpointId;
     readonly scopeId: CheckpointScopeId;
     readonly restoreFiles?: boolean;
+    readonly confirmedCodexTurnRefs?: ReadonlyArray<string>;
     /** The rewind command: names the request when repositories are reported as left unrestored. */
     readonly requestId?: CommandId;
   }) => Effect.Effect<void, CheckpointRollbackExecutionError>;
@@ -152,6 +163,7 @@ export const layer: Layer.Layer<
       readonly checkpointId: CheckpointId;
       readonly scopeId: CheckpointScopeId;
       readonly restoreFiles?: boolean;
+      readonly confirmedCodexTurnRefs?: ReadonlyArray<string>;
       readonly requestId?: CommandId;
     }) {
       // Keep a leftover folder until the provider accepts the rewind, so failure puts it back.
@@ -175,6 +187,16 @@ export const layer: Layer.Layer<
       if (context.thread.deletedAt !== null) return;
       const { providerThread, checkpoint, scope, targetAttempt, runsToRollback, staleCheckpoints } =
         context;
+      if (context.codexHistoryShownByFork || context.codexHasUnsettledRun) {
+        return yield* new CheckpointRollbackExecutionError({
+          reason: context.codexHistoryShownByFork
+            ? "codex-fork-keeps-history"
+            : "codex-run-in-progress",
+          threadId: input.threadId,
+          providerThreadId: input.providerThreadId,
+          checkpointId: input.checkpointId,
+        });
+      }
       const restoreFiles = input.restoreFiles !== false;
       const { worktreePath, branch } = context.thread;
       const taskFolder = worktreePath === null ? null : yield* taskFolders.find(worktreePath);
@@ -432,14 +454,21 @@ export const layer: Layer.Layer<
       const checkCodexHead =
         providerThread.driver === "codex" &&
         providerThread.nativeThreadRef?.strength === "strong" &&
-        rollbackTarget.type === "provider_turn" &&
-        rollbackTarget.providerTurn.nativeTurnRef?.strength === "strong";
+        (rollbackTarget.type === "thread_start" ||
+          rollbackTarget.providerTurn.nativeTurnRef?.strength === "strong");
       const snapshot =
         runsToRollback.length > 0 || checkCodexHead
           ? yield* session.rollbackThread({
               providerThread,
               target: rollbackTarget,
               providerThreadTurns,
+              ...(context.confirmedCodexItems?.length
+                ? {
+                    confirmedCodexTurnRefs: [
+                      ...new Set(context.confirmedCodexItems.map((item) => item.fingerprint)),
+                    ],
+                  }
+                : {}),
             })
           : { providerThread };
       if (setAside !== undefined) {
@@ -469,100 +498,111 @@ export const layer: Layer.Layer<
         ordinals: runsToRollback.map((run) => run.ordinal),
       });
 
-      // Lock against full-row thread writes that could restore the old native session after rollback.
-      yield* threadCommands.withLock(
-        input.threadId,
-        Effect.gen(function* () {
-          const now = yield* DateTime.now;
-          const makeEvent = <Event extends OrchestrationV2DomainEvent>(event: Omit<Event, "id">) =>
-            Effect.map(
-              ids.allocate.event({ threadId: event.threadId }),
-              (id) =>
-                ({
-                  ...event,
-                  id,
-                }) as Event,
-            );
-          const events: Array<OrchestrationV2DomainEvent> = [];
-          // First, so a client that sees the runs rolled back already knows what was left.
-          if (input.requestId !== undefined && unrestorable.length > 0) {
-            const thread = yield* projections.getThread(input.threadId);
-            events.push(
-              yield* makeEvent({
-                type: "thread.metadata-updated",
-                threadId: input.threadId,
-                providerInstanceId: thread.providerInstanceId,
-                occurredAt: now,
-                payload: {
-                  ...thread,
-                  rollbackUnrestored: {
-                    requestId: input.requestId,
-                    repositories: unrestorable.map(
-                      (repository) => repository.label ?? path.basename(repository.cwd),
-                    ),
-                  },
-                  updatedAt: now,
-                },
-              }),
-            );
-          }
-          events.push(
-            yield* makeEvent({
-              type: "provider-thread.updated",
-              threadId: input.threadId,
-              driver: providerThread.driver,
-              providerInstanceId: providerThread.providerInstanceId,
-              occurredAt: now,
-              payload: {
-                ...snapshot.providerThread,
-                lastRunOrdinal: targetOrdinal === 0 ? null : targetOrdinal,
-                updatedAt: now,
+      const now = yield* DateTime.now;
+      const makeEvent = <Event extends OrchestrationV2DomainEvent>(event: Omit<Event, "id">) =>
+        Effect.map(
+          ids.allocate.event({ threadId: event.threadId }),
+          (id) =>
+            ({
+              ...event,
+              id,
+            }) as Event,
+        );
+      const events: Array<OrchestrationV2DomainEvent> = [];
+      const removed =
+        context.confirmedCodexItems?.map(({ turnItemId, messageId }) => ({
+          turnItemId,
+          messageId,
+        })) ?? [];
+      const [first, ...rest] = removed;
+      if (first) {
+        events.push(
+          yield* makeEvent({
+            type: "native-history.items-removed",
+            threadId: input.threadId,
+            providerInstanceId: providerThread.providerInstanceId,
+            occurredAt: now,
+            payload: { providerThreadId: providerThread.id, items: [first, ...rest] },
+          }),
+        );
+      }
+      // First, so a client that sees the runs rolled back already knows what was left.
+      if (input.requestId !== undefined && unrestorable.length > 0) {
+        const thread = yield* projections.getThread(input.threadId);
+        events.push(
+          yield* makeEvent({
+            type: "thread.metadata-updated",
+            threadId: input.threadId,
+            providerInstanceId: thread.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              ...thread,
+              rollbackUnrestored: {
+                requestId: input.requestId,
+                repositories: unrestorable.map(
+                  (repository) => repository.label ?? path.basename(repository.cwd),
+                ),
               },
-            }),
-          );
-          for (const staleCheckpoint of staleCheckpoints) {
-            events.push(
-              yield* makeEvent({
-                type: "checkpoint.captured",
-                threadId: input.threadId,
-                ...(staleCheckpoint.runId === null ? {} : { runId: staleCheckpoint.runId }),
-                nodeId: staleCheckpoint.nodeId,
-                providerInstanceId: providerThread.providerInstanceId,
-                occurredAt: now,
-                payload: { ...staleCheckpoint, status: "stale" },
-              }),
-            );
-          }
-          for (const run of runsToRollback) {
-            const rootNode = context.rootNodes.find((candidate) => candidate.id === run.rootNodeId);
-            events.push(
-              yield* makeEvent({
-                type: "run.updated",
-                threadId: input.threadId,
-                runId: run.id,
-                ...(rootNode === undefined ? {} : { nodeId: rootNode.id }),
-                providerInstanceId: run.providerInstanceId,
-                occurredAt: now,
-                payload: { ...run, status: "rolled_back", completedAt: now },
-              }),
-            );
-            if (rootNode !== undefined) {
-              events.push(
-                yield* makeEvent({
-                  type: "node.updated",
-                  threadId: input.threadId,
-                  runId: run.id,
-                  nodeId: rootNode.id,
-                  providerInstanceId: run.providerInstanceId,
-                  occurredAt: now,
-                  payload: { ...rootNode, status: "rolled_back", completedAt: now },
-                }),
-              );
-            }
-          }
-          yield* eventSink.write({ events });
+              updatedAt: now,
+            },
+          }),
+        );
+      }
+      events.push(
+        yield* makeEvent({
+          type: "provider-thread.updated",
+          threadId: input.threadId,
+          driver: providerThread.driver,
+          providerInstanceId: providerThread.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            ...snapshot.providerThread,
+            lastRunOrdinal: targetOrdinal === 0 ? null : targetOrdinal,
+            updatedAt: now,
+          },
         }),
       );
+      for (const staleCheckpoint of staleCheckpoints) {
+        events.push(
+          yield* makeEvent({
+            type: "checkpoint.captured",
+            threadId: input.threadId,
+            ...(staleCheckpoint.runId === null ? {} : { runId: staleCheckpoint.runId }),
+            nodeId: staleCheckpoint.nodeId,
+            providerInstanceId: providerThread.providerInstanceId,
+            occurredAt: now,
+            payload: { ...staleCheckpoint, status: "stale" },
+          }),
+        );
+      }
+      for (const run of runsToRollback) {
+        const rootNode = context.rootNodes.find((candidate) => candidate.id === run.rootNodeId);
+        events.push(
+          yield* makeEvent({
+            type: "run.updated",
+            threadId: input.threadId,
+            runId: run.id,
+            ...(rootNode === undefined ? {} : { nodeId: rootNode.id }),
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: { ...run, status: "rolled_back", completedAt: now },
+          }),
+        );
+        if (rootNode !== undefined) {
+          events.push(
+            yield* makeEvent({
+              type: "node.updated",
+              threadId: input.threadId,
+              runId: run.id,
+              nodeId: rootNode.id,
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: now,
+              payload: { ...rootNode, status: "rolled_back", completedAt: now },
+            }),
+          );
+        }
+      }
+      yield* eventSink.write({ events });
     }, Effect.scoped);
 
     return CheckpointRollbackServiceV2.of({
@@ -571,9 +611,11 @@ export const layer: Layer.Layer<
         function* (input) {
           // Storage cleanup removes worktrees under the same lease.
           const thread = yield* projections.getThread(input.threadId);
-          if (thread.worktreePath === null) return yield* execute(input);
+          // Serialize the native inventory and the projection commit with local turns and forks.
+          const serialized = threadCommands.withLock(input.threadId, execute(input));
+          if (thread.worktreePath === null) return yield* serialized;
           const worktreePath = path.resolve(thread.worktreePath);
-          const rollback = withWorkspaceLease(worktreePath, execute(input));
+          const rollback = withWorkspaceLease(worktreePath, serialized);
           // Shared-workspace restores are rejected and conversation-only rewinds
           // touch no files; reserving for them would stall turn starts on the
           // slow provider rollback for nothing.

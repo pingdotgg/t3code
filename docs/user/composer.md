@@ -108,6 +108,10 @@ On web and desktop, select **Edit from here** under a sent message to rewind the
 
 Rewinding removes later messages from the active thread and provider history (requires provider rewind support), but cannot undo external actions or separate provider memory.
 
+For a shared Codex conversation, the confirmation counts later turns written in Codex that the rewind will remove from both apps. If another Codex turn arrives before the rewind completes, let the conversation sync and reopen **Edit from here** to review it. To preserve the original conversation, fork at an earlier turn and continue in the fork.
+
+If an existing fork still displays one of those turns, T3 keeps that history and asks you to fork from the desired turn.
+
 ## Prompt stash
 
 On web and desktop, press `Cmd+S` (macOS) or `Ctrl+S` (Windows/Linux) to stash the current draft and its attachments (wait for uploads to finish first). Press the same shortcut in an empty composer to restore the stash (or open the stash menu if you have multiple).

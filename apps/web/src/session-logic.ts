@@ -1,4 +1,5 @@
 import type { ThreadStructure, ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
+import { nativeMirrorAfterRunOrdinal } from "@t3tools/shared/orchestrationV2Timeline";
 import { msg } from "gt-react";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import {
@@ -1221,6 +1222,44 @@ export function findRevertCheckpoint(
         ? checkpoint.ordinalWithinScope === 0 && checkpoint.appRunOrdinal === null
         : checkpoint.appRunOrdinal === turnCount),
   );
+}
+
+/** Snapshot only the visible native turns the user is about to confirm. */
+export function codexTurnsForRewind(
+  projection: Pick<ThreadStructure, "thread" | "providerThreads" | "visibleTurnItems"> | null,
+  targetRunOrdinal: number,
+): ReadonlyArray<string> {
+  if (!projection) return [];
+  const provider = projection.providerThreads.find(
+    (candidate) => candidate.id === projection.thread.activeProviderThreadId,
+  );
+  if (
+    provider?.driver !== "codex" ||
+    provider.appThreadId !== projection.thread.id ||
+    provider.nativeThreadRef?.strength !== "strong" ||
+    !provider.nativeThreadRef.nativeId
+  )
+    return [];
+  const prefix = encodeURIComponent(provider.nativeThreadRef.nativeId) + ":";
+  const refs = new Set<string>();
+  for (const { visibility, sourceThreadId, item } of projection.visibleTurnItems) {
+    const after = nativeMirrorAfterRunOrdinal(item);
+    const ref = item.nativeItemRef;
+    if (
+      visibility === "local" &&
+      sourceThreadId === projection.thread.id &&
+      item.threadId === projection.thread.id &&
+      item.providerThreadId === provider.id &&
+      (item.type === "user_message" || item.type === "assistant_message") &&
+      after !== undefined &&
+      after >= targetRunOrdinal &&
+      ref?.driver === "codex" &&
+      ref.strength === "strong" &&
+      ref.fingerprint?.startsWith(prefix)
+    )
+      refs.add(ref.fingerprint);
+  }
+  return [...refs];
 }
 
 export function derivePhase(runtime: ThreadStructureRuntime | null): SessionPhase {

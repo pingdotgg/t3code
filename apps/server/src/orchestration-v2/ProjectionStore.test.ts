@@ -45,6 +45,7 @@ import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
+import { NATIVE_HISTORY_ITEM_PREFIX } from "@t3tools/shared/orchestrationV2Timeline";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -7561,7 +7562,15 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const sql = yield* SqlClient.SqlClient;
-      const { projectId } = yield* assertProjectScopedShells("sql-shell-stop-index");
+      const { projectId, activeThreadId } =
+        yield* assertProjectScopedShells("sql-shell-stop-index");
+      const unforked = traceSqlStatements();
+      yield* projectionStore
+        .getShellSnapshot({ projectId, location: "active", threadIds: [activeThreadId] })
+        .pipe(Effect.withTracer(unforked.tracer));
+      assert.isFalse(
+        unforked.statements.some((statement) => statement.includes("mirror_after_run")),
+      );
       const { statements, tracer } = traceSqlStatements();
       yield* projectionStore
         .getShellSnapshot({ projectId, location: "active" })
@@ -7599,6 +7608,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
 
       const countQueries = statements.filter((statement) => statement.includes("item_count"));
       assert.isNotEmpty(countQueries);
+      let mirrorSeeks = 0;
       for (const countQuery of countQueries) {
         for (const detail of yield* planOf(countQuery)) {
           // A thread's counts read only each run's status, never its row and payload.
@@ -7609,6 +7619,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           if (detail.startsWith("SEARCH counts ")) {
             assert.include(detail, "run_key=?", detail);
           }
+          if (countQuery.includes("mirror_after_run") && detail.startsWith("SEARCH item ")) {
+            assert.strictEqual(
+              detail,
+              "SEARCH item USING INDEX sqlite_autoindex_orchestration_v2_projection_turn_items_1 (turn_item_id>? AND turn_item_id<?)",
+            );
+            mirrorSeeks++;
+            continue;
+          }
           if (detail.includes("orchestration_v2_projection_turn_items")) {
             // Only held input is read from the sparse index; transcript history stays unread.
             assert.include(
@@ -7618,6 +7636,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           }
         }
       }
+
+      assert.strictEqual(mirrorSeeks, 1);
 
       // Without the hint the planner walks every settled command, tool, and subagent item.
       const pendingQuery = statements.find((statement) =>
@@ -12189,7 +12209,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           threadId: sourceThreadId,
           occurredAt: now,
           payload: {
-            id: TurnItemId.make(`${ProjectionStore.NATIVE_HISTORY_ITEM_PREFIX}${prefix}:${after}`),
+            id: TurnItemId.make(
+              `${NATIVE_HISTORY_ITEM_PREFIX}${encodeURIComponent(sourceThreadId)}:${prefix}:${after}`,
+            ),
             threadId: sourceThreadId,
             runId: null,
             nodeId: null,
@@ -12261,10 +12283,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           rowLimit: 10,
         });
         assert.deepEqual(visibleTexts(window.projection.visibleTurnItems), expected);
-        // Shell counts keep runless rows in one bucket, so they cannot yet place mirrors at the cutoff.
         assert.equal(
           (yield* projectionStore.getThreadShell(targetThreadId))?.visibleItemCount,
-          expected.filter((text) => !text.startsWith("native")).length,
+          expected.length,
         );
       });
       yield* assertHistory();

@@ -7,8 +7,16 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ThreadId,
+  type OrchestrationV2ProviderThread,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -165,6 +173,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
         const launches: Array<
           Parameters<CodexAdapterV2.CodexAppServerClientFactoryShape["open"]>[0]
         > = [];
+        const historyLaunches: Array<ChildProcess.StandardCommand> = [];
 
         let interruptedChecks = 0;
         let failAcquire = false;
@@ -190,7 +199,15 @@ it.layer(layerTest)("CodexDriver", (it) => {
           instanceId,
           displayName: "Restored account",
           enabled: true,
-          environment: [{ name: "OPENAI_API_KEY", value: "ambient-key", sensitive: true }],
+          environment: [
+            { name: "OPENAI_API_KEY", value: "ambient-key", sensitive: true },
+            { name: "OPENAI_BASE_URL", value: "https://other-provider.invalid", sensitive: false },
+            {
+              name: "T3CODE_CODEX_LAUNCH_ARGS",
+              value: "-c model_provider=other",
+              sensitive: false,
+            },
+          ],
           config: { ...CodexDriver.defaultConfig(), setupMode: "managed", homePath: sharedHome },
         }).pipe(
           Effect.provideService(
@@ -213,8 +230,14 @@ it.layer(layerTest)("CodexDriver", (it) => {
           ),
           Effect.provideService(
             ChildProcessSpawner.ChildProcessSpawner,
-            ChildProcessSpawner.make(() =>
+            ChildProcessSpawner.make((command) =>
               Effect.gen(function* () {
+                if (
+                  ChildProcess.isStandardCommand(command) &&
+                  command.options.extendEnv === false
+                ) {
+                  historyLaunches.push(command);
+                }
                 if (replacementTiming === "during-probe") {
                   yield* Deferred.succeed(probeEntered, undefined);
                   yield* Deferred.await(resumeProbe);
@@ -292,6 +315,57 @@ it.layer(layerTest)("CodexDriver", (it) => {
         expect(launch.settings.launchArgs).not.toContain("dummy-owned-access");
         expect(launch.environment.OPENAI_API_KEY).toBeUndefined();
         expect(launch.environment.CODEX_HOME).toBe(launch.settings.homePath);
+        const at = yield* DateTime.now;
+        const providerThread: OrchestrationV2ProviderThread = {
+          id: ProviderThreadId.make("managed-history-thread"),
+          driver: instance.driverKind,
+          providerInstanceId: instanceId,
+          providerSessionId: null,
+          appThreadId: threadId,
+          ownerNodeId: null,
+          nativeThreadRef: {
+            driver: instance.driverKind,
+            nativeId: "00000000-0000-4000-8000-000000000002",
+            strength: "strong",
+          },
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: at,
+          updatedAt: at,
+        };
+        const readHistory = instance.orchestrationAdapter.readNativeHistory!;
+        const foreign = yield* readHistory({
+          providerThread: {
+            ...providerThread,
+            providerInstanceId: ProviderInstanceId.make("another-account"),
+          },
+          previousHead: undefined,
+        });
+        expect(foreign).toBeNull();
+        expect(historyLaunches).toHaveLength(0);
+        yield* readHistory({ providerThread, previousHead: undefined }).pipe(Effect.exit);
+        expect(historyLaunches.length).toBeGreaterThan(0);
+        for (const command of historyLaunches) {
+          expect(command.command).toBe(executable.executablePath);
+          expect(
+            command.args.some(
+              (arg) => typeof arg === "string" && arg.includes("__managed-chatgpt-token"),
+            ),
+          ).toBe(true);
+          expect(
+            command.args.some(
+              (arg) => typeof arg === "string" && arg.includes("dummy-owned-access"),
+            ),
+          ).toBe(false);
+          expect(command.options.env?.CODEX_HOME).toBe(restored.runtimePaths?.shadowHomePath);
+          expect(command.options.env?.OPENAI_API_KEY).toBeUndefined();
+          expect(command.options.env?.OPENAI_BASE_URL).toBeUndefined();
+          expect(command.options.env?.T3CODE_CODEX_LAUNCH_ARGS).toBeUndefined();
+        }
         const before = yield* instance.auth!.subscribe("test-owner").pipe(Stream.runHead);
         expect(Option.getOrThrow(before).phase).toBe("idle");
         yield* instance.auth!.logout(Effect.void);
@@ -301,6 +375,13 @@ it.layer(layerTest)("CodexDriver", (it) => {
         expect(after.installed).toBe(true);
         expect(after.models).toEqual([]);
         expect(Option.isNone(yield* store.get)).toBe(true);
+        const launchedBeforeSignOut = historyLaunches.length;
+        const loggedOutHistory = yield* readHistory({
+          providerThread,
+          previousHead: undefined,
+        }).pipe(Effect.exit);
+        expect(Exit.isFailure(loggedOutHistory)).toBe(true);
+        expect(historyLaunches).toHaveLength(launchedBeforeSignOut);
         const signedOutScan = yield* instance.snapshotForCwd!(serverConfig.stateDir);
         expect(signedOutScan.skills).toEqual([]);
       }).pipe(

@@ -1,11 +1,11 @@
 import { OrchestrationV2TurnItem, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { TURN_ITEM_RUN_POSITION_RANGE as RUN_POSITION_RANGE } from "@t3tools/shared/orchestrationV2Timeline";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-export const RUN_POSITION_RANGE = 1_000_000;
 // Leave the tail of a run's range for native history discovered after that run finished.
 const AFTER_RUN_POSITION_START = 900_000;
 

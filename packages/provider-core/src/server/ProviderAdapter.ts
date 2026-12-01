@@ -379,6 +379,7 @@ export class ProviderAdapterRollbackThreadError extends Schema.TaggedError<Provi
     driver: ProviderDriverKind,
     providerThreadId: ProviderThreadId,
     checkpointId: Schema.optional(CheckpointId),
+    reason: Schema.optional(Schema.Literal("native-history-changed")),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -688,6 +689,8 @@ export interface ProviderAdapterV2RollbackThreadInput {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly target: ProviderAdapterV2RollbackTarget;
   readonly providerThreadTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
+  /** Codex thread/turn fingerprints shown to and confirmed by the user. */
+  readonly confirmedCodexTurnRefs?: ReadonlyArray<string>;
 }
 
 export interface ProviderAdapterV2ForkThreadInput {

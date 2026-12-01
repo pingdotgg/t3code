@@ -3,6 +3,7 @@ import { assert, it, vi } from "@effect/vitest";
 import {
   CheckpointId,
   CheckpointRef,
+  ContextTransferId,
   EventId,
   MessageId,
   NodeId,
@@ -17,7 +18,12 @@ import {
   ProviderSessionId,
   ProviderThreadId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
+import {
+  NATIVE_HISTORY_ITEM_PREFIX,
+  TURN_ITEM_RUN_POSITION_RANGE,
+} from "@t3tools/shared/orchestrationV2Timeline";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -43,7 +49,7 @@ import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
@@ -596,7 +602,14 @@ it.effect.each([
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-const seedRollbackHistory = Effect.gen(function* () {
+interface RollbackHistoryOptions {
+  readonly checkNative?: (
+    input: ProviderAdapter.ProviderAdapterV2RollbackThreadInput,
+  ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterRollbackThreadError>;
+  readonly beforeCommit?: Effect.Effect<void>;
+}
+
+const makeRollbackHistory = Effect.fnUntraced(function* (options: RollbackHistoryOptions = {}) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const now = yield* DateTime.now;
   const threadId = ThreadId.make("rollback-history");
@@ -768,7 +781,11 @@ const seedRollbackHistory = Effect.gen(function* () {
           providerThreadId,
           nodeId: nodeId(ordinal),
           runAttemptId: attemptId(attemptOrdinal),
-          nativeTurnRef: { driver, nativeId: `native-turn-${attemptOrdinal}`, strength: "strong" },
+          nativeTurnRef: {
+            driver,
+            nativeId: `native-turn-${attemptOrdinal}`,
+            strength: "strong",
+          },
           ordinal: attemptOrdinal * 2,
           status: status === "rolled_back" ? "completed" : status,
           startedAt: now,
@@ -852,14 +869,17 @@ const seedRollbackHistory = Effect.gen(function* () {
   }
 
   const rollbackCounts: number[] = [];
+  const adapterInputs: ProviderAdapter.ProviderAdapterV2RollbackThreadInput[] = [];
   const restored: CheckpointId[] = [];
   const deletedRefs: CheckpointId[] = [];
   const discardedRepositoryOrdinals: number[] = [];
   const committed: OrchestrationV2DomainEvent[] = [];
+  const committedBatches: Array<ReadonlyArray<OrchestrationV2DomainEvent>> = [];
+  const commands = yield* ThreadCommandExecutor.make;
   const serviceLayer = layerCheckpointRollbackService.pipe(
     Layer.provide(
       Layer.mergeAll(
-        ThreadCommandExecutor.layer,
+        Layer.succeed(ThreadCommandExecutor.ThreadCommandExecutor, commands),
         IdAllocator.layer,
         Layer.mock(CheckpointService.CheckpointServiceV2)({
           restore: ({ targets }) =>
@@ -880,8 +900,10 @@ const seedRollbackHistory = Effect.gen(function* () {
         Layer.mock(EventSink.EventSinkV2)({
           write: ({ events }) =>
             Effect.gen(function* () {
+              if (options.beforeCommit !== undefined) yield* options.beforeCommit;
               for (const event of events) yield* store.apply(event);
               committed.push(...events);
+              committedBatches.push(events);
               return [];
             }).pipe(
               Effect.mapError(
@@ -898,6 +920,8 @@ const seedRollbackHistory = Effect.gen(function* () {
             Effect.succeed({
               rollbackThread: (input: ProviderAdapter.ProviderAdapterV2RollbackThreadInput) =>
                 Effect.gen(function* () {
+                  adapterInputs.push(input);
+                  if (options.checkNative !== undefined) yield* options.checkNative(input);
                   rollbackCounts.push(yield* resolveCodexRollbackTurnCount(input));
                   return { providerThread: input.providerThread };
                 }),
@@ -907,7 +931,11 @@ const seedRollbackHistory = Effect.gen(function* () {
       ),
     ),
   );
-  const rollback = (ordinal: number, restoreFiles?: boolean) =>
+  const rollback = (
+    ordinal: number,
+    restoreFiles?: boolean,
+    confirmedCodexTurnRefs?: ReadonlyArray<string>,
+  ) =>
     Effect.gen(function* () {
       const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
       yield* service.execute({
@@ -916,6 +944,7 @@ const seedRollbackHistory = Effect.gen(function* () {
         scopeId,
         checkpointId: checkpointId(ordinal),
         ...(restoreFiles === undefined ? {} : { restoreFiles }),
+        ...(confirmedCodexTurnRefs === undefined ? {} : { confirmedCodexTurnRefs }),
       });
     }).pipe(Effect.provide(serviceLayer));
 
@@ -926,6 +955,10 @@ const seedRollbackHistory = Effect.gen(function* () {
     runId,
     nodeId,
     checkpointId,
+    apply,
+    providerThread,
+    adapterInputs,
+    commands,
     rollback,
     rollbackCounts,
     restored,
@@ -933,12 +966,315 @@ const seedRollbackHistory = Effect.gen(function* () {
     discardedRepositoryOrdinals,
     repositoryScopeId,
     committed,
+    committedBatches,
   };
 });
+const seedRollbackHistory = makeRollbackHistory();
 
 const layerProjections = ProjectionStore.layer.pipe(
   Layer.provide(NodeCrypto.layerDigest),
   Layer.provideMerge(SqlitePersistence.layerMemory),
+);
+
+type RollbackHistory = Effect.Success<typeof seedRollbackHistory>;
+const seedMirror = Effect.fnUntraced(function* (
+  history: RollbackHistory,
+  name: string,
+  afterRun: number,
+  overrides: {
+    readonly threadId?: ThreadId;
+    readonly nativeThreadId?: string;
+    readonly strength?: "strong" | "weak";
+  } = {},
+) {
+  const { store, now, providerThread } = history;
+  const threadId = overrides.threadId ?? history.threadId;
+  const key = (...parts: ReadonlyArray<string>) => parts.map(encodeURIComponent).join(":");
+  const fingerprint = key(
+    overrides.nativeThreadId ?? providerThread.nativeThreadRef.nativeId,
+    name,
+  );
+  const itemId = TurnItemId.make(
+    NATIVE_HISTORY_ITEM_PREFIX + key(threadId, providerThread.id, fingerprint, name),
+  );
+  const messageId = MessageId.make(itemId);
+  yield* store.apply({
+    id: EventId.make("seed-mirror-message:" + itemId),
+    type: "message.updated",
+    threadId,
+    occurredAt: now,
+    payload: {
+      id: messageId,
+      threadId,
+      runId: null,
+      nodeId: null,
+      role: "assistant",
+      createdBy: "agent",
+      creationSource: "server",
+      text: name,
+      attachments: [],
+      streaming: false,
+      createdAt: now,
+      updatedAt: now,
+    },
+  });
+  yield* store.apply({
+    id: EventId.make("seed-mirror-item:" + itemId),
+    type: "turn-item.updated",
+    threadId,
+    occurredAt: now,
+    payload: {
+      id: itemId,
+      threadId,
+      runId: null,
+      nodeId: null,
+      messageId,
+      providerThreadId: providerThread.id,
+      providerTurnId: null,
+      parentItemId: null,
+      nativeItemRef: {
+        driver: providerThread.driver,
+        nativeId: name,
+        strength: overrides.strength ?? "strong",
+        fingerprint,
+      },
+      ordinal: afterRun * TURN_ITEM_RUN_POSITION_RANGE + 900_000,
+      status: "completed",
+      title: null,
+      type: "assistant_message",
+      text: name,
+      streaming: false,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    },
+  });
+  return { fingerprint, itemId, messageId };
+});
+
+const seedLinkedThread = Effect.fnUntraced(function* (
+  history: RollbackHistory,
+  threadId: ThreadId,
+  forkRun: RunId | null,
+) {
+  const source = yield* history.store.getThread(history.threadId);
+  yield* history.store.apply({
+    id: EventId.make("seed-linked-thread:" + threadId),
+    type: "thread.created",
+    threadId,
+    occurredAt: history.now,
+    payload: {
+      ...source,
+      id: threadId,
+      activeProviderThreadId: null,
+      lineage: {
+        rootThreadId: forkRun === null ? threadId : source.id,
+        parentThreadId: forkRun === null ? null : source.id,
+        relationshipToParent: forkRun === null ? null : "fork",
+      },
+      forkedFrom: forkRun === null ? null : { type: "run", threadId: source.id, runId: forkRun },
+    },
+  });
+  if (forkRun === null) return;
+  yield* history.store.apply({
+    id: EventId.make("seed-linked-transfer:" + threadId),
+    type: "context-transfer.created",
+    threadId,
+    occurredAt: history.now,
+    payload: {
+      id: ContextTransferId.make("transfer:" + threadId),
+      type: "fork",
+      sourceThreadId: source.id,
+      targetThreadId: threadId,
+      sourcePoint: { threadId: source.id, runId: forkRun },
+      basePoint: null,
+      sourceProviderInstanceId: source.providerInstanceId,
+      targetProviderInstanceId: source.providerInstanceId,
+      targetRunId: null,
+      status: "consumed",
+      resolution: null,
+      createdBy: "user",
+      error: null,
+      createdAt: history.now,
+      updatedAt: history.now,
+      consumedAt: history.now,
+    },
+  });
+});
+
+it.effect(
+  "passes only current, strong Codex mirrors beyond the cutoff and removes them with rollback",
+  () =>
+    Effect.gen(function* () {
+      const history = yield* seedRollbackHistory;
+      const otherThread = ThreadId.make("rollback-other-thread");
+      yield* seedLinkedThread(history, otherThread, null);
+      const before = yield* seedMirror(history, "before cutoff", 1);
+      const committed = yield* seedMirror(history, "B", 2);
+      const weak = yield* seedMirror(history, "unverified", 3, { strength: "weak" });
+      const old = yield* seedMirror(history, "stale binding", 4, {
+        nativeThreadId: "previous-native-thread",
+      });
+      const foreign = yield* seedMirror(history, "foreign thread", 5, { threadId: otherThread });
+      yield* history.rollback(2, false, [
+        before.fingerprint,
+        committed.fingerprint,
+        weak.fingerprint,
+        foreign.fingerprint,
+        old.fingerprint,
+        history.providerThread.nativeThreadRef.nativeId + ":forged",
+      ]);
+      assert.deepStrictEqual(
+        history.adapterInputs.map((value) => value.confirmedCodexTurnRefs),
+        [[committed.fingerprint]],
+      );
+      assert.lengthOf(history.committedBatches, 1);
+      const removal = history.committedBatches[0]?.find(
+        (event) => event.type === "native-history.items-removed",
+      );
+      assert.deepStrictEqual(removal?.payload.items, [
+        { turnItemId: committed.itemId, messageId: committed.messageId },
+      ]);
+      assert.isTrue(history.committedBatches[0]?.some((event) => event.type === "run.updated"));
+      const records = yield* history.store.getThreadRecords(history.threadId, [
+        "turnItems",
+        "messages",
+      ]);
+      assert.sameMembers(
+        records.turnItems.map((item) => item.id),
+        [before.itemId, weak.itemId, old.itemId],
+      );
+      assert.sameMembers(
+        records.messages.map((message) => message.id),
+        [before.messageId, weak.messageId, old.messageId],
+      );
+      assert.strictEqual(
+        (yield* history.store.getTurnItem({ threadId: otherThread, itemId: foreign.itemId }))?.id,
+        foreign.itemId,
+      );
+    }).pipe(Effect.provide(Layer.fresh(layerProjections))),
+);
+
+it.effect(
+  "preserves filesystem checkpoints and projections when the native guard rejects the rewind",
+  () =>
+    Effect.gen(function* () {
+      const history = yield* makeRollbackHistory({
+        checkNative: ({ providerThread }) =>
+          Effect.fail(
+            new ProviderAdapter.ProviderAdapterRollbackThreadError({
+              driver: providerThread.driver,
+              providerThreadId: providerThread.id,
+              reason: "native-history-changed",
+            }),
+          ),
+      });
+      const mirror = yield* seedMirror(history, "B", 2);
+      const fields = ["runs", "checkpoints", "turnItems", "messages"] as const;
+      const before = yield* history.store.getThreadRecords(history.threadId, fields);
+      const error = yield* history.rollback(2, undefined, [mirror.fingerprint]).pipe(Effect.flip);
+      if (error._tag !== "CheckpointRollbackExecutionError") return yield* error;
+      assert.match(
+        CheckpointRollbackService.rollbackFailureClientMessage(error),
+        /Codex history could not be confirmed/,
+      );
+      assert.lengthOf(history.adapterInputs, 1);
+      assert.deepStrictEqual(
+        yield* history.store.getThreadRecords(history.threadId, fields),
+        before,
+      );
+      assert.deepStrictEqual(
+        [
+          history.restored,
+          history.deletedRefs,
+          history.discardedRepositoryOrdinals,
+          history.committedBatches,
+        ],
+        [[], [], [], []],
+      );
+    }).pipe(Effect.provide(Layer.fresh(layerProjections))),
+);
+
+it.effect("preserves a live fork and its source if a confirmed Codex mirror belongs to both", () =>
+  Effect.gen(function* () {
+    const history = yield* seedRollbackHistory;
+    const mirror = yield* seedMirror(history, "B", 2);
+    const fork = ThreadId.make("rollback-live-fork");
+    yield* seedLinkedThread(history, fork, history.runId(3));
+    const error = yield* history.rollback(2, undefined, [mirror.fingerprint]).pipe(Effect.flip);
+    if (error._tag !== "CheckpointRollbackExecutionError") return yield* error;
+    assert.strictEqual(error.reason, "codex-fork-keeps-history");
+    assert.deepStrictEqual(
+      [history.adapterInputs, history.restored, history.committedBatches],
+      [[], [], []],
+    );
+    const visible = (yield* history.store.getThreadProjection(fork)).visibleTurnItems;
+    assert.isTrue(visible.some((row) => row.item.id === mirror.itemId));
+    assert.strictEqual(
+      (yield* history.store.getTurnItem({ threadId: history.threadId, itemId: mirror.itemId }))?.id,
+      mirror.itemId,
+    );
+  }).pipe(Effect.provide(Layer.fresh(layerProjections))),
+);
+
+it.effect.each(["queued", "running"] as const)(
+  "rejects a %s T3 run before checking native history",
+  (status) =>
+    Effect.gen(function* () {
+      const history = yield* seedRollbackHistory;
+      const { runs } = yield* history.store.getThreadRecords(history.threadId, ["runs"]);
+      const run = runs.find((value) => value.id === history.runId(6))!;
+      yield* history.apply({ type: "run.updated", payload: { ...run, status } });
+      const error = yield* history.rollback(2).pipe(Effect.flip);
+      if (error._tag !== "CheckpointRollbackExecutionError") return yield* error;
+      assert.strictEqual(error.reason, "codex-run-in-progress");
+      assert.deepStrictEqual(
+        [history.adapterInputs, history.restored, history.committedBatches],
+        [[], [], []],
+      );
+    }).pipe(Effect.provide(Layer.fresh(layerProjections))),
+);
+
+it.effect(
+  "keeps the thread command lock from checking native history through committing the rewind",
+  () =>
+    Effect.gen(function* () {
+      const checkingNative = yield* Deferred.make<void>();
+      const releaseNative = yield* Deferred.make<void>();
+      const committing = yield* Deferred.make<void>();
+      const releaseCommit = yield* Deferred.make<void>();
+      const dispatchRan = yield* Deferred.make<void>();
+      const history = yield* makeRollbackHistory({
+        checkNative: () =>
+          Deferred.succeed(checkingNative, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseNative)),
+          ),
+        beforeCommit: Deferred.succeed(committing, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseCommit)),
+        ),
+      });
+      const rollback = yield* history
+        .rollback(2, false)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(checkingNative);
+      const dispatch = yield* history.commands
+        .withLock(
+          history.threadId,
+          Effect.gen(function* () {
+            assert.lengthOf(history.committedBatches, 1);
+            yield* Deferred.succeed(dispatchRan, undefined);
+          }),
+        )
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      assert.isFalse(yield* Deferred.isDone(dispatchRan));
+      yield* Deferred.succeed(releaseNative, undefined);
+      yield* Deferred.await(committing);
+      assert.isFalse(yield* Deferred.isDone(dispatchRan));
+      yield* Deferred.succeed(releaseCommit, undefined);
+      yield* Fiber.join(rollback);
+      yield* Fiber.join(dispatch);
+      assert.isTrue(yield* Deferred.isDone(dispatchRan));
+    }).pipe(Effect.provide(Layer.fresh(layerProjections))),
 );
 
 it.layer(layerProjections)("rollback history reads", (it) => {
@@ -1049,7 +1385,7 @@ it.layer(layerProjections)("rollback history reads", (it) => {
       yield* history.rollback(0);
       yield* history.rollback(0);
 
-      assert.deepEqual(history.rollbackCounts, [1, 3, 3]);
+      assert.deepEqual(history.rollbackCounts, [1, 3, 3, 0]);
       assert.sameMembers(history.deletedRefs, [1, 2, 3, 4, 5, 6].map(history.checkpointId));
       assert.sameMembers(
         history.committed

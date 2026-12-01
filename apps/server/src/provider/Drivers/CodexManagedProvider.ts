@@ -49,6 +49,9 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     config,
     environment: yield* mergeProviderInstanceEnvironment(input.environment),
   });
+  const historyHelper = yield* makeCodexAppServerHelper().pipe(
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+  );
   const continuationIdentity = codexContinuationIdentity(runtime.homeLayout);
   const stamp = withInstanceIdentity({
     instanceId,
@@ -238,7 +241,12 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   yield* runtime.auth.controller.subscribe("managed-codex-snapshot").pipe(
     Stream.filter((state) => ["idle", "succeeded", "failed", "cancelled"].includes(state.phase)),
     // Sign-out interrupts in-flight probes; keep listening for its subsequent idle refresh.
-    Stream.runForEach(() => snapshot.refresh.pipe(Effect.ignoreCause({ log: true }))),
+    Stream.runForEach(() =>
+      historyHelper.invalidateAll.pipe(
+        Effect.andThen(snapshot.refresh),
+        Effect.ignoreCause({ log: true }),
+      ),
+    ),
     Effect.forkScoped,
   );
   const resolveRuntime = runtime.auth.controller.withAccess!(runtime.resolve);
@@ -262,16 +270,31 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   );
   const readNativeHistory = yield* makeCodexNativeHistoryReader({
     driver: DRIVER,
+    instanceId,
     enabled,
-    helper: yield* makeCodexAppServerHelper().pipe(
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    ),
-    launch: resolveRuntime.pipe(
+    helper: historyHelper,
+    withAccess: runtime.auth.controller.withAccess,
+    launch: runtime.resolve.pipe(
       Effect.map((effective) => ({
         binaryPath: effective.config.binaryPath,
         homePath: effective.config.homePath,
         launchArgs: effective.config.launchArgs,
         environment: effective.environment,
+        extendEnv: false,
+        verify: Effect.gen(function* () {
+          const current = yield* runtime.auth.read;
+          if (
+            Option.isNone(current) ||
+            (yield* runtime.auth.profileKey(current.value)) !== effective.revision
+          ) {
+            yield* historyHelper.invalidateAll;
+            return yield* new ProviderSetupError({
+              instanceId,
+              operation: "session",
+              detail: "The ChatGPT connection changed while reading Codex history. Retry.",
+            });
+          }
+        }),
       })),
     ),
   });
