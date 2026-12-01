@@ -1829,6 +1829,27 @@ const make = Effect.gen(function* () {
     return elapsed >= 0 && elapsed < 24 * 60 * 60_000;
   });
 
+  // Where a fork would rebuild the briefing that carrying reads warm, the wake takes today's road.
+  const forkUsable = Effect.fn("WakeupRunner.forkUsable")(function* (
+    orgId: KinOrgId,
+    agentId: KinAgentId,
+    wakeupId: KinWakeupId,
+    threadId: ThreadId,
+    nativeSessionId: string | undefined,
+  ) {
+    if (!nativeSessionId) return false;
+    const [last] = yield* sql<{ contextTokens: number | null }>`SELECT
+      context_tokens AS "contextTokens" FROM kin_wakeups
+      WHERE org_id = ${orgId} AND agent_id = ${agentId} AND thread_id = ${threadId}
+        AND kind = 'turn' AND wakeup_id <> ${wakeupId}
+      ORDER BY last_request_at DESC NULLS LAST, started_at DESC, wakeup_id DESC LIMIT 1`;
+    return (
+      last?.contextTokens != null &&
+      last.contextTokens <= FORK_MAX_CONTEXT_TOKENS &&
+      !(yield* forkMissStreak(orgId, agentId))
+    );
+  });
+
   const ownerThreadOf = Effect.fn("WakeupRunner.ownerThreadOf")(function* (
     orgId: KinOrgId,
     agentId: KinAgentId,
@@ -2469,14 +2490,26 @@ const make = Effect.gen(function* () {
             }
             const { built, full } = rendered;
             const outsideAtBuild = yield* outsideRead(row).pipe(provideSql);
-            const forkCandidate =
+            const forkWanted =
               hostSettings.kinSessionFork &&
               claudeCarry &&
               outsideAtBuild &&
               candidateThread?.startsWith(OWNER_CHAT_THREAD_PREFIX) === true &&
-              row.runId === null
+              row.runId === null;
+            const forkCandidate =
+              forkWanted &&
+              candidateThread !== undefined &&
+              (yield* forkUsable(
+                orgId,
+                agentId,
+                wakeupId,
+                candidateThread,
+                previous?.nativeSessionId,
+              ))
                 ? candidateThread
                 : undefined;
+            if (forkWanted && forkCandidate === undefined)
+              yield* Effect.logInfo("Kin outside wake", { wakeupId, mode: "today" });
             // The prompt recorded who reads this turn; a shared one runs without file tools.
             const shared =
               (yield* recordedAudience({ orgId, wakeupId }).pipe(provideSql)) === "shared";

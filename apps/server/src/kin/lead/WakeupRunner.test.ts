@@ -4526,9 +4526,7 @@ describe("WakeupRunner", () => {
     ["cold large", "cold_large", 10_000],
     ["already marked", "marked", 10_000],
     ["membership changed", "members", 10_000],
-    ["over the fork bound", "fork_large", 120_001],
     ["right at the fork bound", null, 120_000],
-    ["no native id", "unseen", 10_000],
   ] as const)(
     "an outside wake against a %s clean session uses the right disposable mode",
     ([scenario, reason, tokens]) => {
@@ -4546,8 +4544,6 @@ describe("WakeupRunner", () => {
         if (scenario === "membership changed")
           yield* sql`UPDATE kin_chat_members SET joined_at = '2026-11-30'
           WHERE chat_id = 'direct' AND member_id = 'direct-owner'`;
-        if (scenario === "no native id")
-          yield* sql`UPDATE kin_session_seen SET native_session_id = ''`;
         const existing = yield* sql`SELECT * FROM kin_session_seen`;
         yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside"));
         yield* Fiber.join(yield* run());
@@ -4580,6 +4576,67 @@ describe("WakeupRunner", () => {
         ),
         provideDeterministicTestRuntime,
       );
+    },
+  );
+
+  it.effect.each([
+    ["over the fork bound", 120_001],
+    ["without a native id", 10_000],
+  ] as const)(
+    "an outside wake whose fork would cost more than carrying takes today's road: %s",
+    ([scenario, tokens]) => {
+      const fixture = outsideFixture();
+      const road = Effect.fn("test.road")(function* (fork: boolean) {
+        const sql = yield* seedCarry;
+        fixture.use(sql);
+        yield* wake("clean");
+        const [clean] = yield* carryRows;
+        yield* sql`UPDATE kin_wakeups SET context_tokens = ${tokens}, cache_measurement = '{"read":500,"written":0}'
+          WHERE wakeup_id = ${clean!.wakeupId}`;
+        if (scenario === "without a native id")
+          yield* sql`UPDATE kin_session_seen SET native_session_id = ''`;
+        yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside"));
+        yield* Fiber.join(yield* run());
+        const outside = (yield* carryRows).at(-1)!;
+        const sent = carriedSend(yield* carryProjection);
+        yield* wake("clean-next");
+        const next = (yield* carryRows).at(-1)!;
+        return {
+          fork,
+          outside: {
+            onClean: outside.threadId === clean!.threadId,
+            sent: outside.sent,
+            reason: outside.reason,
+            throwaway: outside.throwaway,
+            text: sent.text,
+            fresh: sent.run.freshContext,
+          },
+          next: {
+            onClean: next.threadId === clean!.threadId,
+            sent: next.sent,
+            reason: next.reason,
+          },
+        };
+      });
+      const withFork = (fork: boolean) =>
+        road(fork).pipe(
+          Effect.provide(
+            carryHarness({
+              prepare: fixture.prepare,
+              settings: { kinSessionFork: fork },
+              beforeTurn: ({ threadId }) => readCarryHook(threadId).pipe(Effect.asVoid),
+            }),
+          ),
+          provideDeterministicTestRuntime,
+        );
+      return Effect.gen(function* () {
+        const today = yield* withFork(false);
+        const forked = yield* withFork(true);
+        // The same wake costs exactly what it costs today: the same session, send and reset.
+        assert.deepStrictEqual({ ...forked, fork: false }, today);
+        assert.include(today.outside, { onClean: true, sent: "carried", throwaway: null });
+        assert.include(today.next, { onClean: true, sent: "fresh", reason: "marked" });
+      });
     },
   );
 
@@ -4894,18 +4951,21 @@ describe("WakeupRunner", () => {
             WHERE org_id = ${orgId} AND agent_id = ${agentId} AND json_extract(carry_json, '$.sent') = 'fork'`;
         }
         const shouldPause = scenario === "two misses";
-        if (scenario === "24 hours later") {
-          assert.include(yield* outside("until-probe"), { sent: "fresh", reason: "fork_missed" });
-          yield* TestClock.adjust("24 hours");
-        }
+        if (scenario === "24 hours later") yield* TestClock.adjust("24 hours");
         firstRead = 1000;
         const next = yield* outside("probe");
-        assert.include(
-          next,
-          shouldPause
-            ? { sent: "fresh", reason: "fork_missed", throwaway: 1 }
-            : { sent: "fork", missed: 0 },
-        );
+        if (shouldPause) {
+          // Paused, the wake takes today's road: it carries, and the next turn resets.
+          assert.include(next, { sent: "carried", threadId: clean!.threadId, outsideAtBuild: 1 });
+          yield* wake("clean-next");
+          assert.include((yield* carryRows).at(-1), {
+            sent: "fresh",
+            reason: "marked",
+            threadId: clean!.threadId,
+          });
+          return;
+        }
+        assert.include(next, { sent: "fork", missed: 0 });
         assert.isTrue(next.threadId.startsWith(forkPrefix));
         if (scenario === "24 hours later") {
           firstRead = 0;
