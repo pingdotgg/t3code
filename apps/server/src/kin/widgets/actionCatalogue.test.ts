@@ -192,6 +192,71 @@ const task = (kind: "done" | "drop") =>
 /** The host seals Kin's own cards' plans: it hands each one in whole. */
 const hostCtx: PrepareCtx = { by: "host", orgId };
 
+/** A milestone due in two days whose one open task is due in five: Kin's card proposes its day. */
+const milestoneDue = Effect.fn("test.milestoneDue")(function* (
+  env: Env,
+  kind: "move_due" | "keep_due",
+) {
+  const from = started + 2 * DAY_MS;
+  const to = started + 5 * DAY_MS;
+  const { row: project } = yield* env.records.create(orgId, writer, {
+    list: "projects",
+    title: `Pilot ${kind} project`,
+    owner,
+    originKey: `project-${kind}`,
+  });
+  const { row: milestone } = yield* env.records.create(orgId, writer, {
+    list: "milestones",
+    title: `Pilot ${kind}`,
+    owner,
+    projectId: project.recordId,
+    dueAt: from,
+    originKey: `milestone-${kind}`,
+  });
+  const { row: task } = yield* env.records.create(orgId, writer, {
+    list: "work",
+    title: `Load test ${kind}`,
+    owner,
+    projectId: project.recordId,
+    dueAt: to,
+    originKey: `task-${kind}`,
+  });
+  yield* env.sql`UPDATE kin_records
+    SET fields_json = json_set(fields_json, '$.milestone', ${milestone.key})
+    WHERE org_id = ${orgId} AND record_id = ${task.recordId}`;
+  const input = Effect.map(env.records.get(orgId, milestone.key), (now) => ({
+    plan: {
+      kind,
+      factKey: `milestone_at_risk:${milestone.key}:due=${from}`,
+      round: 0,
+      personId: meera.personId,
+      personName: "Meera",
+      agentId: env.lead.agentId,
+      recordId: milestone.recordId,
+      key: milestone.key,
+      title: milestone.title,
+      rev: now!.rev,
+      from,
+      to,
+      fromDay: "Sun 29 Nov",
+      toDay: "Wed 2 Dec",
+    },
+  }));
+  const dueAt = (at: number) => env.records.update(orgId, writer, milestone.key, { dueAt: at });
+  return {
+    ready: { input: yield* input, ctx: hostCtx },
+    change: dueAt(from + DAY_MS),
+    again: Effect.andThen(dueAt(from), input).pipe(
+      Effect.map((one) => ({ input: one, ctx: hostCtx })),
+    ),
+    witness:
+      kind === "move_due"
+        ? env.records.get(orgId, milestone.key).pipe(Effect.map((one) => one?.dueAt))
+        : env.sql`SELECT handled_by_id, handled_note FROM kin_pulse_facts
+            WHERE org_id = ${orgId} AND fact_key LIKE ${`milestone_%:${milestone.key}:%`}`,
+  };
+});
+
 /** Kin's own cards' actions, each sealed by the host from its card's record. */
 const KIN_CARD_FIXTURES = {
   "bills.sender": Effect.fn("test.billSender")(function* (env: Env) {
@@ -243,6 +308,45 @@ const KIN_CARD_FIXTURES = {
       witness: env.records.get(orgId, client.key).pipe(Effect.map((row) => row?.ownerId)),
     };
   }),
+  "facts.waited": Effect.fn("test.waited")(function* (env: Env) {
+    const { row } = yield* env.records.create(orgId, writer, {
+      list: "work",
+      title: "Revised pilot quote",
+      owner: { _tag: "person", personId: zoya.personId },
+      originKey: "waited-quote",
+    });
+    const waits = env.records.update(orgId, writer, row.key, {
+      state: "waiting",
+      waitingOn: { _tag: "person", personId: meera.personId },
+    });
+    yield* waits;
+    const input = Effect.map(env.records.get(orgId, row.key), (now) => ({
+      plan: {
+        kind: "waited_answer" as const,
+        answer: "done" as const,
+        factKey: `waiting_long:${row.key}`,
+        round: 0,
+        personId: meera.personId,
+        personName: "Meera",
+        agentId: env.lead.agentId,
+        recordId: row.recordId,
+        key: row.key,
+        title: row.title,
+        rev: now!.rev,
+        holder: { personId: zoya.personId, name: "Zoya" },
+        until: null,
+        day: null,
+      },
+    }));
+    return {
+      ready: { input: yield* input, ctx: hostCtx },
+      change: env.records.update(orgId, writer, row.key, { state: "open" }),
+      again: Effect.andThen(waits, input).pipe(Effect.map((one) => ({ input: one, ctx: hostCtx }))),
+      witness: env.records.get(orgId, row.key).pipe(Effect.map((one) => one?.state)),
+    };
+  }),
+  "facts.move_due": (env: Env) => milestoneDue(env, "move_due"),
+  "facts.keep_due": (env: Env) => milestoneDue(env, "keep_due"),
 };
 
 /**
@@ -609,6 +713,9 @@ it("who may tap each action is the owner level, but for a task's own people", ()
     {
       "bills.sender": ["owner_level", false],
       "people.leaver": ["owner_level", true],
+      "facts.waited": ["turn_people", false],
+      "facts.move_due": ["turn_people", false],
+      "facts.keep_due": ["turn_people", false],
       "task.done": ["turn_people", false],
       "task.drop": ["turn_people", false],
       "list.create": ["owner_level", false],

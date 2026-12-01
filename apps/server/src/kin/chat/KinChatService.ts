@@ -570,7 +570,10 @@ export class KinChatService extends Context.Service<
     /** A card Kin asks through the ask record (`KinAsks.open`, host source), and where it is. */
     readonly openHostAsk: (
       input: HostAsk,
-    ) => Effect.Effect<{ askId: KinAskId; widgetId: KinWidgetId; retry: boolean }, ServiceError>;
+    ) => Effect.Effect<
+      { askId: KinAskId; widgetId: KinWidgetId; messageId: KinMessageId; retry: boolean },
+      ServiceError
+    >;
     readonly sweepAsks: (orgId: KinOrgId, now: number) => Effect.Effect<void, ServiceError>;
     readonly ask: (
       identity: AgentIdentity,
@@ -5136,10 +5139,12 @@ const make = Effect.gen(function* () {
     ),
     openHostAsk: Effect.fn("KinChatService.openHostAsk")(function* (input) {
       const opened = yield* asks.open(input).pipe(Effect.provideService(KinChatService, self));
-      const [row] = yield* sql<{ widgetId: KinWidgetId }>`SELECT widget_id AS "widgetId"
-          FROM kin_asks WHERE org_id = ${input.orgId} AND ask_id = ${opened.askId}`;
+      const [row] = yield* sql<{ widgetId: KinWidgetId; messageId: KinMessageId }>`SELECT
+          a.widget_id AS "widgetId", w.message_id AS "messageId"
+        FROM kin_asks a JOIN kin_widgets w ON w.org_id = a.org_id AND w.widget_id = a.widget_id
+        WHERE a.org_id = ${input.orgId} AND a.ask_id = ${opened.askId}`;
       if (row === undefined) return yield* notFound;
-      return { askId: opened.askId, widgetId: row.widgetId, retry: opened.retry };
+      return { askId: opened.askId, ...row, retry: opened.retry };
     }, Effect.mapError(askError)),
     sweepAsks: Effect.fn("KinChatService.sweepAsks")((orgId, at) =>
       asks

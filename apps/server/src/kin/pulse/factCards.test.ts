@@ -7,6 +7,7 @@ import {
   KIN_WAITED_DONE_FIELD,
   KinAgentId,
   KinChatError,
+  KinChatId,
   type KinEventId,
   KinMessageId,
   KinPersonId,
@@ -41,6 +42,7 @@ import { environment } from "../chat/TaskCard.testkit.ts";
 import { authorityLayer } from "../chat/WakeupAuthority.testkit.ts";
 import * as Kin from "../layer.ts";
 import * as Reach from "../lead/Reach.ts";
+import { openAskLines } from "../questions/KinAsks.ts";
 import type { Services } from "../KinServer.ts";
 import * as KinShell from "../shell/KinShell.ts";
 import { KinRecords } from "../work/KinRecords.ts";
@@ -169,7 +171,9 @@ type Card = {
   readonly question: string;
   readonly labels: ReadonlyArray<string>;
   readonly lines: ReadonlyArray<string | undefined>;
-  readonly outcome: { readonly title: string; readonly text: string } | undefined;
+  readonly outcome:
+    | { readonly title: string; readonly text: string; readonly refused?: boolean }
+    | undefined;
 };
 /** Kin's cards about facts, oldest first, with whose direct chat each is in. */
 const cards = (ctx: Ctx) =>
@@ -209,6 +213,20 @@ const tap = (ctx: Ctx, personId: KinPersonId, card: Card, label: string) =>
     value: `option-${card.labels.indexOf(label) + 1}`,
     clientActionId: `${card.widgetId}:${personId}:${label}`,
   });
+/**
+ * A tap on an ask whose record changed since: refused as stale, so it was never really asked, and
+ * its card closes saying so in the ask's words.
+ */
+const staleTap = (ctx: Ctx, personId: KinPersonId, card: Card, label: string) =>
+  tap(ctx, personId, card, label).pipe(
+    Effect.flip,
+    Effect.map((error) => (isChatError(error) ? error.reason : "not a refusal")),
+  );
+const stale = (text: string) => ({
+  title: "Nothing was done",
+  text: `This changed since the card was made: ${text}`,
+  refused: true,
+});
 /** A pass of the pulse as of `at`; who is in their hours is read from Kin's own clock. */
 const tickAt = (ctx: Ctx, at: number) => KinPulse.tick(ctx.orgId, at);
 /** Kin's own notices in someone's direct chat with the Chief of staff, oldest first. */
@@ -333,13 +351,10 @@ it.effect(
         yield* tickAt(ctx, NOW + HOUR);
         const second = (yield* cards(ctx)).find((one) => !one.closed)!;
         yield* ctx.records.update(ctx.orgId, ctx.byOwner, "W-1", { title: "Revised quote" });
-        yield* tap(ctx, arjunId, second, "Done");
+        assert.strictEqual(yield* staleTap(ctx, arjunId, second, "Done"), "widget_changed");
         assert.deepStrictEqual(
           (yield* cards(ctx)).find((one) => one.widgetId === second.widgetId)?.outcome,
-          {
-            title: "Nothing was done",
-            text: "W-1 changed since this was offered, so nothing was done.",
-          },
+          stale("W-1 changed since this was offered, so nothing was done."),
         );
 
         // And again: Zoya stops it waiting before anyone answers, and its card closes saying why.
@@ -357,6 +372,66 @@ it.effect(
         );
       }),
     ),
+);
+
+// Kin's own card about a fact is an ask to the one person it asks: it waits until they answer,
+// it expires or its subject closes, ends once, and no agent hears of it or can reach it.
+it.effect("fact card: its card is an ask that lives until answered, expiry or moot", () =>
+  run((ctx) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      yield* tickAt(ctx, NOW);
+      const [card] = yield* cards(ctx);
+      const askOf = (widgetId: string) =>
+        ctx.sql<{ askId: string; ending: string | null; chatId: string }>`SELECT
+            ask_id AS "askId", ending, chat_id AS "chatId"
+          FROM kin_asks WHERE org_id = ${ctx.orgId} AND widget_id = ${widgetId}`;
+      const [ask] = yield* askOf(card!.widgetId);
+      assert.match(ask?.askId ?? "", /^ASK-[0-9A-Z]{5}$/);
+      assert.deepStrictEqual(
+        yield* ctx.sql`SELECT person_id AS "personId" FROM kin_waiting
+          WHERE org_id = ${ctx.orgId} AND widget_id = ${card!.widgetId} AND resolved_at IS NULL`,
+        [{ personId: arjunId }],
+      );
+      // Kin asked it itself: the agent whose chat holds it doesn't list it as its own.
+      assert.deepStrictEqual(
+        yield* openAskLines({
+          orgId: ctx.orgId,
+          agentId: chief,
+          chatId: KinChatId.make(ask!.chatId),
+        }),
+        [],
+      );
+
+      // A day on, nothing has answered it, and nothing closed it.
+      yield* TestClock.setTime(NOW + 25 * HOUR);
+      yield* ctx.chats.sweepAsks(ctx.orgId, NOW + 25 * HOUR);
+      yield* freshDay(ctx);
+      yield* tickAt(ctx, NOW + 25 * HOUR);
+      assert.deepStrictEqual(yield* askOf(card!.widgetId), [{ ...ask!, ending: null }]);
+      assert.isFalse((yield* cards(ctx))[0]!.closed);
+
+      // Zoya closes W-1 itself: its card ends once, with its task, and waits on no one.
+      yield* ctx.records.update(ctx.orgId, ctx.byOwner, "W-1", { state: "done" });
+      assert.strictEqual((yield* askOf(card!.widgetId))[0]?.ending, "moot");
+      assert.deepStrictEqual((yield* cards(ctx))[0]!.outcome, {
+        title: "Closed with its task",
+        text: "Closed with its task: W-1 is done now.",
+      });
+      yield* tickAt(ctx, NOW + 26 * HOUR);
+      assert.strictEqual((yield* askOf(card!.widgetId))[0]?.ending, "moot");
+      assert.deepStrictEqual(
+        yield* ctx.sql`SELECT 1 FROM kin_waiting
+          WHERE org_id = ${ctx.orgId} AND widget_id = ${card!.widgetId} AND resolved_at IS NULL`,
+        [],
+      );
+      assert.deepStrictEqual(
+        yield* ctx.sql`SELECT dedupe_key FROM kin_events
+          WHERE org_id = ${ctx.orgId} AND dedupe_key LIKE 'ask:%'`,
+        [],
+      );
+    }),
+  ),
 );
 
 it.effect("no card while an agent already nudged them today, nor on a task they can't see", () =>
@@ -622,12 +697,17 @@ it.effect(
         yield* ctx.records.update(ctx.orgId, ctx.byOwner, hers.tasks[0]!, {
           dueAt: NOV_30 + DAY,
         });
-        yield* tap(ctx, zoyaId, shown[0]!, "Move to Mon 30 Nov");
+        assert.strictEqual(
+          yield* staleTap(ctx, zoyaId, shown[0]!, "Move to Mon 30 Nov"),
+          "widget_changed",
+        );
         const after = (yield* cards(ctx)).find((card) => card.widgetId === shown[0]!.widgetId);
-        assert.deepStrictEqual(after!.outcome, {
-          title: "Nothing was done",
-          text: `${hers.milestone} or its tasks changed since this was offered, so nothing was done.`,
-        });
+        assert.deepStrictEqual(
+          after!.outcome,
+          stale(
+            `${hers.milestone} or its tasks changed since this was offered, so nothing was done.`,
+          ),
+        );
         assert.strictEqual((yield* ctx.records.get(ctx.orgId, hers.milestone))?.dueAt, NOV_27);
 
         // Rhea moves the agent's milestone herself: its card closes, saying why.
@@ -824,7 +904,7 @@ it.effect("a card that did nothing doesn't count as asked: the next pass asks ag
       yield* tickAt(ctx, NOW);
       const [card] = yield* cards(ctx);
       yield* ctx.records.update(ctx.orgId, ctx.byOwner, "W-1", { title: "Revised quote" });
-      yield* tap(ctx, arjunId, card!, "Done");
+      assert.strictEqual(yield* staleTap(ctx, arjunId, card!, "Done"), "widget_changed");
       assert.strictEqual((yield* cards(ctx))[0]!.outcome?.title, "Nothing was done");
       yield* freshDay(ctx);
       yield* tickAt(ctx, NOW + HOUR);
@@ -844,12 +924,12 @@ it.effect("a teammate who can no longer see the task changes nothing with Done",
       yield* tickAt(ctx, NOW);
       const [card] = yield* cards(ctx);
       yield* ctx.records.update(ctx.orgId, ctx.byOwner, "W-1", { sensitive: true });
-      yield* tap(ctx, arjunId, card!, "Done");
+      assert.strictEqual(yield* staleTap(ctx, arjunId, card!, "Done"), "widget_changed");
       assert.strictEqual((yield* ctx.records.get(ctx.orgId, "W-1"))?.state, "waiting");
-      assert.deepStrictEqual((yield* cards(ctx))[0]!.outcome, {
-        title: "Nothing was done",
-        text: "You can no longer see W-1, so nothing was done.",
-      });
+      assert.deepStrictEqual(
+        (yield* cards(ctx))[0]!.outcome,
+        stale("You can no longer see W-1, so nothing was done."),
+      );
     }),
   ),
 );
@@ -1094,14 +1174,14 @@ it.effect("a tap on a fact card whose section is switched off does nothing and s
       yield* KinShell.set(ctx.orgId, ctx.owner.personId, 0, [
         { id: "clients", on: false, name: "Accounts" },
       ]);
-      yield* tap(ctx, ctx.owner.personId, move, "Move to Mon 30 Nov");
+      assert.strictEqual(
+        yield* staleTap(ctx, ctx.owner.personId, move, "Move to Mon 30 Nov"),
+        "widget_changed",
+      );
       yield* tap(ctx, ctx.owner.personId, renew, "Let it renew");
 
       const answered = yield* cards(ctx);
-      const outcome = {
-        title: "Nothing was done",
-        text: "Accounts is turned off for this company, so nothing was done.",
-      };
+      const outcome = stale("Accounts is turned off for this company, so nothing was done.");
       assert.deepStrictEqual(
         {
           dueAt: (yield* ctx.records.get(ctx.orgId, milestone))?.dueAt,

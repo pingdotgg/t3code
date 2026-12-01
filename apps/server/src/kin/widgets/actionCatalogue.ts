@@ -37,6 +37,8 @@ import { retell } from "../pulse/KinPulse.ts";
 import { billPaidFactKey } from "../work/statements/debitBill.ts";
 import * as BillSenders from "../work/billMail/billSenders.ts";
 import { leaverShown, runLeaver } from "../people/leaver.ts";
+import { factCardShown } from "../pulse/factCards.ts";
+import { runFactCard } from "../pulse/factCardTaps.ts";
 import { LEAVER_OWNERS_ONLY } from "../work/deals.ts";
 import { KinRecords } from "../work/KinRecords.ts";
 import { homeCurrency } from "../work/companyProfile.ts";
@@ -108,10 +110,13 @@ import {
   type CardDraw,
   CardPlan,
   type CorrectPlan,
+  type DuePlan,
+  type FactCardPlan,
   type LeaverPlan,
   type InvoiceAmountPlan,
   type PaymentPlan,
   type RepaidPlan,
+  type WaitedPlan,
   RepaidUndoPlan,
   markStalePlan,
   sealPlans,
@@ -955,7 +960,117 @@ const leaverEntry = define({
   }),
 });
 
-const KIN_CARD_ENTRIES = [billSenderEntry, leaverEntry] as const;
+const factShown = (plan: FactCardPlan) => {
+  const shown = factCardShown(plan);
+  return { button: shown.label, line: shown.line };
+};
+/** The record a fact card's plan stands on, as its tap reads it (`factCardTaps.ts`). */
+const factRecord = Effect.fn("KinActionCatalogue.factRecord")(function* (
+  orgId: KinOrgId,
+  recordId: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [row] = yield* sql<{
+    state: string;
+    dueAt: number | null;
+    waitingKind: string | null;
+    waitingId: string | null;
+  }>`SELECT state, due_at AS "dueAt", waiting_on_kind AS "waitingKind",
+      waiting_on_id AS "waitingId"
+    FROM kin_records WHERE org_id = ${orgId} AND record_id = ${recordId}`;
+  return row;
+});
+const stillWaits = Effect.fn("KinActionCatalogue.stillWaits")(function* (
+  orgId: KinOrgId,
+  plan: WaitedPlan,
+) {
+  const row = yield* factRecord(orgId, plan.recordId);
+  return (
+    row?.state === "waiting" && row.waitingKind === "person" && row.waitingId === plan.personId
+  );
+});
+const stillDue = Effect.fn("KinActionCatalogue.stillDue")(function* (
+  orgId: KinOrgId,
+  plan: DuePlan,
+) {
+  const row = yield* factRecord(orgId, plan.recordId);
+  return row?.state === "open" && row.dueAt === plan.from;
+});
+/** Only the person Kin's card about a fact asks may answer it, as `runFactCard` holds. */
+const notTheirs = (ctx: TapCtx, plan: FactCardPlan) =>
+  ctx.tap.personId === plan.personId
+    ? Effect.void
+    : Effect.fail(notAllowed("Only the person this card asks can answer it."));
+/** A fact card's tap, as it always ran: every plan here has its outcome. */
+const runFact = (plan: FactCardPlan, ctx: TapCtx) =>
+  runFactCard(ctx.tap, plan, ctx.records).pipe(
+    Effect.map((outcome) => outcome ?? nothingDone(`${plan.key} changed since this was offered`)),
+  );
+
+const waitedEntry = define({
+  name: "facts.waited",
+  kind: "waited_answer",
+  protected: false,
+  tapper: "turn_people",
+  sealedBy: "host",
+  input: HostPlan,
+  shown: (plan: WaitedPlan) => factShown(plan),
+  prepare: Effect.fn("KinActionCatalogue.prepareWaited")(function* (
+    input: typeof HostPlan.Type,
+    ctx: HostCtx,
+  ) {
+    const plan = input.plan;
+    if (plan.kind !== "waited_answer") return yield* notTheKind();
+    if (!(yield* stillWaits(ctx.orgId, plan)))
+      return yield* refuse(`${plan.key} no longer waits on ${plan.personName}.`);
+    return { plan, ...factShown(plan) };
+  }),
+  check: Effect.fn("KinActionCatalogue.checkWaited")(function* (plan: WaitedPlan, ctx: TapCtx) {
+    yield* notTheirs(ctx, plan);
+    if (!(yield* stillWaits(ctx.tap.orgId, plan)))
+      return yield* stale(`${plan.key} no longer waits on you`);
+  }),
+  run: Effect.fn("KinActionCatalogue.runWaited")(function* (plan: WaitedPlan, ctx: TapCtx) {
+    return yield* runFact(plan, ctx);
+  }),
+});
+
+const dueEntry = (name: "facts.move_due" | "facts.keep_due", kind: DuePlan["kind"]) =>
+  define({
+    name,
+    kind,
+    protected: false,
+    tapper: "turn_people",
+    sealedBy: "host",
+    input: HostPlan,
+    shown: (plan: DuePlan) => factShown(plan),
+    prepare: Effect.fn("KinActionCatalogue.prepareDue")(function* (
+      input: typeof HostPlan.Type,
+      ctx: HostCtx,
+    ) {
+      const plan = input.plan;
+      if (plan.kind !== kind) return yield* notTheKind();
+      if (!(yield* stillDue(ctx.orgId, plan)))
+        return yield* refuse(`${plan.key} no longer needs a new date.`);
+      return { plan, ...factShown(plan) };
+    }),
+    check: Effect.fn("KinActionCatalogue.checkDue")(function* (plan: DuePlan, ctx: TapCtx) {
+      yield* notTheirs(ctx, plan);
+      if (!(yield* stillDue(ctx.tap.orgId, plan)))
+        return yield* stale(`${plan.key} or its tasks changed since this was offered`);
+    }),
+    run: Effect.fn("KinActionCatalogue.runDue")(function* (plan: DuePlan, ctx: TapCtx) {
+      return yield* runFact(plan, ctx);
+    }),
+  });
+
+const KIN_CARD_ENTRIES = [
+  billSenderEntry,
+  leaverEntry,
+  waitedEntry,
+  dueEntry("facts.move_due", "move_due"),
+  dueEntry("facts.keep_due", "keep_due"),
+] as const;
 
 /** What only an agent's live call can seal: its turn's own chat and writer go into the plan. */
 const liveCall = (ctx: AgentCtx) =>
