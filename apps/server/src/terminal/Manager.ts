@@ -2983,11 +2983,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
     const shellName = basenameForPlatform(candidate.shell, platform).toLowerCase();
     // A bash that links to Apple's /bin/bash is that bash; see withShellIntegration.
+    // The lookup gives the path the shell resolved to, so a bare "bash" is checked too.
+    // A path that can't be read in time counts as unknown and starts as before.
     const realShell =
-      platform === "darwin" && shellName === "bash" && path.isAbsolute(candidate.shell)
-        ? yield* fileSystem
-            .realPath(candidate.shell)
-            .pipe(Effect.orElseSucceed(() => candidate.shell))
+      platform === "darwin" && shellName === "bash"
+        ? yield* withShellPreparationTimeout(fileSystem.realPath(lookup.success)).pipe(
+            Effect.orElseSucceed(() => shellName),
+          )
         : candidate.shell;
     const shell =
       shellIntegration === null || platform === "win32"
