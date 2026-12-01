@@ -12,10 +12,10 @@ import {
 
 type QueueSubmit = ReturnType<typeof useSubmitAfterPreparingImages>;
 
-type DraftImagesStore = StoreApi<{ readonly ids: ReadonlyArray<string> }>;
+type DraftImagesStore = StoreApi<{ readonly ids: ReadonlyArray<string>; readonly answer: string }>;
 
 function createDraftImagesStore(): DraftImagesStore {
-  return createStore(() => ({ ids: [] }));
+  return createStore(() => ({ ids: [], answer: "" }));
 }
 
 // Mirrors ChatComposer: the send reads draft images that a later effect syncs from the store.
@@ -27,7 +27,13 @@ function Probe(props: {
   blocked?: boolean;
 }) {
   const draftImages = useStore(props.draftImagesStore, (state) => state.ids);
-  const queue = useSubmitAfterPreparingImages(props.targetKey, props.blocked, "", draftImages);
+  const answer = useStore(props.draftImagesStore, (state) => state.answer);
+  const queue = useSubmitAfterPreparingImages(
+    props.targetKey,
+    props.blocked ?? false,
+    answer,
+    draftImages,
+  );
   const { onCommit } = props;
   useEffect(() => {
     onCommit?.(draftImages);
@@ -174,7 +180,7 @@ it("keeps the draft unsent when image preparation fails", async () => {
   expect(submit).not.toHaveBeenCalled();
 });
 
-it("drops a waiting send when an attachment is added or a ready one removed", async () => {
+it("drops a waiting send when the answer changes, an attachment is added or a ready one removed", async () => {
   const target = "submit-after-preparing-attachments";
   using _store = { [Symbol.dispose]: () => cancelPreparingComposerImages(target) };
   const draftImagesStore = createDraftImagesStore();
@@ -192,6 +198,16 @@ it("drops a waiting send when an attachment is added or a ready one removed", as
     { router: false },
   );
   const submit = vi.fn();
+
+  await act(() => addPreparingComposerImages(target, [preparingImage("edited")]));
+  expect(queueSubmit?.(submit)).toBe(true);
+  await act(() => draftImagesStore.setState({ answer: "Change Header.tsx too" }));
+  await act(() => {
+    removePreparingComposerImages(target, new Set(["edited"]));
+    draftImagesStore.setState({ ids: ["ready", "edited"] });
+  });
+  expect(submit).not.toHaveBeenCalled();
+  draftImagesStore.setState({ ids: ["ready"] });
 
   await act(() => addPreparingComposerImages(target, [preparingImage("first")]));
   expect(queueSubmit?.(submit)).toBe(true);

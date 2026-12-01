@@ -34,11 +34,9 @@ import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "~/diffPanelStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import stylesheet from "~/index.css?inline";
-import { readAttachmentUpload } from "~/lib/attachmentUploadQueue";
 import { environmentContextRecord } from "~/lib/composerContextRecords";
 import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { usePromptStashStore } from "~/promptStashStore";
-import { questionAttachmentDraftId } from "~/questionAttachments";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -623,85 +621,6 @@ it.each(["new", "existing"] as const)(
     launch.release();
   },
 );
-
-it("keeps a revised question answer unsubmitted when its image finishes preparing", async () => {
-  const asking = threadWithQuestion("edit-held-answer", "Which file should change?");
-  const thread = {
-    ...asking,
-    items: asking.items.map((item) =>
-      item.type === "user_input_request"
-        ? {
-            ...item,
-            questions: item.questions.map((question) => ({
-              ...question,
-              allowCustomAnswer: true,
-              options: [],
-            })),
-          }
-        : item,
-    ),
-  };
-  using _environment = installFakeEnvironment([thread], {
-    acceptCommands: true,
-    holdCommand: (command) => command.type === "runtime-request.respond",
-  });
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
-  using _uploads = acceptAttachmentUploads();
-  const compressed = Promise.withResolvers<void>();
-  compression.gate = compressed.promise;
-  using _compression = { [Symbol.dispose]: () => (compression.gate = null) };
-
-  await expect.element(page.getByText("Which file should change?")).toBeVisible();
-  const editor = page.getByTestId("composer-editor");
-  await editor.click();
-  await insertText("Change Sidebar.tsx");
-  const clipboardData = new DataTransfer();
-  clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
-  editor
-    .element()
-    .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
-  await expect.element(page.getByText("Preparing", { exact: true })).toBeVisible();
-  await userEvent.keyboard("{Enter}");
-  await insertText(" and Header.tsx");
-  await expect.element(editor).toHaveTextContent("Change Sidebar.tsx and Header.tsx");
-
-  await act(() => compressed.resolve());
-  await expect.element(page.getByRole("button", { name: "Preview shot.png" })).toBeEnabled();
-  const target = questionAttachmentDraftId(
-    ENVIRONMENT_ID,
-    thread.id,
-    thread.runtimeRequests![0]!.id,
-    "choice",
-  );
-  await vi.waitFor(() => {
-    const image = useComposerDraftStore.getState().getComposerDraft(target)?.images[0];
-    expect(image && readAttachmentUpload(image.id)?.status).toBe("ready");
-  });
-  const responds = () =>
-    dispatchedCommands().filter((command) => command.type === "runtime-request.respond");
-  const submitEnabled = () =>
-    page
-      .getByRole("button", { name: /^Submit( answer)?$/ })
-      .elements()
-      .some((button) => button instanceof HTMLButtonElement && !button.disabled);
-  await vi.waitFor(() => expect(submitEnabled() || responds().length > 0).toBe(true));
-  await act(async () => {});
-  expect(responds().length > 0).toBe(false);
-  await userEvent.keyboard("{Enter}");
-  const answers = { choice: "Change Sidebar.tsx and Header.tsx" };
-  await vi.waitFor(() => expect(responds()).toEqual([expect.objectContaining({ answers })]));
-});
 
 it("a file picked after the phone composer collapses still attaches", async () => {
   const thread = threadWithHistory("thread-40993", 1);

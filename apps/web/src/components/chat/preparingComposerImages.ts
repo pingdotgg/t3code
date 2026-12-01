@@ -269,8 +269,6 @@ export function cancelPreparingComposerImages(targetKey: string): void {
   });
 }
 
-const NO_ATTACHMENT_IDS: ReadonlyArray<string> = [];
-
 /**
  * Holds a send made while the target still has images compressing, and runs it once they finish,
  * so the turn includes them. Returns false when nothing is compressing and the caller should send.
@@ -279,9 +277,9 @@ const NO_ATTACHMENT_IDS: ReadonlyArray<string> = [];
  */
 export function useSubmitAfterPreparingImages(
   targetKey: string,
-  blocked = false,
-  revision = "",
-  attachmentIds = NO_ATTACHMENT_IDS,
+  blocked: boolean,
+  revision: string,
+  attachmentIds: ReadonlyArray<string>,
 ) {
   const preparing = usePreparingComposerImages(targetKey);
   const pendingRef = useRef<{
