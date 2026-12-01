@@ -3541,7 +3541,14 @@ const make = Effect.gen(function* () {
       }
       case "text":
         if (typeof message.text === "string" && message.text.length > 0) {
-          const text = message.text.slice(0, 10_000).replace(/[\uD800-\uDBFF]$/, "");
+          let text = message.text;
+          if (text.length > 10_000) {
+            text = "";
+            for (const { segment } of dialogGraphemes.segment(message.text)) {
+              if (text.length + segment.length > 10_000) break;
+              text += segment;
+            }
+          }
           await session.send("Input.insertText", { text });
         }
         return;
