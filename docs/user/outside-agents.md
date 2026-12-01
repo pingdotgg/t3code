@@ -81,6 +81,9 @@ management, user questions, model selection, interruptions, organization and
 observation. It excludes authentication management and tools requiring an active
 agent turn. No OAuth approval or exported bearer credential is needed.
 
-A failed or disconnected mutation has an uncertain outcome. Reconcile using its
-original request identity and observed thread state; never switch transports or
-resubmit under a new identity. The CLI does not retry a mutation.
+A failed or disconnected mutation has an uncertain outcome. Observe the original
+thread before deciding what happened; never switch transports or blindly resend.
+Native retry keys are scoped to the short-lived MCP session, so the same key in
+a later CLI invocation does not establish deduplication. Automation spanning CLI
+invocations must retain durable command receipts and refuse uncertain replays.
+The CLI does not retry a mutation.
