@@ -454,12 +454,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       function* (creditId) {
         const current = yield* snapshot.getSnapshot;
         const credits = current.usageLimits?.resetCredits;
-        const grantId =
-          creditId === undefined
-            ? credits?.nextCreditId
-            : credits?.options?.some((option) => option.creditId === creditId)
-              ? creditId
-              : undefined;
+        const option = (credits?.bankedOptions ?? credits?.options)?.find(
+          (candidate) => candidate.creditId === creditId,
+        );
+        if (option?.usableNow === false) return "nothingToReset" as const;
+        const grantId = creditId === undefined ? credits?.nextCreditId : option?.creditId;
         if (!grantId || !current.version) return "noCredit" as const;
         const version = current.version;
         return yield* resetCreditCoordinator.redeem(

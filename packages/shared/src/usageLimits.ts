@@ -11,6 +11,7 @@ import {
   isProviderAvailable,
   PROVIDER_DISPLAY_NAMES,
   type ServerProvider,
+  type ServerProviderResetCredits,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
   type UsageLimitSourceAccount,
@@ -805,14 +806,22 @@ function paceOfShares(usedPercent: number, elapsed: number): LimitPace {
   return "on";
 }
 
-/** One redeemable reset as clients offer it; `input` already names the chosen credit. */
+/** One reset option with its pinned redemption input. */
 export interface ResetCreditChoice {
   readonly key: string;
   readonly summary: string;
   readonly actionLabel: string;
   readonly confirmDescription: string;
-  readonly availableCount: number;
+  readonly canUse: boolean;
   readonly input: ProviderConsumeResetCreditInput;
+}
+
+export function bankedResetCreditCount(credits: ServerProviderResetCredits | undefined): number {
+  return (
+    credits?.bankedOptions?.reduce((count, option) => count + option.availableCount, 0) ??
+    credits?.availableCount ??
+    0
+  );
 }
 
 export type ResetCountdown =

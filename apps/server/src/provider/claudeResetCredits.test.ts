@@ -38,7 +38,7 @@ const respond = (status: number, body: unknown) =>
 const refuseRequests = HttpClient.make(() => Effect.die("must not send a request"));
 
 describe("claudeResetCreditsToContract", () => {
-  it("counts live grants and pins the next usable one", () => {
+  it("counts banked grants, waiting ones too, and pins the next usable one", () => {
     expect(
       ClaudeResetCredits.claudeResetCreditsToContract(
         {
@@ -58,17 +58,18 @@ describe("claudeResetCreditsToContract", () => {
         },
         NOW,
       ),
-    ).toEqual({
+    ).toMatchObject({
       availableCount: 2,
       nextCreditId: "grant_a",
       nextExpiresAt: "2026-10-01T00:00:00.000Z",
-      options: [
-        expect.objectContaining({
+      bankedOptions: [
+        {
           creditId: "grant_a",
           label: "Full reset",
-          availableCount: 2,
+          description: expect.any(String),
+          availableCount: 5,
           expiresAt: "2026-10-01T00:00:00.000Z",
-        }),
+        },
       ],
     });
   });
@@ -79,6 +80,7 @@ describe("claudeResetCreditsToContract", () => {
         eligible: true,
         next_grant_id: "weekly_a",
         grants: [
+          grant({ id: "weekly_waiting", clears: ["seven_day"], usable_now: false }),
           grant({ id: "weekly_a", clears: ["seven_day"], ends_at: "2026-12-10T22:00:00Z" }),
           grant({
             id: "fable_a",
@@ -94,31 +96,39 @@ describe("claudeResetCreditsToContract", () => {
       NOW,
     );
     expect(
-      credits?.options?.map(({ creditId, label, availableCount }) => [
+      credits?.bankedOptions?.map(({ creditId, label, availableCount }) => [
         creditId,
         label,
         availableCount,
       ]),
     ).toEqual([
       ["session_a", "5-hour reset", 1],
-      ["weekly_a", "Weekly reset", 1],
+      ["weekly_a", "Weekly reset", 2],
       ["fable_a", "Fable reset", 2],
     ]);
     expect(credits).toMatchObject({ availableCount: 4, nextCreditId: "weekly_a" });
   });
 
-  it("offers nothing to redeem without a usable next grant or an eligible account", () => {
+  it("lists banked grants without a default and omits ineligible accounts", () => {
+    const waiting = {
+      availableCount: 0,
+      bankedOptions: [expect.objectContaining({ creditId: "grant_a", usableNow: false })],
+    };
     expect(
       ClaudeResetCredits.claudeResetCreditsToContract(
         { eligible: true, next_grant_id: "grant_a", grants: [grant({ usable_now: false })] },
         NOW,
       ),
-    ).toEqual({ availableCount: 0 });
+    ).toEqual(waiting);
     expect(
       ClaudeResetCredits.claudeResetCreditsToContract({ eligible: true, grants: [grant({})] }, NOW),
     ).toEqual({
       availableCount: 0,
+      bankedOptions: [expect.objectContaining({ creditId: "grant_a", availableCount: 1 })],
     });
+    expect(
+      ClaudeResetCredits.claudeResetCreditsToContract({ eligible: true, grants: [] }, NOW),
+    ).toEqual({ availableCount: 0 });
     expect(
       ClaudeResetCredits.claudeResetCreditsToContract(
         { eligible: false, grants: [grant({})] },
