@@ -2341,24 +2341,40 @@ export default function ChatView(props: ChatViewProps) {
       return;
     }
     let frame: number | null = null;
+    // A webview or iframe takes focus out of this window, so its return arrives as a window focus.
+    let leftForEmbeddedPage = false;
+    const onWindowBlur = () => {
+      if (frame !== null) window.cancelAnimationFrame(frame);
+      frame = null;
+      const tagName = document.activeElement?.tagName;
+      leftForEmbeddedPage = tagName === "WEBVIEW" || tagName === "IFRAME";
+    };
     const onWindowFocus = () => {
       if (frame !== null) window.cancelAnimationFrame(frame);
       // Wait an extra frame after window focus so the composer treats focus as an expansion request.
       frame = window.requestAnimationFrame(() => {
         frame = window.requestAnimationFrame(() => {
           frame = null;
+          const returningFromEmbeddedPage = leftForEmbeddedPage;
+          leftForEmbeddedPage = false;
           if (document.querySelector("[data-mcp-app-fullscreen]") !== null) return;
           if (
             !isInSideChatPane(document.activeElement) &&
-            shouldRefocusComposerOnWindowFocus(document.activeElement, document.getSelection())
+            shouldRefocusComposerOnWindowFocus(
+              document.activeElement,
+              document.getSelection(),
+              returningFromEmbeddedPage,
+            )
           ) {
             focusComposerStable();
           }
         });
       });
     };
+    window.addEventListener("blur", onWindowBlur);
     window.addEventListener("focus", onWindowFocus);
     return () => {
+      window.removeEventListener("blur", onWindowBlur);
       window.removeEventListener("focus", onWindowFocus);
       if (frame !== null) window.cancelAnimationFrame(frame);
     };
