@@ -209,6 +209,8 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<PullRequestSummary, PullRequestError>;
     /** Whether the reference's host batches summary reads; false when it cannot be resolved. */
     readonly batchesReads: (input: PullRequestRef) => Effect.Effect<boolean>;
+    /** Whether the reference's host checks review comment lines itself; false when unresolved. */
+    readonly checksReviewLines: (input: PullRequestRef) => Effect.Effect<boolean>;
     readonly stack: (
       input: PullRequestRef,
       options?: {
@@ -3314,6 +3316,16 @@ export const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
 
+  const checksReviewLines: PullRequestService["Service"]["checksReviewLines"] = Effect.fn(
+    "PullRequestService.checksReviewLines",
+  )(
+    function* (input) {
+      const project = yield* requireProject(input);
+      return project.api.capabilities.review.checksLines === true;
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   const stack: PullRequestService["Service"]["stack"] = (input, options) =>
     options?.bypassCache === true
       ? stackUncached(input, options)
@@ -4305,6 +4317,7 @@ export const make = Effect.gen(function* () {
     }),
     summary: credentialCached(summary),
     batchesReads,
+    checksReviewLines,
     stack: credentialCached(stack),
     subscribeMerges: PubSub.subscribe(mergedPullRequests).pipe(
       Effect.map((subscription) => Stream.fromSubscription(subscription)),

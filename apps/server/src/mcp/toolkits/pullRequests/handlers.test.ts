@@ -214,6 +214,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
     }),
     Layer.mock(PullRequestService.PullRequestService)({
       addressedProject: () => Effect.succeed(project ?? undefined),
+      checksReviewLines: () => Effect.succeed(false),
       ...options.pullRequests,
     }),
     Layer.mock(GitManager.GitManager)({
@@ -2235,6 +2236,95 @@ describe("source control tools", () => {
         .pipe(Effect.flip);
       expect(startError.message).toContain("b.ts line 2 (new side) is not in this PR's diff");
       expect(reviews).toHaveLength(1);
+    }),
+  );
+
+  it.effect("reads the diff until it places a comment on a late page", () =>
+    Effect.gen(function* () {
+      const reviews: Array<PullRequestSubmitReviewInput> = [];
+      const lastPage = 12;
+      const harness = yield* makeHarness({
+        thread: branchThread,
+        pullRequests: {
+          diff: (input) => {
+            const page = Number(input.cursor ?? "1");
+            const file = `f${page}.ts`;
+            return Effect.succeed({
+              patch: `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -1,1 +1,1 @@\n-old\n+new\n`,
+              truncated: false,
+              nextCursor: page === lastPage ? null : String(page + 1),
+            });
+          },
+          submitReview: (input) => Effect.sync(() => void reviews.push(input)),
+        },
+      });
+      yield* harness.call("pull_request_review", {
+        verdict: "comment",
+        comments: [{ path: `f${lastPage}.ts`, line: 1, body: "Late." }],
+      });
+      expect(reviews[0]?.comments).toMatchObject([
+        { path: `f${lastPage}.ts`, position: { kind: "added", newLine: 1 } },
+      ]);
+    }),
+  );
+
+  it.effect("sends line comments unread when the host checks lines itself", () =>
+    Effect.gen(function* () {
+      const reviews: Array<PullRequestSubmitReviewInput> = [];
+      const diffReads: Array<string | undefined> = [];
+      const harness = yield* makeHarness({
+        thread: branchThread,
+        pullRequests: {
+          checksReviewLines: () => Effect.succeed(true),
+          diff: (input) =>
+            Effect.sync(() => {
+              diffReads.push(input.cursor);
+              return {
+                patch:
+                  "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,1 +1,1 @@\n-old\n+new\n",
+                truncated: false,
+                nextCursor: null,
+              };
+            }),
+          submitReview: (input) =>
+            input.comments.some((comment) => comment.path === "gone.ts")
+              ? Effect.fail(
+                  new PullRequestOperationError({
+                    operation: "submitReview",
+                    detail: "Unprocessable Entity.",
+                  }),
+                )
+              : Effect.sync(() => void reviews.push(input)),
+        },
+      });
+      // A file past any diff page the tool could read still takes a comment.
+      yield* harness.call("pull_request_review", {
+        verdict: "comment",
+        comments: [
+          { path: "late.ts", line: 12, startLine: 10, body: "Range." },
+          { path: "late.ts", line: 3, side: "old", body: "Removed." },
+        ],
+      });
+      expect(diffReads).toEqual([]);
+      expect(reviews[0]?.comments).toEqual([
+        {
+          path: "late.ts",
+          position: { kind: "added", newLine: 12 },
+          startPosition: { kind: "added", newLine: 10 },
+          body: "Range.",
+        },
+        { path: "late.ts", position: { kind: "deleted", oldLine: 3 }, body: "Removed." },
+      ]);
+
+      // When the host refuses, the diff names the line it could not place.
+      const error = yield* harness
+        .call("pull_request_review", {
+          verdict: "comment",
+          comments: [{ path: "gone.ts", line: 4, body: "Here?" }],
+        })
+        .pipe(Effect.flip);
+      expect(error.message).toContain("gone.ts line 4 (new side) is not in this PR's diff");
+      expect(diffReads).toEqual([undefined]);
     }),
   );
 
