@@ -21,6 +21,7 @@ import {
   sanitizeNewRefName,
   shouldIncludeBranchPickerItem,
   isBranchHoldCurrent,
+  offersWorkspaceModes,
   toBranchActionErrorMessage,
 } from "./BranchToolbar.logic";
 
@@ -138,6 +139,19 @@ describe("resolveEffectiveEnvMode", () => {
   });
 });
 
+describe("offersWorkspaceModes", () => {
+  it("offers worktrees from a repository or tracked repositories, never in No project", () => {
+    const folder = { isScratchProject: false, isGitRepo: false, tracksGitRepositories: false };
+    expect(offersWorkspaceModes(folder)).toBe(false);
+    expect(offersWorkspaceModes({ ...folder, isGitRepo: true })).toBe(true);
+    expect(offersWorkspaceModes({ ...folder, tracksGitRepositories: true })).toBe(true);
+    // Git status assumes a repository until it loads.
+    expect(offersWorkspaceModes({ ...folder, isScratchProject: true, isGitRepo: true })).toBe(
+      false,
+    );
+  });
+});
+
 describe("resolveLockedWorkspaceLabel", () => {
   it.each([
     ["/home/me/.t3/worktrees/app/t3-ff466c42", "t3-ff466c42"],
@@ -152,6 +166,12 @@ describe("deriveLocalBranchNameFromRemoteRef", () => {
   it("supports remote names that contain slashes", () => {
     expect(deriveLocalBranchNameFromRemoteRef("my-org/upstream/feature/demo")).toBe(
       "upstream/feature/demo",
+    );
+  });
+
+  it("strips the whole remote name when it is known", () => {
+    expect(deriveLocalBranchNameFromRemoteRef("team/origin/feature", "team/origin")).toBe(
+      "feature",
     );
   });
 });
@@ -423,6 +443,9 @@ describe("sanitizeNewRefName", () => {
   it("preserves whitespace that git accepts", () => {
     expect(sanitizeNewRefName("new\u00a0branch")).toBe("new\u00a0branch");
     expect(sanitizeNewRefName("new\u2009branch")).toBe("new\u2009branch");
+    expect(sanitizeNewRefName("\u00a0topic\u3000")).toBe("\u00a0topic\u3000");
+    expect(sanitizeNewRefName(" \t\u3000topic\u00a0\n ")).toBe("\u3000topic\u00a0");
+    expect(sanitizeNewRefName("\u3000")).toBe("\u3000");
   });
 
   it("does not collapse dashes the user typed", () => {

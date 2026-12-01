@@ -15,6 +15,9 @@ describe("trackedFolderDisplayPath", () => {
 });
 
 describe("resolveTrackedFolderInput", () => {
+  const overflowingPath = `/srv/${"a".repeat(127)}🚀`;
+  const paddedPath = `/srv/${" ".repeat(127)}🚀`;
+
   it.each([
     [
       "an absolute path that is not listed",
@@ -36,6 +39,16 @@ describe("resolveTrackedFolderInput", () => {
       { path: "/home/me/code/tools", name: "tools" },
     ],
     [
+      "an emoji crossing the name limit",
+      { query: overflowingPath, listedDirectoryPath: null, exactEntryPath: null },
+      { path: overflowingPath, name: "a".repeat(127) },
+    ],
+    [
+      "an emoji after leading whitespace at the name limit",
+      { query: paddedPath, listedDirectoryPath: null, exactEntryPath: null },
+      { path: paddedPath, name: "🚀" },
+    ],
+    [
       "a directory name longer than a folder name may be",
       {
         query: `/srv/${"n".repeat(127)} ${"x".repeat(40)}`,
@@ -45,12 +58,28 @@ describe("resolveTrackedFolderInput", () => {
       { path: `/srv/${"n".repeat(127)} ${"x".repeat(40)}`, name: "n".repeat(127) },
     ],
   ])("resolves %s", (_label, input, expected) => {
-    expect(resolveTrackedFolderInput(input)).toEqual(expected);
+    expect(resolveTrackedFolderInput({ platform: "linux", ...input })).toEqual(expected);
+  });
+
+  it("resolves dot segments of a typed path so the folder is not named ..", () => {
+    expect(
+      resolveTrackedFolderInput({
+        query: "/srv/repos/tools/..",
+        listedDirectoryPath: null,
+        exactEntryPath: null,
+        platform: "linux",
+      }),
+    ).toEqual({ path: "/srv/repos", name: "repos" });
   });
 
   it.each(["", "   ", "~/code/too", "relative/path"])("rejects %j without a listing", (query) => {
     expect(
-      resolveTrackedFolderInput({ query, listedDirectoryPath: null, exactEntryPath: null }),
+      resolveTrackedFolderInput({
+        query,
+        listedDirectoryPath: null,
+        exactEntryPath: null,
+        platform: "linux",
+      }),
     ).toBeNull();
   });
 });
