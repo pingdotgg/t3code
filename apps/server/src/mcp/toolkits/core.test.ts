@@ -1763,6 +1763,7 @@ it.effect("course_prepare starts a standalone prep thread and sends nothing to t
   const requests: unknown[] = [];
   const sent: unknown[] = [];
   const recordedAtCreate: ThreadId[][] = [];
+  let sendFailure: OrchestratorMcpFailure | undefined;
   let providerOffersAuto = true;
   let courses: CourseService.CourseService["Service"] | undefined;
   return Effect.gen(function* () {
@@ -1823,6 +1824,16 @@ it.effect("course_prepare starts a standalone prep thread and sends nothing to t
       },
     ]);
     expect((yield* service.get({ id: course.id })).prepThreadIds).toHaveLength(1);
+    // A failure that may come after the send never starts a second prep thread.
+    sendFailure = new OrchestratorMcpFailure({ code: "orchestration_error", message: "load" });
+    expect((yield* callAs("course_prepare", { units: [1] })).isError).toBe(true);
+    expect((yield* service.get({ id: course.id })).prepThreadIds).toHaveLength(1);
+    // An archived prep thread is replaced.
+    sendFailure = new OrchestratorMcpFailure({ code: "thread_not_sendable", message: "archived" });
+    yield* TestClock.adjust("1 second");
+    expect((yield* callAs("course_prepare", { units: [1] })).isError).not.toBe(true);
+    expect((yield* service.get({ id: course.id })).prepThreadIds).toHaveLength(2);
+    sendFailure = undefined;
     const runtimeThreadId = ThreadId.make("runtime-course-thread");
     const runtimeCourse = yield* service.add({
       lessonThreadId: runtimeThreadId,
@@ -1980,10 +1991,12 @@ it.effect("course_prepare starts a standalone prep thread and sends nothing to t
         Layer.provide(
           Layer.mock(OrchestratorMcpService.OrchestratorMcpService)({
             sendToThread: (_scope, input) =>
-              Effect.sync(() => {
-                sent.push(input);
-                return {} as never;
-              }),
+              sendFailure
+                ? Effect.fail(sendFailure)
+                : Effect.sync(() => {
+                    sent.push(input);
+                    return {} as never;
+                  }),
             createThreads: (scope, input) =>
               Effect.gen(function* () {
                 if (!providerOffersAuto && input.threads[0]?.runtimeMode === "auto")

@@ -349,7 +349,12 @@ const handlers = {
               })
               .pipe(
                 Effect.as(true),
-                Effect.orElseSucceed(() => false),
+                // Only a deleted or archived prep thread gets replaced; other failures may have sent.
+                Effect.catchIf(
+                  (error) =>
+                    error.code === "thread_not_found" || error.code === "thread_not_sendable",
+                  () => Effect.succeed(false),
+                ),
               );
       if (!sentToExisting) {
         const prepThreadId = OrchestratorMcpService.stableThreadId({

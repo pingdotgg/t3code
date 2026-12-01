@@ -4922,6 +4922,22 @@ it.effect("redacts completed course answers and prep reasoning", () =>
             output: { references: [{ answers: "30 N" }], closedCardItemId: "card-1" },
           },
         } as ProviderAdapter.ProviderAdapterV2Event,
+        {
+          type: "turn_item.updated",
+          driver,
+          turnItem: {
+            ...makeLinkedChildTurnItemFixture({ ids, driver, type: "command_execution" }),
+            id: TurnItemId.make(`${ids.itemId}:reference`),
+            threadId: ids.threadId,
+            runId: ids.runId,
+            nodeId: ids.rootNodeId,
+            status: "completed",
+            type: "dynamic_tool",
+            toolName: "mcp__t3-code__course_reference_fetch",
+            input: { url: "https://acme.example/pset-1.pdf" },
+            output: { text: "Problem 1 solution: 30 N" },
+          },
+        } as ProviderAdapter.ProviderAdapterV2Event,
         rootTerminalEvent(ids, "completed"),
       ],
       {
@@ -4943,6 +4959,7 @@ it.effect("redacts completed course answers and prep reasoning", () =>
     assert.deepEqual(yield* Ref.get(observed), [
       "",
       { output: { closedCardItemId: "card-1" }, input: { pset: 1 } },
+      { output: null, input: { url: "https://acme.example/pset-1.pdf" } },
     ]);
   }),
 );
