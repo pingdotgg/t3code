@@ -512,7 +512,9 @@ layer("BitbucketPullRequestApi.layer", (it) => {
   it.effect("searches every members page once for a requested reviewer", () =>
     Effect.gen(function* () {
       const next = "https://api.bitbucket.org/2.0/workspaces/acme/members?pagelen=50&page=2";
-      const viewer = Effect.succeed(response(JSON.stringify({ nickname: "bilal" })));
+      const viewer = Effect.succeed(
+        response(JSON.stringify({ nickname: "bilal", account_id: "557058:bilal" })),
+      );
       mockedRequest
         .mockReturnValueOnce(Effect.succeed(response(pullRequestJson({}))))
         .mockReturnValueOnce(viewer)

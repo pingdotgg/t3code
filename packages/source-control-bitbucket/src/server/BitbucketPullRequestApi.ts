@@ -37,6 +37,7 @@ import {
   decodePullRequestPageJson,
   decodeRepositoryPermissionJson,
   decodeStatusesJson,
+  decodeViewerAccountJson,
   decodeViewerJson,
   decodeWorkspaceMembersJson,
   type BitbucketDiffStat,
@@ -546,19 +547,22 @@ export const make = Effect.gen(function* () {
   const membersUrl = (workspace: string) =>
     `/workspaces/${encodeURIComponent(workspace)}/members?pagelen=${MAX_PAGE_SIZE}`;
 
-  const viewer = Effect.suspend(() => bitbucket.request({ method: "GET", url: "/user" })).pipe(
-    Effect.flatMap((response): Effect.Effect<string, BitbucketPullRequestApiError> => {
-      const decoded = decodeViewerJson(response.body);
-      if (!Result.isSuccess(decoded)) {
-        return Effect.fail(
-          new BitbucketPullRequestReadError({ operation: "getViewer", cause: decoded.failure }),
-        );
-      }
-      return decoded.success === null
-        ? Effect.fail(new BitbucketViewerUnavailableError())
-        : Effect.succeed(decoded.success);
-    }),
-  );
+  const readViewer = (decode: typeof decodeViewerJson) =>
+    Effect.suspend(() => bitbucket.request({ method: "GET", url: "/user" })).pipe(
+      Effect.flatMap((response): Effect.Effect<string, BitbucketPullRequestApiError> => {
+        const decoded = decode(response.body);
+        if (!Result.isSuccess(decoded)) {
+          return Effect.fail(
+            new BitbucketPullRequestReadError({ operation: "getViewer", cause: decoded.failure }),
+          );
+        }
+        return decoded.success === null
+          ? Effect.fail(new BitbucketViewerUnavailableError())
+          : Effect.succeed(decoded.success);
+      }),
+    );
+  const viewer = readViewer(decodeViewerJson);
+  const viewerAccount = readViewer(decodeViewerAccountJson);
 
   const allMembers = (workspace: string) =>
     itemPages({
@@ -727,7 +731,7 @@ export const make = Effect.gen(function* () {
                     url: membersUrl(workspace),
                     decode: decodeWorkspaceMembersJson,
                   })
-                : viewer.pipe(
+                : viewerAccount.pipe(
                     Effect.matchEffect({
                       // Without an account to key the cache by, walk uncached.
                       onFailure: () => allMembers(workspace),
