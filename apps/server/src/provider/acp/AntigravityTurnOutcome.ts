@@ -273,7 +273,8 @@ const turnFailure = Effect.fnUntraced(function* (
   }
   const [, httpStatus, message, status] = apiError;
   const rateLimited = httpStatus === "429" || status === "RESOURCE_EXHAUSTED";
-  // A prior reply from this model lets a follow-up recover even if its first request failed.
+  // A 404 before the model answered is an unknown or unentitled model, unless an earlier reply in
+  // this session came from the same model; after it answered, a transient edge error.
   const transientNotFound =
     httpStatus === "404" && (step?.reachedModel === true || (yield* priorReplyMatchesModel));
   const failure = makeProviderFailure({

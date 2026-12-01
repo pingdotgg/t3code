@@ -1507,6 +1507,7 @@ async function readLastTranscriptLine(
 
 /**
  * The latest model in the `transcript.jsonl` tail, bounded by the given step or the current prompt.
+ * agy reports the model it ran only there, not over ACP.
  */
 export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedModel")(
   function* (input: {
