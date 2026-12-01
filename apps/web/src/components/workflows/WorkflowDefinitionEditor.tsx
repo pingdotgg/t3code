@@ -154,9 +154,8 @@ function Surface({
   }, []);
   const [seenRevision, setSeenRevision] = useState(revision);
   const editorRef = useRef<DefinitionEditor | null>(null);
-  // The editor can normalize mixed line endings even when Undo restores the original text.
-  const normalizedBaseline = normalizeLineBreaks(baseline);
-  const dirty = edited !== null && normalizeLineBreaks(edited) !== normalizedBaseline;
+  // The editor keeps line breaks as `\n`, so Undo can bring back a file's `\r\n` as `\n`.
+  const dirty = edited !== null && normalizeLineBreaks(edited) !== normalizeLineBreaks(baseline);
   const adopt = () => {
     setBaseline(source);
     setShown(fileOf(path, source, revision));
@@ -325,12 +324,10 @@ function Surface({
             editorOptions={editorOptions}
             onEditChange={({ file }) => {
               // Undoing every edit over a change on disk leaves nothing of the person's own, so
-              // the editor takes up the file as it is now.
-              if (stale && !saving && normalizeLineBreaks(file.contents) === normalizedBaseline) {
-                adopt();
-              } else {
-                setEdited(file.contents);
-              }
+              // the editor takes up the file as it is now. The editor keeps line breaks as `\n`.
+              const undone = normalizeLineBreaks(file.contents) === normalizeLineBreaks(baseline);
+              if (stale && !saving && undone) adopt();
+              else setEdited(file.contents);
             }}
             options={{
               disableFileHeader: true,
