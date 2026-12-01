@@ -40,6 +40,20 @@ describe("the pane beside a run", () => {
     expect(readWorkflowPane("nope", 0)).toEqual({});
   });
 
+  it.each([
+    ["skips an earlier duplicate", [issue, issue, pullRequest, transcript], 2, pullRequest],
+    ["selects the retained copy of a duplicate", [issue, issue, pullRequest], 1, issue],
+    [
+      "falls back when the selected tab is blank",
+      [{ thread: " " }, issue, pullRequest],
+      0,
+      pullRequest,
+    ],
+  ])("%s when opening a link", (_description, pane, tab, expected) => {
+    const raw: Record<string, unknown> = defaultParseSearch(defaultStringifySearch({ pane, tab }));
+    expect(activeWorkflowPaneTab(readWorkflowPane(raw.pane, raw.tab))).toEqual(expected);
+  });
+
   it("reads back a web address subject longer than a short id", () => {
     const url = { kind: "url", key: `https://example.com/?q=${"x".repeat(400)}` };
     const raw: Record<string, unknown> = defaultParseSearch(
