@@ -39,6 +39,16 @@ export interface SearchRange {
 const fieldCache = new Map<string, SearchField>();
 const FIELD_CACHE_LIMIT = 100_000;
 
+// Letters with a stroke or no dot do not decompose, so NFKD leaves them; each has one plain look-alike.
+const STROKE_LETTERS: Readonly<Record<string, string>> = {
+  ł: "l",
+  ø: "o",
+  đ: "d",
+  ð: "d",
+  ħ: "h",
+  ı: "i",
+};
+
 function foldCharacter(character: string): string {
   // A typed straight apostrophe finds a curly one: iOS keyboards type "’".
   return character
@@ -46,7 +56,8 @@ function foldCharacter(character: string): string {
     .replace(COMBINING_MARKS, "")
     .toLowerCase()
     .replace("ς", "σ")
-    .replace(/[‘’]/, "'");
+    .replace(/[‘’]/, "'")
+    .replace(/[łøđðħı]/, (letter) => STROKE_LETTERS[letter]!);
 }
 
 /**
