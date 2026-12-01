@@ -516,6 +516,40 @@ describe("provider projection", () => {
       );
     }
   });
+
+  it("keeps inline-code context link examples literal while projecting prose references", () => {
+    const link = "[example](t3-context://v1/file/demo)";
+    const inline = `Show the literal syntax: \`${link}\``;
+    expect(projectComposerContextForProvider({ text: inline, records: [] })).toBe(inline);
+    expect(projectComposerContextForProvider({ text: `${inline} ${link}`, records: [] })).toBe(
+      `${inline} [File: example; ref=demo]\n\n<t3_context version="1">\n<context kind="file" id="demo" unavailable="true"/>\n</t3_context>`,
+    );
+    // A backtick in a chip's own label can pair with one outside it without hiding the chip.
+    for (const [text, marker] of [
+      ["[a`b](t3-context://v1/file/demo) then `c`", "[File: a`b; ref=demo] then `c`"],
+      [
+        "Review `unfinished [draft`notes.md](t3-context://v1/file/demo) please",
+        "Review `unfinished [File: draft`notes.md; ref=demo] please",
+      ],
+    ] as const) {
+      expect(projectComposerContextForProvider({ text, records: [] }).split("\n")[0]).toBe(marker);
+    }
+    // A chip the user wrapped in backticks still carries its attached record.
+    const chip = projectComposerContextForProvider({
+      text: inline,
+      records: [
+        {
+          version: 1,
+          kind: "mention",
+          contextId: ctx("demo"),
+          label: "example",
+          path: "src/example.ts",
+        },
+      ],
+    });
+    expect(chip).toContain("`[Mention: example; ref=demo]`");
+    expect(chip).toContain("path: src/example.ts");
+  });
 });
 
 describe("threadContextsOutsideEnvironment", () => {
