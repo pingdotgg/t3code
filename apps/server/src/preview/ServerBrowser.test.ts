@@ -3092,6 +3092,7 @@ it.live("a click on a native select offers its options to the viewer and takes i
       const { viewer, click, output, evaluate } = yield* realSelectPage(
         `<select style="position: absolute; left: 40px; top: 60px; width: 200px; height: 30px">
           <option>One</option><option disabled>Two</option><option selected>Three</option>
+          <option>${"a".repeat(149)}😀</option>
         </select>
         <script>
           for (const type of ["input", "change"])
@@ -3110,6 +3111,7 @@ it.live("a click on a native select offers its options to the viewer and takes i
             { label: "One", disabled: false },
             { label: "Two", disabled: true },
             { label: "Three", disabled: false },
+            { label: "a".repeat(149), disabled: false },
           ],
           selectedIndex: 2,
           x: 40,

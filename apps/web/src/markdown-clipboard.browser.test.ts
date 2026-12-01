@@ -95,6 +95,32 @@ describe("restoring pasted Markdown links", () => {
   });
 });
 
+describe("copying rendered Markdown links", () => {
+  it.each(["Guide", "https://example.com/?q=&amp;copy;"])(
+    "round trips literal entity names in the destination of %s",
+    (label) => {
+      const container = document.createElement("div");
+      container.innerHTML = `<p>See <a href="https://example.com/?q=&amp;copy;">${label}</a> now</p>`;
+      const range = document.createRange();
+      range.selectNodeContents(container.firstChild!);
+      const paragraph = markdownTree(serializeRenderedMarkdownFragment(range.cloneContents()))
+        .children[0];
+      expect(paragraph).toMatchObject({
+        tagName: "p",
+        children: [
+          { type: "text", value: "See " },
+          {
+            tagName: "a",
+            properties: { href: "https://example.com/?q=&copy;" },
+            children: [{ type: "text", value: container.querySelector("a")!.textContent }],
+          },
+          { type: "text", value: " now" },
+        ],
+      });
+    },
+  );
+});
+
 describe("copying rendered Markdown tables", () => {
   it("copies footer rows last, as the table draws them, when tfoot precedes tbody", () => {
     const table = document.createElement("table");

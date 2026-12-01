@@ -219,6 +219,38 @@ describe("parseElicitationForm", () => {
     );
     assert.isUndefined(form.content({ extras: "true", tier: "pro" }));
   });
+
+  it("omits a skipped optional text field that cannot be empty", () => {
+    const form = parseElicitationForm(
+      {
+        type: "object",
+        properties: {
+          nickname: { type: "string", minLength: 1, default: "guest" },
+          note: { type: "string" },
+        },
+      },
+      "Who are you?",
+    );
+    assert(form !== undefined);
+    assert.deepStrictEqual(form.content({ nickname: "", note: "" }), { note: "" });
+    assert.deepStrictEqual(form.content({ nickname: "sam", note: "" }), {
+      nickname: "sam",
+      note: "",
+    });
+
+    const withCompanion = parseElicitationForm(
+      {
+        type: "object",
+        properties: {
+          q0: { type: "string", enum: ["Yes", "No"] },
+          q0__other: { type: "string", minLength: 1 },
+        },
+      },
+      "Proceed?",
+    );
+    assert(withCompanion !== undefined);
+    assert.deepStrictEqual(withCompanion.content({ q0: "" }), {});
+  });
 });
 
 describe("withOptionalChoices", () => {

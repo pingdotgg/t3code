@@ -205,7 +205,28 @@ function isJxa(args: ReadonlyArray<Word>): boolean {
 
 const PROGRAM_WRAPPERS: Record<string, ReadonlySet<string>> = {
   env: new Set(["-u", "--unset", "-C", "--chdir"]),
-  sudo: new Set(["-u", "--user", "-g", "--group", "-C", "-D", "--chdir"]),
+  sudo: new Set([
+    "-u",
+    "--user",
+    "-g",
+    "--group",
+    "-C",
+    "--close-from",
+    "-D",
+    "--chdir",
+    "-p",
+    "--prompt",
+    "-h",
+    "--host",
+    "-r",
+    "--role",
+    "-t",
+    "--type",
+    "-T",
+    "--command-timeout",
+    "-R",
+    "--chroot",
+  ]),
   nice: new Set(["-n", "--adjustment"]),
   nohup: new Set(),
   exec: new Set(["-a"]),
@@ -338,7 +359,7 @@ function programIndex(words: ReadonlyArray<Word>): number {
           (valueOptions.has(value) ||
             (isTimeout && /^-[fpv]*[ks]$/u.test(value)) ||
             (name === "env" && /^-[i0v]+[uC]$/u.test(value)) ||
-            (name === "sudo" && /^-[ABEHKPSVbiklnsv]+[ugCD]$/u.test(value)));
+            (name === "sudo" && /^-[ABEHKNPSVbiklnsv]+[ugCDprtTR]$/u.test(value)));
         index += takesValue ? 2 : 1;
       } else {
         break;
