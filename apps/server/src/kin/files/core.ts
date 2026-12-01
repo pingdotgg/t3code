@@ -493,13 +493,18 @@ export function build(
         AND NOT EXISTS (SELECT 1 FROM kin_files f WHERE f.org_id = c.org_id AND f.sha256 = c.sha256)
         AND NOT EXISTS (SELECT 1 FROM kin_file_changes h WHERE h.org_id = c.org_id
           AND h.at > ${now - TRASH_MS} AND c.sha256 IN (h.before_sha, h.after_sha))`;
+    // A copy stays recorded until its bytes are gone, so a failed removal is tried again.
     for (const copy of unused) {
       const path = copyPath(copy.attachmentId);
-      if (path !== null)
-        yield* disk("dropCopy", () => NodeFS.promises.rm(path, { force: true })).pipe(
-          Effect.ignore,
-        );
-      yield* sql`DELETE FROM kin_file_copies WHERE org_id = ${orgId} AND sha256 = ${copy.sha256}`;
+      const removed =
+        path === null
+          ? true
+          : yield* disk("dropCopy", () => NodeFS.promises.rm(path, { force: true })).pipe(
+              Effect.as(true),
+              Effect.orElseSucceed(() => false),
+            );
+      if (removed)
+        yield* sql`DELETE FROM kin_file_copies WHERE org_id = ${orgId} AND sha256 = ${copy.sha256}`;
     }
   });
 
@@ -709,15 +714,21 @@ export function build(
         { discard: true },
       ),
     );
-    // One put-back for the whole run, on failure or interruption alike; a step is counted done
-    // the moment it finishes, with no gap an interruption could fall into.
+    // One decision: before the commit, any failure or interruption puts everything back; once
+    // the database has committed, nothing is put back (only reclaiming is left). The commit is
+    // known by the first after-commit callback, which runs only if COMMIT succeeded.
+    let committed = false;
     yield* Effect.gen(function* () {
       for (const step of steps)
         yield* Effect.uninterruptibleMask((restore) =>
           restore(step.onDisk).pipe(Effect.tap(() => Effect.sync(() => void done.push(step)))),
         );
-      yield* sql.withTransaction(Effect.forEach(steps, (step) => step.index, { discard: true }));
-    }).pipe(Effect.onError(() => putBack));
+      yield* sql.withTransaction(
+        sql
+          .afterCommit(Effect.sync(() => void (committed = true)))
+          .pipe(Effect.andThen(Effect.forEach(steps, (step) => step.index, { discard: true }))),
+      );
+    }).pipe(Effect.onError(() => Effect.suspend(() => (committed ? Effect.void : putBack))));
     for (const step of steps) if (step.settle !== undefined) yield* step.settle;
   });
   /** Whether the turn behind this change read text from outside the company. */
@@ -832,7 +843,12 @@ export function build(
     readonly gather?: Gather;
   };
   type Verdict =
-    | { readonly _tag: "go"; readonly narrow: ReadonlySet<number> }
+    | {
+        readonly _tag: "go";
+        readonly narrow: ReadonlySet<number>;
+        /** A planned widening's check, run again inside the committing transaction. */
+        readonly recheck?: Effect.Effect<void, KinChatError | SqlError>;
+      }
     | {
         readonly _tag: "wider";
         readonly gains: ReadonlyArray<{ personId: KinPersonId; name: string }>;
@@ -885,40 +901,47 @@ export function build(
       yield* guardWiden(actor, viewer);
       return yield* refused(ASK_OWNER);
     }
-    const { gains } = yield* readersOf(
-      orgId,
-      proposal.outcomes.flatMap((outcome) => [...(outcome.beforeChain ?? []), ...outcome.after]),
-    );
-    const named = new Map<KinPersonId, { personId: KinPersonId; name: string }>();
-    for (const n of wider) {
-      const outcome = proposal.outcomes[n]!;
-      for (const person of gains(outcome.beforeChain ?? [], outcome.after))
-        named.set(person.personId, person);
-    }
     // Every route that widens (move, copy, Who can see, Undo) runs only from a plan this host
     // made for it; Undo binds once, for all its steps together.
+    const widening = [...wider].map((n) => proposal.outcomes[n]!);
     const touched = proposal.outcomes.flatMap((outcome) => outcome.beforeChain ?? []);
     if (proposal.gather !== undefined) {
-      proposal.gather.wider = true;
-      for (const [personId, person] of named) proposal.gather.gains.set(personId, person);
+      proposal.gather.outcomes.push(...widening);
       for (const row of touched) proposal.gather.rows.set(row.fileId, row);
       return { _tag: "go", narrow: new Set<number>() } satisfies Verdict;
     }
     if (proposal.ask === undefined) return yield* refused(ASK_OWNER);
-    const bound = yield* bindPlan(
+    return yield* bindPlan(
       orgId,
       actor,
       proposal.whenWider === "ask" ? { key: proposal.ask.key } : proposal.ask,
       touched,
-      named,
+      widening,
     );
-    return bound ?? ({ _tag: "go", narrow: new Set<number>() } satisfies Verdict);
   });
   type Gains = Map<KinPersonId, { personId: KinPersonId; name: string }>;
   /** What a person asked, as one key: the change and every item and target it names. */
   const askKey = (...parts: ReadonlyArray<string>) => parts.join("\u0000");
   type Ask = { readonly key: string; readonly plan?: string | undefined };
-  type Gather = { wider: boolean; readonly gains: Gains; readonly rows: Map<string, Row> };
+  type Gather = { readonly outcomes: Array<Outcome>; readonly rows: Map<string, Row> };
+  /** Who below the owner level would gain sight of each item, by its outcome. */
+  const gainsPerItem = Effect.fn("KinFiles.gainsPerItem")(function* (
+    orgId: KinOrgId,
+    outcomes: ReadonlyArray<Outcome>,
+  ) {
+    const { gains } = yield* readersOf(
+      orgId,
+      outcomes.flatMap((outcome) => [...(outcome.beforeChain ?? []), ...outcome.after]),
+    );
+    return outcomes.map((outcome) => gains(outcome.beforeChain ?? [], outcome.after));
+  });
+  const idsOf = (people: ReadonlyArray<{ readonly personId: KinPersonId }>) =>
+    people.map((person) => person.personId).toSorted();
+  /** A widening whose readers or asker changed between its plan's check and its commit. */
+  const replan = new KinChatError({
+    reason: "invalid_state",
+    message: "Who would see this changed since you were asked. Look again.",
+  });
   /** A plan the person may tap is good this long; past it, they are asked again. An assumption. */
   const PLAN_MS = 10 * 60 * 1000;
   /**
@@ -932,15 +955,17 @@ export function build(
     actor: FilesActor,
     ask: Ask,
     rows: Iterable<Row>,
-    named: Gains,
+    widening: ReadonlyArray<Outcome>,
   ) {
+    const perItem = yield* gainsPerItem(orgId, widening);
+    const named: Gains = new Map(perItem.flat().map((person) => [person.personId, person]));
     const personId = actor._tag === "person" ? actor.personId : "";
     const stored = new Map([...rows].map((row) => [row.fileId, row]));
     const hash = NodeCrypto.createHash("sha256").update(`${ask.key}\0${personId}\0`);
     for (const row of [...stored.values()].toSorted((a, b) => a.fileId.localeCompare(b.fileId)))
       for (const [field, value] of Object.entries(row).toSorted(([a], [b]) => a.localeCompare(b)))
         hash.update(`${field}=${String(value)}\0`);
-    for (const personId of [...named.keys()].toSorted()) hash.update(`gains=${personId}\0`);
+    perItem.forEach((people, n) => hash.update(`item${n}=${idsOf(people).join(",")}\0`));
     const seal = hash.digest("hex");
     const now = yield* Clock.currentTimeMillis;
     if (ask.plan !== undefined) {
@@ -948,7 +973,21 @@ export function build(
         WHERE org_id = ${orgId} AND plan_id = ${ask.plan} AND person_id = ${personId}
           AND ask = ${ask.key} AND seal = ${seal} AND used_at IS NULL AND expires_at > ${now}
         RETURNING plan_id`;
-      if (taken.length > 0) return undefined;
+      // Inside the commit, against live membership: the same people gain per item, and the asker
+      // is still a person at the owner level; any difference refuses, and they are asked again.
+      if (taken.length > 0)
+        return {
+          _tag: "go",
+          narrow: new Set<number>(),
+          recheck: Effect.gen(function* () {
+            const viewer = yield* viewerOf(orgId, actor);
+            const now = yield* gainsPerItem(orgId, widening);
+            const same = now.every(
+              (people, n) => idsOf(people).join(",") === idsOf(perItem[n]!).join(","),
+            );
+            if (!viewer.all || !same) return yield* replan;
+          }).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+        } satisfies Verdict;
     }
     yield* sql`DELETE FROM kin_file_plans WHERE org_id = ${orgId}
       AND (expires_at <= ${now} OR used_at IS NOT NULL)`;
@@ -963,6 +1002,36 @@ export function build(
       ),
       planId,
     } satisfies Verdict;
+  });
+  /**
+   * Runs a change whose widening was planned: the plan's recheck goes first inside the commit,
+   * and if live membership or the asker changed since its check, nothing happens and the
+   * person is asked again with a fresh plan.
+   */
+  const runPlanned = Effect.fn("KinFiles.runPlanned")(function* (
+    steps: ReadonlyArray<Step>,
+    verdict: Verdict,
+    proposal: Proposal,
+  ) {
+    if (verdict._tag !== "go" || verdict.recheck === undefined) {
+      yield* run(steps);
+      return undefined;
+    }
+    const replanned = yield* run([indexOnly(verdict.recheck), ...steps]).pipe(
+      Effect.as(false),
+      Effect.catchIf(
+        (error) => error === replan,
+        () => Effect.succeed(true),
+      ),
+    );
+    if (!replanned) return undefined;
+    // Asked again as they stand now: an asker no longer at the owner level is refused.
+    const again = yield* checkChange({
+      ...proposal,
+      viewer: yield* viewerOf(proposal.orgId, proposal.actor),
+      ...(proposal.ask === undefined ? {} : { ask: { key: proposal.ask.key } }),
+    });
+    return again._tag === "wider" ? again : yield* replan;
   });
   const stale = invalid("That has changed since, so it can't be undone as it was.");
   const STARTING: ReadonlyArray<{
@@ -1828,7 +1897,7 @@ export function build(
             );
             owner.push(...plan);
           }
-          const verdict = yield* checkChange({
+          const proposal: Proposal = {
             orgId,
             actor,
             viewer,
@@ -1838,7 +1907,8 @@ export function build(
               key: askKey(op, toId, ...[...new Set(ids)].toSorted()),
               plan: whenWider === "widen" ? plan : undefined,
             },
-          });
+          };
+          const verdict = yield* checkChange(proposal);
           if (verdict._tag === "wider") return verdict satisfies KinFilesChangeResult;
           // Kept narrow: a copied node to the owners; a moved item at its top, which covers all below.
           for (const n of verdict.narrow) {
@@ -1863,7 +1933,8 @@ export function build(
             });
             out.push(row.fileId);
           }
-          yield* run(draft.steps);
+          const again = yield* runPlanned(draft.steps, verdict, proposal);
+          if (again !== undefined) return again satisfies KinFilesChangeResult;
           return changed(batchId, yield* itemsOf(orgId, viewer, out));
         }),
       );
@@ -2161,6 +2232,7 @@ export function build(
     batchId: string,
     chain: ReadonlyArray<Row>,
   ) {
+    yield* recoverHolds(orgId);
     const draft = draftOf(orgId);
     const placed = yield* planRestore(draft, actor, batchId, chain);
     yield* run(draft.steps);
@@ -2176,6 +2248,8 @@ export function build(
     yield* rootOf(orgId);
     return yield* lockedChange(
       Effect.gen(function* () {
+        // A stopped Empty Trash may have left a slot set aside: back first, so Restore finds it.
+        yield* recoverHolds(orgId);
         const chains: Array<ReadonlyArray<Row>> = [];
         for (const id of new Set(ids)) {
           const chain = yield* seen(orgId, viewer, id, "trashed");
@@ -2431,7 +2505,7 @@ export function build(
           chain.slice(0, -1),
           (one, top) => (top ? { ...one, audience } : one),
         );
-        const verdict = yield* checkChange({
+        const proposal: Proposal = {
           orgId,
           actor,
           viewer,
@@ -2439,13 +2513,15 @@ export function build(
           label: { before: row.audience, after: audience },
           whenWider: "require",
           ask: { key: askKey(kind, id, audience ?? "inherit"), plan },
-        });
+        };
+        const verdict = yield* checkChange(proposal);
         if (verdict._tag === "wider") return verdict satisfies KinFilesChangeResult;
         const batchId = newBatch();
         if (row.audience !== audience) {
           const draft = draftOf(orgId);
           planLabel(draft, actor, batchId, chain, audience);
-          yield* run(draft.steps);
+          const again = yield* runPlanned(draft.steps, verdict, proposal);
+          if (again !== undefined) return again satisfies KinFilesChangeResult;
         }
         return changed(batchId, yield* itemsOf(orgId, viewer, [id]));
       }),
@@ -2515,6 +2591,7 @@ export function build(
     yield* rootOf(orgId);
     return yield* lockedChange(
       Effect.gen(function* () {
+        yield* recoverHolds(orgId);
         const steps = yield* changesOf(orgId, batchId);
         if (steps.length === 0) return yield* notFound;
         // Whether it was undone, or what it did, is said only to someone who sees every item in it.
@@ -2536,7 +2613,7 @@ export function build(
         });
         const draft = draftOf(orgId);
         const undoId = newBatch();
-        const gather: Gather = { wider: false, gains: new Map(), rows: new Map() };
+        const gather: Gather = { outcomes: [], rows: new Map() };
         // Trash's own narrowing of what it kept out goes back with the move that made it needed.
         const keptLabel = new Map(
           steps.flatMap((step) =>
@@ -2631,23 +2708,44 @@ export function build(
             }
           }
         }
-        if (gather.wider) {
-          const asked = yield* bindPlan(
-            orgId,
-            actor,
-            { key: askKey("undo", batchId), plan },
-            gather.rows.values(),
-            gather.gains,
-          );
-          if (asked !== undefined) return asked satisfies KinFilesChangeResult;
-        }
+        const bound: Verdict =
+          gather.outcomes.length === 0
+            ? ({ _tag: "go", narrow: new Set<number>() } satisfies Verdict)
+            : yield* bindPlan(
+                orgId,
+                actor,
+                { key: askKey("undo", batchId), plan },
+                gather.rows.values(),
+                gather.outcomes,
+              );
+        if (bound._tag === "wider") return bound satisfies KinFilesChangeResult;
         draft.steps.push(
           indexOnly(
             sql`UPDATE kin_file_changes SET undone_in = ${undoId}
               WHERE org_id = ${orgId} AND batch_id = ${batchId}`.pipe(Effect.asVoid),
           ),
         );
-        yield* run(draft.steps);
+        if (bound.recheck !== undefined) {
+          const again = yield* run([indexOnly(bound.recheck), ...draft.steps]).pipe(
+            Effect.as(undefined),
+            Effect.catchIf(
+              (error) => error === replan,
+              () =>
+                Effect.gen(function* () {
+                  yield* guardWiden(actor, yield* viewerOf(orgId, actor));
+                  return yield* bindPlan(
+                    orgId,
+                    actor,
+                    { key: askKey("undo", batchId) },
+                    gather.rows.values(),
+                    gather.outcomes,
+                  );
+                }),
+            ),
+          );
+          if (again?._tag === "wider") return again satisfies KinFilesChangeResult;
+          if (again !== undefined) return yield* replan;
+        } else yield* run(draft.steps);
         return changed(undoId, yield* itemsOf(orgId, viewer, asked));
       }),
     );
