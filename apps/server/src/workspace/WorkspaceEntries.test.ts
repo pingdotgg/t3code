@@ -11,7 +11,11 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { FilesystemBrowseResult, ProjectListEntriesResult } from "@t3tools/contracts";
+import {
+  FilesystemBrowseResult,
+  ProjectListEntriesInput,
+  ProjectListEntriesResult,
+} from "@t3tools/contracts";
 import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
@@ -38,6 +42,7 @@ const layerTest = Layer.empty.pipe(
 );
 
 const encodeFilesystemBrowseResult = Schema.encodeEffect(FilesystemBrowseResult);
+const decodeProjectListEntriesInput = Schema.decodeUnknownEffect(ProjectListEntriesInput);
 const encodeProjectListEntriesResult = Schema.encodeEffect(ProjectListEntriesResult);
 
 const makeTempDir = Effect.fn(function* (opts?: { prefix?: string; git?: boolean }) {
@@ -1250,18 +1255,18 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
-    it.effect("keeps trailing spaces in listed file names on the wire", () =>
+    it.effect("keeps trailing spaces in listed paths on the wire", () =>
       Effect.gen(function* () {
         if ((yield* HostProcess.Platform) === "win32") return;
         const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
         const cwd = yield* makeTempDir({ prefix: "t3code-workspace-list-padded-" });
-        yield* writeTextFile(cwd, "notes ", "x");
+        yield* writeTextFile(cwd, "dir /notes ", "x");
 
-        const listed = yield* workspaceEntries.list({ cwd, directoryPath: "" });
+        const input = yield* decodeProjectListEntriesInput({ cwd, directoryPath: "dir " });
+        const listed = yield* workspaceEntries.list(input);
         const encoded = yield* encodeProjectListEntriesResult(listed);
 
-        expect(listed.entries.map((entry) => entry.path)).toEqual(["notes "]);
-        expect(encoded.entries.map((entry) => entry.path)).toEqual(["notes "]);
+        expect(encoded.entries.map((entry) => entry.path)).toEqual(["dir /notes "]);
       }),
     );
 
