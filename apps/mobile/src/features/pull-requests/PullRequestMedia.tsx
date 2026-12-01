@@ -7,6 +7,7 @@ import { createContext, useContext, useState } from "react";
 import {
   pullRequestMediaSource,
   pullRequestImageSource,
+  pullRequestMediaUri,
   type PullRequestMediaLocation,
 } from "./pullRequestMediaSource";
 import { useFilePreviewGallery } from "../../components/ui/FilePreviewGallery";
@@ -39,10 +40,14 @@ export function usePullRequestMediaUrl(url: string) {
   const resource = "resource" in source ? (source.resource ?? null) : null;
   const asset = useAssetUrlState(context?.environmentId ?? null, resource);
   const refresh = useRefreshAssetUrl(context?.environmentId ?? null, resource);
+  const { uri, proxied, unavailable } = pullRequestMediaUri(url, resource !== null, asset);
   return {
-    uri: asset._tag === "Success" ? asset.url : resource ? null : url,
-    cacheKey: context && resource ? assetImageCacheKey(context.environmentId, resource) : undefined,
-    unavailable: resource !== null && asset._tag === "Failure",
+    uri,
+    cacheKey:
+      context && resource && proxied
+        ? assetImageCacheKey(context.environmentId, resource)
+        : undefined,
+    unavailable,
     source,
     resolvePlaybackUri: resource ? async () => (await refresh()) ?? null : undefined,
   };

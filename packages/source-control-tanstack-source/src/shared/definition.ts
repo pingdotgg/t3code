@@ -25,8 +25,6 @@ const COMMIT_PATH = /^\/(?:@|%40)?([^/@%]+\/[^/]+)\/commit\/([0-9a-f]+)\/?$/iu;
 const REPOSITORY_PAGE_PATH = /^\/(@[^/@]+\/[^/]+)\/(?:tree|blob)\/[^/]/u;
 /** `https://<host>/<owner>/<repo>/assets/<path>`; the web also spells the owner `@owner`. */
 const ASSET_PATH = /^\/(?:@|%40)?([\w.-]+)\/([\w.-]+)\/assets\/([^?#]*[^/])$/u;
-/** Uploads from the web editor and `--attach` are named by the SHA-256 of their bytes. */
-const ATTACHMENT_ASSET = /^attachments\/[0-9a-f]{64}\.[\w]+$/u;
 const PINNED_VERSION = /^\d+$/u;
 const CHECKOUT_COMMAND = /^src\s+pr\s+checkout\s+(.+)$/iu;
 
@@ -88,11 +86,9 @@ function tanStackSourceMediaUrl(url: URL): SourceControlMediaUrl | null {
     fileName = path.split("/").pop() ?? "";
   }
   fileName = fileName.replace(/[\p{Cc}\\/]/gu, "");
-  return {
-    fetchUrl,
-    fileName: fileName.length > 0 ? fileName : "source-asset",
-    ...(pinned || ATTACHMENT_ASSET.test(path) ? { immutable: true as const } : {}),
-  };
+  // Not `immutable`, even when pinned: a private asset must not outlive the reader's access in
+  // a persistent client cache.
+  return { fetchUrl, fileName: fileName.length > 0 ? fileName : "source-asset" };
 }
 
 export const settings = makeProviderSettingsSchema(hostCredentialSettingsFields);

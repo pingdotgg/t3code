@@ -66,7 +66,6 @@ describe("TanStack Source definition", () => {
     expect(media("https://source.tanstack.com/acme/app/assets/hero.png?v=3&x=1")).toEqual({
       fetchUrl: "https://source.tanstack.com/acme/app/assets/hero.png?v=3",
       fileName: "hero.png",
-      immutable: true,
     });
     for (const url of [
       "http://source.tanstack.com/acme/app/assets/hero.png",

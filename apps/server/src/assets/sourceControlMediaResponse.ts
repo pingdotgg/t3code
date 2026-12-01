@@ -23,6 +23,26 @@ const SVG_CONTENT_TYPE = "image/svg+xml";
 // body cannot run script against this origin.
 const SVG_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 
+const NO_STORE = "private, no-store";
+
+/**
+ * How long the upstream lets its bytes be reused. Bytes that can never change may be kept for
+ * the signed URL's whole life unless the upstream forbids storing them; anything else is kept
+ * no longer than the upstream says, and not at all when it says nothing.
+ */
+function upstreamMaxAgeSeconds(cacheControl: string | undefined, immutable: boolean): number {
+  const directives = (cacheControl ?? "")
+    .toLowerCase()
+    .split(",")
+    .map((part) => part.trim());
+  if (directives.some((part) => part === "no-store" || part === "no-cache")) return 0;
+  if (immutable) return Number.POSITIVE_INFINITY;
+  const maxAge = directives
+    .map((part) => /^max-age=(\d+)$/u.exec(part)?.[1])
+    .find((value) => value !== undefined);
+  return maxAge === undefined ? 0 : Number(maxAge);
+}
+
 export const sourceControlMediaResponse = Effect.fn(
   "SourceControlMediaResponse.sourceControlMediaResponse",
 )(function* (
@@ -36,8 +56,7 @@ export const sourceControlMediaResponse = Effect.fn(
 ) {
   const remainingSeconds = Math.floor((asset.expiresAt - (yield* Clock.currentTimeMillis)) / 1000);
   const headers: Record<string, string> = {
-    "cache-control":
-      remainingSeconds > 0 ? `private, max-age=${remainingSeconds}` : "private, no-store",
+    "cache-control": NO_STORE,
     "x-content-type-options": "nosniff",
   };
   const media = sourceControlDefinitions.mediaUrl(asset.url);
@@ -88,6 +107,11 @@ export const sourceControlMediaResponse = Effect.fn(
     if (value !== undefined) headers[name] = value;
   }
   headers["content-type"] = contentType;
+  const maxAge = Math.min(
+    remainingSeconds,
+    upstreamMaxAgeSeconds(response.headers["cache-control"], media.immutable === true),
+  );
+  if (maxAge > 0) headers["cache-control"] = `private, max-age=${maxAge}`;
   if (contentType === SVG_CONTENT_TYPE) {
     headers["content-security-policy"] = SVG_CONTENT_SECURITY_POLICY;
   }
