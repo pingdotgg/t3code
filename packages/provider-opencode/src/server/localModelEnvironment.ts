@@ -2,6 +2,13 @@ import { settingsSecretLiteral } from "@t3tools/contracts";
 import { parse, type ParseError } from "jsonc-parser";
 import type { OpenCodeSettings } from "../settings.ts";
 
+const inklingEffortVariants = [
+  { id: "low", body: { reasoning_effort: 0.2 } },
+  { id: "medium", body: { reasoning_effort: 0.7 } },
+  { id: "high", body: { reasoning_effort: 0.9 } },
+  { id: "xhigh", body: { reasoning_effort: 0.99 } },
+];
+
 const apiKeyVariable = "T3_OPENCODE_LOCAL_MODEL_API_KEY";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -37,6 +44,9 @@ export function localModelEnvironment(
     throw new Error("OPENCODE_CONFIG_CONTENT must be a JSON or JSONC object.");
   }
 
+  const variants = /(?:^|[/_-])inkling-2-mini(?:$|[:/_.-])/i.test(localModelId)
+    ? inklingEffortVariants
+    : undefined;
   const apiKey = localModelApiKey ? settingsSecretLiteral(localModelApiKey) : "";
   return {
     ...environment,
@@ -51,7 +61,11 @@ export function localModelEnvironment(
           ...(apiKey ? { env: [apiKeyVariable] } : {}),
           settings: { baseURL: baseURL.href.replace(/\/+$/, "") },
           models: {
-            [localModelId]: { name: localModelId, capabilities: { tools: true } },
+            [localModelId]: {
+              name: localModelId,
+              capabilities: { tools: true },
+              ...(variants ? { variants } : {}),
+            },
           },
         },
       },

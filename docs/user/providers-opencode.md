@@ -25,6 +25,8 @@ Use OpenCode **2.0.28 or later** for coding threads backed by a local inference 
 
 Save, refresh the provider, then choose your local model in the thread model picker. To use both Ollama and oMLX, add one OpenCode instance per endpoint.
 
+For Inkling 2 Mini, the thread composer offers Low, Medium, High, and Extra High effort when the model ID contains `Inkling-2-Mini`. The inference server must support numeric `reasoning_effort` on its chat completions API.
+
 ## Compaction, approvals, and catalog refresh
 
 - **Compaction**: Send `/compact` manually, or configure `compaction` (`auto`, `buffer`, `keep.tokens`) in `opencode.json` on OpenCode 2.

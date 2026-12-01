@@ -52,6 +52,21 @@ describe("localModelEnvironment", () => {
     ).toBe(environment);
   });
 
+  it("advertises Inkling 2 Mini effort variants with numeric request values", () => {
+    const modelId = "mlx-community/Inkling-2-Mini-4bit";
+    const environment = localModelEnvironment(
+      settings({ localModelUrl: "http://127.0.0.1:8000/v1", localModelId: modelId }),
+      {},
+    );
+    const config = JSON.parse(environment.OPENCODE_CONFIG_CONTENT ?? "");
+    expect(config.providers["t3-local"].models[modelId].variants).toEqual([
+      { id: "low", body: { reasoning_effort: 0.2 } },
+      { id: "medium", body: { reasoning_effort: 0.7 } },
+      { id: "high", body: { reasoning_effort: 0.9 } },
+      { id: "xhigh", body: { reasoning_effort: 0.99 } },
+    ]);
+  });
+
   it("rejects model API URLs with embedded credentials", () => {
     expect(() =>
       localModelEnvironment(
