@@ -34,14 +34,21 @@ export function SidebarThreadUndoNotice() {
   const summary =
     notice &&
     (notice.action === "Settled" && notice.notesMarkedDone > 0
-      ? m(SHORT_SETTLED_WITH_NOTES, { count: notice.count, notes: notice.notesMarkedDone })
-      : m(SHORT_SUMMARY[notice.action], { count: notice.count }));
+      ? {
+          text: m(SHORT_SETTLED_WITH_NOTES, {
+            count: notice.count,
+            notes: notice.notesMarkedDone,
+          }),
+          withNotes: true,
+        }
+      : { text: m(SHORT_SUMMARY[notice.action], { count: notice.count }), withNotes: false });
 
   // Keeps the last text on screen while it fades out, then unmounts on transitionend.
   const [shownSummary, setShownSummary] = useState(summary);
-  if (summary && summary !== shownSummary) setShownSummary(summary);
-  const text = summary ?? shownSummary;
-  if (!text) return null;
+  if (summary && summary.text !== shownSummary?.text) setShownSummary(summary);
+  const shown = summary ?? shownSummary;
+  if (!shown) return null;
+  const { text, withNotes } = shown;
 
   return (
     <SidebarMenuItem
@@ -56,8 +63,10 @@ export function SidebarThreadUndoNotice() {
         // Reversed wrap: a summary that does not fit beside the undo button drops to a
         // second line that overflow hides, instead of truncating mid-word. Browse mode
         // reads the button first; the live announcement carries the full sentence.
+        // With notes the summary is too long to hide, so that line grows to fit it.
         className={cn(
           "flex h-6 min-w-0 flex-1 flex-row-reverse flex-wrap gap-x-1 overflow-hidden text-2xs leading-6 whitespace-nowrap text-sidebar-muted-foreground transition-opacity duration-200 ease-out starting:opacity-0",
+          withNotes && "h-auto min-h-6 flex-wrap-reverse items-end leading-4 whitespace-normal",
           !summary && "opacity-0",
         )}
       >
@@ -69,7 +78,7 @@ export function SidebarThreadUndoNotice() {
             <span>{threadUndoLabel(keybindings, m)}</span>
           </span>
         </InlineButton>
-        <span>{text}</span>
+        <span className={cn(withNotes && "max-w-full min-w-0 py-1")}>{text}</span>
       </div>
     </SidebarMenuItem>
   );
