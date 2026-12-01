@@ -128,6 +128,9 @@ export interface IssuesSearch extends IssueListPreferences {
   readonly key?: string | undefined;
 }
 
+const OPEN_LAYER_SELECTOR =
+  ':is([data-slot="dialog-popup"], [data-slot="alert-dialog-popup"], [data-slot="command-dialog-popup"], [data-slot="sheet-popup"], [data-slot="sidebar"][data-mobile="true"], [data-slot="menu-popup"], [data-slot="select-popup"], [data-slot="popover-popup"], [data-slot="combobox-popup"], [data-slot="autocomplete-popup"]):is([data-open],[data-ending-style]), [data-context-menu="true"]';
+
 const STATE_TABS = [
   { value: "open", label: msg("Open", { $context: "issue state" }), Icon: IssueGlyph.issue },
   { value: "closed", label: msg("Closed", { $context: "issue state" }), Icon: CircleCheckIcon },
@@ -535,6 +538,7 @@ export function IssuesPage() {
     });
     if (command === "rightPanel.close" && !rightPanelState.isOpen) return;
     if (command !== "rightPanel.toggle" && command !== "rightPanel.close") return;
+    if (document.querySelector(OPEN_LAYER_SELECTOR) !== null) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) return;
