@@ -150,6 +150,7 @@ describe("check:changed", () => {
       splitTests([
         "apps/server/src/ws.test.ts",
         "apps/conn-gpui/panels/api/tests/responseView.test.ts",
+        "apps/conn-gpui/panels/nodes-relay/tests/session.test.mjs",
         "tools/panel-starter/tests/unit/schema.test.ts",
         "tools\\panel-starter\\tests\\browser\\panel.browser.test.ts",
         ".github/scripts/ci-changes.test.cjs",
@@ -159,6 +160,7 @@ describe("check:changed", () => {
       {
         vitestTests: ["apps/server/src/ws.test.ts", "scripts/check-changed.test.ts"],
         nodeTests: [
+          "apps/conn-gpui/panels/nodes-relay/tests/session.test.mjs",
           ".github/scripts/ci-changes.test.cjs",
           ".github\\scripts\\thread-transfer-report.test.cjs",
         ],

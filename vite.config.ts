@@ -16,6 +16,8 @@ const TEST_EXCLUDE = [
   "apps/conn-server/**",
   // The standalone API panel uses bun:test.
   "apps/conn-gpui/panels/api/tests/**",
+  // The standalone nodes-relay panel uses node:test.
+  "apps/conn-gpui/panels/nodes-relay/tests/**",
   // The standalone panel starter runs these with bun:test.
   "tools/panel-starter/tests/**",
 ];
