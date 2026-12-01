@@ -44,7 +44,10 @@ export function useLinkedThreadOpener(
   const viaEnvironmentId = panelRef.environmentId;
   const own = useEnvironment(thread?.environmentId ?? null);
   const connected = own?.connection.phase === "connected";
-  const links = useLinkedEnvironments(thread === undefined || connected ? null : viaEnvironmentId);
+  const links = useLinkedEnvironments(
+    thread === undefined || connected ? null : viaEnvironmentId,
+    thread?.environmentId,
+  );
   if (thread === undefined) return null;
   const resolved = resolveLinkedThreadOpen({
     environmentId: thread.environmentId,
@@ -203,7 +206,8 @@ export function useConnectLinkedEnvironment(
     setPrefill(prefill);
     void navigate({ to: "/settings/connections" });
   };
-  const connect = async () => {
+  /** `unasked` leaves a pairing code to the notice's button instead of opening Settings. */
+  const connect = async (options?: { readonly unasked?: boolean }) => {
     setState({ phase: "connecting" });
     const startedOn = router.state.location.href;
     let tabClosed = false;
@@ -265,7 +269,7 @@ export function useConnectLinkedEnvironment(
       host: outcome.host,
     };
     setState({ phase: "manual", prefill });
-    if (stayed()) addWithCode(prefill);
+    if (stayed() && options?.unasked !== true) addWithCode(prefill);
     return outcome;
   };
   return { state, connect, addWithCode };

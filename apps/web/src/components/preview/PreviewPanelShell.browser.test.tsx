@@ -39,6 +39,60 @@ describe("PreviewPanelShell focus", () => {
     await expect.element(screen.getByRole("textbox", { name: "Message New thread" })).toHaveFocus();
   });
 
+  it("returns focus to the composer when a click on the toggle collapses a panel opened from it", async () => {
+    await using screen = await render(<Workspace open={false} />);
+    await openPanelFromComposer(screen);
+    // Pressing the toggle moves focus onto it before its click closes the panel.
+    await userEvent.click(screen.getByRole("button", { name: "Toggle right panel" }));
+
+    await screen.rerender(<Workspace open={false} />);
+
+    await expect.element(screen.getByRole("textbox", { name: "Message New thread" })).toHaveFocus();
+  });
+
+  it("returns focus to the composer when a click on the toggle unmounts a panel and moves the toggle", async () => {
+    // The app's toggle moves when the panel unmounts, which drops its focus to the body.
+    const toggle = (
+      <button key="toggle" type="button" aria-label="Toggle right panel" data-right-panel-toggle />
+    );
+    const layout = (present: boolean) => (
+      <div>
+        <div data-workspace-area="composer">
+          <input aria-label="Message New thread" />
+        </div>
+        <div>{present ? [toggle, <div key="spacer" />] : [<div key="spacer" />, toggle]}</div>
+        <div>
+          {present ? (
+            <PreviewPanelShell mode="inline" open>
+              <div role="region" aria-label="Open a surface" tabIndex={-1} />
+            </PreviewPanelShell>
+          ) : null}
+        </div>
+      </div>
+    );
+    await using screen = await render(layout(false));
+    await userEvent.click(screen.getByRole("textbox", { name: "Message New thread" }));
+    await screen.rerender(layout(true));
+    await act(() => screen.getByRole("region", { name: "Open a surface" }).element().focus());
+    await userEvent.click(screen.getByRole("button", { name: "Toggle right panel" }));
+
+    await screen.rerender(layout(false));
+
+    await expect.element(screen.getByRole("textbox", { name: "Message New thread" })).toHaveFocus();
+  });
+
+  it("keeps focus on the toggle when the keyboard collapses a panel from it", async () => {
+    await using screen = await render(<Workspace open={false} />);
+    await openPanelFromComposer(screen);
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    const toggle = screen.getByRole("button", { name: "Toggle right panel" });
+    await expect.element(toggle).toHaveFocus();
+
+    await screen.rerender(<Workspace open={false} />);
+
+    await expect.element(toggle).toHaveFocus();
+  });
+
   it("returns focus to the composer when a panel opened from it unmounts", async () => {
     await using screen = await render(<Workspace open={false} />);
     await openPanelFromComposer(screen);

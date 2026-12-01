@@ -5,10 +5,29 @@ import {
   type ModelTotals,
   type SpeedCost,
 } from "@t3tools/shared/usageMerge";
+import { formatDateTimeShort, formatHourShort } from "@t3tools/shared/usageFormat";
 
 import { msg } from "gt-react";
 
 import type { ShareSegment } from "./UsageShareBar";
+
+// A 24-hour window across spring-forward opens and closes on the same wall hour; date those two rows.
+export function breakdownHourLabel(
+  hourStart: string,
+  hours: readonly string[],
+  timeZone: string,
+  hour12: boolean,
+  locale?: string,
+) {
+  const label = (hour: string) => formatHourShort(hour, timeZone, hour12, locale);
+  const first = hours[0];
+  const last = hours.at(-1);
+  const endsCollide =
+    first !== undefined && last !== undefined && first !== last && label(first) === label(last);
+  return endsCollide && (hourStart === first || hourStart === last)
+    ? formatDateTimeShort(hourStart, timeZone, hour12, locale)
+    : label(hourStart);
+}
 
 export function sortModelsByTokens(models: readonly ModelTotals[]) {
   return models.toSorted(
@@ -49,7 +68,11 @@ const TYPE_COLORS = {
 
 export function costTypeSegments(cost: CategoryCost): readonly ShareSegment[] {
   return [
-    { label: msg("Input"), value: cost.input, color: TYPE_COLORS.input },
+    {
+      label: msg("Input", { $context: "input tokens" }),
+      value: cost.input,
+      color: TYPE_COLORS.input,
+    },
     { label: msg("Cache read"), value: cost.cacheRead, color: TYPE_COLORS.cacheRead },
     { label: msg("Cache write"), value: cost.cacheWrite, color: TYPE_COLORS.cacheWrite },
     { label: msg("Output"), value: cost.output, color: TYPE_COLORS.output },
@@ -65,7 +88,11 @@ export function tokenTypeSegments(
   tokens: Omit<UsageTokenTotals, "reasoningTokens">,
 ): readonly ShareSegment[] {
   return [
-    { label: msg("Input"), value: tokens.uncachedInputTokens, color: TYPE_COLORS.input },
+    {
+      label: msg("Input", { $context: "input tokens" }),
+      value: tokens.uncachedInputTokens,
+      color: TYPE_COLORS.input,
+    },
     { label: msg("Cache read"), value: tokens.cachedInputTokens, color: TYPE_COLORS.cacheRead },
     { label: msg("Cache write"), value: tokens.cacheCreationTokens, color: TYPE_COLORS.cacheWrite },
     { label: msg("Output"), value: tokens.outputTokens, color: TYPE_COLORS.output },

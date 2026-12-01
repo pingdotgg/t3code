@@ -1,11 +1,13 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
-  continueIssuePage,
+  applyIssueContinuations,
   groupIssues,
   holdIssuePages,
   issueCursorsForHost,
+  issueMoreFailureForHost,
   issueFilterScopes,
   issueTrackerKey,
+  createIssuePageRereader,
   type HeldIssuePage,
 } from "@t3tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
@@ -14,6 +16,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import type {
   EnvironmentId,
   IssueInvolvement,
+  IssueListCursors,
   IssueListInput,
   IssueListSort,
   IssueListState,
@@ -34,12 +37,25 @@ import {
   UserCheckIcon,
   UsersIcon,
 } from "lucide-react";
+import { Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { Fragment, useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { IssueDetailPanel } from "~/components/issue/IssueDetailPanel";
 import { IssueRow, type IssueRowTarget } from "~/components/issue/IssueRow";
+import {
+  issuePanelReference,
+  useIssueIntentPrefetch,
+} from "~/components/issue/useIssueIntentPrefetch";
 import {
   issueListPreferences,
   writeIssueListPreferences,
@@ -63,7 +79,7 @@ import { ISSUE_SAVED_VIEWS } from "./issueSavedViews";
 import { SavedViewsMenu } from "~/components/SavedViewsMenu";
 import { PullRequestCompactFilterMenu } from "../pullRequest/PullRequestCompactFilterMenu";
 import { PullRequestsUnavailableState } from "~/components/pullRequest/PullRequestsUnavailableState";
-import { RightPanelTabs } from "~/components/RightPanelTabs";
+import { RightPanelTabs, type RightPanelTabsHandle } from "~/components/RightPanelTabs";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "~/components/WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "~/components/WorkspacePageContainer";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
@@ -84,7 +100,9 @@ import { isElectron } from "~/env";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
+import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanelShortcuts";
 import { isTerminalFocused } from "~/lib/terminalFocus";
+import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { usePanelAnimationSettings, usePanelPresence } from "~/panelAnimations";
 import {
   ISSUES_PANEL_REF,
@@ -102,6 +120,7 @@ import { useEnvironments, useIssuesSupported } from "~/state/environments";
 import { issueEnvironment, useIssueList } from "~/state/issues";
 import { useDebouncedValue } from "~/state/queries";
 import { primaryServerKeybindingsAtom } from "~/state/server";
+import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "~/components/chat/composerFocusRedirect";
 
 export interface IssuesSearch extends IssueListPreferences {
   readonly selectedEnvironmentId?: EnvironmentId | undefined;
@@ -194,6 +213,7 @@ function hostOptionsFor(
 // A change of selection should not rebuild the rows for the current list and filters.
 function useIssueGroups({
   answers,
+  listKey,
   chosenHost,
   hidden,
   query,
@@ -201,14 +221,18 @@ function useIssueGroups({
   order,
 }: {
   answers: MergedIssueList["answers"];
+  listKey: string;
   chosenHost: string | undefined;
   hidden: IssuesSearch["hideProjects"];
   query: string;
   projects: ReadonlyArray<EnvironmentProject>;
   order: IssueListSort;
 }) {
-  const [pages, setPages] = useState<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map());
-  const held = holdIssuePages(answers, pages);
+  const [pagesAtom] = useState(() =>
+    Atom.make<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map()),
+  );
+  const [pages, setPages] = useAtom(pagesAtom);
+  const held = holdIssuePages(answers, pages, listKey);
   const hiddenProjects = issueProjectKeys(hidden);
   // Rows grouped per tracker account, so a tracker that cannot be read says so where its rows
   // would be, and each tracker's rows carry on from their own cursors.
@@ -308,44 +332,58 @@ export function IssuesPage() {
     { key: JSON.stringify(targets) },
   );
 
+  const listKey = JSON.stringify(targets);
   const { held, shown, groups, setPages } = useIssueGroups({
     answers: list.answers,
+    listKey,
     chosenHost: search.host?.toLowerCase(),
     hidden: search.hideProjects,
     query: debouncedQuery,
     projects,
     order: search.order ?? "updated",
   });
+  const activeListKey = useRef<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tracks which listing is mounted when a continuation settles.
+  useLayoutEffect(() => {
+    activeListKey.current = listKey;
+    return () => {
+      activeListKey.current = null;
+    };
+  }, [listKey]);
   const loadPage = useAtomCommand(issueEnvironment.listPage, { reportFailure: false });
+  const readPage = async (environmentId: EnvironmentId, cursors: IssueListCursors) => {
+    const input = targets.find((target) => target.environmentId === environmentId)?.input;
+    if (!input) return { failure: m(msg("The next page failed.")) };
+    const result = await loadPage({ environmentId, input: { ...input, cursors } });
+    if (result._tag !== "Failure") return result.value;
+    const failure = squashAtomCommandFailure(result);
+    return {
+      failure: failure instanceof Error ? failure.message : m(msg("The next page failed.")),
+    };
+  };
+  const [rereadPages] = useState(createIssuePageRereader);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A refreshed first page reads the pages "Load more" had reached again from the server, so they show what changed.
+  useEffect(() => {
+    rereadPages(held, readPage, (environmentId, next) =>
+      setPages((current) => new Map(current).set(environmentId, next)),
+    );
+  });
   const [loadingMore, setLoadingMore] = useState<string | null>(null);
   // One tracker group's button carries on that tracker's scopes only.
   const loadMore = async (environmentId: EnvironmentId, host: string) => {
     const page = held.get(environmentId);
     const cursors = page ? issueCursorsForHost(page.nextCursors, host) : {};
-    if (!page || Object.keys(cursors).length === 0 || loadingMore !== null) return;
+    if (!page || page.rereading || Object.keys(cursors).length === 0 || loadingMore !== null)
+      return;
     setLoadingMore(`${environmentId} ${host}`);
-    const input = targets.find((target) => target.environmentId === environmentId)?.input;
-    if (!input) return;
-    const result = await loadPage({ environmentId, input: { ...input, cursors } });
+    const result = await readPage(environmentId, cursors);
     setLoadingMore(null);
-    const failure = result._tag === "Failure" ? squashAtomCommandFailure(result) : null;
-    setPages((current) => {
-      const next = new Map(current);
-      next.set(
-        environmentId,
-        continueIssuePage(
-          page,
-          result._tag === "Failure"
-            ? {
-                failure:
-                  failure instanceof Error ? failure.message : m(msg("The next page failed.")),
-              }
-            : result.value,
-          cursors,
-        ),
-      );
-      return next;
-    });
+    if (activeListKey.current !== listKey) return;
+    setPages((current) =>
+      applyIssueContinuations(current, list.readAnswers(), listKey, [
+        { environmentId, page, result, cursors },
+      ]),
+    );
   };
 
   const filterScopes = issueFilterScopes(
@@ -448,6 +486,15 @@ export function IssuesPage() {
         : clearedSelection,
     );
 
+  const prefetchEntry = useIssueIntentPrefetch((target) =>
+    groups.some((group) =>
+      group.rows.some(
+        (row) =>
+          row.environmentId === target.environmentId &&
+          issueEntryKey(row) === issueEntryKey(target),
+      ),
+    ),
+  );
   const selectEntry = useStableCallback(
     (entry: Omit<IssueRowTarget, "host"> & { readonly host?: string }) => {
       if (rightPanelRef === null) return;
@@ -494,9 +541,12 @@ export function IssuesPage() {
     search.selectedEnvironmentId,
   ]);
 
-  const closeSurface = (surface: RightPanelSurface) => {
+  const closeSurfaces = (surfaces: readonly RightPanelSurface[]) => {
     if (rightPanelRef === null) return;
-    useRightPanelStore.getState().closeSurface(rightPanelRef, surface.id);
+    useRightPanelStore.getState().closeSurfaces(
+      rightPanelRef,
+      surfaces.map((surface) => surface.id),
+    );
     selectSurfaceInUrl(
       selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, rightPanelRef),
     );
@@ -513,15 +563,22 @@ export function IssuesPage() {
     selectSurfaceInUrl(panelSurface);
   };
 
+  const rightPanelTabsRef = useRef<RightPanelTabsHandle>(null);
   const onRightPanelKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || isCommandPaletteOpen() || panelSurface === null) return;
     const command = resolveShortcutCommand(event, keybindings, {
       context: { ...getShortcutContext(), rightPanelOpen: rightPanelState.isOpen },
     });
-    if (command !== "rightPanel.toggle") return;
+    if (command === "rightPanel.close" && !rightPanelState.isOpen) return;
+    if (command !== "rightPanel.toggle" && command !== "rightPanel.close") return;
+    if (isRightPanelShortcutBlockedByContextMenu(command)) return;
+    if (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null) return;
     event.preventDefault();
     event.stopPropagation();
-    if (!event.repeat) toggleRightPanel();
+    if (event.repeat) return;
+    if (command === "rightPanel.close") {
+      if (!rightPanelTabsRef.current?.closeSelectedTabs()) closeSurfaces([panelSurface]);
+    } else toggleRightPanel();
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the document right panel shortcut
@@ -597,13 +654,13 @@ export function IssuesPage() {
         const showScope = new Set(group.rows.map((row) => row.scope.toLowerCase())).size > 1;
         return (
           <section key={issueTrackerKey(group.tracker)} className="flex flex-col gap-1">
-            <h2 className="flex items-center gap-1.5 px-3 text-xs font-medium text-muted-foreground">
-              <presentation.Icon aria-hidden className="size-3.5" />
-              {presentation.providerName}
-              {presentation.providerName.toLowerCase() !== group.tracker.host ? (
-                <span className="font-normal">· {group.tracker.host}</span>
-              ) : null}
-              <span className="font-normal">
+            <h2 className="flex min-w-0 items-center gap-1.5 whitespace-nowrap px-3 text-xs font-medium text-muted-foreground">
+              <presentation.Icon aria-hidden className="size-3.5 shrink-0" />
+              <span className="shrink-0">{presentation.providerName}</span>
+              <span className="min-w-0 truncate font-normal">
+                {presentation.providerName.toLowerCase() !== group.tracker.host
+                  ? `· ${group.tracker.host} `
+                  : null}
                 ·{" "}
                 {gt("{count, plural, one {{count} project} other {{count} projects}}", {
                   count: group.tracker.projectCount,
@@ -635,31 +692,24 @@ export function IssuesPage() {
               </p>
             ) : null}
             {group.rows.map((row) => {
-              const key = issueEntryKey(row);
-              const selected =
-                renderedSurface?.kind === "issue" &&
-                renderedSurface.environmentId === row.environmentId &&
-                issueEntryKey({
-                  ...renderedSurface,
-                  host: renderedSurface.host ?? "",
-                  projectId: renderedSurface.projectId as ProjectId,
-                }) === key;
               return (
                 <IssueRow
-                  key={`${row.environmentId}:${key}`}
+                  key={`${row.environmentId}:${issueEntryKey(row)}`}
                   entry={row}
-                  selected={selected}
+                  selected={row === panelListEntry}
                   showScope={showScope}
                   showTracker={showTracker}
                   {...(capableEnvironments.length > 1 && environmentLabels.has(row.environmentId)
                     ? { environmentLabel: environmentLabels.get(row.environmentId) }
                     : {})}
                   onSelect={selectEntry}
+                  onIntent={prefetchEntry}
                 />
               );
             })}
             {group.more.map((environmentId) => {
-              const moreFailure = held.get(environmentId)?.moreFailure ?? null;
+              const page = held.get(environmentId);
+              const moreFailure = page ? issueMoreFailureForHost(page, group.tracker.host) : null;
               return (
                 <Fragment key={environmentId}>
                   {moreFailure === null ? null : (
@@ -690,7 +740,10 @@ export function IssuesPage() {
   );
 
   return (
-    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+    <SidebarInset
+      {...workspaceAreaProps("issues", 1)}
+      className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
+    >
       <div className="relative flex min-h-0 flex-1">
         <div className="@container/issue-list flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
           <WorkspacePageHeader
@@ -818,6 +871,7 @@ export function IssuesPage() {
         panelEnvironmentId !== null &&
         rightPanelRef !== null ? (
           <RightPanelTabs
+            ref={rightPanelTabsRef}
             mode="inline"
             open={rightPanelState.isOpen}
             keybindings={keybindings}
@@ -835,7 +889,8 @@ export function IssuesPage() {
               useRightPanelStore.getState().activateSurface(rightPanelRef, surface.id);
               selectSurfaceInUrl(surface);
             }}
-            onCloseSurface={closeSurface}
+            onCloseSurface={(surface) => closeSurfaces([surface])}
+            onCloseSelectedSurfaces={closeSurfaces}
             onCloseOtherSurfaces={(surface) => {
               useRightPanelStore.getState().closeOtherSurfaces(rightPanelRef, surface.id);
               selectSurfaceInUrl(surface);
@@ -853,8 +908,8 @@ export function IssuesPage() {
               useRightPanelStore.getState().closeAllSurfaces(rightPanelRef);
               selectSurfaceInUrl(null);
             }}
-            onMoveSurface={(surfaceId, toIndex) =>
-              useRightPanelStore.getState().moveSurface(rightPanelRef, surfaceId, toIndex)
+            onMoveSurfaces={(surfaceIds, targetId) =>
+              useRightPanelStore.getState().moveSurfaces(rightPanelRef, surfaceIds, targetId)
             }
             onCopyFilePath={() => undefined}
             onAddBrowser={() => undefined}
@@ -879,13 +934,13 @@ export function IssuesPage() {
                   key={`${panelEnvironmentId}:${renderedSurface.id}`}
                   environmentId={panelEnvironmentId}
                   listEntry={panelListEntry}
-                  reference={{
+                  reference={issuePanelReference({
                     projectId: renderedSurface.projectId as ProjectId,
                     tracker: renderedSurface.tracker as IssueTrackerKind,
-                    ...(renderedSurface.host ? { host: renderedSurface.host } : {}),
+                    host: renderedSurface.host,
                     scope: renderedSurface.scope,
                     key: renderedSurface.key,
-                  }}
+                  })}
                   onSelectPullRequest={(reference) => {
                     useRightPanelStore.getState().openPullRequest(rightPanelRef, {
                       projectId: reference.projectId,
