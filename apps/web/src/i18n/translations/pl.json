@@ -13302,5 +13302,8 @@
   "5fa1bf9356566f49": "Otwórz czat, z którego pochodzi ten zrzut ekranu lub nagranie, i spróbuj ponownie.",
   "fe58cbefbe807434": "Ponów albo usuń nieudane przesyłanie plików przed odłożeniem tego promptu",
   "987dc6b9898eff50": "Uruchomienie przepływu pracy",
-  "cc33fdbe7deb587e": "Najpierw wybierz uruchomienie"
+  "cc33fdbe7deb587e": "Najpierw wybierz uruchomienie",
+  "d71301bec8fe8f75": "Reset {provider} wygasa za {expires}",
+  "399a3eaec63dc6ab": "Kredyt resetu",
+  "ca15b48a9327a7d0": "{credit} na koncie {name} wygasa za {expires}. Użyj go w sekcji Użycie, zanim przepadnie."
 }

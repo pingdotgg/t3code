@@ -13302,5 +13302,8 @@
   "5fa1bf9356566f49": "Open the chat this capture came from and try again.",
   "fe58cbefbe807434": "Retry or remove failed file uploads before stashing this prompt",
   "987dc6b9898eff50": "Workflow run",
-  "cc33fdbe7deb587e": "Select a run first"
+  "cc33fdbe7deb587e": "Select a run first",
+  "d71301bec8fe8f75": "{provider} reset expires in {expires}",
+  "399a3eaec63dc6ab": "Reset credit",
+  "ca15b48a9327a7d0": "{credit} on {name} expires in {expires}. Use it from Usage before it is lost."
 }

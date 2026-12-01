@@ -8,6 +8,7 @@ import {
   UsageLimitSourceId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
+import * as DateTime from "effect/DateTime";
 
 import {
   type LimitAccount,
@@ -22,6 +23,7 @@ import {
   collectLimitPools,
   elapsedShare,
   exhaustedUsageWindow,
+  expiringResetCredit,
   paceOf,
   paceRemainingPercent,
   usesChatGptSharing,
@@ -2079,5 +2081,65 @@ describe("ChatGPT sharing presentation", () => {
         auth: { status: "unauthenticated", subscriptionSharing: true },
       }),
     ).toBe(false);
+  });
+});
+
+describe("expiringResetCredit", () => {
+  const hour = 60 * 60_000;
+  const at = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(now + ms));
+  const account = (
+    key: string,
+    resetCredits: LimitAccount["limits"]["resetCredits"],
+  ): LimitAccount => ({
+    key,
+    driver: ProviderDriverKind.make("claudeAgent"),
+    displayName: key,
+    email: undefined,
+    plan: undefined,
+    accentColor: undefined,
+    environments: [],
+    sourceLabel: null,
+    redeem: null,
+    limits: { checkedAt: at(0), windows: [], resetCredits },
+  });
+
+  it("picks the soonest banked reset inside the window across accounts and credit kinds", () => {
+    const result = expiringResetCredit(
+      [
+        account("later", { availableCount: 1, nextExpiresAt: at(48 * hour) }),
+        account("kinds", {
+          availableCount: 2,
+          options: [
+            {
+              creditId: "weekly",
+              label: "Weekly reset",
+              description: "Clears the weekly window.",
+              availableCount: 1,
+              expiresAt: at(30 * hour),
+            },
+            {
+              creditId: "fable",
+              label: "Fable reset",
+              description: "Clears the Fable window.",
+              availableCount: 1,
+              expiresAt: at(10 * hour),
+            },
+          ],
+        }),
+      ],
+      now,
+    );
+    expect(
+      result && { key: result.account.key, label: result.label, at: result.expiresAt },
+    ).toEqual({ key: "kinds", label: "Fable reset", at: now + 10 * hour });
+  });
+
+  it.each([
+    ["no credit left", { availableCount: 0, nextExpiresAt: at(hour) }],
+    ["already expired", { availableCount: 1, nextExpiresAt: at(-hour) }],
+    ["more than three days away", { availableCount: 1, nextExpiresAt: at(73 * hour) }],
+    ["no expiry", { availableCount: 1 }],
+  ])("ignores a reset with %s", (_, credits) => {
+    expect(expiringResetCredit([account("a", credits)], now)).toBeNull();
   });
 });

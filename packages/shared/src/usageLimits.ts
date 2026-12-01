@@ -815,6 +815,50 @@ export interface ResetCreditChoice {
   readonly input: ProviderConsumeResetCreditInput;
 }
 
+const RESET_CREDIT_EXPIRY_WARNING_MS = 3 * 24 * 60 * MINUTE;
+
+export interface ExpiringResetCredit {
+  readonly account: LimitAccount;
+  /** The credit kind's own name when the account banks several kinds, such as a Fable-only reset. */
+  readonly label: string | null;
+  readonly availableCount: number;
+  readonly expiresAt: number;
+}
+
+/** The banked reset that expires soonest within `withinMs`, so it can be spent before it is lost. */
+export function expiringResetCredit(
+  accounts: ReadonlyArray<LimitAccount>,
+  now: number,
+  withinMs = RESET_CREDIT_EXPIRY_WARNING_MS,
+): ExpiringResetCredit | null {
+  let soonest: ExpiringResetCredit | null = null;
+  for (const account of accounts) {
+    const credits = account.limits.resetCredits;
+    if (!credits) continue;
+    const candidates = credits.options
+      ? credits.options.map((option) => ({
+          label: option.label,
+          availableCount: option.availableCount,
+          expiresAt: option.expiresAt,
+        }))
+      : [
+          {
+            label: null,
+            availableCount: credits.availableCount,
+            expiresAt: credits.nextExpiresAt,
+          },
+        ];
+    for (const candidate of candidates) {
+      if (candidate.availableCount === 0 || !candidate.expiresAt) continue;
+      const expiresAt = Date.parse(candidate.expiresAt);
+      if (!(expiresAt > now && expiresAt - now <= withinMs)) continue;
+      if (soonest && soonest.expiresAt <= expiresAt) continue;
+      soonest = { account, ...candidate, expiresAt };
+    }
+  }
+  return soonest;
+}
+
 export type ResetCountdown =
   | { readonly kind: "now" }
   | { readonly kind: "momentarily" }

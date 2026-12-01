@@ -13289,5 +13289,8 @@
   "5fa1bf9356566f49": "Abre el chat del que procede esta captura e inténtalo de nuevo.",
   "fe58cbefbe807434": "Reintenta o elimina las cargas de archivos fallidas antes de guardar este prompt",
   "987dc6b9898eff50": "Ejecución del flujo de trabajo",
-  "cc33fdbe7deb587e": "Selecciona primero una ejecución"
+  "cc33fdbe7deb587e": "Selecciona primero una ejecución",
+  "d71301bec8fe8f75": "El reinicio de {provider} caduca en {expires}",
+  "399a3eaec63dc6ab": "Crédito de reinicio",
+  "ca15b48a9327a7d0": "{credit} de {name} caduca en {expires}. Úsalo desde Uso antes de perderlo."
 }
