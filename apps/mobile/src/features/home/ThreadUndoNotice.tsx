@@ -27,7 +27,8 @@ import {
 /** The bottom notice slot: an undo while one is offered, otherwise the machine load pill. */
 export function ThreadUndoNotice(props: {
   readonly visible: boolean;
-  readonly onOpenThread: OpenThread;
+  readonly onOpenThread?: OpenThread;
+  readonly bottom?: number;
 }) {
   const gt = useGT();
   const floatingTabsEnabled = useAndroidFloatingTabs();
@@ -56,36 +57,38 @@ export function ThreadUndoNotice(props: {
   // Replacing a notice must also cancel the native gesture tracking the old one.
   const [instance, setInstance] = useState({ notice, key: 0 });
   if (instance.notice !== notice) setInstance({ notice, key: instance.key + 1 });
-  if (!props.visible) return null;
+  if (!props.visible || (notice === null && props.onOpenThread === undefined)) return null;
   const foldedResting =
     rootMetrics?.hasHinge &&
     rootMetrics.horizontalSizeClass === "compact" &&
     threadsTab?.searchMode === "resting";
   const bottom =
-    Platform.OS === "ios"
-      ? foldedResting
-        ? // Sit level with the rail's tab pill, which floats inside the bottom safe area.
-          Math.max(
-            rootMetrics.bottomBarInset ?? rootMetrics.safeArea.bottom + 8,
-            keyboardHeight + 8,
-          )
-        : rootMetrics?.hasHinge && rootMetrics.verticalBarEdge !== "none"
-          ? // The column's safe area already includes UIKit's search toolbar in this posture.
-            workspaceSearchBottomClearance({
-              bottomInset: rootMetrics.safeArea.bottom,
-              bottomBarInset: rootMetrics.bottomBarInset,
-              keyboardHeight,
-            }) -
-            16 +
-            8
-          : Math.max(
-              insets.bottom,
-              columnMetrics?.safeArea.bottom ?? 0,
-              (workspace?.bottomClearance ?? 0) - workspacePadding,
-            ) + 8
-      : floatingTabsEnabled && keyboardHeight === 0
-        ? Math.max(insets.bottom + 12, workspace?.bottomClearance ?? 0)
-        : Math.max(insets.bottom, fabTop ?? 0) + 12;
+    props.bottom !== undefined
+      ? props.bottom
+      : Platform.OS === "ios"
+        ? foldedResting
+          ? // Sit level with the rail's tab pill, which floats inside the bottom safe area.
+            Math.max(
+              rootMetrics.bottomBarInset ?? rootMetrics.safeArea.bottom + 8,
+              keyboardHeight + 8,
+            )
+          : rootMetrics?.hasHinge && rootMetrics.verticalBarEdge !== "none"
+            ? // The column's safe area already includes UIKit's search toolbar in this posture.
+              workspaceSearchBottomClearance({
+                bottomInset: rootMetrics.safeArea.bottom,
+                bottomBarInset: rootMetrics.bottomBarInset,
+                keyboardHeight,
+              }) -
+              16 +
+              8
+            : Math.max(
+                insets.bottom,
+                columnMetrics?.safeArea.bottom ?? 0,
+                (workspace?.bottomClearance ?? 0) - workspacePadding,
+              ) + 8
+        : floatingTabsEnabled && keyboardHeight === 0
+          ? Math.max(insets.bottom + 12, workspace?.bottomClearance ?? 0)
+          : Math.max(insets.bottom, fabTop ?? 0) + 12;
   return (
     <View
       key={instance.key}
@@ -95,7 +98,9 @@ export function ThreadUndoNotice(props: {
       pointerEvents="box-none"
     >
       {notice === null ? (
-        <HostPressurePill onOpenThread={props.onOpenThread} />
+        props.onOpenThread === undefined ? null : (
+          <HostPressurePill onOpenThread={props.onOpenThread} />
+        )
       ) : (
         <Toast
           message={

@@ -225,6 +225,16 @@ const mutationCases = [
   ["regenerateThreadTitle", "regenerateTitle"],
 ] as const;
 
+function runMutation(
+  actions: ReturnType<typeof useThreadListActions>,
+  handler: (typeof mutationCases)[number][0],
+  thread: EnvironmentThreadShell,
+) {
+  return handler === "snoozeThread"
+    ? actions.snoozeThread(thread, "2099-01-01T09:00:00.000Z")
+    : actions[handler](thread);
+}
+
 beforeEach(() => {
   state.connectedEnvironmentIds = [primaryEnvironmentId, otherEnvironmentId];
   state.failedAction = null;
@@ -270,16 +280,17 @@ describe("thread list operation permissions", () => {
       const actions = useThreadListActions();
       state.scopes.get(primaryEnvironmentId)!.clear();
 
-      await actions[handler](makeThread(), "2099-01-01T00:00:00.000Z");
+      await runMutation(actions, handler, makeThread());
 
       expect(state.requests).toEqual([]);
     },
   );
 
   it.each(mutationCases)("%s requires the target environment's permission", async (handler) => {
-    await useThreadListActions()[handler](
+    await runMutation(
+      useThreadListActions(),
+      handler,
       makeThread({ environmentId: otherEnvironmentId }),
-      "2099-01-01T00:00:00.000Z",
     );
 
     expect(state.requests).toEqual([]);
@@ -454,14 +465,31 @@ describe("thread action undo", () => {
     async (handler, action, notice, inverse) => {
       const actions = useThreadListActions();
       const thread = makeThread();
-      const first = actions[handler](thread, "2099-01-01T09:00:00.000Z");
+      const first = runMutation(actions, handler, thread);
 
-      expect(await actions[handler](thread, "2099-01-01T09:00:00.000Z")).toBe(false);
+      expect(await runMutation(actions, handler, thread)).toBe(false);
       expect(await first).toBe(true);
       expect(state.requests.map(({ action }) => action)).toEqual([action]);
       expect(readThreadUndoNotice()?.action).toBe(notice);
       await readThreadUndoNotice()!.undo();
       expect(state.requests.map(({ action }) => action)).toEqual([action, inverse]);
+    },
+  );
+
+  it.each(["settleThread", "snoozeThread"] as const)(
+    "%s reports onStarted only once its prechecks pass",
+    async (handler) => {
+      const onStarted = vi.fn();
+      const run = (thread: EnvironmentThreadShell) =>
+        handler === "snoozeThread"
+          ? useThreadListActions().snoozeThread(thread, "2099-01-01T09:00:00.000Z", onStarted)
+          : useThreadListActions().settleThread(thread, onStarted);
+
+      expect(await run(makeThread({ environmentId: otherEnvironmentId }))).toBe(false);
+      expect(onStarted).not.toHaveBeenCalled();
+
+      expect(await run(makeThread())).toBe(true);
+      expect(onStarted).toHaveBeenCalledOnce();
     },
   );
 

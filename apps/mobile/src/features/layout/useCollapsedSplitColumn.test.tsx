@@ -56,3 +56,39 @@ it("shows a thread picked while folded Back is still revealing the list", () => 
     vi.unstubAllGlobals();
   }
 });
+
+it("reveals the list for Back from the detail root and pops the router once it shows", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const state = routerState([home, left]);
+  const show = vi.fn();
+  const navigation = { getState: () => state, dispatch: vi.fn() };
+  const hostRef = { current: { show } as never };
+  let split: ReturnType<typeof useCollapsedSplitColumn> | undefined;
+  function Columns() {
+    split = useCollapsedSplitColumn({
+      hostRef,
+      usesSplitView: false,
+      compactColumn: "secondary",
+      primaryKey: home.key,
+      navigation,
+    });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  try {
+    act(() => root.render(<Columns />));
+    expect(split!.revealList()).toBe(true);
+    expect(show).toHaveBeenLastCalledWith("primary");
+    expect(navigation.dispatch).not.toHaveBeenCalled();
+    act(() => split!.followAppearance("willDisappear", left.key));
+    act(() => split!.followAppearance("willAppear", home.key));
+    act(() => split!.followAppearance("didAppear", home.key));
+    expect(navigation.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "POP", source: left.key }),
+    );
+    expect(split!.revealList()).toBe(false);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

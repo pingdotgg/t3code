@@ -44,7 +44,7 @@ import { selectedIssueKeyOf } from "../issues/issueParams";
 import { isSettingsRoute, settingsOpenIn } from "../settings/settings-navigation";
 import { workspaceRoutesOf } from "./workspace-overlay-routes";
 import { setNativelyPoppingWorkspaceRoute } from "./workspace/workspace-detail-selection";
-import { useCollapsedSplitColumn } from "./useCollapsedSplitColumn";
+import { CollapsedSplitBackContext, useCollapsedSplitColumn } from "./useCollapsedSplitColumn";
 import { useDeviceType, useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "./AdaptiveWorkspaceLayout";
@@ -284,7 +284,7 @@ function WorkspaceColumns(
   const activeDetailKey = props.detail.at(-1)?.key;
   const compactColumn = activeDetailKey ? "secondary" : "primary";
   const hostRef = useRef<SplitHostCommands>(null);
-  const { followAppearance, onCollapse, onExpand } = useCollapsedSplitColumn({
+  const { revealList, followAppearance, onCollapse, onExpand } = useCollapsedSplitColumn({
     hostRef,
     usesSplitView: layout.usesSplitView,
     compactColumn,
@@ -409,43 +409,45 @@ function WorkspaceColumns(
         </Stack.Host>
       </Split.Column>
       <Split.Column>
-        <Stack.Host>
-          <Stack.Screen
-            screenKey="workspace-empty"
-            activityMode={layout.usesSplitView && !activeDetailKey ? "attached" : "detached"}
-          >
-            <PaneContext value="content">
-              <EmptyDetailHeader onCompose={detailCompose} />
-            </PaneContext>
-            <ColumnContent column="empty-detail">
-              <WorkspaceEmptyDetail
-                tab={settingsOpen ? "settings" : selectedTab}
-                onStartNewTask={
-                  // Duo provides compose in the detail bar; iPad uses the empty-state action.
-                  detailCompose ? undefined : openNewTask
-                }
-              />
-            </ColumnContent>
-          </Stack.Screen>
-          {screens.routes.map((route) => {
-            const descriptor = props.descriptors[route.key] ?? screens.descriptors[route.key];
-            const inSettingsSlot = settingsDetailIn(props.detail)?.key === route.key;
-            const screenKey = inSettingsSlot ? SETTINGS_DETAIL_SCREEN : route.key;
-            return descriptor ? (
-              <ColumnScreen
-                key={screenKey}
-                screenKey={screenKey}
-                descriptor={descriptor}
-                attached={props.detail.some((current) => current.key === route.key)}
-                animatesPush={!shownPages.keys.has(route.key)}
-                onDismiss={handleNativeDismiss}
-                onAppearance={followAppearance}
-                onCompose={isPullRequestRoute(route) ? undefined : detailCompose}
-                navigation={props.navigation}
-              />
-            ) : null;
-          })}
-        </Stack.Host>
+        <CollapsedSplitBackContext value={props.detail.length === 1 ? revealList : null}>
+          <Stack.Host>
+            <Stack.Screen
+              screenKey="workspace-empty"
+              activityMode={layout.usesSplitView && !activeDetailKey ? "attached" : "detached"}
+            >
+              <PaneContext value="content">
+                <EmptyDetailHeader onCompose={detailCompose} />
+              </PaneContext>
+              <ColumnContent column="empty-detail">
+                <WorkspaceEmptyDetail
+                  tab={settingsOpen ? "settings" : selectedTab}
+                  onStartNewTask={
+                    // Duo provides compose in the detail bar; iPad uses the empty-state action.
+                    detailCompose ? undefined : openNewTask
+                  }
+                />
+              </ColumnContent>
+            </Stack.Screen>
+            {screens.routes.map((route) => {
+              const descriptor = props.descriptors[route.key] ?? screens.descriptors[route.key];
+              const inSettingsSlot = settingsDetailIn(props.detail)?.key === route.key;
+              const screenKey = inSettingsSlot ? SETTINGS_DETAIL_SCREEN : route.key;
+              return descriptor ? (
+                <ColumnScreen
+                  key={screenKey}
+                  screenKey={screenKey}
+                  descriptor={descriptor}
+                  attached={props.detail.some((current) => current.key === route.key)}
+                  animatesPush={!shownPages.keys.has(route.key)}
+                  onDismiss={handleNativeDismiss}
+                  onAppearance={followAppearance}
+                  onCompose={isPullRequestRoute(route) ? undefined : detailCompose}
+                  navigation={props.navigation}
+                />
+              ) : null;
+            })}
+          </Stack.Host>
+        </CollapsedSplitBackContext>
       </Split.Column>
       <InspectorColumnScreens
         content={inspector.content}

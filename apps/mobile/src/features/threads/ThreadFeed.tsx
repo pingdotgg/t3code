@@ -164,6 +164,7 @@ import {
   View,
 } from "react-native";
 import { Image as ExpoImage } from "expo-image";
+import { isLiquidGlassAvailable } from "expo-glass-effect";
 import { useResolveClassNames } from "uniwind";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { useFilePreviewGallery, FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
@@ -195,6 +196,17 @@ import Animated, { FadeIn, FadeInDown, type SharedValue } from "react-native-rea
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import {
+  PullActionWheel,
+  usePullActionWheel,
+  type PullAction,
+} from "../../components/PullActionWheel";
+import { PullActionComposeWheel } from "../../components/PullActionComposeWheel";
+import { PullActionGlassWheel } from "../../components/PullActionGlassWheel";
+import { PullActionOneUiWheel } from "../../components/PullActionOneUiWheel";
+import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
+import { useWorkspacePaneState } from "../layout/adaptive-workspace-context";
+import { T3ScrollPull } from "../../native/T3ScrollPull";
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import { splitMarkdownDetails } from "../../lib/markdownDetails";
 import { markdownReferenceDefinitions, withReferenceDefinitions } from "../../lib/markdownDocument";
@@ -239,7 +251,10 @@ import {
 } from "../../lib/layout";
 import { uuidv4 } from "../../lib/uuid";
 import { resolveNativeMarkdownTypography } from "../../lib/appearancePreferences";
-import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import {
+  useAndroidFloatingTabs,
+  useAppearancePreferences,
+} from "../settings/appearance/AppearancePreferencesProvider";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import {
   normalizeNativeMarkdownUrl,
@@ -371,6 +386,7 @@ const WIDE_MARKDOWN_BLOCK_OPTIONS = {
 } as const;
 
 const TURN_FOLD_HEIGHT = 42;
+const GLASS_PULL_WHEEL = Platform.OS === "ios" && isLiquidGlassAvailable();
 const FEED_PADDING_TOP = 12;
 const VIEWED_IMAGE_GAP = 8;
 const USER_BUBBLE_HORIZONTAL_PADDING = 3.5 * 3.5;
@@ -435,6 +451,8 @@ export interface ThreadFeedProps {
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
+  readonly pullActions?: ReadonlyArray<PullAction>;
+  readonly pullDefaultAction?: number;
 }
 
 const USER_MESSAGE_COPY_MENU_ACTIONS = [
@@ -1256,6 +1274,14 @@ function ThreadFeedScrollView(props: ComponentPropsWithRef<typeof Animated.Scrol
     </NativeScrollViewMarker>
   );
 }
+
+// A visible sidebar shows the notice itself.
+function ThreadFeedUndoNotice(props: { readonly bottom: number }) {
+  const { panes } = useWorkspacePaneState();
+  return <ThreadUndoNotice visible={!panes.primarySidebarVisible} bottom={props.bottom} />;
+}
+
+const NO_PULL_ACTIONS: ReadonlyArray<PullAction> = [];
 
 function ThreadMediaVisibility(props: {
   readonly rowId: string;
@@ -3326,6 +3352,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // Without the native contentInset, a list-header spacer clears the bar the column lays content under.
   const topContentInset = usesNativeAutomaticInsets ? 0 : columnTopInset;
   const anchorTopInset = usesNativeAutomaticInsets ? barInset : topContentInset;
+  // The header resizes as the feed scrolls, and UIKit snaps a moving scroll view when its inset
+  // changes, so the top inset holds from a drag until the scroll comes to rest.
+  const [heldTopInset, setHeldTopInset] = useState<number | null>(null);
 
   const theme = useUniwindTheme();
   const iconSubtleColor = theme["--color-icon-subtle"];
@@ -3901,6 +3930,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     );
     handleMetricsChange();
   };
+  const holdTopInset = () => {
+    if (usesNativeAutomaticInsets) setHeldTopInset((held) => held ?? anchorTopInset);
+  };
+  const releaseTopInset = () => setHeldTopInset(null);
+  const handleScrollEndDrag = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, targetContentOffset } = event.nativeEvent;
+    if (!targetContentOffset || Math.abs(targetContentOffset.y - contentOffset.y) < 0.5) {
+      releaseTopInset();
+    }
+  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the list's end state to report it to the parent
   useLayoutEffect(() => {
     const state = listRef.current?.getState();
@@ -3924,6 +3963,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     },
     [],
   );
+  const {
+    lift: pullLift,
+    pullEvents,
+    wheel: pullWheel,
+  } = usePullActionWheel(props.pullActions ?? NO_PULL_ACTIONS, props.pullDefaultAction ?? 0);
+  const oneUiPullWheel = useAndroidFloatingTabs();
   const [workGroupScrollPositions] = useState(
     () => new Map<string, ThreadWorkGroupScrollPosition>(),
   );
@@ -4439,9 +4484,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         {/* In a split, rows only re-wrap in the render that hands the list its new width. A native
             column resize would re-wrap them first, and the list would place the taller or shorter
             rows at their old offsets until their measurements came back. */}
-        <View
-          className="flex-1"
-          style={splitLayout && viewportWidth > 0 ? { width: viewportWidth } : undefined}
+        <T3ScrollPull
+          style={splitLayout && viewportWidth > 0 ? { flex: 1, width: viewportWidth } : { flex: 1 }}
+          onPull={pullEvents}
+          lift={pullLift}
         >
           {perfProbe && !settling && props.feed.length > 0 ? (
             <PerfContentMark key={feedThreadKey} probe={perfProbe} thread={feedThreadKey} />
@@ -4455,12 +4501,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             applyWorkaroundForContentInsetHitTestBug
             {...(Platform.OS === "ios" ? { ScrollViewComponent: ThreadFeedScrollView } : {})}
             contentInsetAdjustmentBehavior="never"
+            overScrollMode={pullWheel ? "never" : "auto"}
             automaticallyAdjustsScrollIndicatorInsets={usesNativeAutomaticInsets}
             scrollIndicatorInsets={{ top: anchorTopInset, bottom: 0 }}
             {...(anchoredEndSpace ? { anchoredEndSpace } : {})}
             contentInsetEndAdjustment={props.contentInsetEndAdjustment}
             keyboardOffset={props.keyboardOffset}
-            {...(usesNativeAutomaticInsets ? { contentInset: { top: anchorTopInset } } : {})}
+            {...(usesNativeAutomaticInsets
+              ? { contentInset: { top: heldTopInset ?? anchorTopInset } }
+              : {})}
             freeze={props.freeze}
             maintainScrollAtEnd={jumpReady ? false : THREAD_FEED_MAINTAIN_SCROLL_AT_END}
             maintainScrollAtEndThreshold={THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD}
@@ -4512,6 +4561,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onLayout={handleMetricsChange}
             onItemSizeChanged={handleItemSizeChanged}
             onScroll={handleScroll}
+            onScrollBeginDrag={holdTopInset}
+            onScrollEndDrag={handleScrollEndDrag}
+            onMomentumScrollEnd={releaseTopInset}
             scrollEventThrottle={16}
             ListHeaderComponent={
               <>
@@ -4557,7 +4609,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               paddingRight: contentHorizontalPadding + contentRightInset,
             }}
           />
-        </View>
+        </T3ScrollPull>
         {presentedFeed.length === 0 &&
         !props.worktreeSetup &&
         props.activeWorkStartedAt === null &&
@@ -4576,6 +4628,36 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               horizontalPadding={horizontalPadding}
             />
           </View>
+        ) : null}
+        {pullWheel ? (
+          <>
+            {GLASS_PULL_WHEEL ? (
+              <PullActionGlassWheel
+                wheel={pullWheel}
+                bottom={bottomContentInset + 12}
+                screenColor={screenColor}
+              />
+            ) : oneUiPullWheel ? (
+              <PullActionOneUiWheel
+                wheel={pullWheel}
+                bottom={bottomContentInset + 12}
+                screenColor={screenColor}
+              />
+            ) : Platform.OS === "android" ? (
+              <PullActionComposeWheel
+                wheel={pullWheel}
+                bottom={bottomContentInset + 12}
+                screenColor={screenColor}
+              />
+            ) : (
+              <PullActionWheel
+                wheel={pullWheel}
+                bottom={bottomContentInset + 12}
+                screenColor={screenColor}
+              />
+            )}
+            <ThreadFeedUndoNotice bottom={bottomContentInset + 12} />
+          </>
         ) : null}
         <VideoPreviewModal source={expandedVideo} onRequestClose={closeVideoPreview} />
         {setupDetailsOpen && props.worktreeSetup ? (
