@@ -4,7 +4,12 @@ import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { nextPastedTextFileName, pastedTextDisposition } from "@t3tools/client-runtime/text-paste";
+import {
+  isPasteAsTextShortcut,
+  nextPastedTextFileName,
+  pastedTextDisposition,
+} from "@t3tools/client-runtime/text-paste";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import {
   EnvironmentId,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
@@ -49,12 +54,15 @@ import {
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
 import { messagesFor } from "../i18n/messages.ts";
+import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../lib/pasteAsText.ts";
 import type { UploadedAttachment } from "../model.ts";
 import { AppRoute, threadRoute } from "../routes.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import * as SourceControlApi from "../services/SourceControlApi.ts";
 import * as T3Server from "../services/T3Server.ts";
+import * as SnapShots from "./desktop/snapshot/SnapShots.ts";
+import { appleSpeechBridge, transcribeWithAppleSpeech } from "./desktop/speech/appleSpeech.ts";
 import { resolveStageLabel, resolveStageVariant, StageBackdrop } from "./sidebar/StageBackdrop.ts";
 import {
   ListMentionablePullRequests,
@@ -218,6 +226,17 @@ class UploadFile extends Command.Service<UploadFile>()("t3/ComposerUploadFile", 
   );
 }
 
+/** Whether this device chose Apple Speech, which only the macOS desktop app offers. */
+const dictatesOnDevice = (core: SettingsCoreApi.SettingsCoreApi["Service"]) =>
+  appleSpeechBridge
+    ? Stream.runHead(core.devicePreferences).pipe(
+        Effect.map(
+          (preferences) =>
+            Option.isSome(preferences) && preferences.value.voiceDestination === "device",
+        ),
+      )
+    : Effect.succeed(false);
+
 class LoadComposerState extends Command.Service<LoadComposerState>()("t3/ComposerLoadState", {
   args: { draftKey: Schema.NullOr(Schema.String) },
   success: ComposerMessage,
@@ -225,11 +244,13 @@ class LoadComposerState extends Command.Service<LoadComposerState>()("t3/Compose
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
       return ({ draftKey }) =>
         Effect.gen(function* () {
           const draft = draftKey === null ? Option.none() : yield* api.loadDraft(draftKey);
           const stash = yield* api.listStash;
-          const voiceAvailable = yield* api.voice.available;
+          // Apple Speech dictates on this Mac without the environment's transcriber.
+          const voiceAvailable = (yield* dictatesOnDevice(core)) || (yield* api.voice.available);
           return ComposerMessage.CompletedLoadComposerState({
             draft: Option.getOrNull(draft),
             stash: [...stash],
@@ -407,8 +428,20 @@ class StopVoice extends Command.Service<StopVoice>()("t3/ComposerStopVoice", {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      const transcribe = Effect.gen(function* () {
+        if (!(yield* dictatesOnDevice(core))) return yield* api.voice.stop;
+        const pcm = yield* api.voice.stopRecording;
+        if (pcm === null) return "";
+        const settings = yield* Stream.runHead(core.clientSettings);
+        const language = Option.match(settings, {
+          onNone: () => "auto",
+          onSome: (value) => value.speechLanguage,
+        });
+        return yield* transcribeWithAppleSpeech(pcm, language);
+      });
       return () =>
-        api.voice.stop.pipe(
+        transcribe.pipe(
           Effect.match({
             onSuccess: (text) => ComposerMessage.SucceededStopVoice({ text }),
             onFailure: (error) => ComposerMessage.FailedVoice({ message: error.message }),
@@ -628,10 +661,21 @@ const TrackPrompt = Mount.makeStream(
               return;
             }
             const text = event.clipboardData?.getData("text/plain") ?? "";
-            if (pastedTextDisposition({ text, canAttach: true }) === "attachment") {
+            const asText = Date.now() <= pasteAsTextUntil;
+            pasteAsTextUntil = 0;
+            if (!asText && pastedTextDisposition({ text, canAttach: true }) === "attachment") {
               event.preventDefault();
               Queue.offerUnsafe(queue, ComposerMessage.PastedLongText({ text }));
             }
+          };
+          // Paste as text keeps a long paste inline. Electron's menu action can precede the
+          // paste and browsers deliver the shortcut's keydown first, so either arms it briefly.
+          let pasteAsTextUntil = 0;
+          const armPasteAsText = () => {
+            pasteAsTextUntil = Date.now() + 1_000;
+          };
+          const onKeyDown = (event: KeyboardEvent) => {
+            if (isPasteAsTextShortcut(event, isMacPlatform(navigator.platform))) armPasteAsText();
           };
           // Keys typed within a frame of leaving have not reached `update` yet; the textarea has them.
           const saveTyped = () => {
@@ -639,12 +683,16 @@ const TrackPrompt = Mount.makeStream(
           };
           document.addEventListener("selectionchange", onSelection);
           textarea.addEventListener("paste", onPaste);
+          textarea.addEventListener("keydown", onKeyDown);
+          textarea.addEventListener(DESKTOP_PASTE_AS_TEXT_EVENT, armPasteAsText);
           textarea.addEventListener("scroll", onScroll);
           window.addEventListener("pagehide", saveTyped);
           if (autoFocus) textarea.focus();
           return () => {
             document.removeEventListener("selectionchange", onSelection);
             textarea.removeEventListener("paste", onPaste);
+            textarea.removeEventListener("keydown", onKeyDown);
+            textarea.removeEventListener(DESKTOP_PASTE_AS_TEXT_EVENT, armPasteAsText);
             textarea.removeEventListener("scroll", onScroll);
             window.removeEventListener("pagehide", saveTyped);
             saveTyped();
@@ -1231,6 +1279,24 @@ const catalogMessages = Stream.unwrap(
       Stream.catch(() => Stream.empty),
     ),
   ),
+);
+
+const snapShotMessages = Stream.unwrap(
+  Effect.gen(function* () {
+    const core = yield* SettingsCoreApi.SettingsCoreApi;
+    const snapShots = yield* SnapShots.SnapShots;
+    if (!snapShots.available) return Stream.empty;
+    return core.clientSettings.pipe(
+      Stream.map((settings) => settings.snapShotEnabled),
+      Stream.changes,
+      Stream.switchMap((enabled) => (enabled ? snapShots.arrivals : Stream.empty)),
+      Stream.map((arrival) =>
+        arrival._tag === "Captured"
+          ? ComposerMessage.ChoseFiles({ files: [arrival.file] })
+          : ComposerMessage.FailedSnapShot({ message: arrival.message ?? "" }),
+      ),
+    );
+  }),
 );
 
 const clientSettingsMessages = Stream.unwrap(
@@ -1881,6 +1947,12 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     FailedUploadFile: ($, { message }) =>
       $.evolve({ uploadError: message, uploading: (n) => Math.max(0, n - 1) }),
+    FailedSnapShot: ($, { message }) => {
+      const m = messagesFor($.reads.i18n?.locale);
+      return $.evolve({
+        uploadError: `${m(msg("Snapshot failed"))}: ${message || m(msg("Try the capture again."))}`,
+      });
+    },
     RemovedAttachment: ($, { id }) => {
       const removed = $.model.attachments.find((a) => a.id === id);
       const attachments = $.model.attachments.filter((a) => a.id !== id);
@@ -2207,6 +2279,8 @@ export const ComposerNoDeps = ComposerDef.make({
         ),
       ),
     Subscription.make("composer-catalog", catalogMessages),
+    // apps/web's SnapShotCoordinator: desktop window captures land in the main draft, not a side chat's.
+    props.sideChatDisabledReason === undefined && Subscription.make("snap-shots", snapShotMessages),
     props.replaceRequest !== undefined &&
       props.replaceRequest.nonce > 0 &&
       Subscription.make("replace-request", props.replaceRequest.nonce, () =>

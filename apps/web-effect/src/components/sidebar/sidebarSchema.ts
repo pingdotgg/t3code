@@ -266,6 +266,10 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   RightClickedProject: { project: ScopedProjectRef, x: Schema.Number, y: Schema.Number },
   PressedMenuItem: { menuItemId: Schema.String },
   DismissedMenu: {},
+  /** The desktop's native menu answered: a leaf item's id, or null when dismissed. */
+  PickedNativeMenuItem: { menuItemId: Schema.NullOr(Schema.String) },
+  /** The desktop title bar's back and forward buttons. */
+  PressedHistory: { direction: Schema.Literals(["back", "forward"]) },
   OpenedSubmenu: { menuItemId: Schema.String },
   PickedSubmenuItem: { menuItemId: Schema.String, menu: SidebarMenu },
   ClosedSubmenu: {},
@@ -374,6 +378,7 @@ export const SidebarEvents = UiSchema.TaggedEnum({
   RequestedOpenSettings: {},
   RequestedGoHome: {},
   RequestedNavigate: { target: NavigateTarget },
+  RequestedHistory: { direction: Schema.Literals(["back", "forward"]) },
 });
 export type SidebarEvents = typeof SidebarEvents.Type;
 

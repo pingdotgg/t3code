@@ -177,6 +177,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PastedLongText: { text: Schema.String },
   SucceededUploadFile: { attachment: UploadedAttachment, previewUrl: Schema.NullOr(Schema.String) },
   FailedUploadFile: { message: Schema.String },
+  /** The desktop app lost a window capture; empty when it gave no reason. */
+  FailedSnapShot: { message: Schema.String },
   RemovedAttachment: { id: ChatAttachmentId },
   EnteredDropZone: {},
   LeftDropZone: {},

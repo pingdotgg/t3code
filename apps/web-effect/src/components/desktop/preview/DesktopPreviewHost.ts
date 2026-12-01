@@ -1,0 +1,527 @@
+import {
+  type DesktopPreviewAnnotationTheme,
+  type DesktopPreviewBridge,
+  type DesktopPreviewColorScheme,
+  type EnvironmentId,
+  FILL_PREVIEW_VIEWPORT,
+  type PreviewSessionSnapshot,
+  type PreviewViewportSetting,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+
+import { desktopBridge } from "../../../lib/desktop.ts";
+import * as PreviewApi from "../../../services/PreviewApi.ts";
+import * as T3Rpc from "../../../services/T3Rpc.ts";
+import type { BrowserAction } from "../../preview/serverBrowser.ts";
+
+export class DesktopPreviewError extends Schema.TaggedError<DesktopPreviewError>()(
+  "DesktopPreviewError",
+  { operation: Schema.String, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return `Desktop preview '${this.operation}' failed.`;
+  }
+}
+
+interface ElectronWebview extends HTMLElement {
+  getWebContentsId: () => number;
+}
+
+interface HostedTab {
+  readonly runtimeTabId: string;
+  readonly threadId: string;
+  readonly tabId: string;
+  readonly profileId: string | undefined;
+  readonly wrapper: HTMLDivElement;
+  webview: ElectronWebview;
+  /** Desktop calls for one tab run in order, after its creation. */
+  queue: Promise<void>;
+  url: string;
+  viewport: PreviewViewportSetting;
+  colorScheme: DesktopPreviewColorScheme;
+  zoomFactor: number;
+  slot: HTMLElement | null;
+  shown: boolean;
+  lastSize: { readonly width: number; readonly height: number };
+  crashes: ReadonlyArray<number>;
+  readonly dispose: Array<() => void>;
+}
+
+/** Whether a tab is drawn by a desktop webview: a server tab of the primary environment, not headless. */
+export const hostsNatively = (snapshot: PreviewSessionSnapshot) =>
+  snapshot.runtime === "server" && snapshot.headless !== true;
+
+export class DesktopPreviewHost extends Context.Service<
+  DesktopPreviewHost,
+  {
+    /** Only the desktop app hosts webviews, and only for its primary environment's tabs. */
+    readonly hostsEnvironment: (environmentId: EnvironmentId) => Effect.Effect<boolean>;
+    /** Whether this window hosts the tab's webview now. */
+    readonly hosting: (threadId: string, tabId: string) => Effect.Effect<boolean>;
+    /** Starts hosting the tab's webview, or applies the server's zoom, scheme and viewport to it. */
+    readonly ensure: (snapshot: PreviewSessionSnapshot) => Effect.Effect<void>;
+    /** Draws the tab's webview over `slot` until the scope closes; it keeps running parked after. */
+    readonly present: (
+      threadId: string,
+      tabId: string,
+      slot: HTMLElement,
+    ) => Effect.Effect<void, never, Scope.Scope>;
+    readonly run: (
+      threadId: string,
+      tabId: string,
+      action: BrowserAction,
+    ) => Effect.Effect<void, DesktopPreviewError>;
+    readonly openDevTools: (
+      threadId: string,
+      tabId: string,
+    ) => Effect.Effect<void, DesktopPreviewError>;
+  }
+>()("@t3tools/web-effect/components/desktop/preview/DesktopPreviewHost") {}
+
+const PARKED_OFFSET = -100_000;
+const CRASH_WINDOW_MS = 30_000;
+const MAX_CRASH_RECOVERIES = 3;
+// Mirrors POINTER_DOWN_HOST_CHANNEL in apps/desktop/src/preview/GuestProtocol.ts.
+const POINTER_DOWN_CHANNEL = "preview:pointer-down";
+
+const keyOf = (threadId: string, tabId: string) => `${threadId}\u0000${tabId}`;
+
+const urlOf = (snapshot: PreviewSessionSnapshot) =>
+  snapshot.navStatus._tag === "Idle" ? "about:blank" : snapshot.navStatus.url;
+
+const isMac = () => typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
+
+const readVariable = (styles: CSSStyleDeclaration, name: string, fallback: string) =>
+  styles.getPropertyValue(name).trim() || fallback;
+
+/** apps/web's annotation theme: the page's own tokens, so the picker overlay matches the app. */
+const readAnnotationTheme = (): DesktopPreviewAnnotationTheme => {
+  const root = document.documentElement;
+  const styles = getComputedStyle(root);
+  return {
+    colorScheme: root.classList.contains("dark") ? "dark" : "light",
+    radius: readVariable(styles, "--radius", "0.625rem"),
+    background: readVariable(styles, "--background", "white"),
+    foreground: readVariable(styles, "--contrast-foreground", "oklch(0.269 0 0)"),
+    popover: readVariable(styles, "--popover", "white"),
+    popoverForeground: readVariable(styles, "--contrast-popover-foreground", "oklch(0.269 0 0)"),
+    primary: readVariable(styles, "--primary", "oklch(0.488 0.217 264)"),
+    primaryForeground: readVariable(styles, "--primary-foreground", "white"),
+    muted: readVariable(styles, "--muted", "rgb(0 0 0 / 4%)"),
+    mutedForeground: readVariable(styles, "--contrast-muted-foreground", "oklch(0.556 0 0)"),
+    accent: readVariable(styles, "--accent", "rgb(0 0 0 / 4%)"),
+    accentForeground: readVariable(styles, "--contrast-accent-foreground", "oklch(0.269 0 0)"),
+    border: readVariable(styles, "--contrast-border", "rgb(0 0 0 / 8%)"),
+    input: readVariable(styles, "--contrast-input", "rgb(0 0 0 / 10%)"),
+    ring: readVariable(styles, "--ring", "oklch(0.488 0.217 264)"),
+    fontSans: readVariable(styles, "--font-sans", styles.fontFamily || "system-ui, sans-serif"),
+    fontMono: readVariable(styles, "--font-mono", "ui-monospace, monospace"),
+  };
+};
+
+const syncAnnotationTheme = (bridge: DesktopPreviewBridge) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      let last = "";
+      const sync = () => {
+        const theme = readAnnotationTheme();
+        const serialized = JSON.stringify(theme);
+        if (serialized === last) return;
+        last = serialized;
+        bridge.setAnnotationTheme(theme).catch(() => {
+          last = "";
+        });
+      };
+      // Theme styles may not be applied before the first paint.
+      const frame = window.requestAnimationFrame(sync);
+      const rootObserver = new MutationObserver(sync);
+      rootObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["class", "style"],
+      });
+      const headObserver = new MutationObserver(sync);
+      headObserver.observe(document.head, { childList: true, subtree: true, characterData: true });
+      return () => {
+        window.cancelAnimationFrame(frame);
+        rootObserver.disconnect();
+        headObserver.disconnect();
+      };
+    }),
+    (stop) => Effect.sync(stop),
+  );
+
+const disabled = DesktopPreviewHost.of({
+  hostsEnvironment: Effect.fn("DesktopPreviewHost.hostsEnvironment")(function* () {
+    return yield* Effect.succeed(false);
+  }),
+  hosting: Effect.fn("DesktopPreviewHost.hosting")(function* () {
+    return yield* Effect.succeed(false);
+  }),
+  ensure: Effect.fn("DesktopPreviewHost.ensure")(function* () {}),
+  present: Effect.fn("DesktopPreviewHost.present")(function* () {}),
+  run: Effect.fn("DesktopPreviewHost.run")(function* () {}),
+  openDevTools: Effect.fn("DesktopPreviewHost.openDevTools")(function* () {}),
+});
+
+const make = Effect.gen(function* () {
+  const bridge = desktopBridge?.preview;
+  if (!bridge || typeof document === "undefined") return disabled;
+  const preview = yield* PreviewApi.PreviewApi;
+  const rpc = yield* T3Rpc.T3Rpc;
+  const tabs = new Map<string, HostedTab>();
+
+  // Webviews live in one fixed layer outside the view tree: Electron destroys a guest whose
+  // element moves, so a panel switch or remount must never reparent them.
+  const layer = yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      const element = document.createElement("div");
+      element.className = "contents";
+      element.dataset.electronBrowserHost = "";
+      document.body.append(element);
+      return element;
+    }),
+    (element) => Effect.sync(() => element.remove()),
+  );
+
+  const enqueue = (tab: HostedTab, operation: () => Promise<void>) => {
+    const next = tab.queue.catch(() => undefined).then(operation);
+    tab.queue = next.catch(() => undefined);
+    return next;
+  };
+
+  const setShown = (tab: HostedTab, shown: boolean) => {
+    if (tab.shown === shown) return;
+    tab.shown = shown;
+    void enqueue(tab, () => bridge.setShown(tab.runtimeTabId, shown));
+  };
+
+  const layout = (tab: HostedTab) => {
+    const wrapper = tab.wrapper.style;
+    const webview = tab.webview.style;
+    const rect = tab.slot?.getBoundingClientRect();
+    const visible = rect !== undefined && rect.width > 0 && rect.height > 0;
+    if (visible) tab.lastSize = { width: rect.width, height: rect.height };
+    const { width, height } = tab.lastSize;
+    wrapper.left = `${visible ? rect.x : PARKED_OFFSET}px`;
+    wrapper.top = `${visible ? rect.y : PARKED_OFFSET}px`;
+    wrapper.width = `${width}px`;
+    wrapper.height = `${height}px`;
+    wrapper.zIndex = visible ? "30" : "-1";
+    wrapper.pointerEvents = visible ? "auto" : "none";
+    // Electron can permanently blank a macOS webview after `visibility: hidden`.
+    wrapper.visibility = visible || isMac() ? "visible" : "hidden";
+    if (tab.viewport._tag === "fill") {
+      webview.left = "0px";
+      webview.width = "100%";
+      webview.height = "100%";
+      webview.transform = "";
+    } else {
+      const scale = Math.min(1, width / tab.viewport.width, height / tab.viewport.height);
+      webview.left = `${Math.max(0, (width - tab.viewport.width * scale) / 2)}px`;
+      webview.width = `${tab.viewport.width}px`;
+      webview.height = `${tab.viewport.height}px`;
+      webview.transform = scale === 1 ? "" : `scale(${scale})`;
+    }
+    setShown(tab, visible);
+  };
+
+  const attachWebview = (
+    tab: HostedTab,
+    src: string,
+    config: Awaited<ReturnType<DesktopPreviewBridge["getPreviewConfig"]>>,
+  ) => {
+    const webview = document.createElement("webview") as ElectronWebview;
+    // Electron reads these at attachment, so they are set before the element is connected.
+    webview.setAttribute("allowpopups", "true");
+    webview.setAttribute("partition", config.partition);
+    webview.setAttribute("webpreferences", config.webPreferences);
+    if (config.preloadUrl) webview.setAttribute("preload", config.preloadUrl);
+    webview.setAttribute("src", src);
+    webview.dataset.previewTab = tab.runtimeTabId;
+    webview.dataset.previewServerTab = tab.tabId;
+    webview.className = "absolute top-0 flex overflow-hidden bg-white";
+    webview.style.transformOrigin = "top left";
+    let registered = false;
+    const register = () => {
+      void enqueue(tab, async () => {
+        if (tab.webview !== webview) return;
+        const webContentsId = webview.getWebContentsId();
+        if (!Number.isInteger(webContentsId) || webContentsId <= 0) return;
+        await bridge.registerWebview(tab.runtimeTabId, webContentsId);
+        registered = true;
+        await bridge.setShown(tab.runtimeTabId, tab.shown);
+      }).catch(() => undefined);
+    };
+    const recover = () => {
+      const now = Date.now();
+      const recent = tab.crashes.filter((at) => now - at < CRASH_WINDOW_MS);
+      if (tab.webview !== webview || recent.length >= MAX_CRASH_RECOVERIES) return;
+      tab.crashes = [...recent, now];
+      window.setTimeout(
+        () => {
+          if (tab.webview === webview && tabs.has(keyOf(tab.threadId, tab.tabId))) {
+            webview.remove();
+            attachWebview(tab, tab.url, config);
+          }
+        },
+        250 * 2 ** recent.length,
+      );
+    };
+    // Guest clicks never reach this document, so replay one to dismiss the app's popups.
+    const dismissPopups = () =>
+      webview.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }),
+      );
+    const guestMessage = (event: Event) => {
+      if ((event as Event & { channel?: string }).channel === POINTER_DOWN_CHANNEL) dismissPopups();
+    };
+    const unsubscribeState = bridge.onStateChange((changedTabId, state) => {
+      if (changedTabId !== tab.runtimeTabId) return;
+      if (state.navStatus.kind !== "Idle") tab.url = state.navStatus.url;
+      // The desktop clears a destroyed guest's id; nothing reattaches this element.
+      if (registered && state.webContentsId === null) {
+        registered = false;
+        recover();
+      }
+    });
+    webview.addEventListener("did-attach", register);
+    webview.addEventListener("dom-ready", register);
+    webview.addEventListener("render-process-gone", recover);
+    webview.addEventListener("focus", dismissPopups);
+    webview.addEventListener("ipc-message", guestMessage);
+    tab.dispose.push(() => {
+      unsubscribeState();
+      webview.removeEventListener("did-attach", register);
+      webview.removeEventListener("dom-ready", register);
+      webview.removeEventListener("render-process-gone", recover);
+      webview.removeEventListener("focus", dismissPopups);
+      webview.removeEventListener("ipc-message", guestMessage);
+    });
+    tab.webview = webview;
+    tab.wrapper.append(webview);
+    layout(tab);
+  };
+
+  const drop = (key: string) => {
+    const tab = tabs.get(key);
+    if (!tab) return;
+    tabs.delete(key);
+    for (const dispose of tab.dispose) dispose();
+    tab.wrapper.remove();
+    void enqueue(tab, () => bridge.closeTab(tab.runtimeTabId)).catch(() => undefined);
+  };
+
+  const host = (snapshot: PreviewSessionSnapshot, primaryId: EnvironmentId) => {
+    const key = keyOf(snapshot.threadId, snapshot.tabId);
+    const runtimeTabId = JSON.stringify([primaryId, snapshot.threadId, snapshot.tabId]);
+    const wrapper = document.createElement("div");
+    wrapper.className = "fixed overflow-hidden bg-muted/35";
+    wrapper.style.overscrollBehavior = "contain";
+    wrapper.dataset.previewViewport = runtimeTabId;
+    const tab: HostedTab = {
+      runtimeTabId,
+      threadId: snapshot.threadId,
+      tabId: snapshot.tabId,
+      profileId: snapshot.profileId,
+      wrapper,
+      webview: document.createElement("webview") as ElectronWebview,
+      queue: Promise.resolve(),
+      url: urlOf(snapshot),
+      viewport: snapshot.viewport ?? FILL_PREVIEW_VIEWPORT,
+      colorScheme: snapshot.colorScheme ?? "system",
+      zoomFactor: snapshot.zoomFactor ?? 1,
+      slot: null,
+      shown: false,
+      lastSize: { width: window.innerWidth, height: window.innerHeight },
+      crashes: [],
+      dispose: [],
+    };
+    tabs.set(key, tab);
+    layer.append(wrapper);
+    void enqueue(tab, () =>
+      bridge.createTab(runtimeTabId, {
+        colorScheme: tab.colorScheme,
+        zoomFactor: tab.zoomFactor,
+        serverTab: { threadId: snapshot.threadId, tabId: snapshot.tabId },
+      }),
+    ).catch(() => undefined);
+    void bridge
+      .getPreviewConfig(primaryId, snapshot.profileId)
+      .then((config) => {
+        if (tabs.get(key) === tab) attachWebview(tab, tab.url, config);
+      })
+      .catch(() => drop(key));
+  };
+
+  // The primary's id is known once it connects, which is before it sends any tab.
+  const ensure = (snapshot: PreviewSessionSnapshot) =>
+    Effect.flatMap(rpc.environmentId, (primaryId) =>
+      Effect.sync(() => {
+        const key = keyOf(snapshot.threadId, snapshot.tabId);
+        if (!hostsNatively(snapshot)) {
+          drop(key);
+          return;
+        }
+        const tab = tabs.get(key);
+        if (!tab) {
+          host(snapshot, primaryId);
+          return;
+        }
+        const colorScheme = snapshot.colorScheme ?? "system";
+        if (colorScheme !== tab.colorScheme) {
+          tab.colorScheme = colorScheme;
+          void enqueue(tab, () => bridge.setColorScheme(tab.runtimeTabId, colorScheme)).catch(
+            () => undefined,
+          );
+        }
+        const zoomFactor = snapshot.zoomFactor ?? 1;
+        if (zoomFactor !== tab.zoomFactor) {
+          tab.zoomFactor = zoomFactor;
+          void enqueue(tab, () => bridge.setZoomFactor(tab.runtimeTabId, zoomFactor)).catch(
+            () => undefined,
+          );
+        }
+        tab.viewport = snapshot.viewport ?? FILL_PREVIEW_VIEWPORT;
+        layout(tab);
+      }),
+    );
+
+  const present = (threadId: string, tabId: string, slot: HTMLElement) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const tab = tabs.get(keyOf(threadId, tabId));
+        if (!tab) return () => {};
+        tab.slot = slot;
+        const update = () => {
+          if (tab.slot === slot) layout(tab);
+        };
+        update();
+        const observer = new ResizeObserver(update);
+        observer.observe(slot);
+        // Sidebar and panel width changes can move the slot without resizing it.
+        observer.observe(document.body);
+        window.addEventListener("resize", update);
+        window.addEventListener("scroll", update, true);
+        return () => {
+          observer.disconnect();
+          window.removeEventListener("resize", update);
+          window.removeEventListener("scroll", update, true);
+          if (tab.slot !== slot) return;
+          tab.slot = null;
+          layout(tab);
+        };
+      }),
+      (release) => Effect.sync(release),
+    ).pipe(Effect.asVoid);
+
+  const call = (
+    operation: string,
+    threadId: string,
+    tabId: string,
+    run: (id: string) => Promise<void>,
+  ) =>
+    Effect.suspend(() => {
+      const tab = tabs.get(keyOf(threadId, tabId));
+      if (!tab) return Effect.void;
+      return Effect.tryPromise({
+        try: () => enqueue(tab, () => run(tab.runtimeTabId)),
+        catch: (cause) => new DesktopPreviewError({ operation, cause }),
+      });
+    });
+
+  const run = (threadId: string, tabId: string, action: BrowserAction) => {
+    switch (action._tag) {
+      case "Navigate":
+        return call("navigate", threadId, tabId, (id) => bridge.navigate(id, action.url));
+      case "History":
+        return call("history", threadId, tabId, (id) =>
+          action.delta < 0 ? bridge.goBack(id) : bridge.goForward(id),
+        );
+      case "Reload":
+        return call("reload", threadId, tabId, (id) =>
+          action.ignoreCache ? bridge.hardReload(id) : bridge.refresh(id),
+        );
+      case "StopLoading":
+        return call("stopLoading", threadId, tabId, (id) => bridge.stopLoading(id));
+      default:
+        return Effect.void;
+    }
+  };
+
+  // The server repeats a tab's event until a desktop attaches, so events alone find every tab.
+  let epoch: string | null = null;
+  yield* preview.events.pipe(
+    Stream.runForEach((event) =>
+      Effect.suspend(() => {
+        if (epoch !== null && event.serverEpoch !== epoch) {
+          for (const key of tabs.keys()) drop(key);
+        }
+        epoch = event.serverEpoch;
+        if (event.type === "closed") {
+          drop(keyOf(event.threadId, event.tabId));
+          return Effect.void;
+        }
+        return event.type === "failed" ? Effect.void : ensure(event.snapshot);
+      }),
+    ),
+    Effect.retry(Schedule.spaced("2 seconds")),
+    Effect.ignore,
+    Effect.forkScoped,
+  );
+
+  // A page's new-window link opens as another tab of the same thread and profile.
+  yield* Stream.callback<{ readonly tabId: string; readonly url: string }>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => bridge.onOpenLink((event) => Queue.offerUnsafe(queue, event))),
+      (unsubscribe) => Effect.sync(unsubscribe),
+    ),
+  ).pipe(
+    Stream.runForEach(({ tabId, url }) => {
+      const source = [...tabs.values()].find((tab) => tab.runtimeTabId === tabId);
+      return source
+        ? preview
+            .open({
+              threadId: ThreadId.make(source.threadId),
+              url,
+              ...(source.profileId ? { profileId: source.profileId } : {}),
+            })
+            .pipe(Effect.ignore)
+        : Effect.void;
+    }),
+    Effect.forkScoped,
+  );
+  yield* syncAnnotationTheme(bridge);
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      for (const key of tabs.keys()) drop(key);
+    }),
+  );
+
+  return DesktopPreviewHost.of({
+    hostsEnvironment: Effect.fn("DesktopPreviewHost.hostsEnvironment")(function* (environmentId) {
+      return (yield* rpc.environmentId) === environmentId;
+    }),
+    hosting: Effect.fn("DesktopPreviewHost.hosting")(function* (threadId, tabId) {
+      return yield* Effect.sync(() => tabs.has(keyOf(threadId, tabId)));
+    }),
+    ensure,
+    present,
+    run,
+    openDevTools: Effect.fn("DesktopPreviewHost.openDevTools")(function* (threadId, tabId) {
+      yield* call("openDevTools", threadId, tabId, (id) => bridge.openDevTools(id));
+    }),
+  });
+});
+
+export const layer = Layer.effect(DesktopPreviewHost, make);
+
+/** Browsers and tests: no desktop, so every tab streams from its server. */
+export const layerDisabled = Layer.succeed(DesktopPreviewHost, disabled);

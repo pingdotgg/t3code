@@ -61,6 +61,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
 
+import { isElectron } from "../lib/desktop.ts";
 import * as DocumentViewing from "./DocumentViewing.ts";
 import * as ConnectionPlatform from "./connection/platform.ts";
 import type * as T3Rpc from "./T3Rpc.ts";
@@ -523,45 +524,47 @@ const make = Effect.gen(function* () {
     const follow = <A, E>(
       run: (client: WsRpcProtocolClient) => Stream.Stream<A, E>,
     ): Stream.Stream<A, E> => followSession((session) => run(session.client));
-    const http =
-      environmentId === null
-        ? sameOriginHttp
-        : sameOriginHttp.pipe(
-            HttpClient.mapRequestEffect((request) =>
-              Effect.gen(function* () {
-                const resolved = yield* id;
-                const current = yield* registry.run(resolved, currentPrepared);
-                if (Option.isNone(current)) {
-                  return yield* new EnvironmentNotConnectedError({ environmentId: resolved });
-                }
-                const prepared = current.value;
-                const authorization = prepared.httpAuthorization;
-                if (authorization?._tag === "Dpop") {
-                  return yield* new RelayHttpUnsupportedError({ environmentId: resolved });
-                }
-                const based = HttpClientRequest.prependUrl(
-                  request,
-                  prepared.httpBaseUrl.replace(/\/$/, ""),
-                );
-                return authorization === null
-                  ? based
-                  : HttpClientRequest.bearerToken(based, authorization.token);
-              }).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new HttpClientError.HttpClientError({
-                      reason: new HttpClientError.TransportError({ request, cause }),
-                    }),
-                ),
+    // In Electron the page's origin is the app protocol, so the primary goes through its
+    // connection (and the desktop's bearer) like every other environment.
+    const pageOrigin = environmentId === null && !isElectron;
+    const http = pageOrigin
+      ? sameOriginHttp
+      : sameOriginHttp.pipe(
+          HttpClient.mapRequestEffect((request) =>
+            Effect.gen(function* () {
+              const resolved = yield* id;
+              const current = yield* registry.run(resolved, currentPrepared);
+              if (Option.isNone(current)) {
+                return yield* new EnvironmentNotConnectedError({ environmentId: resolved });
+              }
+              const prepared = current.value;
+              const authorization = prepared.httpAuthorization;
+              if (authorization?._tag === "Dpop") {
+                return yield* new RelayHttpUnsupportedError({ environmentId: resolved });
+              }
+              const based = HttpClientRequest.prependUrl(
+                request,
+                prepared.httpBaseUrl.replace(/\/$/, ""),
+              );
+              return authorization === null
+                ? based
+                : HttpClientRequest.bearerToken(based, authorization.token);
+            }).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new HttpClientError.HttpClientError({
+                    reason: new HttpClientError.TransportError({ request, cause }),
+                  }),
               ),
             ),
-            // Saved environments authenticate by bearer token, never this origin's cookie.
-            HttpClient.transformResponse(
-              Effect.provideService(FetchHttpClient.RequestInit, { credentials: "omit" }),
-            ),
-          );
+          ),
+          // Saved environments authenticate by bearer token, never this origin's cookie.
+          HttpClient.transformResponse(
+            Effect.provideService(FetchHttpClient.RequestInit, { credentials: "omit" }),
+          ),
+        );
     const mediaAccess = (basePath: string): Effect.Effect<DeviceHubAccess, MediaAccessError> =>
-      environmentId === null
+      pageOrigin
         ? Effect.sync(() => {
             const httpBase = `${window.location.origin}${basePath}`;
             return {

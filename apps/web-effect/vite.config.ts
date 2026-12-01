@@ -16,6 +16,7 @@ const publicEnv = (name: string) => JSON.stringify(repoEnv[name]?.trim() || "");
 const WORKSPACE_SOURCE = /\/(apps\/web-effect|packages\/[^/]+)\/src\//;
 
 const port = Number(process.env.PORT ?? 5744);
+const explicitHost = process.env.HOST?.trim();
 const serverPort = process.env.T3CODE_PORT?.trim() || process.env.T3CODE_SERVER_PORT?.trim();
 const devProxyTarget =
   process.env.T3CODE_DEV_PROXY_TARGET?.trim() ||
@@ -210,9 +211,12 @@ export default defineConfig({
     ],
   },
   server: {
-    host: "localhost",
+    host: explicitHost || "localhost",
     port,
     strictPort: false,
+    // Electron's app protocol page can't derive the HMR socket from its origin (`ws://app`), so
+    // the desktop dev runner names the host; elsewhere the origin works for Tailscale/LAN.
+    ...(explicitHost ? { hmr: { protocol: "ws", host: explicitHost, clientPort: port } } : {}),
     proxy: Object.fromEntries(
       DEV_PROXIED_PATH_PREFIXES.map((prefix) => [
         prefix,

@@ -106,6 +106,7 @@ declare global {
     __internal_ClerkUICtor?: NonNullable<
       NonNullable<Parameters<Clerk["load"]>[0]>["ui"]
     >["ClerkUI"];
+    __clerk_internal_electron?: ClerkElectronBridge;
   }
 }
 
@@ -194,11 +195,96 @@ function promoteClerkModals(): void {
   });
 }
 
+/** What `@clerk/electron/preload`'s `exposeClerkBridge` publishes in the desktop app. */
+interface ClerkElectronBridge {
+  readonly tokenCache: {
+    readonly getToken: (key: string) => Promise<string | null | undefined>;
+    readonly saveToken: (key: string, value: string) => Promise<void>;
+  };
+  readonly oauthTransport: {
+    readonly getRedirectUrl: () => Promise<string>;
+    readonly open: (url: string) => Promise<unknown>;
+  };
+}
+
+// @clerk/electron's react ClerkProvider, over the CDN ClerkJS: its version and client JWT key.
+const CLERK_ELECTRON_SDK_VERSION = "0.1.20";
+const CLERK_CLIENT_JWT_KEY = "__clerk_client_jwt";
+
+/**
+ * What `@clerk/electron/react` changes for the desktop renderer, which has no cookies on its
+ * custom scheme: the client JWT travels as a bearer token kept in the main process, OAuth opens
+ * in the system browser, passkeys go through the native bridge, and Clerk never navigates the
+ * window for its own virtual routes.
+ */
+async function prepareElectronClerk(clerk: Clerk, bridge: ClerkElectronBridge) {
+  const [{ createPasskeyProvider }, { isVirtualRouterPath }, { ALLOWED_PROTOCOLS }] =
+    await Promise.all([
+      import("@clerk/electron/passkeys"),
+      import("@clerk/shared/internal/clerk-js/url"),
+      import("@clerk/shared/internal/clerk-js/windowNavigate"),
+    ]);
+  createPasskeyProvider(clerk);
+  clerk.__internal_onBeforeRequest(async (request) => {
+    request.credentials = "omit";
+    request.url?.searchParams.append("_is_native", "1");
+    request.url?.searchParams.append("_electron_sdk_version", CLERK_ELECTRON_SDK_VERSION);
+    const token = await bridge.tokenCache.getToken(CLERK_CLIENT_JWT_KEY);
+    if (token) {
+      const headers = new Headers(request.headers);
+      headers.set("Authorization", `Bearer ${token}`);
+      request.headers = headers;
+    }
+  });
+  clerk.__internal_onAfterResponse(async (_request, response) => {
+    const authorization = response?.headers.get("Authorization");
+    if (!authorization) return;
+    const token = authorization.startsWith("Bearer ")
+      ? authorization.slice("Bearer ".length)
+      : authorization;
+    await bridge.tokenCache.saveToken(CLERK_CLIENT_JWT_KEY, token);
+  });
+  const navigate = (
+    to: string,
+    metadata?: { readonly windowNavigate: (to: URL | string) => void },
+  ) => {
+    if (isVirtualRouterPath(to)) return;
+    metadata?.windowNavigate(to);
+  };
+  const protocol = window.location.protocol;
+  return {
+    standardBrowser: false,
+    routerPush: navigate,
+    routerReplace: navigate,
+    __internal_oauthTransport: {
+      getRedirectUrl: () => bridge.oauthTransport.getRedirectUrl(),
+      open: (url: URL) => bridge.oauthTransport.open(url.href).then(() => undefined),
+    },
+    ...(ALLOWED_PROTOCOLS.includes(protocol) || protocol === "file:"
+      ? {}
+      : { allowedRedirectProtocols: [protocol] }),
+  } as const;
+}
+
+/**
+ * apps/web's resolveClerkSignInProps: a desktop window that routes through the hash resets any
+ * Clerk virtual pathname, keeping the T3 page in the hash.
+ */
+function signInRedirectUrl(href: string): string {
+  if (window.__clerk_internal_electron === undefined) return href;
+  const url = new URL(href);
+  if (!url.hash.startsWith("#/")) return href;
+  url.pathname = "/";
+  url.search = "";
+  return url.toString();
+}
+
 const importClerk = (config: CloudPublicConfig) =>
   Effect.tryPromise({
     try: async () => {
       // As @clerk/react does: ClerkJS and its UI come from Clerk's CDN, split into small chunks,
-      // instead of bundling all of @clerk/clerk-js into the app.
+      // instead of bundling all of @clerk/clerk-js into the app. Both load from the Frontend API
+      // host, which the desktop's content security policy allows.
       const { loadClerkJSScript, loadClerkUIScript } =
         await import("@clerk/shared/loadClerkJsScript");
       const publishableKey = config.clerkPublishableKey;
@@ -208,12 +294,18 @@ const importClerk = (config: CloudPublicConfig) =>
       ]);
       const clerk = (globalThis as { Clerk?: Clerk }).Clerk;
       if (clerk === undefined) throw new Error("ClerkJS did not load.");
-      await clerk.load({
+      const options = {
         appearance: clerkAppearance,
         ...(window.__internal_ClerkUICtor
           ? { ui: { ClerkUI: window.__internal_ClerkUICtor } }
           : {}),
-      });
+      };
+      const electron = window.__clerk_internal_electron;
+      await clerk.load(
+        electron === undefined
+          ? options
+          : { ...options, ...(await prepareElectronClerk(clerk, electron)) },
+      );
       promoteClerkModals();
       return clerk;
     },
@@ -296,7 +388,7 @@ const make = Effect.gen(function* () {
   // opening URL (apps/web's resolveClerkSignInProps).
   const openSignInTo = (redirectUrl: string | undefined) =>
     whenLoaded((clerk) => {
-      const href = redirectUrl ?? window.location.href;
+      const href = signInRedirectUrl(redirectUrl ?? window.location.href);
       clerk.openSignIn({ forceRedirectUrl: href, signUpForceRedirectUrl: href });
     });
 

@@ -1225,6 +1225,31 @@ body {
   padding-right: var(--desktop-window-right-resize-inset);
 }
 
+.electron-windows {
+  --desktop-window-right-resize-inset: 6px;
+}
+
+/* Window drag regions (frameless desktop title bar): the sidebar header and page headers. */
+.drag-region,
+.electron .workspace-titlebar {
+  -webkit-app-region: drag;
+}
+
+/* Electron 44 inherits app-region. Reset children to the initial value so they do not add drag
+   rectangles over fixed controls; explicit `none` reads as `no-drag` and breaks dragging. The
+   base layer lets explicit drag/no-drag utilities take precedence. */
+@layer base {
+  .drag-region > *,
+  .electron .workspace-titlebar > * {
+    -webkit-app-region: initial;
+  }
+}
+
+:is(.drag-region, .electron .workspace-titlebar)
+  :is(button, input, textarea, select, a, [role="button"], [role="tab"], [role="combobox"]) {
+  -webkit-app-region: no-drag;
+}
+
 pre,
 code {
   font-family: var(--font-mono);

@@ -2,6 +2,7 @@ import { PREVIEW_STREAM_BASE_PATH } from "@t3tools/client-runtime/preview/server
 import type { DeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import {
   type DiscoveredLocalServer,
+  type EnvironmentId,
   type PreviewEvent,
   type PreviewSessionSnapshot,
   type PreviewViewportSetting,
@@ -20,6 +21,7 @@ import * as Stream from "effect/Stream";
 import { failureReason } from "../lib/failureReason.ts";
 import * as ServerConfig from "./ServerConfig.ts";
 import * as T3Rpc from "./T3Rpc.ts";
+import { memoryEnvironmentId } from "./T3Server.test-fixtures.ts";
 
 class PreviewRequestError extends Schema.TaggedError<PreviewRequestError>()("PreviewRequestError", {
   operation: Schema.Literals([
@@ -50,6 +52,8 @@ export const previewErrorText = (error: PreviewRequestError): string => failureR
 export class PreviewApi extends Context.Service<
   PreviewApi,
   {
+    /** The environment these tabs run in. */
+    readonly environmentId: Effect.Effect<EnvironmentId>;
     /** Whether the server hosts browser tabs it streams to clients without a local runtime. */
     readonly serverBrowser: Stream.Stream<boolean, PreviewRequestError>;
     readonly list: (
@@ -100,6 +104,7 @@ const make = Effect.gen(function* () {
   const client = rpc.client;
 
   return {
+    environmentId: rpc.environmentId,
     serverBrowser: serverConfig.config.pipe(
       Stream.map((config) => config.environment.capabilities.serverBrowser === true),
       Stream.changes,
@@ -200,6 +205,7 @@ export const layerMemory = Layer.effect(
     const sessions = yield* Ref.make<ReadonlyArray<PreviewSessionSnapshot>>([]);
     let next = 0;
     return {
+      environmentId: Effect.succeed(memoryEnvironmentId),
       serverBrowser: Stream.concat(Stream.succeed(true), Stream.never),
       list: (threadId) =>
         Ref.get(sessions).pipe(

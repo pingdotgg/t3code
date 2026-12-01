@@ -16,6 +16,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import {
+  ArrowLeft,
+  ArrowRight,
   ChartNoAxesColumn,
   CircleDot,
   Folder,
@@ -47,6 +49,9 @@ import * as SidebarApi from "../services/SidebarApi.ts";
 import * as T3Server from "../services/T3Server.ts";
 import { Badge, Button, ListRow, LucideIcon, Popover, Spinner, Tooltip } from "../ui/index.ts";
 import { Icons } from "./Icons.ts";
+import { SidebarUpdatePill } from "./desktop/updates/SidebarUpdatePill.ts";
+import { isElectron } from "../lib/desktop.ts";
+import { nativeSidebarMenu, ShowNativeSidebarMenu } from "./sidebar/sidebarNativeMenu.ts";
 import { makeOperationRunner, operationErrorText } from "./sidebar/sidebarOperations.ts";
 import {
   SidebarIconButton,
@@ -118,6 +123,7 @@ import {
   droppedOnThread,
   menuItemsFor,
   openThreadMenu,
+  type Ctx,
   type Outcome,
   pressedEscape,
   pressedMenuItem,
@@ -532,6 +538,40 @@ const SidebarDef = Html.component({
 });
 
 /** Applies an `Outcome`: Model fields, then events, then the Commands it asks for. */
+/** The desktop title bar's back or forward button, beside the wordmark as in apps/web. */
+const historyButton = (
+  h: Html.H<SidebarMessage>,
+  model: { readonly tooltip: string | null },
+  onBackdrop: boolean,
+  direction: "back" | "forward",
+  label: string,
+) =>
+  sidebarTip(h, model, {
+    id: `history-${direction}`,
+    label,
+    side: "bottom",
+    element: Button(h, {
+      variant: "ghost",
+      size: "icon-sm",
+      onPress: SidebarMessage.PressedHistory({ direction }),
+    })
+      .attr("aria-label", label)
+      .class(
+        onBackdrop
+          ? "border-transparent text-white/90 [:hover,[data-pressed]]:bg-white/10 [:hover,[data-pressed]]:text-white"
+          : "",
+      )
+      .children(LucideIcon(h, direction === "back" ? ArrowLeft : ArrowRight, { size: 14 })),
+  });
+
+/** The desktop's native menu for a menu the outcome opens. */
+const nativeMenuFor = (ctx: Ctx, outcome: Outcome) => {
+  const menu = outcome.patch?.menu;
+  return menu === undefined || menu === null || typeof menu === "function"
+    ? []
+    : nativeSidebarMenu(menuItemsFor(ctx, menu), menu);
+};
+
 const apply = (outcome: Outcome) =>
   SidebarDef.update(($) => {
     const olderCut = $.props.olderSettled ?? null;
@@ -714,7 +754,8 @@ export const SidebarNoDeps = SidebarDef.make({
       const ctx = ctxOf($.props, $.model, $.reads.i18n);
       if (key === "F2") return $.combine(apply(startRename(ctx, thread)));
       if (key === "ContextMenu" || (key === "F10" && shift)) {
-        return $.combine(apply(openThreadMenu(ctx, thread, $.model.width - 24, 120)));
+        const outcome = openThreadMenu(ctx, thread, $.model.width - 24, 120);
+        return $.combine(apply(outcome)).run(...nativeMenuFor(ctx, outcome));
       }
       if (key === "Enter" || key === " ") {
         return $.emit(SidebarEvents.SelectedThread({ thread }));
@@ -724,10 +765,24 @@ export const SidebarNoDeps = SidebarDef.make({
     RestedOnThread: ($, { thread }) => $.evolve({ intentThread: thread }),
     DoubleClickedThread: ($, { thread }) =>
       $.combine(apply(startRename(ctxOf($.props, $.model, $.reads.i18n), thread))),
-    RightClickedThread: ($, { thread, x, y }) =>
-      $.combine(apply(openThreadMenu(ctxOf($.props, $.model, $.reads.i18n), thread, x, y))),
-    RightClickedProject: ($, { project, x, y }) =>
-      $.evolve({ menu: { target: "project", project, x, y, submenu: null } }),
+    RightClickedThread: ($, { thread, x, y }) => {
+      const ctx = ctxOf($.props, $.model, $.reads.i18n);
+      const outcome = openThreadMenu(ctx, thread, x, y);
+      return $.combine(apply(outcome)).run(...nativeMenuFor(ctx, outcome));
+    },
+    RightClickedProject: ($, { project, x, y }) => {
+      const menu = { target: "project" as const, project, x, y, submenu: null };
+      return $.evolve({ menu }).run(
+        ...nativeSidebarMenu(menuItemsFor(ctxOf($.props, $.model, $.reads.i18n), menu), menu),
+      );
+    },
+    // The native menu answers with a leaf, so the in-page menu's submenu step never runs.
+    PickedNativeMenuItem: ($, { menuItemId }) =>
+      menuItemId === null
+        ? $.evolve({ menu: null })
+        : $.combine(
+            apply(pressedMenuItem(ctxOf($.props, $.model, $.reads.i18n), menuItemId)),
+          ).evolve({ menu: null }),
     PressedMenuItem: ($, { menuItemId }) =>
       $.combine(apply(pressedMenuItem(ctxOf($.props, $.model, $.reads.i18n), menuItemId))),
     DismissedMenu: ($) => $.evolve({ menu: null }),
@@ -810,6 +865,7 @@ export const SidebarNoDeps = SidebarDef.make({
     PressedOpenSettings: ($) => $.emit(SidebarEvents.RequestedOpenSettings()),
     PressedNavigate: ($, { target }) => $.emit(nav(target)),
     PressedHome: ($) => $.emit(SidebarEvents.RequestedGoHome()),
+    PressedHistory: ($, { direction }) => $.emit(SidebarEvents.RequestedHistory({ direction })),
     ChangedClientSettings: ($, { settings }) => $.evolve({ settings }),
     ChangedEnvironment: ($, { environment }) => $.evolve({ environment }),
     ChangedGuestSharingEnvironments: ($, { environmentIds }) =>
@@ -1269,62 +1325,79 @@ export const SidebarNoDeps = SidebarDef.make({
         "max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:shadow-xl",
       )
       .children(
-        h.div.class("relative flex h-[52px] shrink-0 flex-row items-center gap-2 pr-3").children(
-          stage !== null && StageBackdrop(h, stage),
-          h.div.class("relative z-10 ml-[13px] flex shrink-0 items-center").children(
-            sidebarTip(h, model, {
-              id: "toggle",
-              label: sidebarToggleTitle(m),
-              side: "bottom",
-              element: SidebarToggle(h, {
-                label: m(msg("Toggle main sidebar")),
-                open: true,
-                onBackdrop: stage !== null,
-                onPress: SidebarMessage.PressedToggleSidebar(),
-              }),
-            }),
-          ),
-          h.div
-            .class(
-              "relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5",
-            )
-            .children(
-              h.a
-                .attr("href", "/")
-                .attr("aria-label", m(msg("T3 Code home")))
-                .class(
-                  "relative z-10 ml-[3px] flex h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset",
-                  stage !== null ? "text-white" : "text-foreground",
-                )
-                .on("click", () => SidebarMessage.PressedHome(), {
-                  preventDefault: true,
-                })
-                .children(
-                  h.span
-                    .class(
-                      "inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight",
-                    )
-                    .children(
-                      Icons.wordmark(h, 10),
-                      h.span
-                        .class(
-                          "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
-                          stage !== null ? "text-white/70" : "text-muted-foreground",
-                        )
-                        // oxlint-disable-next-line t3code/no-untranslated-copy -- the second half of the "T3 Code" wordmark
-                        .children("Code"),
-                    ),
-                ),
-              pill !== null &&
-                h.div
-                  .class("ml-1 flex h-7 items-center")
+        h.div
+          .class(
+            "relative flex h-[52px] shrink-0 flex-row items-center gap-2 pr-3",
+            // The desktop window's title bar: drag it by the header, clear of the traffic lights.
+            isElectron ? "drag-region" : "",
+          )
+          .children(
+            stage !== null && StageBackdrop(h, stage),
+            h.div
+              .class(
+                "relative z-10 ml-[calc(var(--workspace-controls-left)+1px)] flex shrink-0 items-center",
+              )
+              .children(
+                sidebarTip(h, model, {
+                  id: "toggle",
+                  label: sidebarToggleTitle(m),
+                  side: "bottom",
+                  element: SidebarToggle(h, {
+                    label: m(msg("Toggle main sidebar")),
+                    open: true,
+                    onBackdrop: stage !== null,
+                    onPress: SidebarMessage.PressedToggleSidebar(),
+                  }),
+                }),
+              ),
+            h.div
+              .class(
+                "relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5",
+              )
+              .children(
+                h.a
+                  .attr("href", "/")
+                  .attr("aria-label", m(msg("T3 Code home")))
+                  .class(
+                    "relative z-10 ml-[3px] flex h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset",
+                    stage !== null ? "text-white" : "text-foreground",
+                  )
+                  .on("click", () => SidebarMessage.PressedHome(), {
+                    preventDefault: true,
+                  })
                   .children(
-                    Badge(h, { size: "sm", variant: "secondary" })
-                      .attr("data-environment-identification", "pill")
-                      .children(pill),
+                    h.span
+                      .class(
+                        "inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight",
+                      )
+                      .children(
+                        Icons.wordmark(h, 10),
+                        h.span
+                          .class(
+                            "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
+                            stage !== null ? "text-white/70" : "text-muted-foreground",
+                          )
+                          // oxlint-disable-next-line t3code/no-untranslated-copy -- the second half of the "T3 Code" wordmark
+                          .children("Code"),
+                      ),
                   ),
-            ),
-        ),
+                isElectron &&
+                  h.div
+                    .class("flex items-center max-md:hidden")
+                    .children(
+                      historyButton(h, model, stage !== null, "back", m(msg("Go back"))),
+                      historyButton(h, model, stage !== null, "forward", m(msg("Go forward"))),
+                    ),
+                pill !== null &&
+                  h.div
+                    .class("ml-1 flex h-7 items-center")
+                    .children(
+                      Badge(h, { size: "sm", variant: "secondary" })
+                        .attr("data-environment-identification", "pill")
+                        .children(pill),
+                    ),
+              ),
+          ),
 
         h.div.class("relative z-10 shrink-0 px-2 pt-2").children(
           h.div.class("flex items-center gap-1").children(
@@ -1497,6 +1570,7 @@ export const SidebarNoDeps = SidebarDef.make({
                   }).children(LucideIcon(h, ChartNoAxesColumn, { size: 16 })),
                 }),
                 model.undo !== null ? UndoNotice(h, m, model.undo, undoShortcut) : null,
+                isElectron ? SidebarUpdatePill(h, {}) : null,
               ),
           }),
         ),
@@ -1526,6 +1600,8 @@ export const SidebarNoDeps = SidebarDef.make({
 
         model.menu !== null &&
           menuItems.length > 0 &&
+          // The desktop shows it as a native menu.
+          !isElectron &&
           SidebarContextMenu(
             h,
             model.menu,
@@ -1577,6 +1653,7 @@ export const SidebarNoDeps = SidebarDef.make({
 });
 
 export const Sidebar = SidebarNoDeps.pipe(
+  Component.provide(ShowNativeSidebarMenu.layer),
   Component.provide(RunSidebarOperations.layer),
   Component.provide(SearchThreadMessages.layer),
   Component.provide(CreateGuestShare.layer),

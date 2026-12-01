@@ -682,6 +682,13 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     requires: ["releaseChannelOnly"],
   },
   {
+    id: "cli-command",
+    title: msg("t3 command"),
+    to: "about",
+    searchTerms: [msg("cli terminal shell path install command line")],
+    requires: ["desktopOnly"],
+  },
+  {
     id: "mobile-app",
     title: msg("Mobile app"),
     to: "about",
@@ -1063,6 +1070,14 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     targetId: "connections-environment",
     searchTerms: [msg("expose backend remote pairing local machine interfaces host restart")],
     requires: ["localBackendManagementOnly"],
+  },
+  {
+    id: "tailscale-https",
+    title: msg("Tailscale HTTPS"),
+    to: "access",
+    targetId: "connections-environment",
+    searchTerms: [msg("serve magicdns endpoint remote secure network")],
+    requires: ["desktopOnly", "localBackendManagementOnly"],
   },
   {
     id: "connect-device-approval",

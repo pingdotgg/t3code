@@ -59,6 +59,7 @@ import {
 import * as ThreadVisits from "@t3tools/client-runtime/state/thread-visits";
 import type * as Environments from "./Environments.ts";
 import * as T3Rpc from "./T3Rpc.ts";
+import { isElectron } from "../lib/desktop.ts";
 
 export type AuthCheckResult =
   | { readonly _tag: "Authenticated" }
@@ -314,6 +315,8 @@ const make = Effect.gen(function* () {
   });
 
   const checkAuth: Effect.Effect<AuthCheckResult> = Effect.gen(function* () {
+    // The desktop authorizes its shell with a bearer on every connection; there is no pairing.
+    if (isElectron) return { _tag: "Authenticated" } as const;
     const maybeToken = yield* readUrlPairingToken;
     if (Option.isSome(maybeToken)) {
       const paired = yield* postBrowserSession(maybeToken.value).pipe(

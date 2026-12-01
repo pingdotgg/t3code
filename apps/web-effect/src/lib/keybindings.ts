@@ -12,6 +12,8 @@ import {
   US_SHIFTED_TO_UNSHIFTED_KEYS,
 } from "@t3tools/shared/keybindings";
 
+import { isElectron } from "./desktop.ts";
+
 export { DEFAULT_KEYBINDINGS, DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 export type { KeybindingCommand } from "@t3tools/contracts";
 
@@ -52,17 +54,11 @@ export function currentPlatform(): string {
   return typeof navigator === "undefined" ? "" : navigator.platform;
 }
 
-/** The Electron shell exposes a desktop bridge; everywhere else is the web app. */
-export function isDesktopShell(): boolean {
-  return typeof window !== "undefined" && "desktopBridge" in window;
-}
-
 function resolveContext(options: ShortcutOptions | undefined): ShortcutContext {
   const platform = options?.platform ?? currentPlatform();
-  const desktop = isDesktopShell();
   return {
-    isWeb: !desktop,
-    isDesktop: desktop,
+    isWeb: !isElectron,
+    isDesktop: isElectron,
     isMac: isMacPlatform(platform),
     ...options?.context,
   };

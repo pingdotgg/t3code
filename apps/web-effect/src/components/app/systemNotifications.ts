@@ -1,5 +1,6 @@
 import type { NotificationMode } from "@t3tools/contracts/settings";
 
+import { desktopBridge } from "../../lib/desktop.ts";
 import completionUrl from "./assets/notification-completion.mp3";
 import inputUrl from "./assets/notification-input.mp3";
 
@@ -30,22 +31,37 @@ export function threadNotificationTag(environmentId: string, threadId: string): 
 let originalFavicon: HTMLLinkElement | undefined;
 let badgeFavicon: HTMLLinkElement | undefined;
 
-/** The unread count on the tab's favicon; 0 puts the page's own icon back. */
+function badgeImage(count: number): string | null {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 64;
+  const context = canvas.getContext("2d");
+  if (!context) return null;
+  context.fillStyle = "#e5484d";
+  context.beginPath();
+  context.arc(32, 32, 28, 0, Math.PI * 2);
+  context.fill();
+  context.fillStyle = "white";
+  context.font = `600 ${count > 9 ? 30 : 40}px "Segoe UI", sans-serif`;
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillText(count > 9 ? "9+" : String(count), 32, 34);
+  return canvas.toDataURL("image/png");
+}
+
+/**
+ * The unread count on the tab's favicon; 0 puts the page's own icon back. The desktop app
+ * shows it on the dock or taskbar instead, where only Windows needs the drawn image.
+ */
 export function setNotificationBadge(count: number) {
+  if (desktopBridge !== undefined) {
+    const image =
+      count > 0 && desktopBridge.getClientPlatform() === "win32" ? badgeImage(count) : null;
+    void desktopBridge.setNotificationBadge({ count, image }).catch(() => undefined);
+    return;
+  }
   if (count > 0) {
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 64;
-    const context = canvas.getContext("2d");
-    if (!context) return;
-    context.fillStyle = "#e5484d";
-    context.beginPath();
-    context.arc(32, 32, 28, 0, Math.PI * 2);
-    context.fill();
-    context.fillStyle = "white";
-    context.font = `600 ${count > 9 ? 30 : 40}px "Segoe UI", sans-serif`;
-    context.textAlign = "center";
-    context.textBaseline = "middle";
-    context.fillText(count > 9 ? "9+" : String(count), 32, 34);
+    const image = badgeImage(count);
+    if (image === null) return;
     if (!badgeFavicon) {
       originalFavicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]') ?? undefined;
       badgeFavicon = document.createElement("link");
@@ -55,7 +71,7 @@ export function setNotificationBadge(count: number) {
       originalFavicon?.remove();
       document.head.append(badgeFavicon);
     }
-    badgeFavicon.href = canvas.toDataURL("image/png");
+    badgeFavicon.href = image;
   } else if (badgeFavicon) {
     badgeFavicon.remove();
     badgeFavicon = undefined;
@@ -115,6 +131,8 @@ export function showSystemNotification(input: {
     notification.addEventListener("click", () => {
       notification.close();
       window.focus();
+      // Renderer focus cannot raise an Electron window; the desktop spends the click's activation.
+      void desktopBridge?.revealWindow().catch(() => undefined);
       input.onClick();
     });
     notification.addEventListener("close", () => {

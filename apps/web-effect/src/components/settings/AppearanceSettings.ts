@@ -36,6 +36,7 @@ import {
 } from "@t3tools/shared/themePreview";
 
 import { Icons } from "../Icons.ts";
+import { isElectron } from "../../lib/desktop.ts";
 import {
   CoreFormMessage,
   resolveCopy,
@@ -576,22 +577,28 @@ function ThemeImportDialog(
                         .class("truncate text-xs text-muted-foreground")
                         .children(dialog.fileName ?? m(msg("Drop T3 Code or VS Code .json files"))),
                     ),
-                  h.label
-                    .class(buttonClass({ variant: "outline", size: "sm" }), "cursor-pointer")
-                    .children(
-                      Icons.download(h, 14),
-                      m(msg("Choose files")),
-                      h.input
-                        .attr("type", "file")
-                        .attr("accept", ".json,application/json")
-                        .attr("aria-label", m(msg("Theme file")))
-                        .class("sr-only")
-                        .value("")
-                        .on("change", ({ files }) => {
-                          const file = files[0];
-                          return file ? CoreFormMessage.ChoseThemeFile({ file }) : undefined;
-                        }),
-                    ),
+                  isElectron
+                    ? Button(h, {
+                        variant: "outline",
+                        size: "sm",
+                        onPress: CoreFormMessage.PressedChooseThemeFiles(),
+                      }).children(Icons.download(h, 14), m(msg("Choose files")))
+                    : h.label
+                        .class(buttonClass({ variant: "outline", size: "sm" }), "cursor-pointer")
+                        .children(
+                          Icons.download(h, 14),
+                          m(msg("Choose files")),
+                          h.input
+                            .attr("type", "file")
+                            .attr("accept", ".json,application/json")
+                            .attr("aria-label", m(msg("Theme file")))
+                            .class("sr-only")
+                            .value("")
+                            .on("change", ({ files }) => {
+                              const file = files[0];
+                              return file ? CoreFormMessage.ChoseThemeFile({ file }) : undefined;
+                            }),
+                        ),
                 ),
               h.div.class("space-y-2").children(
                 h.label

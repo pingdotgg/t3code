@@ -20,6 +20,7 @@ import { ThemePaletteId } from "../../lib/theme.ts";
 import * as ServerSettingsApi from "../../services/ServerSettingsApi.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import * as CloudAuth from "../../services/CloudAuth.ts";
+import * as DesktopHost from "../../services/DesktopHost.ts";
 import { OpenCloudSignIn, cloudAuthSubscription } from "../cloud/t3ConnectCommands.ts";
 import {
   CoreDevicePreferences,
@@ -32,6 +33,7 @@ import {
   NotificationPermission,
 } from "./CoreSettingsDomain.ts";
 import { parseThemeFiles } from "./CoreThemeImport.ts";
+import { formatBytes } from "./DataFormat.ts";
 import {
   CoreAppearanceMode,
   CoreThemeState,
@@ -148,6 +150,10 @@ export const CoreFormMessage = UiSchema.TaggedEnum({
   PressedImportTheme: {},
   UpdatedThemeImportText: { value: Schema.String },
   ChoseThemeFile: { file: Schema.instanceOf(File) },
+  /** The desktop app's native picker, which reads the file in its main process. */
+  PressedChooseThemeFiles: {},
+  PickedThemeFile: { name: Schema.String, text: Schema.String },
+  CancelledThemeFilePicker: {},
   ChangedThemeDrop: { active: Schema.Boolean },
   InstalledThemeCollection: {
     collectionId: Schema.String,
@@ -335,6 +341,41 @@ class ReadThemeFile extends Command.Service<ReadThemeFile>()("t3/settingsCore/Re
                 message: SettingsCoreApi.coreErrorText(error),
               }),
           }),
+        );
+    }),
+  );
+}
+
+// The main process leaves an oversized file's text empty (apps/web's limit is 256 KB).
+const MAX_THEME_FILE_BYTES = 256 * 1024;
+
+class PickThemeFiles extends Command.Service<PickThemeFiles>()("t3/settingsCore/PickThemeFiles", {
+  args: { locale: Schema.String },
+  success: CoreFormMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const host = yield* DesktopHost.DesktopHost;
+      return ({ locale }) =>
+        host.pickThemeFiles.pipe(
+          Effect.map((picked) => {
+            const file = picked?.[0];
+            if (file === undefined) return CoreFormMessage.CancelledThemeFilePicker();
+            if (file.size > MAX_THEME_FILE_BYTES) {
+              return CoreFormMessage.FailedReadThemeFile({
+                message: messagesFor(locale)(
+                  msg(
+                    "That file is {size}. Theme files are only a few KB, so this one was not read (limit {limit}).",
+                    { size: formatBytes(file.size), limit: formatBytes(MAX_THEME_FILE_BYTES) },
+                  ),
+                ),
+              });
+            }
+            return CoreFormMessage.PickedThemeFile({ name: file.name, text: file.text });
+          }),
+          Effect.catch((error) =>
+            Effect.succeed(CoreFormMessage.FailedReadThemeFile({ message: error.message })),
+          ),
         );
     }),
   );
@@ -626,6 +667,16 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
                 ? { ...dialog, fileName: file.name, dropActive: false }
                 : dialog,
           }).run(ReadThemeFile.make({ file })),
+        PressedChooseThemeFiles: ($) =>
+          $.run(PickThemeFiles.make({ locale: $.reads.i18n?.locale ?? "" })),
+        CancelledThemeFilePicker: ($) => $.model,
+        PickedThemeFile: ($, { name, text }) =>
+          $.evolve({
+            themeDialog: (dialog) =>
+              dialog?._tag === "Import"
+                ? { ...dialog, fileName: name, text, error: null, dropActive: false }
+                : dialog,
+          }),
         SucceededReadThemeFile: ($, { text }) =>
           $.evolve({
             themeDialog: (dialog) =>
@@ -926,6 +977,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
       Component.provide(UpdateThemeState.layer),
       Component.provide(CheckFontFamily.layer),
       Component.provide(ReadThemeFile.layer),
+      Component.provide(PickThemeFiles.layer),
       Component.provide(LoadSpeech.layer),
       Component.provide(RunSpeechAction.layer),
       Component.provide(OpenCloudSignIn.layer),

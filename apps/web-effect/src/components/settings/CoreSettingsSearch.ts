@@ -1,4 +1,6 @@
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+
+import { isElectron } from "../../lib/desktop.ts";
 import { STATIC_KEYBINDING_COMMANDS } from "@t3tools/contracts";
 import { decodeMsg, mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
@@ -39,11 +41,12 @@ export type SettingsRequirement =
   | "textGeneratorsOnly"
   | "secretProvidersOnly"
   | "releaseChannelOnly"
+  | "desktopOnly"
   | "requiresThreadAutoSettlement"
   | "macOnly";
 
 /**
- * What the connected environment and this browser build offer. The web build has no desktop
+ * What the connected environment and this build offer. The web build has no desktop
  * backend, WSL or release channel, so those stay false.
  */
 export interface SettingsAvailability {
@@ -90,9 +93,11 @@ function requirementHolds(requirement: SettingsRequirement, availability: Settin
     case "managedTunnelOnly":
       return availability.managedTunnel === true;
     case "localBackendManagementOnly":
+    case "releaseChannelOnly":
+    case "desktopOnly":
+      return isElectron;
     case "wslAvailableOnly":
     case "peerLinksOnly":
-    case "releaseChannelOnly":
       return false;
   }
 }

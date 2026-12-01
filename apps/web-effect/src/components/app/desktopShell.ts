@@ -1,0 +1,71 @@
+import type { DesktopTheme } from "@t3tools/contracts";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
+
+import { desktopBridge, isElectron } from "../../lib/desktop.ts";
+import { APP_SHORTCUT_COMMANDS } from "../../lib/keybindings.ts";
+import { type CoreThemeState, resolveCoreTheme } from "../settings/CoreThemes.ts";
+import { AppMessage } from "./appSchema.ts";
+
+/** The macOS desktop app, whose traffic lights sit inside the page's top bar. */
+export const isMacDesktop =
+  isElectron && typeof navigator !== "undefined" && isMacPlatform(navigator.platform);
+
+/**
+ * A menu action as App's message. Keybinding commands arrive here too: a focused preview page
+ * forwards the app's shortcuts as menu actions, since its keys never reach this document.
+ */
+export const desktopMenuMessage = (action: string): AppMessage =>
+  APP_SHORTCUT_COMMANDS.has(action)
+    ? AppMessage.PressedShortcut({ command: action })
+    : action === "workspace.focusNext" || action === "workspace.focusPrevious"
+      ? AppMessage.PressedWorkspaceFocusKey({ backward: action === "workspace.focusPrevious" })
+      : AppMessage.ReceivedMenuAction({ action });
+
+/**
+ * The OS languages for the "system" UI language. The packaged desktop ships one Chromium
+ * locale, which pins `navigator.languages` to en-US; the bridge reads the real list.
+ */
+export const systemUiLanguages = (): ReadonlyArray<string> => {
+  const system = desktopBridge?.getPreferredSystemLanguages() ?? [];
+  if (system.length > 0) return system;
+  return typeof navigator === "undefined" ? [] : navigator.languages;
+};
+
+/**
+ * The native appearance for menus, dialogs and the title bar: the theme's own appearance
+ * when it has only one, otherwise the user's choice ("system" follows the OS).
+ */
+export const desktopThemeOf = (state: CoreThemeState): DesktopTheme => {
+  const dark = resolveCoreTheme(state, true).appearance;
+  const light = resolveCoreTheme(state, false).appearance;
+  return dark !== light && state.appearanceMode === "system" ? "system" : dark;
+};
+
+interface WindowControlsOverlay extends EventTarget {
+  readonly visible: boolean;
+}
+
+/**
+ * apps/web's window chrome classes on `<html>`: `electron` (drag regions), `electron-windows`
+ * (the resize inset) and `wco` while Windows and Linux draw caption buttons over the page.
+ */
+export function startWindowChrome(): void {
+  if (!isElectron || typeof document === "undefined") return;
+  const root = document.documentElement;
+  root.classList.add("electron");
+  if (desktopBridge?.getClientPlatform() === "win32") root.classList.add("electron-windows");
+  const overlay = (navigator as Navigator & { windowControlsOverlay?: WindowControlsOverlay })
+    .windowControlsOverlay;
+  if (overlay === undefined) return;
+  const sync = () => root.classList.toggle("wco", overlay.visible);
+  sync();
+  overlay.addEventListener("geometrychange", sync);
+}
+
+/** Clears the macOS traffic lights while windowed; fullscreen hides them. */
+export function applyTrafficLightInset(fullscreen: boolean): void {
+  if (!isMacDesktop) return;
+  const style = document.documentElement.style;
+  if (fullscreen) style.removeProperty("--workspace-controls-left");
+  else style.setProperty("--workspace-controls-left", "var(--desktop-window-controls-inset, 90px)");
+}

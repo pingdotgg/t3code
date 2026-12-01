@@ -1,5 +1,6 @@
 import { UiSchema } from "@effect/ui";
 import {
+  DesktopAppActivationRequest,
   EnvironmentId,
   ProviderInstanceId,
   ScopedProjectRef,
@@ -206,6 +207,12 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedSettingsEnvironment: { environmentId: Schema.NullOr(EnvironmentId) },
   RequestedOpenFile: { path: Schema.String, line: Schema.Number },
   PressedShortcut: { command: Schema.String },
+  /** A desktop application menu action App handles itself, such as "open-settings". */
+  ReceivedMenuAction: { action: Schema.String },
+  /** A web link the OS handed the desktop app. */
+  ReceivedWebLink: { url: Schema.String },
+  /** A `t3 <dir>` request: open the folder as a project in this computer's environment. */
+  ReceivedAppActivation: { request: DesktopAppActivationRequest },
   RequestedOpenSettings: {},
   RequestedSettingsSection: { section: Schema.String, targetId: Schema.optional(Schema.String) },
   /** A device-approval toast's Approve or Deny, for the pending request's pairing link. */

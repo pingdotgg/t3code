@@ -1031,7 +1031,7 @@ export const WelcomeView = Html.component({
                       interleave(
                         m(
                           msg(
-                            "T3 Code collects anonymous usage data to improve the app. To opt out, see the {link}.",
+                            "T3 Code collects pseudonymous product usage data to improve the app. To opt out, see the {link}.",
                             { link: part("link") },
                           ),
                         ),

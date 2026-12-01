@@ -46,13 +46,18 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as Socket from "effect/socket/Socket";
 
+import { msg } from "gt-i18n";
+
 import { loadOrCreateProofKey } from "../../cloud/dpop.ts";
 import { hasCloudPublicConfig, resolveCloudPublicConfig } from "../../cloud/publicConfig.ts";
+import { desktopBridge } from "../../lib/desktop.ts";
 import * as CloudAuth from "../CloudAuth.ts";
 import * as EnvironmentCacheStore from "./cacheStore.ts";
 import { currentClientMetadata } from "./clientMetadata.ts";
+import * as DesktopConnection from "./desktop.ts";
 
-// Its own key: apps/web keeps its catalog in IndexedDB, and the two apps must not share one.
+// Its own key: apps/web keeps its catalog in IndexedDB, and the two apps must not share one. In
+// Electron both keep it in the desktop's secure store, as only one of them runs in a profile.
 const CATALOG_KEY = "t3code:web-effect:connection-catalog";
 const CatalogJson = Schema.fromJsonString(ConnectionCatalogDocument);
 const decodeCatalog = Schema.decodeUnknownEffect(CatalogJson);
@@ -72,19 +77,57 @@ const storageError = (cause: unknown) =>
     detail: `Could not use saved connections: ${String(cause)}`,
   });
 
-/** The connection catalog in localStorage, cached in memory and written behind a lock. */
+interface CatalogBackend {
+  readonly read: Effect.Effect<string | null, ConnectionTransientError>;
+  readonly write: (
+    raw: string,
+    sshTunnelClaim?: string,
+  ) => Effect.Effect<void, ConnectionTransientError>;
+}
+
+const browserCatalogBackend: CatalogBackend = {
+  read: Effect.try({
+    try: () => window.localStorage.getItem(CATALOG_KEY),
+    catch: storageError,
+  }),
+  write: (raw) =>
+    Effect.try({
+      try: () => window.localStorage.setItem(CATALOG_KEY, raw),
+      catch: storageError,
+    }),
+};
+
+// The desktop keeps saved connections (and their credentials) encrypted, and settles an SSH add's
+// tunnel claim with the save that records it.
+const desktopCatalogBackend = (bridge: NonNullable<typeof desktopBridge>): CatalogBackend => ({
+  read: Effect.tryPromise({ try: () => bridge.getConnectionCatalog(), catch: storageError }),
+  write: (raw, sshTunnelClaim) =>
+    Effect.tryPromise({
+      try: () => bridge.setConnectionCatalog(raw, sshTunnelClaim),
+      catch: storageError,
+    }).pipe(
+      Effect.flatMap((stored) =>
+        stored
+          ? Effect.void
+          : Effect.fail(
+              storageError(msg("Desktop secure storage is unavailable in this system context.")),
+            ),
+      ),
+    ),
+});
+
+/** The connection catalog, cached in memory and written behind a lock. */
 const makeCatalog = Effect.gen(function* () {
+  const backend =
+    desktopBridge === undefined ? browserCatalogBackend : desktopCatalogBackend(desktopBridge);
   const state = yield* Ref.make(Option.none<ConnectionCatalogDocument>());
   const lock = yield* Semaphore.make(1);
   const load = Effect.gen(function* () {
     const cached = yield* Ref.get(state);
     if (Option.isSome(cached)) return cached.value;
-    const raw = yield* Effect.try({
-      try: () => window.localStorage.getItem(CATALOG_KEY),
-      catch: storageError,
-    }).pipe(Effect.orElseSucceed(() => null));
+    const raw = yield* backend.read.pipe(Effect.orElseSucceed(() => null));
     const catalog =
-      raw === null
+      raw === null || raw.trim() === ""
         ? EMPTY_CONNECTION_CATALOG_DOCUMENT
         : yield* decodeCatalog(raw).pipe(
             Effect.tapError((error) =>
@@ -96,15 +139,15 @@ const makeCatalog = Effect.gen(function* () {
     return catalog;
   });
   const read = lock.withPermits(1)(load);
-  const update = (transform: (catalog: ConnectionCatalogDocument) => ConnectionCatalogDocument) =>
+  const update = (
+    transform: (catalog: ConnectionCatalogDocument) => ConnectionCatalogDocument,
+    sshTunnelClaim?: string,
+  ) =>
     lock.withPermits(1)(
       Effect.gen(function* () {
         const next = transform(yield* load);
         const raw = yield* encodeCatalog(next).pipe(Effect.mapError(storageError));
-        yield* Effect.try({
-          try: () => window.localStorage.setItem(CATALOG_KEY, raw),
-          catch: storageError,
-        });
+        yield* backend.write(raw, sshTunnelClaim);
         yield* Ref.set(state, Option.some(next));
       }),
     );
@@ -129,11 +172,16 @@ const layerStorage = Layer.effectContext(
       ),
     });
     const registrations = Persistence.ConnectionRegistrationStore.of({
-      register: Effect.fn("ConnectionRegistrationStore.register")(function (registration, routes) {
-        return catalog
-          .update((document) => registerConnectionInCatalog(document, registration, routes))
-          .pipe(Effect.mapError(persistenceError("register-connection")));
-      }),
+      register: Effect.fn("ConnectionRegistrationStore.register")(
+        function (registration, routes, sshTunnelClaim) {
+          return catalog
+            .update(
+              (document) => registerConnectionInCatalog(document, registration, routes),
+              sshTunnelClaim,
+            )
+            .pipe(Effect.mapError(persistenceError("register-connection")));
+        },
+      ),
       setRoutes: Effect.fn("ConnectionRegistrationStore.setRoutes")(
         function (environmentId, routes) {
           return catalog
@@ -299,6 +347,8 @@ const layerWakeups = Wakeups.layer({
 const unsupported = (detail: string) =>
   new ConnectionBlockedError({ reason: "unsupported", detail });
 
+const sshNeedsDesktop = msg("SSH environments are only available in the desktop app.");
+
 const ANALYTICS_DEVICE_ID_KEY = "t3code:analytics-device-id";
 
 // apps/web's id, kept as long as this profile's site data; blocked storage only drops it.
@@ -321,8 +371,13 @@ const layerCapabilities = Layer.effectContext(
       metadata: currentClientMetadata(),
     }).pipe(
       Context.add(ClientCapabilities.AnalyticsDevice, analyticsDevice),
-      // The page's own server authenticates by cookie, so the primary needs no bearer.
-      Context.add(ClientCapabilities.PrimaryEnvironmentAuth, { bearerToken: Effect.succeedNone }),
+      // The page's own server authenticates by cookie; the desktop's issues the shell a bearer.
+      Context.add(
+        ClientCapabilities.PrimaryEnvironmentAuth,
+        desktopBridge === undefined
+          ? { bearerToken: Effect.succeedNone }
+          : DesktopConnection.primaryEnvironmentAuth(desktopBridge),
+      ),
       Context.add(ClientCapabilities.CloudSession, {
         // client-runtime compares identities by reference to notice an account switch, so one
         // account keeps one object.
@@ -349,21 +404,34 @@ const layerCapabilities = Layer.effectContext(
         ),
       }),
       Context.add(ClientCapabilities.RelayDeviceIdentity, { deviceId: Effect.succeedNone }),
-      Context.add(ClientCapabilities.SshEnvironmentGateway, {
-        provision: () => Effect.fail(unsupported("SSH environments need the desktop app.")),
-        prepare: () => Effect.fail(unsupported("SSH environments need the desktop app.")),
-        disconnect: () => Effect.void,
-      }),
+      Context.add(
+        ClientCapabilities.SshEnvironmentGateway,
+        desktopBridge === undefined
+          ? {
+              provision: () => Effect.fail(unsupported(sshNeedsDesktop)),
+              prepare: () => Effect.fail(unsupported(sshNeedsDesktop)),
+              disconnect: () => Effect.void,
+            }
+          : DesktopConnection.sshEnvironmentGateway(desktopBridge),
+      ),
     );
   }),
 );
 
 const layerHttpClient = layerRemoteHttpClient((input, init) => globalThis.fetch(input, init));
 
-/** The page's own origin is the primary environment; the bridge-free web app has no others. */
+/**
+ * In a browser the page's own origin is the primary environment and there are no others; in
+ * Electron the page is served from the app protocol, so the desktop names its backends.
+ */
 const layerPrimarySource = Layer.effect(
   PlatformConnectionSource.PlatformConnectionSource,
   Effect.gen(function* () {
+    if (desktopBridge !== undefined) {
+      return yield* DesktopConnection.makeConnectionSource(desktopBridge).pipe(
+        Effect.provide(layerHttpClient),
+      );
+    }
     // A guest link opens on the owner's tunnel host with no T3 session: nothing to connect to.
     if (window.location.pathname === "/guest") {
       return PlatformConnectionSource.PlatformConnectionSource.of({ registrations: Stream.empty });

@@ -25,7 +25,12 @@ import * as T3Server from "./T3Server.ts";
 import * as CloudAuth from "./CloudAuth.ts";
 import * as Environments from "./Environments.ts";
 import * as EnvironmentServices from "./EnvironmentServices.ts";
+import * as DesktopHost from "./DesktopHost.ts";
+import * as DesktopShell from "./desktop/DesktopShell.ts";
 import { memoryEnvironmentId } from "./T3Server.test-fixtures.ts";
+import * as DesktopPreviewHost from "../components/desktop/preview/DesktopPreviewHost.ts";
+import * as PortForwards from "../components/desktop/preview/PortForwards.ts";
+import * as SnapShots from "../components/desktop/snapshot/SnapShots.ts";
 
 /**
  * Every live service. The app-wide ones talk to the primary environment, the page's own
@@ -48,6 +53,11 @@ export const layer = Layer.mergeAll(
   LinkedThreadsApi.layer,
   ProjectFavicons.layer,
   T3Connect.layer,
+  DesktopHost.layer,
+  DesktopShell.layer,
+  DesktopPreviewHost.layer.pipe(Layer.provide(PreviewApi.layer)),
+  PortForwards.layer,
+  SnapShots.layer,
 ).pipe(
   Layer.provideMerge(ServerConfig.layer),
   Layer.provideMerge(T3Rpc.layerForEnvironment(null)),
@@ -96,6 +106,11 @@ export const makeMemory = (
     ServerConfig.layerMemory,
     CloudAuth.layerDisabled,
     T3Connect.layerUnavailable,
+    DesktopHost.layerUnavailable,
+    DesktopShell.layerFor(undefined),
+    DesktopPreviewHost.layerDisabled,
+    PortForwards.layerUnavailable,
+    SnapShots.layerUnavailable,
     RelayClientInstall.layer,
     T3Rpc.layerUnavailable,
   ).pipe(

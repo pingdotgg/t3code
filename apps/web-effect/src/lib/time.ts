@@ -3,6 +3,7 @@ import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
 import { DEFAULT_LOCALE } from "../i18n/messages.ts";
+import { desktopBridge } from "./desktop.ts";
 
 // A port of apps/web/src/timestampFormat.ts. Keep the rules and copy identical; views pass
 // `messagesFor(h.reads.i18n.locale)` as `resolve` and the UI locale where a format needs it.
@@ -20,6 +21,23 @@ function timestampFormatOptions(
   return { ...baseOptions, hour12: timestampFormat === "12-hour" };
 }
 
+/**
+ * The OS's regional locale in the desktop app, whose packaged Chromium pins the default `Intl`
+ * locale to en-US; `undefined` (the runtime default) in the browser or for a tag ICU rejects.
+ */
+function resolveTimestampLocale(): string | undefined {
+  const tag = desktopBridge?.getSystemLocale()?.trim();
+  if (!tag) return undefined;
+  try {
+    Intl.DateTimeFormat.supportedLocalesOf([tag]);
+    return tag;
+  } catch {
+    return undefined;
+  }
+}
+
+const timestampLocale = resolveTimestampLocale();
+
 const WEEKDAY_INDEXES = [0, 1, 2, 3, 4, 5, 6] as const;
 type WeekdayIndex = (typeof WEEKDAY_INDEXES)[number];
 
@@ -32,7 +50,7 @@ type LocaleWithWeekInfo = Intl.Locale & {
 function resolveWeekStartsOn(): WeekdayIndex | undefined {
   try {
     const resolved: LocaleWithWeekInfo = new Intl.Locale(
-      Intl.DateTimeFormat().resolvedOptions().locale,
+      timestampLocale ?? Intl.DateTimeFormat().resolvedOptions().locale,
     );
     // Week info counts Monday as 1 and Sunday as 7.
     const firstDay = resolved.getWeekInfo?.().firstDay ?? resolved.weekInfo?.firstDay;
@@ -55,13 +73,13 @@ function timestampFormatter(
   timestampFormat: TimestampFormat,
   includeSeconds: boolean,
   timeZone = "UTC",
-  locale?: string,
+  locale = timestampLocale,
 ): Intl.DateTimeFormat {
   const cacheKey = `${timestampFormat}:${includeSeconds ? "seconds" : "minutes"}:${timeZone}:${locale ?? ""}`;
   const cached = timestampFormatterCache.get(cacheKey);
   if (cached) return cached;
   const hourCycle =
-    timestampFormat === "locale" && locale !== undefined
+    timestampFormat === "locale" && locale !== timestampLocale
       ? timestampFormatter(timestampFormat, includeSeconds).resolvedOptions().hourCycle
       : undefined;
   const formatter = new Intl.DateTimeFormat(locale, {
@@ -142,7 +160,7 @@ export function formatChatTimestampTooltip(
 
 export const formatFullTimestamp = (isoDate: string, timestampFormat: TimestampFormat): string =>
   new Date(isoDate).toLocaleString(
-    undefined,
+    timestampLocale,
     timestampFormat === "locale" ? undefined : { hour12: timestampFormat === "12-hour" },
   );
 
@@ -163,7 +181,7 @@ export function formatDateTimeTimestamp(isoDate: string, timestampFormat: Timest
   if (!date) return "";
   let formatter = dateTimeFormatterCache.get(timestampFormat);
   if (!formatter) {
-    formatter = new Intl.DateTimeFormat(undefined, {
+    formatter = new Intl.DateTimeFormat(timestampLocale, {
       dateStyle: "medium",
       timeStyle: "short",
       ...(timestampFormat === "locale" ? {} : { hour12: timestampFormat === "12-hour" }),
@@ -187,11 +205,11 @@ const numericDateWithYearOptions: Intl.DateTimeFormatOptions = {
   ...numericDateOptions,
   year: "numeric",
 };
-const numericDateFormatter = new Intl.DateTimeFormat(undefined, {
+const numericDateFormatter = new Intl.DateTimeFormat(timestampLocale, {
   ...numericDateOptions,
   timeZone: "UTC",
 });
-const numericDateWithYearFormatter = new Intl.DateTimeFormat(undefined, {
+const numericDateWithYearFormatter = new Intl.DateTimeFormat(timestampLocale, {
   ...numericDateWithYearOptions,
   timeZone: "UTC",
 });
@@ -225,7 +243,7 @@ function formatNumericDate(date: Date, sameYear: boolean, timeZone: string | und
       wallClockAsUtc(date),
     );
   }
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat(timestampLocale, {
     ...(sameYear ? numericDateOptions : numericDateWithYearOptions),
     timeZone,
   }).format(date);

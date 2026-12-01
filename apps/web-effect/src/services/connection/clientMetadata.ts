@@ -2,9 +2,12 @@ import type {
   AuthClientMetadataDeviceType,
   AuthClientPresentationMetadata,
   ClientOs,
+  DesktopBridge,
 } from "@t3tools/contracts";
 
-/** apps/web's connection/clientMetadata.ts, browser half: what this client tells environments. */
+import { desktopBridge } from "../../lib/desktop.ts";
+
+/** apps/web's connection/clientMetadata.ts: what this client tells environments. */
 export interface BrowserIdentity {
   readonly userAgent: string;
   readonly platform: string;
@@ -56,11 +59,37 @@ function browserDeviceType(identity: BrowserIdentity): AuthClientMetadataDeviceT
   return "desktop";
 }
 
+function clientOsFromElectronPlatform(platform: string | undefined): ClientOs {
+  switch (platform) {
+    case "darwin":
+      return "macOS";
+    case "win32":
+      return "Windows";
+    case "linux":
+      return "Linux";
+    default:
+      return platform ? "other" : "unknown";
+  }
+}
+
 export function clientPresentationMetadata(input: {
   readonly appVersion: string | undefined;
   readonly identity: BrowserIdentity;
+  readonly desktopBridge?: Pick<DesktopBridge, "getClientPlatform"> | undefined;
 }): AuthClientPresentationMetadata {
   const appVersion = input.appVersion?.trim();
+  const version =
+    appVersion === undefined || appVersion === "" || appVersion === "0.0.0" ? {} : { appVersion };
+  if (input.desktopBridge !== undefined) {
+    return {
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- client label stored on the server
+      label: "T3 Code Desktop",
+      deviceType: "desktop",
+      os: clientOsFromElectronPlatform(input.desktopBridge.getClientPlatform()),
+      surface: "desktop",
+      ...version,
+    };
+  }
   return {
     // oxlint-disable-next-line t3code/no-untranslated-copy -- client label stored on the server
     label: "T3 Code Web",
@@ -69,9 +98,7 @@ export function clientPresentationMetadata(input: {
     surface: "web",
     webDeployment: "server",
     browser: browserFamily(input.identity.userAgent),
-    ...(appVersion === undefined || appVersion === "" || appVersion === "0.0.0"
-      ? {}
-      : { appVersion }),
+    ...version,
   };
 }
 
@@ -83,4 +110,5 @@ export const currentClientMetadata = (): AuthClientPresentationMetadata =>
       platform: navigator.platform,
       maxTouchPoints: navigator.maxTouchPoints,
     },
+    desktopBridge,
   });

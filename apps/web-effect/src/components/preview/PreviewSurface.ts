@@ -18,6 +18,7 @@ import {
 } from "@t3tools/contracts";
 import { PREVIEW_VIEWPORT_PRESETS } from "@t3tools/shared/previewViewport";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
@@ -38,6 +39,9 @@ import {
   NativeSelect,
 } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
+import * as DesktopPreviewHost from "../desktop/preview/DesktopPreviewHost.ts";
+import { hostsNatively } from "../desktop/preview/DesktopPreviewHost.ts";
+import { HostedBrowserPage } from "../desktop/preview/hostedBrowserPage.ts";
 import { closedTooltip, IconButton, OpenTooltip, type Tips } from "../panel/chrome.ts";
 import { PanelIcons } from "../panel/panelIcons.ts";
 import { CopyText } from "../panel/clipboard.ts";
@@ -83,6 +87,8 @@ export const PreviewSurfaceModel = Schema.Struct({
   error: Schema.NullOr(Schema.String),
   /** Live local servers a blank page offers to open, as apps/web's empty browser tab. */
   servers: Schema.Array(DiscoveredLocalServer),
+  /** Whether the desktop app draws this environment's tabs in its own webviews; null until known. */
+  desktopHosted: Schema.NullOr(Schema.Boolean),
   tooltip: OpenTooltip,
 });
 export type PreviewSurfaceModel = typeof PreviewSurfaceModel.Type;
@@ -110,6 +116,7 @@ export const PreviewSurfaceMessage = UiSchema.TaggedEnum({
   PressedFloat: {},
   FailedPreviewCommand: { message: Schema.String },
   ReceivedServers: { servers: Schema.Array(DiscoveredLocalServer) },
+  ReceivedDesktopHosted: { hosted: Schema.Boolean },
   RequestedOpenTooltip: { id: Schema.String },
   RequestedCloseTooltip: { id: Schema.String },
   PressedServer: { url: Schema.String },
@@ -208,6 +215,7 @@ export const PreviewSurfaceNoDeps = Html.component({
     download: null,
     error: null,
     servers: [],
+    desktopHosted: null,
     tooltip: null,
   }),
   update: {
@@ -309,6 +317,10 @@ export const PreviewSurfaceNoDeps = Html.component({
           return adjust({
             colorScheme: value.slice("appearance:".length) as "system" | "light" | "dark",
           });
+        case "devtools":
+          return step.run(
+            OpenDevTools.make({ threadId: $.props.threadId, tabId: $.props.snapshot.tabId }),
+          );
         case "device-toolbar":
           return step.evolve({ deviceToolbarOpen: !$.model.deviceToolbarOpen });
         default:
@@ -356,6 +368,7 @@ export const PreviewSurfaceNoDeps = Html.component({
       $.emit(PreviewSurfaceEvents.RequestedFloat({ tabId: $.props.snapshot.tabId })),
     FailedPreviewCommand: ($, { message }) => $.evolve({ error: message }),
     ReceivedServers: ($, { servers }) => $.evolve({ servers }),
+    ReceivedDesktopHosted: ($, { hosted }) => $.evolve({ desktopHosted: hosted }),
     PressedServer: ($, { url }) =>
       $.evolve({
         urlDraft: null,
@@ -363,6 +376,17 @@ export const PreviewSurfaceNoDeps = Html.component({
       }),
   },
   subscriptions: () => [
+    Subscription.make(
+      "preview-desktop-hosted",
+      Stream.fromEffect(
+        Effect.gen(function* () {
+          const preview = yield* PreviewApi.PreviewApi;
+          const host = yield* DesktopPreviewHost.DesktopPreviewHost;
+          const hosted = yield* host.hostsEnvironment(yield* preview.environmentId);
+          return PreviewSurfaceMessage.ReceivedDesktopHosted({ hosted });
+        }),
+      ),
+    ),
     Subscription.make(
       "preview-servers",
       Stream.unwrap(
@@ -386,6 +410,8 @@ export const PreviewSurfaceNoDeps = Html.component({
     const url = snapshotUrl(snapshot);
     const blank = url.length === 0 || url === "about:blank";
     const controlling = model.control?.controller === "you";
+    // apps/web's native server tab: the desktop draws it in a webview, so no stream or control bar.
+    const native = model.desktopHosted === true && hostsNatively(snapshot);
     const zoom = snapshot.zoomFactor ?? DEFAULT_PREVIEW_ZOOM_FACTOR;
     const viewport = snapshot.viewport;
 
@@ -473,6 +499,7 @@ export const PreviewSurfaceNoDeps = Html.component({
           model.deviceToolbarOpen,
           snapshot.colorScheme ?? "system",
           zoom,
+          native,
           m,
         ),
       );
@@ -655,7 +682,7 @@ export const PreviewSurfaceNoDeps = Html.component({
       .children(
         chrome,
         deviceToolbar,
-        controlBar,
+        native ? null : controlBar,
         model.error !== null
           ? h.div
               .attr("role", "alert")
@@ -683,18 +710,39 @@ export const PreviewSurfaceNoDeps = Html.component({
           : null,
         h.div.class("relative flex min-h-0 flex-1 bg-background").children(
           page ??
-            h.div
-              .key(`stream:${snapshot.tabId}:${model.attempt}`)
-              .attr("aria-label", snapshotTitle(snapshot) || m(msg("Browser page")))
-              .class("relative min-h-0 min-w-0 flex-1 overflow-hidden")
-              .onMount(
-                StreamServerBrowser({
-                  threadId: props.threadId,
-                  tabId: snapshot.tabId,
-                  command: model.command,
-                  inputLabel: m(msg("Browser page")),
-                }).pipe(Mount.map((event) => PreviewSurfaceMessage.ReportedBrowser({ event }))),
-              ),
+            (model.desktopHosted === null
+              ? null
+              : native
+                ? h.div
+                    .key(`native:${snapshot.tabId}`)
+                    .attr("aria-label", snapshotTitle(snapshot) || m(msg("Browser page")))
+                    .class("relative min-h-0 min-w-0 flex-1 overflow-hidden")
+                    .onMount(
+                      HostedBrowserPage({
+                        threadId: props.threadId,
+                        tabId: snapshot.tabId,
+                        snapshot,
+                        command: model.command,
+                      }).pipe(
+                        Mount.map((event) =>
+                          PreviewSurfaceMessage.FailedPreviewCommand({ message: event.message }),
+                        ),
+                      ),
+                    )
+                : h.div
+                    .key(`stream:${snapshot.tabId}:${model.attempt}`)
+                    .attr("aria-label", snapshotTitle(snapshot) || m(msg("Browser page")))
+                    .class("relative min-h-0 min-w-0 flex-1 overflow-hidden")
+                    .onMount(
+                      StreamServerBrowser({
+                        threadId: props.threadId,
+                        tabId: snapshot.tabId,
+                        command: model.command,
+                        inputLabel: m(msg("Browser page")),
+                      }).pipe(
+                        Mount.map((event) => PreviewSurfaceMessage.ReportedBrowser({ event })),
+                      ),
+                    )),
           dialogCard,
           // A blank tab offers the live local servers over its empty page, as apps/web's does.
           blank && page === null && !loading && model.servers.length > 0
@@ -727,6 +775,26 @@ const resizeCommand = (props: PreviewSurfaceProps, viewport: PreviewViewportSett
     viewport,
   });
 
+class OpenDevTools extends Command.Service<OpenDevTools>()("t3/preview/OpenDevTools", {
+  args: { threadId: ThreadId, tabId: Schema.String },
+  success: Schema.Union([PreviewSurfaceMessage, Component.Noop]),
+  mode: "queue",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const host = yield* DesktopPreviewHost.DesktopPreviewHost;
+      return ({ threadId, tabId }) =>
+        host.openDevTools(threadId, tabId).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              PreviewSurfaceMessage.FailedPreviewCommand({ message: error.message }),
+          }),
+        );
+    }),
+  );
+}
+
 const SaveDownload = Command.make(
   "SaveDownload",
   { args: { fileName: Schema.String, url: Schema.String } },
@@ -746,6 +814,7 @@ function MoreMenu(
   deviceToolbarOpen: boolean,
   colorScheme: "system" | "light" | "dark",
   zoom: PreviewZoomFactor,
+  native: boolean,
   m: MFunctionType,
 ) {
   const items = [
@@ -774,6 +843,7 @@ function MoreMenu(
     },
     { value: "clear-cache", label: m(msg("Clear cache")) },
     { value: "clear-cookies", label: m(msg("Clear cookies")) },
+    ...(native ? [{ value: "devtools", label: m(msg("Open DevTools")) }] : []),
   ];
   return Menu.Root(h, {
     props: { open, items, side: "bottom", align: "end" },
@@ -836,9 +906,15 @@ function MoreMenu(
             Menu.Separator(h, menu),
             Menu.Item(h, menu, { value: "clear-cache" }).children(m(msg("Clear cache"))),
             Menu.Item(h, menu, { value: "clear-cookies" }).children(m(msg("Clear cookies"))),
+            native ? Menu.Separator(h, menu) : null,
+            native
+              ? Menu.Item(h, menu, { value: "devtools" }).children(m(msg("Open DevTools")))
+              : null,
           ),
       ),
   });
 }
 
-export const PreviewSurface = PreviewSurfaceNoDeps.pipe(Component.provide(AdjustPreview.layer));
+export const PreviewSurface = PreviewSurfaceNoDeps.pipe(
+  Component.provide(Layer.mergeAll(AdjustPreview.layer, OpenDevTools.layer)),
+);

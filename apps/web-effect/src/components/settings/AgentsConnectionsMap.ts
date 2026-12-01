@@ -1,12 +1,13 @@
 import type { Html } from "@effect/ui/html";
 import { msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
-import { CircleQuestionMark, Cloud, Globe, Maximize, Minus, Plus, Search } from "lucide";
+import { AppWindow, CircleQuestionMark, Cloud, Globe, Maximize, Minus, Plus, Search } from "lucide";
 
 import type { EnvironmentMachineKind } from "@t3tools/contracts";
 import { Mount, type View } from "@effect/ui";
 
 import type { EnvironmentEntry } from "../../services/Environments.ts";
+import { isElectron } from "../../lib/desktop.ts";
 import { MachineIcon } from "./AgentsMachineIcon.ts";
 import {
   MAP_ITEM_ATTRIBUTE,
@@ -77,9 +78,18 @@ const routeState = (phase: string): RouteState =>
         ? "standby"
         : "down";
 
+/** apps/web's clientLabel: the desktop app is a device, a browser tab is a browser. */
+const clientLabel = (m: MFunctionType) =>
+  isElectron ? m(msg("This device")) : m(msg("This browser"));
+
 /** apps/web's routeKindLabel, read from the saved address since the client keeps no route kind. */
 function routeLabel(entry: EnvironmentEntry, m: MFunctionType): string {
   if (entry.primary) return m(msg("This device"));
+  // An SSH or T3 Connect route has no saved address; its route names its kind.
+  if (entry.address === null) {
+    const route = entry.routes?.find((candidate) => candidate.inUse) ?? entry.routes?.[0];
+    if (route !== undefined) return m(route.label);
+  }
   const host = (entry.address ?? "").replace(/^[a-z]+:\/\//i, "").split(/[/:]/)[0] ?? "";
   if (host === "localhost" || host.startsWith("127.") || host === "[::1]") {
     return m(msg("This device"));
@@ -262,7 +272,7 @@ const MapDetails = <M, R>(
     return h.div.class(DETAILS_SECTION).children(
       DetailsHeading(
         h,
-        m(msg("This browser")),
+        clientLabel(m),
         m(
           msg("{connected} of {total} connected", {
             connected: environments.filter((entry) => entry.phase === "connected").length,
@@ -574,7 +584,7 @@ export const ConnectionsMap = <M, R = never>(
                     }),
                     h.button
                       .attr("type", "button")
-                      .attr("aria-label", m(msg("This browser")))
+                      .attr("aria-label", clientLabel(m))
                       .attr(MAP_ITEM_ATTRIBUTE, CLIENT_ID)
                       .attr("aria-pressed", options.selection === CLIENT_ID ? "true" : "false")
                       .class(
@@ -587,13 +597,11 @@ export const ConnectionsMap = <M, R = never>(
                         `left:${CLIENT.left}px;top:${clientTop}px;width:${CLIENT.width}px;height:${CLIENT.height}px`,
                       )
                       .children(
-                        LucideIcon(h, Globe, { size: 16 }).attr(
+                        LucideIcon(h, isElectron ? AppWindow : Globe, { size: 16 }).attr(
                           "class",
                           "size-4 shrink-0 text-muted-foreground",
                         ),
-                        h.span
-                          .class("truncate text-xs font-semibold")
-                          .children(m(msg("This browser"))),
+                        h.span.class("truncate text-xs font-semibold").children(clientLabel(m)),
                       ),
                     ...environments.map((entry, index) =>
                       h.button

@@ -35,6 +35,8 @@ import * as WorkflowsApi from "./services/WorkflowsApi.ts";
 import * as SettingsAgentsApi from "./services/SettingsAgentsApi.ts";
 import * as DeviceApi from "./services/DeviceApi.ts";
 import * as PreviewApi from "./services/PreviewApi.ts";
+import * as PortForwards from "./components/desktop/preview/PortForwards.ts";
+import * as SnapShots from "./components/desktop/snapshot/SnapShots.ts";
 import * as SettingsDataApi from "./services/SettingsDataApi.ts";
 import { Toast } from "./ui/index.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
@@ -143,6 +145,8 @@ it.effect("composer inserts @ and # mentions, and sends model options and thread
         ComposerApi.makeMemory({ onSend: (input) => sent.push(input) }),
         SourceControlApi.layerMemory,
         Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
+        SnapShots.layerUnavailable,
+        PortForwards.layerUnavailable,
         TestHost.layer(),
       ),
     ),
@@ -215,6 +219,8 @@ it.effect("new thread starts one worktree thread per chosen model and opens the 
         DeviceApi.layerMemory,
         PreviewApi.layerMemory,
         Router.memory({ routes: AppRoute, url: "/new" }),
+        SnapShots.layerUnavailable,
+        PortForwards.layerUnavailable,
         TestHost.layer(),
       ),
     ),
@@ -297,6 +303,8 @@ it.effect("composer banners follow the environment's connection and server updat
           }),
           SourceControlApi.layerMemory,
           Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
+          SnapShots.layerUnavailable,
+          PortForwards.layerUnavailable,
           TestHost.layer(),
         ),
       ),

@@ -29,6 +29,7 @@ import * as ProjectFavicons from "./services/ProjectFavicons.ts";
 import * as ServerConfig from "./services/ServerConfig.ts";
 import { Confirm } from "./ui/index.ts";
 import * as Toast from "./ui/Toast.ts";
+import * as DesktopHost from "./services/DesktopHost.ts";
 import * as T3Connect from "./services/T3Connect.ts";
 import * as T3Rpc from "./services/T3Rpc.ts";
 
@@ -71,6 +72,17 @@ const HostedArchivedSettings = Html.component({
     }),
 });
 
+const HostedProjectsSettings = Html.component({
+  name: "HostedProjectsSettings",
+  props: SettingsSectionProps,
+  model: Schema.Null,
+  message: Schema.Never,
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) => Toast.Provider(h, { children: [ProjectsSettings(h, { props: h.props })] }),
+});
+
 // Actions are project-scoped server settings, as apps/web stores them.
 const projectScripts = Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (core) =>
   core.serverState.pipe(
@@ -94,6 +106,7 @@ const makeTestLayer = (seed?: SettingsDataApi.SettingsDataMemorySeed, url = "/se
     ProjectFavicons.layerMemory,
     T3Rpc.layerUnavailable,
     T3Connect.layerUnavailable,
+    DesktopHost.layerUnavailable,
     Router.memory({ routes: AppRoute, url }),
     TestHost.layer(),
     Query.layer(),
@@ -193,7 +206,7 @@ it.effect("scheduled tasks create, pause and run", () =>
 
 it.effect("projects rename, pin and add an action", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(ProjectsSettings, projectProps);
+    const play = yield* HtmlPlay.make(HostedProjectsSettings, projectProps);
 
     yield* play.change(HtmlLocator.label("Project name"), "Codething");
     yield* play.click(HtmlLocator.role("switch", { name: "Pin project" }));
@@ -324,7 +337,7 @@ it.effect(
 
 it.effect("project icon, t3.json import, action shortcut and worktree layout approval", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(ProjectsSettings, projectProps);
+    const play = yield* HtmlPlay.make(HostedProjectsSettings, projectProps);
 
     yield* play.click(HtmlLocator.role("button", { name: "Choose a project icon" }));
     yield* play.type(HtmlLocator.label("Search Lucide icons"), "data");

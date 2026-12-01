@@ -50,6 +50,8 @@ import {
 } from "./AgentsSettingsUi.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { T3ConnectAccessRows } from "./T3ConnectAccessRows.ts";
+import { DesktopNetworkAccessRows } from "./DesktopNetworkAccessRows.ts";
+import { isElectron } from "../../lib/desktop.ts";
 import {
   Button,
   Checkbox,
@@ -69,6 +71,8 @@ const AccessEnvironment = Schema.Struct({
   environmentId: EnvironmentId,
   /** The saved address of a machine other than this page's own; null for the page's. */
   address: Schema.NullOr(Schema.String),
+  /** The environment the page or, in the desktop app, the app itself runs. */
+  primary: Schema.Boolean,
   label: Schema.String,
   machine: EnvironmentMachineKind,
   /** What the server detected, or null when it reports none ("server" is then the default). */
@@ -124,7 +128,7 @@ const AccessSettingsMessage = UiSchema.TaggedEnum({
     error: Schema.NullOr(Schema.String),
   },
   ToggledShare: { id: Schema.String },
-  PressedCopy: { text: Schema.String, label: Schema.Literals(["link", "code"]) },
+  PressedCopy: { text: Schema.String, label: Schema.Literals(["link", "code", "mcp"]) },
   CompletedCopy: { label: Schema.String, error: Schema.NullOr(Schema.String) },
   PressedRevoke: { action: AccessAction, id: Schema.String, title: Schema.NullOr(Schema.String) },
   PressedApproveDevice: { id: Schema.String },
@@ -142,8 +146,16 @@ type H = Html.H<Msg>;
 const ITEM_ROW = "first:rounded-t-xl last:rounded-b-xl px-3 py-3 sm:px-4";
 const ITEM_ROW_INNER = "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between";
 
-const pairingUrl = (credential: string) =>
-  `${typeof window === "undefined" ? "" : window.location.origin}/pair#token=${encodeURIComponent(credential)}`;
+/** The app's origin, except in the desktop app, whose page origin is its own protocol. */
+const pairingBase = (environment: AccessEnvironment | null) =>
+  isElectron && environment?.primary === true && environment.address !== null
+    ? new URL(environment.address).origin
+    : typeof window === "undefined"
+      ? ""
+      : window.location.origin;
+
+const pairingUrl = (base: string, credential: string) =>
+  `${base}/pair#token=${encodeURIComponent(credential)}`;
 
 const pageOrigin = () => (typeof window === "undefined" ? "" : `${window.location.origin}/`);
 
@@ -302,8 +314,14 @@ const EnvironmentSection = (
   access: AgentsAccess | null,
   permissionsOpen: boolean,
   machineMenu: MachineMenu,
+  copied: string | null,
   m: MFunctionType,
 ) => {
+  // apps/web's MCP URL row for the desktop app's own, loopback backend.
+  const mcpUrl =
+    isElectron && environment.primary && environment.address !== null
+      ? new URL("/mcp", environment.address).toString()
+      : null;
   const accessible =
     environment.authPolicy === "remote-reachable" ||
     (environment.authPolicy === "loopback-browser" && environment.directEndpointCount > 0);
@@ -319,31 +337,46 @@ const EnvironmentSection = (
         description: `${environment.serverVersion} · ${environment.address ?? pageOrigin()}`,
         control: h.span.class("text-xs text-muted-foreground").children(m(msg("Up to date"))),
       }),
-      Settings.Row(h, {
-        title: m(msg("Network access")),
-        description: networkDescription(environment, m),
-        control:
-          environment.authPolicy === "remote-reachable" ||
-          environment.authPolicy === "loopback-browser"
-            ? h.span
-                .class("inline-flex")
-                .attr(
-                  "title",
-                  m(
-                    msg(
-                      "Network exposure changes restart the backend and must be controlled where the server process is launched.",
-                    ),
-                  ),
-                )
-                .children(
-                  Switch(h, {
-                    checked: accessible,
-                    disabled: true,
-                    label: m(msg("Enable network access")),
-                  }),
-                )
-            : undefined,
-      }),
+      // The desktop app controls the exposure of the backend it hosts, the page's own.
+      mcpUrl !== null &&
+        Settings.Row(h, {
+          title: m(msg("MCP URL")),
+          description: m(
+            msg("Give this URL to an agent running on this machine: {url}", { url: mcpUrl }),
+          ),
+          control: Button(h, {
+            size: "sm",
+            variant: "outline",
+            onPress: AccessSettingsMessage.PressedCopy({ text: mcpUrl, label: "mcp" }),
+          }).children(copied === "mcp" ? m(msg("Copied")) : m(msg("Copy"))),
+        }),
+      isElectron && environment.primary
+        ? DesktopNetworkAccessRows(h, {})
+        : Settings.Row(h, {
+            title: m(msg("Network access")),
+            description: networkDescription(environment, m),
+            control:
+              environment.authPolicy === "remote-reachable" ||
+              environment.authPolicy === "loopback-browser"
+                ? h.span
+                    .class("inline-flex")
+                    .attr(
+                      "title",
+                      m(
+                        msg(
+                          "Network exposure changes restart the backend and must be controlled where the server process is launched.",
+                        ),
+                      ),
+                    )
+                    .children(
+                      Switch(h, {
+                        checked: accessible,
+                        disabled: true,
+                        label: m(msg("Enable network access")),
+                      }),
+                    )
+                : undefined,
+          }),
       hasCloudPublicConfig()
         ? T3ConnectAccessRows(h, {
             props: {
@@ -420,6 +453,7 @@ const EnvironmentSection = (
 
 const PairingLinkRow = (
   h: H,
+  base: string,
   link: AgentsPairingLink,
   credential: string | null,
   shareOpen: boolean,
@@ -428,7 +462,7 @@ const PairingLinkRow = (
   nowMs: number,
   m: MFunctionType,
 ) => {
-  const url = credential === null ? null : pairingUrl(credential);
+  const url = credential === null ? null : pairingUrl(base, credential);
   const name = link.label ?? m(msg("Pairing link"));
   return h.div
     .key(`link:${link.id}`)
@@ -958,6 +992,7 @@ const AuthorizedClients = (
   const linkRow = (link: AgentsPairingLink) =>
     PairingLinkRow(
       h,
+      pairingBase(model.environment),
       link,
       credentialFor(link.id),
       model.sharing === link.id,
@@ -1189,10 +1224,14 @@ export const AccessSettings = Html.component({
                   AccessSettingsMessage.ReceivedEnvironment({
                     environment: {
                       environmentId: config.environment.environmentId,
-                      address:
+                      ...((entry) => ({
+                        address: entry?.address ?? null,
+                        primary: entry?.primary ?? false,
+                      }))(
                         entries.find(
                           (entry) => entry.environmentId === config.environment.environmentId,
-                        )?.address ?? null,
+                        ),
+                      ),
                       label: config.environment.label,
                       machine: resolveEnvironmentMachineKind(config),
                       detectedMachine: config.environment.platform.machine ?? null,
@@ -1375,6 +1414,7 @@ export const AccessSettings = Html.component({
               AsyncResult.isSuccess(access) ? access.value : null,
               model.permissionsOpen,
               model.machineMenu,
+              model.copied,
               m,
             )
           : null,

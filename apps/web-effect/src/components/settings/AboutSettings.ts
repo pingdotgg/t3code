@@ -9,13 +9,16 @@ import {
   type CoreFormH,
 } from "./CoreSettingsForm.ts";
 import { SettingsRow } from "./CoreSettingsUi.ts";
+import { DesktopCliCommandRow } from "./DesktopCliCommandRow.ts";
+import { DesktopUpdateSettingsRows } from "../desktop/updates/DesktopUpdateSettingsRows.ts";
+import { isElectron } from "../../lib/desktop.ts";
 import { Button, LinkButton, Popover, QrCode, Settings, Tooltip } from "../../ui/index.ts";
 
 /** Not a settings page: the shell leaves settings for the /welcome route. */
 export const WELCOME_SECTION = "welcome";
 
-// Port of AboutSettingsPanel in apps/web/src/components/settings/SettingsPanels.tsx. Desktop
-// update controls need the Electron bridge, so the browser build shows the version row only.
+// Port of AboutSettingsPanel in apps/web/src/components/settings/SettingsPanels.tsx. The desktop
+// app swaps the version row for its updater's rows and adds the `t3` command row.
 
 const PRIVACY_POLICY_URL = "https://t3.codes/privacy-policy";
 
@@ -175,17 +178,22 @@ function AboutSettingsView(h: CoreFormH, { m, model, server }: CoreFormContext) 
                 : null,
             })
           : null,
-        h.div
-          .attr("id", "app-version")
-          .class("px-3 py-3 sm:px-4")
-          .children(
-            h.h3
-              .class("text-sm font-medium text-foreground")
-              .children(VersionTitle(h, m, server?.serverVersion ?? null)),
-            h.p
-              .class("mt-1 text-xs text-muted-foreground")
-              .children(m(msg("Current version of the application."))),
-          ),
+        isElectron
+          ? DesktopUpdateSettingsRows(h, {
+              props: { fallbackVersion: server?.serverVersion ?? null },
+            })
+          : h.div
+              .attr("id", "app-version")
+              .class("px-3 py-3 sm:px-4")
+              .children(
+                h.h3
+                  .class("text-sm font-medium text-foreground")
+                  .children(VersionTitle(h, m, server?.serverVersion ?? null)),
+                h.p
+                  .class("mt-1 text-xs text-muted-foreground")
+                  .children(m(msg("Current version of the application."))),
+              ),
+        isElectron ? DesktopCliCommandRow(h, {}) : null,
         SettingsRow(h, {
           m,
           id: "mobile-app",
@@ -216,7 +224,9 @@ function AboutSettingsView(h: CoreFormH, { m, model, server }: CoreFormContext) 
           m,
           id: "privacy-policy",
           description: m(
-            msg("How we handle your data, including the anonymous usage data T3 Code collects."),
+            msg(
+              "How we handle your data, including the pseudonymous product usage data T3 Code collects.",
+            ),
           ),
           control: LinkButton(h, {
             href: PRIVACY_POLICY_URL,

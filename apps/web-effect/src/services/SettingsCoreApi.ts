@@ -21,6 +21,8 @@ import {
   type ServerUpsertKeybindingInput,
 } from "@t3tools/contracts";
 import { memoryEnvironmentId } from "./T3Server.test-fixtures.ts";
+import { desktopBridge } from "../lib/desktop.ts";
+import { DesktopBridgeError } from "./connection/desktop.ts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import {
   compileResolvedKeybindingRule,
@@ -367,23 +369,24 @@ function writeDevicePreferences(previous: CoreDevicePreferences, next: CoreDevic
     previous.voiceCloudProvider !== next.voiceCloudProvider ||
     previous.voiceCloudModel !== next.voiceCloudModel
   ) {
-    // Apple Speech needs the macOS app, so it is never chosen here.
     const environmentId = next.voiceEnvironmentId;
     const destination =
-      environmentId === null
-        ? null
-        : next.voiceDestination === "environment"
-          ? { kind: "environment", environmentId }
-          : next.voiceDestination === "cloud" && next.voiceCloudProvider !== null
-            ? {
-                kind: "cloud",
-                provider: next.voiceCloudProvider,
-                environmentId,
-                ...(next.voiceCloudProvider === "openrouter" && next.voiceCloudModel
-                  ? { model: next.voiceCloudModel }
-                  : {}),
-              }
-            : null;
+      next.voiceDestination === "device"
+        ? { kind: "device" }
+        : environmentId === null
+          ? null
+          : next.voiceDestination === "environment"
+            ? { kind: "environment", environmentId }
+            : next.voiceDestination === "cloud" && next.voiceCloudProvider !== null
+              ? {
+                  kind: "cloud",
+                  provider: next.voiceCloudProvider,
+                  environmentId,
+                  ...(next.voiceCloudProvider === "openrouter" && next.voiceCloudModel
+                    ? { model: next.voiceCloudModel }
+                    : {}),
+                }
+              : null;
     const value = destination === null ? "off" : { id: newGrantId(), destination };
     storedVoiceAudioGrant.write(value);
   }
@@ -611,8 +614,35 @@ function speechModelsFrom(models: EnvironmentSpeechModels): ReadonlyArray<CoreSp
   }));
 }
 
+// In Electron the desktop keeps client settings in its own store, as apps/web's localApi does.
+const loadClientSettings = Effect.gen(function* () {
+  const stored = storedClientSettings.readOr(DEFAULT_CLIENT_SETTINGS);
+  if (desktopBridge === undefined) return stored;
+  const bridge = desktopBridge;
+  const saved = yield* Effect.tryPromise({
+    try: () => bridge.getClientSettings(),
+    catch: (cause) => new DesktopBridgeError({ operation: "getClientSettings", cause }),
+  }).pipe(
+    Effect.tapError((error) =>
+      Effect.logWarning("Could not read the desktop client settings.", { error }),
+    ),
+    Effect.orElseSucceed(() => null),
+  );
+  return saved ?? stored;
+});
+
+const saveClientSettings = (settings: ClientSettings): Effect.Effect<void> => {
+  const bridge = desktopBridge;
+  return bridge === undefined
+    ? storedClientSettings.set(settings)
+    : Effect.tryPromise({
+        try: () => bridge.setClientSettings(settings),
+        catch: (cause) => new DesktopBridgeError({ operation: "setClientSettings", cause }),
+      }).pipe(Effect.ignore({ log: "Warn" }));
+};
+
 const makeDeviceStores = Effect.gen(function* () {
-  const client = yield* SubscriptionRef.make(storedClientSettings.readOr(DEFAULT_CLIENT_SETTINGS));
+  const client = yield* SubscriptionRef.make(yield* loadClientSettings);
   const device = yield* SubscriptionRef.make(readDevicePreferences());
   const theme = yield* SubscriptionRef.make(readThemeState());
   return {
@@ -620,11 +650,10 @@ const makeDeviceStores = Effect.gen(function* () {
     updateClientSettings: Effect.fn("SettingsCoreApi.updateClientSettings")(function* (
       patch: ClientSettingsPatch,
     ) {
-      yield* SubscriptionRef.update(client, (current) => {
-        const next = mergeClientSettings(current, patch);
-        storedClientSettings.write(next);
-        return next;
-      });
+      const next = yield* SubscriptionRef.updateAndGet(client, (current) =>
+        mergeClientSettings(current, patch),
+      );
+      yield* saveClientSettings(next);
     }),
     devicePreferences: SubscriptionRef.changes(device),
     updateDevicePreferences: Effect.fn("SettingsCoreApi.updateDevicePreferences")(function* (

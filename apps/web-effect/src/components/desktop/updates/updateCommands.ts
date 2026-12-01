@@ -1,0 +1,198 @@
+import { Command, Subscription } from "@effect/ui";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { DesktopUpdateStateSchema } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+
+import { messagesFor } from "../../../i18n/messages.ts";
+import * as DesktopHost from "../../../services/DesktopHost.ts";
+import * as Confirm from "../../../ui/Confirm.ts";
+import * as Toast from "../../../ui/Toast.ts";
+import { installConfirmationText } from "./updateLogic.ts";
+
+// The desktop update actions the sidebar pill and Settings → About share. Each ends in an
+// `UpdateOutcome`, which `outcomeToasts` turns into the toasts apps/web showed.
+
+export const UpdateOutcome = Schema.Struct({
+  failure: Schema.NullOr(Schema.Struct({ title: Schema.String, description: Schema.String })),
+  /** A download that finished here, for the "Update downloaded" toast. */
+  downloaded: Schema.Boolean,
+});
+export type UpdateOutcome = typeof UpdateOutcome.Type;
+
+const OK: UpdateOutcome = { failure: null, downloaded: false };
+
+const fail = (title: string, description: string): UpdateOutcome => ({
+  failure: { title, description },
+  downloaded: false,
+});
+
+const causeText = (error: DesktopHost.DesktopHostError, m: MFunctionType, fallback: string) =>
+  (error._tag === "DesktopHostCallError" ? thrownErrorMessage(error.cause, m) : null) ??
+  error.message ??
+  fallback;
+
+/** The updater's state as it changes; nothing in the browser build. */
+export const updateStateSubscription = <M>(
+  key: string,
+  toMessage: (state: typeof DesktopUpdateStateSchema.Type) => M,
+) =>
+  Subscription.make(
+    key,
+    Stream.unwrap(
+      Effect.map(Effect.service(DesktopHost.DesktopHost), (host) =>
+        host.updateState.pipe(Stream.map(toMessage)),
+      ),
+    ),
+  );
+
+export class CheckForDesktopUpdate extends Command.Service<CheckForDesktopUpdate>()(
+  "desktop-updates/CheckForDesktopUpdate",
+  { args: { locale: Schema.String }, success: UpdateOutcome, mode: "queue" },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const host = yield* DesktopHost.DesktopHost;
+      return ({ locale }) => {
+        const m = messagesFor(locale);
+        const title = m(msg("Could not check for updates"));
+        return host.checkForUpdate.pipe(
+          Effect.map((result) =>
+            result.checked
+              ? OK
+              : fail(
+                  title,
+                  result.state.message ??
+                    m(msg("Automatic updates are not available in this build.")),
+                ),
+          ),
+          Effect.catch((error) =>
+            Effect.succeed(fail(title, causeText(error, m, m(msg("Update check failed."))))),
+          ),
+        );
+      };
+    }),
+  );
+}
+
+export class DownloadDesktopUpdate extends Command.Service<DownloadDesktopUpdate>()(
+  "desktop-updates/DownloadDesktopUpdate",
+  { args: { locale: Schema.String }, success: UpdateOutcome, mode: "queue" },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const host = yield* DesktopHost.DesktopHost;
+      return ({ locale }) => {
+        const m = messagesFor(locale);
+        return host.downloadUpdate.pipe(
+          Effect.map((result): UpdateOutcome => {
+            const error = DesktopHost.updateActionError(result);
+            return error === null
+              ? { failure: null, downloaded: result.completed }
+              : fail(m(msg("Could not download update")), error);
+          }),
+          Effect.catch((error) =>
+            Effect.succeed(
+              fail(
+                m(msg("Could not start update download")),
+                causeText(error, m, m(msg("An unexpected error occurred."))),
+              ),
+            ),
+          ),
+        );
+      };
+    }),
+  );
+}
+
+/** Asks first, as apps/web does: installing quits T3 Code and interrupts running tasks. */
+export class InstallDesktopUpdate extends Command.Service<InstallDesktopUpdate>()(
+  "desktop-updates/InstallDesktopUpdate",
+  {
+    args: { locale: Schema.String, state: DesktopUpdateStateSchema },
+    success: UpdateOutcome,
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const host = yield* DesktopHost.DesktopHost;
+      return ({ locale, state }) =>
+        Effect.gen(function* () {
+          const m = messagesFor(locale);
+          const [title, ...rest] = installConfirmationText(state, m).split("\n\n");
+          const confirmed = yield* Confirm.ask({
+            title: title ?? "",
+            description: rest.length > 0 ? rest.join("\n\n") : undefined,
+            confirmLabel: m(msg("Install")),
+          });
+          if (!confirmed) return OK;
+          return yield* host.installUpdate().pipe(
+            Effect.map((result): UpdateOutcome => {
+              // Refused (another build is pending): point at the update button, as apps/web does.
+              if (!result.accepted) return { failure: null, downloaded: true };
+              const error = DesktopHost.updateActionError(result);
+              return error === null ? OK : fail(m(msg("Could not install update")), error);
+            }),
+            Effect.catch((error) =>
+              Effect.succeed(
+                fail(
+                  m(msg("Could not install update")),
+                  causeText(error, m, m(msg("Install failed."))),
+                ),
+              ),
+            ),
+          );
+        });
+    }),
+  );
+}
+
+export class OpenReleaseNotes extends Command.Service<OpenReleaseNotes>()(
+  "desktop-updates/OpenReleaseNotes",
+  { args: { url: Schema.String, locale: Schema.String }, success: UpdateOutcome },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const host = yield* DesktopHost.DesktopHost;
+      return ({ url, locale }) =>
+        host.openExternal(url).pipe(
+          Effect.orElseSucceed(() => false),
+          Effect.map((opened) =>
+            opened ? OK : fail(messagesFor(locale)(msg("Unable to open release notes")), ""),
+          ),
+        );
+    }),
+  );
+}
+
+export const updateCommandLayers = [
+  CheckForDesktopUpdate.layer,
+  DownloadDesktopUpdate.layer,
+  InstallDesktopUpdate.layer,
+  OpenReleaseNotes.layer,
+] as const;
+
+/** The toast an outcome shows, or null. */
+export function outcomeToast(outcome: UpdateOutcome, m: MFunctionType) {
+  if (outcome.failure !== null) {
+    return Toast.add({
+      id: "desktop-update",
+      variant: "error",
+      title: outcome.failure.title,
+      description: outcome.failure.description || undefined,
+    });
+  }
+  if (outcome.downloaded) {
+    return Toast.add({
+      id: "desktop-update",
+      variant: "success",
+      title: m(msg("Update downloaded")),
+      description: m(msg("Restart the app from the update button to install it.")),
+    });
+  }
+  return null;
+}

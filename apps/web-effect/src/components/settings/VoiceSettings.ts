@@ -1,6 +1,7 @@
 import { Command, Component, Mount, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { msg } from "gt-i18n";
+import { appleSpeechBridge } from "../desktop/speech/appleSpeech.ts";
 import type { MFunctionType } from "gt-i18n/types";
 import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@t3tools/shared/speech";
 import { cloudSpeechDisclosure } from "@t3tools/shared/speechCopy";
@@ -1481,7 +1482,9 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
         ? `cloud:${cloudProvider}`
         : destination === "off"
           ? "off"
-          : "other";
+          : destination === "device" && appleSpeechBridge
+            ? "device"
+            : "other";
   const environmentLabel = server?.environmentLabel ?? m(msg("This environment"));
   const cloudChoices =
     server?.cloudVoiceTranscription === true
@@ -1499,6 +1502,8 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
       : [];
   const destinationOptions = [
     { value: "off", label: m(msg("Off")) },
+    // apps/web's Apple Speech choice: dictation on this Mac, in the desktop app only.
+    ...(appleSpeechBridge ? [{ value: "device", label: m(msg("Apple Speech")) }] : []),
     ...(server
       ? [
           {
@@ -1622,6 +1627,9 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
                   Picked: ({ value }) => {
                     if (value === "off") {
                       return setDevice({ voiceDestination: "off", voiceEnvironmentId: null });
+                    }
+                    if (value === "device") {
+                      return setDevice({ voiceDestination: "device", voiceEnvironmentId: null });
                     }
                     if (value.startsWith("environment:") && server) {
                       return setDevice({

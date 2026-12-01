@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 import { App } from "./components/App.ts";
 import { crashErrorOf, renderCrashPage } from "./components/app/CrashPage.ts";
 import { startWorkspaceFocusTracking } from "./components/app/workspaceFocus.ts";
+import { startWindowChrome } from "./components/app/desktopShell.ts";
 import { applyT3ThemeColors } from "./lib/theme.ts";
 import { AppRoute } from "./routes.ts";
 import * as Layers from "./services/layers.ts";
@@ -20,6 +21,7 @@ const storedTheme = readResolvedTheme();
 applyT3ThemeColors(storedTheme.colors, storedTheme.appearance, storedTheme.themeId);
 
 startWorkspaceFocusTracking();
+startWindowChrome();
 
 const root = document.getElementById("root");
 if (!root) {

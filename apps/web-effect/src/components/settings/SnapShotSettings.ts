@@ -11,13 +11,15 @@ import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import { UnavailableGroup } from "./AgentsSettingsUi.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { Settings, Switch } from "../../ui/index.ts";
+import { isElectron } from "../../lib/desktop.ts";
+import { SnapShotDesktopSettings } from "../desktop/snapshot/SnapShotDesktopSettings.ts";
 
 const SnapShotSettingsMessage = UiSchema.TaggedEnum({
   ReceivedEnabled: { enabled: Schema.Boolean },
 });
 
-// Capture runs through the desktop app's native bridge, which web clients never have, so the page
-// shows apps/web's bridgeless state: the enable row, disabled, under the unavailable notice.
+// Capture runs through the desktop app's native bridge; elsewhere the page shows apps/web's
+// bridgeless state: the enable row, disabled, under the unavailable notice.
 export const SnapShotSettings = Html.component({
   name: "SnapShotSettings",
   props: SettingsSectionProps,
@@ -44,6 +46,7 @@ export const SnapShotSettings = Html.component({
     ),
   ],
   view: (h, model) => {
+    if (isElectron) return SnapShotDesktopSettings(h, { props: {} });
     const m = messagesFor(h.reads.i18n.locale);
     return Settings.Page(h).children(
       Settings.Section(h, {

@@ -257,6 +257,8 @@ export class ComposerApi extends Context.Service<
         microphones: ReadonlyArray<VoiceMicrophoneEntry>,
       ) => Effect.Effect<void, VoiceCaptureError>;
       readonly stop: Effect.Effect<string, VoiceCaptureError>;
+      /** Ends the recording without transcribing, for on-device dictation; null when nothing was heard. */
+      readonly stopRecording: Effect.Effect<Uint8Array | null>;
       readonly cancel: Effect.Effect<void>;
     };
   }
@@ -946,6 +948,12 @@ const make = Effect.gen(function* () {
   });
 
   const captureRef = yield* Ref.make<VoiceCapture | null>(null);
+  const stopRecording = Effect.gen(function* () {
+    const capture = yield* Ref.getAndSet(captureRef, null);
+    if (!capture) return null;
+    yield* stopCapture(capture);
+    return capture.chunks.length === 0 ? null : pcmBytes(capture.chunks);
+  });
   const voice: ComposerApi["Service"]["voice"] = {
     available: rpc.http.execute(HttpClientRequest.get("/api/voice/status")).pipe(
       Effect.flatMap(HttpClientResponse.schemaBodyJson(EnvironmentSpeechStatus)),
@@ -986,15 +994,11 @@ const make = Effect.gen(function* () {
       const previous = yield* Ref.getAndSet(captureRef, capture);
       if (previous) yield* stopCapture(previous);
     }),
+    stopRecording,
     stop: Effect.gen(function* () {
-      const capture = yield* Ref.getAndSet(captureRef, null);
-      if (!capture) return "";
-      yield* stopCapture(capture);
-      if (capture.chunks.length === 0) return "";
-      const body = encodeSpeechPcmRequest(
-        pcmBytes(capture.chunks),
-        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-      );
+      const pcm = yield* stopRecording;
+      if (pcm === null) return "";
+      const body = encodeSpeechPcmRequest(pcm, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
       const result = yield* rpc.http
         .execute(
           HttpClientRequest.post("/api/voice/transcribe").pipe(
@@ -1319,6 +1323,7 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
           available: Effect.succeed(false),
           start: () => Effect.void,
           stop: Effect.succeed(""),
+          stopRecording: Effect.succeed(null),
           cancel: Effect.void,
         },
       } satisfies ComposerApi["Service"];

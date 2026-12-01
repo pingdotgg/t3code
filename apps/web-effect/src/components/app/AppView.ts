@@ -39,6 +39,9 @@ import {
   threadContextOf,
 } from "./appState.ts";
 import { environmentUnreachable } from "./appRouting.ts";
+import { isElectron } from "../../lib/desktop.ts";
+import { DesktopWindowChrome } from "./DesktopWindowChrome.ts";
+import { SshPasswordPromptDialog } from "../desktop/SshPasswordPromptDialog.ts";
 
 // The page's own name (index.html), as apps/web's not-found page names APP_DISPLAY_NAME.
 const APP_NAME = typeof document === "undefined" ? "T3 Code" : document.title;
@@ -282,22 +285,27 @@ export function AppView(h: AppH, model: AppModel) {
     .attr("data-sidebar-state", model.sidebarOpen ? "expanded" : "collapsed")
     .children(
       !model.sidebarOpen &&
-        h.div.class("fixed left-[13px] top-3 z-30 flex items-center").children(
-          Tip(h, {
-            id: "sidebar-toggle",
-            open: model.tooltip,
-            label: sidebarToggleTitle(m),
-            side: "bottom",
-            onOpen: (id) => AppMessage.RequestedTooltip({ id }),
-            onClose: (id) => AppMessage.DismissedTooltip({ id }),
-            element: SidebarToggle(h, {
-              label: m(msg("Toggle main sidebar")),
-              open: false,
-              onBackdrop: false,
-              onPress: AppMessage.RequestedToggleSidebar(),
+        h.div
+          // Above the page header's drag region, so the window doesn't take its clicks.
+          .class(
+            "fixed left-[calc(var(--workspace-controls-left)+1px)] top-3 z-30 flex items-center [-webkit-app-region:no-drag]",
+          )
+          .children(
+            Tip(h, {
+              id: "sidebar-toggle",
+              open: model.tooltip,
+              label: sidebarToggleTitle(m),
+              side: "bottom",
+              onOpen: (id) => AppMessage.RequestedTooltip({ id }),
+              onClose: (id) => AppMessage.DismissedTooltip({ id }),
+              element: SidebarToggle(h, {
+                label: m(msg("Toggle main sidebar")),
+                open: false,
+                onBackdrop: false,
+                onPress: AppMessage.RequestedToggleSidebar(),
+              }),
             }),
-          }),
-        ),
+          ),
       model.sidebarOpen &&
         Sidebar(h, {
           props: {
@@ -376,12 +384,17 @@ export function AppView(h: AppH, model: AppModel) {
                 return AppMessage.RequestedNavigateWorkspace({ target: event.target });
               case "RequestedAddProject":
                 return AppMessage.RequestedAddProject();
+              case "RequestedHistory":
+                return AppMessage.PressedShortcut({
+                  command: event.direction === "back" ? "navigation.back" : "navigation.forward",
+                });
             }
           },
         }),
 
       h.main
         .class("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden outline-none")
+        .attr("data-app-main", "")
         // A page without a thread is one F6 stop; a thread's view marks its own areas.
         .attr("data-workspace-area", activeThread === null ? "content" : undefined)
         .attr("data-workspace-order", activeThread === null ? "1" : undefined)
@@ -774,6 +787,15 @@ export function AppView(h: AppH, model: AppModel) {
       ConnectDeviceNotices(h, {}),
 
       Confirm.Host(h),
+      isElectron && SshPasswordPromptDialog(h, { props: {} }),
+
+      isElectron &&
+        DesktopWindowChrome(h, {
+          onEmit: (event) =>
+            AppMessage.PressedShortcut({
+              command: event.direction === "back" ? "navigation.back" : "navigation.forward",
+            }),
+        }),
 
       KeybindingListener(h, {
         props: {

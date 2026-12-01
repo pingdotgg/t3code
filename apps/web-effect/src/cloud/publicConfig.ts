@@ -5,8 +5,10 @@ import {
 } from "@t3tools/shared/relayAuth";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 
-// Port of apps/web/src/cloud/publicConfig.ts. This app is always served by its own server, so it
-// is never the hosted static app and has no desktop bridge.
+import { isElectron } from "../lib/desktop.ts";
+
+// Port of apps/web/src/cloud/publicConfig.ts. This app is always served by its own server or the
+// desktop app, so it is never the hosted static app.
 
 export interface CloudPublicConfig {
   readonly clerkPublishableKey: string;
@@ -32,11 +34,18 @@ export function resolveCloudPublicConfig(): CloudPublicConfig | null {
     : null;
 }
 
-/** apps/web's hasCloudPublicConfig: production keys only work on their own HTTPS domain. */
+/**
+ * apps/web's hasCloudPublicConfig: production keys only work on their own HTTPS domain, except in
+ * the desktop app, whose Clerk bridge authenticates without cookies.
+ */
 export function hasCloudPublicConfig(): boolean {
   const config = resolveCloudPublicConfig();
   if (config === null) return false;
-  if (typeof window === "undefined" || !config.clerkPublishableKey.startsWith("pk_live_")) {
+  if (
+    typeof window === "undefined" ||
+    isElectron ||
+    !config.clerkPublishableKey.startsWith("pk_live_")
+  ) {
     return true;
   }
   try {

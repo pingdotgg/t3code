@@ -10,6 +10,7 @@ import * as Stream from "effect/Stream";
 import { CircleX, Minus } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
+import { isElectron } from "../../lib/desktop.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import { Icons } from "../Icons.ts";
@@ -1286,12 +1287,14 @@ export const KeybindingsSettings = Html.component({
         Settings.Section(h, {
           id: "keybindings",
           title: m(msg("Keybindings")),
-          headerAction: h.span
-            .attr("role", "img")
-            .attr("aria-label", browserNotice)
-            .attr("title", browserNotice)
-            .class("inline-flex size-6 items-center justify-center text-warning")
-            .children(CoreIcon(h, "triangleAlert", 14)),
+          headerAction: isElectron
+            ? null
+            : h.span
+                .attr("role", "img")
+                .attr("aria-label", browserNotice)
+                .attr("title", browserNotice)
+                .class("inline-flex size-6 items-center justify-center text-warning")
+                .children(CoreIcon(h, "triangleAlert", 14)),
           children: [
             h.div.class("flex flex-wrap items-center gap-2 px-3 py-3 sm:px-4").children(
               // Escape clears a query instead of closing Settings, as apps/web's field does.

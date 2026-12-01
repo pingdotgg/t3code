@@ -9,7 +9,10 @@ import { ArrowDown, ArrowUp, FileImage, Search } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import { localFileManagerName } from "../../lib/fileManagerName.ts";
+import * as DesktopHost from "../../services/DesktopHost.ts";
 import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
+import * as Toast from "../../ui/Toast.ts";
 import { Dialog, Kbd, KbdGroup, LucideIcon, PlainButton } from "../../ui/index.ts";
 import type { LucideIconNode } from "../../ui/index.ts";
 
@@ -24,6 +27,9 @@ export const DataProjectFilePickerMessage = UiSchema.TaggedEnum({
   HoveredFile: { index: Schema.Number },
   PressedFile: { path: Schema.String },
   RequestedCloseDialog: {},
+  PressedOpenInFileManager: {},
+  SucceededPickExternalFile: { path: Schema.NullOr(Schema.String) },
+  FailedPickExternalFile: { message: Schema.String },
 });
 export type DataProjectFilePickerMessage = typeof DataProjectFilePickerMessage.Type;
 
@@ -52,6 +58,31 @@ class SearchProjectImages extends Command.Service<SearchProjectImages>()(
               DataProjectFilePickerMessage.FailedSearchImages({
                 query,
                 message: SettingsDataApi.dataErrorText(error),
+              }),
+          }),
+        );
+    }),
+  );
+}
+
+/** The desktop app's native image picker, which can choose a file outside the project. */
+class PickExternalProjectFavicon extends Command.Service<PickExternalProjectFavicon>()(
+  "settingsData/PickExternalProjectFavicon",
+  { args: { cwd: Schema.String }, success: DataProjectFilePickerMessage },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const host = yield* DesktopHost.DesktopHost;
+      return ({ cwd }) =>
+        host.pickProjectFavicon(cwd).pipe(
+          Effect.match({
+            onSuccess: (path) => DataProjectFilePickerMessage.SucceededPickExternalFile({ path }),
+            onFailure: (error) =>
+              DataProjectFilePickerMessage.FailedPickExternalFile({
+                message:
+                  (error._tag === "DesktopHostCallError" && error.cause instanceof Error
+                    ? error.cause.message
+                    : null) ?? error.message,
               }),
           }),
         );
@@ -92,12 +123,15 @@ export const DataProjectFilePicker = Html.component({
     cwd: Schema.String,
     project: ScopedProjectRef,
     projectName: Schema.String,
+    /** The desktop app can open its own picker for a project on this machine. */
+    canPickExternal: Schema.optional(Schema.Boolean),
   }),
   model: Schema.Struct({
     query: Schema.String,
     files: Schema.NullOr(Schema.Array(Schema.String)),
     highlighted: Schema.Number,
     error: Schema.NullOr(Schema.String),
+    pickingExternal: Schema.Boolean,
   }),
   message: DataProjectFilePickerMessage,
   reads: { i18n: { owner: I18n, optional: true } },
@@ -105,7 +139,7 @@ export const DataProjectFilePicker = Html.component({
 })
   .make({
     init: ($) =>
-      $.set({ query: "", files: null, highlighted: 0, error: null }).run(
+      $.set({ query: "", files: null, highlighted: 0, error: null, pickingExternal: false }).run(
         SearchProjectImages.make({ cwd: $.props.cwd, project: $.props.project, query: "" }),
       ),
     update: {
@@ -140,6 +174,28 @@ export const DataProjectFilePicker = Html.component({
       HoveredFile: ($, { index }) => $.evolve({ highlighted: index }),
       PressedFile: ($, { path }) => $.emit(DataProjectFilePickerEvents.Picked({ path })),
       RequestedCloseDialog: ($) => $.emit(DataProjectFilePickerEvents.Cancelled()),
+      PressedOpenInFileManager: ($) =>
+        $.model.pickingExternal
+          ? $.model
+          : $.evolve({ pickingExternal: true }).run(
+              PickExternalProjectFavicon.make({ cwd: $.props.cwd }),
+            ),
+      SucceededPickExternalFile: ($, { path }) => {
+        const step = $.evolve({ pickingExternal: false });
+        return path === null ? step : step.emit(DataProjectFilePickerEvents.Picked({ path }));
+      },
+      FailedPickExternalFile: ($, { message }) => {
+        const m = messagesFor($.reads.i18n?.locale);
+        return $.evolve({ pickingExternal: false }).send(
+          Toast.Owner,
+          Toast.add({
+            id: "project-favicon-picker",
+            variant: "error",
+            title: m(msg("Could not open image picker")),
+            description: message || m(msg("An error occurred.")),
+          }),
+        );
+      },
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n?.locale);
@@ -262,10 +318,29 @@ export const DataProjectFilePicker = Html.component({
                       FooterHint(h, ["Enter"], m(msg("Select icon"))),
                       FooterHint(h, ["Esc"], m(msg("Close"))),
                     ),
+                  h.props.canPickExternal === true
+                    ? PlainButton(h, {
+                        onPress: DataProjectFilePickerMessage.PressedOpenInFileManager(),
+                        props: { disabled: model.pickingExternal },
+                      })
+                        .class(
+                          "shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-64",
+                        )
+                        .children(
+                          m(
+                            msg("Open in {fileManager}", {
+                              fileManager: localFileManagerName(m),
+                            }),
+                          ),
+                        )
+                    : null,
                 ),
             ],
           }),
       });
     },
   })
-  .pipe(Component.provide(SearchProjectImages.layer));
+  .pipe(
+    Component.provide(SearchProjectImages.layer),
+    Component.provide(PickExternalProjectFavicon.layer),
+  );

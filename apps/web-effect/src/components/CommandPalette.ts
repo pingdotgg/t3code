@@ -22,6 +22,9 @@ import { OlderSettledCut, sameProjectRef, sameThreadRef } from "../model.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
 import * as Environments from "../services/Environments.ts";
 import * as SidebarApi from "../services/SidebarApi.ts";
+import * as DesktopHost from "../services/DesktopHost.ts";
+import { isElectron } from "../lib/desktop.ts";
+import { localFileManagerName } from "../lib/fileManagerName.ts";
 import {
   ArrowDown,
   ArrowLeft,
@@ -196,6 +199,9 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
   OpenedNewThreadPicker: {},
   /** Opened on the add-project flow: its machine step, or its sources with one machine. */
   OpenedAddProject: {},
+  /** The desktop app's "Open in Finder" on the add-project path step. */
+  PressedOpenInFileManager: {},
+  PickedProjectFolder: { path: Schema.String },
   FoundProjectMatches: {
     query: Schema.String,
     results: Schema.Array(
@@ -289,6 +295,30 @@ export class AddPaletteProject extends Command.Service<AddPaletteProject>()(
             onSuccess: (project) => CommandPaletteMessage.AddedProject({ project }),
             onFailure: (error) =>
               CommandPaletteMessage.FailedPaletteOperation({ message: operationErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+/** The desktop app's native folder picker; cancelling it changes nothing. */
+export class PickProjectFolder extends Command.Service<PickProjectFolder>()(
+  "commandPalette/PickProjectFolder",
+  {
+    args: { initialPath: Schema.NullOr(Schema.String) },
+    success: Schema.Union([CommandPaletteMessage, Component.Noop]),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const host = yield* DesktopHost.DesktopHost;
+      return ({ initialPath }) =>
+        host.pickFolder(initialPath === null ? undefined : { initialPath }).pipe(
+          Effect.match({
+            onSuccess: (path) =>
+              path === null ? Component.noop : CommandPaletteMessage.PickedProjectFolder({ path }),
+            onFailure: (error) =>
+              CommandPaletteMessage.FailedPaletteOperation({ message: error.message }),
           }),
         );
     }),
@@ -1130,6 +1160,19 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       $.evolve({ ...reset, submenu: "add-project", activeIndex: -1 }).run(
         HtmlCommand.focus(PaletteInput, () => Component.noop),
       ),
+    PressedOpenInFileManager: ($) =>
+      $.run(PickProjectFolder.make({ initialPath: $.model.query.trim() || null })),
+    PickedProjectFolder: ($, { path }) => {
+      const operation = addProjectOperation(
+        "add-project-path",
+        path,
+        $.model.inputEnvironment,
+        null,
+      );
+      return operation === null
+        ? $.model
+        : $.evolve({ error: null }).run(AddPaletteProject.make({ operation }));
+    },
     OpenedNewThreadPicker: ($) =>
       $.evolve({ ...reset, submenu: "new-thread-in", activeIndex: -1 }).run(
         HtmlCommand.focus(PaletteInput, () => Component.noop),
@@ -1404,6 +1447,17 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                     ? FooterHint(h, ["Esc"], m(msg("Back")))
                     : FooterHint(h, ["Esc"], m(msg("Close"))),
                 ),
+                // The native picker only sees this machine's folders.
+                isElectron &&
+                  model.inputMode === "add-project-path" &&
+                  (model.inputEnvironment === null ||
+                    model.inputEnvironment === h.props.primaryEnvironmentId)
+                  ? PlainButton(h, { onPress: CommandPaletteMessage.PressedOpenInFileManager() })
+                      .class(
+                        "shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                      )
+                      .children(m(msg("Open in {app}", { app: localFileManagerName(m) })))
+                  : null,
               ),
           ],
         });
@@ -1427,6 +1481,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
 export const CommandPalette = CommandPaletteNoDeps.pipe(
   Component.provide(RunPaletteOperations.layer),
   Component.provide(AddPaletteProject.layer),
+  Component.provide(PickProjectFolder.layer),
   Component.provide(RestartAgentSession.layer),
   Component.provide(SearchPaletteMessages.layer),
   Component.provide(SearchProjectFiles.layer),

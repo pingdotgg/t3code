@@ -10,6 +10,8 @@ import { msg } from "gt-i18n";
 import { CircleCheck, MessageCircleQuestion, ShieldQuestion } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
+import { isElectron } from "../../lib/desktop.ts";
+import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { LucideIcon, Toast } from "../../ui/index.ts";
 import {
@@ -204,6 +206,23 @@ export const ThreadNotifications = Html.component({
     // Returning to the window reads what the notifications said, so they and the badge clear.
     hasDesktopNotifications(props.notificationMode) &&
       HtmlSubscription.onWindow("focus", () => ThreadNotificationsMessage.FocusedWindow()),
+    // So does macOS activating the app, which clears the dock badge itself.
+    hasDesktopNotifications(props.notificationMode) &&
+      Subscription.make(
+        "badge-cleared",
+        Stream.unwrap(
+          Effect.map(DesktopShell.DesktopShell, (shell) =>
+            shell.notificationBadgeCleared.pipe(
+              Stream.map(() => ThreadNotificationsMessage.FocusedWindow()),
+            ),
+          ),
+        ),
+      ),
+    // Electron's autoplay policy needs no gesture, so sound is ready from the start.
+    isElectron &&
+      hasNotificationSound(props.notificationMode) &&
+      !model.audioUnlocked &&
+      Subscription.make("desktop-audio", Stream.make(ThreadNotificationsMessage.Interacted())),
     // Browsers play audio only after a gesture; the first one unlocks it for later alerts.
     hasNotificationSound(props.notificationMode) &&
       !model.audioUnlocked &&

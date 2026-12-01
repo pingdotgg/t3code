@@ -8,14 +8,17 @@ import {
 } from "@t3tools/client-runtime/link-request";
 import {
   AuthMcpClientAccess,
+  DesktopDiscoveredSshHostSchema,
+  type DesktopDiscoveredSshHost,
   EnvironmentMachineKind,
   isEnvironmentMachineKind,
+  PRIMARY_LOCAL_ENVIRONMENT_ID,
   resolveEnvironmentMachineKind,
   EnvironmentId,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
-import { ChevronsLeftRightEllipsis, Plus } from "lucide";
+import { ChevronsLeftRightEllipsis, Plus, Terminal } from "lucide";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -25,7 +28,7 @@ import { AsyncResult } from "effect/reactivity";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { resolveMarkedText } from "@t3tools/client-runtime/errors";
+import { resolveMarkedText, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
 import * as Environments from "../../services/Environments.ts";
 import { RemoveT3ConnectEnvironmentDialog } from "../clerk/RemoveT3ConnectEnvironmentDialog.ts";
@@ -71,14 +74,30 @@ import {
   PullRequestSharingSection,
   SavedRow,
 } from "./connections/savedEnvironmentView.ts";
+import {
+  ConnectSshEnvironment,
+  DiscoverSshHosts,
+  SSH_PROTOCOL_NAME,
+  SshConnectOutcome,
+  SshHostsResult,
+  filterDiscoveredSshHosts,
+  formatSshConnectionError,
+  formatSshTarget,
+  parseManualSshTarget,
+  sshHostSuggestionValue,
+} from "./connections/sshEnvironment.ts";
+import { desktopBridge, isElectron } from "../../lib/desktop.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import {
   Alert,
+  Autocomplete,
+  Switch,
   AlertDescription,
   AlertLayout,
   AlertTitle,
   Badge,
   Button,
+  Confirm,
   Dialog,
   Empty,
   Input,
@@ -101,9 +120,16 @@ const LinkDraft = Schema.Struct({
   mintFailed: Schema.Array(Schema.String),
 });
 
+const AddMode = Schema.Literals(["remote", "ssh"]);
+
 const SavedDraft = Schema.Struct({
+  mode: AddMode,
   host: Schema.String,
   pairingCode: Schema.String,
+  sshHost: Schema.String,
+  sshUsername: Schema.String,
+  sshPort: Schema.String,
+  sshHostsOpen: Schema.Boolean,
   /** Set when the dialog adds a route to this saved environment instead of a new one. */
   routeTarget: Schema.NullOr(Schema.Struct({ environmentId: EnvironmentId, label: Schema.String })),
 });
@@ -137,6 +163,17 @@ const ConnectionsSettingsMessage = UiSchema.TaggedEnum({
   ChangedAddCode: { value: Schema.String },
   PressedSubmitAdd: {},
   CompletedAdd: { error: Schema.NullOr(Schema.String) },
+  PickedAddMode: { mode: AddMode },
+  ChangedSshHost: { value: Schema.String },
+  PickedSshHost: { value: Schema.String },
+  RequestedOpenSshHosts: {},
+  RequestedCloseSshHosts: {},
+  ChangedSshUsername: { value: Schema.String },
+  ChangedSshPort: { value: Schema.String },
+  CompletedDiscoverSshHosts: { result: SshHostsResult },
+  CompletedConnectSsh: { outcome: SshConnectOutcome },
+  PressedToggleLocalEnvironment: {},
+  CompletedToggleLocalEnvironment: { error: Schema.NullOr(Schema.String) },
   RequestedOpenRowMenu: { environmentId: EnvironmentId },
   RequestedCloseRowMenu: {},
   PickedRowMenuItem: { environmentId: EnvironmentId, value: Schema.String },
@@ -266,13 +303,46 @@ class RetrySavedEnvironment extends Command.Service<RetrySavedEnvironment>()(
   );
 }
 
+/**
+ * apps/web's LocalEnvironmentSetting: confirms, then has the desktop app relaunch with or
+ * without its own server. Null when cancelled or once the relaunch starts.
+ */
+class ToggleLocalEnvironment extends Command.Service<ToggleLocalEnvironment>()(
+  "t3/ToggleLocalEnvironment",
+  {
+    args: {
+      enabled: Schema.Boolean,
+      title: Schema.String,
+      description: Schema.String,
+      confirmLabel: Schema.String,
+      fallbackError: Schema.String,
+    },
+    success: Schema.NullOr(Schema.String),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ enabled, title, description, confirmLabel, fallbackError }) =>
+      Confirm.ask({ title, description, confirmLabel, destructive: !enabled }).pipe(
+        Effect.flatMap((confirmed) =>
+          !confirmed || desktopBridge === undefined
+            ? Effect.succeed(null)
+            : Effect.tryPromise({
+                try: () => desktopBridge!.setLocalEnvironmentEnabled(enabled),
+                catch: (cause) => thrownErrorMessage(cause) ?? fallbackError,
+              }).pipe(Effect.as(null), Effect.catch(Effect.succeed)),
+        ),
+      ),
+    ),
+  );
+}
+
 // apps/web/src/components/settings/itemRows.ts.
 const ITEM_ROW_INNER = "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between";
 
 const isAccess = (value: string): value is AuthMcpClientAccess =>
   AGENTS_ACCESS_LEVELS.some((level) => level.access === value);
 
-/** apps/web's AddEnvironmentDialog, remote-link mode: the SSH mode needs the desktop app. */
+/** apps/web's AddEnvironmentDialog: a remote link, or (in the desktop app) an SSH host. */
 const AddEnvironmentDialog = (
   h: H,
   draft: typeof SavedDraft.Type,
@@ -280,9 +350,219 @@ const AddEnvironmentDialog = (
   error: string | null,
   /** The route target is on the T3 Connect account and has no T3 Connect route yet. */
   relayRouteOffer: boolean,
+  ssh: {
+    /** Discovered hosts not saved yet; null while the first read runs. */
+    readonly hosts: ReadonlyArray<DesktopDiscoveredSshHost> | null;
+    readonly error: string | null;
+  },
   m: MFunctionType,
-) =>
-  Dialog.Root(h, {
+) => {
+  const modeCard = (
+    mode: typeof AddMode.Type,
+    title: string,
+    description: string,
+    icon: typeof Terminal,
+  ) => {
+    const selected = draft.mode === mode;
+    return h.button
+      .attr("type", "button")
+      .attr("aria-pressed", selected ? "true" : "false")
+      .attr("disabled", adding ? "" : undefined)
+      .class(
+        "group flex min-h-24 items-start gap-3 rounded-lg border p-4 text-left",
+        selected ? "border-primary/50 bg-primary/5" : "border-border/60 hover:bg-muted/40",
+      )
+      .on("click", () => ConnectionsSettingsMessage.PickedAddMode({ mode }))
+      .children(
+        h.span
+          .class(
+            "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border",
+            selected
+              ? "border-primary/30 bg-primary/10 text-primary"
+              : "border-border/70 bg-background text-muted-foreground group-hover:text-foreground",
+          )
+          .children(LucideIcon(h, icon, { size: 16 })),
+        h.span
+          .class("min-w-0")
+          .children(
+            h.span.class("block text-sm font-medium text-foreground").children(title),
+            h.span
+              .class("mt-1 block text-xs leading-relaxed text-muted-foreground")
+              .children(description),
+          ),
+      );
+  };
+  const submitButton = Button(h, {
+    variant: "outline",
+    disabled: adding,
+    onPress: ConnectionsSettingsMessage.PressedSubmitAdd(),
+  })
+    .class("w-full")
+    .children(
+      LucideIcon(h, Plus, { size: 14 }),
+      adding
+        ? m(msg("Adding…"))
+        : draft.routeTarget === null
+          ? m(msg("Add environment"))
+          : m(msg("Add route")),
+    );
+  const remoteBody = h.div.class("space-y-4").children(
+    relayRouteOffer
+      ? h.div
+          .class(
+            "flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2",
+          )
+          .children(
+            h.p
+              .class("text-xs text-muted-foreground")
+              .children(
+                m(msg("This machine is on your T3 Connect account. Use it as a fallback route.")),
+              ),
+            Button(h, {
+              size: "xs",
+              variant: "outline",
+              disabled: adding,
+              onPress: ConnectionsSettingsMessage.PressedAddT3ConnectRoute(),
+            }).children(m(msg("Add T3 Connect"))),
+          )
+      : null,
+    h.div.class("space-y-3").children(
+      h.div.class("grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]").children(
+        h.label.class("block").children(
+          h.span.class("mb-1.5 block text-xs font-medium text-foreground").children(m(msg("Host"))),
+          Input(h, {
+            value: draft.host,
+            disabled: adding,
+            onUpdate: (value) => ConnectionsSettingsMessage.ChangedAddHost({ value }),
+          })
+            .attr("placeholder", "backend.example.com")
+            .attr("spellcheck", "false"),
+        ),
+        h.label.class("block").children(
+          h.span
+            .class("mb-1.5 block text-xs font-medium text-foreground")
+            .children(m(msg("Pairing code"))),
+          Input(h, {
+            value: draft.pairingCode,
+            disabled: adding,
+            onUpdate: (value) => ConnectionsSettingsMessage.ChangedAddCode({ value }),
+          })
+            .attr("placeholder", m(msg("PAIRCODE")))
+            .attr("spellcheck", "false"),
+        ),
+      ),
+      h.div.children(
+        h.span
+          .class("mt-1 block text-2xs text-muted-foreground")
+          .children(m(msg("Paste a full pairing URL here to fill both fields automatically."))),
+      ),
+    ),
+    error ? h.p.class("text-xs text-destructive").children(error) : null,
+    submitButton,
+  );
+  const hosts = ssh.hosts === null ? [] : filterDiscoveredSshHosts(ssh.hosts, draft.sshHost);
+  const items = hosts.map((host) => {
+    const value = sshHostSuggestionValue(host);
+    return { value, label: value };
+  });
+  const hasSuggestions = ssh.hosts === null || ssh.hosts.length > 0;
+  const sshBody = h.div.class("space-y-3").children(
+    h.div.class("block").children(
+      h.span
+        .class("mb-1.5 block text-xs font-medium text-foreground")
+        .children(m(msg("SSH host or alias"))),
+      Autocomplete.Root(h, {
+        key: "ssh-host",
+        props: {
+          open: draft.sshHostsOpen && hasSuggestions,
+          value: draft.sshHost,
+          items,
+          filter: "none",
+          mode: "none",
+          openOnInputClick: true,
+          disabled: adding,
+        },
+        onEmit: (event) => {
+          switch (event._tag) {
+            case "RequestedOpen":
+              return ConnectionsSettingsMessage.RequestedOpenSshHosts();
+            case "RequestedClose":
+              return ConnectionsSettingsMessage.RequestedCloseSshHosts();
+            case "Updated":
+              return event.reason === "item-press"
+                ? ConnectionsSettingsMessage.PickedSshHost({ value: event.value })
+                : ConnectionsSettingsMessage.ChangedSshHost({ value: event.value });
+            default:
+              return undefined;
+          }
+        },
+        view: (autocomplete) =>
+          h.div.class("contents").children(
+            Autocomplete.Input(h, autocomplete, {
+              label: m(msg("SSH host or alias")),
+              placeholder: m(msg("Search hosts or type devbox")),
+              resolve: m,
+            }),
+            Autocomplete.Content(h, autocomplete, {
+              empty:
+                ssh.hosts === null
+                  ? m(msg("Loading hosts…"))
+                  : m(msg('No hosts match "{query}".', { query: draft.sshHost.trim() })),
+              children: hosts.map((host) => {
+                const value = sshHostSuggestionValue(host);
+                const address = formatSshTarget(host);
+                return autocomplete
+                  .item({
+                    element: h.div.class(
+                      "flex h-8 min-h-8 cursor-pointer select-none items-center gap-2 whitespace-nowrap rounded-sm px-2 text-sm text-foreground outline-none data-highlighted:bg-accent data-highlighted:text-accent-foreground",
+                    ),
+                    value,
+                  })
+                  .key(`${host.alias}:${host.hostname}:${host.port ?? ""}`)
+                  .children(
+                    h.span.class("min-w-0 truncate font-medium").children(host.alias),
+                    address === host.alias
+                      ? h.span.class("flex-1")
+                      : h.span
+                          .class("min-w-0 flex-1 truncate text-xs text-muted-foreground")
+                          .children(address),
+                  );
+              }),
+            }),
+          ),
+      }),
+    ),
+    h.div.class("grid gap-3 sm:grid-cols-[minmax(0,1fr)_7rem]").children(
+      h.label.class("block").children(
+        h.span
+          .class("mb-1.5 block text-xs font-medium text-foreground")
+          .children(m(msg("Username"))),
+        Input(h, {
+          value: draft.sshUsername,
+          disabled: adding,
+          onUpdate: (value) => ConnectionsSettingsMessage.ChangedSshUsername({ value }),
+        })
+          .attr("placeholder", "root")
+          .attr("spellcheck", "false"),
+      ),
+      h.label.class("block").children(
+        h.span.class("mb-1.5 block text-xs font-medium text-foreground").children(m(msg("Port"))),
+        Input(h, {
+          value: draft.sshPort,
+          disabled: adding,
+          onUpdate: (value) => ConnectionsSettingsMessage.ChangedSshPort({ value }),
+        })
+          .attr("placeholder", "22")
+          .attr("inputmode", "numeric")
+          .attr("spellcheck", "false"),
+      ),
+    ),
+    error || ssh.error
+      ? Alert(h, { variant: "error" }).children(AlertDescription(h).children(error ?? ssh.error))
+      : null,
+    submitButton,
+  );
+  return Dialog.Root(h, {
     key: "add-environment",
     props: { open: true },
     onEmit: Dialog.events(h, {
@@ -314,112 +594,34 @@ const AddEnvironmentDialog = (
             ),
           ),
           Dialog.Panel(h).children(
-            relayRouteOffer
-              ? h.div
-                  .class(
-                    "flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2",
-                  )
+            h.div
+              .class("space-y-4")
+              .children(
+                h.div
+                  .class("grid gap-3 sm:grid-cols-2")
                   .children(
-                    h.p
-                      .class("text-xs text-muted-foreground")
-                      .children(
-                        m(
-                          msg(
-                            "This machine is on your T3 Connect account. Use it as a fallback route.",
-                          ),
-                        ),
-                      ),
-                    Button(h, {
-                      size: "xs",
-                      variant: "outline",
-                      disabled: adding,
-                      onPress: ConnectionsSettingsMessage.PressedAddT3ConnectRoute(),
-                    }).children(m(msg("Add T3 Connect"))),
-                  )
-              : null,
-            h.div.class("space-y-4").children(
-              h.div.class("grid gap-3 sm:grid-cols-2").children(
-                h.button
-                  .attr("type", "button")
-                  .attr("aria-pressed", "true")
-                  .class(
-                    "group flex min-h-24 items-start gap-3 rounded-lg border border-primary/50 bg-primary/5 p-4 text-left",
-                  )
-                  .children(
-                    h.span
-                      .class(
-                        "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border border-primary/30 bg-primary/10 text-primary",
-                      )
-                      .children(LucideIcon(h, ChevronsLeftRightEllipsis, { size: 16 })),
-                    h.span
-                      .class("min-w-0")
-                      .children(
-                        h.span
-                          .class("block text-sm font-medium text-foreground")
-                          .children(m(msg("Remote link"))),
-                        h.span
-                          .class("mt-1 block text-xs leading-relaxed text-muted-foreground")
-                          .children(m(msg("Enter a backend host and pairing code."))),
-                      ),
-                  ),
-              ),
-              h.div.class("space-y-4").children(
-                h.div.class("space-y-3").children(
-                  h.div.class("grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]").children(
-                    h.label.class("block").children(
-                      h.span
-                        .class("mb-1.5 block text-xs font-medium text-foreground")
-                        .children(m(msg("Host"))),
-                      Input(h, {
-                        value: draft.host,
-                        disabled: adding,
-                        onUpdate: (value) => ConnectionsSettingsMessage.ChangedAddHost({ value }),
-                      })
-                        .attr("placeholder", "backend.example.com")
-                        .attr("spellcheck", "false"),
+                    modeCard(
+                      "remote",
+                      m(msg("Remote link")),
+                      m(msg("Enter a backend host and pairing code.")),
+                      ChevronsLeftRightEllipsis,
                     ),
-                    h.label.class("block").children(
-                      h.span
-                        .class("mb-1.5 block text-xs font-medium text-foreground")
-                        .children(m(msg("Pairing code"))),
-                      Input(h, {
-                        value: draft.pairingCode,
-                        disabled: adding,
-                        onUpdate: (value) => ConnectionsSettingsMessage.ChangedAddCode({ value }),
-                      })
-                        .attr("placeholder", m(msg("PAIRCODE")))
-                        .attr("spellcheck", "false"),
-                    ),
+                    isElectron
+                      ? modeCard(
+                          "ssh",
+                          SSH_PROTOCOL_NAME,
+                          m(msg("Use local SSH config, agent, and tunnels for the backend.")),
+                          Terminal,
+                        )
+                      : null,
                   ),
-                  h.div.children(
-                    h.span
-                      .class("mt-1 block text-2xs text-muted-foreground")
-                      .children(
-                        m(msg("Paste a full pairing URL here to fill both fields automatically.")),
-                      ),
-                  ),
-                ),
-                error ? h.p.class("text-xs text-destructive").children(error) : null,
-                Button(h, {
-                  variant: "outline",
-                  disabled: adding,
-                  onPress: ConnectionsSettingsMessage.PressedSubmitAdd(),
-                })
-                  .class("w-full")
-                  .children(
-                    LucideIcon(h, Plus, { size: 14 }),
-                    adding
-                      ? m(msg("Adding…"))
-                      : draft.routeTarget === null
-                        ? m(msg("Add environment"))
-                        : m(msg("Add route")),
-                  ),
+                draft.mode === "ssh" ? sshBody : remoteBody,
               ),
-            ),
           ),
         ],
       }),
   });
+};
 
 /** What the link dialog can do with the current pick (apps/web's LinkEnvironmentDialog). */
 function linkPlan(
@@ -798,6 +1000,58 @@ const peerLinkSummary = (
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 2;
 
+/**
+ * apps/web's isDesktopLocalConnectionTarget, by address: the desktop's secondary local backends
+ * (WSL) are registered from these bootstraps and belong to this device, not the saved list.
+ */
+function readDesktopLocalAddresses(): Array<string> {
+  if (desktopBridge === undefined) return [];
+  try {
+    return desktopBridge
+      .getLocalEnvironmentBootstraps()
+      .flatMap((bootstrap) =>
+        bootstrap.id === PRIMARY_LOCAL_ENVIRONMENT_ID || bootstrap.httpBaseUrl === null
+          ? []
+          : [bootstrap.httpBaseUrl],
+      );
+  } catch {
+    return [];
+  }
+}
+
+const sameAddress = (a: string, b: string) => {
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return a === b;
+  }
+};
+
+const emptyAddDraft = (routeTarget: (typeof SavedDraft.Type)["routeTarget"]) => ({
+  mode: "remote" as const,
+  host: "",
+  pairingCode: "",
+  sshHost: "",
+  sshUsername: "",
+  sshPort: "",
+  sshHostsOpen: false,
+  routeTarget,
+});
+
+/** apps/web's unsavedDiscoveredSshHosts: an SSH route's address is its host alias. */
+function unsavedSshHosts(
+  hosts: ReadonlyArray<DesktopDiscoveredSshHost>,
+  environments: ReadonlyArray<Environments.EnvironmentEntry>,
+): ReadonlyArray<DesktopDiscoveredSshHost> {
+  const saved = new Set(
+    environments.flatMap((env) => (env.routes ?? []).flatMap((route) => route.address ?? [])),
+  );
+  return hosts.filter(
+    (host) =>
+      !saved.has(host.alias) && (host.source === "ssh-config" || !saved.has(formatSshTarget(host))),
+  );
+}
+
 const toggled = (list: ReadonlyArray<string>, id: string) =>
   list.includes(id) ? list.filter((value) => value !== id) : [...list, id];
 
@@ -817,6 +1071,14 @@ export const ConnectionsSettings = Html.component({
     addDraft: Schema.NullOr(SavedDraft),
     adding: Schema.Boolean,
     addError: Schema.NullOr(Schema.String),
+    /** The desktop's discovered SSH hosts; null while the first read runs. */
+    sshHosts: Schema.NullOr(Schema.Array(DesktopDiscoveredSshHostSchema)),
+    sshHostsError: Schema.NullOr(Schema.String),
+    /** The desktop app's own server, as it started; a change relaunches the app. */
+    localEnvironmentEnabled: Schema.Boolean,
+    togglingLocalEnvironment: Schema.Boolean,
+    /** Addresses of the desktop's other local backends, such as WSL, listed as this device's. */
+    desktopLocalAddresses: Schema.Array(Schema.String),
     rowMenu: Schema.NullOr(Schema.String),
     iconMenu: Schema.NullOr(Schema.String),
     machines: Schema.Record(Schema.String, SavedMachineSchema),
@@ -864,6 +1126,7 @@ export const ConnectionsSettings = Html.component({
   restore: (model) => ({
     ...model,
     adding: false,
+    togglingLocalEnvironment: false,
     linking: false,
     forgetting: null,
     pendingT3ConnectRemoval: null,
@@ -887,6 +1150,11 @@ export const ConnectionsSettings = Html.component({
       addDraft: null,
       adding: false,
       addError: null,
+      sshHosts: null,
+      sshHostsError: null,
+      localEnvironmentEnabled: desktopBridge?.getLocalEnvironmentEnabled() !== false,
+      togglingLocalEnvironment: false,
+      desktopLocalAddresses: readDesktopLocalAddresses(),
       rowMenu: null,
       iconMenu: null,
       machines: {},
@@ -1007,7 +1275,8 @@ export const ConnectionsSettings = Html.component({
       ),
     ],
     update: {
-      ChangedEnvironments: ($, { environments }) => $.evolve({ environments }),
+      ChangedEnvironments: ($, { environments }) =>
+        $.evolve({ environments, desktopLocalAddresses: readDesktopLocalAddresses() }),
       ReceivedPrimaryMachine: ($, { machine, version, linksOffered }) =>
         $.evolve({ primaryMachine: machine, primaryVersion: version, linksOffered }),
       PressedMapNode: ($, { id }) =>
@@ -1017,8 +1286,7 @@ export const ConnectionsSettings = Html.component({
       PressedZoomIn: ($) => $.evolve({ zoom: (zoom) => Math.min(MAX_ZOOM, zoom * 1.25) }),
       PressedZoomOut: ($) => $.evolve({ zoom: (zoom) => Math.max(MIN_ZOOM, zoom / 1.25) }),
       PressedFitMap: ($) => $.evolve({ zoom: 1, panX: 0, panY: 0 }),
-      PressedAddEnvironment: ($) =>
-        $.evolve({ addDraft: { host: "", pairingCode: "", routeTarget: null }, addError: null }),
+      PressedAddEnvironment: ($) => $.evolve({ addDraft: emptyAddDraft(null), addError: null }),
       RequestedCloseAddDialog: ($) =>
         $.model.adding ? $.model : $.evolve({ addDraft: null, addError: null }),
       ChangedAddHost: ($, { value }) => {
@@ -1046,8 +1314,28 @@ export const ConnectionsSettings = Html.component({
       PressedSubmitAdd: ($) => {
         const draft = $.model.addDraft;
         if (draft === null || $.model.adding) return $.model;
-        // apps/web's parseRemotePairingFields: a full pairing URL in Host carries its own code.
         const m = messagesFor($.reads.i18n.locale);
+        if (draft.mode === "ssh") {
+          const parsed = parseManualSshTarget(
+            { host: draft.sshHost, username: draft.sshUsername, port: draft.sshPort },
+            m,
+          );
+          if ("error" in parsed) return $.evolve({ addError: parsed.error });
+          return $.evolve({
+            adding: true,
+            addError: null,
+            addDraft: { ...draft, sshHostsOpen: false },
+          }).run(
+            ConnectSshEnvironment.make({
+              target: parsed.target,
+              resolveAlias: false,
+              expectedEnvironmentId: draft.routeTarget?.environmentId ?? null,
+            }).pipe(
+              Command.map((outcome) => ConnectionsSettingsMessage.CompletedConnectSsh({ outcome })),
+            ),
+          );
+        }
+        // apps/web's parseRemotePairingFields: a full pairing URL in Host carries its own code.
         const host = draft.host.trim();
         if (host.length === 0) return $.evolve({ addError: m(msg("Enter a backend host.")) });
         if (!host.includes("://") && draft.pairingCode.trim().length === 0) {
@@ -1082,6 +1370,136 @@ export const ConnectionsSettings = Html.component({
           }),
         );
       },
+      PickedAddMode: ($, { mode }) => {
+        const draft = $.model.addDraft;
+        if (draft === null || $.model.adding || draft.mode === mode) return $.model;
+        const next = $.evolve({ addDraft: { ...draft, mode }, addError: null });
+        // Each visit rereads the SSH config; the last hosts stay listed meanwhile.
+        return mode === "ssh"
+          ? next.run(
+              DiscoverSshHosts.make().pipe(
+                Command.map((result) =>
+                  ConnectionsSettingsMessage.CompletedDiscoverSshHosts({ result }),
+                ),
+              ),
+            )
+          : next;
+      },
+      CompletedDiscoverSshHosts: ($, { result }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.evolve({
+          sshHosts: result.error === null ? result.hosts : ($.model.sshHosts ?? []),
+          sshHostsError: result.error === null ? null : resolveMarkedText(result.error, m),
+        });
+      },
+      ChangedSshHost: ($, { value }) =>
+        $.evolve({
+          addDraft: (draft) => (draft === null ? null : { ...draft, sshHost: value }),
+          addError: null,
+        }),
+      RequestedOpenSshHosts: ($) =>
+        $.evolve({
+          addDraft: (draft) => (draft === null ? null : { ...draft, sshHostsOpen: true }),
+        }),
+      RequestedCloseSshHosts: ($) =>
+        $.evolve({
+          addDraft: (draft) => (draft === null ? null : { ...draft, sshHostsOpen: false }),
+        }),
+      ChangedSshUsername: ($, { value }) =>
+        $.evolve({
+          addDraft: (draft) => (draft === null ? null : { ...draft, sshUsername: value }),
+        }),
+      ChangedSshPort: ($, { value }) =>
+        $.evolve({
+          addDraft: (draft) => (draft === null ? null : { ...draft, sshPort: value }),
+        }),
+      PickedSshHost: ($, { value }) => {
+        const draft = $.model.addDraft;
+        const host = ($.model.sshHosts ?? []).find(
+          (candidate) => sshHostSuggestionValue(candidate) === value,
+        );
+        if (draft === null || host === undefined || $.model.adding) return $.model;
+        return $.evolve({
+          adding: true,
+          addError: null,
+          addDraft: { ...draft, sshHost: host.alias, sshHostsOpen: false },
+        }).run(
+          ConnectSshEnvironment.make({
+            target: host,
+            resolveAlias: true,
+            expectedEnvironmentId: draft.routeTarget?.environmentId ?? null,
+          }).pipe(
+            Command.map((outcome) => ConnectionsSettingsMessage.CompletedConnectSsh({ outcome })),
+          ),
+        );
+      },
+      CompletedConnectSsh: ($, { outcome }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        const draft = $.model.addDraft;
+        if (draft === null) return $.evolve({ adding: false });
+        const resolved = outcome.target;
+        if (outcome.error !== null) {
+          return $.evolve({
+            adding: false,
+            addError: formatSshConnectionError(outcome.error, m),
+            addDraft:
+              resolved === null
+                ? draft
+                : {
+                    ...draft,
+                    sshUsername: resolved.username ?? draft.sshUsername,
+                    sshPort: resolved.port === null ? draft.sshPort : String(resolved.port),
+                  },
+          });
+        }
+        const host = resolved?.alias ?? draft.sshHost.trim();
+        const target = draft.routeTarget;
+        return $.evolve({ adding: false, addDraft: null }).send(
+          Toast.Owner,
+          Toast.add({
+            id: "environment-added",
+            variant: "success",
+            title: target === null ? m(msg("Environment connected")) : m(msg("Route added")),
+            description:
+              target === null
+                ? m(msg("{host} is ready over an SSH-managed tunnel.", { host }))
+                : m(
+                    msg("{environment} can now be reached over SSH {host}.", {
+                      environment: target.label,
+                      host,
+                    }),
+                  ),
+          }),
+        );
+      },
+      PressedToggleLocalEnvironment: ($) => {
+        if ($.model.togglingLocalEnvironment) return $.model;
+        const m = messagesFor($.reads.i18n.locale);
+        const enabled = $.model.localEnvironmentEnabled;
+        return $.evolve({ togglingLocalEnvironment: true, error: null }).run(
+          ToggleLocalEnvironment.make({
+            enabled: !enabled,
+            title: enabled
+              ? m(msg("Turn off local environment?"))
+              : m(msg("Turn on local environment?")),
+            description: enabled
+              ? m(
+                  msg(
+                    "T3 Code will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.",
+                  ),
+                )
+              : m(msg("T3 Code will restart and start running a server on this computer again.")),
+            confirmLabel: enabled ? m(msg("Restart and turn off")) : m(msg("Restart and turn on")),
+            fallbackError: m(msg("Couldn't change this setting.")),
+          }).pipe(
+            Command.map((error) =>
+              ConnectionsSettingsMessage.CompletedToggleLocalEnvironment({ error }),
+            ),
+          ),
+        );
+      },
+      CompletedToggleLocalEnvironment: ($, { error }) =>
+        $.evolve({ togglingLocalEnvironment: false, error }),
       RequestedOpenRowMenu: ($, { environmentId }) => $.evolve({ rowMenu: environmentId }),
       RequestedCloseRowMenu: ($) => $.evolve({ rowMenu: null }),
       PickedRowMenuItem: ($, { environmentId, value }) => {
@@ -1183,10 +1601,7 @@ export const ConnectionsSettings = Html.component({
           }),
         ),
       PressedAddRoute: ($, { environmentId, label }) =>
-        $.evolve({
-          addDraft: { host: "", pairingCode: "", routeTarget: { environmentId, label } },
-          addError: null,
-        }),
+        $.evolve({ addDraft: emptyAddDraft({ environmentId, label }), addError: null }),
       PressedRemoveRoute: ($, { environmentId, routeId, question }) => {
         const m = messagesFor($.reads.i18n.locale);
         return $.run(
@@ -1466,7 +1881,15 @@ export const ConnectionsSettings = Html.component({
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
-      const saved = model.environments.filter((env) => !env.primary);
+      // apps/web's listedEnvironments: the desktop's own WSL backends are not saved machines.
+      const saved = model.environments.filter(
+        (env) =>
+          !env.primary &&
+          !(
+            env.address !== null &&
+            model.desktopLocalAddresses.some((address) => sameAddress(address, env.address!))
+          ),
+      );
       const peerLinks = h.queries.peerLinks;
       const cloud = hasCloudPublicConfig();
       const savedRow = (env: Environments.EnvironmentEntry) => {
@@ -1546,6 +1969,31 @@ export const ConnectionsSettings = Html.component({
             : (model.machines[env.environmentId]?.machine ?? "server"),
         }));
       return Settings.Page(h).children(
+        isElectron
+          ? Settings.Section(h, {
+              id: "this-app",
+              title: m(msg("This app")),
+              children: [
+                Settings.Row(h, {
+                  id: "local-environment",
+                  title: m(msg("Local environment")),
+                  description: model.localEnvironmentEnabled
+                    ? m(
+                        msg(
+                          "Run agents on this computer. Turn off to use T3 Code only with remote environments.",
+                        ),
+                      )
+                    : m(msg("Turned off. Agents only run in remote environments.")),
+                  control: Switch(h, {
+                    checked: model.localEnvironmentEnabled,
+                    disabled: model.togglingLocalEnvironment,
+                    label: m(msg("Local environment")),
+                    onToggle: ConnectionsSettingsMessage.PressedToggleLocalEnvironment(),
+                  }),
+                }),
+              ],
+            })
+          : null,
         Settings.Section(h, {
           id: "remote-environments",
           title: m(msg("Environments")),
@@ -1703,6 +2151,13 @@ export const ConnectionsSettings = Html.component({
                 (model.connectDiscovery?.machines ?? []).some(
                   (machine) => machine.environmentId === model.addDraft?.routeTarget?.environmentId,
                 ),
+              {
+                hosts:
+                  model.sshHosts === null
+                    ? null
+                    : unsavedSshHosts(model.sshHosts, model.environments),
+                error: model.sshHostsError,
+              },
               m,
             )
           : null,
@@ -1758,6 +2213,9 @@ export const ConnectionsSettings = Html.component({
       CheckLinkMint.layer,
       UnlinkPeer.layer,
       AddEnvironment.layer,
+      ConnectSshEnvironment.layer,
+      DiscoverSshHosts.layer,
+      ToggleLocalEnvironment.layer,
       RemoveEnvironment.layer,
       ConnectRelayEnvironment.layer,
       RefreshRelayDiscovery.layer,

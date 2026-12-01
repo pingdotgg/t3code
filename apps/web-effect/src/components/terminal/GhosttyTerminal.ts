@@ -13,6 +13,7 @@ import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 
 import { messagesFor } from "../../i18n/messages.ts";
+import { desktopBridge } from "../../lib/desktop.ts";
 import * as FilesApi from "../../services/FilesApi.ts";
 
 // The surface's accessible names follow the newest locale any mounted terminal was given.
@@ -27,6 +28,8 @@ configureGhosttyHost({
     labelListeners.add(listener);
     return () => labelListeners.delete(listener);
   },
+  // Linux can turn off middle-click PRIMARY paste; only the desktop app can read that setting.
+  primaryPasteEnabled: () => desktopBridge?.getPrimaryPasteEnabled?.() !== false,
 });
 
 const applyLabelsLocale = (locale: string) => {

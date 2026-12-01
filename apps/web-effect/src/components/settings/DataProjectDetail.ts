@@ -38,6 +38,9 @@ import { projectScopeMembers } from "./DataProjectScope.ts";
 import { SettingsSelect } from "./DataSelect.ts";
 import { InheritanceBadge } from "./DataSettingInheritance.ts";
 import type { SettingsSectionProps } from "./SettingsSectionProps.ts";
+import { isElectron } from "../../lib/desktop.ts";
+import { isWindowsPlatform } from "@t3tools/client-runtime/state/projects";
+import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 
 // apps/web's ProjectSettingsPanel: the chosen group's settings, written to every checkout in it.
 
@@ -424,6 +427,15 @@ export function ProjectDetail(
             cwd: representative.workspaceRoot,
             project: { environmentId: representative.environmentId, projectId: representative.id },
             projectName: group.displayName,
+            // apps/web: every checkout is on this machine, and on Windows its root is a Windows path.
+            canPickExternal:
+              isElectron &&
+              members.every(
+                (member) =>
+                  member.environmentId === primaryEnvironmentOf(props) &&
+                  (!isWindowsPlatform(navigator.platform) ||
+                    isWindowsAbsolutePath(member.workspaceRoot)),
+              ),
           },
           onEmit: {
             Picked: ({ path }) => ProjectsSettingsMessage.PickedFaviconFile({ path }),

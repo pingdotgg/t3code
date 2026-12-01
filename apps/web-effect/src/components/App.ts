@@ -8,6 +8,8 @@ import { msg } from "gt-i18n";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { getThreadSortTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import { findProjectByPath } from "@t3tools/client-runtime/state/projects";
+import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
 
 import { I18n } from "../i18n/I18n.ts";
 import { ListIssues } from "./issue/issueList.ts";
@@ -31,6 +33,7 @@ import {
 } from "../model.ts";
 import { AppRoute, threadRoute } from "../routes.ts";
 import * as Environments from "../services/Environments.ts";
+import * as OnboardingApi from "../services/OnboardingApi.ts";
 import { streamInEnvironment } from "../services/EnvironmentServices.ts";
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import * as T3Server from "../services/T3Server.ts";
@@ -69,6 +72,9 @@ import { AppView } from "./app/AppView.ts";
 import { parseThreadToastId, threadToastIcon } from "./app/ThreadNotifications.ts";
 
 import { RunAccessAction } from "./settings/AgentsCommands.ts";
+import { OpenLocalWorkspace, PasteAsText } from "./app/desktopCommands.ts";
+import { desktopMenuMessage, desktopThemeOf, systemUiLanguages } from "./app/desktopShell.ts";
+import * as DesktopShell from "../services/desktop/DesktopShell.ts";
 
 // The prefix of ConnectDeviceNotices' toast ids; that module stays its own chunk.
 const CONNECT_DEVICE_TOAST_PREFIX = "t3-connect-device:";
@@ -133,6 +139,27 @@ const MoveWorkspaceFocus = Command.make(
       return Component.noop;
     }),
 );
+
+/** apps/web FirstRunGate: an empty workspace whose onboarding never finished opens Welcome. */
+class OpenWelcomeOnFirstRun extends Command.Service<OpenWelcomeOnFirstRun>()(
+  "t3/OpenWelcomeOnFirstRun",
+  { args: {}, success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const onboarding = yield* OnboardingApi.OnboardingApi;
+      const router = yield* Router.Router;
+      return () =>
+        Effect.gen(function* () {
+          // Only when nothing else moved the window off Home meanwhile.
+          if (!(yield* onboarding.onboardingCompleted) && router.location().route._tag === "Home") {
+            yield* router.replace(AppRoute.Welcome());
+          }
+          return Component.noop;
+        });
+    }),
+  );
+}
 
 /** The open thread's terminal drawer, opened, closed or toggled. */
 const terminalToggle = (model: AppModel, open?: boolean) => {
@@ -370,6 +397,15 @@ export const App = Html.component({
           notification,
           error: null,
         });
+        if (
+          landing === null &&
+          currentRoute._tag === "Home" &&
+          primaryLive &&
+          shell.projects.length === 0 &&
+          shell.threads.length <= 1
+        ) {
+          return step.run(OpenWelcomeOnFirstRun.make({}));
+        }
         return landing === null
           ? step
           : step.run(
@@ -731,6 +767,50 @@ export const App = Html.component({
             id: linkId,
           }).pipe(Command.asNoop),
         ),
+      ReceivedMenuAction: ($, { action }) => {
+        if (action === "paste-as-text") return $.run(PasteAsText.make({}));
+        // The app menu's Settings leaves an open settings page on its section.
+        if (action === "open-settings") {
+          const tag = $.model.route._tag;
+          return tag === "Settings" || tag === "SettingsSection"
+            ? $
+            : $.run(
+                Router.push(
+                  AppRoute,
+                  AppRoute.SettingsSection({ params: { section: "general" } }),
+                ).pipe(Command.asNoop),
+              );
+        }
+        return $;
+      },
+      ReceivedWebLink: ($, { url }) => {
+        // A prompt link opens its page here; other links need the in-app browser.
+        const appPath = promptLinkAppPath(url);
+        const route = appPath === null ? null : Option.getOrNull(AppRoute.parse(appPath));
+        if (route !== null) return $.run(Router.push(AppRoute, route).pipe(Command.asNoop));
+        return $.evolve({
+          error: messagesFor($.model.locale)(msg("Could not open the link: {url}", { url })),
+        });
+      },
+      ReceivedAppActivation: ($, { request }) => {
+        const primary = Option.getOrNull(primaryEnvironmentOf($.model));
+        if (primary === null) return $;
+        const existing =
+          findProjectByPath(
+            $.model.projects.filter((project) => project.environmentId === primary),
+            request.workspaceRoot,
+          ) ?? null;
+        return $.run(
+          OpenLocalWorkspace.make({
+            request,
+            environmentId: primary,
+            existing:
+              existing === null
+                ? null
+                : { projectId: existing.id, archived: existing.archived === true },
+          }),
+        );
+      },
       RequestedOpenSettings: ($) =>
         $.run(
           Router.push(AppRoute, AppRoute.SettingsSection({ params: { section: "general" } })).pipe(
@@ -835,6 +915,46 @@ export const App = Html.component({
       visitTracker(model),
       unlistedThread(model),
       documentTitle(model),
+      Subscription.make(
+        "desktop-menu",
+        Stream.unwrap(
+          Effect.map(DesktopShell.DesktopShell, (shell) =>
+            shell.menuActions.pipe(Stream.map(desktopMenuMessage)),
+          ),
+        ),
+      ),
+      Subscription.make(
+        "desktop-theme",
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const shell = yield* DesktopShell.DesktopShell;
+            if (!shell.available) return Stream.empty;
+            const api = yield* SettingsCoreApi.SettingsCoreApi;
+            return api.themeState.pipe(
+              Stream.map(desktopThemeOf),
+              Stream.changes,
+              Stream.mapEffect(shell.setTheme),
+              Stream.drain,
+            );
+          }),
+        ),
+      ),
+      // The desktop holds links and `t3 <dir>` requests until this client can open them.
+      model.authState === "authenticated" &&
+        model.connectionStatus === "live" &&
+        Subscription.make(
+          "desktop-links",
+          Stream.unwrap(
+            Effect.map(DesktopShell.DesktopShell, (shell) =>
+              Stream.merge(
+                shell.webLinks.pipe(Stream.map((url) => AppMessage.ReceivedWebLink({ url }))),
+                shell.activationRequests.pipe(
+                  Stream.map((request) => AppMessage.ReceivedAppActivation({ request })),
+                ),
+              ),
+            ),
+          ),
+        ),
       model.authState === "authenticated" &&
         Subscription.make(
           "shells",
@@ -849,12 +969,7 @@ export const App = Html.component({
         Stream.unwrap(
           Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
             api.clientSettings.pipe(
-              Stream.map((settings) =>
-                resolveUiLocale(
-                  settings.language,
-                  typeof navigator === "undefined" ? [] : navigator.languages,
-                ),
-              ),
+              Stream.map((settings) => resolveUiLocale(settings.language, systemUiLanguages())),
               Stream.changes,
               Stream.mapEffect((requested) =>
                 loadLocale(requested).pipe(
@@ -1015,6 +1130,7 @@ export const App = Html.component({
   })
   .pipe(
     Component.provide(CheckAuth.layer),
+    Component.provide(OpenWelcomeOnFirstRun.layer),
     Component.provide(CreateThread.layer),
     Component.provide(RunThreadAction.layer),
     Component.provide(ForkThread.layer),
@@ -1028,6 +1144,8 @@ export const App = Html.component({
     Component.provide(RestoredPullRequestList.layer),
     Component.provide(ListIssues.layer),
     Component.provide(RunAccessAction.layer),
+    Component.provide(PasteAsText.layer),
+    Component.provide(OpenLocalWorkspace.layer),
     Component.provide(Router.Back.layer),
     Component.provide(Router.Forward.layer),
   );
