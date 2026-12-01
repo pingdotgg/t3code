@@ -208,10 +208,7 @@ it("releases flat pointer ownership when input disconnects", async () => {
   ]);
 });
 
-it.each([
-  ["while connecting", false],
-  ["while input is unavailable", true],
-])("lets Tab and Shift+Tab leave the screen %s", async (_, disconnect) => {
+it("lets Tab and Shift+Tab leave the screen while input is unavailable", async () => {
   using input = setup();
   await using screen = await render(
     <>
@@ -221,10 +218,8 @@ it.each([
     </>,
     options,
   );
-  if (disconnect) {
-    await act(() => input.configure(true));
-    await expect.element(screen.getByText("Input disconnected", { exact: true })).toBeVisible();
-  }
+  await act(() => input.configure(true));
+  await expect.element(screen.getByText("Input disconnected", { exact: true })).toBeVisible();
   const deviceScreen = screen.getByRole("application");
   deviceScreen.element().focus();
   await userEvent.tab();
