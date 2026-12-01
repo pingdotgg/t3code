@@ -1828,6 +1828,26 @@ it.effect(
           "message",
           "This came from a turn that read outside text, so it goes only to someone already in the chat it came from. Nothing was asked.",
         );
+      // Kin's own card comes from no turn and no chat: a stamp on one is refused, not unchecked.
+      assert.propertyVal(
+        yield* Effect.flip(
+          asks.open({
+            source: "host",
+            orgId,
+            agentId,
+            to: zoya.personId,
+            about: [],
+            clientId: "kin-stamped",
+            outside: stamp,
+            render: () => ({
+              question: "Net 30 or net 60 for Tidewater Freight?",
+              options: [{ label: "Net 30" }, { label: "Net 60" }],
+            }),
+          }),
+        ),
+        "message",
+        "This came from a turn that read outside text, so it goes only to someone already in the chat it came from. Nothing was asked.",
+      );
       assert.deepStrictEqual(yield* sql`SELECT ask_id AS "askId" FROM kin_asks ORDER BY serial`, [
         { askId: kept.askId },
       ]);

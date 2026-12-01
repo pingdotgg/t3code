@@ -797,9 +797,13 @@ const make = Effect.gen(function* () {
         return yield* notAllowed;
     } else if (
       outside !== undefined &&
-      home.chatId !== askerChatId &&
-      (owner ||
-        Option.isNone(yield* repo.activeMember({ orgId, chatId: askerChatId, principal: person })))
+      // Kin's own card comes from no turn: a stamp on one has no chat it came from.
+      (asked === undefined ||
+        (home.chatId !== askerChatId &&
+          (owner ||
+            Option.isNone(
+              yield* repo.activeMember({ orgId, chatId: askerChatId, principal: person }),
+            ))))
     )
       // Text read outside reaches no one new: only someone already in the chat it came from.
       return yield* invalid(OUTSIDE_ESCALATION);
