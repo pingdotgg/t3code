@@ -621,6 +621,8 @@ export type ProviderAdapterV2ResumeTurnInput = Omit<
   readonly messageId: MessageId;
 };
 
+export const RESUME_PROMPT = "Continue where you left off.";
+
 export function resumeTurnInput(
   input: ProviderAdapterV2ResumeTurnInput,
 ): ProviderAdapterV2TurnInput {

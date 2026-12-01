@@ -277,6 +277,11 @@ export class VibeAppServerClient extends Context.Service<
     readonly turnStart: (input: {
       sessionId: string;
       message: ReadonlyArray<unknown>;
+      userDisplayContent?: {
+        readonly version: string;
+        readonly host: string;
+        readonly content: ReadonlyArray<Record<string, unknown>>;
+      };
       clientUserMessageId?: string | undefined;
     }) => Effect.Effect<{ readonly turn: PublicTurn }, VibeError.VibeAppServerError>;
     readonly turnSteer: (input: {

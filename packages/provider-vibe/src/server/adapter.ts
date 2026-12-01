@@ -44,6 +44,7 @@ import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { withAgentDeviceEnvironment } from "@t3tools/provider-core/server/mcpSession";
 import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import {
   MISTRAL_VIBE_RATE_LIMITED,
@@ -57,6 +58,14 @@ import {
   vibeModelWriteError,
 } from "./appServerSupport.ts";
 import { vibeEffectSettled, vibeHistoryTurnItem } from "./historyItems.ts";
+
+// Resume needs a visible native user entry as a rewind anchor. The display
+// annotation lets T3 omit that synthetic entry from its conversation.
+const VIBE_RESUME_DISPLAY_CONTENT = {
+  version: "1",
+  host: "t3-code",
+  content: [{ type: "resume" }],
+};
 
 const VibeProviderCapabilitiesV2 = {
   sessions: {
@@ -83,6 +92,7 @@ const VibeProviderCapabilitiesV2 = {
     supportsInterrupt: true,
     supportsActiveSteering: true,
     supportsSteeringByInterruptRestart: false,
+    supportsNativeResume: true,
     // T3 owns the waiting queue so model settings are applied only when a turn starts.
     supportsQueuedMessages: true,
     terminalStatusQuality: "strong",
@@ -1343,11 +1353,13 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       const mcpSession = yield* mcpSessions.read(turnInput.threadId);
       const hasDeviceTools = !state.planMode && mcpSession?.capabilities?.has("device") === true;
       const promptText = t3OrchestrationPrompt({
-        prompt: turnInput.message.text,
+        prompt: turnInput.resume ? ProviderAdapter.RESUME_PROMPT : turnInput.message.text,
         hasT3Mcp: !state.planMode && mcpSession !== undefined,
         hasDeviceTools,
         orchestrationDelivered: state.instructionsDelivered.orchestration,
         deviceInstructionsDelivered: state.instructionsDelivered.device,
+        providerInstructions: PULL_REQUEST_LINKING_INSTRUCTIONS,
+        providerInstructionsDelivered: state.instructionsDelivered.orchestration,
       });
       state.startingRun = {
         runId: turnInput.runId,
@@ -1360,6 +1372,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         .turnStart({
           sessionId: nativeSessionId,
           clientUserMessageId: turnInput.message.messageId,
+          ...(turnInput.resume ? { userDisplayContent: VIBE_RESUME_DISPLAY_CONTENT } : {}),
           message: [{ type: "text", text: promptText }, ...images],
         })
         .pipe(
@@ -1526,6 +1539,14 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       for (const entry of historyEntries) {
         const role = entry["role"];
         if (entry["type"] !== "message" || (role !== "user" && role !== "assistant")) continue;
+        const display = asRecord(entry["userDisplayContent"]);
+        if (
+          role === "user" &&
+          display?.["host"] === VIBE_RESUME_DISPLAY_CONTENT.host &&
+          Array.isArray(display["content"]) &&
+          asRecord(display["content"][0])?.["type"] === VIBE_RESUME_DISPLAY_CONTENT.content[0]?.type
+        )
+          continue;
         const text =
           role === "user" ? stripT3PromptInstructions(entryText(entry)) : entryText(entry);
         if (!text) continue;
@@ -1714,6 +1735,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           existingProviderThread: resumeInput.providerThread,
         }),
       startTurn,
+      resumeTurn: (resumeInput) => startTurn(ProviderAdapter.resumeTurnInput(resumeInput)),
       steerTurn,
       interruptTurn,
       respondToRuntimeRequest,

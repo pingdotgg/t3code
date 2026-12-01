@@ -4,6 +4,7 @@ import {
   ChatAttachmentId,
   CheckpointId,
   ContextHandoffId,
+  EnvironmentId,
   MessageId,
   NodeId,
   ProjectId,
@@ -915,6 +916,16 @@ describe("Vibe adapter against an in-memory app-server", () => {
           content: [{ type: "text", text }],
           generationStatus,
         });
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* mcpSessions.set({
+          environmentId: EnvironmentId.make("environment"),
+          threadId: ThreadId.make("vibe-thread"),
+          providerSessionId: "session",
+          providerInstanceId: ProviderInstanceId.make("vibe"),
+          endpoint: "http://127.0.0.1/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: false,
+        });
         const resumedAgents: unknown[] = [];
         const vibe = yield* openFakeVibe((method, params) => {
           if (method === "session/resume") {
@@ -1057,16 +1068,24 @@ describe("Vibe adapter against an in-memory app-server", () => {
           },
         });
         yield* runtime.startTurn(input(1));
-        expect(yield* takeRequest("turn/start")).toMatchObject({
+        const firstStart = yield* takeRequest("turn/start");
+        expect(firstStart).not.toHaveProperty("userDisplayContent");
+        expect(firstStart).toMatchObject({
           clientUserMessageId: "message-1",
           message: [
-            { type: "text", text: "Fix this layout" },
+            { type: "text", text: expect.stringContaining("When pull_request_* tools are listed") },
             {
               type: "image",
               attachment: { source: { kind: "inline", data: "AQID" }, mimeType: "image/png" },
             },
           ],
         });
+        expect(firstStart["message"]).toEqual([
+          expect.objectContaining({
+            text: expect.stringContaining("<user_request>\nFix this layout\n</user_request>"),
+          }),
+          expect.objectContaining({ type: "image" }),
+        ]);
         expect((yield* takeEvent("provider_thread.updated")).providerThread.status).toBe("idle");
         expect((yield* takeEvent("provider_thread.updated")).providerThread.status).toBe("active");
         const first = (yield* takeEvent("provider_turn.updated")).providerTurn;
@@ -1109,12 +1128,19 @@ describe("Vibe adapter against an in-memory app-server", () => {
         expect(rejection._tag).toBe("ProviderAdapterTurnStartError");
         expect(starts).toBe(1);
         const third = input(3);
-        yield* runtime.startTurn({
+        yield* runtime.resumeTurn!({
           ...third,
+          messageId: third.message.messageId,
           modelSelection: { ...third.modelSelection, options: [{ id: "thinking", value: "low" }] },
         });
         expect(yield* takeRequest("config/model/write")).toMatchObject({ sessionOnly: true });
         expect(yield* takeRequest("config/model/write")).toMatchObject({ reasoningEffort: "low" });
+        expect(yield* takeRequest("turn/start")).toMatchObject({
+          sessionId: "native-session",
+          userDisplayContent: { version: "1", host: "t3-code", content: [{ type: "resume" }] },
+          clientUserMessageId: "message-3",
+          message: [{ type: "text", text: ProviderAdapter.RESUME_PROMPT }],
+        });
         const second = (yield* takeEvent("provider_turn.updated")).providerTurn;
         expect(second).toMatchObject({
           ordinal: 3,
@@ -1323,15 +1349,16 @@ describe("Vibe adapter against an in-memory app-server", () => {
           startedAt: at,
           completedAt: at + 50,
         });
+        const resumeAnchor = {
+          ...message("u2", "user", "t2", ProviderAdapter.RESUME_PROMPT, 2000),
+          userDisplayContent: { version: "1", host: "t3-code", content: [{ type: "resume" }] },
+        };
         // Vibe pages newest-first; `nextCursor` names the older page.
         const pages: Record<string, Record<string, FakeReply>> = {
           "session/history/list": {
             "": {
               result: {
-                items: [
-                  message("u2", "user", "t2", "second", 2000),
-                  message("a2", "assistant", "t2", "two", 2100),
-                ],
+                items: [resumeAnchor, message("a2", "assistant", "t2", "two", 2100)],
                 nextCursor: "u2",
               },
             },
@@ -1408,7 +1435,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
             return {
               result: {
                 items: [
-                  message("u2", "user", "t2", "second", 2000),
+                  resumeAnchor,
                   message(
                     "a2",
                     "assistant",
@@ -1464,7 +1491,6 @@ describe("Vibe adapter against an in-memory app-server", () => {
         ).toEqual([
           ["user", "first", 1000],
           ["agent", "one", 1100],
-          ["user", "second", 2000],
           ["agent", "two", 2100],
         ]);
         const resume = {
