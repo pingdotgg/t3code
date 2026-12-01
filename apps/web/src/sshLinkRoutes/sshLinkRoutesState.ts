@@ -81,7 +81,7 @@ const sshLinkRoutesStreamAtom = Atom.make(
   { initialValue: null },
 ).pipe(Atom.keepAlive, Atom.withLabel("ssh-link-routes:stream"));
 
-export const sshLinkRoutesStateAtom = Atom.make((get) =>
+const sshLinkRoutesStateAtom = Atom.make((get) =>
   AsyncResult.getOrElse(get(sshLinkRoutesStreamAtom), () => null),
 ).pipe(Atom.withLabel("ssh-link-routes:state"));
 
