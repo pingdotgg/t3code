@@ -21,6 +21,8 @@ export function DraftThreadHeader(props: {
   readonly thread: EnvironmentThreadShell;
   readonly project: EnvironmentProject;
   readonly cwd: string | null;
+  readonly projectLabel?: string;
+  readonly environmentLabel?: string | null;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -47,11 +49,15 @@ export function DraftThreadHeader(props: {
   };
   const requiresThread = () =>
     Dialog.alert(gt("Available after the first message"), gt("This action needs a saved thread."));
+  const subtitleLabel = props.projectLabel ?? props.project.title;
+  const subtitle = props.environmentLabel
+    ? `${subtitleLabel} · ${props.environmentLabel}`
+    : subtitleLabel;
   return (
     <ThreadHeader
       draft
       title={gt("New thread")}
-      subtitle=""
+      subtitle={subtitle}
       hasThreadCwd={props.cwd !== null}
       inspectorMode={null}
       onOpenFilesInspector={openFiles}
