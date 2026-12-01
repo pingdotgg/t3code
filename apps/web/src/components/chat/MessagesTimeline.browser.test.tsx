@@ -2427,6 +2427,27 @@ describe("MessagesTimeline agent messages", () => {
 });
 
 describe("MessagesTimeline attachments", () => {
+  it("shows an attached image whose file name starts with preview-annotation-", async () => {
+    const name = "preview-annotation-1.png";
+    const src =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    await using screen = await renderTimeline([
+      message("", {
+        attachments: [
+          {
+            type: "image",
+            id: "shot",
+            name,
+            mimeType: "image/png",
+            sizeBytes: 70,
+            previewUrl: src,
+          },
+        ],
+      }),
+    ]);
+    await expect.element(screen.getByRole("img", { name })).toBeVisible();
+  });
+
   it.each(["image", "file"] as const)(
     "copies only matching context records for a wordless %s attachment",
     async (kind) => {
