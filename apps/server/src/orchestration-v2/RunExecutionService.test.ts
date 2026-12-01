@@ -3627,6 +3627,46 @@ it.effect("ends a running root command when the provider stream fails mid-turn",
   }),
 );
 
+// The failure handler restarts the provider runtime, so a timer the agent armed dies with it.
+it.effect("ends a running root dynamic tool when the provider stream ends without a terminal", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const restarts: Array<boolean | undefined> = [];
+    const { written, observed } = yield* captureRootRunTermination({
+      key: "stream-ended-running-dynamic-tool",
+      shouldFinalizeRun: () => Effect.succeed(true),
+      events: (ids) =>
+        Stream.make(
+          {
+            type: "provider_turn.updated" as const,
+            driver,
+            providerTurn: {
+              id: ids.rootProviderTurnId,
+              providerThreadId: ids.providerThreadId,
+              nodeId: ids.rootNodeId,
+              runAttemptId: ids.attemptId,
+              nativeTurnRef: null,
+              ordinal: 1,
+              status: "running" as const,
+              startedAt: now,
+              completedAt: null,
+            },
+          },
+          backgroundTurnItemEvent(ids, "dynamic_tool", "running", 1),
+        ),
+      interruptTurn: (input) =>
+        Effect.sync(() => {
+          restarts.push(input.requestRuntimeRestart);
+        }),
+    });
+    assert.deepEqual(observed, ["run:failed", "pull-requests-refreshed"]);
+    assert.deepEqual(restarts, [true]);
+    const ids = backgroundScenarioIds("stream-ended-running-dynamic-tool");
+    const endedTool = written.find((item) => item.id === ids.itemId && item.status !== "running");
+    assert.isDefined(endedTool);
+  }),
+);
+
 it.effect("fails the run when a released session's interrupt exits interrupted", () =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;
