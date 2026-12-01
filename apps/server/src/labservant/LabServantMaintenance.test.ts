@@ -430,7 +430,9 @@ describe("LabServantMaintenance", () => {
           );
           expect(listed.status).toBe("done");
           // A checkout redirected through a symlink is refused before any command runs.
-          const before = fake.calls.length;
+          // The read-only Git refresh after each job runs in the background, so it isn't counted.
+          const actionCalls = () => fake.calls.filter((call) => call.argv[0] !== "git");
+          const before = actionCalls().length;
           const oslo = {
             _tag: "environment.routine",
             target: "id-oslo",
@@ -441,8 +443,8 @@ describe("LabServantMaintenance", () => {
             yield* refusalOf(act({ _tag: "artisan", target: "id-oslo", args: "route:list" })),
           ).toBe("redirected-path");
           expect(yield* refusalOf(maintenance.toggles("id-oslo"))).toBe("redirected-path");
-          expect(fake.calls.length).toBe(before);
-          expect(fake.calls.every((call) => call.cwd === env.path)).toBe(true);
+          expect(actionCalls().length).toBe(before);
+          expect(actionCalls().every((call) => call.cwd === env.path)).toBe(true);
 
           // The source's .env is the developer's own; LabServant only edits managed checkouts.
           const sourceEnv = yield* fileSystem.readFileString(path.join(sourcePath, ".env"));
