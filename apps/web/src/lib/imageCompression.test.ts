@@ -641,11 +641,8 @@ describe("readImageColorSpace", () => {
 
     await expect(readImageColorSpace(jpegFrom(first, second))).resolves.toBe("display-p3");
     await expect(readImageColorSpace(jpegFrom(second, first))).resolves.toBe("display-p3");
-    const trailing = jpegIccSegment(0, 0, new Uint8Array());
-    await expect(readImageColorSpace(jpegFrom(first, second, trailing))).resolves.toBe(
-      "display-p3",
-    );
-    const leading = jpegIccSegment(0, 1, new Uint8Array());
-    await expect(readImageColorSpace(jpegFrom(leading, first, second))).resolves.toBe("display-p3");
+    const stray = jpegIccSegment(0, 1, profile.subarray(0, 4));
+    await expect(readImageColorSpace(jpegFrom(stray, second, first))).resolves.toBe("display-p3");
+    await expect(readImageColorSpace(jpegFrom(second))).resolves.toBe("srgb");
   });
 });

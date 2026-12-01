@@ -127,13 +127,14 @@ function jpegIsDisplayP3(bytes: Uint8Array, view: DataView): boolean {
     if (marker === 0xe2 && end > offset + 18 && signature === JPEG_ICC_SIGNATURE) {
       // ICC.1 Annex B.4 allows chunks in any order; place each by its 1-based sequence number.
       const sequence = bytes[offset + 16]!;
-      count ||= bytes[offset + 17]!;
+      const total = bytes[offset + 17]!;
       if (
         sequence >= 1 &&
-        sequence <= count &&
-        bytes[offset + 17] === count &&
+        sequence <= total &&
+        (count === 0 || total === count) &&
         !segments[sequence - 1]
       ) {
+        count = total;
         segments[sequence - 1] = bytes.subarray(offset + 18, end);
         found += 1;
         if (found === count) break;
@@ -141,7 +142,7 @@ function jpegIsDisplayP3(bytes: Uint8Array, view: DataView): boolean {
     }
     offset = end;
   }
-  if (found === 0 || found < count) return false;
+  if (count === 0 || found < count) return false;
   const profile = new Uint8Array(segments.reduce((total, segment) => total + segment.length, 0));
   let offset = 0;
   for (const segment of segments) {
