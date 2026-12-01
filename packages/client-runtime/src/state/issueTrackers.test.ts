@@ -9,6 +9,7 @@ import {
   boundIssueTrackerScopes,
   issueTrackerBindingFor,
   issueTrackerScopeOptions,
+  issueTrackerTypedScope,
 } from "./issueTrackers.ts";
 
 describe("issueTrackerScopeOptions", () => {
@@ -40,6 +41,28 @@ describe("issueTrackerScopeOptions", () => {
       addable: true,
     });
     expect(issueTrackerScopeOptions(tracker, ["ENG"]).every((scope) => scope.addable)).toBe(true);
+  });
+});
+
+describe("issueTrackerTypedScope", () => {
+  const options = [
+    { key: "ENG", name: "Engineering", addable: true },
+    { key: "OPS", name: "Operations", addable: true },
+  ];
+
+  it("offers a key the tracker did not list, uppercased like the tracker reads it", () => {
+    expect(issueTrackerTypedScope(options, [], "  yuzu ")).toEqual({ key: "YUZU", addable: true });
+  });
+
+  it("offers nothing for a blank entry, a listed key in any case, or text with spaces", () => {
+    expect(issueTrackerTypedScope(options, [], "   ")).toBeNull();
+    expect(issueTrackerTypedScope(options, [], "eng")).toBeNull();
+    expect(issueTrackerTypedScope(options, [], "Platform team")).toBeNull();
+  });
+
+  it("cannot be added once the binding is full", () => {
+    const full = Array.from({ length: MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES + 1 }, (_, i) => `T${i}`);
+    expect(issueTrackerTypedScope(options, full, "YUZU")).toEqual({ key: "YUZU", addable: false });
   });
 });
 

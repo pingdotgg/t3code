@@ -6,13 +6,15 @@ import {
   issueTrackerConnectFailure,
   issueTrackerScopeOptions,
   issueTrackerSummary,
+  issueTrackerTypedScope,
 } from "@t3tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  IssueTrackerConnection,
-  IssueTrackerConnectionList,
-  ProjectId,
+import {
+  MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES,
+  type EnvironmentId,
+  type IssueTrackerConnection,
+  type IssueTrackerConnectionList,
+  type ProjectId,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useNavigation } from "@react-navigation/native";
@@ -26,6 +28,7 @@ import { withUniwind } from "uniwind";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
+import * as Dialog from "../../../components/ui/Dialog";
 import { Menu } from "../../../components/ui/Menu";
 import { SecretTextInput } from "../../../components/ui/SecretTextInput";
 import { useProjects } from "../../../state/entities";
@@ -39,6 +42,8 @@ import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 
 const UNBOUND = "";
+// Scope keys are trimmed, so a leading space cannot collide with one.
+const ENTER_KEY = " enter-key";
 const ThemedSvg = withUniwind(Svg);
 const ICON_SIZE = Platform.OS === "android" ? 20 : 18;
 
@@ -312,6 +317,23 @@ export function IssueTrackerProjectRows(props: {
           ? value.filter((scope) => scope !== key)
           : [...value, key];
     const locked = props.disabled || busy;
+    const enterKey = () =>
+      Dialog.prompt({
+        title: gt("Enter a {scope} key", { scope: tracker.scopeNoun }),
+        message: gt(
+          "For a {tracker} {scope} that is not listed. Its key starts its issue keys, like ENG in ENG-123.",
+          {
+            tracker: tracker.displayName,
+            scope: tracker.scopeNoun,
+          },
+        ),
+        initialValue: "",
+        confirmText: gt("Add", { $context: "verb, adds a typed key to a project's binding" }),
+        onConfirm: (text) => {
+          const key = issueTrackerTypedScope(options, value, text)?.key;
+          if (key !== undefined) void change(project.id, [...value, key]);
+        },
+      });
     return (
       <Menu
         key={project.id}
@@ -327,6 +349,14 @@ export function IssueTrackerProjectRows(props: {
             state: value.length === 0 ? "on" : "off",
             attributes: { disabled: locked },
           },
+          {
+            id: ENTER_KEY,
+            title: gt("Enter a {scope} key…", { scope: tracker.scopeNoun }),
+            image: "keyboard",
+            attributes: {
+              disabled: locked || value.length > MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES,
+            },
+          },
           ...options.map((scope) => ({
             id: scope.key,
             title: `${scope.name} (${scope.key})`,
@@ -334,7 +364,11 @@ export function IssueTrackerProjectRows(props: {
             attributes: { disabled: locked || !scope.addable },
           })),
         ]}
-        onPressAction={({ nativeEvent }) => void change(project.id, toggle(nativeEvent.event))}
+        onPressAction={({ nativeEvent }) =>
+          nativeEvent.event === ENTER_KEY
+            ? enterKey()
+            : void change(project.id, toggle(nativeEvent.event))
+        }
       >
         <SettingsRow
           icon="folder"

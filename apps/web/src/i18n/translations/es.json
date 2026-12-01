@@ -13282,5 +13282,7 @@
   "5fa1bf9356566f49": "Abre el chat del que procede esta captura e inténtalo de nuevo.",
   "fe58cbefbe807434": "Reintenta o elimina las cargas de archivos fallidas antes de guardar este prompt",
   "987dc6b9898eff50": "Ejecución del flujo de trabajo",
-  "cc33fdbe7deb587e": "Selecciona primero una ejecución"
+  "cc33fdbe7deb587e": "Selecciona primero una ejecución",
+  "4fde0654589c7227": "Busca o escribe una clave de {scope}",
+  "a914d0565f30021c": "Usar la clave {key}"
 }

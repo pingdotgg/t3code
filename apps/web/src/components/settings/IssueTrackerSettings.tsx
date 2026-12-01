@@ -8,6 +8,7 @@ import {
   issueTrackerConnectFailure,
   issueTrackerScopeOptions,
   issueTrackerSummary,
+  issueTrackerTypedScope,
 } from "@t3tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages } from "gt-react";
@@ -32,7 +33,15 @@ import { CheckboxMark } from "../ui/checkbox";
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsibleContent } from "../ui/collapsible";
 import { Input } from "../ui/input";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import {
+  Combobox,
+  ComboboxEmpty,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxPopup,
+  ComboboxSearchInput,
+  ComboboxTrigger,
+} from "../ui/combobox";
 import { Skeleton } from "../ui/skeleton";
 import { SecretInput } from "./SecretInput";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
@@ -370,59 +379,110 @@ function ProjectBindings({
       {projects.map((project) => {
         // A project bound to another tracker or account keeps that binding; this picker shows it unbound.
         const value = bound(project.id);
-        const options = issueTrackerScopeOptions(tracker, value);
         return (
           <SettingsRow
             key={project.id}
             title={project.title}
             control={
-              <Select
-                multiple
-                value={[...value]}
+              <ScopePicker
+                tracker={tracker}
+                project={project.title}
+                value={value}
                 disabled={busy}
-                onValueChange={(next) => void change(project.id, next)}
-              >
-                <SelectTrigger
-                  aria-label={gt("{tracker} {scope} for {project}", {
-                    tracker: tracker.displayName,
-                    scope: tracker.scopeNoun,
-                    project: project.title,
-                  })}
-                  className="w-full @min-[32rem]/settings-row:w-56"
-                  size="sm"
-                >
-                  <SelectValue>
-                    {value.length === 0
-                      ? gt("Not bound")
-                      : value
-                          .map(
-                            (key) => tracker.scopes.find((scope) => scope.key === key)?.name ?? key,
-                          )
-                          .join(", ")}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {options.map((scope) => (
-                    <SelectItem
-                      key={scope.key}
-                      value={scope.key}
-                      disabled={!scope.addable}
-                      // The checkbox marks each pick; Base UI's shading of selected rows reads as a cursor.
-                      data-selected={undefined}
-                    >
-                      <span className="flex items-center gap-2">
-                        <CheckboxMark checked={value.includes(scope.key)} />
-                        {scope.name} ({scope.key})
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
+                onChange={(next) => void change(project.id, next)}
+              />
             }
           />
         );
       })}
     </>
+  );
+}
+
+/** Searches the tracker's scopes, and takes a key typed by hand for one it did not list. */
+export function ScopePicker({
+  tracker,
+  project,
+  value,
+  disabled,
+  onChange,
+}: {
+  readonly tracker: IssueTrackerConnection;
+  readonly project: string;
+  readonly value: ReadonlyArray<string>;
+  readonly disabled: boolean;
+  readonly onChange: (scopes: ReadonlyArray<string>) => void;
+}) {
+  const gt = useGT();
+  const [query, setQuery] = useState("");
+  const options = issueTrackerScopeOptions(tracker, value);
+  const typed = issueTrackerTypedScope(options, value, query);
+  const needle = query.trim().toLowerCase();
+  const matches = options.filter((scope) =>
+    `${scope.name} ${scope.key}`.toLowerCase().includes(needle),
+  );
+  const items = [...matches.map((scope) => scope.key), ...(typed ? [typed.key] : [])];
+  const byKey = new Map(options.map((scope) => [scope.key, scope]));
+  const nameOf = (key: string) => byKey.get(key)?.name ?? key;
+  return (
+    <Combobox
+      multiple
+      items={items}
+      filteredItems={items}
+      filter={null}
+      autoHighlight
+      value={[...value]}
+      disabled={disabled}
+      inputValue={query}
+      onInputValueChange={setQuery}
+      onOpenChange={(open) => {
+        if (!open) setQuery("");
+      }}
+      onValueChange={(next) => onChange(next)}
+    >
+      <ComboboxTrigger
+        aria-label={gt("{tracker} {scope} for {project}", {
+          tracker: tracker.displayName,
+          scope: tracker.scopeNoun,
+          project,
+        })}
+        render={<Button variant="outline" size="sm" />}
+        className="w-full justify-between @min-[32rem]/settings-row:w-56"
+      >
+        <span className="min-w-0 flex-1 truncate text-left">
+          {value.length === 0 ? gt("Not bound") : value.map(nameOf).join(", ")}
+        </span>
+        <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+      </ComboboxTrigger>
+      <ComboboxPopup align="end" className="w-80">
+        <ComboboxSearchInput
+          aria-label={gt("Search or enter a {scope} key", { scope: tracker.scopeNoun })}
+          placeholder={gt("Search or enter a {scope} key", { scope: tracker.scopeNoun })}
+        />
+        <ComboboxEmpty>
+          <T>No matches found.</T>
+        </ComboboxEmpty>
+        <ComboboxList scrollAreaClassName="max-h-72">
+          {items.map((key, index) => {
+            const scope = byKey.get(key);
+            return (
+              <ComboboxItem
+                key={key}
+                index={index}
+                value={key}
+                disabled={scope ? !scope.addable : !typed?.addable}
+                selectedFill={false}
+              >
+                <CheckboxMark checked={value.includes(key)} />
+                <span className="min-w-0 truncate">
+                  {scope ? `${scope.name} (${scope.key})` : gt("Use key {key}", { key })}
+                </span>
+              </ComboboxItem>
+            );
+          })}
+        </ComboboxList>
+      </ComboboxPopup>
+    </Combobox>
   );
 }
 

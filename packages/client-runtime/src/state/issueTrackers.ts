@@ -209,6 +209,21 @@ export function issueTrackerScopeOptions(
   ].map((scope) => ({ ...scope, addable: !full || bound.includes(scope.key) }));
 }
 
+/**
+ * A scope key typed by hand, for one the tracker did not list: Jira lists only its first few
+ * hundred projects. Null when blank or already offered. Trackers read keys case-insensitively.
+ */
+export function issueTrackerTypedScope(
+  options: ReturnType<typeof issueTrackerScopeOptions>,
+  bound: ReadonlyArray<string>,
+  text: string,
+): { readonly key: string; readonly addable: boolean } | null {
+  const key = text.trim().toUpperCase();
+  if (key === "" || /\s/u.test(key)) return null;
+  if (options.some((scope) => scope.key.toUpperCase() === key)) return null;
+  return { key, addable: bound.length <= MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES };
+}
+
 export function hasIssueTrackerTeams(
   tracker: IssueTrackerConnection,
   bindings: IssueTrackerConnectionList["bindings"],
