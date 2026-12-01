@@ -126,7 +126,8 @@ export async function listTranscriptFiles(
     for (const [index, path] of queue) {
       try {
         const stats = await statFile(path);
-        if (stats.mtimeMs >= sinceMs) {
+        // Opening a FIFO or device for reading can block forever; stat still follows symlinks.
+        if (stats.isFile() && stats.mtimeMs >= sinceMs) {
           found[index] = { path, size: stats.size, mtimeMs: stats.mtimeMs };
         }
       } catch (error) {
