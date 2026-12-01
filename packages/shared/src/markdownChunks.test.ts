@@ -287,6 +287,16 @@ describe("splitMarkdown", () => {
     expect(splitMarkdown(preview).chunks.map((chunk) => chunk.text)).toEqual([preview]);
   });
 
+  it("ends an unclosed HTML block in a list item with the item", () => {
+    expect(starts("- Item\n\n  <pre>\n  example\n\n# Heading")).toEqual(["- Item", "# Heading"]);
+  });
+
+  it("keeps display math in a list item scoped like top-level math", () => {
+    const math = "- $$\n  x\n  $$ trailing\n  [fake]: /wrong\n  $$\n\n[fake]: /right";
+    expect(splitMarkdown(math).definitions).toBe("[fake]: /right");
+    expect(starts("- Item\n\n  $$\n  a\n$$\n\n# Heading")).toEqual(["- Item", "# Heading"]);
+  });
+
   it("preserves an oversized ambiguous region for source display", () => {
     const oversized = ["x".repeat(LARGE_MARKDOWN_CHUNK_MAX_CHARS), "<span>", "# Heading"].join(
       "\n",
