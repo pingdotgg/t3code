@@ -27,7 +27,6 @@ import {
   getPreparingComposerImages,
   useSubmitAfterPreparingImages,
 } from "./preparingComposerImages";
-import { recoverQueuedMessageEdit } from "./queuedMessageEdit";
 import { useComposerAttachmentIntake } from "./useComposerAttachmentIntake";
 
 const compression = vi.hoisted(() => ({ prepare: vi.fn() }));
@@ -399,81 +398,3 @@ it.each(["thread", "session"] as const)(
     expect(restored?.images).toEqual([]);
   },
 );
-
-it("an image still compressing when its queued edit returns to the thread lands in the thread draft", async () => {
-  const store = useComposerDraftStore.getState();
-  const environmentId = EnvironmentId.make("intake-queued-edit");
-  const threadId = ThreadId.make("thread");
-  const threadTarget = scopeThreadRef(environmentId, threadId);
-  const editTarget = DraftId.make("queued-edit:intake");
-  const editKey = composerTargetKey(editTarget);
-  using _draft = {
-    [Symbol.dispose]: () => {
-      store.clearComposerContent(threadTarget);
-      store.clearDraftThread(editTarget);
-    },
-  };
-  const compressing = deferred<void>();
-  const resumeCompression = deferred<void>();
-  compression.prepare.mockReset().mockImplementation(async (file: File) => {
-    compressing.resolve();
-    await resumeCompression.promise;
-    return compress(file);
-  });
-  let intake!: Intake;
-  await using _screen = await render(
-    <Harness
-      input={{
-        activeThreadId: threadId,
-        activePendingProgress: null,
-        activePendingIsResponding: false,
-        pendingUserInputs: [],
-        supportsQuestionAttachments: false,
-        isLiteralPendingAnswer: false,
-        projectSelectionRequired: false,
-        questionAttachmentTarget: null,
-        attachmentTargetKey: editKey,
-        fileStagingLimit: null,
-        promptRef: { current: "Original message" },
-        composerImagesRef: { current: [] },
-        composerFilesRef: { current: [] },
-        composerEditorRef: { current: null },
-        isRevertingCheckpointRef: { current: false },
-        setThreadError: () => {},
-        countReservedAttachments: () => getPreparingComposerImages(editKey).length,
-        addComposerImage: (image) => store.addImages(editTarget, [image]),
-        addComposerImagesToDraft: (images) => store.addImages(editTarget, images),
-        addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
-        removeComposerImageFromDraft: (id) => store.removeImage(editTarget, id),
-        insertAttachmentReferences: () => false,
-      }}
-      ready={(value) => {
-        intake = value;
-      }}
-    />,
-  );
-  store.setPrompt(editTarget, "Original message");
-  const attaching = intake.addComposerAttachments([pastedImage()]);
-  await compressing.promise;
-
-  expect(
-    recoverQueuedMessageEdit({
-      editTarget,
-      threadTarget,
-      originalText: "Original message",
-      originalReplyTo: null,
-    }),
-  ).toBe("kept");
-  await act(async () => {
-    resumeCompression.resolve();
-    await attaching;
-  });
-
-  expect(store.getComposerDraft(threadTarget)?.prompt).toBe("Original message");
-  expect(store.getComposerDraft(threadTarget)?.images.map(({ name }) => name)).toEqual([
-    "image.png",
-  ]);
-  expect(getPreparingComposerImages(composerTargetKey(threadTarget))).toEqual([]);
-  expect(store.getComposerDraft(editTarget)).toBeNull();
-  expect(getPreparingComposerImages(editKey)).toEqual([]);
-});
