@@ -2934,6 +2934,44 @@ it("highlights EPUB narration cues during playback and pauses on chapter change"
   await vi.waitFor(() => expect(player.paused).toBe(true));
 });
 
+it.each([
+  ['title="   " aria-label="Read aloud"', "audio", "Read aloud"],
+  ['aria-label="   "', "video", "Video preview"],
+])("names WebKit EPUB %s media controls after blank names", async (attributes, tag, name) => {
+  const { default: JSZip } = await import("jszip");
+  const file = await new JSZip()
+    .file("META-INF/container.xml", '<container><rootfile full-path="book.opf"/></container>')
+    .file(
+      "book.opf",
+      `<package><manifest>
+        <item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/>
+      </manifest><spine><itemref idref="chapter"/></spine></package>`,
+    )
+    .file(
+      "chapter.xhtml",
+      `<html><body><${tag} controls="controls" ${attributes} src="clip.wav"/></body></html>`,
+    )
+    .file("clip.wav", new Uint8Array(44))
+    .generateAsync({ type: "blob" });
+  using _shell = stubGlobal("ReactNativeWebView", {});
+  using _webkit = stubGlobal("webkit", {});
+  await using screen = await render(
+    <div className="flex h-[480px] w-[360px]">
+      <AttachmentFilePreview
+        name="media.epub"
+        mimeType="application/epub+zip"
+        sizeBytes={file.size}
+        file={file}
+      />
+    </div>,
+  );
+  const button = screen.getByRole("button", { name, exact: true });
+  // The cold worker parse can take several seconds before the frame reports its media.
+  await expect.element(button, { timeout: 10_000 }).toBeVisible();
+  await button.click();
+  await expect.element(page.getByRole("dialog", { name })).toBeVisible();
+});
+
 it.each(["epub", "odt", "ipynb", "html", "encoded-html", "wrapped-jpeg-html", "unquoted"] as const)(
   "bounds %s image pixels before returning browser markup",
   async (kind) => {
