@@ -1443,3 +1443,62 @@ it.effect(
       );
     }).pipe(Effect.provide(layer)),
 );
+
+it.effect(
+  "a tap's checked value reaches its card's action, and only a card with an action takes one",
+  () =>
+    Effect.gen(function* () {
+      const { asks, chat, records, direct } = yield* seed();
+      const { row } = yield* records.create(orgId, writer, {
+        title: "Send the Juniper quote",
+        originKey: "juniper-quote",
+        owner: { _tag: "person", personId: rhea.personId },
+      });
+      const seen: Array<unknown> = [];
+      yield* chat.attachChoiceAnswers((input) =>
+        Effect.sync(() => {
+          seen.push(input.checkedSent);
+          return { title: "Done", text: "Marked done." };
+        }),
+      );
+      const checkedSent = { tryId: "try-1", at: "2026-11-27T11:00:00.000Z" };
+      const withAction = yield* asks.open({
+        source: "host",
+        orgId,
+        agentId,
+        askerChatId: direct.chatId,
+        to: rhea.personId,
+        about: [],
+        clientId: "with-action",
+        render: () => ({
+          question: "Done with the Juniper quote?",
+          options: [{ label: "Done" }, { label: "Not yet" }],
+          plans: [
+            {
+              plan: {
+                kind: "done" as const,
+                draw,
+                recordId: row.recordId,
+                key: row.key,
+                title: row.title,
+                rev: row.rev,
+              },
+              label: "Done",
+              line: `Mark ${row.key} done`,
+            },
+          ],
+        }),
+      });
+      const plain = yield* kinCard(asks, { to: rhea.personId, clientId: "plain" });
+      const plainCard = (yield* asks.read(plain.askId, [rhea])).widget;
+      assert.propertyVal(
+        yield* Effect.flip(chat.act(rhea, { ...tap(plainCard), checkedSent })),
+        "reason",
+        "invalid_state",
+      );
+      assert.isNull((yield* asks.read(plain.askId, [rhea])).widget.closedAt);
+      const card = (yield* asks.read(withAction.askId, [rhea])).widget;
+      yield* chat.act(rhea, { ...tap(card), checkedSent });
+      assert.deepStrictEqual(seen, [checkedSent]);
+    }).pipe(Effect.provide(layer)),
+);

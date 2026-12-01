@@ -2151,7 +2151,8 @@ const make = Effect.gen(function* () {
         via: "tap",
         revision: request.revision,
         clientActionId: request.clientActionId,
-        run: (plan) =>
+        ...(request.checkedSent === undefined ? {} : { checkedSent: request.checkedSent }),
+        run: (plan, checkedSent) =>
           handler === undefined
             ? Effect.fail(askUnavailable)
             : handler({
@@ -2163,6 +2164,7 @@ const make = Effect.gen(function* () {
                 plan,
                 via: "tap",
                 now: tapAt,
+                ...(checkedSent === undefined ? {} : { checkedSent }),
               }).pipe(
                 Effect.mapError(askError),
                 Effect.filterOrFail(Predicate.isNotUndefined, () => askUnavailable),

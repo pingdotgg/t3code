@@ -13,6 +13,7 @@ import {
   type KinAskSubmit,
   type KinChoiceOutcome,
   type KinOrgId,
+  type KinSendTry,
   type KinWakeupId,
   type KinWidget,
   type KinWidgetId,
@@ -109,7 +110,12 @@ type Answer = KinAskSubmit & {
         readonly revision: number;
         readonly clientActionId: string;
         readonly dismiss?: true;
-        readonly run: (plan: CardPlan) => Effect.Effect<KinChoiceOutcome, ServiceError>;
+        /** The one value the client checked before the tap (the sent-mail tick): its action's alone. */
+        readonly checkedSent?: KinSendTry;
+        readonly run: (
+          plan: CardPlan,
+          checkedSent: KinSendTry | undefined,
+        ) => Effect.Effect<KinChoiceOutcome, ServiceError>;
       }
     | {
         readonly via: "words";
@@ -965,6 +971,8 @@ const make = Effect.gen(function* () {
       (input.via !== "tap" || sealed.plan === undefined || sealed.ran !== null)
     )
       return yield* notAllowed;
+    if (input.via === "tap" && input.checkedSent !== undefined && sealed === undefined)
+      return yield* invalid("Those answers aren't on this card.");
     let values = input.values;
     if (input.via === "tap" && index >= 0 && blocks.buttons[index]?.does === "submit") {
       const fields = blocks.ask.flatMap((block) =>
@@ -984,7 +992,7 @@ const make = Effect.gen(function* () {
             .withTransaction(
               Effect.gen(function* () {
                 yield* beginEnding(row, "answered");
-                const outcome = yield* input.run(plan);
+                const outcome = yield* input.run(plan, input.checkedSent);
                 if (outcome.refused === true || isStalePlan(outcome)) {
                   const text = `This changed since the card was made: ${outcome.text}`.slice(
                     0,
