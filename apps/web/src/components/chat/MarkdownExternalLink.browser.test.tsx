@@ -17,15 +17,15 @@ it.each(["plain", "formatted"] as const)(
             <tr>
               <td>
                 <a href={url}>
-                  <MarkdownExternalLinkContent
-                    host="github.com"
-                    plainText={kind === "plain" ? url : null}
-                  >
-                    <MarkdownLinkContext value>
+                  <MarkdownLinkContext value>
+                    <MarkdownExternalLinkContent
+                      host="github.com"
+                      plainText={kind === "plain" ? url : null}
+                    >
                       {url}
                       {kind === "formatted" ? <strong> details</strong> : null}
-                    </MarkdownLinkContext>
-                  </MarkdownExternalLinkContent>
+                    </MarkdownExternalLinkContent>
+                  </MarkdownLinkContext>
                 </a>
               </td>
             </tr>
@@ -131,25 +131,58 @@ it("wraps long slash-separated links after / instead of dropping the whole link 
   expect(window.getSelection()?.toString().trim()).toBe(paragraph.textContent?.trim());
 });
 
+function textNodeRange(root: Node, target: string): Range {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const offset = node.textContent?.indexOf(target) ?? -1;
+    if (offset >= 0) {
+      const range = document.createRange();
+      range.setStart(node, offset);
+      range.setEnd(node, offset + target.length);
+      return range;
+    }
+  }
+  throw new Error(`Text "${target}" not found`);
+}
+
 it("keeps protocol slashes attached to the host and skips trailing or short-label slashes", async () => {
+  const url = "https://linear.app/stashgg/issue/STORE-6060";
   await using screen = await render(
-    <div className="chat-markdown w-[460px] text-sm">
+    <div className="chat-markdown text-sm">
       <p data-testid="protocol">
         {"B is never posted: this is phase 3's job, STORE-6060 ("}
-        <a href="https://linear.app/stashgg/issue/STORE-6060">
-          <MarkdownExternalLinkContent
-            host="linear.app"
-            plainText="https://linear.app/stashgg/issue/STORE-6060"
-          >
-            https://linear.app/stashgg/issue/STORE-6060
+        <a href={url}>
+          <MarkdownExternalLinkContent host="linear.app" plainText={url}>
+            {url}
           </MarkdownExternalLinkContent>
         </a>
         {")"}
+      </p>
+      <p data-testid="protocol-relative">
+        <a href="https://example.com/team/docs">
+          <MarkdownExternalLinkContent host="example.com" plainText="//example.com/team/docs">
+            {"//example.com/team/docs"}
+          </MarkdownExternalLinkContent>
+        </a>
       </p>
       <p data-testid="trailing">
         <a href="https://example.com/">
           <MarkdownExternalLinkContent host="example.com" plainText="https://example.com/">
             https://example.com/
+          </MarkdownExternalLinkContent>
+        </a>
+      </p>
+      <p data-testid="trailing-double">
+        <a href="https://example.com//">
+          <MarkdownExternalLinkContent host="example.com" plainText="https://example.com//">
+            https://example.com//
+          </MarkdownExternalLinkContent>
+        </a>
+      </p>
+      <p data-testid="trailing-triple">
+        <a href="https://example.com///">
+          <MarkdownExternalLinkContent host="example.com" plainText="https://example.com///">
+            https://example.com///
           </MarkdownExternalLinkContent>
         </a>
       </p>
@@ -161,26 +194,49 @@ it("keeps protocol slashes attached to the host and skips trailing or short-labe
         </a>
       </p>
       <p data-testid="embedded">
-        <a href="https://linear.app/stashgg/issue/STORE-6060">
-          <MarkdownExternalLinkContent
-            host="linear.app"
-            plainText="See https://linear.app/stashgg/issue/STORE-6060"
-          >
-            See https://linear.app/stashgg/issue/STORE-6060
+        <a href={url}>
+          <MarkdownExternalLinkContent host="linear.app" plainText={`See ${url}`}>
+            {`See ${url}`}
           </MarkdownExternalLinkContent>
         </a>
       </p>
     </div>,
   );
 
-  // When only "https://" would fit after the prefix, the protocol and host move together.
-  const protocolAnchor = screen.container.querySelector('[data-testid="protocol"] a')!;
-  const protocolRects = Array.from(protocolAnchor.getClientRects()).filter(
-    (rect) => rect.width > 0,
+  // Size the container so prefix + "https://" fits on line 1, while prefix + "https://linear.app/" does not.
+  const protocolParagraph = screen.container.querySelector<HTMLElement>(
+    '[data-testid="protocol"]',
+  )!;
+  const protocolAnchor = protocolParagraph.querySelector("a")!;
+  const prefixRect = textNodeRange(
+    protocolParagraph,
+    "B is never posted: this is phase 3's job, STORE-6060 (",
+  ).getBoundingClientRect();
+  const schemeRect = textNodeRange(protocolAnchor, "https://").getBoundingClientRect();
+  const hostRect = textNodeRange(protocolAnchor, "linear.app/").getBoundingClientRect();
+  const protocolWrapper = screen.container.firstElementChild as HTMLElement;
+  protocolWrapper.style.width = `${Math.floor(schemeRect.right - prefixRect.left + hostRect.width / 2)}px`;
+
+  const wrappedPrefixRect = textNodeRange(
+    protocolParagraph,
+    "B is never posted: this is phase 3's job, STORE-6060 (",
+  ).getBoundingClientRect();
+  const wrappedSchemeRect = textNodeRange(protocolAnchor, "https://").getBoundingClientRect();
+  const wrappedHostRect = textNodeRange(protocolAnchor, "linear.app/").getBoundingClientRect();
+  expect(wrappedSchemeRect.top).toBeGreaterThan(wrappedPrefixRect.top + 6);
+  expect(Math.abs(wrappedSchemeRect.top - wrappedHostRect.top)).toBeLessThan(6);
+
+  const relativeWbrs = Array.from(
+    screen.container.querySelectorAll('[data-testid="protocol-relative"] wbr'),
   );
-  expect(Math.abs(protocolRects[0]!.top - protocolRects[1]!.top)).toBeLessThan(6);
+  expect(relativeWbrs.map((node) => node.previousSibling?.textContent)).toEqual([
+    "example.com/",
+    "team/",
+  ]);
 
   expect(screen.container.querySelectorAll('[data-testid="trailing"] wbr')).toHaveLength(0);
+  expect(screen.container.querySelectorAll('[data-testid="trailing-double"] wbr')).toHaveLength(0);
+  expect(screen.container.querySelectorAll('[data-testid="trailing-triple"] wbr')).toHaveLength(0);
   expect(screen.container.querySelectorAll('[data-testid="short"] wbr')).toHaveLength(0);
 
   // Embedded "https://" inside a multi-word label breaks after the host and path segments, not "://".
@@ -192,4 +248,63 @@ it("keeps protocol slashes attached to the host and skips trailing or short-labe
     "stashgg/",
     "issue/",
   ]);
+});
+
+it("adds bounded slash break points to formatted link labels without losing markup", async () => {
+  await using screen = await render(
+    <div className="chat-markdown text-sm">
+      <p data-testid="leading-string">
+        <a href="https://example.com/team/docs">
+          <MarkdownLinkContext value>
+            <MarkdownExternalLinkContent host="example.com" plainText={null}>
+              {"https://example.com/team/docs "}
+              <strong>details</strong>
+            </MarkdownExternalLinkContent>
+          </MarkdownLinkContext>
+        </a>
+      </p>
+      <p data-testid="wrapped-strong">
+        <a href="https://example.com/team/docs">
+          <MarkdownLinkContext value>
+            <MarkdownExternalLinkContent host="example.com" plainText={null}>
+              <strong>{"https://example.com/team/docs"}</strong>
+            </MarkdownExternalLinkContent>
+          </MarkdownLinkContext>
+        </a>
+      </p>
+      <p data-testid="bounded-formatted">
+        <a href="https://example.com/">
+          <MarkdownLinkContext value>
+            <MarkdownExternalLinkContent host="example.com" plainText={null}>
+              <strong>{`https://example.com/${"a/".repeat(200)}one`}</strong>
+              <em>{` https://example.com/${"b/".repeat(200)}two`}</em>
+            </MarkdownExternalLinkContent>
+          </MarkdownLinkContext>
+        </a>
+      </p>
+    </div>,
+  );
+
+  const leadingWbrs = Array.from(
+    screen.container.querySelectorAll('[data-testid="leading-string"] wbr'),
+  );
+  expect(leadingWbrs.map((node) => node.previousSibling?.textContent)).toEqual([
+    "example.com/",
+    "team/",
+  ]);
+  expect(screen.container.querySelector('[data-testid="leading-string"] strong')?.textContent).toBe(
+    "details",
+  );
+
+  const strongWbrs = Array.from(
+    screen.container.querySelectorAll('[data-testid="wrapped-strong"] strong wbr'),
+  );
+  expect(strongWbrs.map((node) => node.previousSibling?.textContent)).toEqual([
+    "https://example.com/",
+    "team/",
+  ]);
+
+  expect(
+    screen.container.querySelectorAll('[data-testid="bounded-formatted"] wbr').length,
+  ).toBeLessThanOrEqual(64);
 });
