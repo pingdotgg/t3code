@@ -119,12 +119,27 @@ describe("OpenAI's Images API", () => {
       const refused = new TypeError("fetch failed", {
         cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
       });
+      const connectTimeout = new TypeError("fetch failed", {
+        cause: Object.assign(new Error("connection deadline"), { code: "EKINCONNECTTIMEOUT" }),
+      });
+      const timeoutAfterSend = new TypeError("fetch failed", {
+        cause: Object.assign(new Error("timed out waiting for reply"), { code: "ETIMEDOUT" }),
+      });
       const reset = new TypeError("fetch failed", {
         cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }),
       });
       assert.deepInclude(yield* ask().pipe(Effect.flip, Effect.provide(failing(refused))), {
         kind: "not_sent",
       });
+      assert.deepInclude(yield* ask().pipe(Effect.flip, Effect.provide(failing(connectTimeout))), {
+        kind: "not_sent",
+      });
+      assert.deepInclude(
+        yield* ask().pipe(Effect.flip, Effect.provide(failing(timeoutAfterSend))),
+        {
+          kind: "lost",
+        },
+      );
       assert.deepInclude(yield* ask().pipe(Effect.flip, Effect.provide(failing(reset))), {
         kind: "lost",
       });
