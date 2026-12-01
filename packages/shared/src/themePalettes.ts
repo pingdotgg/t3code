@@ -1012,7 +1012,7 @@ export const LABSERVANT_THEME: ThemeDefinition = {
       placeholder: "#95acb6",
       secondaryLabel: "#98afb9",
       iconMuted: "#98afb9",
-      error: "#ff5a52",
+      error: "#e5413a",
       errorForeground: "#ff8079",
       errorSurface: "#3a1a1f",
       warning: "#f5a524",
