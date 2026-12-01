@@ -507,3 +507,13 @@ it("toasts a newly completed run on another thread, not a thread marked unread",
   const unread = { ...done, lastVisitedAt: "2026-11-25T22:00:00.000Z" };
   assert.strictEqual(notificationOf([unread], new Map([[doneKey, done]]), null, null), null);
 });
+
+it.effect("Mod+Shift+O starts a thread in the only project without asking which", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    yield* play.expect(HtmlLocator.role("button", { name: /Try Effect UI/ })).toExist();
+    yield* play.keydown("document", "o", { meta: true, shift: true });
+    yield* play.expect(Locator.text("What should we build in")).toExist();
+    yield* play.expect(HtmlLocator.label("Command palette search")).toBeAbsent();
+  }).pipe(Effect.provide(makeTestLayer())),
+);

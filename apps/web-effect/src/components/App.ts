@@ -20,7 +20,11 @@ import {
 } from "./pullRequest/pullRequestListQueries.ts";
 import { DEFAULT_LOCALE, loadLocale, messagesFor, resolveUiLocale } from "../i18n/messages.ts";
 import { applyT3ThemeColors } from "../lib/theme.ts";
-import { DEFAULT_PROJECT_GROUPING, projectGroupMembers } from "../lib/projectGroups.ts";
+import {
+  DEFAULT_PROJECT_GROUPING,
+  groupProjects,
+  projectGroupMembers,
+} from "../lib/projectGroups.ts";
 import {
   DEV_REPLAY_PROVIDER,
   LINK_HERE,
@@ -35,6 +39,7 @@ import { AppRoute, threadRoute } from "../routes.ts";
 import * as Environments from "../services/Environments.ts";
 import * as OnboardingApi from "../services/OnboardingApi.ts";
 import { streamInEnvironment } from "../services/EnvironmentServices.ts";
+import * as ServerConfig from "../services/ServerConfig.ts";
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import * as T3Server from "../services/T3Server.ts";
 import {
@@ -66,6 +71,12 @@ import {
 } from "./app/appState.ts";
 import { redirectOf, unlistedThreadStates, windowTitle } from "./app/appRouting.ts";
 import { moveWorkspaceFocus } from "./app/workspaceFocus.ts";
+import { resolveHandledCommand, setActiveKeybindings } from "../lib/keybindings.ts";
+
+const WORKSPACE_FOCUS_COMMANDS: ReadonlySet<string> = new Set([
+  "workspace.focusNext",
+  "workspace.focusPrevious",
+]);
 import * as Option from "effect/Option";
 import { mergedShells } from "./app/appShells.ts";
 import { AppView } from "./app/AppView.ts";
@@ -744,12 +755,25 @@ export const App = Html.component({
           }
           case "chat.find":
             return $.evolve({ findRequest: (n) => n + 1 });
-          case "chat.new":
+          case "chat.new": {
+            // apps/web's shouldCreateNewThreadInCurrentProject, over the sidebar's project groups:
+            // one open group, or none at all, needs no picker.
+            const groups = groupProjects(
+              $.model.projects,
+              $.model.threads,
+              $.model.projectGrouping,
+              Option.getOrNull(primaryEnvironmentOf($.model)),
+            ).projects;
+            const open = groups.filter((project) => project.archived !== true).length;
+            if (open === 1 || groups.length === 0) {
+              return $.run(Router.push(AppRoute, AppRoute.NewThread()).pipe(Command.asNoop));
+            }
             return $.evolve({
               commandPaletteOpen: true,
               commandPaletteMode: "new-thread",
               commandPaletteQuery: null,
             });
+          }
           case "chat.newLocal":
             return $.run(Router.push(AppRoute, AppRoute.NewThread()).pipe(Command.asNoop));
           case "usage.open":
@@ -759,6 +783,15 @@ export const App = Html.component({
           case "appearance.cycle":
             return $.run(
               UpdateTheme.make({ appearanceMode: $.model.theme === "dark" ? "light" : "dark" }),
+            );
+          case "themeEditor.toggle":
+            return $.evolve({
+              settingsJump: (jump) => ({ targetId: "theme-editor", request: jump.request + 1 }),
+            }).run(
+              Router.push(
+                AppRoute,
+                AppRoute.SettingsSection({ params: { section: "appearance" } }),
+              ).pipe(Command.asNoop),
             );
           case "navigation.back":
             return $.run(Router.Back.make({}).pipe(Command.asNoop));
@@ -909,17 +942,40 @@ export const App = Html.component({
       // Escape leaving the pull requests page when nothing on it took the key.
       HtmlSubscription.onDocument(
         "keydown",
-        (press) =>
-          press.key === "F6" && !press.meta && !press.ctrl && !press.alt
-            ? AppMessage.PressedWorkspaceFocusKey({ backward: press.shift })
-            : model.route._tag === "PullRequests" &&
-                press.key === "Escape" &&
-                !press.defaultPrevented &&
-                !press.repeat &&
-                !press.composing
-              ? AppMessage.PressedEscapeOnPullRequests()
-              : undefined,
+        (press) => {
+          if (!press.composing) {
+            const focusCommand = resolveHandledCommand(press, WORKSPACE_FOCUS_COMMANDS);
+            if (focusCommand !== null) {
+              return AppMessage.PressedWorkspaceFocusKey({
+                backward: focusCommand === "workspace.focusPrevious",
+              });
+            }
+          }
+          return model.route._tag === "PullRequests" &&
+            press.key === "Escape" &&
+            !press.defaultPrevented &&
+            !press.repeat &&
+            !press.composing
+            ? AppMessage.PressedEscapeOnPullRequests()
+            : undefined;
+        },
         { preventDefault: true },
+      ),
+      // Every shortcut resolves against the primary server's keymap, the user's overrides included.
+      Subscription.make(
+        "keybindings",
+        Stream.unwrap(
+          Effect.map(ServerConfig.ServerConfig, (server) =>
+            server.config.pipe(
+              Stream.map((config) => config.keybindings),
+              Stream.changes,
+              Stream.flatMap((keybindings) => {
+                setActiveKeybindings(keybindings);
+                return Stream.empty;
+              }),
+            ),
+          ),
+        ),
       ),
       visitTracker(model),
       unlistedThread(model),

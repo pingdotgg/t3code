@@ -611,7 +611,11 @@ const tabMenuItems = (
 };
 // `rightPanel.toggle` and `view.reopenClosed` also work while the panel is closed, so App owns
 // them; `reopenClosedRequest` brings the latter here.
-const PANEL_SHORTCUTS: ReadonlySet<string> = new Set(["rightPanel.new", "rightPanel.close"]);
+const PANEL_SHORTCUTS: ReadonlySet<string> = new Set([
+  "rightPanel.new",
+  "rightPanel.close",
+  "rightPanel.toggleMaximized",
+]);
 
 /** Adds a tab for every session the server shows and drops tabs whose session ended. */
 function reconcilePreviewTabs(
@@ -1045,6 +1049,8 @@ export const DiffViewNoDeps = Html.component({
       switch (command) {
         case "rightPanel.new":
           return $.evolve({ addMenuOpen: true });
+        case "rightPanel.toggleMaximized":
+          return $.evolve({ maximized: (value) => !value });
         case "rightPanel.close": {
           // apps/web closes a Shift-click selection together.
           const selected = selectedSurfaceIds($.model);

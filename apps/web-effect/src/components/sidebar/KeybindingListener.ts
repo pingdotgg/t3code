@@ -52,7 +52,8 @@ export const KeybindingListener = Html.component({
           if (press.defaultPrevented || press.composing || press.repeat) return undefined;
           const command = resolveHandledCommand(press, handled, {
             context: {
-              terminalFocus: props.terminalFocus === true,
+              // Unset, focus decides, as apps/web's readFocusContext.
+              ...(props.terminalFocus === undefined ? {} : { terminalFocus: props.terminalFocus }),
               terminalOpen: props.terminalOpen === true,
               usagePageOpen: props.usagePageOpen === true,
               rightPanelOpen: props.rightPanelOpen === true,

@@ -17,6 +17,17 @@ import { isElectron } from "./desktop.ts";
 export { DEFAULT_KEYBINDINGS, DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 export type { KeybindingCommand } from "@t3tools/contracts";
 
+// apps/web resolves every shortcut against the primary server's keymap, the user's overrides
+// included. The app installs it once the server config arrives; until then the defaults apply.
+let activeKeybindings: ResolvedKeybindingsConfig = DEFAULT_RESOLVED_KEYBINDINGS;
+
+/** Makes `keybindings` the keymap shortcuts and their labels resolve against by default. */
+export function setActiveKeybindings(keybindings: ResolvedKeybindingsConfig): void {
+  activeKeybindings = keybindings;
+}
+
+export const activeKeybindingsConfig = (): ResolvedKeybindingsConfig => activeKeybindings;
+
 /** The key fields of an Effect UI `keydown` payload. */
 export interface KeyPressLike {
   readonly key: string;
@@ -54,12 +65,23 @@ export function currentPlatform(): string {
   return typeof navigator === "undefined" ? "" : navigator.platform;
 }
 
+/** apps/web's readFocusContext: where focus sits decides the terminal and preview bindings. */
+function focusContext(): Pick<ShortcutContext, "terminalFocus" | "previewFocus"> {
+  const active = typeof document === "undefined" ? null : document.activeElement;
+  if (typeof Element === "undefined" || !(active instanceof Element)) return {};
+  return {
+    terminalFocus: active.closest("[data-terminal-owner]") !== null,
+    previewFocus: active.closest("[data-preview-tab]") !== null,
+  };
+}
+
 function resolveContext(options: ShortcutOptions | undefined): ShortcutContext {
   const platform = options?.platform ?? currentPlatform();
   return {
     isWeb: !isElectron,
     isDesktop: isElectron,
     isMac: isMacPlatform(platform),
+    ...focusContext(),
     ...options?.context,
   };
 }
@@ -108,7 +130,7 @@ export function resolveShortcutCommand(
   press: KeyPressLike,
   options?: ShortcutOptions,
 ): KeybindingCommand | null {
-  const keybindings = options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS;
+  const keybindings = options?.keybindings ?? activeKeybindings;
   const platform = options?.platform ?? currentPlatform();
   const base = resolveContext(options);
   const context: ShortcutContext =
@@ -149,7 +171,7 @@ export function shortcutForCommand(
   command: KeybindingCommand,
   options?: ShortcutOptions,
 ): KeybindingShortcut | null {
-  const keybindings = options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS;
+  const keybindings = options?.keybindings ?? activeKeybindings;
   const platform = options?.platform ?? currentPlatform();
   const context = resolveContext(options);
   const claimed = new Set<string>();
@@ -247,6 +269,7 @@ export const APP_SHORTCUT_COMMANDS: ReadonlySet<string> = new Set<string>([
   "projectSearch.toggle",
   "rightPanel.toggle",
   "view.reopenClosed",
+  "themeEditor.toggle",
 ]);
 
 export const SIDEBAR_SHORTCUT_COMMANDS: ReadonlySet<string> = new Set<string>([

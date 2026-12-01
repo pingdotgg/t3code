@@ -1,4 +1,4 @@
-import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui";
+import { Command, Component, Mount, Renderer, Subscription, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import {
   previewStreamControlLabel,
@@ -29,6 +29,7 @@ import { msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
 import { I18n } from "../../i18n/I18n.ts";
+import { resolveHandledCommand } from "../../lib/keybindings.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import * as PreviewApi from "../../services/PreviewApi.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
@@ -79,6 +80,30 @@ export const PreviewSurfaceProps = Schema.Struct({
   snapshot: PreviewSessionSnapshot,
 });
 export type PreviewSurfaceProps = typeof PreviewSurfaceProps.Type;
+
+const PREVIEW_SHORTCUTS: ReadonlySet<string> = new Set([
+  "preview.refresh",
+  "preview.zoomIn",
+  "preview.zoomOut",
+  "preview.resetZoom",
+  "preview.focusUrl",
+]);
+
+const UrlRef = Html.ref("PreviewSurfaceUrl", "input");
+
+/** apps/web's preview.focusUrl: the address with its text selected, ready to replace. */
+const FocusUrl = Command.make("t3/PreviewFocusUrl", { args: {} }, () =>
+  Effect.gen(function* () {
+    const refs = yield* Renderer.Refs;
+    const node = yield* refs.lookup(UrlRef);
+    // TestHost nodes are not DOM elements.
+    if (Option.isSome(node) && typeof node.value.select === "function") {
+      node.value.focus();
+      node.value.select();
+    }
+    return Component.noop;
+  }),
+);
 
 const Control = Schema.Struct({
   canOperate: Schema.Boolean,
@@ -151,6 +176,7 @@ export const PreviewSurfaceMessage = UiSchema.TaggedEnum({
   PressedBack: {},
   PressedForward: {},
   PressedReload: {},
+  PressedFocusUrl: {},
   PressedStop: {},
   PressedToggleControl: {},
   ToggledDeviceToolbar: {},
@@ -355,6 +381,7 @@ export const PreviewSurfaceNoDeps = Html.component({
         }),
       );
     },
+    PressedFocusUrl: ($) => $.run(FocusUrl.make({})),
     OpenedMoreMenu: ($) => $.evolve({ moreMenuOpen: true }),
     DismissedMoreMenu: ($) => $.evolve({ moreMenuOpen: false }),
     PickedMoreItem: ($, { value }) => {
@@ -620,6 +647,7 @@ export const PreviewSurfaceNoDeps = Html.component({
           )
           .children(
             h.input
+              .ref(UrlRef)
               .attr("type", "text")
               .attr("aria-label", m(msg("Search or enter URL")))
               .attr("placeholder", m(msg("Search or enter URL")))
@@ -823,87 +851,113 @@ export const PreviewSurfaceNoDeps = Html.component({
             )
           : null;
 
-    return h.div
-      .class("flex min-h-0 min-w-0 flex-1 flex-col bg-background")
-      .attr("data-preview-tab", snapshot.tabId)
-      .children(
-        chrome,
-        deviceToolbar,
-        native ? null : controlBar,
-        model.error !== null
-          ? h.div
-              .attr("role", "alert")
-              .class("bg-error-surface px-3 py-1.5 text-[11px] text-error")
-              .children(model.error)
-          : null,
-        CaptureStatus(h, model, m),
-        model.notice !== null || model.download !== null
-          ? h.div
-              .attr("role", "status")
-              .class("flex items-center gap-2 px-3 py-1 text-xs text-muted-foreground")
-              .children(
-                model.download
-                  ? [
-                      h.span.children(
-                        m(msg("Downloaded {fileName}", { fileName: model.download.fileName })),
-                      ),
-                      Button(h, {
-                        variant: "outline",
-                        size: "micro",
-                        onPress: PreviewSurfaceMessage.PressedSaveDownload(),
-                      }).children(m(msg("Save", { $context: "verb, saves a downloaded file" }))),
-                    ]
-                  : model.notice,
-              )
-          : null,
-        h.div.class("relative flex min-h-0 flex-1 bg-background").children(
-          page ??
-            (model.desktopHosted === null
-              ? null
-              : native
-                ? h.div
-                    .key(`native:${snapshot.tabId}`)
-                    .attr("aria-label", snapshotTitle(snapshot) || m(msg("Browser page")))
-                    .class("relative min-h-0 min-w-0 flex-1 overflow-hidden")
-                    .onMount(
-                      HostedBrowserPage({
-                        threadId: props.threadId,
-                        tabId: snapshot.tabId,
-                        snapshot,
-                        command: model.command,
-                      }).pipe(
-                        Mount.map((event) =>
-                          PreviewSurfaceMessage.FailedPreviewCommand({ message: event.message }),
-                        ),
-                      ),
-                    )
-                : h.div
-                    .key(`stream:${snapshot.tabId}:${model.attempt}`)
-                    .attr("aria-label", snapshotTitle(snapshot) || m(msg("Browser page")))
-                    .class("relative min-h-0 min-w-0 flex-1 overflow-hidden")
-                    .onMount(
-                      StreamServerBrowser({
-                        threadId: props.threadId,
-                        tabId: snapshot.tabId,
-                        command: model.command,
-                        inputLabel: m(msg("Browser page")),
-                      }).pipe(
-                        Mount.map((event) => PreviewSurfaceMessage.ReportedBrowser({ event })),
-                      ),
-                    )),
-          dialogCard,
-          // A blank tab offers the live local servers over its empty page, as apps/web's does.
-          blank && page === null && !loading && model.servers.length > 0
-            ? h.div.class("absolute inset-0 z-10 bg-background").children(
-                LocalServers(h, {
-                  servers: model.servers,
-                  onOpen: (serverUrl) => PreviewSurfaceMessage.PressedServer({ url: serverUrl }),
-                  m,
-                }),
-              )
+    return (
+      h.div
+        .class("flex min-h-0 min-w-0 flex-1 flex-col bg-background")
+        .attr("data-preview-tab", snapshot.tabId)
+        // apps/web's previewFocus bindings, which the user's keymap can move.
+        .on(
+          "keydown",
+          (press) => {
+            if (press.composing || press.repeat) return undefined;
+            switch (
+              resolveHandledCommand(press, PREVIEW_SHORTCUTS, { context: { previewFocus: true } })
+            ) {
+              case "preview.refresh":
+                return PreviewSurfaceMessage.PressedReload();
+              case "preview.zoomIn":
+                return PreviewSurfaceMessage.PickedMoreItem({ value: "zoom-in" });
+              case "preview.zoomOut":
+                return PreviewSurfaceMessage.PickedMoreItem({ value: "zoom-out" });
+              case "preview.resetZoom":
+                return PreviewSurfaceMessage.PickedMoreItem({ value: "zoom-reset" });
+              case "preview.focusUrl":
+                return PreviewSurfaceMessage.PressedFocusUrl();
+              default:
+                return undefined;
+            }
+          },
+          { preventDefault: true },
+        )
+        .children(
+          chrome,
+          deviceToolbar,
+          native ? null : controlBar,
+          model.error !== null
+            ? h.div
+                .attr("role", "alert")
+                .class("bg-error-surface px-3 py-1.5 text-[11px] text-error")
+                .children(model.error)
             : null,
-        ),
-      );
+          CaptureStatus(h, model, m),
+          model.notice !== null || model.download !== null
+            ? h.div
+                .attr("role", "status")
+                .class("flex items-center gap-2 px-3 py-1 text-xs text-muted-foreground")
+                .children(
+                  model.download
+                    ? [
+                        h.span.children(
+                          m(msg("Downloaded {fileName}", { fileName: model.download.fileName })),
+                        ),
+                        Button(h, {
+                          variant: "outline",
+                          size: "micro",
+                          onPress: PreviewSurfaceMessage.PressedSaveDownload(),
+                        }).children(m(msg("Save", { $context: "verb, saves a downloaded file" }))),
+                      ]
+                    : model.notice,
+                )
+            : null,
+          h.div.class("relative flex min-h-0 flex-1 bg-background").children(
+            page ??
+              (model.desktopHosted === null
+                ? null
+                : native
+                  ? h.div
+                      .key(`native:${snapshot.tabId}`)
+                      .attr("aria-label", snapshotTitle(snapshot) || m(msg("Browser page")))
+                      .class("relative min-h-0 min-w-0 flex-1 overflow-hidden")
+                      .onMount(
+                        HostedBrowserPage({
+                          threadId: props.threadId,
+                          tabId: snapshot.tabId,
+                          snapshot,
+                          command: model.command,
+                        }).pipe(
+                          Mount.map((event) =>
+                            PreviewSurfaceMessage.FailedPreviewCommand({ message: event.message }),
+                          ),
+                        ),
+                      )
+                  : h.div
+                      .key(`stream:${snapshot.tabId}:${model.attempt}`)
+                      .attr("aria-label", snapshotTitle(snapshot) || m(msg("Browser page")))
+                      .class("relative min-h-0 min-w-0 flex-1 overflow-hidden")
+                      .onMount(
+                        StreamServerBrowser({
+                          threadId: props.threadId,
+                          tabId: snapshot.tabId,
+                          command: model.command,
+                          inputLabel: m(msg("Browser page")),
+                        }).pipe(
+                          Mount.map((event) => PreviewSurfaceMessage.ReportedBrowser({ event })),
+                        ),
+                      )),
+            dialogCard,
+            // A blank tab offers the live local servers over its empty page, as apps/web's does.
+            blank && page === null && !loading && model.servers.length > 0
+              ? h.div.class("absolute inset-0 z-10 bg-background").children(
+                  LocalServers(h, {
+                    servers: model.servers,
+                    onOpen: (serverUrl) => PreviewSurfaceMessage.PressedServer({ url: serverUrl }),
+                    m,
+                  }),
+                )
+              : null,
+          ),
+        )
+    );
   },
 });
 
