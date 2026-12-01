@@ -811,6 +811,36 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
+  it.effect(
+    "keeps the shared catalog and default when one new session reports a fallback list",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* harness.initialize;
+        yield* harness.provider.onSessionStarted(started);
+        const before = yield* harness.provider.snapshot.getSnapshot;
+        // Same account, no sign-out: agy served a smaller fallback list after a FetchConfig timeout.
+        yield* harness.provider.onSessionStarted({
+          ...started,
+          sessionSetupResult: {
+            sessionId: "fallback-session",
+            configOptions: [
+              {
+                ...modelConfig,
+                currentValue: "gemini-3.8-flash-high",
+                options: modelOptions.slice(0, 3),
+              },
+            ],
+          },
+        });
+        const after = yield* harness.provider.snapshot.getSnapshot;
+        expect(after.models.map((model) => model.slug)).toEqual(
+          before.models.map((model) => model.slug),
+        );
+        expect(after.models.find((model) => model.isDefault)?.slug).toBe("gemini-3.7-flash-high");
+      }),
+  );
+
   it.effect("retains known account metadata when a local health check fails", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
