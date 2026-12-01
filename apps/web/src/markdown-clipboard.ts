@@ -270,7 +270,7 @@ function escapeProse(text: string): string {
 }
 
 const sameWebUrl = (label: string, href: string) =>
-  /^https?:\/\/[^\s\p{C}<>`"\\]+$/iu.test(label) &&
+  /^https?:\/\/[^\s\p{C}<>`"\\]+(?<![?!.,:*_~';)])$/iu.test(label) &&
   parseUrl(label)?.href === (parseUrl(href)?.href ?? null);
 
 /** Restores link destinations only when the HTML and plain clipboard describe the same text. */

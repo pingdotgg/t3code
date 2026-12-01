@@ -66,7 +66,7 @@ const PYTHON: Interpreter = {
   // Bundles like -uc and -IBc; -W and -X take a value, so a c after them is that value.
   inline: flagIn("-c"),
   shortFlags: /^-(?!-)[bBdEiIOPqRsStuvx]*/u,
-  valueOptions: new Set(["-W", "-X"]),
+  valueOptions: new Set(["-W", "-X", "--check-hash-based-pycs"]),
   scriptFileOptions: new Set(["-m"]),
   stdin: "without-script-file",
 };
@@ -337,7 +337,8 @@ function programIndex(words: ReadonlyArray<Word>): number {
           isOption &&
           (valueOptions.has(value) ||
             (isTimeout && /^-[fpv]*[ks]$/u.test(value)) ||
-            (name === "env" && /^-[i0v]+[uC]$/u.test(value)));
+            (name === "env" && /^-[i0v]+[uC]$/u.test(value)) ||
+            (name === "sudo" && /^-[ABEHKPSVbiklnsv]+[ugCD]$/u.test(value)));
         index += takesValue ? 2 : 1;
       } else {
         break;
