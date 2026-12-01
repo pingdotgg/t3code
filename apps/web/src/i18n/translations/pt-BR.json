@@ -4902,6 +4902,8 @@
   "d95a88b656587157": "{text} Mais na thread.",
   "c2a1084328b592e8": "Não foi possível aplicar a seleção de modelo",
   "33df56f281313305": "A escolha de modelo não foi salva. {detail}",
+  "8f1c3bf726fbd234": "Não foi possível alterar as permissões",
+  "70d3e24c62386ebe": "A thread mantém as permissões atuais até sua próxima mensagem. {detail}",
   "376c571dda400ce4": "{count, plural, one {Atualizando {count} máquina} other {Atualizando {count} máquinas}}",
   "9163e71da0b6362f": "{count, plural, one {Não foi possível atualizar {count} máquina} other {Não foi possível atualizar {count} máquinas}}",
   "7ec1adb497814d01": "{count, plural, one {Atualização disponível para {count} máquina} other {Atualização disponível para {count} máquinas}}",

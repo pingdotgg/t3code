@@ -1636,6 +1636,16 @@ export function updateComposerDraftSettings(
   });
 }
 
+/** Lets the thread's permissions show again once the server accepted this pick. */
+export function releaseComposerDraftRuntimeMode(draftKey: string, runtimeMode: RuntimeMode): void {
+  updateComposerDrafts((current) => {
+    const existing = current[draftKey];
+    if (existing?.runtimeMode !== runtimeMode) return current;
+    const { runtimeMode: _runtimeMode, ...draft } = existing;
+    return withComposerDraft(current, draftKey, draft);
+  });
+}
+
 /** Lets the thread's model show again once the server accepted this exact pick. */
 export function releaseComposerDraftModelSelection(
   draftKey: string,

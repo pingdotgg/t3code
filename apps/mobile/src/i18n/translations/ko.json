@@ -1692,6 +1692,8 @@
   "1a1eb59d8e74bebe": "해당 메시지는 이미 시작되어 편집 내용이 삭제되었습니다.",
   "c2a1084328b592e8": "모델 선택을 적용할 수 없습니다",
   "33df56f281313305": "이 모델 선택은 저장되지 않았습니다. {detail}",
+  "8f1c3bf726fbd234": "권한을 변경할 수 없습니다",
+  "70d3e24c62386ebe": "다음 메시지를 보낼 때까지 스레드는 현재 권한을 유지합니다. {detail}",
   "830b6f7255a7ca18": "이 서버는 파일 첨부를 지원하지 않습니다.",
   "d4476e22ca960e75": "{term, select, mr {#{number} 병합 요청 {state, select, pending {상태 대기 중} draft {초안} open {열림} merged {병합됨} other {닫힘}}} cr {#{number} 변경 요청 {state, select, pending {상태 대기 중} draft {초안} open {열림} merged {병합됨} other {닫힘}}} other {#{number} 풀 리퀘스트 {state, select, pending {상태 대기 중} draft {초안} open {열림} merged {병합됨} other {닫힘}}}}",
   "6019aca7f699cdf5": "{term, select, mr {{count, plural, other {스택의 병합 요청 {count}개, {state, select, pending {상태 대기 중} draft {초안} open {열림} merged {병합됨} other {닫힘}}}}} cr {{count, plural, other {스택의 변경 요청 {count}개, {state, select, pending {상태 대기 중} draft {초안} open {열림} merged {병합됨} other {닫힘}}}}} other {{count, plural, other {스택의 풀 리퀘스트 {count}개, {state, select, pending {상태 대기 중} draft {초안} open {열림} merged {병합됨} other {닫힘}}}}}}",

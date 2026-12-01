@@ -1,6 +1,12 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { UnifiedSettings } from "@t3tools/contracts";
-import { useMessages } from "gt-react";
+import { msg, useMessages } from "gt-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { m } from "~/i18n/messages";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget, DraftSessionState } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -16,7 +22,9 @@ import {
 import type { deriveThreadStructureRuntime } from "@t3tools/client-runtime/state/thread-execution";
 import { type SetStateAction } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { toastManager } from "../ui/toast";
+import { stackedThreadToast, toastManager } from "../ui/toast";
+import { threadEnvironment } from "../../state/threads";
+import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { resolveAppModelSelectionForInstance } from "../../modelSelection";
 import {
   draftModelSelectionApplies,
@@ -94,6 +102,44 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   const setComposerDraftRuntimeMode = useComposerDraftStore((store) => store.setRuntimeMode);
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const applyThreadModelPick = useApplyThreadModelPick();
+  const setThreadRuntimeMode = useOrchestrationCommand(threadEnvironment.setRuntimeMode, {
+    label: "change permissions",
+  });
+
+  // A started thread takes the pick now, so turns started over MCP or the CLI run with it.
+  // On failure the draft keeps the pick and the next composer send applies it.
+  const applyThreadRuntimeModePick = async (target: ComposerThreadTarget, mode: RuntimeMode) => {
+    if (typeof target === "string" || isLocalDraftThread || !activeThread) return;
+    const releasePick = () => {
+      if (useComposerDraftStore.getState().getComposerDraft(target)?.runtimeMode === mode) {
+        setComposerDraftRuntimeMode(target, null);
+      }
+    };
+    if (mode === activeThread.runtimeMode) {
+      releasePick();
+      return;
+    }
+    const result = await setThreadRuntimeMode({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, runtimeMode: mode },
+    });
+    if (result._tag === "Success") {
+      releasePick();
+    } else if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(msg("Could not change permissions")),
+          description: m(
+            msg("The thread keeps its current permissions until your next message. {detail}", {
+              detail: thrownErrorMessage(error, m) ?? m(msg("Try again.")),
+            }),
+          ),
+        }),
+      );
+    }
+  };
 
   const handleRuntimeModeChange = (mode: RuntimeMode) => {
     if (mode === runtimeMode) return;
@@ -101,6 +147,8 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     setComposerDraftRuntimeMode(composerDraftTarget, mode);
     if (isLocalDraftThread) {
       setDraftThreadContext(composerDraftTarget, { runtimeMode: mode });
+    } else {
+      void applyThreadRuntimeModePick(composerDraftTarget, mode);
     }
     scheduleComposerFocus();
   };

@@ -4867,6 +4867,8 @@
   "d95a88b656587157": "{text} Więcej w wątku.",
   "c2a1084328b592e8": "Nie udało się zastosować wyboru modelu",
   "33df56f281313305": "Ten wybór modelu nie został zapisany. {detail}",
+  "8f1c3bf726fbd234": "Nie udało się zmienić uprawnień",
+  "70d3e24c62386ebe": "Wątek zachowuje obecne uprawnienia do Twojej następnej wiadomości. {detail}",
   "376c571dda400ce4": "{count, plural, one {Aktualizowanie {count} komputera} few {Aktualizowanie {count} komputerów} many {Aktualizowanie {count} komputerów} other {Aktualizowanie {count} komputerów}}",
   "9163e71da0b6362f": "{count, plural, one {Nie udało się zaktualizować {count} komputera} few {Nie udało się zaktualizować {count} komputerów} many {Nie udało się zaktualizować {count} komputerów} other {Nie udało się zaktualizować {count} komputerów}}",
   "7ec1adb497814d01": "{count, plural, one {Aktualizacja dostępna dla {count} komputera} few {Aktualizacja dostępna dla {count} komputerów} many {Aktualizacja dostępna dla {count} komputerów} other {Aktualizacja dostępna dla {count} komputerów}}",

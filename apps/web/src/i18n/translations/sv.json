@@ -4903,6 +4903,8 @@
   "d95a88b656587157": "{text} Mer i tråden.",
   "c2a1084328b592e8": "Kunde inte tillämpa modellvalet",
   "33df56f281313305": "Det här modellvalet sparades inte. {detail}",
+  "8f1c3bf726fbd234": "Det gick inte att ändra behörigheterna",
+  "70d3e24c62386ebe": "Tråden behåller sina nuvarande behörigheter tills ditt nästa meddelande. {detail}",
   "376c571dda400ce4": "{count, plural, one {Uppdaterar {count} dator} other {Uppdaterar {count} datorer}}",
   "9163e71da0b6362f": "{count, plural, one {Kunde inte uppdatera {count} dator} other {Kunde inte uppdatera {count} datorer}}",
   "7ec1adb497814d01": "{count, plural, one {Uppdatering tillgänglig för {count} dator} other {Uppdatering tillgänglig för {count} datorer}}",

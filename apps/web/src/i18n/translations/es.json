@@ -4902,6 +4902,8 @@
   "d95a88b656587157": "{text} Más en el hilo.",
   "c2a1084328b592e8": "No se pudo aplicar la selección de modelo",
   "33df56f281313305": "No se guardó esta selección de modelo. {detail}",
+  "8f1c3bf726fbd234": "No se pudieron cambiar los permisos",
+  "70d3e24c62386ebe": "El hilo mantiene sus permisos actuales hasta tu próximo mensaje. {detail}",
   "376c571dda400ce4": "{count, plural, one {Actualizando {count} máquina} other {Actualizando {count} máquinas}}",
   "9163e71da0b6362f": "{count, plural, one {No se pudo actualizar {count} máquina} other {No se pudieron actualizar {count} máquinas}}",
   "7ec1adb497814d01": "{count, plural, one {Actualización disponible para {count} máquina} other {Actualización disponible para {count} máquinas}}",

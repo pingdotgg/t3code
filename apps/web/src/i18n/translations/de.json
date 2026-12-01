@@ -4905,6 +4905,8 @@
   "d95a88b656587157": "{text} Mehr im Thread.",
   "c2a1084328b592e8": "Modellauswahl konnte nicht angewendet werden",
   "33df56f281313305": "Diese Modellauswahl wurde nicht gespeichert. {detail}",
+  "8f1c3bf726fbd234": "Berechtigungen konnten nicht geändert werden",
+  "70d3e24c62386ebe": "Der Thread behält seine aktuellen Berechtigungen bis zu deiner nächsten Nachricht. {detail}",
   "376c571dda400ce4": "{count, plural, one {{count} Rechner wird aktualisiert} other {{count} Rechner werden aktualisiert}}",
   "9163e71da0b6362f": "{count, plural, one {{count} Rechner konnte nicht aktualisiert werden} other {{count} Rechner konnten nicht aktualisiert werden}}",
   "7ec1adb497814d01": "{count, plural, one {Update für {count} Rechner verfügbar} other {Update für {count} Rechner verfügbar}}",
