@@ -8,7 +8,7 @@ Conn’s native macOS client uses GPUI and connects directly to Conn Server over
 
 ```text
 shared core (repo-root crates/, also used by apps/ios)
-  ├── crates/conn-client  ──► WebSocket /ws (Effect RPC via apps/server/crates/{conn-wire,conn-contract})
+  ├── crates/conn-client  ──► WebSocket /ws (Effect RPC via apps/server/crates/{conn-ws,conn-contract})
   ├── crates/conn-state   ──► Pure Rust reducers, workspace/thread/panel state (zero GPUI deps)
   ├── crates/conn-theme   ──► Conn theme palettes + color-mix shell tokens
   ├── crates/conn-orbit   ──► Orbit Gateway client

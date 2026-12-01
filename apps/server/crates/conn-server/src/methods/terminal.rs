@@ -365,7 +365,7 @@ mod tests {
 
     use std::{sync::Arc, time::Duration};
 
-    use conn_wire::ack_window;
+    use conn_ws::ack_window;
     use serde_json::{Value, json};
     use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 

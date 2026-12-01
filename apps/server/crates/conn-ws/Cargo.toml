@@ -1,5 +1,5 @@
 [package]
-name = "conn-wire"
+name = "conn-ws"
 description = "Effect RPC wire frames for the Conn client contract."
 version.workspace = true
 edition.workspace = true

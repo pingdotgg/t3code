@@ -91,13 +91,13 @@ fn spawn_schedule_server(tasks: Vec<Value>) -> (url::Url, Requests) {
                         return;
                     };
                     while let Some(Ok(Message::Text(text))) = ws.next().await {
-                        for frame in conn_wire::decode_client_message(&text).unwrap_or_default() {
-                            let conn_wire::FromClient::Request(req) = frame else {
+                        for frame in conn_ws::decode_client_message(&text).unwrap_or_default() {
+                            let conn_ws::FromClient::Request(req) = frame else {
                                 continue;
                             };
                             let _ = tx.send((req.tag.clone(), req.payload.clone()));
                             let reply = match req.tag.as_str() {
-                                "scheduledTasks.subscribe" => Some(conn_wire::FromServer::Chunk {
+                                "scheduledTasks.subscribe" => Some(conn_ws::FromServer::Chunk {
                                     request_id: req.id,
                                     values: vec![json!({"tasks": tasks, "timeZone": "UTC"})],
                                 }),
@@ -110,9 +110,9 @@ fn spawn_schedule_server(tasks: Vec<Value>) -> (url::Url, Requests) {
                                         } else {
                                             task["lastRunStatus"] = json!("running");
                                         }
-                                        conn_wire::FromServer::Exit {
+                                        conn_ws::FromServer::Exit {
                                             request_id: req.id.clone(),
-                                            exit: conn_wire::Exit::success(json!({"task": task})),
+                                            exit: conn_ws::Exit::success(json!({"task": task})),
                                         }
                                     })
                                 }
@@ -121,7 +121,7 @@ fn spawn_schedule_server(tasks: Vec<Value>) -> (url::Url, Requests) {
                             if let Some(reply) = reply {
                                 let _ = ws
                                     .send(Message::Text(
-                                        conn_wire::encode_server_frame(&reply).into(),
+                                        conn_ws::encode_server_frame(&reply).into(),
                                     ))
                                     .await;
                             }

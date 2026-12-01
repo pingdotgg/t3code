@@ -480,26 +480,26 @@ fn spawn_scratch_server(
                         return;
                     };
                     while let Some(Ok(Message::Text(text))) = ws.next().await {
-                        for frame in conn_wire::decode_client_message(&text).unwrap_or_default() {
-                            if let conn_wire::FromClient::Request(req) = frame {
+                        for frame in conn_ws::decode_client_message(&text).unwrap_or_default() {
+                            if let conn_ws::FromClient::Request(req) = frame {
                                 if req.tag == "projects.ensureScratch" {
-                                    let reply = conn_wire::FromServer::Exit {
+                                    let reply = conn_ws::FromServer::Exit {
                                         request_id: req.id,
-                                        exit: conn_wire::Exit::success(
+                                        exit: conn_ws::Exit::success(
                                             json!({"projectId": scratch_id}),
                                         ),
                                     };
                                     ws.send(Message::Text(
-                                        conn_wire::encode_server_frame(&reply).into(),
+                                        conn_ws::encode_server_frame(&reply).into(),
                                     ))
                                     .await
                                     .expect("send scratch project");
                                 } else if req.tag == "projects.readFile" {
                                     // Every file is missing here, as a link to a deleted file.
                                     let path = req.payload["relativePath"].clone();
-                                    let reply = conn_wire::FromServer::Exit {
+                                    let reply = conn_ws::FromServer::Exit {
                                         request_id: req.id,
-                                        exit: conn_wire::Exit::success(json!({
+                                        exit: conn_ws::Exit::success(json!({
                                             "relativePath": path,
                                             "contents": "",
                                             "byteLength": 0,
@@ -508,7 +508,7 @@ fn spawn_scratch_server(
                                         })),
                                     };
                                     ws.send(Message::Text(
-                                        conn_wire::encode_server_frame(&reply).into(),
+                                        conn_ws::encode_server_frame(&reply).into(),
                                     ))
                                     .await
                                     .expect("send missing file");
@@ -540,25 +540,25 @@ fn spawn_scratch_server(
                                             {"path": "docs/routing.md", "kind": "file"},
                                         ], "truncated": false})
                                     };
-                                    let reply = conn_wire::FromServer::Exit {
+                                    let reply = conn_ws::FromServer::Exit {
                                         request_id: req.id,
-                                        exit: conn_wire::Exit::success(result),
+                                        exit: conn_ws::Exit::success(result),
                                     };
                                     ws.send(Message::Text(
-                                        conn_wire::encode_server_frame(&reply).into(),
+                                        conn_ws::encode_server_frame(&reply).into(),
                                     ))
                                     .await
                                     .expect("send file lookup");
                                 } else if req.tag == "orchestration.launchThread" {
                                     let _ = launch_tx.send(req.payload);
-                                    let reply = conn_wire::FromServer::Exit {
+                                    let reply = conn_ws::FromServer::Exit {
                                         request_id: req.id,
-                                        exit: conn_wire::Exit::success(
+                                        exit: conn_ws::Exit::success(
                                             json!({"threadId": format!("{scratch_id}-thread")}),
                                         ),
                                     };
                                     ws.send(Message::Text(
-                                        conn_wire::encode_server_frame(&reply).into(),
+                                        conn_ws::encode_server_frame(&reply).into(),
                                     ))
                                     .await
                                     .expect("send launched thread");

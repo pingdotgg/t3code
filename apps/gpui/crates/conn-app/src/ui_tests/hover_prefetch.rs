@@ -37,8 +37,8 @@ fn thread_subscribe_server() -> (
                         return;
                     };
                     while let Some(Ok(Message::Text(text))) = ws.next().await {
-                        for frame in conn_wire::decode_client_message(&text).unwrap_or_default() {
-                            if let conn_wire::FromClient::Request(req) = frame
+                        for frame in conn_ws::decode_client_message(&text).unwrap_or_default() {
+                            if let conn_ws::FromClient::Request(req) = frame
                                 && req.tag == "orchestration.subscribeThread"
                                 && let Some(id) =
                                     req.payload.get("threadId").and_then(|id| id.as_str())

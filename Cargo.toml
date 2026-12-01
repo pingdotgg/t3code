@@ -29,7 +29,7 @@ conn-state = { path = "crates/conn-state" }
 conn-theme = { path = "crates/conn-theme" }
 
 # The wire and contract crates, still in the conn-server workspace.
-conn-wire = { path = "apps/server/crates/conn-wire" }
+conn-ws = { path = "apps/server/crates/conn-ws" }
 conn-contract = { path = "apps/server/crates/conn-contract" }
 # Typed Orbit Gateway operations generated from OpenAPI (nckrtl/conn#227); no crate uses it yet.
 conn-gateway-api = { path = "apps/server/crates/conn-gateway-api" }

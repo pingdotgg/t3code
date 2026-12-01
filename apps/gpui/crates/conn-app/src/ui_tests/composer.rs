@@ -299,16 +299,16 @@ fn composer_attach_file_uploads_via_background_tokio_runtime(cx: &mut TestAppCon
                         return;
                     };
                     while let Some(Ok(Message::Text(text))) = ws.next().await {
-                        let Ok(frames) = conn_wire::decode_client_message(&text) else {
+                        let Ok(frames) = conn_ws::decode_client_message(&text) else {
                             continue;
                         };
                         for frame in frames {
-                            if let conn_wire::FromClient::Request(req) = frame
+                            if let conn_ws::FromClient::Request(req) = frame
                                 && req.tag == "attachments.createUploadUrl"
                             {
-                                let reply = conn_wire::FromServer::Exit {
+                                let reply = conn_ws::FromServer::Exit {
                                     request_id: req.id,
-                                    exit: conn_wire::Exit::success(json!({
+                                    exit: conn_ws::Exit::success(json!({
                                         "attachmentId": "att-gpui-test-1",
                                         "relativeUrl": "/api/attachments/upload/tok-gpui",
                                         "expiresAt": 1_900_000_000_000_i64
@@ -316,7 +316,7 @@ fn composer_attach_file_uploads_via_background_tokio_runtime(cx: &mut TestAppCon
                                 };
                                 let _ = ws
                                     .send(Message::Text(
-                                        conn_wire::encode_server_frame(&reply).into(),
+                                        conn_ws::encode_server_frame(&reply).into(),
                                     ))
                                     .await;
                             }
@@ -473,16 +473,16 @@ fn upload_mock_server(
                         return;
                     };
                     while let Some(Ok(Message::Text(text))) = ws.next().await {
-                        let Ok(frames) = conn_wire::decode_client_message(&text) else {
+                        let Ok(frames) = conn_ws::decode_client_message(&text) else {
                             continue;
                         };
                         for frame in frames {
-                            if let conn_wire::FromClient::Request(req) = frame
+                            if let conn_ws::FromClient::Request(req) = frame
                                 && req.tag == "attachments.createUploadUrl"
                             {
-                                let reply = conn_wire::FromServer::Exit {
+                                let reply = conn_ws::FromServer::Exit {
                                     request_id: req.id,
-                                    exit: conn_wire::Exit::success(json!({
+                                    exit: conn_ws::Exit::success(json!({
                                         "attachmentId": attachment_id,
                                         "relativeUrl": format!("/api/attachments/upload/tok-{attachment_id}"),
                                         "expiresAt": 1_900_000_000_000_i64
@@ -490,7 +490,7 @@ fn upload_mock_server(
                                 };
                                 let _ = ws
                                     .send(Message::Text(
-                                        conn_wire::encode_server_frame(&reply).into(),
+                                        conn_ws::encode_server_frame(&reply).into(),
                                     ))
                                     .await;
                             }

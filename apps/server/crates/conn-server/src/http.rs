@@ -1168,7 +1168,7 @@ async fn ws(
     };
     let session_id = principal.session_id.clone();
     let options = SessionOptions {
-        frame_parts: query.contains_key(conn_wire::frame_parts::QUERY_PARAM),
+        frame_parts: query.contains_key(conn_ws::frame_parts::QUERY_PARAM),
         max_message_bytes: MAX_MESSAGE_BYTES,
         context: CallContext {
             headers: Vec::new(),

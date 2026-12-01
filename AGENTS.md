@@ -4,7 +4,7 @@ Conn has three apps. The [desktop](apps/gpui/AGENTS.md) and [server](apps/server
 
 ## Workspaces
 
-- `crates/` is the shared Rust workspace. Desktop and iOS use it. A change to a wire type belongs in the server's `conn-contract` or `conn-wire` crate. Check both clients when changing protocol behavior. Preserve compatibility with installed clients and saved state.
+- `crates/` is the shared Rust workspace. Desktop and iOS use it. A change to a wire type belongs in the server's `conn-contract` or `conn-ws` crate. Check both clients when changing protocol behavior. Preserve compatibility with installed clients and saved state.
 - `apps/gpui/` is the macOS workspace. Its bundled web panels live in `panels/` and are built with their pinned Bun versions. The reusable template lives in `tools/panel-starter/`.
 - `apps/ios/` contains the SwiftUI app and the scripts that build its Rust bindings. Regenerate its Xcode project when changing `project.yml` and commit both.
 - `apps/server/` has a separate workspace and lockfile. Keep the server and its Linux releases independent of desktop dependencies.

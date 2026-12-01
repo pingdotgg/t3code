@@ -428,7 +428,7 @@ dependencies = [
  "conn-support",
  "conn-terminal",
  "conn-vcs",
- "conn-wire",
+ "conn-ws",
  "flate2",
  "futures-core",
  "futures-util",
@@ -523,7 +523,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "conn-wire"
+name = "conn-ws"
 version = "0.6.5"
 dependencies = [
  "serde",

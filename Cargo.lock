@@ -421,7 +421,7 @@ dependencies = [
  "bytes",
  "conn-contract",
  "conn-state",
- "conn-wire",
+ "conn-ws",
  "futures",
  "http-body",
  "reqwest",
@@ -469,7 +469,7 @@ dependencies = [
  "conn-orbit",
  "conn-state",
  "conn-theme",
- "conn-wire",
+ "conn-ws",
  "futures",
  "reqwest",
  "serde",
@@ -556,7 +556,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "conn-wire"
+name = "conn-ws"
 version = "0.6.5"
 dependencies = [
  "serde",

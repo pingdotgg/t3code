@@ -76,7 +76,7 @@ CI runs the same two groups (`.github/workflows/conn-server-checks.yml`); see
 | Timeout wrapper     | `bash tools/check-timeout.test.sh` | Each check stops at its time limit |
 | Toolchain pin       | `rust-toolchain.toml` against `RUST_TOOLCHAIN` in the monorepo's `.github/workflows/conn-server-*.yml`                          | CI builds with the pinned toolchain                                                                  |
 | Format, lint, tests | `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace`           | All crates, offline, under the lint set (`CRATES.md`, "Lint set")                                    |
-| Recordings decode   | `cargo test --manifest-path fixtures/decode-check/Cargo.toml`                                                                   | Every recorded frame decodes with `conn_wire`                                                        |
+| Recordings decode   | `cargo test --manifest-path fixtures/decode-check/Cargo.toml`                                                                   | Every recorded frame decodes with `conn_ws`                                                          |
 | Gateway API current | `cargo run -p conn-gateway-api --features gen -- --check` | `conn-gateway-api` types and ops match its pinned `openapi.json` |
 | Dependencies        | `cargo deny check` | Advisories, licences, bans and sources (`deny.toml`) |
 | Sealed run          | `node tools/sealed-run-check.mjs` | A hand run of `cargo test` is sealed, the way out works, and the runner order holds |
@@ -165,7 +165,7 @@ Release, which Orbit downloads.
 
 | Crate                   | Holds                                                                 |
 | ----------------------- | --------------------------------------------------------------------- |
-| `conn-wire`             | Effect RPC frame types and JSON codec                                 |
+| `conn-ws`               | Effect RPC frame types and JSON codec                                 |
 | `conn-contract`         | Contract types (hand-owned, once generated), method list, ids          |
 | `conn-gateway-api`      | Typed Orbit Gateway operations generated from the Gateway's OpenAPI document; no HTTP client (see its README) |
 | `conn-engine`           | `Engine` trait; SQLite event store, projections, streams, turn runner |
@@ -186,7 +186,7 @@ Release, which Orbit downloads.
 | `conn-devices`          | Device hosts (this machine, a Mac over SSH): `device.*`, the hub proxy rules, the device tools |
 
 Dependencies point one way: `conn-server` → `conn-engine` → `conn-provider` → `conn-contract`;
-`conn-provider-claude` → `conn-provider`; `conn-server` → `conn-wire`. `conn-wire` and
+`conn-provider-claude` → `conn-provider`; `conn-server` → `conn-ws`. `conn-ws` and
 `conn-contract` depend on nothing of ours. The engine depends on no feature crate: what it
 needs of source control is in `conn-source-control-core`, below both.
 
@@ -328,8 +328,8 @@ T3 adds on top (`apps/server/src/ws.ts`): the `/ws` URL must carry `orchestratio
 `frameParts` (`packages/shared/src/socketFrameParts.ts`; Conn always sets it); an ack window of 8 chunks for
 `subscribeServerConfig`, `subscribeShell`, `subscribeThread`, and 8 chunks / 64 KiB for
 `terminal.attach`/`observe` (`apps/server/src/terminal/OutputProtocol.ts`); server options
-`disableTracing` and `disableFatalDefects`. Constants are in `conn_wire::frame_parts` and
-`conn_wire::ack_window`.
+`disableTracing` and `disableFatalDefects`. Constants are in `conn_ws::frame_parts` and
+`conn_ws::ack_window`.
 
 ## Dependencies and runtime
 

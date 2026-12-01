@@ -175,7 +175,7 @@ apps/server/src/attachmentPaths.ts
 [crates/conn-terminal]
 apps/server/src/terminal
 
-[crates/conn-wire]
+[crates/conn-ws]
 apps/server/src/ws.ts
 packages/shared/src/socketFrameParts.ts
 

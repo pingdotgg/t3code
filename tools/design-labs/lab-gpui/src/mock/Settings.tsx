@@ -36,7 +36,7 @@ const rows: Record<string, string[][]> = {
   ],
   Connections: [
     ["nick", "Local environment", "Connected"],
-    ["Transport", "Typed conn-wire / conn-contract RPC over WebSocket.", "WebSocket"],
+    ["Transport", "Typed conn-ws / conn-contract RPC over WebSocket.", "WebSocket"],
   ],
   Providers: Array.from(new Set(catalog.map((m) => m.provider))).map((p) => [
     p,

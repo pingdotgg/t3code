@@ -1,7 +1,7 @@
-//! Every line of `../sessions/*.ndjson` (not `*.http.ndjson`) decodes with `conn_wire`:
+//! Every line of `../sessions/*.ndjson` (not `*.http.ndjson`) decodes with `conn_ws`:
 //! `FromClient` for `"dir":"in"`, `FromServer` for `"dir":"out"`.
 
-use conn_wire::{FromClient, FromServer};
+use conn_ws::{FromClient, FromServer};
 use serde_json::Value;
 use std::path::Path;
 

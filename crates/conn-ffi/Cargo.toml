@@ -37,7 +37,7 @@ url.workspace = true
 
 [dev-dependencies]
 conn-state = { workspace = true, features = ["testkit"] }
-conn-wire.workspace = true
+conn-ws.workspace = true
 futures.workspace = true
 tokio-tungstenite.workspace = true
 

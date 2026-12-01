@@ -8,7 +8,7 @@
 use std::{collections::HashMap, fmt, future::Future, sync::Arc};
 
 use conn_contract::{from_json, methods, to_json};
-use conn_wire::{Exit, error_defect};
+use conn_ws::{Exit, error_defect};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use tokio::sync::mpsc;

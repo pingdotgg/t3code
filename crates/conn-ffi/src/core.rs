@@ -2565,7 +2565,7 @@ mod tests {
     use std::sync::{Condvar, Mutex};
     use std::time::Duration;
 
-    use conn_wire::{Exit, FromClient, FromServer, encode_server_frame};
+    use conn_ws::{Exit, FromClient, FromServer, encode_server_frame};
     use futures::{SinkExt, StreamExt};
     use serde_json::json;
     use tokio::net::TcpListener;
@@ -2776,7 +2776,7 @@ mod tests {
                     return;
                 };
                 while let Some(Ok(Message::Text(text))) = ws.next().await {
-                    let Ok(frames) = conn_wire::decode_client_message(&text) else {
+                    let Ok(frames) = conn_ws::decode_client_message(&text) else {
                         continue;
                     };
                     for frame in frames {
@@ -3417,7 +3417,7 @@ mod tests {
                 let mut config_request = None;
                 let mut link_request = None;
                 while let Some(Ok(Message::Text(text))) = ws.next().await {
-                    let Ok(frames) = conn_wire::decode_client_message(&text) else {
+                    let Ok(frames) = conn_ws::decode_client_message(&text) else {
                         continue;
                     };
                     for frame in frames {

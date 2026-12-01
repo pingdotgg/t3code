@@ -11,7 +11,7 @@ each part owns.
 | Server | Rust: tokio, axum, SQLite | 2026-11-13 |
 | iPhone | SwiftUI on the shared Rust core (UniFFI) | 2026-11-22 |
 
-All three share one Rust protocol layer: `conn-wire` and `conn-contract` from
+All three share one Rust protocol layer: `conn-ws` and `conn-contract` from
 `apps/server`, and the GPUI-free client core in the repo-root `crates/` workspace
 (`conn-client`, `conn-state`, `conn-theme`, `conn-orbit`, `conn-ffi`). The desktop and the
 server stay separate Cargo workspaces that use these crates by path, so the server's Linux
@@ -22,7 +22,7 @@ the server and both clients.
 
 ### Why
 
-- **One language with the server.** The client uses the server's `conn-wire` and
+- **One language with the server.** The client uses the server's `conn-ws` and
   `conn-contract` crates directly. Client and server cannot drift on the wire format, and no
   copy of the contract in another language is needed.
 - **Native, not Electron.** GPUI draws with Metal. The app starts fast, uses less memory, and

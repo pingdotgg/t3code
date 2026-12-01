@@ -98,7 +98,7 @@ Not in this exception: Clerk / T3 Connect accounts, manual link UI and per-link 
 
 > Check the iPhone app and its shared client core before removing a Conn Server RPC.
 
-- **Keep:** `conn-wire`, `conn-contract` (pruned), `conn-engine`, `conn-provider` + `conn-provider-{claude,codex,acp}` (simplified for `ai-router`/CLI), `conn-files`, `conn-vcs`, `conn-terminal`, `conn-mcp`, `conn-source-control` (GitHub only), `panels.*`, `preview.*` (automation broker + desktop relay), `credentials.*` / `secrets.*`, `annotations.*`, `scheduledTasks.*`, `device.*` (local + SSH), and the new **Operator voice bridge**.
+- **Keep:** `conn-ws`, `conn-contract` (pruned), `conn-engine`, `conn-provider` + `conn-provider-{claude,codex,acp}` (simplified for `ai-router`/CLI), `conn-files`, `conn-vcs`, `conn-terminal`, `conn-mcp`, `conn-source-control` (GitHub only), `panels.*`, `preview.*` (automation broker + desktop relay), `credentials.*` / `secrets.*`, `annotations.*`, `scheduledTasks.*`, `device.*` (local + SSH), and the new **Operator voice bridge**.
 - **Cut / Prune:** `limits/` & usage-limit scrapers, Clerk / T3 Connect / cloud relay, manual `peerLinks.*` UI plumbing, `guestShare.*`, `t3-resource-monitor` & telemetry export, `keybindings.rs` migration machinery, upstream T3 Whisper/voice engines, `model_manifest` account/pricing bloat, GitLab source-control provider, AI PR review guide runner (`write_pull_request_guides`), and EAS Cloud & Simlock host plumbing.
 
 ---

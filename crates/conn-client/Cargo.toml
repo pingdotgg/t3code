@@ -10,7 +10,7 @@ rust-version.workspace = true
 [dependencies]
 bytes = "1"
 conn-contract.workspace = true
-conn-wire.workspace = true
+conn-ws.workspace = true
 futures.workspace = true
 http-body = "1"
 reqwest.workspace = true

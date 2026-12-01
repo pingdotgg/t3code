@@ -24,7 +24,7 @@ The native macOS client connects to Conn Server using the shared Rust core.
 │  ┌───────────────┴─────────────────────────────────────────────────────┐  │
 │  │ conn-client (dedicated Tokio runtime)   conn-orbit (Gateway + WSS)  │  │
 │  │  • tokio-tungstenite /ws?orchestrationProtocol=2                    │  │
-│  │  • conn-wire (FromClient, FromServer, Ack, Ping/Pong, frame_parts)  │  │
+│  │  • conn-ws (FromClient, FromServer, Ack, Ping/Pong, frame_parts)    │  │
 │  │  • conn-contract (rpc::*, OrchestrationV2Command, ids)              │  │
 │  │  • Orbit Gateway HTTPS + Reverb WSS via rustls-platform-verifier    │  │
 │  └───────────────▲─────────────────────────────────────────────────────┘  │
@@ -46,7 +46,7 @@ The native macOS client connects to Conn Server using the shared Rust core.
    - Send `FromClient::Request` with monotonic numeric `RequestId::Number`.
    - Reply with `FromClient::Ack { request_id }` after receiving each `FromServer::Chunk` so streams do not stall.
    - Send `FromClient::Ping` periodically and expect `FromServer::Pong`.
-   - Reassemble split frames using `conn_wire::frame_parts` when present.
-   - Check `apps/server/crates/conn-wire/src/lib.rs` and `crates/conn-client/src/wire.rs` for exact handshake & auth details.
+   - Reassemble split frames using `conn_ws::frame_parts` when present.
+   - Check `apps/server/crates/conn-ws/src/lib.rs` and `crates/conn-client/src/wire.rs` for exact handshake & auth details.
 3. **CEF overlay limitation:** Native CEF views cannot be painted under GPUI popovers/menus (`docs/gpui-port.md` in `.refs/threadbear`). Keep menus/popovers in separate popup windows or hide/freeze the browser panel while floating UI overlaps it. Inject annotation overlays inside the page DOM via CDP rather than trying to paint GPUI on top of CEF.
 4. **Vendored GPUI patches:** Start with published `gpui-kit = "=0.9.0"`. If macOS text selection, popup menu spacing, long dictated paste scroll, or file drag hits a known bug, inspect `.refs/threadbear/desktop/vendor/` before inventing a workaround.

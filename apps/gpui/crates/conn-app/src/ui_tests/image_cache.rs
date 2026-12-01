@@ -210,8 +210,8 @@ async fn serve_ws(tcp: tokio::net::TcpStream, state: Served) {
         return;
     };
     while let Some(Ok(Message::Text(text))) = ws.next().await {
-        for frame in conn_wire::decode_client_message(&text).unwrap_or_default() {
-            let conn_wire::FromClient::Request(req) = frame else {
+        for frame in conn_ws::decode_client_message(&text).unwrap_or_default() {
+            let conn_ws::FromClient::Request(req) = frame else {
                 continue;
             };
             if req.tag == "orchestration.subscribeThread" {
@@ -227,13 +227,13 @@ async fn serve_ws(tcp: tokio::net::TcpStream, state: Served) {
                     .as_str()
                     .unwrap_or_default()
                     .to_owned();
-                conn_wire::Exit::success(serde_json::json!({
+                conn_ws::Exit::success(serde_json::json!({
                     "relativeUrl": format!("/attachments/{id}"),
                     "expiresAt": 4_102_444_800_000_u64,
                 }))
             } else if req.tag == "attachments.createUploadUrl" {
                 let n = state.uploads.lock().expect("uploads").len();
-                conn_wire::Exit::success(serde_json::json!({
+                conn_ws::Exit::success(serde_json::json!({
                     "attachmentId": format!("pending-{n}.png"),
                     "relativeUrl": format!("/api/attachments/upload/{n}"),
                     "expiresAt": 4_102_444_800_000_u64,
@@ -244,16 +244,16 @@ async fn serve_ws(tcp: tokio::net::TcpStream, state: Served) {
                     .lock()
                     .expect("dispatches")
                     .push(req.payload.clone());
-                conn_wire::Exit::success(serde_json::json!({ "sequence": 1 }))
+                conn_ws::Exit::success(serde_json::json!({ "sequence": 1 }))
             } else {
-                conn_wire::Exit::die(conn_wire::error_defect("TestError", "not served"))
+                conn_ws::Exit::die(conn_ws::error_defect("TestError", "not served"))
             };
-            let reply = conn_wire::FromServer::Exit {
+            let reply = conn_ws::FromServer::Exit {
                 request_id: req.id,
                 exit,
             };
             let _ = ws
-                .send(Message::Text(conn_wire::encode_server_frame(&reply).into()))
+                .send(Message::Text(conn_ws::encode_server_frame(&reply).into()))
                 .await;
         }
     }

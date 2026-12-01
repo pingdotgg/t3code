@@ -4,7 +4,7 @@ use conn_contract::{
     ORCHESTRATION_PROTOCOL_QUERY_PARAM, ORCHESTRATION_PROTOCOL_VERSION,
     OrchestrationV2ShellStreamItem, OrchestrationV2ThreadStreamItem,
 };
-use conn_wire::{FromClient, FromServer, frame_parts};
+use conn_ws::{FromClient, FromServer, frame_parts};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use url::Url;
@@ -32,7 +32,7 @@ pub(crate) fn encode_client_frame(frame: &FromClient) -> Result<String, serde_js
 #[derive(Debug)]
 pub(crate) enum IncomingServerFrame {
     Chunk {
-        request_id: conn_wire::RequestId,
+        request_id: conn_ws::RequestId,
         values: Vec<Box<RawValue>>,
     },
     Other(FromServer),
@@ -44,7 +44,7 @@ struct RawChunkEnvelope {
     #[serde(rename = "_tag")]
     tag: String,
     #[serde(default)]
-    request_id: Option<conn_wire::RequestId>,
+    request_id: Option<conn_ws::RequestId>,
     #[serde(default)]
     values: Option<Vec<Box<RawValue>>>,
 }
@@ -204,7 +204,7 @@ impl Backoff {
 
 #[cfg(test)]
 mod tests {
-    use conn_wire::{Exit, Request, RequestId, frame_parts};
+    use conn_ws::{Exit, Request, RequestId, frame_parts};
     use serde_json::{Value, json};
 
     use super::*;
@@ -227,11 +227,11 @@ mod tests {
             sampled: None,
         });
         let encoded = encode_client_frame(&req)?;
-        let decoded_client = conn_wire::decode_client_message(&encoded)?;
+        let decoded_client = conn_ws::decode_client_message(&encoded)?;
         assert_eq!(
             decoded_client,
             vec![req],
-            "encoded client request must round-trip through conn_wire"
+            "encoded client request must round-trip through conn_ws"
         );
 
         let ack = FromClient::Ack {
@@ -284,7 +284,7 @@ mod tests {
             request_id: RequestId::Number(42),
             values: vec![json!({"kind": "synchronized", "note": large_text})],
         };
-        let raw = conn_wire::encode_server_frame(&chunk);
+        let raw = conn_ws::encode_server_frame(&chunk);
         let parts = frame_parts::split(&raw, 64);
         assert!(
             parts.len() > 2,

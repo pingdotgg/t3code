@@ -883,18 +883,18 @@ fn spawn_dispatch_server() -> (
                         return;
                     };
                     while let Some(Ok(Message::Text(text))) = ws.next().await {
-                        for frame in conn_wire::decode_client_message(&text).unwrap_or_default() {
-                            if let conn_wire::FromClient::Request(req) = frame {
+                        for frame in conn_ws::decode_client_message(&text).unwrap_or_default() {
+                            if let conn_ws::FromClient::Request(req) = frame {
                                 if req.tag == "orchestration.dispatchCommand" {
                                     let _ = dispatch_tx.send(req.payload);
-                                    let reply = conn_wire::FromServer::Exit {
+                                    let reply = conn_ws::FromServer::Exit {
                                         request_id: req.id,
-                                        exit: conn_wire::Exit::success(
+                                        exit: conn_ws::Exit::success(
                                             serde_json::json!({"sequence": 1}),
                                         ),
                                     };
                                     ws.send(Message::Text(
-                                        conn_wire::encode_server_frame(&reply).into(),
+                                        conn_ws::encode_server_frame(&reply).into(),
                                     ))
                                     .await
                                     .expect("answer the command");

@@ -18,7 +18,7 @@ use std::{
 };
 
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
-use conn_wire::{
+use conn_ws::{
     Exit, FromClient, FromServer, Request, RequestId, ack_window, ack_window::Window,
     decode_client_message, encode_server_frame, error_defect, frame_parts,
 };

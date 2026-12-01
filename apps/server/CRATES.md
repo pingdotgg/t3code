@@ -86,7 +86,7 @@ Line counts are from `rust/base`, tests included where they sit in the same file
 | Part | Today | Recommendation | Measured cost | Maintenance saved | Work to switch |
 | --- | --- | --- | --- | --- | --- |
 | HTTP, WebSocket | axum 0.8.9 (`http1, ws, json, query, tokio, form`), hyper 1, tokio-tungstenite 0.29 via axum | **keep** | — | — | — |
-| Effect RPC wire codec | ours: `conn-wire` (445 lines), `session.rs` (397) | **keep ours** | — | No crate speaks Effect RPC | — |
+| Effect RPC wire codec | ours: `conn-ws` (445 lines), `session.rs` (397) | **keep ours** | — | No crate speaks Effect RPC | — |
 | Contract types | ours: `generated.rs` (25k lines), generated until upstream `05e3674636`, hand-owned since | **keep ours** | — | typify works from JSON Schema, not Effect Schema, and turns tagged unions into untagged ones | — |
 | JSON | `serde_json` 1 | **keep** | `sonic-rs` +208 KB, 10 deps, much `unsafe`, flatten bug (#114) | none | — |
 | SQLite, event store | `rusqlite` 0.37 `bundled`; store ours (759 lines) | **adopt** `rusqlite` 0.42 | +16 KB, −3 deps | Two use-after-free fixes reachable from safe code (0.41, 0.42), and an SQL injection fix in savepoint names (0.40.1) | Small: 0.38 turned off `u64` ToSql and made the statement cache optional; 0.41 changed `column_names` to return an iterator. MSRV 1.89, ours is 1.95 |
@@ -188,7 +188,7 @@ fights the runtime (`nucleo`, `portable-pty`, `fff-search`).
 | Part | What can go wrong | Guard today | Add |
 | --- | --- | --- | --- |
 | Claude mapper, `mapper/` | It builds contract values as `json!` and decodes them with `from_json`. It no longer unwraps (0 in `mapper/mod.rs`), but a contract change, such as a new required field or a renamed enum value, still makes the decode fail at run time, not at compile time. The CLI's stream-JSON has no published schema and moves with each CLI release | `replay_tests.rs` over recorded transcripts; manual `live_` tests | Build the typed structs directly, so the compiler catches drift. Until then, turn a failed decode into a turn failure. Re-record transcripts when the pinned `CLAUDE_AGENT_SDK_VERSION` moves. For comparison, read the SDK's `sdk.d.ts` (commercial licence: read it, do not vendor it) and the MIT Python SDK's `types.py` |
-| Wire codec, frame parts, ack window (`conn-wire`, `session.rs`) | Drifts when the monorepo bumps `effect` (now 4.1.3) or changes `socketFrameParts.ts` or `OutputProtocol.ts` | Recordings decode-check, `session/tests.rs` | — |
+| Wire codec, frame parts, ack window (`conn-ws`, `session.rs`) | Drifts when the monorepo bumps `effect` (now 4.1.3) or changes `socketFrameParts.ts` or `OutputProtocol.ts` | Recordings decode-check, `session/tests.rs` | — |
 | Process supervision | Covered above: the fork of `/bin/kill`, no SIGTERM handling, orphaned children | none | Switch 1, plus a test: spawn `sh` with a background child and check the group is gone after `close` |
 | Auth (`auth.rs`) | Edge cases in expiry, ticket audience, and code reuse after a restart. The design looks sound: hashed tokens at rest, a mode-0600 file, rejection-sampled codes, route-bound tickets | 6 unit tests in `auth.rs` | Check against `apps/server/src/auth` on each pin bump. I did not check whether failed exchanges are rate-limited |
 | `uuid_v4` | It is built from the std hasher's keys, which is not a CSPRNG. It is fine for uniqueness today, but it is a trap if someone reuses it for a secret | — | Switch 4 |

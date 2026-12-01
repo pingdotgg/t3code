@@ -29,7 +29,7 @@ Assistant Markdown and user bubble text are selectable: drag across paragraphs, 
 | Phase | Area | State | Proof |
 | --- | --- | --- | --- |
 | 0 | Project scaffold, `AGENTS.md`, `GOAL.md`, docs, skills, `.refs/threadbear` | Done | Files in place, initial commit created |
-| 1 | `conn-client` WebSocket + `conn-wire`/`conn-contract` handshake (`subscribeShell`) | Done | `CONN_SERVER_BIN=target-conn-server/release/conn-server cargo test -p conn-client` (live test); app dump shows `status: Connected` |
+| 1 | `conn-client` WebSocket + `conn-ws`/`conn-contract` handshake (`subscribeShell`) | Done | `CONN_SERVER_BIN=target-conn-server/release/conn-server cargo test -p conn-client` (live test); app dump shows `status: Connected` |
 | 1 | `conn-theme` palettes + `color-mix` shell token math | Done | 13 built-in themes incl. Dark Ocean; golden tests in `cargo test -p conn-theme` |
 | 1 | `conn-app` native macOS window + 44px traffic lights + frosted shell | Done | Traffic lights at (16, 15) → centered on 44px; blurred window; `.shots/p1-dark.png`, `.shots/p1-light.png` |
 | 2 | Workspace rail, thread sidebar, 44px header, Lucide/Phosphor icons | Done | Flat card rows (badge, age, title, branch, provider), Search row, Settled footer, muted rail monograms, toggle right of traffic lights; `.shots/p2b-dark.png`, `p2b-light.png` |
@@ -67,7 +67,7 @@ PHP files open in Zed by default. Hold ⌘ over a PHP class to prepare its decla
 - **Icons:** superheroicons 16/solid everywhere (Nick, 2026-11-21), copied with provenance in `crates/conn-app/assets/icons/superhero/`; Lucide/Phosphor removed. A test checks every icon the app uses resolves to a drawing. Captures: `.shots/icons/`.
 
 - **Build host:** Approved to build, test, and run locally on this Mac for overnight/dedicated runs (keep all worktrees, build output, and disposable `--state-dir` isolated).
-- **Contract sharing:** `conn-wire` and `conn-contract` are path dependencies on `apps/server/crates/`.
+- **Contract sharing:** `conn-ws` and `conn-contract` are path dependencies on `apps/server/crates/`.
 - **GPUI version:** Pinned to `gpui-kit = "=0.9.0"` (matching `.refs/threadbear`). If macOS polish requires vendoring `gpui-component`, `gpui-base`, or `gpui-pre`, follow `.refs/threadbear/desktop/Cargo.toml`'s `[patch.crates-io]` pattern and record each patch here.
 - **Vendored `gpui-pre-macos` (2026-11-21):** Threadbear's copy (plain keys go to an embedded web view that holds the keyboard), plus frames paced by CVDisplayLink instead of `CAMetalDisplayLink`. Under the Metal link, a frame drawn during key dispatch stayed off screen until the next mouse event (Cmd+K from the composer, typing in the palette); reproduced and verified fixed in nick-vm. `CONN_GPUI_METAL_DISPLAY_LINK=1` opts back in.
 - **Overlay focus:** closing the palette or Settings returns the keyboard to what had it before (else the shell root), so shortcuts keep working after Escape.

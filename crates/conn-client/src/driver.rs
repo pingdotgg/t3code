@@ -9,7 +9,7 @@ use conn_contract::{
     OrchestrationV2ThreadStreamItem, ServerConfigStreamEvent, SubscribeServerConfigPayload,
     source::DesktopPanelSubscription,
 };
-use conn_wire::{Exit, FromClient, FromServer, Request, RequestId, frame_parts};
+use conn_ws::{Exit, FromClient, FromServer, Request, RequestId, frame_parts};
 use futures::{SinkExt, StreamExt};
 use serde_json::Value;
 use serde_json::value::RawValue;

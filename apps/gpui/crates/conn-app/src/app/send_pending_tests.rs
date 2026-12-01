@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use conn_client::{ConnectionStatus, Credential, ServerConfig};
 use conn_contract::ChatAttachment;
-use conn_wire::{Exit, FromClient, FromServer, Request, encode_server_frame};
+use conn_ws::{Exit, FromClient, FromServer, Request, encode_server_frame};
 use futures::{SinkExt, StreamExt};
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
 use serde_json::{Value, json};
@@ -155,7 +155,7 @@ fn spawn_fake_server() -> FakeServer {
                                 _ => return,
                             },
                         };
-                        for frame in conn_wire::decode_client_message(&text).unwrap_or_default() {
+                        for frame in conn_ws::decode_client_message(&text).unwrap_or_default() {
                             let answer = match frame {
                                 FromClient::Ping => Some(FromServer::Pong),
                                 FromClient::Request(request)

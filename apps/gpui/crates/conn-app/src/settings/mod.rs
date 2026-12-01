@@ -1253,7 +1253,7 @@ impl SettingsModal {
             ),
             settings_row(
                 "Transport",
-                Some("Typed conn-wire / conn-contract RPC over WebSocket."),
+                Some("Typed conn-ws / conn-contract RPC over WebSocket."),
                 div()
                     .text_size(px(self.geometry.ui_font_size_px))
                     .line_height(px(self.geometry.ui_line_height_px))

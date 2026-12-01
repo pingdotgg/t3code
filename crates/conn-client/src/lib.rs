@@ -2,7 +2,7 @@
 
 //! Effect RPC WebSocket and HTTP client for `conn-server`.
 //!
-//! Uses `conn-wire` for frame codecs and `conn-contract` for typed RPC payloads/responses.
+//! Uses `conn-ws` for frame codecs and `conn-contract` for typed RPC payloads/responses.
 //! Runs on its own Tokio runtime (GPUI's main thread has no Tokio) and bridges events to
 //! `conn-app` via bounded channels.
 //!
@@ -1153,7 +1153,7 @@ const _: () = {
 mod tests {
     use std::time::Duration;
 
-    use conn_wire::{Exit, FromClient, FromServer, RequestId, encode_server_frame, frame_parts};
+    use conn_ws::{Exit, FromClient, FromServer, RequestId, encode_server_frame, frame_parts};
     use futures::{SinkExt, StreamExt};
     use serde_json::json;
     use tokio::net::TcpListener;
@@ -1182,7 +1182,7 @@ mod tests {
             };
 
             while let Some(Ok(Message::Text(text))) = ws.next().await {
-                let Ok(frames) = conn_wire::decode_client_message(&text) else {
+                let Ok(frames) = conn_ws::decode_client_message(&text) else {
                     continue;
                 };
                 for frame in frames {
@@ -1323,7 +1323,7 @@ mod tests {
 
             let mut sub_count = 0usize;
             while let Some(Ok(Message::Text(text))) = ws.next().await {
-                let Ok(frames) = conn_wire::decode_client_message(&text) else {
+                let Ok(frames) = conn_ws::decode_client_message(&text) else {
                     continue;
                 };
                 for frame in frames {
@@ -1570,7 +1570,7 @@ mod tests {
                             return;
                         };
                         while let Some(Ok(Message::Text(text))) = ws.next().await {
-                            let Ok(frames) = conn_wire::decode_client_message(&text) else {
+                            let Ok(frames) = conn_ws::decode_client_message(&text) else {
                                 continue;
                             };
                             for frame in frames {

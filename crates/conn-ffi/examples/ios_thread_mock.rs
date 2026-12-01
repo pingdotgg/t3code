@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use conn_wire::{
+use conn_ws::{
     Exit, FromClient, FromServer, RequestId, decode_client_message, encode_server_frame,
 };
 use futures::{SinkExt, StreamExt};
@@ -353,7 +353,7 @@ fn dispatch(state: &State, request_id: RequestId, command: Value) {
     });
 }
 
-fn handle_request(state: &State, request: conn_wire::Request) {
+fn handle_request(state: &State, request: conn_ws::Request) {
     let id = request.id.clone();
     let chunk = |values: Vec<Value>| FromServer::Chunk {
         request_id: id.clone(),

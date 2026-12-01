@@ -14,7 +14,7 @@ on:
       - clippy.toml
       - rustfmt.toml
       - apps/server/Cargo.toml
-      - apps/server/crates/conn-wire/**
+      - apps/server/crates/conn-ws/**
       - apps/server/crates/conn-contract/**
       - .github/workflows/conn-gpui-checks.yml
   push:

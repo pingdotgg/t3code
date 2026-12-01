@@ -6,12 +6,12 @@ version = 4
 name = "conn-fixtures-decode-check"
 version = "0.0.0"
 dependencies = [
- "conn-wire",
+ "conn-ws",
  "serde_json",
 ]
 
 [[package]]
-name = "conn-wire"
+name = "conn-ws"
 version = "0.6.5"
 dependencies = [
  "serde",

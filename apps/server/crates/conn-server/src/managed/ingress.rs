@@ -369,7 +369,7 @@ async fn ws(
     // The handler is registered before the upgrade completes: a fence that lands now closes
     // the socket on its first check.
     let options = SessionOptions {
-        frame_parts: query.contains_key(conn_wire::frame_parts::QUERY_PARAM),
+        frame_parts: query.contains_key(conn_ws::frame_parts::QUERY_PARAM),
         max_message_bytes: crate::http::MAX_MESSAGE_BYTES,
         context,
         gate: Some(SessionGate(handle)),

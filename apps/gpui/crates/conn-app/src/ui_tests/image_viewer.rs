@@ -367,19 +367,19 @@ fn spawn_recording_server() -> (
                         return;
                     };
                     while let Some(Ok(Message::Text(text))) = ws.next().await {
-                        for frame in conn_wire::decode_client_message(&text).unwrap_or_default() {
-                            if let conn_wire::FromClient::Request(req) = frame {
+                        for frame in conn_ws::decode_client_message(&text).unwrap_or_default() {
+                            if let conn_ws::FromClient::Request(req) = frame {
                                 let _ = tx.send((req.tag.clone(), req.payload.clone()));
-                                let reply = conn_wire::FromServer::Exit {
+                                let reply = conn_ws::FromServer::Exit {
                                     request_id: req.id,
-                                    exit: conn_wire::Exit::die(conn_wire::error_defect(
+                                    exit: conn_ws::Exit::die(conn_ws::error_defect(
                                         "TestError",
                                         "no attachment here",
                                     )),
                                 };
                                 let _ = ws
                                     .send(Message::Text(
-                                        conn_wire::encode_server_frame(&reply).into(),
+                                        conn_ws::encode_server_frame(&reply).into(),
                                     ))
                                     .await;
                             }

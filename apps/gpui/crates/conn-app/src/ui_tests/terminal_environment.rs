@@ -39,8 +39,8 @@ fn terminal_server() -> (
                         return;
                     };
                     while let Some(Ok(Message::Text(text))) = ws.next().await {
-                        for frame in conn_wire::decode_client_message(&text).unwrap_or_default() {
-                            if let conn_wire::FromClient::Request(req) = frame
+                        for frame in conn_ws::decode_client_message(&text).unwrap_or_default() {
+                            if let conn_ws::FromClient::Request(req) = frame
                                 && req.tag.starts_with("terminal.")
                             {
                                 let _ = tx.send((req.tag, req.payload));
@@ -242,7 +242,7 @@ async fn scripted_socket(
     heard: std::sync::mpsc::Sender<(usize, String, Value)>,
     history: std::sync::Arc<std::sync::Mutex<String>>,
 ) {
-    use conn_wire::{Exit, FromClient, FromServer, encode_server_frame};
+    use conn_ws::{Exit, FromClient, FromServer, encode_server_frame};
     use futures::SinkExt as _;
 
     let Ok(mut ws) = tokio_tungstenite::accept_async(tcp).await else {
@@ -262,7 +262,7 @@ async fn scripted_socket(
         tokio::select! {
             message = ws.next() => {
                 let Some(Ok(Message::Text(text))) = message else { return };
-                for frame in conn_wire::decode_client_message(&text).unwrap_or_default() {
+                for frame in conn_ws::decode_client_message(&text).unwrap_or_default() {
                     let FromClient::Request(req) = frame else { continue };
                     if !req.tag.starts_with("terminal.") {
                         continue;

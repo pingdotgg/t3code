@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use conn_client::{ClientEvent, Connection, ConnectionStatus, Credential, ServerConfig};
 use conn_contract::OrchestrationV2ThreadStreamItem as Item;
 use conn_state::testkit::{SyntheticThread, synthetic_thread_snapshot_json};
-use conn_wire::{FromClient, frame_parts};
+use conn_ws::{FromClient, frame_parts};
 use futures::{SinkExt, StreamExt};
 use serde_json::Value;
 use tokio::net::TcpListener;
@@ -33,7 +33,7 @@ async fn opens_a_large_thread_with_completion_marker() -> Result<(), Box<dyn std
             return;
         };
         while let Some(Ok(Message::Text(text))) = ws.next().await {
-            let Ok(frames) = conn_wire::decode_client_message(&text) else {
+            let Ok(frames) = conn_ws::decode_client_message(&text) else {
                 continue;
             };
             for frame in frames {

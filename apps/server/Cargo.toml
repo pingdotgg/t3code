@@ -10,7 +10,7 @@ publish = false
 rust-version = "1.95"
 
 [workspace.dependencies]
-conn-wire = { path = "crates/conn-wire" }
+conn-ws = { path = "crates/conn-ws" }
 conn-contract = { path = "crates/conn-contract" }
 conn-engine = { path = "crates/conn-engine" }
 conn-provider = { path = "crates/conn-provider" }

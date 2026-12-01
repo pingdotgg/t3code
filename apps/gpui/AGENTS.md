@@ -6,7 +6,7 @@ Conn’s macOS app uses GPUI, the shared client core in `crates/`, and Conn Serv
 
 `conn-gpui` lives in the `nckrtl/conn` monorepo at `apps/gpui`. Paths below are relative to the monorepo root unless they start with `crates/`, `docs/` or `scripts/`. Third-party references sit under `apps/gpui/.refs/` (gitignored; synced by `scripts/sync-refs.sh` from `references.pin`); never edit anything inside `.refs/`:
 
-1. **Conn**: use the desktop design lab (`tools/design-labs/lab-gpui`), this app’s design spec and shared `conn-theme` tokens. Keep features within the ownership boundaries in `docs/scope.md`. Import `conn-wire` and `conn-contract` from the server workspace for wire calls.
+1. **Conn**: use the desktop design lab (`tools/design-labs/lab-gpui`), this app’s design spec and shared `conn-theme` tokens. Keep features within the ownership boundaries in `docs/scope.md`. Import `conn-ws` and `conn-contract` from the server workspace for wire calls.
 2. **`.refs/threadbear`** (`mikecann/threadbear`, gitignored; run `scripts/sync-refs.sh` if missing): Primary GPUI engineering reference. Prefer its proven patterns over inventing from scratch:
    - `desktop/gpui/src/` for GPUI + `gpui-kit = "=0.9.0"` app structure, window chrome, AppKit shims, `alacritty_terminal` rendering, markdown/diff rows, and scripted `automation.rs`.
    - `desktop/web/` for CEF-on-demand (`cef-rs` + `dlopen` loader + `offscreen.rs` + `devtools.rs`).
@@ -31,7 +31,7 @@ Keep crate boundaries strict so parallel sub-agents do not collide. The GPUI-fre
 
 | Crate | Owns | Must NOT depend on |
 | --- | --- | --- |
-| `crates/conn-client` | WebSocket `/ws` connection to `conn-server`, Effect RPC framing (`conn-wire`), typed calls (`conn-contract`), auth/pairing, reconnect, stream acks | `gpui` / `gpui-kit` / UI |
+| `crates/conn-client` | WebSocket `/ws` connection to `conn-server`, Effect RPC framing (`conn-ws`), typed calls (`conn-contract`), auth/pairing, reconnect, stream acks | `gpui` / `gpui-kit` / UI |
 | `crates/conn-orbit` | GPUI-free, UniFFI-ready Orbit Gateway client (HTTPS + Reverb WSS via `rustls-platform-verifier` for macOS & iOS), Fleet/Nodes/Instances, primary `agent`-role node selection, Projects, Profile/Workspace/Theme 3-way sync, Tasks models/board/detail/insights/formatting, fixtures | `gpui` / `gpui-kit` / `sqlx` / process spawning / desktop UI |
 | `crates/conn-state` | Pure Rust client state, shell & thread reducers, workspace/tab/panel layout state, settings model, unit tests | `gpui` / `gpui-kit` / I/O |
 | `crates/conn-theme` | Conn theme definitions (Dark Ocean, T3 Light/Dark, Grove, Ocean, Ember, Iris), `color-mix` shell token derivation, GPUI `Hsla` conversion | networking / app views |

@@ -13,7 +13,7 @@ expects, and the first replay input for `conn-server`. [CONNECT.md](CONNECT.md) 
 | `recorder/summarize.mjs`          | Prints one recording as a timeline of HTTP calls and RPCs                     |
 | `recorder/compare.mjs`            | Pairs the calls of two recordings and diffs their answers                     |
 | `recorder/compare-terminal.mjs`   | Prints a terminal recording as a timeline                                     |
-| `decode-check/`                   | Rust test: every frame decodes with `conn_wire`                               |
+| `decode-check/`                   | Rust test: every frame decodes with `conn_ws`                                 |
 
 Line format, as the workspace README fixes it, with two additions:
 

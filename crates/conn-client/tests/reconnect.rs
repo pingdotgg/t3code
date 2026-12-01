@@ -8,7 +8,7 @@ use conn_client::{
     ClientError, ClientEvent, Connection, ConnectionStatus, Credential, ServerConfig,
 };
 use conn_contract::OrchestrationV2ThreadStreamItem as Item;
-use conn_wire::{Exit, FromClient, FromServer, Request, encode_server_frame};
+use conn_ws::{Exit, FromClient, FromServer, Request, encode_server_frame};
 use futures::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
@@ -71,7 +71,7 @@ async fn fake_server(listener: TcpListener, seen: mpsc::UnboundedSender<Seen>) {
         return;
     };
     'session1: while let Some(Ok(Message::Text(text))) = ws.next().await {
-        let Ok(frames) = conn_wire::decode_client_message(&text) else {
+        let Ok(frames) = conn_ws::decode_client_message(&text) else {
             continue;
         };
         for frame in frames {
@@ -113,7 +113,7 @@ async fn fake_server(listener: TcpListener, seen: mpsc::UnboundedSender<Seen>) {
         return;
     };
     while let Some(Ok(Message::Text(text))) = ws.next().await {
-        let Ok(frames) = conn_wire::decode_client_message(&text) else {
+        let Ok(frames) = conn_ws::decode_client_message(&text) else {
             continue;
         };
         for frame in frames {
@@ -342,7 +342,7 @@ async fn fails_a_call_that_is_unsafe_to_repeat_when_the_session_drops()
             return;
         };
         while let Some(Ok(Message::Text(text))) = ws.next().await {
-            let Ok(frames) = conn_wire::decode_client_message(&text) else {
+            let Ok(frames) = conn_ws::decode_client_message(&text) else {
                 continue;
             };
             if frames

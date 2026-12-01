@@ -1730,7 +1730,7 @@ dependencies = [
  "conn-theme",
  "conn-ui",
  "conn-web",
- "conn-wire",
+ "conn-ws",
  "core-foundation 0.10.0",
  "core-graphics 0.24.0",
  "core-text",
@@ -1780,7 +1780,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "conn-contract",
- "conn-wire",
+ "conn-ws",
  "futures",
  "http-body",
  "reqwest",
@@ -2096,7 +2096,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "conn-wire"
+name = "conn-ws"
 version = "0.6.5"
 dependencies = [
  "serde",

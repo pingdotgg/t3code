@@ -81,7 +81,7 @@ libc = "0.2"
 tokio = { workspace = true, features = ["test-util"] }
 conn-state = { workspace = true, features = ["testkit"] }
 conn-ui = { workspace = true, features = ["test-support"] }
-conn-wire.workspace = true
+conn-ws.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
 
 # The `#[ignore]`d screenshot tests build their own text system: libtest runs a test off the main

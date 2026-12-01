@@ -1,4 +1,4 @@
-# Standalone (own workspace): checks the recordings in ../sessions decode with conn-wire.
+# Standalone (own workspace): checks the recordings in ../sessions decode with conn-ws.
 # Run: cargo test --manifest-path fixtures/decode-check/Cargo.toml
 [package]
 name = "conn-fixtures-decode-check"
@@ -9,5 +9,5 @@ publish = false
 [workspace]
 
 [dependencies]
-conn-wire = { path = "../../crates/conn-wire" }
+conn-ws = { path = "../../crates/conn-ws" }
 serde_json = "1"
