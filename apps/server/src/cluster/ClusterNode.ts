@@ -23,6 +23,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as FleetActivity from "../fleet/FleetActivity.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as HostResources from "../resourceTelemetry/HostResources.ts";
@@ -32,6 +33,8 @@ import {
   addMove,
   type ClusterHost,
   clusterHosts,
+  fleetReachesHost,
+  MAX_TICK_BACKOFF_MS,
   nextPlacement,
   registryHostKey,
   type ResumeCandidate,
@@ -39,6 +42,7 @@ import {
   resumedElsewhere,
   resumedOnOtherEnvironment,
   resumeLeaseName,
+  resumeMessageId,
   resumePrompt,
   scoreHost,
   stoppedResumeCandidates,
@@ -59,8 +63,7 @@ export class ClusterNode extends Context.Service<ClusterNode, { readonly enabled
  * budget is shared by every host (gils-studio/home#644). Liveness is `CLUSTER_ALIVE_MS`.
  */
 const HEARTBEAT_INTERVAL = Duration.minutes(2);
-/** While the registry fails, ticks back off by doubling up to this. */
-const MAX_BACKOFF = Duration.minutes(30);
+const MAX_BACKOFF = Duration.millis(MAX_TICK_BACKOFF_MS);
 
 /** The pause after a tick: the interval, doubled per consecutive failure up to `MAX_BACKOFF`. */
 const tickPause = (failures: number) =>
@@ -71,6 +74,7 @@ const tickPause = (failures: number) =>
     ),
   );
 const RESUME_LEASE_TTL_SEC = 3_600;
+const FLEET_PROBE_REUSE_MS = 10 * 60_000;
 const TASK_SOURCE_CHARS = 8_000;
 
 interface ResumeRecord {
@@ -93,6 +97,7 @@ const make = Effect.gen(function* () {
   const launcher = yield* ThreadLaunch.ThreadLaunchService;
   const projects = yield* ProjectService.ProjectService;
   const runner = yield* ProcessRunner.ProcessRunner;
+  const fleetCli = yield* FleetActivity.fleetCliPath;
 
   const moves = yield* Ref.make<ReadonlyArray<ClusterMove>>([]);
   const cluster = yield* Ref.make<ReadonlyArray<ClusterHost>>([]);
@@ -101,6 +106,7 @@ const make = Effect.gen(function* () {
   /** When the current run of failed heartbeats began, so an outage is logged once, not per tick. */
   const failingSince = yield* Ref.make<number | null>(null);
   const failures = yield* Ref.make(0);
+  const registryBackAt = yield* Ref.make<number | null>(null);
   const tasks = yield* Ref.make<ReadonlyMap<string, { key: string; text: string | null }>>(
     new Map(),
   );
@@ -199,6 +205,35 @@ const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => false),
       );
 
+  /** `fleet ls --fresh --json`, which probes every machine; null without a fleet or when it fails. */
+  const probeFleet = runner
+    .run({
+      command: "node",
+      args: ["--no-warnings", fleetCli, "ls", "--fresh", "--json"],
+      timeout: Duration.seconds(90),
+      timeoutBehavior: "timedOutResult",
+      maxOutputBytes: 256 * 1024,
+      outputMode: "truncate",
+    })
+    .pipe(
+      Effect.map((result) => (!result.timedOut && result.code === 0 ? result.stdout : null)),
+      Effect.orElseSucceed(() => null),
+    );
+  // A silent host that still answers the fleet stays a candidate; asking every tick is not needed.
+  const fleetCache = yield* Ref.make<{
+    readonly at: number;
+    readonly status: string | null;
+  } | null>(null);
+  const fleetStatus = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    const cached = yield* Ref.get(fleetCache);
+    if (cached !== null && now - cached.at < FLEET_PROBE_REUSE_MS) return cached.status;
+    const status = yield* probeFleet;
+    yield* Ref.set(fleetCache, { at: now, status });
+    return status;
+  });
+  const keptHosts = yield* Ref.make("");
+
   const resumeOne = Effect.fn("ClusterNode.resumeOne")(function* (
     candidate: ResumeCandidate,
     self: { readonly environmentId: string; readonly label: string; readonly holder: string },
@@ -263,7 +298,7 @@ const make = Effect.gen(function* () {
       interactionMode: thread.interactionMode,
       workspaceStrategy,
       initialMessage: {
-        messageId: MessageId.make(`cluster-resume-message:${thread.threadId}`),
+        messageId: MessageId.make(resumeMessageId(from.report.environmentId, thread.threadId)),
         text: prompt,
         attachments: [],
       },
@@ -385,13 +420,21 @@ const make = Effect.gen(function* () {
     }
 
     const self = { environmentId: report.environmentId, label: report.label, holder };
-    for (const candidate of resumeCandidates({
+    const candidates = resumeCandidates({
       hosts,
       selfEnvironmentId: report.environmentId,
       leases,
       handled: done,
       now,
-    })) {
+      registryBackAt: yield* Ref.get(registryBackAt),
+    });
+    const fleet = candidates.length === 0 ? null : yield* fleetStatus;
+    const reachable = new Set<string>();
+    for (const candidate of candidates) {
+      if (fleet !== null && fleetReachesHost(fleet, candidate.from) === true) {
+        reachable.add(candidate.from.report.label);
+        continue;
+      }
       yield* resumeOne(candidate, self, projectShells).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("cluster: resume failed", {
@@ -400,6 +443,12 @@ const make = Effect.gen(function* () {
           }),
         ),
       );
+    }
+    const kept = [...reachable].toSorted().join(",");
+    if (kept !== "" && kept !== (yield* Ref.getAndSet(keptHosts, kept))) {
+      yield* Effect.logInfo("cluster: silent hosts still answer the fleet; their threads stay", {
+        hosts: [...reachable],
+      });
     }
   });
 
@@ -422,6 +471,7 @@ const make = Effect.gen(function* () {
             const since = yield* Ref.getAndSet(failingSince, null);
             if (since === null) return;
             const now = yield* Clock.currentTimeMillis;
+            yield* Ref.set(registryBackAt, now);
             yield* Effect.logWarning("cluster heartbeat works again", {
               silentForSec: Math.round((now - since) / 1000),
             });

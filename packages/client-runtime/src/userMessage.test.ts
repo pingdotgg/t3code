@@ -312,6 +312,34 @@ describe("resolveUserMessagePresentation", () => {
     ).toEqual({ text: "Why?", attribution: "guest", scheduledTaskId: undefined, guestName: "Sam" });
   });
 
+  it("shows a thread resumed from a lost host as a host switch, with the handoff folded under it", () => {
+    const text =
+      "[Resumed: gerrit-pc stopped answering]\n\nThis thread ran on gerrit-pc. It continues here.";
+    const env = "4ad55cd7-9ddf-46b4-9627-32da1329e188";
+    expect(
+      resolveUserMessagePresentation({
+        id: `cluster-resume-message:${env}:thread-1`,
+        role: "user",
+        text,
+        createdBy: "system",
+      }),
+    ).toEqual({
+      text: "This thread ran on gerrit-pc. It continues here.",
+      attribution: "host-switch",
+      scheduledTaskId: undefined,
+      hostSwitch: { fromLabel: "gerrit-pc", fromEnvironmentId: env, fromThreadId: "thread-1" },
+    });
+    // Resumes from before the id named the environment.
+    expect(
+      resolveUserMessagePresentation({ id: "cluster-resume-message:thread-1", role: "user", text })
+        .hostSwitch,
+    ).toEqual({ fromLabel: "gerrit-pc", fromEnvironmentId: null, fromThreadId: "thread-1" });
+    // The same words from a person or under another id stay a message.
+    expect(
+      resolveUserMessagePresentation({ id: "message-1", role: "user", text }).attribution,
+    ).toBe(null);
+  });
+
   it("attributes older server-sent restart continuations to T3 Code, not another agent", () => {
     const text = "Note: the T3 server restarted.";
     expect(

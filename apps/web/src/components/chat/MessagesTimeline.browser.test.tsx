@@ -1636,6 +1636,29 @@ describe("MessagesTimeline citations", () => {
   });
 });
 
+describe("MessagesTimeline host switches", () => {
+  it("draws a thread resumed from a lost host as a divider with the handoff folded under it", async () => {
+    setup();
+    await using screen = await renderTimeline([
+      message(
+        "[Resumed: gerrit-pc stopped answering]\n\nThis thread ran on gerrit-pc. It continues here.",
+        { createdBy: "system" },
+        "cluster-resume-message:4ad55cd7-9ddf-46b4-9627-32da1329e188:thread-1",
+      ),
+    ]);
+    const divider = screen.button(/^Show handoff/);
+    expect(screen.text()).toContain("Moved from gerrit-pc");
+    expect(screen.text()).toContain("gerrit-pc stopped answering");
+    expect(screen.text()).not.toContain("[Resumed:");
+    expect(divider.getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector("[data-user-message-bubble]")).toBeNull();
+
+    await click(divider);
+    expect(screen.button(/^Hide handoff/).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.text()).toContain("It continues here.");
+  });
+});
+
 describe("MessagesTimeline automation prompts", () => {
   it("folds an automation prompt into a bubble titled by its task", async () => {
     setup({ scheduledTasks: [{ id: TASK_ID, title: "Nightly triage" }] });

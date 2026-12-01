@@ -12,6 +12,8 @@ export function TimelineSystemDivider(props: {
   readonly showDetailSeparator?: boolean;
   readonly wrapDetail?: boolean;
   readonly actionLabel?: string;
+  /** For an action that folds something out under the divider. */
+  readonly expanded?: boolean;
   readonly onAction?: () => void;
 }) {
   const Icon = props.icon;
@@ -56,6 +58,7 @@ export function TimelineSystemDivider(props: {
             <button
               type="button"
               aria-label={props.actionLabel}
+              aria-expanded={props.expanded}
               onClick={props.onAction}
               className={cn(
                 "min-w-0 cursor-pointer rounded-full border border-border/70 bg-background px-2.5 py-1 transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",

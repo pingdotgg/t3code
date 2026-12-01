@@ -85,16 +85,22 @@ export function parseFleetActivity(stdout: string): FleetActivitySnapshot {
 const sameSnapshot = (a: FleetActivitySnapshot, b: FleetActivitySnapshot) =>
   JSON.stringify(a) === JSON.stringify(b);
 
+/** The fleet controller's CLI script; it may not exist on this machine. */
+export const fleetCliPath = Effect.gen(function* () {
+  const path = yield* Path.Path;
+  return (
+    Option.getOrUndefined(yield* Config.String("T3CODE_FLEET_CLI").pipe(Config.option)) ??
+    path.join(NodeOS.homedir(), ".fleet", "app", "src", "cli.ts")
+  );
+});
+
 const make = Effect.gen(function* () {
   const runner = yield* ProcessRunner.ProcessRunner;
   const snapshotRef = yield* SubscriptionRef.make<FleetActivitySnapshot>(EMPTY);
   const listeners = yield* Ref.make(0);
   const failures = yield* Ref.make(0);
   const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const cli =
-    Option.getOrUndefined(yield* Config.String("T3CODE_FLEET_CLI").pipe(Config.option)) ??
-    path.join(NodeOS.homedir(), ".fleet", "app", "src", "cli.ts");
+  const cli = yield* fleetCliPath;
 
   const poll = Effect.gen(function* () {
     if (!(yield* fs.exists(cli))) return;

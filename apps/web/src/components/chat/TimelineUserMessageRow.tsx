@@ -5,7 +5,7 @@ import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
 import {
-  type EnvironmentId,
+  EnvironmentId,
   type MessageId,
   type ScheduledTaskId,
   type ServerProviderSkill,
@@ -41,9 +41,11 @@ import {
   Redo2Icon,
   PencilIcon,
   LinkIcon,
+  ServerIcon,
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
 import { FreshSessionRow, ModelSwitchRow } from "./V2LifecycleRow";
+import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
@@ -291,8 +293,70 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
     />
   ) : resolveUserMessagePresentation(row.message).attribution === "automation" ? (
     <AutomationMessageRow row={row} />
+  ) : resolveUserMessagePresentation(row.message).attribution === "host-switch" ? (
+    <HostSwitchRow row={row} />
   ) : (
     <UserTimelineRow row={row} />
+  );
+}
+
+/**
+ * A thread another host resumed when its own stopped answering: one chat that went on elsewhere,
+ * drawn as a divider. The handoff the agent got folds out under it.
+ */
+function HostSwitchRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+  const ctx = use(TimelineRowCtx);
+  const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
+  const revealRef = findRevealRef(() => setExpanded(true));
+  const { text, hostSwitch } = resolveUserMessagePresentation(row.message);
+  const here = useEnvironment(ctx.activeThreadEnvironmentId)?.label;
+  const fromEnvironmentId = hostSwitch?.fromEnvironmentId
+    ? EnvironmentId.make(hostSwitch.fromEnvironmentId)
+    : null;
+  // Only an environment this client is connected to can open the earlier chat.
+  const fromEnvironment = useEnvironment(fromEnvironmentId);
+  if (hostSwitch === undefined) return null;
+  const from = hostSwitch.fromLabel;
+  const label = here
+    ? gt("Moved from {from} to {here}", { from, here })
+    : gt("Moved from {from}", { from });
+  const bodyMounted = expanded || ctx.findActive;
+  return (
+    <div data-user-message-attribution="host-switch">
+      <TimelineSystemDivider
+        label={label}
+        icon={ServerIcon}
+        detail={gt("{from} stopped answering", { from })}
+        actionLabel={expanded ? gt("Hide handoff") : gt("Show handoff")}
+        expanded={expanded}
+        onAction={() => setExpanded((value) => !value)}
+      />
+      {bodyMounted ? (
+        <div
+          ref={revealRef}
+          hidden={!expanded}
+          className={cn(
+            "mx-auto mb-2 w-full max-w-[80%] rounded-2xl border border-border/70 px-3 py-2 text-sm text-muted-foreground",
+            !ctx.findActive && "max-h-96 overflow-auto",
+          )}
+          data-thread-find-text="true"
+        >
+          <UserMessageBody text={text} skills={ctx.skills} markdownCwd={ctx.markdownCwd} />
+          {fromEnvironmentId !== null && fromEnvironment !== null ? (
+            <div className="mt-2">
+              <InlineButton
+                onClick={() =>
+                  ctx.onOpenThread(ThreadId.make(hostSwitch.fromThreadId), fromEnvironmentId)
+                }
+              >
+                {gt("Open the earlier chat on {from}", { from })}
+              </InlineButton>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
