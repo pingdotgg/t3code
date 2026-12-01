@@ -4,11 +4,13 @@ import {
   ProjectId,
   type ComposerContextRecord,
 } from "@t3tools/contracts";
+import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import type { ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { buildMessageContext } from "~/lib/composerContextRecords";
 import { formatInlineContextReference } from "~/lib/composerContextReferences";
 import { noteContextReference, noteSnapshotRecords, type NoteChipRef } from "~/lib/noteContext";
 import type { ChatImageAttachment } from "~/types";
@@ -85,6 +87,7 @@ function renderChip(
 function renderMessage(
   records: ReadonlyArray<ComposerContextRecord>,
   attachments: ReadonlyArray<ChatImageAttachment> = [],
+  text = copyMarkdown,
 ) {
   const container = document.createElement("div");
   container.style.setProperty("--context-chip-note", "#7a5a00");
@@ -104,7 +107,7 @@ function renderMessage(
               context: { version: 1, records },
               id: MessageId.make("message"),
               role: "user",
-              text: copyMarkdown,
+              text,
               attachments,
               runId: null,
               streaming: false,
@@ -233,6 +236,87 @@ it("shows the thumbnail for a note whose image records took new attachment IDs o
     card.getByRole("img", { name: "Publishing diagram.gif" }).element().querySelector("img"),
   ).toHaveAttribute("src", pixel);
 });
+
+it.each([
+  { chipTitle: "Release checklist", imageName: "release-diagram.gif" },
+  { chipTitle: "Rollback plan", imageName: "rollback-logs.gif" },
+])(
+  "shows only $imageName in the card of $chipTitle when two notes on one server each carry an image",
+  async ({ chipTitle, imageName }) => {
+    const realRef: NoteChipRef = {
+      ...noteRef,
+      environmentId: EnvironmentId.make("0b6f1f0e-4a52-4c1e-9d0f-2f3a6a1c7e55"),
+    };
+    const gif = (attachmentId: string, name: string) => ({
+      attachmentId,
+      name,
+      kind: "image" as const,
+      mimeType: "image/gif",
+      sizeBytes: 43,
+    });
+    const first = noteSnapshotRecords(
+      { ...realRef, key: "release-checklist-for-the-next-widget-version" },
+      {
+        title: "Release checklist",
+        state: preview.state,
+        repository,
+        body,
+        attachments: [gif("draft-1", "release-diagram.gif")],
+      },
+    );
+    const second = noteSnapshotRecords(
+      { ...realRef, key: "rollback-plan-for-the-previous-widget-version" },
+      {
+        title: "Rollback plan",
+        state: preview.state,
+        repository,
+        body,
+        attachments: [gif("draft-2", "rollback-logs.gif")],
+      },
+    );
+    const sent = remapComposerContextAttachments(
+      buildMessageContext({
+        terminalContexts: [],
+        reviewComments: [],
+        previewAnnotations: [],
+        notes: [first, second],
+      }),
+      [{ id: "draft-1" }, { id: "draft-2" }],
+      [{ id: "sent-1" }, { id: "sent-2" }],
+    );
+    const image = (id: string, name: string): ChatImageAttachment => ({
+      id,
+      name,
+      type: "image",
+      mimeType: "image/gif",
+      sizeBytes: 43,
+      previewUrl: pixel,
+    });
+    await using screen = await renderMessage(
+      sent?.records ?? [],
+      [image("sent-1", "diagram.gif"), image("sent-2", "logs.gif")],
+      [first.note, second.note]
+        .map((note) =>
+          formatInlineContextReference({
+            kind: "note",
+            contextId: note.contextId,
+            label: note.label,
+          }),
+        )
+        .join(" "),
+    );
+    using _timers = fakeTimers();
+
+    await focusChip(screen.getByRole("button", { name: `Note, ${chipTitle}` }).element());
+
+    expect(previewPopups()).toHaveLength(1);
+    const card = page.elementLocator(previewPopups()[0]!);
+    expect(card.getByRole("img").elements()).toHaveLength(1);
+    expect(
+      card.getByRole("img", { name: imageName }).element().querySelector("img"),
+    ).toHaveAttribute("src", pixel);
+  },
+);
 
 it("opens the sent preview when keyboard focus reaches the chip and closes when focus leaves", async () => {
   await using screen = await renderChip({ notePreview: preview, noteRecordPresent: true });

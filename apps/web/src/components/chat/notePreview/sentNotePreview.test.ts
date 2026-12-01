@@ -5,9 +5,13 @@ import {
   type IssueSnapshotAttachment,
   type IssueSnapshotResult,
 } from "@t3tools/contracts";
-import { toKindScopedComposerContextId } from "@t3tools/shared/composerContextReferences";
+import {
+  remapComposerContextAttachments,
+  toKindScopedComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
 import { expect, it } from "vite-plus/test";
 
+import { buildMessageContext } from "~/lib/composerContextRecords";
 import { noteSnapshotRecords, type NoteChipRef } from "~/lib/noteContext";
 import type { ChatImageAttachment } from "~/types";
 import { sentNotePreview } from "./sentNotePreview";
@@ -186,6 +190,42 @@ it("gives each note only its own images after the send gives the records new att
     { id: "sent-1", name: "release-diagram.png", previewUrl: "/assets/first" },
   ]);
   expect(preview(second.note, records, images)?.images).toEqual([
+    { id: "sent-2", name: "logs.png", previewUrl: "/assets/second" },
+  ]);
+});
+
+it("gives each note on one server only its own image, with real long ids and the records as a send builds them", () => {
+  const realRef: NoteChipRef = {
+    ...ref,
+    environmentId: EnvironmentId.make("0b6f1f0e-4a52-4c1e-9d0f-2f3a6a1c7e55"),
+  };
+  const first = noteSnapshotRecords(
+    { ...realRef, key: "release-checklist-for-the-next-widget-version" },
+    { ...snapshot, attachments: [diagram] },
+  );
+  const second = noteSnapshotRecords(
+    { ...realRef, key: "rollback-plan-for-the-previous-widget-version" },
+    { ...snapshot, attachments: [logs] },
+  );
+  const sent = remapComposerContextAttachments(
+    buildMessageContext({
+      terminalContexts: [],
+      reviewComments: [],
+      previewAnnotations: [],
+      notes: [first, second],
+    }),
+    [{ id: "diagram" }, { id: "logs" }],
+    [{ id: "sent-1" }, { id: "sent-2" }],
+  );
+  const images = [
+    { ...diagramImage, id: "sent-1", previewUrl: "/assets/first" },
+    { ...diagramImage, id: "sent-2", previewUrl: "/assets/second" },
+  ];
+
+  expect(preview(first.note, sent?.records ?? [], images)?.images).toEqual([
+    { id: "sent-1", name: "release-diagram.png", previewUrl: "/assets/first" },
+  ]);
+  expect(preview(second.note, sent?.records ?? [], images)?.images).toEqual([
     { id: "sent-2", name: "logs.png", previewUrl: "/assets/second" },
   ]);
 });
