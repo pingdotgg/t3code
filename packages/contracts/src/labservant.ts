@@ -25,6 +25,18 @@ const text = TrimmedString.check(Schema.isMaxLength(1024)).pipe(
 export const LabServantCloneProfile = Schema.Literals(["development", "full"]);
 export type LabServantCloneProfile = typeof LabServantCloneProfile.Type;
 
+/** The browser LabServant opens sites in on the server's Mac; `default` is the system's. */
+export const LabServantBrowser = Schema.Literals([
+  "default",
+  "chrome",
+  "safari",
+  "firefox",
+  "arc",
+  "edge",
+  "brave",
+]);
+export type LabServantBrowser = typeof LabServantBrowser.Type;
+
 /** Machine settings for LabServant. Paths have no default: they come only from the user. */
 export const LabServantSettings = Schema.Struct({
   enabled: flag(false),
@@ -38,6 +50,7 @@ export const LabServantSettings = Schema.Struct({
   adminUser: text,
   startAfterCreate: flag(false),
   notifyOnJobEnd: flag(true),
+  browser: LabServantBrowser.pipe(Schema.withDecodingDefault(Effect.succeed("default" as const))),
 });
 export type LabServantSettings = typeof LabServantSettings.Type;
 
@@ -51,6 +64,7 @@ export const LabServantSettingsPatch = Schema.Struct({
   adminUser: Schema.optionalKey(TrimmedString.check(Schema.isMaxLength(1024))),
   startAfterCreate: Schema.optionalKey(Schema.Boolean),
   notifyOnJobEnd: Schema.optionalKey(Schema.Boolean),
+  browser: Schema.optionalKey(LabServantBrowser),
 });
 export type LabServantSettingsPatch = typeof LabServantSettingsPatch.Type;
 
@@ -399,6 +413,8 @@ export const LabServantAction = Schema.Union([
   }),
   Schema.TaggedStruct("loginLink", { environmentId }),
   Schema.TaggedStruct("openOnHost", { target: LabServantTarget, app: LabServantHostApp }),
+  /** Opens the environment's site, or a signed login page, in the preferred browser on the host. */
+  Schema.TaggedStruct("openInBrowser", { environmentId, login: Schema.Boolean }),
   Schema.TaggedStruct("source.update", {}),
   Schema.TaggedStruct("health.refresh", { environmentId: Schema.optionalKey(environmentId) }),
   Schema.TaggedStruct("job.stop", { jobId: Schema.String }),
@@ -681,7 +697,7 @@ const LABSERVANT_REFUSAL_MESSAGES: Record<LabServantRefusalReason, string> = {
   "owned-elsewhere": "Another T3 Code server is managing LabServant on this machine.",
   "approval-declined": "The user declined this action.",
   "approval-unavailable":
-    "This action needs the user's approval. Ask the user to run it from the LabServant page.",
+    "This action needs the user's approval. Ask the user to run it from the LabServant panel.",
   "source-not-ready":
     "The source checkout didn't finish updating. Run Update source before creating environments.",
   "state-unreadable": "LabServant's state file can't be read. Restore it before continuing.",
@@ -705,7 +721,7 @@ const LABSERVANT_REFUSAL_MESSAGES: Record<LabServantRefusalReason, string> = {
   "dev-running-elsewhere":
     "A dev stack for this checkout is already running from a terminal. Stop it there or from Health first.",
   "outside-project":
-    "This thread's project isn't that LabServant checkout. Use the LabServant page or a thread in that checkout.",
+    "This thread's project isn't that LabServant checkout. Use the LabServant panel or a thread in that checkout.",
   "client-unavailable": "Choose a client with an existing local database.",
   "not-enough-space": "Not enough free disk space for the database copy and checkout.",
   "name-taken":

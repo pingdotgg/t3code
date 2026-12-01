@@ -1,26 +1,39 @@
 import {
   LABSERVANT_SOURCE_TARGET,
+  type LabServantBrowser,
   type LabServantError,
   type LabServantHostApp,
   LabServantRefusal,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
 import * as LabServantCore from "./LabServantCore.ts";
 import * as LabServantExec from "./LabServantExec.ts";
 import * as LabServantSettings from "./LabServantSettings.ts";
 
-/** Opens Finder or TablePlus on the server's machine; `unavailable-on-machine` elsewhere. */
+/** Opens Finder, TablePlus or a browser on the server's Mac; `unavailable-on-machine` elsewhere. */
 export class LabServantHost extends Context.Service<
   LabServantHost,
   {
     readonly open: (target: string, app: LabServantHostApp) => Effect.Effect<void, LabServantError>;
+    /** Opens a URL LabServant made itself in the preferred browser. */
+    readonly browse: (url: string) => Effect.Effect<void, LabServantError>;
   }
 >()("t3/labservant/LabServantHost") {}
 
 const OPEN_TIMEOUT = "20 seconds";
+
+const BROWSER_APPS: Record<Exclude<LabServantBrowser, "default">, string> = {
+  chrome: "Google Chrome",
+  safari: "Safari",
+  firefox: "Firefox",
+  arc: "Arc",
+  edge: "Microsoft Edge",
+  brave: "Brave Browser",
+};
 
 /** TablePlus opens a connection from a URL; the name and colour tell checkouts apart. */
 function tablePlusUrl(input: {
@@ -39,6 +52,7 @@ const make = Effect.gen(function* () {
   const core = yield* LabServantCore.LabServantCore;
   const exec = yield* LabServantExec.LabServantExec;
   const settings = yield* LabServantSettings.LabServantSettings;
+  const fileSystem = yield* FileSystem.FileSystem;
 
   const open = Effect.fn("LabServantHost.open")(function* (target: string, app: LabServantHostApp) {
     yield* Effect.annotateCurrentSpan("labservant.host_app", app);
@@ -64,7 +78,30 @@ const make = Effect.gen(function* () {
     yield* exec.run(["open", "-a", "TablePlus", url], { cwd: path, timeout: OPEN_TIMEOUT });
   });
 
-  return LabServantHost.of({ open });
+  const browse = Effect.fn("LabServantHost.browse")(function* (url: string) {
+    const capabilities = yield* settings.capabilities;
+    if (!capabilities.finder)
+      return yield* new LabServantRefusal({ reason: "unavailable-on-machine" });
+    const resolved = yield* settings.current;
+    const browser = resolved.enabled ? resolved.prefs.browser : "default";
+    yield* Effect.annotateCurrentSpan("labservant.browser", browser);
+    if (browser === "default") {
+      yield* exec.run(["open", url], { cwd: "/", timeout: OPEN_TIMEOUT });
+      return;
+    }
+    const app = BROWSER_APPS[browser];
+    const installed = yield* fileSystem
+      .exists(`/Applications/${app}.app`)
+      .pipe(Effect.orElseSucceed(() => false));
+    if (!installed)
+      return yield* new LabServantRefusal({
+        reason: "unavailable-on-machine",
+        detail: `${app} isn't installed on this Mac. Choose another browser in LabServant preferences.`,
+      });
+    yield* exec.run(["open", "-a", app, url], { cwd: "/", timeout: OPEN_TIMEOUT });
+  });
+
+  return LabServantHost.of({ open, browse });
 });
 
 export const layer = Layer.effect(LabServantHost, make);

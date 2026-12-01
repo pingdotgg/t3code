@@ -304,10 +304,17 @@ const LabServantLoginLinkTool = tool("login_link", {
   success: Schema.Struct({ url: Schema.String }),
 });
 
+export const LabServantOpenDestination = Schema.Literals([
+  ...LabServantHostApp.literals,
+  "site",
+  "login",
+]);
+
 const LabServantOpenOnHostTool = tool("open_on_host", {
   title: "Open on the host",
-  description: "Opens the checkout in Finder or the database in TablePlus on the server's machine.",
-  parameters: { environment: target, app: LabServantHostApp },
+  description:
+    "Opens on the server's Mac. Use finder for the checkout, tableplus for its database, site for the linked site or login for a signed login page. The site and login page open in the preferred browser and require an environment.",
+  parameters: { environment: target, app: LabServantOpenDestination },
   success: LabServantActionResult,
 });
 

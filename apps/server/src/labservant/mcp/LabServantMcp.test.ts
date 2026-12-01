@@ -185,6 +185,8 @@ const makeFacade = Effect.fn("test.makeFacade")(function* () {
             });
         }
         yield* Ref.update(acted, (actions) => [...actions, action]);
+        if (action._tag === "openInBrowser" || action._tag === "openOnHost")
+          return { _tag: "done" as const };
         return { _tag: "job" as const, job: job(target(action)) };
       }),
   });
@@ -347,6 +349,47 @@ const makeHarness = Effect.fn("test.makeLabServantMcpHarness")(function* () {
 const REMOVE_GHENT = { environment: "ghent", confirm: "labservant.ghent" } as const;
 
 describe("labservant MCP tools", () => {
+  it.effect("opens the requested browser page and respects checkout access", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const ghent = threadScope("ghent");
+      for (const app of ["site", "login"] as const) {
+        expect(
+          yield* harness.call("open_on_host", { environment: "ghent", app }, ghent),
+        ).toMatchObject({
+          failed: false,
+          result: { _tag: "done" },
+        });
+      }
+      expect(
+        harness.refusal(
+          yield* harness.call("open_on_host", { environment: "kyoto", app: "login" }, ghent),
+        ),
+      ).toBe("outside-project");
+      expect(
+        harness.refusal(
+          yield* harness.call(
+            "open_on_host",
+            { environment: "source", app: "site" },
+            clientScope(),
+          ),
+        ),
+      ).toBe("not-found");
+      expect(
+        yield* harness.call(
+          "open_on_host",
+          { environment: "source", app: "finder" },
+          clientScope(),
+        ),
+      ).toMatchObject({ failed: false, result: { _tag: "done" } });
+      expect(yield* Ref.get(harness.acted)).toEqual([
+        { _tag: "openInBrowser", environmentId: "id-ghent", login: false },
+        { _tag: "openInBrowser", environmentId: "id-ghent", login: true },
+        { _tag: "openOnHost", target: "source", app: "finder" },
+      ]);
+    }).pipe(Effect.provide(McpProviderSessions.layer)),
+  );
+
   it.effect("refuse a thread whose project is no environment, and other targets than its own", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();

@@ -501,11 +501,19 @@ export const layer = McpToolAccess.toLayer(
           Effect.map(({ url }) => ({ url })),
         ),
       ),
-      open_on_host: McpToolAccess.reads(({ environment, app }) =>
-        targetOf(environment).pipe(
-          Effect.flatMap(({ caller, target }) => act(caller, { _tag: "openOnHost", target, app })),
-        ),
-      ),
+      open_on_host: McpToolAccess.reads(({ environment, app }) => {
+        const inBrowser = app === "site" || app === "login";
+        return targetOf(environment, { environmentOnly: inBrowser }).pipe(
+          Effect.flatMap(({ caller, target }) =>
+            act(
+              caller,
+              inBrowser
+                ? { _tag: "openInBrowser", environmentId: target, login: app === "login" }
+                : { _tag: "openOnHost", target, app },
+            ),
+          ),
+        );
+      }),
       job_stop: McpToolAccess.reads(({ jobId }) =>
         jobOf(jobId).pipe(
           Effect.flatMap(({ caller, job }) => actJob(caller, { _tag: "job.stop", jobId: job.id })),
