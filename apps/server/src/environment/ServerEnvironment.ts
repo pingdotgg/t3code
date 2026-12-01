@@ -366,7 +366,7 @@ export const make = Effect.gen(function* () {
     serverConfig.devUrl !== undefined &&
     (yield* Config.option(Config.String(SLACK_FIXTURE_ENV)).pipe(
       Effect.map((fixture) => Option.flatMap(fixture, decodeSlackFixture).pipe(Option.isSome)),
-      Effect.catch(() => Effect.succeed(false)),
+      Effect.orElseSucceed(() => false),
     ));
   // Settings are read from the requesting fiber: this layer is built before the settings service
   // exists in server.ts, so a build-time lookup would never see it.
