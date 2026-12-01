@@ -1057,6 +1057,9 @@ const HOLDS_SOMEONE: Record<string, string> = {
   kin_doc_jobs: "agent_id answered_author_id asked_by_person_id",
   kin_doc_versions: "actor_id answered_author_id",
   kin_events: "agent_id held_by",
+  // Who made a change to a file stays its record, so Activity and Undo stay true after they leave.
+  kin_file_changes: "actor_id for_person_id",
+  kin_files: "changed_by_id trashed_by_id",
   kin_floor_grants: "agent_id",
   kin_floor_notices: "agent_id",
   kin_floor_runs: "opened_by",
