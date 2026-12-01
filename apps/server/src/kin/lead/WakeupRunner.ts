@@ -2952,6 +2952,9 @@ const make = Effect.gen(function* () {
                   beside = undefined;
                   stats = null;
                 }
+                // A summary saved while this wake waited for the chat goes with it, once: today
+                // this wake resets the chat, so the session it summarized is not offered again.
+                if (summarized) yield* sessionContext?.forget(parentThread) ?? Effect.void;
                 yield* Effect.logInfo("Kin outside wake", {
                   wakeupId,
                   mode: sent === "fork" ? "fork" : "throwaway",

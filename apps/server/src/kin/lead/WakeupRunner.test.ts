@@ -5015,6 +5015,150 @@ describe("WakeupRunner", () => {
     },
   );
 
+  it.effect(
+    "a summary written while an outside wake waits for the chat goes out no more often than today",
+    () => {
+      const fixture = outsideFixture();
+      const road = (fork: boolean) => {
+        let sessions: KinSessionContext["Service"];
+        let waiting: Deferred.Deferred<void> | undefined;
+        // The real session context; its lock tells the probe when a wake starts waiting for the chat.
+        const context = Layer.effect(
+          KinSessionContext,
+          KinSessionContext.pipe(
+            Effect.map((ctx) => ({
+              ...ctx,
+              withMaintenance: <A, E, R>(thread: ThreadId, effect: Effect.Effect<A, E, R>) =>
+                waiting === undefined
+                  ? ctx.withMaintenance(thread, effect)
+                  : Deferred.succeed(waiting, undefined).pipe(
+                      Effect.andThen(ctx.withMaintenance(thread, effect)),
+                    ),
+            })),
+          ),
+        ).pipe(Layer.provide(KinSessionContext.layer), Layer.provide(presentFixtureSession));
+        const text = (threadId: ThreadId) =>
+          Effect.gen(function* () {
+            const projection =
+              yield* (yield* ThreadManagement.ThreadManagementService).getThreadProjection(
+                threadId,
+              );
+            return carriedSend(projection).text ?? "";
+          });
+        return Effect.gen(function* () {
+          const sql = yield* seedCarry;
+          fixture.use(sql);
+          sessions = yield* KinSessionContext;
+          yield* wake("tidewater-first");
+          yield* wake("tidewater-work");
+          yield* sql`UPDATE kin_wakeups SET carry_json = json_set(carry_json, '$.missed', json('false'))
+            WHERE kind = 'turn'`;
+          const [first] = yield* carryRows;
+          yield* sql`UPDATE kin_wakeups SET cache_measurement = '{"read":30000,"written":3000}'
+            WHERE wakeup_id = ${first!.wakeupId}`;
+          const [seen] = yield* sql<{ wakeupId: string }>`SELECT wakeup_id AS "wakeupId"
+            FROM kin_session_seen`;
+          const [latest] = yield* sql<{ last: number }>`SELECT last_request_at AS last
+            FROM kin_wakeups WHERE wakeup_id = ${seen!.wakeupId}`;
+          yield* sql`INSERT INTO kin_cache_parts VALUES ('fixed-part', ${orgId}, 'owner', ${agentId},
+            ${selection.model}, ${latest!.last}, ${latest!.last})`;
+          yield* sql`UPDATE kin_wakeups SET context_tokens = 46000, cache_part = 'fixed-part'
+            WHERE wakeup_id = ${seen!.wakeupId}`;
+          const services = yield* Effect.context<
+            KinEventQueue.KinEventQueue | WakeupRunner.WakeupRunner
+          >();
+          yield* TestClock.adjust("52 minutes");
+          let joinOutside: Effect.Effect<void> = Effect.void;
+          let requests = 0;
+          yield* SessionCompaction.check({
+            now: Clock.currentTimeMillis,
+            settings: (yield* ServerSettings.ServerSettingsService).getSettings,
+            roster: () => "a".repeat(64),
+            request: Effect.fn("test.compact")(function* (_candidate, _session, stillDue) {
+              if (!(yield* stillDue)) return { status: "skipped" as const };
+              requests++;
+              // The request is in flight: an outside wake is claimed, picks its road, then waits
+              // for the chat's lock, which compaction holds until it has saved the summary.
+              const reached = yield* Deferred.make<void>();
+              waiting = reached;
+              const outside = yield* Effect.gen(function* () {
+                yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside-one"));
+                return yield* run();
+              }).pipe(Effect.provideContext(services), Effect.orDie);
+              joinOutside = Fiber.join(outside).pipe(Effect.asVoid, Effect.orDie);
+              yield* Deferred.await(reached);
+              waiting = undefined;
+              return {
+                status: "completed" as const,
+                summary: "PROBE-SUMMARY dispatch has an open rate question.",
+                usage: { read: 46000, written: 34, input: 5, output: 310, cost: 0.012 },
+              };
+            }),
+          });
+          yield* joinOutside;
+          const outsideRow = (yield* carryRows).findLast((one) => one.threadId !== null)!;
+          const outsideText = yield* text(outsideRow.threadId);
+          yield* sql`UPDATE kin_wakeups SET carry_json = json_set(carry_json, '$.missed', json('false'))
+            WHERE kind = 'turn'`;
+          yield* TestClock.adjust("2 minutes");
+          yield* wake("tidewater-after");
+          const nextRow = (yield* carryRows).findLast((one) => one.threadId !== null)!;
+          const nextText = yield* text(nextRow.threadId);
+          return {
+            requests,
+            forked: outsideRow.threadId.startsWith(forkPrefix),
+            outside: {
+              sent: outsideRow.sent,
+              reason: outsideRow.reason,
+              summary: outsideText.includes("PROBE-SUMMARY"),
+            },
+            next: {
+              sent: nextRow.sent,
+              reason: nextRow.reason,
+              summary: nextText.includes("PROBE-SUMMARY"),
+            },
+          };
+        }).pipe(
+          Effect.provide(
+            harnessWith(
+              {
+                prepare: fixture.prepare,
+                settings: { kinSessionCarry: true, kinSessionFork: fork, kinSessionUpkeep: true },
+                toolOutputs: [{ tool: "memory_search", output: "Invented record key W-6" }],
+                beforeTurn: ({ threadId }) => readCarryHook(threadId, sessions).pipe(Effect.asVoid),
+              },
+              Layer.mergeAll(
+                context,
+                Layer.succeed(KinBoot, "fixture-boot"),
+                Layer.mock(KinAgentSessions)({
+                  recordToolList: () => {},
+                  lastToolList: () => "a".repeat(64),
+                }),
+                Layer.mock(KinWorkspace)({ recipes: () => Effect.succeed([]) }),
+              ),
+            ),
+          ),
+          provideDeterministicTestRuntime,
+        );
+      };
+      return Effect.gen(function* () {
+        const today = yield* road(false);
+        const forked = yield* road(true);
+        const all = JSON.stringify({ today, forked });
+        assert.isFalse(today.forked, all);
+        assert.isTrue(forked.forked, all);
+        assert.strictEqual(today.requests, 1, all);
+        assert.strictEqual(forked.requests, 1, all);
+        // Today the summary goes once, with the outside wake; the outside read then resets the chat.
+        assert.deepStrictEqual(
+          [forked.outside.summary, forked.next.summary],
+          [today.outside.summary, today.next.summary],
+          all,
+        );
+      });
+    },
+  );
+
   it.effect.each(["a person's wake", "an outside wake"] as const)(
     "%s after a throwaway outside wake, once the parent is cold, costs no more than today",
     (late) => {
