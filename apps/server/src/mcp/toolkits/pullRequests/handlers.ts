@@ -6,6 +6,7 @@ import {
   PullRequestListCursors,
   type PullRequestRef,
   type PullRequestReviewCommentDraft,
+  type PullRequestReviewPosition,
   type PullRequestCheck,
   type PullRequestReviewThread,
   type OrchestrationProjectShell,
@@ -124,8 +125,17 @@ const listCursors = {
 /** Keeps one conversation page near the size of a capped CI log. */
 const CONVERSATION_PAGE_CHARS = 32_000;
 const THREAD_COMMENT_PAGES = 4;
-/** Diff pages searched for review comment lines; a PR past this is too big to review by line. */
-const REVIEW_DIFF_PAGES = 10;
+/** A host that checks lines itself reads only each line and its side, not how the diff changed it. */
+function lineCheckedDraft(comment: ReviewLineComment): PullRequestReviewCommentDraft {
+  const at = (line: ReviewLineComment["line"]): PullRequestReviewPosition =>
+    comment.side === "old" ? { kind: "deleted", oldLine: line } : { kind: "added", newLine: line };
+  return {
+    path: comment.path,
+    position: at(comment.line),
+    ...(comment.startLine === undefined ? {} : { startPosition: at(comment.startLine) }),
+    body: comment.body,
+  };
+}
 
 function conversationPage(
   activity: PullRequestActivity,
@@ -616,8 +626,12 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  /** Line comments placed by the PR's diff, which says whether each line was added, removed, or kept. */
-  const reviewComments = Effect.fn("PullRequestsToolkit.reviewComments")(function* (
+  /**
+   * Places each comment by the PR's diff, which says whether its line was added, removed, or
+   * kept. Reads pages until every comment is placed or the diff ends; `missing` names a line it
+   * never showed.
+   */
+  const placeComments = Effect.fn("PullRequestsToolkit.placeComments")(function* (
     ref: PullRequestRef,
     comments: ReadonlyArray<ReviewLineComment>,
   ) {
@@ -626,7 +640,7 @@ const make = Effect.gen(function* () {
     const lineShown = new Set<ReviewLineComment>();
     const unplaced = () => comments.filter((comment) => !placed.has(comment));
     let cursor: string | undefined;
-    for (let page = 0; page < REVIEW_DIFF_PAGES && unplaced().length > 0; page += 1) {
+    while (unplaced().length > 0) {
       const diff = yield* pullRequests
         .diff({ ...ref, ...(cursor === undefined ? {} : { cursor }) })
         .pipe(Effect.mapError(forgeFailure));
@@ -647,20 +661,22 @@ const make = Effect.gen(function* () {
           body: comment.body,
         });
       }
-      if (diff.nextCursor === null) break;
+      if (diff.nextCursor === null || diff.nextCursor === cursor) break;
       cursor = diff.nextCursor;
     }
-    const missing = unplaced()[0];
-    if (missing !== undefined) {
-      const missingLine =
-        missing.startLine !== undefined && lineShown.has(missing)
-          ? missing.startLine
-          : missing.line;
-      return yield* new PullRequestForgeError({
-        detail: `${missing.path} line ${missingLine} (${missing.side ?? "new"} side) is not in this PR's diff. Comment on a changed line or one shown around it.`,
-      });
+    const unplacedComment = unplaced()[0];
+    if (unplacedComment === undefined) {
+      return { drafts: comments.map((comment) => placed.get(comment)!), missing: undefined };
     }
-    return comments.map((comment) => placed.get(comment)!);
+    const { path, side = "new", startLine, line } = unplacedComment;
+    const missingLine =
+      startLine !== undefined && lineShown.has(unplacedComment) ? startLine : line;
+    return {
+      drafts: undefined,
+      missing: new PullRequestForgeError({
+        detail: `${path} line ${missingLine} (${side} side) is not in this PR's diff. Comment on a changed line or one shown around it.`,
+      }),
+    };
   });
 
   /** The thread's checkout, its project, and the PR the input names (default: the branch's). */
@@ -1450,7 +1466,13 @@ const make = Effect.gen(function* () {
           });
         }
         const { target, ref } = yield* locate(input);
-        const comments = yield* reviewComments(ref, input.comments ?? []);
+        const lineComments = input.comments ?? [];
+        // The diff takes a request per page, so skip it when the host checks lines itself.
+        const hostChecksLines =
+          lineComments.length > 0 && (yield* pullRequests.checksReviewLines(ref));
+        const placed = hostChecksLines ? undefined : yield* placeComments(ref, lineComments);
+        if (placed?.missing !== undefined) return yield* placed.missing;
+        const comments = placed?.drafts ?? lineComments.map(lineCheckedDraft);
         yield* pullRequests
           .submitReview({
             ...ref,
@@ -1461,7 +1483,20 @@ const make = Effect.gen(function* () {
               ? {}
               : { expectedHeadSha: input.expectedHeadSha }),
           })
-          .pipe(Effect.mapError(forgeFailure));
+          .pipe(
+            Effect.mapError(forgeFailure),
+            // The host's refusal may not say which line it rejected, so the diff names it.
+            Effect.catch((error) =>
+              hostChecksLines
+                ? placeComments(ref, lineComments).pipe(
+                    Effect.option,
+                    Effect.flatMap((placed) =>
+                      Effect.fail(Option.getOrUndefined(placed)?.missing ?? error),
+                    ),
+                  )
+                : Effect.fail(error),
+            ),
+          );
         return identityOf(target);
       }),
     ),
