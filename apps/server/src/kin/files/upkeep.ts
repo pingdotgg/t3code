@@ -16,14 +16,8 @@ import type { SqlError } from "effect/sql/SqlError";
 import { resolveAttachmentPathById } from "../../attachmentStore.ts";
 import { CHARACTER_ORIGIN } from "../work/docs.ts";
 import { iso, sensitiveNow } from "../work/recordRows.ts";
-import {
-  asChatError,
-  type Audience,
-  disk,
-  type FilesActor,
-  type FilesCore,
-  roleRecord,
-} from "./core.ts";
+import { asChatError, disk, type FilesCore } from "./core.ts";
+import { type Audience, type FilesActor, roleRecord } from "./visibility.ts";
 import { checkName, fileNameOf, nameKey } from "./names.ts";
 
 /**
@@ -393,21 +387,5 @@ export const withUpkeep = (core: FilesCore) => {
       Effect.repeat(Schedule.spaced(SWEEP_EVERY)),
       Effect.asVoid,
     );
-  /** For Docs: mirror a doc after its write commits, never holding the write on the disk. */
-  const mirror = {
-    written: Effect.fn("KinDocMirror.written")((orgId: KinOrgId, recordId: string) =>
-      sql.afterCommit(
-        syncDoc(orgId, recordId).pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Kin couldn't mirror a doc into Files.", cause),
-          ),
-          Effect.provideService(SqlClient.SqlClient, sql),
-          Effect.forkDetach,
-          Effect.asVoid,
-        ),
-      ),
-    ),
-  };
-
-  return { ...core, folderFor, syncDoc, syncDocs, sweep, keepSwept, mirror };
+  return { ...core, folderFor, syncDoc, syncDocs, sweep, keepSwept };
 };

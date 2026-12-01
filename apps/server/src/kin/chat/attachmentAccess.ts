@@ -14,6 +14,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { normalizeAttachmentRelativePath } from "../../attachmentPaths.ts";
 import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../../auth/SessionStore.ts";
+import { copyReadable } from "../files/visibility.ts";
 import { logoFile } from "../gendocs/brand.ts";
 import { KinServer } from "../KinServer.ts";
 import { readProfile } from "../work/companyProfile.ts";
@@ -82,6 +83,19 @@ export const authorizeAttachmentRead = Effect.fn("Kin.authorizeAttachmentRead")(
                   Option.isNone(sql)
                     ? Effect.succeed(false)
                     : commentFileReadable(people, fileId).pipe(
+                        Effect.provideService(SqlClient.SqlClient, sql.value),
+                      ),
+              ),
+              // A file in Files opens for whoever may open it there, by its restore copy.
+              Effect.filterOrElse(
+                (readable) => readable || Option.isNone(sql),
+                () =>
+                  Option.isNone(sql)
+                    ? Effect.succeed(false)
+                    : Effect.forEach(people, (person) =>
+                        copyReadable(person.orgId, person.personId, fileId),
+                      ).pipe(
+                        Effect.map((each) => each.some(Boolean)),
                         Effect.provideService(SqlClient.SqlClient, sql.value),
                       ),
               ),

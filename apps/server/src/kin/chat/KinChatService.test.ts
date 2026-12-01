@@ -79,6 +79,7 @@ import * as RefreshHub from "./KinRefreshHub.ts";
 import * as Repository from "./KinChatRepository.ts";
 import * as Identity from "./KinIdentity.ts";
 import * as Service from "./KinChatService.ts";
+import { withLinks } from "./messageLinks.ts";
 import * as VisualHosts from "./KinVisualHosts.ts";
 import * as Presence from "../reply/KinPresence.ts";
 import * as ChatWake from "../lead/ChatWake.ts";
@@ -794,6 +795,29 @@ describe("KinChatService", () => {
             'read', ${billPhotoPreviewId(file)})`;
       assert.strictEqual(yield* read(session, membersFile), "served");
       assert.strictEqual(yield* read(memberSession, ownersFile), "refused");
+      // A file in Files opens by its restore copy for whoever may open it there, and no one else.
+      yield* sql`UPDATE kin_people SET sees_docs = 1 WHERE person_id = ${memberId}`;
+      yield* sql`INSERT INTO kin_files (org_id, file_id, serial, kind, parent_id, name, name_key,
+          audience, sha256, created_at, changed_at, changed_by_kind)
+        VALUES (${person.orgId}, 'F-1', 1, 'folder', NULL, '', '', 'team', NULL, 0, 0, 'system'),
+          (${person.orgId}, 'F-2', 2, 'folder', 'F-1', 'Money', 'money', 'owners', NULL, 0, 0, 'system'),
+          (${person.orgId}, 'F-3', 3, 'file', 'F-1', 'Brief.txt', 'brief.txt', NULL, 'team-sha', 0, 0, 'system'),
+          (${person.orgId}, 'F-4', 4, 'file', 'F-2', 'Pay.txt', 'pay.txt', NULL, 'money-sha', 0, 0, 'system')`;
+      const teamCopy = "kin-chat-33333333-3333-4333-8333-333333333333-txt";
+      const moneyCopy = "kin-chat-44444444-4444-4444-8444-444444444444-txt";
+      yield* sql`INSERT INTO kin_file_copies (org_id, sha256, attachment_id, bytes, made_at)
+        VALUES (${person.orgId}, 'team-sha', ${teamCopy}, 1, 0),
+          (${person.orgId}, 'money-sha', ${moneyCopy}, 1, 0)`;
+      assert.deepStrictEqual(
+        [
+          yield* read(memberSession, teamCopy),
+          yield* read(memberSession, moneyCopy),
+          yield* read(session, moneyCopy),
+        ],
+        ["served", "refused", "served"],
+      );
+      yield* sql`UPDATE kin_files SET trashed_at = 1, trashed_by_kind = 'system' WHERE file_id = 'F-3'`;
+      assert.strictEqual(yield* read(memberSession, teamCopy), "refused");
       const preview = billPhotoPreviewId(ownersFile)!;
       assert.strictEqual(yield* read(session, preview), "served");
       yield* sql`WITH RECURSIVE history(n) AS (
@@ -956,6 +980,105 @@ describe("KinChatService", () => {
       assert.strictEqual(yield* read(memberSession, before), "refused");
       assert.strictEqual(yield* read(memberSession, after), "served");
       assert.strictEqual(yield* read(session, before), "served");
+    }).pipe(Effect.provide(attachmentLayer)),
+  );
+
+  it.effect("a mention keeps the file's id alone, and each reader sees the file as they may", () =>
+    Effect.gen(function* () {
+      const { repo, service, identity, person, chat } = yield* seed();
+      const sql = yield* SqlClient.SqlClient;
+      const memberId = KinPersonId.make("zoya");
+      yield* repo.insertPerson({
+        orgId: person.orgId,
+        personId: memberId,
+        handle: "zoya",
+        displayName: "Zoya",
+        githubLogin: null,
+        createdAt: timestamp,
+      });
+      yield* sql`UPDATE kin_people SET sees_docs = 1 WHERE person_id = ${memberId}`;
+      const memberSession = {
+        ...session,
+        sessionId: AuthSessionId.make("member-session"),
+        scopes: [AuthKinChatScope],
+      };
+      yield* sql`INSERT INTO kin_session_bindings (session_id, org_id, person_id, bound_at)
+        VALUES (${memberSession.sessionId}, ${person.orgId}, ${memberId}, 0)`;
+      const members = yield* identity.resolve(memberSession);
+      yield* sql`INSERT INTO kin_files (org_id, file_id, serial, kind, parent_id, name, name_key,
+          audience, created_at, changed_at, changed_by_kind)
+        VALUES (${person.orgId}, 'F-1', 1, 'folder', NULL, '', '', 'team', 0, 0, 'system'),
+          (${person.orgId}, 'F-2', 2, 'folder', 'F-1', 'Company', 'company', 'team', 0, 0, 'system'),
+          (${person.orgId}, 'F-3', 3, 'folder', 'F-1', 'Money', 'money', 'owners', 0, 0, 'system'),
+          (${person.orgId}, 'F-4', 4, 'file', 'F-2', 'Brief.md', 'brief.md', NULL, 0, 0, 'system'),
+          (${person.orgId}, 'F-5', 5, 'file', 'F-3', 'Q1 layoffs.md', 'q1 layoffs.md', NULL, 0, 0, 'system')`;
+      const sent = yield* service.send(person, {
+        chatId: chat.chatId,
+        clientMessageId: "files",
+        body: "",
+        fileRefs: [{ id: "F-4" }, { id: "F-5" }],
+        uploader: TEST_UPLOAD_OWNER,
+      });
+      // Stored as ids only: no name, no place, no bytes.
+      assert.deepStrictEqual(
+        yield* sql`SELECT file_refs_json AS refs FROM kin_messages WHERE message_id = ${sent.messageId}`,
+        [{ refs: '[{"id":"F-4"},{"id":"F-5"}]' }],
+      );
+      const drawn = (reader: KinPersonId) =>
+        withLinks(person.orgId, { _tag: "person", personId: reader }, [sent]).pipe(
+          Effect.map((messages) => messages[0]!.files),
+        );
+      assert.deepStrictEqual(yield* drawn(person.personId), [
+        { _tag: "open", id: "F-4", name: "Brief.md", path: "Company", kind: "file" },
+        { _tag: "open", id: "F-5", name: "Q1 layoffs.md", path: "Money", kind: "file" },
+      ]);
+      assert.deepStrictEqual(yield* drawn(memberId), [
+        { _tag: "open", id: "F-4", name: "Brief.md", path: "Company", kind: "file" },
+        { _tag: "locked", id: "F-5" },
+      ]);
+      // A move shows live in every chip; an agent reads the ids, resolved later with its own reach.
+      yield* sql`UPDATE kin_files SET parent_id = 'F-3' WHERE file_id = 'F-4'`;
+      assert.deepStrictEqual((yield* drawn(memberId))?.[0], { _tag: "locked", id: "F-4" });
+      const forAgent = yield* withLinks(
+        person.orgId,
+        { _tag: "agent", agentId: KinAgentId.make("lead") },
+        [sent],
+      );
+      assert.deepStrictEqual(
+        [forAgent[0]!.fileRefs, forAgent[0]!.files],
+        [[{ id: "F-4" }, { id: "F-5" }], undefined],
+      );
+      // Nobody mentions a file they can't open; it reads the same as one that isn't there.
+      const ownAgent = KinAgentId.make("zoya-lead");
+      yield* repo.insertAgent({
+        orgId: person.orgId,
+        agentId: ownAgent,
+        ownerPersonId: memberId,
+        displayName: "Zoya lead",
+        role: "lead",
+        createdAt: timestamp,
+      });
+      const own = yield* service.createDirect(members, { orgId: person.orgId, agentId: ownAgent });
+      for (const id of ["F-5", "F-999"])
+        assert.deepStrictEqual(
+          yield* service
+            .send(members, {
+              chatId: own.chatId,
+              clientMessageId: `mention-${id}`,
+              body: "Look",
+              fileRefs: [{ id }],
+              uploader: TEST_UPLOAD_OWNER,
+            })
+            .pipe(
+              Effect.flip,
+              Effect.map((error) => [
+                error._tag,
+                "reason" in error ? error.reason : undefined,
+                error.message,
+              ]),
+            ),
+          ["KinChatError", "not_found", "Kin couldn't find one of those files."],
+        );
     }).pipe(Effect.provide(attachmentLayer)),
   );
 

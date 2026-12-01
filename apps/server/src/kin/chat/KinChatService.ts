@@ -34,6 +34,7 @@ import {
   KIN_MAIL_RULE_CARD_TYPE,
   KIN_MAIL_RULE_CARD_ACTIONS,
   KinMailRuleCardState,
+  type KinMessageFileRef,
   type KinMessageRefInput,
   KIN_SOCIAL_PACK_CARD,
   KIN_SOCIAL_WEEK_CARD,
@@ -142,6 +143,7 @@ import { KinRefreshHub, KinRefreshObserver, KinWorkRefresh } from "./KinRefreshH
 import { replaceSystemNotice } from "./systemNotice.ts";
 import { docsForViewer } from "./privateDocs.ts";
 import { previewRow } from "./chatRowPreview.ts";
+import { chips as fileChips } from "../files/visibility.ts";
 import { withLinks } from "./messageLinks.ts";
 import * as Hub from "./KinChatHub.ts";
 import { KinPresence, syncQueued } from "../reply/KinPresence.ts";
@@ -1470,6 +1472,7 @@ const make = Effect.gen(function* () {
       readonly body: string;
       readonly attachments?: ReadonlyArray<KinAttachment> | undefined;
       readonly refs?: ReadonlyArray<KinMessageRefInput> | undefined;
+      readonly fileRefs?: ReadonlyArray<KinMessageFileRef> | undefined;
       readonly intent: KinAgentIntent | null;
       readonly mentions: ReadonlyArray<KinMemberId>;
       readonly replyTo: KinMessageId | null;
@@ -1525,6 +1528,9 @@ const make = Effect.gen(function* () {
         ? {}
         : { attachments: input.attachments }),
       ...(input.refs === undefined || input.refs.length === 0 ? {} : { refs: input.refs }),
+      ...(input.fileRefs === undefined || input.fileRefs.length === 0
+        ? {}
+        : { fileRefs: input.fileRefs }),
       intent: input.intent,
       mentions: input.mentions,
       replyTo: input.replyTo,
@@ -2777,6 +2783,24 @@ const make = Effect.gen(function* () {
     // A lead posts text; only a person's message can be files alone, or point at a doc.
     if (identity._tag === "agent" && request.body.trim().length === 0) return yield* invalidState;
     if (identity._tag === "agent" && (request.refs?.length ?? 0) > 0) return yield* invalidState;
+    // A person mentions only files they may open; one they can't reads as one that isn't there.
+    // An agent's mentions come with its file tools.
+    if ((request.fileRefs?.length ?? 0) > 0) {
+      if (identity._tag === "agent") return yield* invalidState;
+      const drawn = yield* fileChips(
+        identity.orgId,
+        { _tag: "person", personId: identity.personId, ownTap: false },
+        (request.fileRefs ?? []).map((ref) => ref.id),
+      ).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+        Effect.mapError(() => invalidState),
+      );
+      if (drawn.some((chip) => chip._tag === "locked" || chip._tag === "gone"))
+        return yield* new KinChatError({
+          reason: "not_found",
+          message: "Kin couldn't find one of those files.",
+        });
+    }
     if (request.mentions !== undefined && request.mentions.length > 100) return yield* invalidState;
     if (
       (identity._tag === "agent" && input.intent === undefined) ||

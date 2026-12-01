@@ -4,7 +4,6 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import {
-  KIN_FILES_TRASH_DAYS,
   KinChatError,
   type KinAttachment,
   type KinChatId,
@@ -17,7 +16,6 @@ import {
   type KinFilesChangeResult,
   type KinFilesProblem,
   type KinFilesWhenWider,
-  type KinMessageFileChip,
   type KinOrgId,
   type KinPersonId,
 } from "@t3tools/contracts";
@@ -43,7 +41,6 @@ import type { KinAttachmentStore } from "../chat/KinAttachmentStore.ts";
 import { outsideStamp } from "../lead/OutsideContent.ts";
 import { accessSql } from "../people/KinAccess.ts";
 import { iso } from "../work/recordRows.ts";
-import { teamVisible } from "../work/teamView.ts";
 import {
   checkName,
   fileNameOf,
@@ -53,28 +50,31 @@ import {
   splitPath,
   TEMP_PREFIX,
 } from "./names.ts";
-
-/**
- * Who asks: a person's own tap in a signed-in client, an agent for the people behind its turn,
- * a person's coding-agent key, or Kin itself (the backfill, the Docs mirror, the sweep). Only a
- * person's own tap may let more people see a file or delete one for good.
- */
-export type FilesActor =
-  | { readonly _tag: "person"; readonly personId: KinPersonId; readonly ownTap: boolean }
-  | {
-      readonly _tag: "agent";
-      readonly agentId: string;
-      readonly people: ReadonlyArray<KinPersonId>;
-      readonly wakeupId: string;
-      readonly chatId?: string | undefined;
-    }
-  | { readonly _tag: "key"; readonly personId: KinPersonId }
-  | { readonly _tag: "system" };
+import * as V from "./visibility.ts";
+import {
+  ancestry,
+  audienceOf,
+  type Audience,
+  type ByKind,
+  chainIn,
+  chips,
+  copyReadable,
+  DAY_MS,
+  type FilesActor,
+  type Kind,
+  peopleOf,
+  recordsSeen,
+  type Row,
+  sees,
+  trashedIn,
+  TRASH_MS,
+  type Viewer,
+  viewerOf,
+  visible,
+} from "./visibility.ts";
 
 /** A restore copy is kept for files up to this size (the design's figure). */
 const COPY_MAX_BYTES = 100 * 1024 * 1024;
-const DAY_MS = 24 * 60 * 60 * 1000;
-const TRASH_MS = KIN_FILES_TRASH_DAYS * DAY_MS;
 /** One disk step for a tap; past it the tap says so and the check looks again. An assumption. */
 const DISK_STEP = Duration.seconds(30);
 
@@ -89,45 +89,6 @@ const OWNERS_ONLY = "Only the owner or a co-owner can do that, from their own Ki
 const DOC_IN_DOCS = "Rename, delete or bring back a Kin document in Docs for now.";
 const HOLDS_DOCS = "This folder holds Kin documents. Delete those in Docs first.";
 const TOP = "The top of Files can't be changed.";
-
-type Kind = "folder" | "file";
-export type Audience = KinFileAudience | null;
-type ByKind = "person" | "agent" | "system";
-export type Row = {
-  readonly fileId: string;
-  readonly serial: number;
-  readonly kind: Kind;
-  readonly parentId: string | null;
-  readonly name: string;
-  readonly audience: Audience;
-  readonly role: string | null;
-  readonly recordId: string | null;
-  readonly docKey: string | null;
-  readonly docVersion: number | null;
-  readonly sha256: string | null;
-  readonly bytes: number | null;
-  readonly mimeType: string | null;
-  readonly untrusted: number;
-  readonly changedAt: number;
-  readonly changedByKind: ByKind;
-  readonly changedById: string | null;
-  readonly trashedAt: number | null;
-  readonly trashedByKind: ByKind | null;
-  readonly trashedById: string | null;
-};
-const ROW = `f.file_id AS "fileId", f.serial, f.kind, f.parent_id AS "parentId", f.name,
-  f.audience, f.role, f.record_id AS "recordId",
-  (SELECT d.key FROM kin_records d WHERE d.org_id = f.org_id AND d.record_id = f.record_id) AS "docKey",
-  f.doc_version AS "docVersion", f.sha256, f.bytes, f.mime_type AS "mimeType", f.untrusted,
-  f.changed_at AS "changedAt", f.changed_by_kind AS "changedByKind", f.changed_by_id AS "changedById",
-  f.trashed_at AS "trashedAt", f.trashed_by_kind AS "trashedByKind", f.trashed_by_id AS "trashedById"`;
-
-type Person = { readonly personId: KinPersonId; readonly owner: boolean; readonly files: boolean };
-/** Every person behind the ask must be able to open an item; the owner level opens everything. */
-type Viewer =
-  | { readonly all: true }
-  | { readonly all: false; readonly people: ReadonlyArray<Person> };
-const ALL: Viewer = { all: true };
 
 const byOf = (kind: ByKind | null, id: string | null): KinFileBy =>
   kind === "person" && id !== null
@@ -147,22 +108,7 @@ const actorColumns = (actor: FilesActor) =>
           chat: actor.chatId ?? null,
         }
       : { kind: "system" as const, id: null, forPerson: null, wakeup: null, chat: null };
-const peopleOf = (actor: FilesActor): ReadonlyArray<KinPersonId> =>
-  actor._tag === "person" || actor._tag === "key"
-    ? [actor.personId]
-    : actor._tag === "agent"
-      ? actor.people
-      : [];
 const isOwnTap = (actor: FilesActor) => actor._tag === "person" && actor.ownTap;
-
-/** The parts of a role a client or project folder carries: `client:<record>`. */
-export const roleRecord = (role: string | null) => {
-  if (role === null) return undefined;
-  const at = role.indexOf(":");
-  return at > 0 && (role.startsWith("client:") || role.startsWith("project:"))
-    ? role.slice(at + 1)
-    : undefined;
-};
 
 export type DiskFailure = { readonly _tag: "DiskFailure"; readonly code: string | undefined };
 export const diskMessage = (failure: DiskFailure, done = "nothing was changed") =>
@@ -177,9 +123,19 @@ export const diskMessage = (failure: DiskFailure, done = "nothing was changed") 
           : failure.code === "EEXIST"
             ? `Something of that name is already on Kin's computer there, so ${done}.`
             : `Kin couldn't change that on its computer, so ${done}.`;
+// A step a tap gave up on, or a sweep that was stopped, still finishes on disk; the layer waits
+// for these before it lets go of the folders, so nothing is written after they are gone.
+const inFlight = new Set<Promise<unknown>>();
+export const diskSettled = Effect.promise(() => Promise.allSettled(inFlight));
 export const disk = <A>(label: string, run: () => Promise<A>) =>
   Effect.tryPromise({
-    try: run,
+    try: () => {
+      const step = run();
+      inFlight.add(step);
+      const done = () => void inFlight.delete(step);
+      step.then(done, done);
+      return step;
+    },
     catch: (cause): DiskFailure => ({
       _tag: "DiskFailure",
       code: (cause as NodeJS.ErrnoException | undefined)?.code,
@@ -241,119 +197,17 @@ export function build(
       Effect.flatMap(hubOf(orgId), (hub) => PubSub.publish(hub, undefined)).pipe(Effect.asVoid),
     );
 
-  const rowsBy = (where: Statement.Fragment) =>
-    sql<Row>`SELECT ${sql.literal(ROW)} FROM kin_files f WHERE ${where}`;
-  /** Each of `ids` and every folder above it, by id. */
-  const ancestry = Effect.fn("KinFiles.ancestry")(function* (
-    orgId: KinOrgId,
-    ids: ReadonlyArray<string>,
-  ) {
-    const found = new Map<string, Row>();
-    if (ids.length === 0) return found;
-    const rows = yield* sql<Row>`WITH RECURSIVE up(file_id, depth) AS (
-        SELECT file_id, 0 FROM kin_files WHERE org_id = ${orgId} AND file_id IN ${sql.in([...new Set(ids)])}
-        UNION SELECT k.parent_id, up.depth + 1 FROM kin_files k JOIN up ON k.file_id = up.file_id
-          WHERE k.org_id = ${orgId} AND k.parent_id IS NOT NULL AND up.depth < ${MAX_DEPTH + 2}
-      )
-      SELECT ${sql.literal(ROW)} FROM kin_files f
-      WHERE f.org_id = ${orgId} AND f.file_id IN (SELECT file_id FROM up)`;
-    for (const row of rows) found.set(row.fileId, row);
-    return found;
-  });
-  /** From the top down to the item itself; empty when an id along the way is gone. */
-  const chainIn = (rows: ReadonlyMap<string, Row>, fileId: string) => {
-    const chain: Array<Row> = [];
-    let at: string | null = fileId;
-    while (at !== null && chain.length <= MAX_DEPTH + 2) {
-      const row = rows.get(at);
-      if (row === undefined) return [];
-      chain.unshift(row);
-      at = row.parentId;
-    }
-    return at === null ? chain : [];
-  };
+  const rowsBy = (where: Statement.Fragment) => V.rowsBy(sql, where);
   const chainOf = Effect.fn("KinFiles.chainOf")(function* (orgId: KinOrgId, fileId: string) {
     return chainIn(yield* ancestry(orgId, [fileId]), fileId);
   });
 
-  const viewerOf = Effect.fn("KinFiles.viewerOf")(function* (orgId: KinOrgId, actor: FilesActor) {
-    if (actor._tag === "system") return ALL;
-    const ids = [...new Set(peopleOf(actor))];
-    if (ids.length === 0) return { all: false, people: [] } satisfies Viewer;
-    const rows = yield* sql<{ personId: KinPersonId; owner: number; files: number }>`
-      SELECT p.person_id AS "personId",
-        ${sql.literal(accessSql("p"))} IN ('owner', 'co_owner') AS owner,
-        COALESCE(p.sees_docs, 0) AS files
-      FROM kin_people p
-      WHERE p.org_id = ${orgId} AND p.person_id IN ${sql.in(ids)} AND p.removed_at IS NULL`;
-    // Someone the company doesn't know, or who has left, sees nothing: the whole ask does neither.
-    if (rows.length !== ids.length) return { all: false, people: [] } satisfies Viewer;
-    const people = rows.map((row) => ({
-      personId: row.personId,
-      owner: row.owner === 1,
-      files: row.files === 1,
-    }));
-    return people.every((person) => person.owner)
-      ? ALL
-      : ({ all: false, people: people.filter((person) => !person.owner) } satisfies Viewer);
-  });
-  /** Which client and project entries behind role folders each person sees. */
-  const recordsSeen = Effect.fn("KinFiles.recordsSeen")(function* (
-    orgId: KinOrgId,
-    viewer: Viewer,
-    rows: Iterable<Row>,
-  ) {
-    const seen = new Map<string, ReadonlySet<string>>();
-    if (viewer.all) return seen;
-    const records = [...new Set([...rows].flatMap((row) => roleRecord(row.role) ?? []))];
-    for (const person of viewer.people)
-      seen.set(person.personId, yield* teamVisible(orgId, person.personId, records));
-    return seen;
-  });
-  const sees = (
-    viewer: Viewer,
-    chain: ReadonlyArray<Row>,
-    seen: ReadonlyMap<string, ReadonlySet<string>>,
-  ) =>
-    chain.length > 0 &&
-    (viewer.all ||
-      (viewer.people.length > 0 &&
-        viewer.people.every(
-          (person) =>
-            person.files &&
-            chain.every((node) => {
-              const record = roleRecord(node.role);
-              return (
-                node.audience !== "owners" &&
-                (record === undefined || seen.get(person.personId)?.has(record) === true)
-              );
-            }),
-        )));
-  const audienceOf = (chain: ReadonlyArray<Row>): KinFileAudience =>
-    chain.some((node) => node.audience === "owners") ? "owners" : "team";
   // An item's own label from narrowest to widest: owners, as its folder, team. Any step wider
   // opens it to more people, wherever it sits, so it is a person's own tap.
   const opens = (before: Audience, after: Audience) => {
     const rank = (audience: Audience) => (audience === "owners" ? 0 : audience === null ? 1 : 2);
     return rank(after) > rank(before);
   };
-  const trashedIn = (chain: ReadonlyArray<Row>) => chain.some((node) => node.trashedAt !== null);
-
-  /** The rows of `ids` this viewer may see, each with its chain; anything else is left out. */
-  const visible = Effect.fn("KinFiles.visible")(function* (
-    orgId: KinOrgId,
-    viewer: Viewer,
-    ids: ReadonlyArray<string>,
-  ) {
-    const rows = yield* ancestry(orgId, ids);
-    const seen = yield* recordsSeen(orgId, viewer, rows.values());
-    const out = new Map<string, ReadonlyArray<Row>>();
-    for (const id of ids) {
-      const chain = chainIn(rows, id);
-      if (sees(viewer, chain, seen)) out.set(id, chain);
-    }
-    return out;
-  });
   /** One item this viewer may see, live (not in Trash) unless `trashed` is asked; else not found. */
   const seen = Effect.fn("KinFiles.seen")(function* (
     orgId: KinOrgId,
@@ -401,12 +255,6 @@ export function build(
   };
   const stepsOf = (chain: ReadonlyArray<Row>): ReadonlyArray<KinFileStep> =>
     chain.slice(0, -1).map((row) => ({ id: row.fileId, name: row.name }));
-  const pathText = (chain: ReadonlyArray<Row>) =>
-    chain
-      .slice(1, -1)
-      .map((row) => row.name)
-      .join(" › ");
-
   /** Where an item sits on disk: under its deepest trashed folder's Trash slot, else the tree. */
   const diskPathOf = (orgId: KinOrgId, chain: ReadonlyArray<Row>) => {
     let base = rootDir(orgId);
@@ -1992,39 +1840,6 @@ export function build(
       }),
     );
 
-  /**
-   * Each id as this reader may see it. One they can't see reads as locked; so does one that is
-   * gone, unless the reader is the owner level, who sees everything anyway: an id never tells
-   * whether a file someone can't see exists.
-   */
-  const chips = Effect.fn("KinFiles.chips")(function* (
-    orgId: KinOrgId,
-    actor: FilesActor,
-    ids: ReadonlyArray<string>,
-  ) {
-    const viewer = yield* viewerOf(orgId, actor);
-    const shown = yield* visible(orgId, viewer, ids);
-    const known = viewer.all ? yield* ancestry(orgId, ids) : new Map<string, Row>();
-    const now = yield* Clock.currentTimeMillis;
-    return ids.map((id): KinMessageFileChip => {
-      const chain = shown.get(id);
-      if (chain === undefined)
-        return viewer.all && !known.has(id) ? { _tag: "gone", id } : { _tag: "locked", id };
-      const row = chain.at(-1)!;
-      if (trashedIn(chain)) {
-        const at = chain.findLast((node) => node.trashedAt !== null)!.trashedAt!;
-        return {
-          _tag: "trashed",
-          id,
-          name: row.name,
-          daysLeft: Math.max(0, Math.ceil((at + TRASH_MS - now) / DAY_MS)),
-          restorable: row.trashedAt !== null && row.recordId === null,
-        };
-      }
-      return { _tag: "open", id, name: row.name || "Files", path: pathText(chain), kind: row.kind };
-    });
-  });
-
   /** Before sending: who in the chat couldn't open each file. Only files the sender sees. */
   const reach = Effect.fn("KinFiles.reach")(function* (
     orgId: KinOrgId,
@@ -2064,26 +1879,6 @@ export function build(
       out.push({ id, cannotOpen: cannot });
     }
     return { files: out };
-  });
-
-  /** For the asset route: a Files restore copy opens for whoever may open a file holding it. */
-  const copyReadable = Effect.fn("KinFiles.copyReadable")(function* (
-    orgId: KinOrgId,
-    personId: KinPersonId,
-    attachmentId: string,
-  ) {
-    const holders = yield* sql<{ fileId: string }>`SELECT f.file_id AS "fileId" FROM kin_files f
-      JOIN kin_file_copies c ON c.org_id = f.org_id AND c.sha256 = f.sha256
-      WHERE f.org_id = ${orgId} AND c.attachment_id = ${attachmentId} AND f.trashed_at IS NULL
-      LIMIT 50`;
-    if (holders.length === 0) return false;
-    const viewer = yield* viewerOf(orgId, { _tag: "person", personId, ownTap: false });
-    const shown = yield* visible(
-      orgId,
-      viewer,
-      holders.map((row) => row.fileId),
-    );
-    return [...shown.values()].some((chain) => !trashedIn(chain));
   });
 
   /** Where the index and the disk disagree; it changes nothing, and says what it found. */
