@@ -370,13 +370,16 @@ it("distinguishes saved file globs from content searches in a tool group", () =>
   expect(summarizeToolGroup([glob, grep]).summary).toBe("Searched files and searched code 1 time");
 });
 
-it("summarizes a group of OpenCode filename globs as a file search", () => {
+it.each([
+  { state: "with results", path: "/workspace/src" },
+  { state: "without a path or results", path: undefined },
+])("summarizes OpenCode filename globs as a file search $state", ({ path }) => {
   const entries = ["*.ts", "*.tsx"].map((pattern): WorkLogPresentationEntry => {
     const item = openCodeToolTurnItem(commandItem({ id: TurnItemId.make(pattern) }), {
       name: "glob",
-      input: { pattern, path: "/workspace/src" },
-      output: `/workspace/src/index${pattern.slice(1)}`,
-      completedMetadata: { count: 1, truncated: false },
+      input: path === undefined ? { pattern } : { pattern, path },
+      output: path === undefined ? undefined : `${path}/index${pattern.slice(1)}`,
+      completedMetadata: path === undefined ? undefined : { count: 1, truncated: false },
     });
     return {
       id: item.id,
