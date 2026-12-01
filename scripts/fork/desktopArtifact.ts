@@ -1,4 +1,5 @@
 /** Tandem steps of scripts/build-desktop-artifact.ts: the macOS local-domain listener and self-signing. */
+import * as NodeURL from "node:url";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -111,5 +112,9 @@ export const applyMacSelfSignIdentity = Effect.fn("applyMacSelfSignIdentity")(fu
     ...(buildConfig.electronFuses as Record<string, unknown>),
     resetAdHocDarwinSignature: false,
   };
-  buildConfig.mac = { identity: identity.value, ...(buildConfig.mac as Record<string, unknown>) };
+  buildConfig.mac = {
+    identity: identity.value,
+    entitlements: NodeURL.fileURLToPath(new URL("./entitlements.mac.plist", import.meta.url)),
+    ...(buildConfig.mac as Record<string, unknown>),
+  };
 });

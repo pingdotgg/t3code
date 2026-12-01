@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 
 import {
   createBuildConfig,
@@ -26,6 +27,10 @@ it.layer(NodeServices.layer)("fork desktop artifact", (it) => {
         resetAdHocDarwinSignature: false,
       });
       assert.nestedPropertyVal(selfSigned, "mac.identity", "Tandem Code Signing");
+      // Without audio-input the hardened runtime silently denies voice input.
+      const { entitlements } = selfSigned.mac as { readonly entitlements: string };
+      const plist = yield* (yield* FileSystem.FileSystem).readFileString(entitlements);
+      assert.include(plist, "com.apple.security.device.audio-input");
       assert.deepEqual(unsigned.electronFuses, {
         enableNodeCliInspectArguments: false,
         resetAdHocDarwinSignature: true,
