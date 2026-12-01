@@ -50,7 +50,7 @@ export function collectThreadFindRanges(container: HTMLElement, query: string): 
     };
     const visit = (node: Node, inPre = false) => {
       const element = node.nodeType === 1 ? (node as Element) : null;
-      if (element?.matches("svg")) return;
+      if (element?.matches("svg, [data-file-link-prefix]")) return;
       if (element?.matches(`${THREAD_FIND_IGNORE_SELECTOR}, [role="toolbar"]`)) {
         flush();
         return;

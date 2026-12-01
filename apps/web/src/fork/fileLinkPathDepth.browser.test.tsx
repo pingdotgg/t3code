@@ -5,13 +5,14 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { commands, page, userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
 import { act, render } from "../../test/render";
 import ChatMarkdown from "../components/ChatMarkdown";
 import { collectThreadFindRanges } from "../components/chat/threadFindHighlights";
+import { dismissContextMenu } from "../contextMenuFallback";
 import { __setClientSettingsForTests, persistClientSettingsPatch } from "../hooks/useSettings";
 import {
   captureAssistantTextSelection,
@@ -50,18 +51,24 @@ const TEXT = [
 ].join("\n\n");
 
 function withDefaultSettings(): Disposable {
+  dismissContextMenu(false);
   __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
-  return { [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS) };
+  return {
+    [Symbol.dispose]: () => {
+      dismissContextMenu(false);
+      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    },
+  };
 }
 
 function chipPrefixes(container: HTMLElement) {
-  return [...container.querySelectorAll(".chat-markdown-file-link")].map((chip) => {
-    const prefix = chip.querySelector("[data-file-link-prefix]");
-    return [prefix && getComputedStyle(prefix, "::after").content, chip.textContent];
-  });
+  return [...container.querySelectorAll(".chat-markdown-file-link")].map((chip) => [
+    chip.querySelector("[data-file-link-prefix]")?.textContent ?? null,
+    chip.textContent,
+  ]);
 }
 
-it("draws the chosen folders before file names, outside the label text", async () => {
+it("draws the chosen folders before file names, where thread find skips them", async () => {
   using _settings = withDefaultSettings();
   await using screen = await render(
     <div data-timeline-row-id="row" data-thread-find-text="true">
@@ -76,11 +83,11 @@ it("draws the chosen folders before file names, outside the label text", async (
     "hosts",
   ];
   expect(chipPrefixes(screen.container)).toEqual([
-    ['"review-pipeline/"', labels[0]],
+    ["review-pipeline/", `review-pipeline/${labels[0]}`],
     [null, labels[1]],
     [null, labels[2]],
     [null, labels[3]],
-    ['"/etc/"', labels[4]],
+    ["/etc/", `/etc/${labels[4]}`],
   ]);
   await expect
     .element(
@@ -127,10 +134,10 @@ it("draws ~/ at the home folder the thread's server reports", async () => {
     </>,
   );
   expect(chipPrefixes(screen.container)).toEqual([
-    ['"~/notes/"', "a.md"],
-    ['"notes/"', "b.md"],
-    ['"notes/"', "a.md"],
-    ['"notes/"', "b.md"],
+    ["~/notes/", "~/notes/a.md"],
+    ["notes/", "notes/b.md"],
+    ["notes/", "notes/a.md"],
+    ["notes/", "notes/b.md"],
   ]);
 });
 
@@ -181,42 +188,46 @@ function proseLayout(section: HTMLElement) {
 
 type Point = { x: number; y: number };
 
-async function moveMouse(point: Point) {
-  const box = document.body.getBoundingClientRect();
-  await userEvent.hover(document.body, {
-    position: { x: point.x - box.left, y: point.y - box.top },
-    force: true,
-  });
-}
+// Chromium floors its saved drag-start point to integer pixels while hit-testing the raw
+// mousedown point; a fractional start across a glyph midpoint makes Blink collapse every move
+// to a caret instead of extending a range.
+const pixel = (point: Point): Point => ({ x: Math.round(point.x), y: Math.round(point.y) });
 
 // Drags the mouse through the points and returns the selected text after each move.
 async function drag(points: readonly Point[], options: { alt?: boolean } = {}) {
   const seen: string[] = [];
+  dismissContextMenu(false);
+  window.focus();
   window.getSelection()?.removeAllRanges();
-  await moveMouse(points[0]!);
-  if (options.alt) await userEvent.keyboard("{Alt>}");
-  await commands.pointerDown();
+  const press = options.alt ? "{Alt>}[MouseLeft>]" : "[MouseLeft>]";
+  const release = options.alt ? "[/MouseLeft]{/Alt}" : "[/MouseLeft]";
+  await userEvent.pointer([{ coords: pixel(points[0]!) }, { keys: press }]);
   try {
     for (const point of points.slice(1)) {
-      await moveMouse(point);
+      await userEvent.pointer({ coords: pixel(point) });
       seen.push(window.getSelection()?.toString() ?? "");
     }
   } finally {
-    await commands.pointerUp();
-    if (options.alt) await userEvent.keyboard("{/Alt}");
+    await userEvent.pointer({ keys: release });
+    dismissContextMenu(false);
   }
   return seen;
 }
 
 async function clickAt(point: Point, clicks: 2 | 3) {
+  dismissContextMenu(false);
   const box = document.body.getBoundingClientRect();
   const options = {
-    position: { x: point.x - box.left, y: point.y - box.top },
+    position: { x: Math.round(point.x - box.left), y: Math.round(point.y - box.top) },
     force: true,
   };
-  await (clicks === 2
-    ? userEvent.dblClick(document.body, options)
-    : userEvent.tripleClick(document.body, options));
+  try {
+    await (clicks === 2
+      ? userEvent.dblClick(document.body, options)
+      : userEvent.tripleClick(document.body, options));
+  } finally {
+    dismissContextMenu(false);
+  }
 }
 
 const selected = () => window.getSelection()?.toString() ?? "";
@@ -225,7 +236,13 @@ const selected = () => window.getSelection()?.toString() ?? "";
 async function desktopViewport(): Promise<AsyncDisposable> {
   const { innerWidth, innerHeight } = window;
   await page.viewport(1000, 800);
-  return { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
+  await vi.waitFor(() => expect(window.innerWidth).toBe(1000));
+  return {
+    async [Symbol.asyncDispose]() {
+      await page.viewport(innerWidth, innerHeight);
+      await vi.waitFor(() => expect(window.innerWidth).toBe(innerWidth));
+    },
+  };
 }
 
 async function renderProse() {
@@ -266,8 +283,16 @@ it("selects the folders before a file name with the mouse, in reading order", as
     );
 
     // Right to left from the prose after the chip, back across the name into the folders.
-    const steps = [andEnd];
-    for (let x = andEnd.x - 6; x > prefixAt(0.4).x; x -= 6) steps.push({ x, y: andEnd.y });
+    const label = textRect(chip, LABEL);
+    const steps = [
+      andEnd,
+      { x: label.right + 2, y: andEnd.y },
+      { x: label.right - 2, y: andEnd.y },
+      { x: (label.left + label.right) / 2, y: andEnd.y },
+      { x: label.left + 2, y: andEnd.y },
+      { x: label.left - 2, y: andEnd.y },
+      prefixAt(0.4),
+    ];
     const seen = await drag(steps);
     for (const [index, text] of seen.entries()) {
       expect(text.length, `${chip.tagName} step ${index}: ${JSON.stringify(seen)}`).toBeGreaterThan(
@@ -317,6 +342,7 @@ it("copies, cites and finds file links whose folders are selectable text", async
     reviews[0]!.range.startContainer.parentElement?.closest(".chat-markdown-file-link"),
   ).toBeNull();
   expect(collectThreadFindRanges(screen.container, "glossary.md")).toHaveLength(2);
+  expect(collectThreadFindRanges(screen.container, "See glossary.md")).toHaveLength(2);
 
   // A whole chip copies as the Markdown it came from.
   const selection = window.getSelection()!;
@@ -342,10 +368,11 @@ it("copies, cites and finds file links whose folders are selectable text", async
 it("keeps a narrow chip's file name in view and its cut folders selectable", async () => {
   using _settings = withDefaultSettings();
   await using screen = await render(
-    <div style={{ width: 150 }}>
+    <div style={{ width: 185 }}>
       <ChatMarkdown cwd="/home/me/project" text={PROSE} />
     </div>,
   );
+  await vi.waitFor(() => expect(screen.container.querySelector("[data-clipped]")).not.toBeNull());
   const { chip, seeStart } = proseLayout(screen.container);
   const label = textRect(chip, LABEL);
   const y = label.top + label.height / 2;
@@ -355,15 +382,22 @@ it("keeps a narrow chip's file name in view and its cut folders selectable", asy
   const proseEnd = { x: lastLine.right - 2, y: lastLine.top + lastLine.height / 2 };
 
   // Up from the next line, right to left across the name, into the folders' last slash.
-  const slash = { x: label.left - 5, y };
-  const steps = [proseEnd, { x: label.right + 4, y }];
-  for (let x = label.right; x > slash.x; x -= 4) steps.push({ x, y });
-  const seen = await drag([...steps, slash]);
+  const slashBox = textRect(chip, PREFIX, PREFIX.length - 1, PREFIX.length);
+  const slash = { x: slashBox.left + 1, y };
+  const steps = [
+    proseEnd,
+    { x: label.right + 4, y },
+    { x: label.right - 2, y },
+    { x: (label.left + label.right) / 2, y },
+    { x: label.left + 2, y },
+    slash,
+  ];
+  const seen = await drag(steps);
   for (const [index, text] of seen.entries()) {
     if (index > 0) expect(text.endsWith(seen[index - 1]!), JSON.stringify(seen)).toBe(true);
   }
   const last = seen.at(-1)!;
-  expect(last).toMatch(/\/glossary\.md · L12 and more prose$/);
+  expect(last).toMatch(/\/glossary\.md · L12 and more prose\.?$/);
   expect(PREFIX.endsWith(last.slice(0, last.indexOf(LABEL))), last).toBe(true);
   // Down from the line before, left to right to the same slash.
   const down = (await drag([seeStart, slash])).at(-1)!;
@@ -377,6 +411,50 @@ it("keeps a narrow chip's file name in view and its cut folders selectable", asy
   expect(textRect(chip, PREFIX, 0, 1).left).toBeLessThan(box.left);
   const clipped = chip.querySelector("[data-clipped]");
   expect(clipped && getComputedStyle(clipped, "::before").content).toBe('"…"');
+
+  // Copying a narrow clipped chip does not leak inline clip-path or translate styles into HTML.
+  const selection = window.getSelection()!;
+  selection.selectAllChildren(screen.container.querySelector("p")!);
+  const copiedHtml = chatMarkdownClipboardPayload(selection)?.html ?? "";
+  const parsed = new DOMParser().parseFromString(copiedHtml, "text/html");
+  for (const element of parsed.querySelectorAll<HTMLElement>("[style]")) {
+    expect(element.style.clipPath).toBe("");
+    expect(element.style.translate).toBe("");
+  }
+});
+
+it("clips overflowing RTL folder names tightly and keeps RTL names after their prefix", async () => {
+  await using screen = await render(
+    <div>
+      <div style={{ width: 120 }} data-testid="rtl-narrow">
+        <p>
+          <FileLinkPathLabel prefix="תיקייה-ארוכה-מאוד/" label="קובץ.md" />
+        </p>
+      </div>
+      <div style={{ width: 300 }} data-testid="arabic-digits">
+        <p>
+          <FileLinkPathLabel prefix="مجلد/" label="123.md" />
+        </p>
+      </div>
+    </div>,
+  );
+  const narrow = screen.getByTestId("rtl-narrow").element() as HTMLElement;
+  const clipped = narrow.querySelector<HTMLElement>("[data-clipped]");
+  expect(clipped).not.toBeNull();
+  const gap = Number.parseFloat(clipped!.style.getPropertyValue("--file-link-cut-gap"));
+  expect(gap).toBeGreaterThanOrEqual(0);
+  expect(gap).toBeLessThan(20);
+  const narrowBox = clipped!.getBoundingClientRect();
+  const rtlLabel = textRect(narrow, "קובץ.md");
+  const rtlPrefix = narrow.querySelector("[data-file-link-prefix]")!.getBoundingClientRect();
+  expect(rtlPrefix.left).toBeLessThan(rtlLabel.left);
+  expect(rtlLabel.left).toBeGreaterThanOrEqual(narrowBox.left);
+  expect(rtlLabel.right).toBeLessThanOrEqual(narrowBox.right + 0.5);
+
+  const arabic = screen.getByTestId("arabic-digits").element() as HTMLElement;
+  const arabicPrefix = arabic.querySelector("[data-file-link-prefix]")!.getBoundingClientRect();
+  const digitLabel = textRect(arabic, "123.md");
+  expect(arabicPrefix.right).toBeLessThanOrEqual(digitLabel.left + 0.5);
 });
 
 it("draws folders and names left to right, whatever their first character", async () => {
