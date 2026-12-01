@@ -611,7 +611,6 @@ export function PreviewView({
     const savedTitle = kind === "screenshot" ? gt("Screenshot saved") : gt("Recording saved");
     let attaching = false;
     let pathCopied = false;
-    let imageCopied = false;
     let toastId: ReturnType<typeof toastManager.add>;
 
     const captureToast = (
@@ -631,18 +630,6 @@ export function PreviewView({
         data: {
           threadRef: captureThreadRef,
           additionalActions: [
-            ...(kind === "screenshot"
-              ? [
-                  {
-                    id: "copy-image",
-                    props: {
-                      children: imageCopied ? gt("Copied!") : gt("Copy image"),
-                      disabled: imageCopied,
-                      onClick: copyImage,
-                    },
-                  },
-                ]
-              : []),
             {
               id: "copy-path",
               props: {
@@ -700,21 +687,6 @@ export function PreviewView({
           }, 2_000);
         },
         (error) => updateCaptureToast("error", copyPathErrorTitle, failureDescription(error)),
-      );
-    }
-
-    function copyImage() {
-      void bridge.copyArtifactToClipboard(artifact.path).then(
-        () => {
-          imageCopied = true;
-          updateCaptureToast();
-          window.setTimeout(() => {
-            imageCopied = false;
-            updateCaptureToast();
-          }, 2_000);
-        },
-        (error) =>
-          updateCaptureToast("error", gt("Unable to copy screenshot"), failureDescription(error)),
       );
     }
 

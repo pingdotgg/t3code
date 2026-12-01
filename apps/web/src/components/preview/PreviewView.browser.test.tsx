@@ -64,7 +64,6 @@ vi.mock(import("./previewBridge"), async (original) => ({
     captureScreenshot: mocks.captureScreenshot,
     readArtifact: mocks.readArtifact,
     revealArtifact: vi.fn(async () => undefined),
-    copyArtifactToClipboard: vi.fn(async () => undefined),
     annotationVoice: { onEvent: () => () => {}, update: async () => {} },
     setAnnotationSendEnabled: mocks.setAnnotationSendEnabled,
     cancelPickElement: mocks.cancelPickElement,
@@ -324,6 +323,7 @@ describe("PreviewView", () => {
     await userEvent.click(page.getByRole("button", { name: capture.capture }));
     await expect.element(page.getByText(capture.saved)).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Copy path" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Copy image" })).not.toBeInTheDocument();
     await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
 
     await vi.waitFor(() => expect(attachFilesToThread).toHaveBeenCalledOnce());
