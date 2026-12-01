@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { type AtomCommandSuccess, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
+import type * as Effect from "effect/Effect";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 import { msg } from "gt-react";
 import { m } from "../../i18n/messages";
@@ -33,8 +34,8 @@ export type CitedHistoryOutcome =
   | { readonly _tag: "failed"; readonly title: string; readonly description: string }
   | { readonly _tag: "aborted" };
 
-type HistoryPageResult = AtomCommandSuccess<
-  Awaited<ReturnType<typeof threadEnvironment.loadEarlierHistory.run>>
+type HistoryPageResult = Effect.Success<
+  ReturnType<typeof threadEnvironment.loadEarlierHistory.run>
 >;
 
 const MAX_CITATION_PAGES = 20;
@@ -147,7 +148,8 @@ export function citedThreadSnapshot(input: {
   )?.item;
   return {
     message: item === undefined ? null : item.type === "user_message" ? "other" : "assistant",
-    hasMoreHistory: input.history.hasMoreHistory,
+    // A message the thread lacks can also sit in a gap a jump left.
+    hasMoreHistory: input.history.hasMoreHistory || (input.history.gaps?.length ?? 0) > 0,
   };
 }
 
@@ -215,7 +217,7 @@ const citedHistoryAtom = Atom.family(
           const result = await runAtomCommand(
             get.registry,
             threadEnvironment.loadEarlierHistory,
-            { environmentId, input: { threadId, throughEntryId: messageId } },
+            { environmentId, input: { threadId, throughEntryId: messageId, detach: true } },
             { label: HISTORY_COMMAND_LABEL, reportFailure: false },
           );
           return result._tag === "Success"

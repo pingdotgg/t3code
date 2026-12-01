@@ -4,6 +4,7 @@ import {
   type IssueAssigneeCandidate,
   type IssueCandidates,
   type IssueComment,
+  type IssueCommentAudience,
   type IssueCommentsPage,
   type IssueDetail,
   type IssueLabelCandidate,
@@ -15,8 +16,9 @@ import {
 } from "@t3tools/contracts";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import {
   type AtomCommandResult,
@@ -24,8 +26,87 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
+  createEnvironmentQueryAtomFamily,
 } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { request } from "../rpc/client.ts";
+
+type IssueCommentDraft = {
+  readonly body: string;
+  readonly audience: IssueCommentAudience;
+  readonly posting: boolean;
+};
+
+const emptyCommentDraft: IssueCommentDraft = { body: "", audience: "internal", posting: false };
+const commentDrafts = Atom.make(new Map<string, IssueCommentDraft>()).pipe(Atom.keepAlive);
+const commentDraftFamily = Atom.family((key: string) =>
+  Atom.writable(
+    (get) => get(commentDrafts).get(key) ?? emptyCommentDraft,
+    (context, draft: IssueCommentDraft) => {
+      const drafts = new Map(context.get(commentDrafts));
+      if (draft.body === "" && draft.audience === "internal" && !draft.posting) {
+        drafts.delete(key);
+      } else {
+        drafts.set(key, draft);
+      }
+      context.set(commentDrafts, drafts);
+    },
+  ),
+);
+
+function commentDraftEnvironmentPrefix(environmentId: EnvironmentId) {
+  return `${JSON.stringify(environmentId)}:`;
+}
+
+export function issueCommentDraftAtom(environmentId: EnvironmentId, issueUrl: string) {
+  return commentDraftFamily(commentDraftEnvironmentPrefix(environmentId) + issueUrl);
+}
+
+export function clearIssueCommentDraftsEnvironment(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+) {
+  const prefix = commentDraftEnvironmentPrefix(environmentId);
+  const drafts = registry.get(commentDrafts);
+  const remaining = new Map([...drafts].filter(([key]) => !key.startsWith(prefix)));
+  if (remaining.size !== drafts.size) registry.set(commentDrafts, remaining);
+}
+
+type IssueCommentDraftAtom = ReturnType<typeof issueCommentDraftAtom>;
+
+export function editIssueCommentDraft(
+  registry: AtomRegistry.AtomRegistry,
+  atom: IssueCommentDraftAtom,
+  changes: Partial<Pick<IssueCommentDraft, "body" | "audience">>,
+) {
+  const draft = registry.get(atom);
+  if (!draft.posting) registry.set(atom, { ...draft, ...changes });
+}
+
+export function beginIssueCommentPost(
+  registry: AtomRegistry.AtomRegistry,
+  atom: IssueCommentDraftAtom,
+  dictatedBody?: string,
+) {
+  const draft = registry.get(atom);
+  const body = dictatedBody ?? draft.body;
+  if (draft.posting || body.trim().length === 0) return null;
+  const pending = { ...draft, body, posting: true };
+  registry.set(atom, pending);
+  return pending;
+}
+
+export function finishIssueCommentPost(
+  registry: AtomRegistry.AtomRegistry,
+  atom: IssueCommentDraftAtom,
+  pending: IssueCommentDraft,
+  sent: boolean,
+) {
+  if (registry.get(atom) === pending) {
+    registry.set(atom, sent ? emptyCommentDraft : { ...pending, posting: false });
+  }
+}
 
 /** One row's identity across list pages and detail reads; hosts compare case-insensitively. */
 export function issueEntryKey(
@@ -101,20 +182,25 @@ export function createIssueCommentPager<E>(
 
   return {
     view,
-    async refresh(registry: AtomRegistry.AtomRegistry, read: () => void | Promise<void>) {
+    /** `read` settles once the detail has been read again, whether or not that read failed. */
+    async refresh(registry: AtomRegistry.AtomRegistry, read: () => Promise<unknown>) {
       const current = registry.get(state);
       if (current.refreshing) return;
-      // The refreshed detail can return the same cursor, so invalidate outstanding pages explicitly.
-      registry.set(state, {
-        ...current,
-        older: null,
-        refreshing: true,
-        refreshes: current.refreshes + 1,
-      });
+      registry.set(state, { ...current, refreshing: true });
+      let succeeded = false;
       try {
         await read();
+        const result = registry.get(detailAtom);
+        succeeded = result._tag === "Success" && !result.waiting;
       } finally {
-        registry.set(state, { ...registry.get(state), refreshing: false });
+        const latest = registry.get(state);
+        // A successful read invalidates older pages even when the query reuses unchanged detail.
+        registry.set(
+          state,
+          succeeded
+            ? { ...latest, older: null, refreshing: false, refreshes: latest.refreshes + 1 }
+            : { ...latest, refreshing: false },
+        );
       }
     },
     async loadOlder(
@@ -145,6 +231,8 @@ export function createIssueCommentPager<E>(
   };
 }
 
+type IssueListRefreshMode = "manual" | "background";
+
 /**
  * Every read goes to a tracker API over the environment, so results are reused for a short while
  * and refreshed explicitly. Mutations run serially per environment: changes to one issue are
@@ -159,10 +247,53 @@ export function createIssueEnvironmentAtoms<R, E>(
     mode: "serial",
     key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
   } as const;
-  const detail = createEnvironmentRpcQueryAtomFamily(runtime, {
+  // Atoms owed an explicit refresh: their next read asks the server to skip what it shares.
+  const pendingRefreshes = new WeakMap<
+    AtomRegistry.AtomRegistry,
+    WeakMap<Atom.Atom<unknown>, symbol>
+  >();
+  const owe = (registry: AtomRegistry.AtomRegistry, atom: Atom.Atom<unknown>) => {
+    let pending = pendingRefreshes.get(registry);
+    if (pending === undefined) {
+      pending = new WeakMap();
+      pendingRefreshes.set(registry, pending);
+    }
+    pending.set(atom, Symbol());
+  };
+  const readOwing = Effect.fn("IssueEnvironment.readOwing")(function* <A, E, R>(
+    atom: Atom.Atom<unknown>,
+    read: (refresh: boolean) => Effect.Effect<A, E, R>,
+  ) {
+    const pending = pendingRefreshes.get(yield* AtomRegistry.AtomRegistry);
+    const intent = pending?.get(atom);
+    if (pending === undefined || intent === undefined) return yield* read(false);
+    return yield* read(true).pipe(
+      // Invalidation interrupts the read; its replacement still owes the explicit refresh.
+      Effect.onExit((exit) =>
+        Effect.sync(() => {
+          if (!Exit.hasInterrupts(exit) && pending.get(atom) === intent) pending.delete(atom);
+        }),
+      ),
+    );
+  });
+  type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;
+  const detail = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:detail",
-    tag: WS_METHODS.issuesDetail,
     staleTimeMs: 30_000,
+    execute: Effect.fnUntraced(function* (
+      input: IssueRef,
+    ): Effect.fn.Return<
+      IssueDetail,
+      Effect.Error<DetailRequest>,
+      Effect.Services<DetailRequest> | AtomRegistry.AtomRegistry
+    > {
+      const {
+        target: { environmentId },
+      } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+      return yield* readOwing(detail({ environmentId, input }), (refresh) =>
+        request(WS_METHODS.issuesDetail, refresh ? { ...input, refresh } : input),
+      );
+    }),
   });
   const detailRef = ({ projectId, tracker, host, scope, key }: IssueRef): IssueRef => ({
     projectId,
@@ -179,6 +310,31 @@ export function createIssueEnvironmentAtoms<R, E>(
     label: "environment-data:issues:linked-thread-refreshes",
     tag: WS_METHODS.pullRequestsSubscribeLinkedThreadRefreshes,
   });
+  type ListRequest = ReturnType<typeof request<typeof WS_METHODS.issuesList>>;
+  const listQuery = createEnvironmentQueryAtomFamily(runtime, {
+    label: "environment-data:issues:list",
+    staleTimeMs: 30_000,
+    execute: Effect.fnUntraced(function* (
+      input: IssueListInput,
+    ): Effect.fn.Return<
+      IssueListResult,
+      Effect.Error<ListRequest>,
+      Effect.Services<ListRequest> | AtomRegistry.AtomRegistry
+    > {
+      const {
+        target: { environmentId },
+      } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+      return yield* readOwing(list({ environmentId, input }), (refresh) =>
+        request(WS_METHODS.issuesList, refresh ? { ...input, refresh } : input),
+      );
+    }),
+  });
+  // An issue must carry every label asked for, so their order is not part of the listing's key.
+  const list = ({ environmentId, input }: IssueListTarget) =>
+    listQuery({
+      environmentId,
+      input: input.labels === undefined ? input : { ...input, labels: [...input.labels].sort() },
+    });
   return {
     /** The threads an issue is linked to, reread when the server signals a link changed. */
     linkedThreads: createEnvironmentRpcQueryAtomFamily(runtime, {
@@ -187,11 +343,16 @@ export function createIssueEnvironmentAtoms<R, E>(
       staleTimeMs: 0,
       refreshTrigger: ({ environmentId }) => linkedThreadSignals({ environmentId, input: {} }),
     }),
-    list: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:issues:list",
-      tag: WS_METHODS.issuesList,
-      staleTimeMs: 30_000,
-    }),
+    list,
+    refreshList(
+      registry: AtomRegistry.AtomRegistry,
+      target: IssueListTarget,
+      mode: IssueListRefreshMode,
+    ) {
+      const atom = list(target);
+      if (mode === "manual") owe(registry, atom);
+      registry.refresh(atom);
+    },
     /**
      * A continuation of the listing, run as a command rather than read as a query: a page is
      * asked for once and laid over the rows held, and a refresh of the first page forgets it.
@@ -206,6 +367,8 @@ export function createIssueEnvironmentAtoms<R, E>(
       },
     }),
     detail,
+    /** Marks a detail atom so its next read skips the server's shared copy of the issue. */
+    oweDetailRefresh: owe,
     /** Older comments past the cursor the detail handed over; the panel prepends what arrives. */
     comments: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issues:comments",
@@ -300,7 +463,19 @@ function refreshFailed<Target, A, E>(
  * the environments that failed, so a read still in flight elsewhere is not restarted.
  */
 export function createMergedIssueListAtoms<E>(
-  list: (target: IssueListTarget) => Atom.Atom<AsyncResult.AsyncResult<IssueListResult, E>>,
+  {
+    list,
+    refreshList,
+  }: {
+    readonly list: (
+      target: IssueListTarget,
+    ) => Atom.Atom<AsyncResult.AsyncResult<IssueListResult, E>>;
+    readonly refreshList: (
+      registry: AtomRegistry.AtomRegistry,
+      target: IssueListTarget,
+      mode: IssueListRefreshMode,
+    ) => void;
+  },
   formatError: (cause: Cause.Cause<E>) => string,
 ) {
   const empty = Atom.make(NO_ISSUE_LISTS).pipe(Atom.withLabel("issues:merged-list:empty"));
@@ -322,8 +497,9 @@ export function createMergedIssueListAtoms<E>(
   const refresh = (
     registry: AtomRegistry.AtomRegistry,
     targets: ReadonlyArray<IssueListTarget>,
+    mode: IssueListRefreshMode,
   ) => {
-    for (const target of targets) registry.refresh(list(target));
+    for (const target of targets) refreshList(registry, target, mode);
   };
   // The targets behind each listing atom, so a write made elsewhere can refresh the ones still
   // shown. Weak, so a closed search goes with its atom once the registry drops it.
@@ -346,6 +522,7 @@ export function createMergedIssueListAtoms<E>(
         refresh(
           registry,
           targets.filter((target) => target.environmentId === environmentId),
+          "background",
         );
       }
     },

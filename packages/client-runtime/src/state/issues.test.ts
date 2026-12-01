@@ -8,21 +8,81 @@ import {
   ProjectId,
   type IssueComment,
   type IssueCommentsPage,
+  type IssueDetail,
   type IssueListEntry,
   type IssueListResult,
+  WS_METHODS,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@effect/vitest";
 
 import {
+  AVAILABLE_CONNECTION_STATE,
+  PrimaryConnectionTarget,
+  type PreparedConnection,
+  type SupervisorConnectionState,
+} from "../connection/model.ts";
+import { EnvironmentRegistry } from "../connection/registry.ts";
+import { EnvironmentSupervisor } from "../connection/supervisor.ts";
+import type { RpcSession } from "../rpc/session.ts";
+import {
+  beginIssueCommentPost,
+  clearIssueCommentDraftsEnvironment,
   createIssueCommentPager,
+  createIssueEnvironmentAtoms,
   createMergedIssueCandidatesAtoms,
   createMergedIssueListAtoms,
+  editIssueCommentDraft,
+  finishIssueCommentPost,
+  issueCommentDraftAtom,
   issueEntryKey,
   mergeIssueListPage,
   type IssueListTarget,
 } from "./issues.ts";
+
+describe("issue comment drafts", () => {
+  it.each([true, false])(
+    "discards drafts when removing an environment (late send succeeded: %s)",
+    (sent) => {
+      const registry = AtomRegistry.make();
+      const environmentId = EnvironmentId.make("local");
+      const otherEnvironmentId = EnvironmentId.make("local:other");
+      const firstUrl = "https://example.atlassian.net/browse/SUP-12";
+      const draft = issueCommentDraftAtom(environmentId, firstUrl);
+      const otherIssue = issueCommentDraftAtom(
+        environmentId,
+        "https://example.atlassian.net/browse/SUP-13",
+      );
+      const otherEnvironment = issueCommentDraftAtom(otherEnvironmentId, firstUrl);
+      try {
+        editIssueCommentDraft(registry, draft, { body: "Original reply", audience: "public" });
+        editIssueCommentDraft(registry, otherIssue, { body: "Another issue" });
+        editIssueCommentDraft(registry, otherEnvironment, { body: "Another environment" });
+        const oldPost = beginIssueCommentPost(registry, draft)!;
+
+        clearIssueCommentDraftsEnvironment(registry, environmentId);
+
+        expect(registry.get(draft)).toEqual({ body: "", audience: "internal", posting: false });
+        expect(registry.get(otherIssue).body).toBe("");
+        expect(registry.get(otherEnvironment).body).toBe("Another environment");
+
+        editIssueCommentDraft(registry, draft, { body: "New reply after re-pairing" });
+        const newPost = beginIssueCommentPost(registry, draft);
+        finishIssueCommentPost(registry, draft, oldPost, sent);
+
+        expect(registry.get(draft)).toBe(newPost);
+      } finally {
+        registry.dispose();
+      }
+    },
+  );
+});
 
 function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListEntry {
   return {
@@ -84,7 +144,34 @@ const comment = (id: string): IssueComment => ({
 });
 
 describe("createIssueCommentPager", () => {
-  it("drops older pages on refresh, including one still loading, and pauses paging until it ends", async () => {
+  it("keeps older pages through a failed refresh", async () => {
+    const loaded = AsyncResult.success({ comments: [comment("newest")], commentsCursor: "first" });
+    const detail =
+      Atom.make<AsyncResult.AsyncResult<Pick<IssueDetail, "comments" | "commentsCursor">, string>>(
+        loaded,
+      );
+    const pager = createIssueCommentPager(detail);
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(pager.view);
+    try {
+      await pager.loadOlder(registry, async () =>
+        AsyncResult.success({ comments: [comment("older")], nextCursor: null }),
+      );
+      await pager.refresh(registry, async () => {
+        registry.set(detail, AsyncResult.waiting(loaded));
+        registry.set(
+          detail,
+          AsyncResult.failure(Cause.fail("rate limited"), { previousSuccess: Option.some(loaded) }),
+        );
+      });
+      expect(registry.get(pager.view).comments.map(({ id }) => id)).toEqual(["older", "newest"]);
+    } finally {
+      unmount();
+      registry.dispose();
+    }
+  });
+
+  it("drops older pages once a refresh lands, including one still loading, and pauses paging until it ends", async () => {
     // The refreshed detail hands back the same cursor, so only the refresh itself can tell pages apart.
     const detail = Atom.make(
       AsyncResult.success({ comments: [comment("newest")], commentsCursor: "first-page" }),
@@ -109,18 +196,56 @@ describe("createIssueCommentPager", () => {
       const pending = Promise.withResolvers<typeof page>();
       const inFlight = pager.loadOlder(registry, () => pending.promise);
       const refreshed = Promise.withResolvers<void>();
-      const refresh = pager.refresh(registry, () => refreshed.promise);
+      const refresh = pager.refresh(registry, async () => {
+        await refreshed.promise;
+        registry.set(
+          detail,
+          AsyncResult.success({ comments: [comment("newest")], commentsCursor: "first-page" }),
+        );
+      });
       pending.resolve(page);
       await inFlight;
-      expect(ids()).toEqual(["newest"]);
 
       await pager.loadOlder(registry, read);
       expect(registry.get(pager.view).canLoadOlder).toBe(false);
       refreshed.resolve();
       await refresh;
+      expect(ids()).toEqual(["newest"]);
       await pager.loadOlder(registry, read);
       expect(cursors).toEqual(["first-page", "first-page"]);
       expect(ids()).toEqual(["older", "newest"]);
+    } finally {
+      unmount();
+      registry.dispose();
+    }
+  });
+
+  it("discards loaded and late older pages after refreshing unchanged detail", async () => {
+    const value = { comments: [comment("newest")], commentsCursor: "first" };
+    const detail = Atom.make(AsyncResult.success(value));
+    const pager = createIssueCommentPager(detail);
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(pager.view);
+    const pending = Promise.withResolvers<AsyncResult.Success<IssueCommentsPage>>();
+    try {
+      await pager.loadOlder(registry, async () =>
+        AsyncResult.success({ comments: [comment("older")], nextCursor: "second" }),
+      );
+      const inFlight = pager.loadOlder(registry, () => pending.promise);
+      await pager.refresh(registry, async () => {
+        registry.set(detail, AsyncResult.waiting(registry.get(detail)));
+        registry.set(detail, AsyncResult.success(value));
+      });
+      const afterRefresh = registry.get(pager.view);
+
+      pending.resolve(AsyncResult.success({ comments: [comment("oldest")], nextCursor: null }));
+      await inFlight;
+
+      expect(afterRefresh.comments.map(({ id }) => id)).toEqual(["newest"]);
+      const settled = registry.get(pager.view);
+      expect(settled.comments.map(({ id }) => id)).toEqual(["newest"]);
+      expect(settled.nextCursor).toBe("first");
+      expect(settled.canLoadOlder).toBe(true);
     } finally {
       unmount();
       registry.dispose();
@@ -189,7 +314,7 @@ describe("createMergedIssueListAtoms", () => {
   it("refreshes the open listings of the environment written to", () => {
     const reads = new Map<string, number>();
     const lists = new Map<string, Atom.Atom<AsyncResult.AsyncResult<IssueListResult>>>();
-    const listings = createMergedIssueListAtoms((target) => {
+    const list = (target: IssueListTarget) => {
       const key = `${target.environmentId}:${target.input.query}`;
       const existing = lists.get(key);
       if (existing !== undefined) return existing;
@@ -199,7 +324,11 @@ describe("createMergedIssueListAtoms", () => {
       });
       lists.set(key, atom);
       return atom;
-    }, String);
+    };
+    const listings = createMergedIssueListAtoms(
+      { list, refreshList: (registry, target) => registry.refresh(list(target)) },
+      String,
+    );
     const registry = AtomRegistry.make();
     const written = EnvironmentId.make("written");
     const other = EnvironmentId.make("other");
@@ -234,7 +363,7 @@ describe("createMergedIssueListAtoms", () => {
       ),
     );
     const listings = createMergedIssueListAtoms(
-      (target) => lists(target.environmentId),
+      { list: (target) => lists(target.environmentId), refreshList: () => {} },
       () => "Tracker unavailable",
     );
     const view = listings.atom(targets);
@@ -255,7 +384,7 @@ describe("createMergedIssueListAtoms", () => {
     NodeV8.setFlagsFromString("--expose-gc");
     const gc = NodeVM.runInNewContext("gc") as () => void;
     const listings = createMergedIssueListAtoms(
-      () => Atom.make(AsyncResult.success(answer)),
+      { list: () => Atom.make(AsyncResult.success(answer)), refreshList: () => {} },
       String,
     );
     const registry = AtomRegistry.make();
@@ -283,4 +412,76 @@ describe("createMergedIssueListAtoms", () => {
       registry.dispose();
     }
   });
+});
+
+describe("createIssueEnvironmentAtoms", () => {
+  it.effect("reuses a fresh listing for the same labels selected in a different order", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const environmentId = EnvironmentId.make("env");
+        const target = new PrimaryConnectionTarget({
+          environmentId,
+          label: "Test environment",
+          httpBaseUrl: "https://issues.example.test",
+          wsBaseUrl: "wss://issues.example.test",
+        });
+        const answer: IssueListResult = {
+          viewers: { "github.com": "octocat" },
+          entries: [entry({ key: "1" })],
+          trackers: [],
+          nextCursors: {},
+          errors: [],
+        };
+        let reads = 0;
+        const client = {
+          [WS_METHODS.issuesList]: () =>
+            Effect.sync(() => {
+              reads += 1;
+              return answer;
+            }),
+        };
+        const supervisor = EnvironmentSupervisor.of({
+          target,
+          state: yield* SubscriptionRef.make<SupervisorConnectionState>({
+            ...AVAILABLE_CONNECTION_STATE,
+            phase: "connected",
+            network: "online",
+            desired: true,
+            generation: 1,
+          }),
+          session: yield* SubscriptionRef.make(Option.some({ client } as unknown as RpcSession)),
+          prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none()),
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+        });
+        const environment = EnvironmentRegistry.of({
+          run: (_id, effect) => Effect.provideService(effect, EnvironmentSupervisor, supervisor),
+          followStream: (_id, stream) =>
+            Stream.provideService(stream, EnvironmentSupervisor, supervisor),
+        } as Pick<
+          EnvironmentRegistry["Service"],
+          "run" | "followStream"
+        > as EnvironmentRegistry["Service"]);
+        const runtime = Atom.runtime(Layer.succeed(EnvironmentRegistry, environment));
+        const { list } = createIssueEnvironmentAtoms(runtime);
+        const registry = AtomRegistry.make();
+        yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+        for (const labels of [
+          ["bug", "p1"],
+          ["p1", "bug"],
+        ]) {
+          const atom = list({ environmentId, input: { state: "open", labels } });
+          yield* Effect.acquireRelease(
+            Effect.sync(() => registry.mount(atom)),
+            (unmount) => Effect.sync(unmount),
+          ).pipe(
+            Effect.andThen(AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true })),
+            Effect.scoped,
+          );
+        }
+        expect(reads, "issue searches for the same selected labels").toBe(1);
+      }),
+    ),
+  );
 });

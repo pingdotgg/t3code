@@ -6,8 +6,8 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
+import { linkOptions, useNavigate, useParams, useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef } from "react";
 
@@ -17,11 +17,13 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentCatalog } from "../connection/catalog";
 import { effectiveShortcutsForCommand, resolveShortcutCommand } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
+import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import {
   planNextReopen,
+  issuesSearchForRestore,
   pullRequestsSearchForRestore,
   reopenClosedView,
 } from "../reopenClosedView";
@@ -33,6 +35,7 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../rightPanelStore";
+import { serverEnvironment } from "../state/server";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProject, readThreadShell } from "../state/entities";
 import { previewEnvironment } from "../state/preview";
@@ -47,6 +50,14 @@ import {
 } from "../threadRoutes";
 import { toastManager } from "./ui/toast";
 import { readIssueListPreferences } from "./issue/issueListPreferences";
+import { readPullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
+import { readWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
+
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    reopenedViewId?: string;
+  }
+}
 
 const PREVIEW_FORWARDED_COMMANDS = [
   "workspace.focusNext",
@@ -54,6 +65,8 @@ const PREVIEW_FORWARDED_COMMANDS = [
   "sidebar.toggle",
   "rightPanel.toggle",
   "rightPanel.toggleMaximized",
+  "rightPanel.new",
+  "rightPanel.close",
   "preview.focusUrl",
   "preview.zoomIn",
   "preview.zoomOut",
@@ -69,6 +82,7 @@ const isGlobalIssues = (ref: ScopedThreadRef) =>
 export function ReopenClosedViewShortcut() {
   const gt = useGT();
   const navigate = useNavigate();
+  const router = useRouter();
   const params = useParams({ strict: false });
   const target = resolveThreadRouteTarget(params);
   const draft = useComposerDraftStore((state) =>
@@ -91,14 +105,27 @@ export function ReopenClosedViewShortcut() {
   const hasHistory = useClosedViewStore((state) => state.entries.length > 0);
   const openPreview = useAtomCommand(previewEnvironment.open);
   const pending = useRef(Promise.resolve());
+  type ReopenNavigation = { location: typeof router.history.location };
+  const reopenNavigation = useRef<ReopenNavigation | null>(null);
 
-  const reopenNext = useEffectEvent(async () => {
+  const reopenNext = useEffectEvent(async (request: ReopenNavigation) => {
     const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
     const drafts = useComposerDraftStore.getState();
     const panelsByThread = useRightPanelStore.getState().byThreadKey;
     const { drop, restore } = planNextReopen(useClosedViewStore.getState().entries, (entry) => {
       const ref = entry.threadRef;
       const panel = selectThreadRightPanelState(panelsByThread, ref);
+      if (entry.kind === "panel-tab" && entry.surface.kind === "workflow-run") {
+        const id = EnvironmentId.make(entry.surface.environmentId);
+        return {
+          environmentKnown: !catalog.isReady || catalog.entries.has(id),
+          catalogReady: catalog.isReady,
+          ownerExists: readWorkflowEnvironmentIds().includes(id),
+          sideChatExists: true,
+          shellLive: appAtomRegistry.get(environmentShell.stateValueAtom(id)).status === "live",
+          panel,
+        };
+      }
       if (isGlobalPullRequests(ref) || isGlobalIssues(ref)) {
         return {
           environmentKnown: true,
@@ -115,8 +142,11 @@ export function ReopenClosedViewShortcut() {
         ownerExists: readThreadShell(ref) !== null || drafts.getDraftThreadByRef(ref) !== null,
         sideChatExists:
           entry.kind !== "panel-tab" ||
-          entry.surface.kind !== "side-chat" ||
-          readThreadShell(scopeThreadRef(ref.environmentId, entry.surface.threadId)) !== null,
+          entry.surface.kind !== "thread" ||
+          readThreadShell(scopeThreadRef(ref.environmentId, entry.surface.threadId)) !== null ||
+          // The shell leaves idle subagents out, so one it does not list may still exist.
+          appAtomRegistry.get(serverEnvironment.configValueAtom(ref.environmentId))
+            ?.shellThreadFamilies === true,
         shellLive:
           appAtomRegistry.get(environmentShell.stateValueAtom(ref.environmentId)).status === "live",
         panel,
@@ -128,36 +158,111 @@ export function ReopenClosedViewShortcut() {
     const ref = restore.threadRef;
     const globalPullRequests = isGlobalPullRequests(ref);
     const globalIssues = isGlobalIssues(ref);
-    const thread = globalPullRequests || globalIssues ? null : readThreadShell(ref);
-    const owner = thread ?? drafts.getDraftThreadByRef(ref);
-    const project = owner ? readProject(scopeProjectRef(ref.environmentId, owner.projectId)) : null;
-    if (!(await reopenClosedView(restore, { openPreview, workspaceAvailable: project !== null }))) {
-      useClosedViewStore.getState().defer(restore.id);
-      return;
+    const workflowRun =
+      restore.kind === "panel-tab" && restore.surface.kind === "workflow-run"
+        ? restore.surface
+        : null;
+    const thread = globalPullRequests || globalIssues || workflowRun ? null : readThreadShell(ref);
+    if (!workflowRun) {
+      const owner = thread ?? drafts.getDraftThreadByRef(ref);
+      const project = owner
+        ? readProject(scopeProjectRef(ref.environmentId, owner.projectId))
+        : null;
+      if (
+        !(await reopenClosedView(restore, { openPreview, workspaceAvailable: project !== null }))
+      ) {
+        useClosedViewStore.getState().defer(restore.id);
+        return;
+      }
+      useClosedViewStore.getState().remove(restore.id);
     }
-    useClosedViewStore.getState().remove(restore.id);
-    if (globalPullRequests) {
+    // Workflows need a navigation to restore. Leave the entry for the next press
+    // if the user has already moved elsewhere.
+    if (router.history.location !== request.location) return;
+
+    let destination;
+    if (workflowRun) {
+      // The Workflows route opens the panel for the run it names.
+      destination = linkOptions({
+        to: "/workflows",
+        search: { env: workflowRun.environmentId, run: workflowRun.runId },
+      });
+    } else if (globalPullRequests || globalIssues) {
       const selected = selectSelectedRightPanelSurface(
         useRightPanelStore.getState().byThreadKey,
         ref,
       );
-      await navigate({
-        to: "/pull-requests",
-        search: (previous) => pullRequestsSearchForRestore(previous, selected),
-      });
-    } else if (globalIssues) {
-      await navigate({ to: "/issues", search: readIssueListPreferences() });
+      destination = globalPullRequests
+        ? linkOptions({
+            to: "/pull-requests",
+            search: pullRequestsSearchForRestore(readPullRequestListPreferences(), selected),
+          })
+        : linkOptions({
+            to: "/issues",
+            search: issuesSearchForRestore(readIssueListPreferences(), selected),
+          });
     } else {
       const draftId = thread === null ? drafts.getDraftIdByRef(ref) : null;
-      if (draftId !== null)
-        await navigate({ to: "/draft/$draftId", params: buildDraftThreadRouteParams(draftId) });
-      else await navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
+      destination =
+        draftId !== null
+          ? linkOptions({ to: "/draft/$draftId", params: buildDraftThreadRouteParams(draftId) })
+          : linkOptions({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
     }
+
+    const { history } = router;
+    const consumeWorkflowRun = () => {
+      if (
+        workflowRun &&
+        readWorkflowEnvironmentIds().includes(EnvironmentId.make(workflowRun.environmentId))
+      ) {
+        useClosedViewStore.getState().remove(restore.id);
+      }
+    };
+    if (router.buildLocation(destination).publicHref === history.location.href) {
+      const { reopenedViewId } = history.location.state;
+      await navigate({ ...destination, state: reopenedViewId ? { reopenedViewId } : {} });
+      consumeWorkflowRun();
+      return;
+    }
+
+    // An allowing blocker can defer the commit. Only the reopen's first history hop extends the queue.
+    const unsubscribe = history.subscribe(({ location, action }) => {
+      if (location === request.location) return;
+      unsubscribe();
+      if (action.type === "PUSH" && location.state.reopenedViewId === restore.id) {
+        request.location = location;
+        // The workflow run is reopened by navigation, which an unsaved draft can block.
+        consumeWorkflowRun();
+      }
+    });
+    // TanStack leaves navigate pending when a history blocker declines the push.
+    const canceled = Promise.withResolvers<void>();
+    const unsubscribeBlocked = onNavigationBlocked(history, (state) => {
+      if (state.reopenedViewId === restore.id) canceled.resolve();
+    });
+    const stopWatching = () => {
+      unsubscribeBlocked();
+      unsubscribe();
+    };
+    try {
+      await Promise.race([
+        navigate({ ...destination, state: { reopenedViewId: restore.id } }),
+        canceled.promise,
+      ]);
+    } catch (error) {
+      stopWatching();
+      throw error;
+    }
+    stopWatching();
   });
 
   const enqueueReopen = useEffectEvent(() => {
+    const location = router.history.location;
+    const previous = reopenNavigation.current;
+    const request = previous?.location === location ? previous : { location };
+    reopenNavigation.current = request;
     pending.current = pending.current
-      .then(() => reopenNext())
+      .then(() => reopenNext(request))
       .catch((error: unknown) => {
         toastManager.add({
           type: "error",
@@ -210,6 +315,7 @@ export function ReopenClosedViewShortcut() {
       context: {
         previewFocus: true,
         previewOpen: true,
+        rightPanelOpen: true,
         terminalFocus: false,
         terminalOpen,
         editableFocus: false,

@@ -125,6 +125,38 @@ describe("renderWebhookPrompt", () => {
     assert.deepEqual(plain.missing, ["body.field"]);
   });
 
+  it("keeps a leading question mark in query and form parameter names", () => {
+    const request: WebhookRequest = {
+      ...githubPullRequest,
+      query: "?kind=opened",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      bodyText: "?kind=opened",
+    };
+    const named = renderWebhookPrompt(
+      "{{query.?kind}}|{{body.?kind}}|{{query.kind}}|{{body.kind}}|{{query}}",
+      request,
+      "id",
+      true,
+    );
+    assert.equal(named.prompt, 'opened|opened|||{\n  "?kind": "opened"\n}');
+    assert.deepEqual(named.missing, ["query.kind", "body.kind"]);
+  });
+
+  it("parses JSON when only a content-type parameter names form encoding", () => {
+    const rendered = renderWebhookPrompt(
+      "{{body.action}}",
+      {
+        ...githubPullRequest,
+        headers: {
+          "content-type": 'application/json; profile="application/x-www-form-urlencoded"',
+        },
+      },
+      "id",
+    );
+    assert.equal(rendered.prompt, `<webhook-data-id>opened</webhook-data-id>${NOTE}`);
+    assert.deepEqual(rendered.missing, []);
+  });
+
   it("redacts credentials in whole-request placeholders but not named ones", () => {
     const request: WebhookRequest = {
       ...githubPullRequest,
