@@ -304,7 +304,10 @@ export function useComposerStash(input: {
     let restoredFileCount = 0;
     const stashedFiles = entry.files ?? [];
     if (stashedFiles.length > 0) {
-      const composerFilesNow = readAttachmentDraft().files;
+      // The composer's attachment refs lag a render behind the store, so an
+      // overlapping restore would plan against files the store already holds.
+      const draftNow = getComposerDraft(composerDraftTarget);
+      const composerFilesNow = draftNow?.files ?? [];
       const existingFileIds = new Set(composerFilesNow.map((file) => file.id));
       const retainedUploadIds = new Set(
         composerFilesNow.flatMap((file) =>
@@ -345,11 +348,12 @@ export function useComposerStash(input: {
         );
         if (reattachMarker) {
           restoredMarkerIds.add(reattachMarker.id);
-          existingFileIds.add(file.id);
           existingFileKeys.add(key);
           if (expired) {
             expiredFileNames.push(file.name);
+            unrestoredFileIds.push(file.id);
           } else {
+            existingFileIds.add(file.id);
             retainedUploadIds.add(file.attachmentId);
             markerReplacements.push(restored);
           }
@@ -372,7 +376,7 @@ export function useComposerStash(input: {
         appendedFiles.push(restored);
       }
       const capacity = remainingComposerAttachmentSlots(
-        readAttachmentDraft().images.length + composerFilesNow.length,
+        (draftNow?.images.length ?? 0) + composerFilesNow.length,
         pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0,
       );
       const filesToAppend = appendedFiles.slice(0, capacity);
