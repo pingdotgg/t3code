@@ -45,6 +45,7 @@ import {
 } from "../rpc/client.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
+import { ThreadFirstWindowTurns } from "./threadFirstWindow.ts";
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
@@ -1174,6 +1175,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         const canResume = Option.isSome(current.data) && !(yield* Ref.get(forceSnapshot));
         yield* Ref.set(resuming, canResume);
         const acceptBoundedSnapshot = yield* Ref.get(acceptsBoundedSocketSnapshots);
+        const firstWindowTurns = yield* ThreadFirstWindowTurns;
 
         const input = {
           threadId,
@@ -1185,6 +1187,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 acceptDeferredWork: true as const,
                 acceptCompactTurnItems: true as const,
                 acceptCompactIds: true as const,
+                ...(firstWindowTurns === undefined ? {} : { snapshotUserTurns: firstWindowTurns }),
               }
             : {}),
           acceptDedupedBodies: true as const,
@@ -1310,6 +1313,8 @@ export * from "./archivedThreads.ts";
 export * from "./checkpointDiff.ts";
 export * as BoundedThreadSnapshotLoader from "./boundedThreadSnapshotHttp.ts";
 export * as ThreadHistoryController from "./threadHistoryController.ts";
+export { ThreadFirstWindowTurns } from "./threadFirstWindow.ts";
+export { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
 export type { ThreadHistoryLoadEarlierResult } from "./threadHistoryController.ts";
 export * from "./threadHistoryMerge.ts";
 export * from "./threadSnapshotHttp.ts";

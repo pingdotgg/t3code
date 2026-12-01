@@ -28,7 +28,7 @@ import {
   decodeThreadHistoryCursor,
   InvalidThreadHistoryCursorError,
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
-  THREAD_HISTORY_PAGE_POLICY,
+  resolveSnapshotUserTurnLimit,
   OLDER_THREAD_USER_TURN_LIMIT,
 } from "./threadHistoryPaging.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -155,6 +155,7 @@ export const layer = HttpApiBuilder.group(
           typeof threadManagement.getThreadSnapshotWindow
         >[1]["anchorThreadId"],
         deferWork = false,
+        firstWindowUserTurns?: string,
       ) {
         return yield* threadManagement
           .getThreadSnapshotWindow(threadId, {
@@ -162,7 +163,7 @@ export const layer = HttpApiBuilder.group(
             deferWork,
             userTurnLimit:
               anchorItemId === undefined
-                ? THREAD_HISTORY_PAGE_POLICY.maxUserTurns
+                ? resolveSnapshotUserTurnLimit(firstWindowUserTurns)
                 : OLDER_THREAD_USER_TURN_LIMIT,
             ...(anchorItemId === undefined ? {} : { anchorItemId }),
             ...(anchorThreadId === undefined ? {} : { anchorThreadId }),
@@ -258,6 +259,7 @@ export const layer = HttpApiBuilder.group(
             undefined,
             undefined,
             args.query.deferWork === "1",
+            args.query.userTurns,
           ).pipe(traceLocalHandlerWork);
           const bounded = buildBoundedThreadProjection({
             projection: snapshot.projection,
