@@ -6,6 +6,7 @@ import {
   type EnvironmentId,
   type PluginBoardColumn,
   type PluginBoardState,
+  type PluginInitiativeCloseInput,
   type PluginLiveState,
 } from "@t3tools/contracts";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
@@ -230,7 +231,25 @@ function CloseDialogForEnvironment({
   readonly target: CloseDialogTarget | null;
   readonly onDone: () => void;
 }) {
-  const submit = useCloseInitiative(environmentId);
+  const gt = useGT();
+  const closeInitiative = useCloseInitiative(environmentId);
+  const title = target?.title ?? "";
+  const submit = async (input: PluginInitiativeCloseInput) => {
+    const outcome = await closeInitiative(input);
+    if (outcome.type === "closed") {
+      const closedAs = outcome.result.outcome;
+      toastManager.add({
+        type: "success",
+        title:
+          closedAs === "dropped"
+            ? gt("Dropped {title}", { title })
+            : closedAs === "verified"
+              ? gt("Closed {title} as Verified", { title })
+              : gt("Closed {title} as Unverified", { title }),
+      });
+    }
+    return outcome;
+  };
   return (
     <CloseInitiativeDialog
       target={target}
@@ -544,7 +563,7 @@ export function BoardPage() {
       return (
         <BoardFrame>
           {choices.length === 0 ? (
-            <InitiativeBoardUnavailable />
+            <InitiativeBoardUnavailable reason="not-found" />
           ) : (
             <InitiativeChooser
               entries={choices}

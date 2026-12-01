@@ -302,7 +302,7 @@ export function closeDialogTarget(
   };
 }
 
-/** Closes toward the suggestion: a done close once every part merged, else a drop. */
+/** Closes toward the suggestion: a drop only when a drop is suggested, else the default close. */
 export function reviewCloseKind(card: BoardCard): CloseDialogTarget["kind"] {
   return suggestedOutcome(card) === "dropped" ? "dropped" : "done";
 }

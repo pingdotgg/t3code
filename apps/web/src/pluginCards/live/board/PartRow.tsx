@@ -83,7 +83,7 @@ function PartMergeRequest({ part }: { readonly part: PluginInitiativePart }) {
   return (
     <span className="truncate text-xs text-muted-foreground group-hover/part-row:text-foreground/80">
       {status === "running" || status === "gating" || status === "gate-fail"
-        ? gt("After gate")
+        ? gt("MR after gate")
         : null}
     </span>
   );
@@ -156,9 +156,7 @@ export function PartRow({
         </span>
       )}
       {total === 0 ? (
-        <span className="text-2xs text-muted-foreground group-hover/part-row:text-foreground/80">
-          {gt("Not split")}
-        </span>
+        <span aria-hidden />
       ) : (
         <div
           role="img"

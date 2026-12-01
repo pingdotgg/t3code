@@ -46,6 +46,7 @@ function ReviewRow({
     useAtomValue(runsAtoms.closeInitiative.permissionAtom(card.environmentId)) === true;
   const { close } = boardCardActions({ card, board, canMove: false, canClose });
   const suggestion = suggestedOutcome(card);
+  const kind = reviewCloseKind(card);
 
   return (
     <TableRow>
@@ -84,19 +85,25 @@ function ReviewRow({
         </span>
       </TableCell>
       <TableCell>
-        {suggestion === "unverified"
-          ? gt("Unverified")
-          : gt("Dropped", { $context: "initiative outcome" })}
+        {suggestion === "unverified" ? (
+          gt("Unverified")
+        ) : suggestion === "dropped" ? (
+          gt("Dropped", { $context: "initiative outcome" })
+        ) : null}
       </TableCell>
       <TableCell className="w-px">
         <Button
           size="xs"
           variant="outline"
           disabled={!close}
-          aria-label={gt("Close {title}…", { title: card.title })}
-          onClick={() => onClose(card, reviewCloseKind(card))}
+          aria-label={
+            kind === "dropped"
+              ? gt("Drop {title}…", { title: card.title })
+              : gt("Close {title}…", { title: card.title })
+          }
+          onClick={() => onClose(card, kind)}
         >
-          {gt("Close…")}
+          {kind === "dropped" ? gt("Drop…") : gt("Close…")}
         </Button>
       </TableCell>
     </TableRow>

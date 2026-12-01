@@ -165,13 +165,13 @@ export function BoardInitiativeRow({
       });
     }
     const health = pairHealth(card.pairState, card.pairFlags);
-    if (health !== null) {
+    if (health === "degraded") {
+      meta.push({ key: "pair", node: <Badge variant="warning">{gt("Pair degraded")}</Badge> });
+    } else if (health !== null && health !== "healthy") {
       meta.push({
         key: "pair",
         node: {
-          healthy: gt("Pair healthy"),
           late: gt("Pair check-in late"),
-          degraded: gt("Pair degraded"),
           maintenance: gt("Pair in maintenance"),
           closing: gt("Pair closing"),
         }[health],

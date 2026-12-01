@@ -109,8 +109,9 @@ export function isQuiet(input: {
   return evaluatedAtMs - activityMs > quietAfterDays * DAY_MS;
 }
 
-export function suggestedOutcome(card: BoardCard): PluginInitiativeOutcome {
-  return card.partsTotal > 0 && card.partsMerged === card.partsTotal ? "unverified" : "dropped";
+export function suggestedOutcome(card: BoardCard): PluginInitiativeOutcome | null {
+  if (card.partsTotal > 0 && card.partsMerged === card.partsTotal) return "unverified";
+  return card.section === "quiet" ? "dropped" : null;
 }
 
 const trimTrailingSeparators = (path: string) => path.replace(/[\\/]+$/, "");
