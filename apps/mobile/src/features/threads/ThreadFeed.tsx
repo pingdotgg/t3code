@@ -282,7 +282,10 @@ import {
   type ThreadFeedRow,
 } from "./pending-thread-feed";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
-import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
+import {
+  estimateThreadFeedMessageSize,
+  resolveThreadFeedFixedItemSize,
+} from "./thread-feed-item-size";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
 import { ThreadMcpApp } from "./McpAppWebView";
@@ -3867,9 +3870,18 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // still leave it hundreds of points short of the end; isAtEnd stays true through that.
   const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
   const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const settlePasses = useRef({ key: "", count: 0, contentLength: -1 });
   const reportMetrics = (ready: boolean) => {
     const state = listRef.current?.getState();
     if (!state) return;
+    // Each content size change before the feed lands is one native measurement round trip.
+    if (perfProbe && settling && state.contentLength !== settlePasses.current.contentLength) {
+      const passes = settlePasses.current;
+      if (passes.key !== feedThreadKey) Object.assign(passes, { key: feedThreadKey, count: 0 });
+      passes.contentLength = state.contentLength;
+      passes.count += 1;
+      perfProbe.mark(`feed-settle-pass:${passes.count}`);
+    }
     if (
       settling &&
       ready &&
@@ -4264,6 +4276,26 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         return undefined;
     }
   };
+  const markdownTypography = resolveNativeMarkdownTypography(appearance.baseFontSize);
+  const messageTextSize = {
+    fontSize: markdownTypography.fontSize * fontScale,
+    lineHeight: markdownTypography.lineHeight * fontScale,
+  };
+  // Without this, rows not measured yet count as estimatedItemSize, and the initial scroll to the
+  // end corrects its offset and mounts more rows once per native measurement round trip.
+  // LegendList keeps the first estimate per row, so a split pane that has not measured yet
+  // estimates at window width rather than not at all.
+  const estimateWidth = contentWidth > 0 ? contentWidth : windowWidth - horizontalPadding * 2;
+  const getEstimatedItemSize = (entry: ThreadFeedRow) => {
+    if (entry.type !== "message") return undefined;
+    return estimateThreadFeedMessageSize(entry.message, {
+      ...messageTextSize,
+      textWidth:
+        entry.message.role === "user"
+          ? estimateWidth * 0.85 - USER_BUBBLE_HORIZONTAL_PADDING * 2
+          : estimateWidth - ASSISTANT_ROW_HORIZONTAL_PADDING * 2 - 8,
+    });
+  };
   // Row geometry inputs mostly arrive as props with no handler here. LegendList
   // reads getFixedItemSize only when it renders, so its size cache is cleared
   // after the commit that hands it rows at the new geometry; clearing earlier
@@ -4459,6 +4491,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 : `message:${entry.message.role}`;
             }}
             getFixedItemSize={getFixedItemSize}
+            getEstimatedItemSize={getEstimatedItemSize}
             drawDistance={500}
             {...(retainedMediaRowId ? { alwaysRender: { keys: [retainedMediaRowId] } } : {})}
             keyboardShouldPersistTaps="always"
