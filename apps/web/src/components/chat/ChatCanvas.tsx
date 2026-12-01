@@ -211,9 +211,7 @@ export function ChatCanvas({
         <div
           ref={detailsCardWidthProbeRef}
           aria-hidden
-          className="pointer-events-none invisible absolute h-0"
-          // Inline with a fallback: a zero width hides the card where no stylesheet loads, as in browser tests.
-          style={{ width: "var(--thread-details-panel-width, 17.5rem)" }}
+          className="pointer-events-none invisible absolute h-0 w-(--thread-details-panel-width)"
         />
         {children}
       </div>
