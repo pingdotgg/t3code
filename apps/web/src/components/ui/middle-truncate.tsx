@@ -95,7 +95,7 @@ function fitPendingHeads() {
     return (
       overflowing[index] &&
       tail instanceof HTMLElement &&
-      label &&
+      label !== null &&
       tail.offsetWidth > label.clientWidth
     );
   });
@@ -103,7 +103,7 @@ function fitPendingHeads() {
     overflowing[index] && !endTruncates[index] ? measureSlack(head) : 0,
   );
   heads.forEach((head, index) => {
-    head.toggleAttribute("data-end-truncate", Boolean(endTruncates[index]));
+    head.toggleAttribute("data-end-truncate", endTruncates[index]);
     const slack = slacks[index]!;
     head.style.clipPath = slack > 0 ? `inset(-0.25em ${slack}px -0.25em 0)` : "";
     const tail = head.nextElementSibling;
