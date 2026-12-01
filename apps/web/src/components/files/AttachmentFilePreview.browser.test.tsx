@@ -2287,8 +2287,7 @@ it("retries a failed workspace PDF with a URL renewed after the retry", async ()
     await retry.click();
     await expect.element(retry).toBeVisible();
     await screen.rerender(preview(renewed, 1));
-    await vi.waitFor(() => expect(screen.container.textContent).toMatch(/1 \/ 3 pages|Try again/));
-    expect(screen.container.textContent).toContain("1 / 3 pages");
+    await expect.element(screen.getByText("1 / 3 pages")).toBeVisible();
   } finally {
     URL.revokeObjectURL(renewed);
   }
