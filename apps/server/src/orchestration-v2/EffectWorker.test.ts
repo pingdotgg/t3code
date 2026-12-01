@@ -543,6 +543,27 @@ it.effect.each([
   }),
 );
 
+it.effect("interrupts work when a daemon slot times out", () =>
+  Effect.gen(function* () {
+    const interrupted = yield* Ref.make(false);
+    const worker = EffectWorker.OrchestrationEffectWorkerV2.of({
+      awaitWork: Effect.never,
+      runOnce: () => Effect.never.pipe(Effect.onInterrupt(() => Ref.set(interrupted, true))),
+      runRecoveryOnce: Effect.never,
+      nextClaimableAt: Effect.succeedNone,
+      drain: () => Effect.succeed(0),
+    });
+    const daemon = yield* EffectWorker.runDaemonWithOptions({ concurrency: 1 }).pipe(
+      Effect.provide(Layer.succeed(EffectWorker.OrchestrationEffectWorkerV2, worker)),
+      Effect.forkChild,
+    );
+    yield* Effect.yieldNow;
+    yield* TestClock.adjust(Duration.seconds(30));
+    assert.isTrue(yield* Ref.get(interrupted));
+    yield* Fiber.interrupt(daemon);
+  }),
+);
+
 it.effect("arms cancellation before the durable pre-execution check", () =>
   Effect.gen(function* () {
     const now = DateTime.formatIso(yield* DateTime.now);

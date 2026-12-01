@@ -1092,8 +1092,7 @@ export interface OrchestrationEffectDaemonOptions {
 
 const DEFAULT_EFFECT_WORKER_CONCURRENCY = 4;
 const DEFAULT_EFFECT_WORKER_LIVENESS_POLL_INTERVAL_MS = 30_000;
-// A provider request can go unanswered indefinitely. After this wait the slot claims other work
-// while the execution keeps its running row (which blocks its own thread) and settles it later.
+// A provider request can go unanswered indefinitely. After this wait the slot claims other work.
 const EFFECT_WORKER_SLOT_WAIT = Duration.seconds(30);
 
 export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions = {}) =>
@@ -1122,12 +1121,11 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
                 Effect.as("failed" as const),
               ),
             ),
-            Effect.forkIn(scope),
-          );
-          const outcome = yield* Fiber.join(attempt).pipe(
             Effect.timeoutOption(EFFECT_WORKER_SLOT_WAIT),
             Effect.map(Option.getOrElse(() => "worked" as const)),
+            Effect.forkIn(scope),
           );
+          const outcome = yield* Fiber.join(attempt);
           if (outcome === "worked") {
             yield* Effect.yieldNow;
             continue;
