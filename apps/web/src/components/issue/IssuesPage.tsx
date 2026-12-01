@@ -118,6 +118,7 @@ import { useEnvironments, useIssuesSupported } from "~/state/environments";
 import { issueEnvironment, useIssueList } from "~/state/issues";
 import { useDebouncedValue } from "~/state/queries";
 import { primaryServerKeybindingsAtom } from "~/state/server";
+import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "~/components/chat/composerFocusRedirect";
 
 export interface IssuesSearch extends IssueListPreferences {
   readonly selectedEnvironmentId?: EnvironmentId | undefined;
@@ -537,6 +538,7 @@ export function IssuesPage() {
     if (command === "rightPanel.close" && !rightPanelState.isOpen) return;
     if (command !== "rightPanel.toggle" && command !== "rightPanel.close") return;
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;
+    if (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) return;

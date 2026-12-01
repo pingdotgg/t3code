@@ -340,20 +340,36 @@ export function makeThreadPullRequests(
 
   function resolveThreadPullRequestBadge(
     pullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined,
+    status?: (link: ThreadPullRequestLink) => {
+      readonly state: NonNullable<ThreadPullRequestLink["snapshot"]>["state"];
+      readonly isDraft?: boolean | undefined;
+    } | null,
   ): ThreadPullRequestBadge | null {
     if (pullRequests === undefined || pullRequests.length === 0) return null;
+    // A caller-supplied status reads live state, so only the snapshot-based badge is cacheable.
+    if (status !== undefined) return computeThreadPullRequestBadge(pullRequests, status);
     if (badgeByLinks.has(pullRequests)) return badgeByLinks.get(pullRequests)!;
+    const badge = computeThreadPullRequestBadge(pullRequests, (link) => link.snapshot);
+    badgeByLinks.set(pullRequests, badge);
+    return badge;
+  }
+
+  function computeThreadPullRequestBadge(
+    pullRequests: ReadonlyArray<ThreadPullRequestLink>,
+    status: (link: ThreadPullRequestLink) => {
+      readonly state: NonNullable<ThreadPullRequestLink["snapshot"]>["state"];
+      readonly isDraft?: boolean | undefined;
+    } | null,
+  ): ThreadPullRequestBadge | null {
     const visible = visibleThreadPullRequests(pullRequests);
-    if (visible.length === 0) {
-      badgeByLinks.set(pullRequests, null);
-      return null;
-    }
+    if (visible.length === 0) return null;
     let allDraft = true;
     let hasOpen = false;
     let allMerged = true;
     for (const link of visible) {
-      const linkState = link.snapshot?.state ?? "open";
-      if (linkState !== "open" || link.snapshot?.isDraft !== true) allDraft = false;
+      const entry = status(link);
+      const linkState = entry?.state ?? "open";
+      if (linkState !== "open" || entry?.isDraft !== true) allDraft = false;
       if (linkState === "open") hasOpen = true;
       if (linkState !== "merged") allMerged = false;
     }
@@ -364,12 +380,9 @@ export function makeThreadPullRequests(
         : allMerged
           ? "merged"
           : "closed";
-    const badge: ThreadPullRequestBadge =
-      visible.length > 1 && resolveThreadPullRequestChains(pullRequests).length === 1
-        ? { kind: "stack", layers: visible.length, state }
-        : { kind: "pull-request", others: visible.length - 1, state };
-    badgeByLinks.set(pullRequests, badge);
-    return badge;
+    return visible.length > 1 && resolveThreadPullRequestChains(pullRequests).length === 1
+      ? { kind: "stack", layers: visible.length, state }
+      : { kind: "pull-request", others: visible.length - 1, state };
   }
 
   /** Older V2 event payloads stored one link; an explicit empty array means it was unlinked. */
