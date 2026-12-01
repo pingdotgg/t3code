@@ -907,7 +907,26 @@ const make = Effect.gen(function* () {
       )
         continue;
       const widget = yield* required(yield* repo.getWidget(row));
-      return { askId, chatId: row.chatId, widget };
+      if (
+        row.ending === null ||
+        Option.isSome(yield* repo.activeMember({ ...row, principal: person }))
+      )
+        return { askId, chatId: row.chatId, widget };
+      // Outside its chat an ended ask is a receipt: that it was answered, by whom and when, no more.
+      const { answerWords: _, ...card } = yield* decodeCard(widget.state);
+      const state = {
+        ...card,
+        answer: null,
+        ...(row.ending === "answered"
+          ? {
+              outcome: {
+                title: "Answered",
+                text: `${card.decidedBy?.name ?? row.personName} answered it.`,
+              },
+            }
+          : {}),
+      } satisfies KinChoiceCardState;
+      return { askId, chatId: row.chatId, widget: { ...widget, state } };
     }
     return yield* notFound;
   }, context);
