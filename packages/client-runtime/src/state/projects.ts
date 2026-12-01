@@ -185,6 +185,11 @@ export function ensureBrowseDirectoryPath(currentPath: string): string {
 export function getBrowseParentPath(currentPath: string): string | null {
   const trimmed = normalizeProjectPathForDispatch(currentPath);
   const absolutePath = splitAbsolutePath(trimmed);
+  // Already `..`: the parent is one more step up, not the folder it climbed out of.
+  if (/(?:^|[\\/])\.\.$/.test(trimmed)) {
+    const separator = preferredPathSeparator(trimmed);
+    return `${trimmed}${separator}..${separator}`;
+  }
   if (absolutePath) {
     if (absolutePath.segments.length === 0) return null;
     if (absolutePath.segments.length === 1) return absolutePath.root;
