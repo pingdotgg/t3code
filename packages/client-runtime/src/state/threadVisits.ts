@@ -4,7 +4,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { parseThreadKey, threadKey } from "./entities.ts";
 import { type AtomCommand, runAtomCommand } from "./runtime.ts";
-import { claimThreadOpen } from "./threadSearch.ts";
+import { claimThreadOpen, releaseThreadOpen } from "./threadSearch.ts";
 import type { VisitThreadInput } from "../operations/commands.ts";
 
 // During an active turn the thread's updatedAt advances several times per
@@ -21,6 +21,7 @@ interface VisitedShell {
   readonly id: ThreadId;
   readonly updatedAt: string;
   readonly lastVisitedAt?: string | null | undefined;
+  readonly opens?: { readonly openedAt: number } | null | undefined;
   readonly latestRun: { readonly completedAt: string | null } | null;
   /**
    * When a scheduled wake the user is looking at took effect. A wake later
@@ -72,6 +73,10 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
       let lastDispatchedUpdatedAt: string | null = null;
       let lastAcceptedUpdatedAt: string | null = null;
       let retryPending = false;
+      let pendingOpenConfirmation: {
+        readonly openedAtBefore: number | null;
+        readonly alreadySeenBefore: boolean;
+      } | null = null;
       const sessionGenerationAtom = options.sessionGenerationAtom(ref.environmentId);
       let lastDispatchGeneration = registry.get(sessionGenerationAtom);
       let active = true;
@@ -85,6 +90,7 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
       get.addFinalizer(() => {
         active = false;
         clearTimer();
+        releaseThreadOpen(ref.environmentId, ref.threadId);
       });
 
       const accept = (visitedAt: string) => {
@@ -94,9 +100,36 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
           lastAcceptedUpdatedAt = visitedAt;
       };
 
+      const openAdvanced = (currentShell: VisitedShell | null, openedAtBefore: number | null) => {
+        const currentOpenedAt = currentShell?.opens?.openedAt ?? null;
+        return (
+          currentOpenedAt !== null && (openedAtBefore === null || currentOpenedAt > openedAtBefore)
+        );
+      };
+
+      const openConfirmedByShell = (
+        currentShell: VisitedShell | null,
+        baseline: {
+          readonly openedAtBefore: number | null;
+          readonly alreadySeenBefore: boolean;
+        },
+        targetVisitedAtMs: number,
+      ) =>
+        openAdvanced(currentShell, baseline.openedAtBefore) ||
+        (!baseline.alreadySeenBefore &&
+          lastAcceptedUpdatedAt !== null &&
+          Date.parse(lastAcceptedUpdatedAt) >= targetVisitedAtMs);
+
       const dispatch = (shell: VisitedShell, visitedAt: string, opened: boolean) => {
         clearTimer();
         retryPending = false;
+        if (opened) pendingOpenConfirmation = null;
+        const visitedAtMs = Date.parse(visitedAt);
+        const alreadySeenBefore =
+          shell.lastVisitedAt != null &&
+          !Number.isNaN(visitedAtMs) &&
+          Date.parse(shell.lastVisitedAt) >= visitedAtMs;
+        const openedAtBefore = shell.opens?.openedAt ?? null;
         lastDispatchedUpdatedAt = visitedAt;
         lastDispatchAt = Date.now();
         lastDispatchGeneration = registry.get(sessionGenerationAtom);
@@ -118,16 +151,24 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
             accept(visitedAt);
             return;
           }
+          const currentShell = registry.get(options.threadShellAtom(ref));
+          const baseline = { openedAtBefore, alreadySeenBefore };
+          const openConfirmed =
+            !opened || openConfirmedByShell(currentShell, baseline, visitedAtMs);
+          const watermarkConfirmed =
+            lastAcceptedUpdatedAt !== null && Date.parse(lastAcceptedUpdatedAt) >= visitedAtMs;
           // Keep acceptance across a subsequent mark-unread, even if the ack was lost.
-          if (
-            lastAcceptedUpdatedAt !== null &&
-            Date.parse(lastAcceptedUpdatedAt) >= Date.parse(visitedAt)
-          )
-            return;
+          if (openConfirmed && watermarkConfirmed) return;
+          // If openedAt already advanced on the server, the open visit landed even if
+          // a subsequent mark-unread rewound lastVisitedAt before this client observed it.
+          if (opened && openAdvanced(currentShell, openedAtBefore)) return;
           if (lastDispatchedUpdatedAt !== visitedAt) return;
-          if (opened) openPending = true;
+          if (opened && !openConfirmed) {
+            openPending = true;
+            pendingOpenConfirmation = baseline;
+          }
           retryPending = true;
-          onShell(registry.get(options.threadShellAtom(ref)));
+          onShell(currentShell);
         });
       };
 
@@ -148,13 +189,30 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         }
         if (shell.lastVisitedAt) accept(shell.lastVisitedAt);
         if (
+          openPending &&
+          pendingOpenConfirmation !== null &&
+          lastDispatchedUpdatedAt !== null &&
+          openAdvanced(shell, pendingOpenConfirmation.openedAtBefore)
+        ) {
+          openPending = false;
+          pendingOpenConfirmation = null;
+          retryPending = false;
+        } else if (
           retryPending &&
           lastAcceptedUpdatedAt !== null &&
           lastDispatchedUpdatedAt !== null &&
           Date.parse(lastAcceptedUpdatedAt) >= Date.parse(lastDispatchedUpdatedAt)
         ) {
-          retryPending = false;
-          openPending = false;
+          const dispatchedAtMs = Date.parse(lastDispatchedUpdatedAt);
+          if (
+            !openPending ||
+            (pendingOpenConfirmation !== null &&
+              openConfirmedByShell(shell, pendingOpenConfirmation, dispatchedAtMs))
+          ) {
+            openPending = false;
+            pendingOpenConfirmation = null;
+            retryPending = false;
+          }
         }
         // A rejected visit waits for a new session, even if streaming changes the shell.
         if (retryPending && registry.get(sessionGenerationAtom) === lastDispatchGeneration) return;
@@ -170,6 +228,7 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         // the shell arrives, so it still counts toward search ranking.
         if (openPending) {
           openPending = false;
+          pendingOpenConfirmation = null;
           dispatch(shell, visitedAt, true);
           return;
         }
