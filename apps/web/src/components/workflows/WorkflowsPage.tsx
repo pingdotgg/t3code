@@ -50,7 +50,12 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
-import { getWorkflowsShortcutContext, WorkflowRunsView, WorkflowsEmpty } from "./WorkflowRunsView";
+import {
+  getWorkflowsShortcutContext,
+  useRunListBeside,
+  WorkflowRunsView,
+  WorkflowsEmpty,
+} from "./WorkflowRunsView";
 import WorkflowPane from "./WorkflowPane";
 import {
   activeWorkflowPaneTab,
@@ -184,7 +189,9 @@ export function WorkflowsPage() {
     !editing &&
     panelRun?.kind === "workflow-run" &&
     panelRun.environmentId === environmentId;
-  const runPanelOpen = runPanelAvailable && runPanel.isOpen && (wide || search.run !== undefined);
+  const [observeRunsColumn, listBeside] = useRunListBeside(paneOpen);
+  const runPanelOpen =
+    runPanelAvailable && runPanel.isOpen && (listBeside || search.run !== undefined);
   const toggleRunPanel = () => {
     if (!runPanelAvailable) return;
     if (runPanelOpen) {
@@ -219,6 +226,7 @@ export function WorkflowsPage() {
       <div className="flex min-h-0 min-w-0 flex-1">
         {/* Below md there is room for one thing, and an open pane is that thing. */}
         <div
+          ref={observeRunsColumn}
           className={cn(
             "min-h-0 min-w-0 flex-1 flex-col bg-background",
             paneOpen ? "hidden md:flex" : "flex",
@@ -403,7 +411,7 @@ export function WorkflowsPage() {
               onOpenDefinitions={() => openDefinitions(null)}
               environmentId={environmentId}
               selectedRunId={search.run ?? null}
-              paneOpen={paneOpen}
+              listBeside={listBeside}
               shownTab={shownTab}
               onSelect={selectRun}
               onOpenThread={(runId, thread) =>

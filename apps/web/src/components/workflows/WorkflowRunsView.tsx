@@ -118,11 +118,26 @@ export function WorkflowsEmpty({
   );
 }
 
+/**
+ * Whether the run list fits beside the run in the observed element; the page's toggle and the
+ * view must agree on it, or the toggle closes a run that is not on screen.
+ */
+export function useRunListBeside(paneOpen: boolean) {
+  const allowsInlineRun = useMediaQuery(paneOpen ? "xl" : "md");
+  const [hasRoom, setHasRoom] = useState(false);
+  const observe = (element: HTMLDivElement) => {
+    const measure = () => setHasRoom(element.clientWidth >= PREVIEW_PANEL_ROW_MIN_WIDTH);
+    measure();
+    return observeResize(element, measure);
+  };
+  return [observe, allowsInlineRun && hasRoom] as const;
+}
+
 /** One environment's runs: the list to pick from, and the picked run told as a feed. */
 export function WorkflowRunsView({
   environmentId,
   selectedRunId,
-  paneOpen,
+  listBeside,
   shownTab,
   onSelect,
   onOpenThread,
@@ -131,8 +146,8 @@ export function WorkflowRunsView({
 }: {
   readonly environmentId: EnvironmentId;
   readonly selectedRunId: string | null;
-  /** Something is open beside the run, so the list may need to make room. */
-  readonly paneOpen: boolean;
+  /** From `useRunListBeside`: the list and the run fit side by side. */
+  readonly listBeside: boolean;
   /** What shows beside the run, so what opened it can say so. */
   readonly shownTab: WorkflowPaneTab | null;
   readonly onSelect: (runId: string | null) => void;
@@ -153,14 +168,6 @@ export function WorkflowRunsView({
   const m = useMessages();
   const [showSkipped, setShowSkipped] = useState(false);
   const wide = useMediaQuery("md");
-  const allowsInlineRun = useMediaQuery(paneOpen ? "xl" : "md");
-  const [hasRoomForListAndRun, setHasRoomForListAndRun] = useState(false);
-  const observeRunsRow = (row: HTMLDivElement) => {
-    const measure = () => setHasRoomForListAndRun(row.clientWidth >= PREVIEW_PANEL_ROW_MIN_WIDTH);
-    measure();
-    return observeResize(row, measure);
-  };
-  const listBeside = allowsInlineRun && hasRoomForListAndRun;
   const panel = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, WORKFLOWS_PANEL_REF),
   );
@@ -377,7 +384,7 @@ export function WorkflowRunsView({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {problemAlert}
-      <div ref={observeRunsRow} className="flex min-h-0 min-w-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1">
         <div className={cn("min-h-0 min-w-0 flex-1 flex-col", showList ? "flex" : "hidden")}>
           <div className="space-y-2 p-2 pb-1">
             <ToggleGroup

@@ -8,6 +8,7 @@ import {
   type WorkflowStep,
 } from "@t3tools/contracts";
 import { getTranslationsSnapshot, GTProvider } from "gt-react";
+import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page as browserPage, userEvent } from "vite-plus/test/browser";
 
@@ -16,7 +17,7 @@ import { initializeI18n } from "~/i18n/initializeI18n";
 import { render } from "../../../test/render";
 import { useRightPanelStore } from "../../rightPanelStore";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
-import { WorkflowRunsView } from "./WorkflowRunsView";
+import { useRunListBeside, WorkflowRunsView } from "./WorkflowRunsView";
 
 const environmentId = EnvironmentId.make("laptop");
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString();
@@ -195,17 +196,37 @@ const page = (
   } = {},
   shownTab: WorkflowPaneTab | null = null,
 ) => (
-  <WorkflowRunsView
-    environmentId={environmentId}
-    selectedRunId={selectedRunId}
-    paneOpen={shownTab !== null}
-    shownTab={shownTab}
-    onSelect={on.select ?? vi.fn()}
-    onOpenThread={on.thread ?? vi.fn()}
-    onOpenReference={on.reference ?? vi.fn()}
-    onOpenDefinitions={vi.fn()}
-  />
+  <Measured paneOpen={shownTab !== null}>
+    {(listBeside) => (
+      <WorkflowRunsView
+        environmentId={environmentId}
+        selectedRunId={selectedRunId}
+        listBeside={listBeside}
+        shownTab={shownTab}
+        onSelect={on.select ?? vi.fn()}
+        onOpenThread={on.thread ?? vi.fn()}
+        onOpenReference={on.reference ?? vi.fn()}
+        onOpenDefinitions={vi.fn()}
+      />
+    )}
+  </Measured>
 );
+
+/** Measures its column as `WorkflowsPage` does. */
+function Measured({
+  paneOpen,
+  children,
+}: {
+  readonly paneOpen: boolean;
+  readonly children: (listBeside: boolean) => ReactNode;
+}) {
+  const [observe, listBeside] = useRunListBeside(paneOpen);
+  return (
+    <div ref={observe} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {children(listBeside)}
+    </div>
+  );
+}
 
 describe("WorkflowRunsView", () => {
   it("uses the available space for both reference layouts and keeps every wide filter usable", async () => {
