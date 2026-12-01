@@ -11,6 +11,7 @@ const native = vi.hoisted(() => {
   const windows: Array<{
     visible: boolean;
     destroyed: boolean;
+    whenDestroyed: Promise<void>;
     bounds: { x: number; y: number; width: number; height: number } | null;
     finishLoad: () => void;
   }> = [];
@@ -21,9 +22,11 @@ const native = vi.hoisted(() => {
     workArea: { x: 0, y: 37, width: 1512, height: 945 },
   };
   class FakeWindow {
+    readonly destruction = Promise.withResolvers<void>();
     readonly record = {
       visible: false,
       destroyed: false,
+      whenDestroyed: this.destruction.promise,
       bounds: null as { x: number; y: number; width: number; height: number } | null,
       finishLoad: () => {},
     };
@@ -60,6 +63,7 @@ const native = vi.hoisted(() => {
     }
     destroy() {
       this.record.destroyed = true;
+      this.destruction.resolve();
     }
   }
   return { ipcListeners, screenListeners, windows, page, builtIn, FakeWindow };
@@ -144,7 +148,7 @@ describe("makeNotchWindow", () => {
     notch.setState(state);
     const failed = native.windows.at(-1)!;
     native.page.failLoad = false;
-    await vi.waitFor(() => expect(failed.destroyed).toBe(true));
+    await failed.whenDestroyed;
 
     notch.setState(state);
     expect(native.windows.at(-1)).not.toBe(failed);
