@@ -3,11 +3,13 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { CheckIcon, ChevronDownIcon } from "lucide-react";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
+import { CheckIcon, ChevronDownIcon, FolderIcon } from "lucide-react";
 import { useState, type ComponentProps } from "react";
 
 import { cn } from "~/lib/utils";
 import { useProject } from "~/state/entities";
+import { useEnvironmentProviders } from "~/state/environments";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { ThreadDetailsCard } from "../chat/ThreadDetailsCard";
 import { ThreadDetailsControl } from "../chat/ThreadDetailsControl";
@@ -16,49 +18,67 @@ import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
   THREAD_DETAILS_PANEL_LABEL_CLASS,
 } from "../chat/threadDetailsPanelStyles";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ThreadDetailsSection } from "../chat/ThreadDetailsSection";
+import { ProjectFavicon } from "../ProjectFavicon";
 import { BotNotes } from "./BotNotes";
 import { BotRoutines, useBotRoutines } from "./BotRoutines";
 import { BotTools, useBotTools } from "./BotTools";
 import { useBotBoard } from "./useBotBoard";
 
-const STATUS_DOT = {
-  needsYou: "bg-warning",
-  working: "bg-info",
-  done: "bg-muted-foreground/40",
-} as const;
+type WorkerStatus = "needsYou" | "working" | "done";
 
 function WorkerRow(props: {
   thread: EnvironmentThreadShell;
-  status: keyof typeof STATUS_DOT;
+  status: WorkerStatus;
   onOpen: (threadRef: ScopedThreadRef) => void;
 }) {
   const gt = useGT();
   const project = useProject(scopeProjectRef(props.thread.environmentId, props.thread.projectId));
-  const projectName = project?.isScratch ? gt("No project") : (project?.title ?? null);
+  const instanceId =
+    props.thread.runtime?.providerInstanceId ?? props.thread.modelSelection.instanceId;
+  const provider =
+    useEnvironmentProviders()
+      .get(props.thread.environmentId)
+      ?.find((entry) => entry.instanceId === instanceId) ?? null;
   return (
     <li>
       <ThreadDetailsControl
         onClick={() => props.onOpen(scopeThreadRef(props.thread.environmentId, props.thread.id))}
       >
-        <span className="flex size-4 shrink-0 items-center justify-center">
-          <span aria-hidden className={cn("size-1.5 rounded-full", STATUS_DOT[props.status])} />
+        <span className="relative size-4 shrink-0">
+          {project === null || project.isScratch ? (
+            <FolderIcon aria-hidden className="size-4 text-muted-foreground" />
+          ) : (
+            <ProjectFavicon project={project} className="size-4" />
+          )}
+          {provider === null ? null : (
+            <ProviderInstanceIcon
+              driverKind={provider.driver}
+              displayName={resolveProviderInstanceDisplayName(provider)}
+              acpRegistryIconUrl={provider.iconUrl}
+              className="absolute -right-1 -bottom-1 rounded-full bg-card p-px"
+              iconClassName="size-2.5"
+            />
+          )}
         </span>
         <span className={cn(THREAD_DETAILS_PANEL_LABEL_CLASS, "min-w-0 flex-1 truncate")}>
           {props.thread.title}
         </span>
-        {projectName === null ? null : (
-          <span className="max-w-1/3 shrink-0 truncate text-xs font-normal text-muted-foreground">
-            {projectName}
-          </span>
-        )}
+        {props.status === "needsYou" ? (
+          <span
+            role="img"
+            aria-label={gt("Needs you")}
+            className="size-1.5 shrink-0 rounded-full bg-warning"
+          />
+        ) : null}
       </ThreadDetailsControl>
     </li>
   );
 }
 
 function WorkerRows(props: {
-  status: keyof typeof STATUS_DOT;
+  status: WorkerStatus;
   workers: ReadonlyArray<EnvironmentThreadShell>;
   onOpen: (threadRef: ScopedThreadRef) => void;
 }) {

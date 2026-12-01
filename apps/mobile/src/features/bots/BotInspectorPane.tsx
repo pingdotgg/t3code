@@ -40,6 +40,9 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { groupedListInsets } from "../../components/ui/listMetrics";
 import { ListActionRow } from "../../components/ui/ListActionRow";
+import { ProjectFavicon } from "../../components/ProjectFavicon";
+import { ProviderIcon } from "../../components/ProviderIcon";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { Menu } from "../../components/ui/Menu";
@@ -57,6 +60,7 @@ import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useCanMoveThreads } from "../../state/threadHandoff";
 import { threadEnvironment } from "../../state/threads";
+import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { threadCanArchive } from "../home/threadArchive";
 import { describeSchedule } from "../settings/SettingsScheduledTasksRouteScreen";
@@ -557,11 +561,7 @@ function RoutinesSection(props: { readonly botRef: ScopedThreadRef }) {
   );
 }
 
-const STATUS_DOT_CLASS = {
-  needsYou: "bg-warning",
-  working: "bg-primary",
-  done: "bg-foreground-tertiary",
-} as const;
+type WorkerStatus = "needsYou" | "working" | "done";
 
 function WorkersSection(props: {
   readonly botRef: ScopedThreadRef;
@@ -571,7 +571,7 @@ function WorkersSection(props: {
   const [doneOpen, setDoneOpen] = useState(false);
   const { needsYou, working, done } = useBotBoard(props.botRef);
   if (needsYou.length + working.length + done.length === 0) return null;
-  const rows = (status: keyof typeof STATUS_DOT_CLASS, workers: typeof done) =>
+  const rows = (status: WorkerStatus, workers: typeof done) =>
     workers.map((thread) => (
       <WorkerRow key={thread.id} thread={thread} status={status} onOpen={props.onOpen} />
     ));
@@ -593,17 +593,47 @@ function WorkersSection(props: {
 
 function WorkerRow(props: {
   readonly thread: EnvironmentThreadShell;
-  readonly status: keyof typeof STATUS_DOT_CLASS;
+  readonly status: WorkerStatus;
   readonly onOpen: (threadRef: ScopedThreadRef) => void;
 }) {
   const gt = useGT();
   const project = useProject(scopeProjectRef(props.thread.environmentId, props.thread.projectId));
-  const projectName = project?.isScratch ? gt("No project") : project?.title;
+  const { providersByEnvironmentId } = useAtomValue(threadListEnvironmentsAtom);
+  const instanceId =
+    props.thread.runtime?.providerInstanceId ?? props.thread.modelSelection.instanceId;
+  const provider = providersByEnvironmentId
+    .get(props.thread.environmentId)
+    ?.find((entry) => entry.instanceId === instanceId);
   return (
     <ListRow
-      leading={<View className={cn("size-2 rounded-full", STATUS_DOT_CLASS[props.status])} />}
+      leading={
+        <View className="size-6">
+          {project === null || project.isScratch ? (
+            <SymbolView
+              name="folder"
+              size={20}
+              tintColorClassName="accent-foreground-muted"
+              type="monochrome"
+            />
+          ) : (
+            <ProjectFavicon
+              environmentId={project.environmentId}
+              faviconPath={project.faviconPath}
+              projectIcon={project.projectIcon}
+              projectTitle={project.title}
+              size={22}
+              workspaceRoot={project.workspaceRoot}
+            />
+          )}
+          {provider === undefined ? null : (
+            <View className="absolute -right-1 -bottom-1 rounded-full bg-grouped-card p-px">
+              <ProviderIcon iconUrl={provider.iconUrl} provider={provider.driver} size={11} />
+            </View>
+          )}
+        </View>
+      }
       label={props.thread.title}
-      detail={projectName}
+      detail={props.status === "needsYou" ? gt("Needs you") : undefined}
       onPress={() =>
         props.onOpen({ environmentId: props.thread.environmentId, threadId: props.thread.id })
       }
