@@ -20,7 +20,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 
 export interface McpSignInTarget {
   readonly threadId: ThreadId;
-  readonly providerThreadId: ProviderThreadId;
+  /** The session that asked; without it, the thread's live one. */
+  readonly providerThreadId?: ProviderThreadId;
   readonly server: string;
 }
 

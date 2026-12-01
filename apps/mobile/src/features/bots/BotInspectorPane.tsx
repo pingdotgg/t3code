@@ -29,7 +29,7 @@ import {
 } from "@t3tools/contracts";
 import { withThreadToolOverride } from "@t3tools/shared/agentTools";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -40,6 +40,7 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { groupedListInsets } from "../../components/ui/listMetrics";
 import { ListActionRow } from "../../components/ui/ListActionRow";
+import { McpSignInSheet } from "../threads/McpSignInSheet";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -423,6 +424,7 @@ function ToolsSection(props: { readonly botRef: ScopedThreadRef }) {
   });
   const [busy, setBusy] = useState(false);
   const [skillsOpen, setSkillsOpen] = useState(false);
+  const [signingIn, setSigningIn] = useState<string | null>(null);
   if (tools == null || tools.mcpServers.length + tools.skills.length === 0) return null;
   const isOn = (kind: keyof ThreadToolOverrides, name: string, settingsEnabled: boolean) => {
     const switches = overrides?.[kind] ?? {};
@@ -453,15 +455,38 @@ function ToolsSection(props: { readonly botRef: ScopedThreadRef }) {
   return (
     <ListSection title={gt("Tools")}>
       {tools.mcpServers.map((server) => (
-        <ListToggleRow
-          key={`server:${server.name}`}
-          label={server.name}
-          description={server.summary}
-          value={isOn("mcpServers", server.name, server.settingsEnabled)}
-          disabled={!canOperate || busy}
-          onValueChange={(on) => void toggle("mcpServers", server.name, on, server.settingsEnabled)}
-        />
+        <Fragment key={`server:${server.name}`}>
+          <ListToggleRow
+            label={server.name}
+            description={
+              server.signIn?.status === "unavailable"
+                ? (server.signIn.detail ?? server.summary)
+                : server.signIn?.status === "signedIn"
+                  ? gt("Signed in · {summary}", { summary: server.summary })
+                  : server.summary
+            }
+            value={isOn("mcpServers", server.name, server.settingsEnabled)}
+            disabled={!canOperate || busy}
+            onValueChange={(on) =>
+              void toggle("mcpServers", server.name, on, server.settingsEnabled)
+            }
+          />
+          {server.signIn?.status === "signedOut" ? (
+            <ListActionRow
+              icon="person.crop.circle"
+              label={gt("Sign in to {server}", { server: server.name })}
+              onPress={() => setSigningIn(server.name)}
+            />
+          ) : null}
+        </Fragment>
       ))}
+      {signingIn === null ? null : (
+        <McpSignInSheet
+          environmentId={environmentId}
+          target={{ threadId, server: signingIn }}
+          onClose={() => setSigningIn(null)}
+        />
+      )}
       {tools.skills.length === 0 ? null : (
         <ListActionRow
           icon={skillsOpen ? "chevron.down" : "chevron.right"}

@@ -24,7 +24,8 @@ export function McpSignInAction({
 }: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly providerThreadId: ProviderThreadId;
+  /** The session that asked; without it, the thread's live one. */
+  readonly providerThreadId?: ProviderThreadId | undefined;
   readonly server: string;
   /** When the environment raised the notice, in epoch milliseconds. */
   readonly noticeAt: number;

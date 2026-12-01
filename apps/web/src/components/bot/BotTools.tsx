@@ -11,7 +11,7 @@ import {
 import { withThreadToolOverride } from "@t3tools/shared/agentTools";
 import { useGT } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { useQuietThreadShell } from "~/state/entities";
@@ -20,6 +20,7 @@ import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
+import { McpSignInAction } from "../chat/McpSignInAction";
 import { ThreadDetailsControl } from "../chat/ThreadDetailsControl";
 import {
   THREAD_DETAILS_PANEL_CHEVRON_CLASS,
@@ -43,6 +44,9 @@ export function useBotTools(threadRef: ScopedThreadRef): AgentToolsList | null {
 function ToolRow(props: {
   name: string;
   detail: string | undefined;
+  /** Says why the agent can't use it, in place of `detail`. */
+  warning?: string | undefined;
+  action?: ReactNode;
   checked: boolean;
   disabled: boolean;
   onCheckedChange: (on: boolean) => void;
@@ -51,10 +55,13 @@ function ToolRow(props: {
     <li className="flex min-h-8 items-center gap-3 px-2.5 py-1">
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-sm text-foreground/85">{props.name}</span>
-        {props.detail === undefined ? null : (
+        {props.warning !== undefined ? (
+          <span className="text-2xs text-warning-foreground">{props.warning}</span>
+        ) : props.detail === undefined ? null : (
           <span className="truncate text-2xs text-muted-foreground">{props.detail}</span>
         )}
       </span>
+      {props.action}
       <Switch
         size="sm"
         aria-label={props.name}
@@ -118,6 +125,19 @@ export function BotTools(props: { threadRef: ScopedThreadRef; tools: AgentToolsL
               key={server.name}
               name={server.name}
               detail={server.summary}
+              warning={server.signIn?.status === "unavailable" ? server.signIn.detail : undefined}
+              action={
+                server.signIn?.status === "signedOut" ? (
+                  <McpSignInAction
+                    environmentId={props.threadRef.environmentId}
+                    threadId={props.threadRef.threadId}
+                    server={server.name}
+                    noticeAt={0}
+                  />
+                ) : server.signIn?.status === "signedIn" ? (
+                  <span className="shrink-0 text-xs text-muted-foreground">{gt("Signed in")}</span>
+                ) : null
+              }
               checked={isOn("mcpServers", server.name, server.settingsEnabled)}
               disabled={!canOperate || busy}
               onCheckedChange={(on) =>

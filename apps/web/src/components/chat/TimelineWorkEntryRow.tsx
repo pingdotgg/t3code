@@ -536,13 +536,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const viewedImagePath = workEntryViewedImagePath(workEntry);
   const payload = workEntry.structuredPayload;
   const mcpSignIn =
-    payload?.type === "system_notice" &&
-    payload.mcpSignIn !== undefined &&
-    payload.providerThreadId !== null ? (
+    payload?.type === "system_notice" && payload.mcpSignIn !== undefined ? (
       <McpSignInAction
         environmentId={ctx.activeThreadEnvironmentId}
         threadId={payload.threadId}
-        providerThreadId={payload.providerThreadId}
+        providerThreadId={payload.providerThreadId ?? undefined}
         server={payload.mcpSignIn.server}
         noticeAt={DateTime.toEpochMillis(payload.updatedAt)}
       />

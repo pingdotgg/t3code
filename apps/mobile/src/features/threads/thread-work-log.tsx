@@ -1107,13 +1107,12 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       : undefined;
   const notice = row.projectedItem.item;
   const mcpSignInTarget: McpSignInTarget | null =
-    canSignInToMcp &&
-    notice.type === "system_notice" &&
-    notice.mcpSignIn !== undefined &&
-    notice.providerThreadId !== null
+    canSignInToMcp && notice.type === "system_notice" && notice.mcpSignIn !== undefined
       ? {
           threadId: notice.threadId,
-          providerThreadId: notice.providerThreadId,
+          ...(notice.providerThreadId === null
+            ? {}
+            : { providerThreadId: notice.providerThreadId }),
           server: notice.mcpSignIn.server,
         }
       : null;
