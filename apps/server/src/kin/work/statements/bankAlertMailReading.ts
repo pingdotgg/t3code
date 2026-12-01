@@ -47,5 +47,5 @@ export const readApprovedAlert = Effect.fn("KinBankAlerts.readApproved")(functio
   const alert = verifyBankAlert(mail.text, proposal, fallbackCurrency, sentAt);
   if (alert === null) return rejected("unparsed");
   if (!accounts.includes(alert.account)) return rejected("other_account");
-  return { _tag: "alert", alert } as const;
+  return { _tag: "alert", alert, unlabelled: proposal.currency === null } as const;
 });

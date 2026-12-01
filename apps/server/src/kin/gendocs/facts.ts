@@ -103,6 +103,8 @@ export type Gathered = {
     readonly extension: string;
     readonly sha256: string;
   } | null;
+  /** The inputs whose rows are the bank register's, as `findBankList` resolves it. */
+  readonly bankInputs: ReadonlyArray<string>;
 };
 
 // Bank details and tax ids; a company's name, address and place of supply print on every invoice.
@@ -251,6 +253,7 @@ export const gatherFacts = Effect.fn("KinDocFacts.gather")(function* (
   const tables = new Map<string, Value>();
   /** Tables whose rows are confidential: a sensitive list, row, field or amount. */
   const sensitiveTables = new Set<string>();
+  const bankInputs: Array<string> = [];
   for (const input of recipe.inputs) {
     const source = sourceOf(input.from);
     if (source?._tag === "entryPayments") {
@@ -326,15 +329,15 @@ export const gatherFacts = Effect.fn("KinDocFacts.gather")(function* (
       );
       continue;
     }
-    // Bank transactions may live in a list the owner kept before Kin made its own.
+    // The bank's rows are in its marked list, which may be one the owner kept before Kin made its own.
     const list =
-      (yield* listDef(orgId, source.list)) ??
-      (source.list === BANK_LIST ? yield* findBankList(orgId) : undefined);
+      source.list === BANK_LIST ? yield* findBankList(orgId) : yield* listDef(orgId, source.list);
     // A list the org doesn't keep has no entries that month: an empty table, not a missing one.
     if (list === undefined) {
       tables.set(input.name, []);
       continue;
     }
+    if (list.id === (yield* findBankList(orgId))?.id) bankInputs.push(input.name);
     const listKeys = new Set(sensitiveKeys(list));
     if (
       list.sensitive ||
@@ -542,6 +545,7 @@ export const gatherFacts = Effect.fn("KinDocFacts.gather")(function* (
     number,
     logo,
     tax: customerAccounts === undefined ? tax : { ...tax, customerAccounts },
+    bankInputs,
   } satisfies Gathered;
 });
 

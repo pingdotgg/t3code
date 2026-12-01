@@ -17,11 +17,13 @@ import {
   kinPlaceDockSwitch,
   kinPlacesOutOfDock,
   kinListCanBeSection,
+  kinListSectionOf,
   kinListSections,
   kinListSectionDocked,
   kinShellChanged,
   kinShellSwitched,
 } from "./kinShell.ts";
+import { kinListCanOpenToTeam } from "./kinLists.ts";
 
 const defaults: KinShell = {
   rev: 0,
@@ -528,8 +530,39 @@ describe("a company's own lists as sections", () => {
     expect(kinListCanBeSection(def)).toBe(true);
     expect(kinListCanBeSection({ ...def, archivedAt: "2026-11-20T00:00:00.000Z" })).toBe(false);
     expect(kinListCanBeSection({ ...def, payments: true })).toBe(false);
-    expect(kinListCanBeSection({ ...def, list: "expenses", name: "Expenses" })).toBe(false);
+    expect(kinListCanBeSection({ ...def, list: "expenses" })).toBe(false);
     expect(kinListCanBeSection({ ...def, list: "subscriptions" })).toBe(false);
     expect(kinListCanBeSection({ ...def, list: "work", builtIn: true })).toBe(false);
+  });
+
+  it("places a directly linked list by its definition once the page has it, else by its id", () => {
+    const defs = [{ list: "ledger", bankRegister: true as const }];
+    expect([
+      kinListSectionOf("ledger", defs),
+      kinListSectionOf("ledger", []),
+      kinListSectionOf("bank_transactions", []),
+    ]).toEqual(["money", null, "money"]);
+  });
+
+  it("knows the bank register by the host's mark, never by its name", () => {
+    const custom = { builtIn: false, sensitive: false, archivedAt: null };
+    const ordinary = { ...custom, list: "ordinary_ledger", name: "Bank transactions" };
+    const adopted = {
+      ...custom,
+      list: "adopted_ledger",
+      name: "Prior ledger",
+      bankRegister: true as const,
+    };
+    expect(
+      [ordinary, adopted].map((def) => [
+        kinListCanOpenToTeam(def),
+        kinListCanBeSection(def),
+        kinSectionOf(def),
+        kinSectionListed(off("money"), def),
+      ]),
+    ).toEqual([
+      [true, true, null, true],
+      [false, false, "money", false],
+    ]);
   });
 });

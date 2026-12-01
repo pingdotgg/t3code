@@ -13,6 +13,7 @@ import {
   kinBankHero,
   kinFigureEntries,
   kinNextDaysLine,
+  kinNoOwnRatesLine,
   kinOwedRows,
   kinPartnerRows,
   kinRatesLine,
@@ -637,4 +638,36 @@ describe("kinRatesLine", () => {
       "Reference rates are off, so only rates you set are used",
     );
   });
+
+  it("with none set by hand, says Kin uses the reference rates, and 'no rates' only when there are none", () => {
+    const reference = [{ currency: "EUR", rate: "0.0108", asOf: "2026-11-30" }];
+    expect(kinNoOwnRatesLine({ referenceRates: reference } as never)).toBe(
+      "None. Kin uses the reference rates.",
+    );
+    expect(kinNoOwnRatesLine({})).toBe("No rates yet, so no foreign amount shows an estimate.");
+    expect(kinNoOwnRatesLine({ referenceRates: [] })).toBe(
+      "No rates yet, so no foreign amount shows an estimate.",
+    );
+  });
+});
+
+it("a bank row of unknown direction reads unsigned in Recent, as in its list", () => {
+  const view = kinRecentView(
+    {
+      ...base,
+      recent: [
+        {
+          key: "BT-9",
+          title: "Unknown direction",
+          line: "Bank transactions",
+          money: { minor: 10_000, currency: "INR" },
+          day: "2026-12-01",
+          state: "unexplained",
+          direction: "unknown",
+        },
+      ],
+    },
+    now,
+  );
+  expect(view?.rows[0]?.amount).toBe("₹100.00");
 });

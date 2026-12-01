@@ -84,6 +84,36 @@ export const KinMessageRef = Schema.TaggedStruct("doc", {
 export type KinMessageRef = typeof KinMessageRef.Type;
 export const KIN_MESSAGE_REFS_CAP = 5;
 
+/** A file or folder in Files, such as `F-12`: the one handle anything that points at it keeps. */
+export const KinFileId = Schema.String.check(Schema.isPattern(/^F-[1-9]\d{0,9}$/));
+export type KinFileId = typeof KinFileId.Type;
+/** What a message holds for a file it mentions: only the id, never its name, place or bytes. */
+export const KinMessageFileRef = Schema.Struct({ id: KinFileId });
+export type KinMessageFileRef = typeof KinMessageFileRef.Type;
+export const KIN_MESSAGE_FILE_REFS_CAP = 8;
+/**
+ * A mentioned file as this reader may see it, worked out by the host at read time: its current
+ * name and place, in Trash, deleted for good, or locked (no name, no place, no size).
+ */
+export const KinMessageFileChip = Schema.Union([
+  Schema.TaggedStruct("open", {
+    id: KinFileId,
+    name: KinTrimmedText,
+    /** Its folders from the top, joined with " › "; empty at the top. */
+    path: KinText,
+    kind: Schema.Literals(["folder", "file"]),
+  }),
+  Schema.TaggedStruct("trashed", {
+    id: KinFileId,
+    name: KinTrimmedText,
+    daysLeft: NonNegativeInt,
+    restorable: Schema.Boolean,
+  }),
+  Schema.TaggedStruct("gone", { id: KinFileId }),
+  Schema.TaggedStruct("locked", { id: KinFileId }),
+]);
+export type KinMessageFileChip = typeof KinMessageFileChip.Type;
+
 /** The sheet an entry opens in. */
 const KinRecordLinkKind = Schema.Literals(["task", "client", "project", "doc", "entry"]);
 /** Where a name in a message goes: a chat, a teammate's profile, an entry by its key, or Settings. */
@@ -355,6 +385,10 @@ export const KinMessage = Schema.Struct({
   refs: Schema.optional(Schema.Array(KinMessageRef)),
   // What this reader may open from the text; absent when it names nothing they can.
   links: Schema.optional(Schema.Array(KinMessageLink)),
+  // Files the sender mentioned, by id only; absent on a message that mentions none.
+  fileRefs: Schema.optional(Schema.Array(KinMessageFileRef)),
+  // Each of `fileRefs` as this reader may see it, worked out by the host; absent with none.
+  files: Schema.optional(Schema.Array(KinMessageFileChip)),
   embeds: Schema.optional(
     Schema.Array(KinEmbed).check(Schema.isMaxLength(KIN_MESSAGE_FIGURES_MAX)),
   ),
@@ -1158,14 +1192,21 @@ export const KinMessagesSendInput = Schema.Struct({
   refs: Schema.optional(
     Schema.Array(KinMessageRefInput).check(Schema.isMaxLength(KIN_MESSAGE_REFS_CAP)),
   ),
+  /** Files the message mentions, by id; the host checks the sender may open each. */
+  fileRefs: Schema.optional(
+    Schema.Array(KinMessageFileRef).check(Schema.isMaxLength(KIN_MESSAGE_FILE_REFS_CAP)),
+  ),
 }).check(
   Schema.makeFilter(
     (input: {
       readonly body: string;
       readonly attachments?: ReadonlyArray<unknown> | undefined;
+      readonly fileRefs?: ReadonlyArray<unknown> | undefined;
     }) =>
-      isBlankBody(input.body) && (input.attachments?.length ?? 0) === 0
-        ? "a message needs text or an attachment"
+      isBlankBody(input.body) &&
+      (input.attachments?.length ?? 0) === 0 &&
+      (input.fileRefs?.length ?? 0) === 0
+        ? "a message needs text, an attachment or a file"
         : undefined,
   ),
 );

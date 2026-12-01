@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/kin/kinAnswers";
 import {
   KIN_BILLS,
+  kinBillBatchItems,
   kinBillBatchSentence,
   kinBillExpenseStart,
   kinBillFileRefusal,
@@ -19,6 +20,7 @@ import {
   kinBillsCanKeepAll,
   kinBillsUnreadAgain,
   type KinBillAction,
+  type KinBillBatchItem,
   type KinBillField,
   type KinBillRowView,
   type KinBillTone,
@@ -48,8 +50,6 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
-import { ListRow } from "../../components/ui/ListRow";
-import { ListSection } from "../../components/ui/ListSection";
 import { Notice } from "../../components/ui/Notice";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useBarOverlap } from "../../components/ui/useBarInset";
@@ -295,34 +295,81 @@ function Batches(props: KinWorkTarget) {
           <EmptyState variant="plain" {...KIN_BILLS.none} action={<ScanBills {...props} />} />
         </UnderBar>
       ) : (
-        <NativeScrollView
+        <LegendList<KinBillBatchItem>
+          renderScrollComponent={NativeScrollView}
           className="flex-1"
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={{ padding: 16, paddingBottom: 48, gap: 12 }}
-        >
-          <ListSection>
-            {state.records.map((batch) => (
-              <ListRow
-                key={batch.batchId}
-                label={KIN_BILLS.batchTitle(batch.addedAt, now)}
-                description={kinBillBatchSentence(batch.states, batch.bills)}
-                onPress={() => open(batch.batchId)}
+          contentContainerStyle={{ paddingBottom: 48 }}
+          data={kinBillBatchItems(state.records)}
+          keyExtractor={(item) => item.id}
+          getItemType={(item) => item.kind}
+          estimatedItemSize={76}
+          recycleItems
+          onEndReached={() => void list.loadMore()}
+          onEndReachedThreshold={0.5}
+          renderItem={({ item }) =>
+            item.kind === "head" ? (
+              <Text textRole="footnote" className="px-5 pb-1.5 pt-5 text-foreground-muted">
+                {item.label}
+              </Text>
+            ) : (
+              <BatchLine
+                title={KIN_BILLS.batchTitle(item.batch.addedAt, now)}
+                line={kinBillBatchSentence(item.batch.states, item.batch.bills)}
+                needs={item.needs}
+                onPress={() => open(item.batch.batchId)}
               />
-            ))}
-          </ListSection>
-          {state.more ? (
-            <Button
-              tone="secondary"
-              size="compact"
-              label={state.moreFailed ? KIN_RETRY : KIN_BILLS.earlier}
-              loading={state.loadingMore}
-              disabled={state.loadingMore}
-              onPress={() => void list.loadMore()}
-            />
-          ) : null}
-        </NativeScrollView>
+            )
+          }
+          ListFooterComponent={
+            state.moreFailed ? (
+              <View className="px-4 pt-3">
+                <Button
+                  tone="secondary"
+                  size="compact"
+                  label={KIN_RETRY}
+                  loading={state.loadingMore}
+                  disabled={state.loadingMore}
+                  onPress={() => void list.loadMore()}
+                />
+              </View>
+            ) : null
+          }
+        />
       )}
     </Frame>
+  );
+}
+
+/** One batch: when it was added, and what its bills wait on, in orange while one waits on someone. */
+function BatchLine(props: {
+  readonly title: string;
+  readonly line: string;
+  readonly needs: boolean;
+  readonly onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${props.title}. ${props.line}`}
+      onPress={props.onPress}
+      className="min-h-16 flex-row items-center gap-3 border-b border-border-subtle px-5 py-3 active:opacity-60"
+    >
+      <View className="min-w-0 flex-1 gap-0.5">
+        <Text textRole="body" className="text-foreground">
+          {props.title}
+        </Text>
+        <Text
+          textRole="footnote"
+          className={
+            props.needs ? "font-t3-medium text-warning-foreground" : "text-foreground-muted"
+          }
+        >
+          {props.line}
+        </Text>
+      </View>
+      <SymbolView name="chevron.right" size={13} tintColorClassName="accent-icon-muted" />
+    </Pressable>
   );
 }
 

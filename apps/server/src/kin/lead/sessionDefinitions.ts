@@ -10,6 +10,7 @@ import { sectionOfRegister } from "../shell/sections.ts";
 import { formatMinor } from "../work/money.ts";
 import { readOwnerZone } from "../work/recordRows.ts";
 import { allLists, type FieldDef } from "../work/registers.ts";
+import { findBankList } from "../work/statements/bankList.ts";
 
 const Definition = Schema.Struct({
   key: Schema.String,
@@ -55,11 +56,16 @@ export const readSessionDefinitions = Effect.fn("KinSessionDefinitions.read")(fu
   const workspace = yield* KinWorkspace;
   const shell = yield* KinShell.get(orgId);
   const moneyOn = KinShell.sectionOn(shell, "money");
+  const bank = (yield* findBankList(orgId))?.id;
   const lists: ReadonlyArray<Definition & { readonly archivedAt: number | null }> = [
     ...(yield* allLists(orgId)).values(),
   ].flatMap((def) => {
     if (def.builtIn !== null) return [];
-    const section = sectionOfRegister({ ...def, payments: def.payments === true ? 1 : null });
+    const section = sectionOfRegister({
+      id: def.id,
+      payments: def.payments === true ? 1 : null,
+      bankRegister: def.id === bank ? 1 : 0,
+    });
     if (section !== null && !KinShell.sectionOn(shell, section)) return [];
     return [
       {

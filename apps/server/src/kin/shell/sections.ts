@@ -280,13 +280,18 @@ export const sectionOfSense = (senseId: string) => section(SECTIONS.senses, sens
 
 type SectionRegister = {
   readonly id: string;
-  readonly name: string | null;
   readonly payments: number | null;
+  /** `kin_registers.bank_register`: the bank's list is Money's whatever it is called. */
+  readonly bankRegister: number | null;
 };
 
-export const sectionOfRegister = ({ id, name, payments }: SectionRegister): SectionId | null => {
+export const sectionOfRegister = ({
+  id,
+  payments,
+  bankRegister,
+}: SectionRegister): SectionId | null => {
   if (id === "invoices" || id === "quotes") return "invoices";
-  if (id === "payments" || payments === 1 || name?.trim().toLowerCase() === "bank transactions")
+  if (id === "payments" || id === "bank_transactions" || payments === 1 || bankRegister === 1)
     return "money";
   if (id === "dates" || id === "subscriptions") return null;
   return sectionOfList(id);
@@ -297,7 +302,8 @@ export const listSectionRefused = (row: SectionRegister) =>
   Object.hasOwn(SECTIONS.lists, row.id) || sectionOfRegister(row) !== null;
 
 export const registerSectionColumns = (sql: SqlClient.SqlClient) =>
-  sql`r.register_id AS id, g.name, json_extract(g.definition_json, '$.payments') AS payments`;
+  sql`r.register_id AS id, json_extract(g.definition_json, '$.payments') AS payments,
+    g.bank_register AS "bankRegister"`;
 
 export const looksLikeRecordReference = (value: string, explicit = false) =>
   value.length > 0 && value.length <= 40 && !/[\r\n]/.test(value) && (explicit || /\d/.test(value));

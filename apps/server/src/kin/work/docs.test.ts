@@ -37,6 +37,11 @@ import { KinMemoryChanges } from "../memory/MemoryChanges.ts";
 import * as KinPersistence from "../persistence/KinPersistence.ts";
 import * as KinShell from "../shell/KinShell.ts";
 import { keyHidden } from "./codingAgent.ts";
+import { KinDocMirror } from "../files/docMirror.ts";
+import * as KinFiles from "../files/KinFiles.ts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as FileSystem from "effect/FileSystem";
+import * as ServerConfig from "../../config.ts";
 import { KinDocsToolkit } from "./mcp/docTools.ts";
 import { sectionsOf } from "./docBody.ts";
 import * as Docs from "./docs.ts";
@@ -213,6 +218,88 @@ const newDoc = Effect.fn("KinDocsTest.newDoc")(function* (
   );
 });
 const reasonOf = (error: object) => ("reason" in error ? error.reason : undefined);
+
+it.effect("tells Files of each new version and each move, so a doc's file follows it", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const told: Array<string> = [];
+    const mirror = {
+      written: (_: KinOrgId, recordId: string) => Effect.sync(() => void told.push(recordId)),
+    };
+    const created = yield* newDoc().pipe(Effect.provideService(KinDocMirror, mirror));
+    const edited = yield* Docs.rewrite(
+      orgId,
+      agentWriter(lead),
+      {},
+      { key: created.row.key },
+      { baseVersion: 1, body: `${plan}\nMore.`, summary: "More", originKey: "test:more" },
+    ).pipe(Effect.provideService(KinDocMirror, mirror));
+    yield* Docs.move(orgId, agentWriter(lead), { key: created.row.key }, { archived: true }).pipe(
+      Effect.provideService(KinDocMirror, mirror),
+    );
+    assert.strictEqual(edited.version.version, 2);
+    assert.deepStrictEqual(told, [
+      created.row.recordId,
+      created.row.recordId,
+      created.row.recordId,
+    ]);
+  }).pipe(Effect.provide(layer)),
+);
+// Files lands dark (`KIN_FILES_ENABLED` unset): a host with it writes and reads Docs as one without.
+const writeAndRead = Effect.gen(function* () {
+  yield* seed;
+  const created = yield* newDoc();
+  const edited = yield* Docs.rewrite(
+    orgId,
+    agentWriter(lead),
+    {},
+    { key: created.row.key },
+    { baseVersion: 1, body: `${plan}\nMore.`, summary: "More", originKey: "test:dark" },
+  );
+  const read = yield* OwnerDocs.get([owner], { orgId, key: created.row.key });
+  const sql = yield* SqlClient.SqlClient;
+  // Every table but the ones stamped with the wall clock when the test database was made.
+  const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_master
+    WHERE type = 'table' AND name NOT LIKE '%sql_migrations'
+      AND name <> 'orchestration_v2_projection_metadata' ORDER BY name`;
+  const rows: Record<string, unknown> = {};
+  const line = (row: object) => Object.values(row).map(String).join("\u0000");
+  for (const { name } of tables)
+    rows[name] = (yield* sql<object>`SELECT * FROM ${sql(name)}`).toSorted((a, b) =>
+      line(a).localeCompare(line(b)),
+    );
+  return { created, edited, read, rows };
+});
+it.effect(
+  "a host with Files dark writes and reads Docs byte for byte as a host without Files",
+  () =>
+    Effect.gen(function* () {
+      const base = yield* writeAndRead.pipe(Effect.provide(layer));
+      const home = yield* Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        return yield* fs.makeTempDirectory({ prefix: "kin-files-dark-" });
+      }).pipe(Effect.provide(NodeServices.layer));
+      const config = yield* Effect.provide(
+        ServerConfig.ServerConfig,
+        ServerConfig.layerTest(process.cwd(), home).pipe(Layer.provide(NodeServices.layer)),
+      );
+      const dark = yield* writeAndRead.pipe(
+        Effect.provide(
+          KinFiles.layer.pipe(
+            Layer.provide(Layer.succeed(ServerConfig.ServerConfig, config)),
+            Layer.provideMerge(layer),
+          ),
+        ),
+      );
+      assert.deepStrictEqual(dark, base);
+      // Nothing was made on disk either.
+      const made = yield* Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        return yield* fs.exists(`${config.stateDir}/kin`);
+      }).pipe(Effect.provide(NodeServices.layer));
+      assert.isFalse(made);
+    }),
+);
 const section = (body: string, id: string) => sectionsOf(body).find((part) => part.id === id)!;
 
 it.effect(
@@ -2277,6 +2364,7 @@ it.effect(
     Effect.gen(function* () {
       yield* seedWhoSees();
       const sql = yield* SqlClient.SqlClient;
+      // Only named like the bank: Kin's own list is the marked one, so this is an ordinary list.
       yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, created_at)
       VALUES (${orgId}, 'statement_book', 'Bank transactions', 'BKS', 0)`;
       yield* sql`INSERT INTO kin_records (org_id, record_id, register_id, key, title, owner_kind,
@@ -2288,8 +2376,8 @@ it.effect(
           Effect.map(({ hits }) => hits.map((hit) => hit.key)),
         );
       yield* turn("owner");
-      for (const key of ["BNK-16", "BKS-1"])
-        expect.soft(yield* agentKeys(key), `owner's agent ${key}`).not.toContain(key);
+      expect.soft(yield* agentKeys("BNK-16"), "owner's agent").not.toContain("BNK-16");
+      expect.soft((yield* agentKeys("BKS-1"))[0], "same name, not the bank").toBe("BKS-1");
       // Kin's own list keeps its id when the owner renames it.
       yield* sql`UPDATE kin_registers SET name = 'Statement lines', archived_at = NULL
       WHERE org_id = ${orgId} AND register_id = 'bank_transactions'`;

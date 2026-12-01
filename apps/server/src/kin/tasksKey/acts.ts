@@ -39,7 +39,8 @@ import * as Comments from "../work/workComments.ts";
 import { projectNoteRevision } from "../work/recordComments.ts";
 import { notFound, workFailure } from "../work/recordRows.ts";
 import { companyList, moneyOf } from "../work/keyGuard.ts";
-import { listDef } from "../work/registers.ts";
+import { isBankRegister, listDef } from "../work/registers.ts";
+import { findBankList } from "../work/statements/bankList.ts";
 import { MATERIAL, taskSheet } from "../you/projection.ts";
 import { whoNamed } from "./people.ts";
 import { unknownKey } from "./reads.ts";
@@ -431,7 +432,9 @@ const ownList = Effect.fn("KinTasksKeyActs.ownList")(function* (
   list: string,
 ) {
   const def = yield* listDef(holder.orgId, list).pipe(workFailure);
-  if (def === undefined || !companyList(def.id, moneyOf(def))) return yield* noSuchList(list);
+  if (def === undefined) return yield* noSuchList(list);
+  const bank = yield* isBankRegister(holder.orgId, def.id).pipe(workFailure);
+  if (!companyList(def.id, moneyOf(def), bank)) return yield* noSuchList(list);
 });
 
 /**
@@ -781,10 +784,15 @@ export const draftInvoice = Effect.fn("KinTasksKeyActs.draftInvoice")(function* 
 
 export const listLists = Effect.fn("KinTasksKeyActs.listLists")(function* (holder: TasksKeyHolder) {
   const found = yield* keyed(holder, (people) => Money.lists(people, { orgId: holder.orgId }));
+  const bank = (yield* findBankList(holder.orgId).pipe(workFailure))?.id;
   return {
     lists: found.lists
       .filter((one) =>
-        companyList(one.list, { paidOverTime: one.payments === true, carriesAmount: one.amount }),
+        companyList(
+          one.list,
+          { paidOverTime: one.payments === true, carriesAmount: one.amount },
+          one.list === bank,
+        ),
       )
       .map((one) => ({
         list: one.list,

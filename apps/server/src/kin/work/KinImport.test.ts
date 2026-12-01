@@ -1603,6 +1603,29 @@ describe("KinImport", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("undo keeps an imported list Kin has since taken as the bank register", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      const imports = yield* KinImport.KinImport;
+      yield* imports.apply(orgId, ownerId, linesOf({ ...header, lists: [header.lists[1]] }, []));
+      yield* sql`UPDATE kin_registers SET name = 'Bank transactions'
+        WHERE org_id = ${orgId} AND register_id = 'expenses'`;
+      const { ensureBankList, findBankList } = yield* Effect.promise(
+        () => import("./statements/bankList.ts"),
+      );
+      assert.strictEqual((yield* ensureBankList(orgId, NOW)).id, "expenses");
+      const options = { includeChanged: false };
+      const plan = yield* imports.undo(orgId, ownerId, header.batch, { ...options, apply: false });
+      assert.deepStrictEqual(
+        plan.lists.map((one) => [one.list, one.action]),
+        [["expenses", "keep"]],
+      );
+      yield* imports.undo(orgId, ownerId, header.batch, { ...options, apply: true });
+      assert.strictEqual((yield* findBankList(orgId))?.id, "expenses");
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("undo never takes a number Kin issued back, nor a payment Kin recorded", () =>
     Effect.gen(function* () {
       yield* seed;

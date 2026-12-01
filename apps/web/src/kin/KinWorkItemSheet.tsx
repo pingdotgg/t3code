@@ -187,6 +187,7 @@ import {
   useKinPageVisible,
 } from "./KinSinceLookedLine";
 import { useNowMinuteMs } from "./useKinClock";
+import { kinListsOf, useKinLists } from "./useKinMoney";
 import { useKinPinActions } from "./useKinPins";
 import { KIN_WEB_ONLY } from "./kinWebOnly";
 import {
@@ -207,7 +208,7 @@ import {
   kinSectionNamed,
   kinSectionNamedWords,
   kinSectionNoun,
-  kinSectionOf,
+  kinListSectionOf,
   kinSectionOffLine,
 } from "@t3tools/client-runtime/kin/kinShell";
 
@@ -313,9 +314,11 @@ export function KinWorkItemSheet(
   const sheet = props.frame === "sheet" || entry;
   const Frame = sheet ? SHEET_FRAME : PAGE_FRAME;
   // An entry of a section that is off, opened by its link, says so, as its page on the phone does.
+  // The entry it shows reads the same lists (`KinListEntry`).
+  const lists = useKinLists(props, { enabled: entry, archived: true });
   const section =
     state._tag === "ready" && state.item.list !== undefined
-      ? kinSectionOf({ list: state.item.list })
+      ? kinListSectionOf(state.item.list, kinListsOf(lists))
       : null;
   const offLine = section === null ? null : kinSectionOffLine(shell, section, ownerLevel);
 

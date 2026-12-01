@@ -13,7 +13,7 @@ import {
 } from "../questions/askTool.ts";
 import { sensitiveShown } from "./sensitiveReads.ts";
 import { KinAsks } from "../questions/KinAsks.ts";
-import { draw } from "../widgets/cardActions.ts";
+import { prepareForCall } from "../widgets/actionCatalogue.ts";
 import { MONEY_ACTIONS } from "../widgets/cardPlans.ts";
 
 const bounded = (max: number) => KinTrimmedText.check(Schema.isMaxLength(max));
@@ -33,12 +33,20 @@ type Input = typeof MoneyProposeInput.Type;
 type Kind = keyof typeof MONEY_ACTIONS;
 const isBuilt = (kind: string): kind is Kind => Object.hasOwn(MONEY_ACTIONS, kind);
 
-const later = {
+/** What each built kind takes beside kind, target and to. */
+const built = {
+  record_payment: [],
+  apply_credit: [],
+  record_bill: [],
+  mark_repaid: [],
+  mark_bill_paid: [],
   correct_payment: ["amount", "day", "invoice"],
+  invoice_amount: ["amount"],
+} as const satisfies Record<Kind, ReadonlyArray<keyof Input>>;
+const later = {
   partner_received: ["amount", "day", "person"],
   handed_over: ["day"],
   platform_fee: ["amount"],
-  invoice_amount: ["amount"],
   bill_unpaid: [],
   expense_restore: [],
   undo_repaid: [],
@@ -63,7 +71,10 @@ const select = (input: Input) => {
     const extra = later[kind as keyof typeof later];
     return { refusal: accepts(input, extra) ? notBuilt : fields(extra) };
   }
-  if (!accepts(input, [])) {
+  const extra = built[kind];
+  if (kind === "invoice_amount" && input.amount === undefined) return { refusal: fields(extra) };
+  if (!accepts(input, extra)) {
+    if (extra.length > 0) return { refusal: fields(extra) };
     const fromWords =
       kind === "mark_repaid"
         ? (["person", "amount", "day", "keys"] as const)
@@ -73,7 +84,8 @@ const select = (input: Input) => {
     if (fromWords !== undefined && accepts(input, fromWords)) return { refusal: notBuilt };
     return { refusal: fields([]) };
   }
-  return { kind, target: input.target };
+  const { to: _to, kind: _kind, ...given } = input;
+  return { kind, given };
 };
 
 export const proposeMoney = (
@@ -92,23 +104,56 @@ export const proposeMoney = (
         yield* sensitiveShown(lead);
         return askReceipt(previous);
       }
-      const prepared = yield* draw(lead, chatId, action);
+      const prepared = yield* prepareForCall(
+        lead,
+        chatId,
+        MONEY_ACTIONS[action.kind],
+        action.given,
+      );
       const plan = prepared.plan;
       if (!("key" in plan) || !isBuilt(plan.kind))
         return yield* refuseAsk("Choose a supported money proposal.");
       const primary = plan.kind === "record_payment" && "bankKey" in plan ? plan.bankKey : plan.key;
       const hasLongFacts = prepared.line.length > 200;
       const line = hasLongFacts ? "See the exact figures above." : prepared.line;
+      const label = prepared.button;
+      // A client that draws no blocks shows the detail: it states every figure the blocks do.
+      const facts = (prepared.show ?? []).flatMap((block) =>
+        "text" in block
+          ? [block.text]
+          : "rows" in block
+            ? block.rows.map((row) =>
+                row.was === undefined
+                  ? `${row.label}: ${row.value}`
+                  : `${row.label}: ${row.was} → ${row.value}`,
+              )
+            : [],
+      );
+      const detail =
+        facts.length > 0
+          ? [prepared.line, ...facts].join("\n").slice(0, 2000)
+          : hasLongFacts
+            ? prepared.line
+            : undefined;
       const blocks: KinAskBlocks = {
         v: KIN_ASK_BLOCKS_VERSION,
-        show: hasLongFacts
-          ? [{ type: "text", text: prepared.line, fallback: prepared.line.slice(0, 600) }]
-          : [],
+        show: [
+          ...(prepared.show ?? []),
+          ...(hasLongFacts
+            ? [
+                {
+                  type: "text" as const,
+                  text: prepared.line,
+                  fallback: prepared.line.slice(0, 600),
+                },
+              ]
+            : []),
+        ],
         ask: [],
         buttons: [
           {
             id: "option-1",
-            label: prepared.label,
+            label,
             line,
             main: true,
             protected: true,
@@ -119,11 +164,11 @@ export const proposeMoney = (
       };
       const opened = yield* asks.open({
         ...request,
-        question: prepared.label + "?",
-        options: [{ label: prepared.label }, { label: "Not now" }],
-        ...(hasLongFacts ? { detail: prepared.line } : {}),
+        question: label + "?",
+        options: [{ label }, { label: "Not now" }],
+        ...(detail === undefined ? {} : { detail }),
         about: [primary],
-        plans: [{ ...prepared, line }],
+        plans: [{ plan, label, line }],
         blocks,
       });
       yield* sensitiveShown(lead);

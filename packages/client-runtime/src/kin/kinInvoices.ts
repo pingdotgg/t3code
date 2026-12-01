@@ -32,6 +32,7 @@ import {
   kinRecordName,
   kinSuggestion,
 } from "./kinLists.ts";
+import { kinRecordOwes } from "./kinOwes.ts";
 
 /**
  * Invoices and receipts as the owner reads and handles them: an invoice's own number, what came
@@ -507,7 +508,7 @@ export interface KinInvoiceView {
   readonly credited: string | null;
   /** TDS the client deducted, when there is any: not part of what was received. */
   readonly tdsDeducted: string | null;
-  /** Null on a void invoice, and on a draft nothing came in on: nothing is due on it. */
+  /** Null where nothing is due: a void invoice, a Draft, a Paid invoice with a balance left. */
   readonly balance: string | null;
   readonly settled: boolean;
   /** Remaining balance on an issued open invoice, for the credit-note form; null otherwise. */
@@ -556,6 +557,11 @@ export function kinInvoiceView(
   const tds =
     item.tdsDeducted !== undefined && item.tdsDeducted.minor > 0 ? item.tdsDeducted : null;
   const credited = item.credited !== undefined && item.credited.minor > 0 ? item.credited : null;
+  // A balance left on what owes nothing (a Draft, a Paid invoice) is not due; the raw one stays.
+  const balance =
+    owesNothing || item.balance === undefined || (item.balance.minor > 0 && !kinRecordOwes(item))
+      ? null
+      : kinMoneyText(item.balance, true);
   const suggested = kinSuggestion(item);
   const clientName = kinBilledName(item);
   const invoiceName = kinRecordName(item.key, number);
@@ -596,10 +602,14 @@ export function kinInvoiceView(
     number,
     void: isVoid,
     total: item.amount === undefined ? null : kinMoneyText(item.amount, true),
-    received: received === null || owesNothing ? null : kinMoneyText(received, true),
+    // With no due figure beside it, nothing received is no row at all.
+    received:
+      received === null || owesNothing || (balance === null && received.minor === 0)
+        ? null
+        : kinMoneyText(received, true),
     credited: credited === null || owesNothing ? null : kinMoneyText(credited, true),
     tdsDeducted: tds === null ? null : kinMoneyText(tds, true),
-    balance: owesNothing || item.balance === undefined ? null : kinMoneyText(item.balance, true),
+    balance,
     settled: item.balance?.minor === 0,
     creditNoteMax,
     creditOffer,

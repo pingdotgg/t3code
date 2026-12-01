@@ -85,6 +85,7 @@ import * as DevFakeImages from "./pictures/DevFakeImages.ts";
 
 import * as KinNumbers from "./numbers/KinNumbers.ts";
 import * as KinShell from "./shell/KinShell.ts";
+import * as KinFiles from "./files/KinFiles.ts";
 import * as FollowUps from "./watches/followUps.ts";
 
 const enabled = Layer.effect(
@@ -133,6 +134,11 @@ const enabled = Layer.effect(
     yield* DevFakeMail.connectFakeAccounts(owner).pipe(Effect.provide(services));
     const hub = yield* KinChatHub;
     const scope = yield* Effect.scope;
+    // Files' backfill, Docs mirror catch-up, Trash expiry and disk check: in the background, so
+    // a slow or full disk never holds up the host's start.
+    const kinFiles = yield* KinFiles.KinFiles;
+    if (kinFiles.on)
+      yield* kinFiles.keepSwept(owner.orgId).pipe(Effect.provide(services), Effect.forkIn(scope));
     // What pushes told of a task is withdrawn once it is done, dropped or handed on.
     yield* KinPushDispatch.settleTasks(
       owner.orgId,
@@ -244,6 +250,7 @@ const enabled = Layer.effect(
       ),
     ).pipe(
       Layer.merge(KinShell.layer),
+      Layer.merge(KinFiles.layer),
       Layer.merge(FollowUps.itemsLayer),
       Layer.merge(KinNumbers.layer),
       Layer.merge(OwnerNotices.layer),

@@ -713,9 +713,17 @@ const CORRECT_PROPOSED_NEXT =
 const CORRECT_NO_CARD_NEXT =
   "Nothing was changed. Kin couldn't show the owner a correction card, so ask them to correct the payment themselves in Money.";
 
-const proposePaymentChange = Effect.fn("KinWorkTools.proposePaymentChange")(function* (
+/**
+ * A recorded payment taken back or corrected, validated and read as its card would show it: the
+ * receipt request and its figures, from one read. Shared by `payment_record` and the action
+ * catalogue's `money.correct_payment`.
+ */
+export const paymentChange = Effect.fn("KinWorkTools.paymentChange")(function* (
   lead: Lead,
-  input: typeof PaymentInput.Type,
+  input: Pick<
+    typeof PaymentInput.Type,
+    "key" | "amount" | "withheld" | "received" | "paidOn" | "note"
+  >,
   paymentId: string,
 ) {
   const orgId = lead.orgId;
@@ -723,7 +731,7 @@ const proposePaymentChange = Effect.fn("KinWorkTools.proposePaymentChange")(func
   const writer = yield* writerFor(lead);
   const sql = yield* SqlClient.SqlClient;
   // The figures sealed on the card must come from the same read as the correction's validation.
-  const { request, snapshot, key } = yield* sql.withTransaction(
+  return yield* sql.withTransaction(
     Effect.gen(function* () {
       const target = yield* records.get(orgId, input.key);
       if (target === undefined) return yield* notFound(input.key);
@@ -867,6 +875,14 @@ const proposePaymentChange = Effect.fn("KinWorkTools.proposePaymentChange")(func
       return { request, snapshot, key: target.key };
     }),
   );
+});
+
+const proposePaymentChange = Effect.fn("KinWorkTools.proposePaymentChange")(function* (
+  lead: Lead,
+  input: typeof PaymentInput.Type,
+  paymentId: string,
+) {
+  const { request, snapshot, key } = yield* paymentChange(lead, input, paymentId);
   const correcting = request.correct !== undefined;
   const question = correcting ? correctQuestion(snapshot) : takeBackQuestion(snapshot, key);
   const asked = yield* proposeMoney(lead, request, question, snapshot);

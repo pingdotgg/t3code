@@ -19,6 +19,7 @@ import {
   KIN_BILLS,
   createKinBillBatchesList,
   kinBillBatchCardView,
+  kinBillBatchItems,
   kinBillBatchSentence,
   kinBillCardButtons,
   kinBillCardKeep,
@@ -745,6 +746,28 @@ describe("a batch", () => {
     changes = 2;
     list.changed(2);
     expect(waiting).toHaveLength(1);
+  });
+
+  it("heads the batches that need someone, as the host put them first, and no heads out of order", () => {
+    const needs = summary("b-1", "2026-11-20T09:00:00", { read: 1, kept: 1 });
+    const dup = summary("b-2", "2026-11-10T09:00:00", { duplicate: 1 });
+    const done = summary("b-3", "2026-11-23T09:00:00", { kept: 3 });
+    const heads = (batches: ReadonlyArray<KinBillBatchSummary>) =>
+      kinBillBatchItems(batches).map((item) => (item.kind === "head" ? item.label : item.id));
+    expect(heads([needs, dup, done])).toEqual([
+      "Needs you",
+      "b-1",
+      "b-2",
+      "Kept, dropped or still reading",
+      "b-3",
+    ]);
+    expect(heads([needs])).toEqual(["Needs you", "b-1"]);
+    expect(heads([done])).toEqual(["b-3"]);
+    // An older host, newest first: no heads, each row still says whether it needs someone.
+    expect(heads([done, needs])).toEqual(["b-3", "b-1"]);
+    expect(
+      kinBillBatchItems([done, needs]).map((item) => item.kind === "batch" && item.needs),
+    ).toEqual([false, true]);
   });
 
   it("is reached from Expenses once there is one, or by who may scan before, straight to a lone one", () => {
