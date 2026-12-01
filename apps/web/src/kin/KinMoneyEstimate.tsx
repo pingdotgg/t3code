@@ -12,6 +12,7 @@ import {
   type KinRates,
 } from "@t3tools/client-runtime/kin/kinCurrency";
 import { kinListSend } from "@t3tools/client-runtime/kin/kinLists";
+import { kinNoOwnRatesLine, kinRatesLine } from "@t3tools/client-runtime/kin/kinMoneyHome";
 import type { KinCompanyProfile, KinRecordDetail } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -36,6 +37,7 @@ import { cn } from "../lib/utils";
 import { useAtomCommand } from "../state/use-atom-command";
 import { kinClient } from "./kinClient";
 import { kinHostConnected } from "./useKinHost";
+import { useNowMinuteMs } from "./useKinClock";
 import { useKinCompanyProfile } from "./useKinMoney";
 import type { KinWorkTarget } from "./useKinWork";
 import { KinLoadFailed } from "./KinWorkParts";
@@ -166,6 +168,7 @@ function KinRatesForm(
   },
 ) {
   const { environmentId, orgId, profile } = props;
+  const now = new Date(useNowMinuteMs());
   const ids = { currency: useId(), rate: useId(), asOf: useId() };
   const set = useAtomCommand(kinClient.companyProfileSet, { reportFailure: false });
   const [draft, setDraft] = useState<KinRateDraft>(() => {
@@ -221,8 +224,9 @@ function KinRatesForm(
             <h3 className="text-xs font-medium text-muted-foreground">
               {KIN_CURRENCY.homeCurrency}: {kinCurrencyName(profile.homeCurrency)}
             </h3>
+            <p className="text-sm text-muted-foreground">{kinRatesLine(profile, now, null)}</p>
             {profile.rates.length === 0 ? (
-              <p className="text-sm text-muted-foreground">{KIN_CURRENCY.noRates}</p>
+              <p className="text-sm text-muted-foreground">{kinNoOwnRatesLine(profile)}</p>
             ) : (
               <ul className="flex flex-col">
                 {profile.rates.map((rate) => (

@@ -60,6 +60,7 @@ import { KinBudget } from "../lead/KinBudget.ts";
 import { toolAdmitted } from "../lead/SharedTools.ts";
 import { KinLevelGate } from "../lead/LevelGate.ts";
 import { KinChatToolkit, handlers, agentServices } from "./KinChatToolkit.ts";
+import { advertisedJsonSchema } from "../../mcp/advertisedJsonSchema.ts";
 
 const threadId = ThreadId.make("lead-thread");
 const agentId = KinAgentId.make("lead");
@@ -213,6 +214,60 @@ const seed = Effect.fn("test.seed")(function* (notice = false, level = "L1") {
   });
   return { identity, chatService, person, chat, sql };
 });
+
+// Files' fields are not the agent's yet: its chat tools keep their released shapes, the switch on
+// or off. With the switch off, a mention stored while it was on reads as none, agents included.
+const layerWith = (config: Record<string, unknown>) =>
+  Layer.merge(registration, KinMcp.registry(fakeRegistry)).pipe(
+    Layer.provideMerge(runtime(config)),
+    Layer.provideMerge(authorityLayer),
+    Layer.provideMerge(liveThreads),
+  );
+it("advertises the agent's kin_chat_post without Files' fields", () => {
+  const post = advertisedJsonSchema(KinChatToolkit.tools.kin_chat_post);
+  assert.notProperty(post.properties as object, "fileRefs");
+});
+it.effect.each([
+  ["off", false],
+  ["on", true],
+] as const)("gives an agent the released message shape with Files %s", ([, filesOn]) =>
+  Effect.gen(function* () {
+    const { chat, sql } = yield* seed();
+    // A mention as a host with Files on stores it.
+    yield* sql`UPDATE kin_messages SET file_refs_json = '[{"id":"F-1"}]'
+        WHERE client_message_id = 'send:seed-human'`;
+    const { agent, read } = yield* agentServices.pipe(
+      Effect.provideService(McpInvocationContext, scope),
+    );
+    const held = (yield* read(agent, { chatId: chat.chatId })).find(
+      (message) => message.body === "Owner question",
+    );
+    assert.deepStrictEqual(held?.fileRefs, filesOn ? [{ id: "F-1" }] : undefined);
+    const posted = yield* call("kin_chat_post", {
+      chatId: chat.chatId,
+      body: "Evidence",
+      intent: "evidence",
+      clientMessageId: "files-shape",
+    });
+    const listed = yield* call("kin_chat_read", { chatId: chat.chatId });
+    for (const result of [posted, listed]) {
+      assert.isFalse(result.isError);
+      const json = JSON.stringify(result);
+      assert.include(json, "authorRole");
+      assert.notInclude(json, "fileRefs");
+      assert.notInclude(json, '"files"');
+      assert.notInclude(json, '\\"files\\"');
+    }
+    // Nothing stored was dropped: the mention is still there for when Files is on.
+    const [stored] = yield* sql<{ refs: string | null }>`SELECT file_refs_json AS refs
+        FROM kin_messages WHERE client_message_id = 'send:seed-human'`;
+    assert.strictEqual(stored?.refs, '[{"id":"F-1"}]');
+  }).pipe(
+    Effect.provide(
+      layerWith(filesOn ? { KIN_ENABLED: true, KIN_FILES_ENABLED: true } : { KIN_ENABLED: true }),
+    ),
+  ),
+);
 
 it.effect(
   "shares WS identity, stores agent authors, reads roles, and preserves retry identity",

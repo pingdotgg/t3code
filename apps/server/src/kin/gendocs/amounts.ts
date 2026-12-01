@@ -126,7 +126,7 @@ export const pricedByDocuments = Effect.fn("KinDocAmounts.pricedByDocuments")(fu
   orgId: KinOrgId,
   entry: RecordRow,
 ) {
-  if ((yield* Numbers.issuedNumber(orgId, entry.recordId)) !== undefined) return false;
+  if (yield* Numbers.alreadyIssued(orgId, entry)) return false;
   if (entry.amountMinor === null) return true;
   const now = yield* documented(orgId, unpriced(entry)).pipe(
     Effect.catchIf(isChatError, () => Effect.undefined),
@@ -155,7 +155,7 @@ export const priceDraft = Effect.fn("KinDocAmounts.priceDraft")(function* (
   const records = yield* KinRecords;
   const row = yield* records.get(orgId, key);
   if (row === undefined || row.state === "dropped") return;
-  if ((yield* Numbers.issuedNumber(orgId, row.recordId)) !== undefined) return;
+  if (yield* Numbers.alreadyIssued(orgId, row)) return;
   const def = yield* listDef(orgId, row.registerId);
   // A receipt's amount is what was received, never its document's.
   if (def === undefined || !def.amount || def.id === "receipts") return;
@@ -245,9 +245,7 @@ export const issueEntry = Effect.fn("KinDocAmounts.issue")(function* (
     Effect.gen(function* () {
       const row = yield* (yield* KinRecords).get(orgId, key);
       const figures =
-        row === undefined ||
-        row.state === "dropped" ||
-        (yield* Numbers.issuedNumber(orgId, row.recordId)) !== undefined
+        row === undefined || row.state === "dropped" || (yield* Numbers.alreadyIssued(orgId, row))
           ? undefined
           : yield* documented(orgId, row);
       return yield* Numbers.issue(orgId, writer, key, figures);

@@ -120,6 +120,11 @@ export const KinListDefinition = Schema.Struct({
   sensitive: Schema.Boolean,
   team: Schema.optional(Schema.Boolean),
   teamSince: Schema.optional(Schema.NullOr(NonNegativeInt)),
+  /**
+   * The bank register: where statements and bank alerts go, whatever it is called. Sent only on
+   * that list, and only to the owner and co-owners.
+   */
+  bankRegister: Schema.optional(Schema.Literal(true)),
   /** Its entries carry an amount, in `currency` unless they say otherwise. */
   amount: Schema.Boolean,
   currency: KinCurrency,
@@ -136,6 +141,14 @@ export const KinListDefinition = Schema.Struct({
   open: NonNegativeInt,
 });
 export type KinListDefinition = typeof KinListDefinition.Type;
+
+const DEBIT = /^(debit|dr|out|withdrawal|paid|spent|money out)/i;
+const CREDIT = /^(credit|cr|in|deposit|received|money in)/i;
+/** Which way a bank row's money went, from its `direction` field in the list's own words. */
+export const kinBankDirection = (said: unknown) => {
+  const text = typeof said === "string" ? said : "";
+  return DEBIT.test(text) ? ("debit" as const) : CREDIT.test(text) ? ("credit" as const) : null;
+};
 
 export const KinListsInput = Schema.Struct({
   orgId: KinOrgId,

@@ -32,7 +32,7 @@ import { agentWrote } from "./invoiceCredits.ts";
 
 const refuse = (message: string) => new KinChatError({ reason: "invalid_state", message });
 const NOTHING_ASKED = "Nothing was asked; tell the owner what you see instead.";
-const repaidFactKey = (bankKey: string) => `repaid_seen:${bankKey}`;
+export const repaidFactKey = (bankKey: string) => `repaid_seen:${bankKey}`;
 
 export const drawRepaid = Effect.fn("KinRepaidCard.draw")(function* (
   orgId: KinOrgId,
@@ -351,13 +351,21 @@ export const markRepaid = Effect.fn("KinRepaidCard.mark")(function* (
   };
 });
 
+/** What an Undo on a repayment's card puts back, as its line says it. */
+export const undoRepaidLine = (plan: RepaidUndoPlan) =>
+  fittedKeys(
+    plan.expenses.map((one) => one.key),
+    (keys) => `Mark ${keys} owed again and put ${plan.bank.key} back as it was`,
+    200,
+  );
+
 const changedSince = (key: string) =>
   refuse(`Nothing was undone. ${key} changed since the repayment was marked.`);
 
-export const undoRepaid = Effect.fn("KinRepaidCard.undo")(function* (
+/** Why an Undo can't put the repayment back now, refused as its card says it; void while it can. */
+export const undoRefused = Effect.fn("KinRepaidCard.undoRefused")(function* (
   orgId: KinOrgId,
   plan: RepaidUndoPlan,
-  writer: RepaidWriter,
   records: KinRecords["Service"],
 ) {
   const sql = yield* SqlClient.SqlClient;
@@ -383,6 +391,15 @@ export const undoRepaid = Effect.fn("KinRepaidCard.undo")(function* (
       );
     return yield* changedSince(saved.key);
   }
+});
+
+export const undoRepaid = Effect.fn("KinRepaidCard.undo")(function* (
+  orgId: KinOrgId,
+  plan: RepaidUndoPlan,
+  writer: RepaidWriter,
+  records: KinRecords["Service"],
+) {
+  yield* undoRefused(orgId, plan, records);
   for (const one of plan.expenses) {
     if (
       one.evidence &&

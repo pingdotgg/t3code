@@ -189,6 +189,10 @@ describe("money", () => {
       ok: false,
       problem: "That's more than the ₹60,000.00 still owed.",
     });
+    // On an invoice that owes nothing (a numbered Draft), the same limit, not called owed.
+    expect(
+      kinPaymentCheck({ amount: "60,000.01", paidOn: "2026-11-12", note: "" }, left, false),
+    ).toEqual({ ok: false, problem: "That's more than the ₹60,000.00 left on this invoice." });
     // TDS counts towards what is owed, and alone it may settle the rest.
     const day = { paidOn: "2026-11-12", note: "" };
     expect(kinPaymentCheck({ ...day, amount: "54,000", tds: "6,000" }, left)).toEqual({
@@ -535,6 +539,22 @@ describe("a list by its definition", () => {
         context,
       ).cells.owed,
     ).toBe("₹0.00");
+    // A Draft with money in, and a Paid invoice with a balance left, owe nothing on the card and
+    // in Money home: their row and column say nothing owed either.
+    for (const state of ["open", "done"] as const) {
+      const row = kinListRow({ ...billed, state }, invoices, context);
+      expect([state, row.cells.owed, row.owed]).toEqual([state, undefined, null]);
+      expect(columnIds([{ ...billed, state }])).not.toContain("owed");
+      // Record payment keeps its raw figure, and says it is left rather than owed.
+      const balance = kinListEntryView({ ...billed, state }, invoices, context).balance;
+      expect([balance?.left, balance?.leftCaption]).toEqual([
+        billed.balance,
+        "₹60,000.00 left on this invoice",
+      ]);
+    }
+    expect(kinListEntryView(billed, invoices, context).balance?.leftCaption).toBe(
+      "₹60,000.00 still owed",
+    );
     expect(kinListRow({ ...drafted, list: undefined }, invoices, context).cells.owed).toBe(
       "₹1,00,000.00",
     );
@@ -729,7 +749,8 @@ describe("a list by its definition", () => {
       list({ sensitive: true }),
       list({ builtIn: true }),
       list({ list: "quotes" as never }),
-      list({ name: "Bank transactions" as never }),
+      list({ bankRegister: true }),
+      list({ list: "bank_transactions" as never, name: "Prior ledger" as never }),
     ])
       expect(kinListCanOpenToTeam(closed)).toBe(false);
     const draft = kinListEditDraftOf(def);

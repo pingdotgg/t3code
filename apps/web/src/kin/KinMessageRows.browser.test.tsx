@@ -183,6 +183,7 @@ describe("a private ask's line in a group chat", () => {
         { optionId: "cant", label: "I can't" },
       ],
       askId: "ask-9",
+      untilAnswered: true,
       addressedTo: { kind: "person", personId: "zoya" },
       blocks: {
         v: 1,

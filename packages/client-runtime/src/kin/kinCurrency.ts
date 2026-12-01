@@ -66,13 +66,20 @@ const kinAnd = (parts: ReadonlyArray<string>) =>
 export interface KinRates {
   readonly home: string;
   readonly rates: ReadonlyArray<KinCurrencyRate>;
+  /** The host's newest reference rates: only `kinRowEstimate` reads them, never a total. */
+  readonly reference?: ReadonlyArray<KinCurrencyRate>;
 }
 
 export const kinRatesOf = (
-  profile: Pick<KinCompanyProfile, "homeCurrency" | "rates">,
+  profile: Pick<KinCompanyProfile, "homeCurrency" | "rates" | "referenceRates">,
 ): KinRates => ({
   home: profile.homeCurrency,
   rates: profile.rates,
+  reference: (profile.referenceRates ?? []).map((one) => ({
+    currency: one.currency,
+    rate: one.rate,
+    asOf: one.day,
+  })),
 });
 
 const RATE = /^(\d{1,7})(?:\.(\d{1,6}))?$/;
@@ -141,17 +148,16 @@ export function kinEstimate(money: KinMoney, rates: KinRates | null): KinEstimat
   };
 }
 
-/** Each foreign amount's estimate, by its exact text as a figure shows it. */
-export function kinEstimatesByLine(
-  amounts: ReadonlyArray<KinMoney>,
-  rates: KinRates | null,
-): ReadonlyMap<string, KinEstimate> {
-  const held = new Map<string, KinEstimate>();
-  for (const money of amounts) {
-    const estimate = kinEstimate(money, rates);
-    if (estimate !== null) held.set(kinMoneyText(money), estimate);
-  }
-  return held;
+/**
+ * "about ₹x" beside one row's foreign amount: a rate a person set, else the host's reference rate,
+ * as the host's own figures fall back. Never added into anything or called the owner's rate.
+ */
+export function kinRowEstimate(money: KinMoney, rates: KinRates | null): KinEstimate | null {
+  if (rates === null) return null;
+  return (
+    kinEstimate(money, rates) ??
+    kinEstimate(money, { home: rates.home, rates: rates.reference ?? [] })
+  );
 }
 
 export interface KinTotalsEstimate {

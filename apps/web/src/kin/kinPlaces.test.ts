@@ -139,6 +139,8 @@ describe("place addresses", () => {
       { subscriptions: true },
       { bills: null },
       { bills: KinBillBatchId.make("b-3f9a") },
+      { money: "bank" },
+      { money: "entries", figure: '["partners.owed","person","p-1"]\nInvented Partner' },
       { doc: party, version: 2, section: "s", changes: { to: 3, from: 1 }, history: true },
     ] as const;
     for (const record of records)
@@ -212,6 +214,10 @@ describe("place addresses", () => {
     expect(placeOf({ bills: "b-3f9a" })).toEqual({ bills: "b-3f9a" });
     expect(placeOf({ bills: 5 })).toBeNull();
     expect(placeOf({ bills: "x".repeat(81) })).toBeNull();
+    // A Money page is one it knows, and a partner's page names its figure.
+    expect(placeOf({ money: "bank", figure: "kept only on entries" })).toEqual({ money: "bank" });
+    expect(placeOf({ money: "entries" })).toBeNull();
+    expect(placeOf({ money: "why" })).toBeNull();
   });
 
   it("clears empty and malformed doc, task and client params under the router's merge", () => {

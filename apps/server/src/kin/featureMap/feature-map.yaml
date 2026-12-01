@@ -648,13 +648,13 @@ features:
   - id: money-pages
     name: Money's pages behind its home, the bank, this month, the outlook, set-up and a figure's entries
     tab: money
-    web: [money]
+    web: [money, "?money"]
     phone: [tab:money, KinMoneyPage]
     roles: { owner: both, co_owner: both, lead: both, member: both }
     note: >-
-      The phone opens each as its own page from Money's home; the web shows the same figures on
-      Money itself. Who sees which figure follows Money: the entries behind the bank and partner
-      figures reach the owner and a co-owner only.
+      The phone and the web open each as its own page from a row on Money's home. Who sees which
+      figure follows Money: the entries behind the bank and partner figures reach the owner and a
+      co-owner only.
     proof:
       - packages/client-runtime/src/kin/kinMoneyHome.test.ts
       - apps/server/src/kin/work/money.test.ts
@@ -667,6 +667,7 @@ features:
     roles: { owner: both, co_owner: both, lead: both, member: none }
     proof:
       - packages/client-runtime/src/kin/kinLists.test.ts
+      - packages/client-runtime/src/kin/kinMoneyLists.test.ts
       - apps/server/src/kin/work/KinRecords.test.ts
 
   - id: entry-edit
@@ -2065,6 +2066,7 @@ unlisted:
   "web:?person": Starts Tasks narrowed to what one person holds, from their page's See all in Tasks; not a screen.
   "web:?section": Scrolls the open doc to a section; not a screen.
   "web:?from": The base version of the compare view (`?changes`); not a screen.
+  "web:?figure": Which partner figure Money's entries page (`?money=entries`) shows; not a screen.
   "web:?invalidLink": Keeps the one-line "doesn't exist or isn't shared with you" notice over the place after a link held a malformed key; not a screen.
   "rpc:kin.lead.access.list": Served; no client shows an agent's access grants yet.
   "rpc:kin.lead.access.grant": Served; no client grants an agent access yet.
@@ -2090,3 +2092,22 @@ unlisted:
   "rpc:kin.refreshes.announce": The host CLI uses the owner's session; a co-owner client may announce too.
   "rpc:kin.open.read": Served; clients follow kin.open.subscribe instead, and an agent's list_waiting reads the same list on the host.
   "rpc:kin.mailRules.create": Served; a rule is made only from its card in chat, by the tap, so no Settings form calls it.
+  "rpc:kin.files.list": Served; the Files screens (C1) and the agent tools (S2) are not built yet.
+  "rpc:kin.files.get": Served; the Files screens (C1) and the agent tools (S2) are not built yet.
+  "rpc:kin.files.search": Served; the Files screens (C1) and the agent tools (S2) are not built yet.
+  "rpc:kin.files.makeFolder": Served; the Files screens (C1) and the agent tools (S2) are not built yet.
+  "rpc:kin.files.upload": Served; the Files screens (C1) and the agent tools (S2) are not built yet.
+  "rpc:kin.files.move": Served; the Files screens (C1) and the agent tools (S2) are not built yet.
+  "rpc:kin.files.copy": Served; the Files screens (C1) and the agent tools (S2) are not built yet.
+  "rpc:kin.files.rename": Served; the Files screens (C1) and the agent tools (S2) are not built yet.
+  "rpc:kin.files.trash": Served; the Files screens (C1) and the agent tools (S2) are not built yet.
+  "rpc:kin.files.restore": Served; the Files screens (C1) and the agent tools (S2) are not built yet.
+  "rpc:kin.files.emptyTrash": Served; the Files screens (C1) and the agent tools (S2) are not built yet.
+  "rpc:kin.files.setAudience": Served; the Files screens (C1) and the agent tools (S2) are not built yet.
+  "rpc:kin.files.label": Served; the Files screens (C1) and the agent tools (S2) are not built yet.
+  "rpc:kin.files.undo": Served; the Files screens (C1) and the agent tools (S2) are not built yet.
+  "rpc:kin.files.activity": Served; the Files screens (C1) and the agent tools (S2) are not built yet.
+  "rpc:kin.files.subscribe": Served; the Files screens (C1) and the agent tools (S2) are not built yet.
+  "rpc:kin.files.chips": Served; the Files screens (C1) and the agent tools (S2) are not built yet.
+  "rpc:kin.files.reach": Served; the Files screens (C1) and the agent tools (S2) are not built yet.
+  "rpc:kin.files.check": Served; the Files screens (C1) and the agent tools (S2) are not built yet.

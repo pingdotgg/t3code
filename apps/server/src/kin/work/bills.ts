@@ -3319,6 +3319,12 @@ const rowView = Effect.fn("KinBills.rowView")(function* (
 });
 
 const PAGE = 50;
+/** A bill a person still has to look at: read and not kept, a duplicate, or unreadable. */
+const needsPerson = (sql: SqlClient.SqlClient) => sql`(b.dismissed_at IS NULL
+  AND ${sql.literal(NOT_CUT)} AND b.state NOT IN ('waiting', 'reading')
+  AND CASE WHEN r.record_id IS NOT NULL THEN r.state <> 'dropped' AND r.confirmed = 0
+    ELSE b.state IN ('read', 'duplicate', 'unreadable') END)`;
+
 /** `kin.bills.list`: the batches, newest first, or one batch's bills in the order added. */
 export const list = Effect.fn("KinBills.list")(function* (
   people: ReadonlyArray<PersonIdentity>,
@@ -3363,10 +3369,14 @@ export const list = Effect.fn("KinBills.list")(function* (
     addedAt: number;
     chatId: string;
     widgetId: string;
-  }>`SELECT batch_id AS "batchId", MIN(added_by_person_id) AS "addedBy",
-      MIN(added_at) AS "addedAt", MIN(card_chat_id) AS "chatId", MIN(widget_id) AS "widgetId"
-    FROM kin_bill_reads WHERE org_id = ${input.orgId}
-    GROUP BY batch_id ORDER BY MIN(added_at) DESC, batch_id DESC
+  }>`SELECT b.batch_id AS "batchId", MIN(b.added_by_person_id) AS "addedBy",
+      MIN(b.added_at) AS "addedAt", MIN(b.card_chat_id) AS "chatId", MIN(b.widget_id) AS "widgetId"
+    FROM kin_bill_reads b
+    LEFT JOIN kin_records r ON r.org_id = b.org_id AND r.record_id = b.record_id
+    WHERE b.org_id = ${input.orgId}
+    GROUP BY b.batch_id ORDER BY ${
+      input.needsFirst === true ? sql`MAX(${needsPerson(sql)}) DESC,` : sql``
+    } MIN(b.added_at) DESC, b.batch_id DESC
     LIMIT ${PAGE + 1} OFFSET ${offset}`;
   const shown = batches.slice(0, PAGE);
   const rows =

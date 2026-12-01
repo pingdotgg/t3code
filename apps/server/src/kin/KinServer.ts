@@ -44,6 +44,7 @@ import type { KinHostCare } from "./host/KinHostCare.ts";
 import type { KinRefusedModels } from "./lead/refusedModels.ts";
 
 import type { KinShell } from "./shell/KinShell.ts";
+import type { KinFiles } from "./files/KinFiles.ts";
 
 import type { KinNumbers } from "./numbers/KinNumbers.ts";
 
@@ -54,6 +55,7 @@ export type Services =
   | KinFollowUpItems
   | KinNumbers
   | KinShell
+  | KinFiles
   | KinIdentity
   | KinDevClock
   | KinChatService

@@ -35,6 +35,7 @@ import { KinLevelRpcs, KIN_LEVEL_RPC_SCOPES } from "./kinLevels.ts";
 import { KinMemoryRpcs, KIN_MEMORY_RPC_SCOPES } from "./kinMemory.ts";
 import { KinWorkRpcs, KIN_WORK_RPC_SCOPES } from "./kinWork.ts";
 import { KinDocsRpcs, KIN_DOCS_RPC_SCOPES } from "./kinDocs.ts";
+import { KinFilesRpcs, KIN_FILES_RPC_SCOPES } from "./kinFiles.ts";
 import { KinDealRpcs, KIN_DEAL_RPC_SCOPES } from "./kinDeals.ts";
 import { KinImportRpcs, KIN_IMPORT_RPC_SCOPES } from "./kinImport.ts";
 import { KinNumbersRpcs, KIN_NUMBERS_RPC_SCOPES } from "./kinNumbers.ts";
@@ -212,6 +213,7 @@ export const KinRpcs = [
   ...KinDealRpcs,
   ...KinImportRpcs,
   ...KinDocsRpcs,
+  ...KinFilesRpcs,
   ...KinFinanceRpcs,
   ...KinNumbersRpcs,
   ...KinMoneyAnswerRpcs,
@@ -246,6 +248,7 @@ export const KIN_RPC_SCOPES = {
   ...KIN_DEAL_RPC_SCOPES,
   ...KIN_IMPORT_RPC_SCOPES,
   ...KIN_DOCS_RPC_SCOPES,
+  ...KIN_FILES_RPC_SCOPES,
   ...KIN_FINANCE_RPC_SCOPES,
   ...KIN_NUMBERS_RPC_SCOPES,
   ...KIN_MONEY_ANSWER_RPC_SCOPES,
@@ -471,6 +474,28 @@ const KIN_RPC_ACCESS = {
   "kin.docs.sendUp": "person",
   // Whoever may change the doc by hand: the service decides from stored rows.
   "kin.docs.delete": "person",
+  // Files: a person reaches what their folders' audiences give them, and `KinFiles` decides each
+  // item from stored rows; what they may not see reads as not found.
+  "kin.files.list": "person",
+  "kin.files.get": "person",
+  "kin.files.search": "person",
+  "kin.files.makeFolder": "person",
+  "kin.files.upload": "person",
+  "kin.files.move": "person",
+  "kin.files.copy": "person",
+  "kin.files.rename": "person",
+  "kin.files.trash": "person",
+  "kin.files.restore": "person",
+  "kin.files.undo": "person",
+  "kin.files.activity": "person",
+  "kin.files.subscribe": "person",
+  "kin.files.chips": "person",
+  "kin.files.reach": "person",
+  // Deleting for good and who may open a folder or a file: the owner level's own tap.
+  "kin.files.emptyTrash": "owner_level",
+  "kin.files.setAudience": "owner_level",
+  "kin.files.label": "owner_level",
+  "kin.files.check": "owner_level",
   "kin.work.lists": "person",
   "kin.work.updateList": "owner_level",
   "kin.work.dates": "person",
@@ -816,6 +841,25 @@ export const KIN_RPC_AGGREGATES = {
   "kin.docs.readers": "kin-docs",
   "kin.docs.sendUp": "kin-docs",
   "kin.docs.delete": "kin-docs",
+  "kin.files.list": "kin-files",
+  "kin.files.get": "kin-files",
+  "kin.files.search": "kin-files",
+  "kin.files.makeFolder": "kin-files",
+  "kin.files.upload": "kin-files",
+  "kin.files.move": "kin-files",
+  "kin.files.copy": "kin-files",
+  "kin.files.rename": "kin-files",
+  "kin.files.trash": "kin-files",
+  "kin.files.restore": "kin-files",
+  "kin.files.emptyTrash": "kin-files",
+  "kin.files.setAudience": "kin-files",
+  "kin.files.label": "kin-files",
+  "kin.files.undo": "kin-files",
+  "kin.files.activity": "kin-files",
+  "kin.files.subscribe": "kin-files",
+  "kin.files.chips": "kin-files",
+  "kin.files.reach": "kin-files",
+  "kin.files.check": "kin-files",
   "kin.work.summary": "kin-work",
   "kin.work.list": "kin-work",
   "kin.work.get": "kin-work",

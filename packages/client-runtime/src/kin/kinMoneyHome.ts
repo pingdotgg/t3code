@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 
 import { kinCount } from "./kinCount.ts";
+import { KIN_CURRENCY } from "./kinCurrency.ts";
 import {
   KIN_LIST_DEFAULT_FILTER,
   kinMoneyText,
@@ -114,6 +115,11 @@ export const KIN_MONEY_HOME = {
     estimateNote:
       "The estimate is the bank's last figure plus what Kin recorded since. It assumes every payment went through these accounts.",
   },
+  /** The computer's wider home: the month and the next 30 days under one heading. */
+  monthAndNext: "This month and next",
+  /** The computer's name for the set-up row; its line is `setup`. */
+  moreTitle: "More in Money",
+  sendOne: "Send a statement",
 } as const;
 
 /** Signed with a real minus, paise always: the bank's own figure. */
@@ -561,6 +567,14 @@ export function kinRatesLine(
     .join(" · ");
 }
 
+/**
+ * What "Your own rates" says with none set: that Kin is using the reference rates, or, only when
+ * there are truly none, that no foreign amount gets an estimate.
+ */
+export function kinNoOwnRatesLine(profile: Pick<KinCompanyProfile, "referenceRates">): string {
+  return (profile.referenceRates ?? []).length > 0 ? KIN_CURRENCY.noOwnRates : KIN_CURRENCY.noRates;
+}
+
 // Recent
 
 export interface KinRecentView {
@@ -596,7 +610,11 @@ export function kinRecentView(cash: KinCash, now: Date): KinRecentView | null {
         title: one.title,
         line: `${unexplained ? KIN_MONEY_HOME.unexplained : one.line} · ${day}`,
         look: unexplained,
-        amount: signedLine(one.money),
+        // A bank row whose way the list doesn't say reads as its list does: unsigned.
+        amount:
+          one.direction === "unknown"
+            ? kinMoneyText(positive(one.money), true)
+            : signedLine(one.money),
       };
     }),
     all:

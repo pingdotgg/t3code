@@ -7,6 +7,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import type * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
+import { EGRESS_CONNECT_TIMEOUT_CODE } from "../connections/EgressGuard.ts";
 import { ImageVendorError, type KinImageVendor } from "./ImageVendor.ts";
 
 /**
@@ -36,7 +37,7 @@ const NOT_CONNECTED = new Set([
   "EAI_AGAIN",
   "ENETUNREACH",
   "EHOSTUNREACH",
-  "UND_ERR_CONNECT_TIMEOUT",
+  EGRESS_CONNECT_TIMEOUT_CODE,
   "EKINEGRESS",
 ]);
 /** Whether a failed request certainly never reached the service; anything unsure may have. */

@@ -72,8 +72,10 @@ export const KIN_BILLS = {
   added: "Bills added",
   /** Money's own page of every scan: photos Kin reads, never money owed. */
   scanned: "Scanned bills",
-  /** Below the batches when older ones are still on the host. */
+  /** Below the batches when older ones are still on the host (web). */
   earlier: "Earlier bills",
+  needsYou: "Needs you",
+  theRest: "Kept, dropped or still reading",
   batchTitle: (addedAt: string, now: Date) =>
     `Bills added on ${kinBillDay(addedAt, now)}, ${timeOfDay.format(new Date(addedAt))}`,
   newest: (addedAt: string, now: Date) => `Newest on ${kinBillDay(addedAt, now)}`,
@@ -561,6 +563,42 @@ export function kinBillBatchSentence(counts: KinBillCounts, bills: number) {
       ? `${total}.`
       : `${total}${counts.reading > 0 ? " so far" : ""}: ${parts.join(", ")}.`;
   return counts.reading === 0 ? line : `${line} ${counts.reading} more being read.`;
+}
+
+/** A batch with a bill read and not kept, a duplicate, or one that couldn't be read. */
+const kinBillBatchNeeds = (states: KinBillBatchSummary["states"]) =>
+  states.read + states.duplicate + states.unreadable > 0;
+
+export type KinBillBatchItem =
+  | { readonly kind: "head"; readonly id: string; readonly label: string }
+  | {
+      readonly kind: "batch";
+      readonly id: string;
+      readonly batch: KinBillBatchSummary;
+      readonly needs: boolean;
+    };
+
+/**
+ * The batches as the host orders them, headed "Needs you" and then the rest when the ones that need
+ * someone come first. An older host pages newest first only: then no headings, each row still marked.
+ */
+export function kinBillBatchItems(
+  batches: ReadonlyArray<KinBillBatchSummary>,
+): ReadonlyArray<KinBillBatchItem> {
+  const rows = batches.map((batch): KinBillBatchItem => ({
+    kind: "batch",
+    id: batch.batchId,
+    batch,
+    needs: kinBillBatchNeeds(batch.states),
+  }));
+  const split = rows.findIndex((row) => row.kind === "batch" && !row.needs);
+  const ordered =
+    split === -1 || rows.slice(split).every((row) => row.kind === "batch" && !row.needs);
+  if (!ordered || split === 0) return rows;
+  const needs: KinBillBatchItem = { kind: "head", id: "head:needs", label: KIN_BILLS.needsYou };
+  if (split === -1) return [needs, ...rows];
+  const rest: KinBillBatchItem = { kind: "head", id: "head:rest", label: KIN_BILLS.theRest };
+  return [needs, ...rows.slice(0, split), rest, ...rows.slice(split)];
 }
 
 /** A bill's name in its batch, as the host's card says it ("Photo 3 · bill 2 of 3"), else its file's. */

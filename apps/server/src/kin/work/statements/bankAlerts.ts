@@ -13,10 +13,10 @@ import { dayIn } from "../money.ts";
 import { endOfDay, ownerZone } from "../recordRows.ts";
 import { orgOwner } from "../toolNames.ts";
 import {
+  bankListToBe,
   bankStates,
   directionOf,
   ensureBankList,
-  findBankList,
   last4,
   referenceKey,
   rowFields,
@@ -83,7 +83,12 @@ export type AlertRejection =
   | "other_account";
 
 export type AlertReading =
-  | { readonly _tag: "alert"; readonly alert: BankAlert }
+  | {
+      readonly _tag: "alert";
+      readonly alert: BankAlert;
+      /** The mail printed no currency, so the alert is in the bank list's (or the company's). */
+      readonly unlabelled: boolean;
+    }
   | { readonly _tag: "rejected"; readonly reason: AlertRejection };
 
 const writer: Writer = { actor: { _tag: "system" }, via: "import" };
@@ -159,7 +164,7 @@ const existingEntry = Effect.fn("KinBankAlerts.existing")(function* (
   alert: BankAlert,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const def = yield* findBankList(orgId);
+  const def = yield* bankListToBe(orgId);
   if (def === undefined) return undefined;
   const [own] = yield* sql<{ recordId: string }>`SELECT record_id AS "recordId" FROM kin_records
     WHERE org_id = ${orgId} AND register_id = ${def.id} AND origin_key = ${alertOriginKey(sender, alert)}`;
@@ -351,7 +356,12 @@ export const takeAlerts = Effect.fn("KinBankAlerts.take")(function* (
     WHERE org_id = ${orgId} AND alert_id = ${alertId}`.pipe(Effect.map((rows) => rows[0]));
   const skip = (seen: { retry: number | null } | undefined) =>
     seen === undefined ? input.retryOnly === true : seen.retry !== 1;
-  const currency = (yield* findBankList(orgId))?.currency ?? (yield* homeCurrency(orgId));
+  // The list the alert is checked against and written to, whose currency an unlabelled one takes.
+  const ledgerOf = Effect.gen(function* () {
+    const def = yield* bankListToBe(orgId);
+    return { id: def?.id, currency: def?.currency ?? (yield* homeCurrency(orgId)) };
+  });
+  const ledger = yield* ledgerOf;
   const reads = new Map<
     string,
     {
@@ -391,7 +401,7 @@ export const takeAlerts = Effect.fn("KinBankAlerts.take")(function* (
         message,
         address,
         sender.accounts,
-        currency,
+        ledger.currency,
         reader,
       ).pipe(
         Effect.catchTags({
@@ -425,7 +435,15 @@ export const takeAlerts = Effect.fn("KinBankAlerts.take")(function* (
     Effect.gen(function* () {
       if (!(yield* bankAlertMailbox(orgId, input.connectionId))) return;
       const current = yield* sendersOf(orgId);
-      for (const [alertId, { message, address, sender, reading, discovery }] of reads) {
+      const written = yield* ledgerOf;
+      const ledgerMoved = written.id !== ledger.id || written.currency !== ledger.currency;
+      for (const [alertId, { message, address, sender, reading: read, discovery }] of reads) {
+        // Read in a currency the list no longer keeps: read again, as an unread one is.
+        const reading =
+          ledgerMoved && typeof read !== "string" && read._tag === "alert" && read.unlabelled
+            ? "unread"
+            : read;
+        if (reading === "unread") unread = true;
         const seen = yield* seenAlert(alertId);
         if (skip(seen)) continue;
         const authorized = address === undefined ? undefined : current.get(address);

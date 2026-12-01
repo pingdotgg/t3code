@@ -44,7 +44,12 @@ import {
   KIN_WORK_FORM_COPY,
   kinIndiaFields,
 } from "@t3tools/client-runtime/kin/kinWorkForms";
-import { kinWorkDayOf, kinWorkDueLabel } from "@t3tools/client-runtime/kin/kinWork";
+import {
+  kinWorkDayOf,
+  kinWorkDueLabel,
+  type KinWorkRef,
+} from "@t3tools/client-runtime/kin/kinWork";
+import { kinWorkRefOf } from "@t3tools/client-runtime/kin/kinWorkClients";
 import {
   EnvironmentId,
   KIN_DEFAULT_HOME_CURRENCY,
@@ -72,6 +77,7 @@ import { useBarOverlap } from "../../components/ui/useBarInset";
 import { useNowMinuteMs } from "../../lib/clock";
 import { uuidv4 } from "../../lib/uuid";
 import { KinDayField } from "./components/KinDayField";
+import { KinWorkPlacePicker } from "./components/KinWorkPlacePicker";
 import { KinWorkFrame, KinWorkTextField } from "./components/KinWorkPieces";
 import { KinBillPicture } from "./KinBills";
 import { KinLinesFields } from "./KinMoneyAnswers";
@@ -315,6 +321,7 @@ function InvoiceForm(
   const [draft, setDraft] = useState<KinInvoiceDraft>(opened);
   const [problem, setProblem] = useState<string | null>(null);
   const [more, setMore] = useState(false);
+  const [picked, setPicked] = useState<KinWorkRef | null>(null);
   const [requestId] = useState(uuidv4);
   const [made, setMade] = useState<{
     readonly key: KinRecordKey;
@@ -444,13 +451,24 @@ function InvoiceForm(
               detail={named(KIN_MONEY_FORMS.invoice.party)}
             />
           ) : (
-            <PickRow
+            // The one client picker: typing asks the host about every client, not the page held here.
+            <KinWorkPlacePicker
+              target={props}
+              noun="client"
+              icon="person.2"
               label={named(KIN_MONEY_FORMS.invoice.party)}
-              value={draft.party ?? ""}
-              shown={client?.name ?? named(KIN_MONEY_FORMS.invoice.pickClient)}
-              options={clients.map((one) => ({ id: one.key, title: one.name }))}
+              none={named(KIN_MONEY_FORMS.invoice.pickClient)}
+              held={
+                draft.party === null
+                  ? null
+                  : { key: draft.party, title: client?.name ?? picked?.title ?? draft.party }
+              }
+              choices={clients.map(kinWorkRefOf)}
               disabled={locked}
-              onPick={(key) => set({ party: clients.find((one) => one.key === key)?.key ?? null })}
+              onPick={(ref) => {
+                setPicked(ref);
+                set({ party: ref?.key ?? null });
+              }}
             />
           )}
         </ListSection>

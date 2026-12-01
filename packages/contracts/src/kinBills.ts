@@ -214,6 +214,8 @@ export const KinBillsListInput = Schema.Struct({
   batchId: Schema.optional(KinBillBatchId),
   /** The `next` of the page before. */
   cursor: Schema.optional(NonNegativeInt),
+  /** The batches with a bill waiting on a person first, then the rest; each part newest first. */
+  needsFirst: Schema.optional(Schema.Literal(true)),
 });
 export type KinBillsListInput = typeof KinBillsListInput.Type;
 

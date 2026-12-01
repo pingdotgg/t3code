@@ -625,8 +625,72 @@ export const KinWorkListInput = Schema.Struct({
    * Waiting on others, the rest; inside each, `kinWorkMoveOrder`. Answers `moves` and `counts`.
    */
   byMove: Schema.optional(Schema.Literal(true)),
+  /**
+   * Also answer `stateCounts`: how many entries each state and late hold under the rest of the
+   * filter, for a count on each tab. First page only. Ignored by older servers.
+   */
+  stateCounts: Schema.optional(Schema.Literal(true)),
+  /**
+   * Also answer `parties`: per client, how many entries, what is owed and what is overdue, under
+   * the filter. A defined list's first page, for the owner level only. Ignored by older servers.
+   */
+  partyTotals: Schema.optional(Schema.Literal(true)),
+  /** Bank transactions: also answer `matched` for this page's rows. Ignored by older servers. */
+  matches: Schema.optional(Schema.Literal(true)),
+  /**
+   * A defined list newest first by its own day, whatever each entry's state, as a list read by
+   * day is. Not with `dueBy`. Ignored by older servers.
+   */
+  newestFirst: Schema.optional(Schema.Literal(true)),
+  /**
+   * Invoices: also answer `days` for this page's rows: when each issued one falls due, its client's
+   * terms counted, and the day each paid one was paid. Ignored by older servers.
+   */
+  invoiceDays: Schema.optional(Schema.Literal(true)),
 });
 export type KinWorkListInput = typeof KinWorkListInput.Type;
+
+/** How many entries each tab of a list holds: every state, and late, with the rest of the filter. */
+export const KinListStateCounts = Schema.Struct({
+  all: NonNegativeInt,
+  states: Schema.Array(Schema.Struct({ state: KinRecordState, count: NonNegativeInt })),
+  late: NonNegativeInt,
+  /** Expenses only: Paid ones whose money left this month, as Money's spent counts them. */
+  thisMonth: Schema.optional(NonNegativeInt),
+  /** The month `thisMonth` counts, `2026-11`, in the company's time zone. */
+  month: Schema.optional(Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}$/))),
+});
+export type KinListStateCounts = typeof KinListStateCounts.Type;
+
+/** One client's entries under a list's filter; `party` null is entries with no client. */
+export const KinListPartyTotals = Schema.Struct({
+  party: Schema.NullOr(Schema.Struct({ key: KinRecordKey, title: KinTrimmedText })),
+  count: NonNegativeInt,
+  /** What its open entries still have unpaid, per currency. */
+  owed: KinMoneyTotals,
+  /** Of that, what is past due, as Money's Overdue counts it. */
+  overdue: KinMoneyTotals,
+});
+export type KinListPartyTotals = typeof KinListPartyTotals.Type;
+
+/** What a bank row was explained by: the entries it links, or a statement confirmed it as. */
+export const KinBankRowMatch = Schema.Struct({
+  key: KinRecordKey,
+  to: Schema.Array(Schema.Struct({ key: KinRecordKey, title: KinTrimmedText })),
+});
+export type KinBankRowMatch = typeof KinBankRowMatch.Type;
+
+/** An invoice row's days as Money counts them: when it falls due by its terms, when it was paid. */
+export const KinInvoiceRowDays = Schema.Struct({
+  key: KinRecordKey,
+  /** An issued invoice's due, its client's terms counted where it has no date of its own. */
+  dueAt: Schema.optional(IsoDateTime),
+  /** A paid invoice's last payment day, in the owner's time zone; a credit note is none. */
+  paidOn: Schema.optional(KinDay),
+  /** A closed invoice a credit note settled with no payment: credited, never paid. */
+  credited: Schema.optional(Schema.Literal(true)),
+});
+export type KinInvoiceRowDays = typeof KinInvoiceRowDays.Type;
 
 export const KinWorkMoveGroup = Schema.Literals(["needsYou", "waiting", "rest"]);
 export type KinWorkMoveGroup = typeof KinWorkMoveGroup.Type;
@@ -692,6 +756,16 @@ export const KinWorkListResult = Schema.Struct({
   /** Asked for with `byMove`: one per row of this page. */
   moves: Schema.optional(Schema.Array(KinWorkRowMove)),
   counts: Schema.optional(KinWorkMoveCounts),
+  /** Asked for with `stateCounts`. */
+  stateCounts: Schema.optional(KinListStateCounts),
+  /** Asked for with `partyTotals`: most entries first, at most 50 clients, and entries with none. */
+  parties: Schema.optional(Schema.Array(KinListPartyTotals)),
+  /** With `parties`: how many more clients the filter holds than `parties` lists; never "none". */
+  partiesOmitted: Schema.optional(NonNegativeInt),
+  /** Asked for with `matches`: one per explained bank row of this page that links an entry. */
+  matched: Schema.optional(Schema.Array(KinBankRowMatch)),
+  /** Asked for with `invoiceDays`: one per row of this page with a day to give. */
+  days: Schema.optional(Schema.Array(KinInvoiceRowDays)),
 });
 export type KinWorkListResult = typeof KinWorkListResult.Type;
 

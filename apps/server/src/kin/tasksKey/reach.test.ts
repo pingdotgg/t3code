@@ -20,6 +20,7 @@ import { MONEY_LISTS } from "../work/keyGuard.ts";
 import * as Records from "../work/KinRecords.ts";
 import { create, keyedWrite } from "../work/ownerWork.ts";
 import { defineList, presetDefinition, proposalFor } from "../work/registers.ts";
+import { ensureBankList } from "../work/statements/bankList.ts";
 import * as Acts from "./acts.ts";
 import { waitingRows } from "./acts.ts";
 import { TASKS_KEY_TOOLS } from "./mcp.ts";
@@ -220,6 +221,47 @@ it.effect("each of the six groups is tried through a key, directly and the indir
       "not_found",
     );
     void records;
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("the bank's list is no company list to a key, however it is named or shaped", () =>
+  Effect.gen(function* () {
+    const { orgId, key, make, stateOf } = yield* setup;
+    // The owner's own list, with no money field, once named as the bank: Kin adopts and marks it.
+    yield* defineList(
+      orgId,
+      yield* proposalFor(orgId, {
+        name: "Invented ledger",
+        prefix: "LDG",
+        fields: [{ label: "Note", type: "text" }],
+      }),
+      0,
+    );
+    const people = [(yield* KinIdentity).owner];
+    const named = (name: string) =>
+      Effect.gen(function* () {
+        const def = (yield* lists(people, { orgId })).lists.find(
+          (one) => one.list === "invented_ledger",
+        );
+        yield* updateList(people, { orgId, list: "invented_ledger", rev: def!.rev, name });
+      });
+    yield* named("Bank transactions");
+    const bank = yield* ensureBankList(orgId, 0);
+    assert.strictEqual(bank.id, "invented_ledger");
+    yield* named("Invented ledger");
+    const line = yield* make("bank line", { list: bank.id });
+    const before = yield* stateOf(line.key);
+    assert.isFalse((yield* Acts.listLists(key)).lists.some((one) => one.list === bank.id));
+    assert.strictEqual(yield* reason(Acts.listEntries(key, { list: bank.id })), "not_found");
+    assert.strictEqual(
+      yield* reason(Acts.addEntry(key, { list: bank.id, title: "Invented" })),
+      "not_found",
+    );
+    assert.strictEqual(
+      yield* reason(Acts.updateEntry(key, { key: KinRecordKey.make(line.key), title: "Invented" })),
+      "not_found",
+    );
+    assert.deepStrictEqual(yield* stateOf(line.key), before);
   }).pipe(Effect.provide(layer)),
 );
 
@@ -623,6 +665,36 @@ const reach: Readonly<Record<string, ReadonlyArray<string> | string>> = {
   "kin.docs.sendUp":
     "not reached yet: sending a draft doc up to an agent; ask_agent is the nearest",
   "kin.docs.delete": "stays in the app: 6 (deleting or archiving)",
+  "kin.files.list":
+    "not reached yet: Files through a key comes with its agent tools, decided there",
+  "kin.files.get": "not reached yet: Files through a key comes with its agent tools, decided there",
+  "kin.files.search":
+    "not reached yet: Files through a key comes with its agent tools, decided there",
+  "kin.files.makeFolder":
+    "not reached yet: Files through a key comes with its agent tools, decided there",
+  "kin.files.upload":
+    "not reached yet: Files through a key comes with its agent tools, decided there",
+  "kin.files.move":
+    "not reached yet: Files through a key comes with its agent tools, decided there",
+  "kin.files.copy":
+    "not reached yet: Files through a key comes with its agent tools, decided there",
+  "kin.files.rename":
+    "not reached yet: Files through a key comes with its agent tools, decided there",
+  "kin.files.trash":
+    "not reached yet: Files through a key comes with its agent tools, decided there",
+  "kin.files.restore":
+    "not reached yet: Files through a key comes with its agent tools, decided there",
+  "kin.files.undo":
+    "not reached yet: Files through a key comes with its agent tools, decided there",
+  "kin.files.activity":
+    "not reached yet: Files through a key comes with its agent tools, decided there",
+  "kin.files.subscribe": "not a person action (screens only: live Files stream)",
+  "kin.files.chips": "not a person action (screens only: drawing a mentioned file for its reader)",
+  "kin.files.reach": "not a person action (screens only: who can't open a file before sending it)",
+  "kin.files.emptyTrash": "stays in the app: 6 (deleting or archiving)",
+  "kin.files.setAudience": "stays in the app: 3 (access to documents)",
+  "kin.files.label": "stays in the app: 3 (access to documents)",
+  "kin.files.check": "stays in the app: 5 (host, company sections and settings)",
   "kin.work.lists": ["list_lists"],
   "kin.work.updateList":
     "stays in the app: 5 (host, company sections and settings) (a list's definition)",

@@ -5,6 +5,7 @@ import {
   KIN_MESSAGE_LINKS_CAP,
   type KinChatMember,
   type KinMessage,
+  type KinMessageFileChip,
   type KinMessageLink,
   type KinMessageLinkTarget,
   type KinOrgId,
@@ -22,6 +23,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { chips as fileChips } from "../files/visibility.ts";
 import { turnChanges } from "../lead/turnChanges.ts";
 import { accessSql, ownerLevel } from "../people/KinAccess.ts";
 import {
@@ -532,10 +534,12 @@ export const withLinks = Effect.fn("KinMessageLinks.withLinks")(function* (
   options: { readonly receipts: boolean } = { receipts: true },
 ) {
   if (reader?._tag !== "person") return messages;
+  const withFiles = drawFiles(orgId, reader.personId);
   const texts = messages.filter(
     (message) => message.kind === "text" && message.status !== "deleted",
   );
-  if (texts.length === 0) return yield* withdrawnSaid(orgId, reader.personId, messages);
+  if (texts.length === 0)
+    return yield* withFiles(yield* withdrawnSaid(orgId, reader.personId, messages));
   const owner = yield* ownerLevel(orgId, reader.personId);
   const viewer = owner ? KIN_OWNER_LEVEL : viewerOfPeople([reader.personId]);
   const sql = yield* SqlClient.SqlClient;
@@ -579,18 +583,49 @@ export const withLinks = Effect.fn("KinMessageLinks.withLinks")(function* (
         agentTexts.map((message) => message.messageId),
       )
     : new Map<string, KinTurnChanges>();
-  return (yield* withdrawnSaid(orgId, reader.personId, messages, owner)).map((message) => {
-    if (message.kind !== "text" || message.status === "deleted") return message;
-    // A person's own words keep their keys as typed; an agent's read as names.
-    const links: ReadonlyArray<KinMessageLink> =
-      message.author._tag === "agent"
-        ? match(message.body)
-        : match(message.body).map(({ name: _name, ...link }) => link);
-    const turn = receipts.get(message.messageId);
-    return {
-      ...message,
-      ...(links.length === 0 ? {} : { links }),
-      ...(turn === undefined ? {} : { turnChanges: turn }),
-    };
-  });
+  const said = yield* withdrawnSaid(orgId, reader.personId, messages, owner);
+  return yield* withFiles(
+    said.map((message) => {
+      if (message.kind !== "text" || message.status === "deleted") return message;
+      // A person's own words keep their keys as typed; an agent's read as names.
+      const links: ReadonlyArray<KinMessageLink> =
+        message.author._tag === "agent"
+          ? match(message.body)
+          : match(message.body).map(({ name: _name, ...link }) => link);
+      const turn = receipts.get(message.messageId);
+      return {
+        ...message,
+        ...(links.length === 0 ? {} : { links }),
+        ...(turn === undefined ? {} : { turnChanges: turn }),
+      };
+    }),
+  );
 });
+
+/**
+ * Each mentioned file as this reader may see it now: its current name and place, in Trash, or
+ * locked with no name. Read from the index alone, so a slow disk never holds up a chat.
+ */
+const drawFiles =
+  (orgId: KinOrgId, personId: KinPersonId) => (messages: ReadonlyArray<KinMessage>) =>
+    Effect.gen(function* () {
+      const ids = [
+        ...new Set(messages.flatMap((message) => (message.fileRefs ?? []).map((ref) => ref.id))),
+      ];
+      if (ids.length === 0) return messages;
+      const drawn = new Map(
+        (yield* fileChips(orgId, { _tag: "person", personId, ownTap: false }, ids)).map(
+          (chip) => [chip.id, chip] as const,
+        ),
+      );
+      return messages.map((message) =>
+        message.fileRefs === undefined || message.fileRefs.length === 0
+          ? message
+          : {
+              ...message,
+              files: message.fileRefs.map(
+                (ref): KinMessageFileChip => drawn.get(ref.id) ?? { _tag: "locked", id: ref.id },
+              ),
+            },
+      );
+    });

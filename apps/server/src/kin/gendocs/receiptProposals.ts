@@ -376,6 +376,28 @@ const paymentLines = (snapshot: Snapshot, received: Received, noBankEvidence: bo
 
 const takingOf = (snapshot: Snapshot) => ("taking" in snapshot ? snapshot.taking : undefined);
 
+/**
+ * A correction's before and after, as its card states them: the old payment as Kin's records
+ * hold it (`snapshotOf`, read again at the tap), and the replacement it would record.
+ */
+export const correctionFigures = (
+  snapshot: Snapshot,
+  correct: NonNullable<ReceiptRequest["correct"]>,
+) => {
+  const taking = takingOf(snapshot);
+  const to = correct.to.amount ?? correct.to.withheld;
+  if (taking === undefined || to === undefined) return undefined;
+  return {
+    was: {
+      minor: taking.minor,
+      currency: taking.currency,
+      paidOn: taking.paidOn,
+      key: correct.from.key,
+    },
+    now: { minor: to.minor, currency: to.currency, paidOn: correct.to.paidOn, key: correct.to.key },
+  };
+};
+
 /** The question on a card that takes a payment back. */
 export const takeBackQuestion = (snapshot: Snapshot, key: string) => {
   const taking = takingOf(snapshot);
@@ -601,6 +623,122 @@ type ProposalRow = {
   readonly receiptKey: string | null;
 };
 
+const payReceived = (
+  orgId: KinOrgId,
+  writer: Writer,
+  proposalId: string,
+  received: Received,
+  money: KinMoney,
+  part: "cash" | "tds",
+  origin: string = part,
+) =>
+  Effect.flatMap(KinRecords, (records) =>
+    records.pay(orgId, writer, received.key, {
+      amount: money,
+      ...(part === "cash" && received.receivedAs !== undefined
+        ? {
+            received: received.receivedAs,
+            rate: kinImpliedRate(money, received.receivedAs),
+          }
+        : {}),
+      paidOn: received.paidOn,
+      ...(received.note === undefined ? {} : { note: received.note }),
+      ...(part === "tds" ? { withheld: true } : {}),
+      originKey: `receipt-proposal:${proposalId}:${origin}`,
+    }),
+  ).pipe(Effect.map((paid) => paid.paymentId));
+
+/**
+ * A correction's writes, as the tap: the old payment taken back and its replacement recorded,
+ * keyed by the proposal. The receipt card's Confirm and the catalogue's `money.correct_payment`.
+ */
+const correctPayment = Effect.fn("KinReceipts.correct")(function* (
+  orgId: KinOrgId,
+  writer: Writer,
+  proposalId: string,
+  correct: NonNullable<ReceiptRequest["correct"]>,
+  shown: Snapshot,
+) {
+  const old = takingOf(shown);
+  const replacement = correct.to.amount ?? correct.to.withheld;
+  if (old === undefined || old.voided !== 0 || replacement === undefined)
+    return yield* new KinChatError({
+      reason: "invalid_state",
+      message: "This payment can no longer be corrected; nothing changed.",
+    });
+  yield* (yield* KinRecords).voidPayment(orgId, writer, correct.from.key, correct.from.paymentId);
+  const paymentId = yield* payReceived(
+    orgId,
+    writer,
+    proposalId,
+    correct.to,
+    replacement,
+    old.withheld === 1 ? "tds" : "cash",
+    `correct:${correct.from.paymentId}`,
+  );
+  return {
+    _tag: "corrected" as const,
+    paymentId,
+    outcome: {
+      title: "Corrected",
+      text: `Corrected: ${formatMoney(replacement)} on ${dayText(correct.to.paidOn)}, on ${("correction" in shown ? shown.correction.target?.name : undefined) ?? shown.against?.name ?? correct.to.key}.`,
+    },
+  };
+});
+
+/** An open correction proposal by id, its request and the figures its card showed. */
+const correctionProposal = Effect.fn("KinReceipts.correctionProposal")(function* (
+  orgId: KinOrgId,
+  proposalId: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [row] = yield* sql<ProposalRow>`SELECT proposal_id AS "proposalId", request_json AS json,
+      snapshot_json AS snapshot, state, receipt_key AS "receiptKey"
+    FROM kin_receipt_proposals WHERE org_id = ${orgId} AND proposal_id = ${proposalId}`;
+  const request = row === undefined ? undefined : Option.getOrUndefined(decodeRequest(row.json));
+  const correct = request?.correct;
+  if (row === undefined || request === undefined || correct === undefined) return undefined;
+  return { row, request, correct };
+});
+
+/**
+ * Why a correction can't be confirmed as its card showed it, or undefined when it can: it was
+ * answered already, or its figures are not the records' any more.
+ */
+export const correctionStale = Effect.fn("KinReceipts.correctionStale")(function* (
+  orgId: KinOrgId,
+  proposalId: string,
+) {
+  const open = yield* correctionProposal(orgId, proposalId);
+  if (open === undefined || open.row.state !== "open")
+    return "this correction was answered already";
+  const shown = yield* snapshotOf(orgId, open.request);
+  if (stableStringify(shown) !== open.row.snapshot)
+    return "the figures changed since this card was made";
+  return undefined;
+});
+
+/** The catalogue's correction tap: the proposal's own correction, once, then it is made. */
+export const confirmCorrection = Effect.fn("KinReceipts.confirmCorrection")(function* (
+  orgId: KinOrgId,
+  writer: Writer,
+  proposalId: string,
+  now: number,
+) {
+  const open = yield* correctionProposal(orgId, proposalId);
+  if (open === undefined || open.row.state !== "open")
+    return yield* new KinChatError({
+      reason: "widget_changed",
+      message: "This correction was already answered.",
+    });
+  const shown = yield* snapshotOf(orgId, open.request);
+  const done = yield* correctPayment(orgId, writer, proposalId, open.correct, shown);
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`UPDATE kin_receipt_proposals SET state = 'made', decided_at = ${now}
+    WHERE org_id = ${orgId} AND proposal_id = ${proposalId} AND state = 'open'`;
+  return done;
+});
+
 /**
  * The owner's answer on a receipt card. A tap on Confirm records exactly what the card showed,
  * once, and is refused when those figures changed since; Cancel ends it. Returns the receipt to
@@ -680,52 +818,13 @@ export const answerReceiptCard = Effect.fn("KinReceipts.answerCard")(function* (
     yield* decide("made", null);
     return { _tag: "takenBack" as const, outcome: takenOutcome(shown, takeBack.key) };
   }
-  const pay = (received: Received, money: KinMoney, part: "cash" | "tds", origin: string = part) =>
-    Effect.flatMap(KinRecords, (records) =>
-      records.pay(input.orgId, writer, received.key, {
-        amount: money,
-        ...(part === "cash" && received.receivedAs !== undefined
-          ? {
-              received: received.receivedAs,
-              rate: kinImpliedRate(money, received.receivedAs),
-            }
-          : {}),
-        paidOn: received.paidOn,
-        ...(received.note === undefined ? {} : { note: received.note }),
-        ...(part === "tds" ? { withheld: true } : {}),
-        originKey: `receipt-proposal:${row.proposalId}:${origin}`,
-      }),
-    ).pipe(Effect.map((paid) => paid.paymentId));
+  const pay = (received: Received, money: KinMoney, part: "cash" | "tds") =>
+    payReceived(input.orgId, writer, row.proposalId, received, money, part);
   const correct = request.correct;
   if (correct !== undefined) {
-    const old = takingOf(shown);
-    const replacement = correct.to.amount ?? correct.to.withheld;
-    if (old === undefined || old.voided !== 0 || replacement === undefined)
-      return yield* new KinChatError({
-        reason: "invalid_state",
-        message: "This payment can no longer be corrected; nothing changed.",
-      });
-    yield* (yield* KinRecords).voidPayment(
-      input.orgId,
-      writer,
-      correct.from.key,
-      correct.from.paymentId,
-    );
-    const paymentId = yield* pay(
-      correct.to,
-      replacement,
-      old.withheld === 1 ? "tds" : "cash",
-      `correct:${correct.from.paymentId}`,
-    );
+    const done = yield* correctPayment(input.orgId, writer, row.proposalId, correct, shown);
     yield* decide("made", null);
-    return {
-      _tag: "corrected" as const,
-      paymentId,
-      outcome: {
-        title: "Corrected",
-        text: `Corrected: ${formatMoney(replacement)} on ${dayText(correct.to.paidOn)}, on ${("correction" in shown ? shown.correction.target?.name : undefined) ?? shown.against?.name ?? correct.to.key}.`,
-      },
-    };
+    return done;
   }
   const received = request.received;
   if (received !== undefined) {

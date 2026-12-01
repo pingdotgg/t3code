@@ -34,6 +34,7 @@ import {
   KIN_MAIL_RULE_CARD_TYPE,
   KIN_MAIL_RULE_CARD_ACTIONS,
   KinMailRuleCardState,
+  type KinMessageFileRef,
   type KinMessageRefInput,
   KIN_SOCIAL_PACK_CARD,
   KIN_SOCIAL_WEEK_CARD,
@@ -142,6 +143,8 @@ import { KinRefreshHub, KinRefreshObserver, KinWorkRefresh } from "./KinRefreshH
 import { replaceSystemNotice } from "./systemNotice.ts";
 import { docsForViewer } from "./privateDocs.ts";
 import { previewRow } from "./chatRowPreview.ts";
+import { filesSwitch } from "../files/switch.ts";
+import { chips as fileChips } from "../files/visibility.ts";
 import { withLinks } from "./messageLinks.ts";
 import * as Hub from "./KinChatHub.ts";
 import { KinPresence, syncQueued } from "../reply/KinPresence.ts";
@@ -854,6 +857,7 @@ const waitingGone = (
 });
 
 const make = Effect.gen(function* () {
+  const filesOn = yield* filesSwitch;
   const floor = yield* Floor.KinFloor;
   const cards = yield* TaskCard.TaskCardIndex;
   const repo = yield* Repository.KinChatRepository;
@@ -1470,6 +1474,7 @@ const make = Effect.gen(function* () {
       readonly body: string;
       readonly attachments?: ReadonlyArray<KinAttachment> | undefined;
       readonly refs?: ReadonlyArray<KinMessageRefInput> | undefined;
+      readonly fileRefs?: ReadonlyArray<KinMessageFileRef> | undefined;
       readonly intent: KinAgentIntent | null;
       readonly mentions: ReadonlyArray<KinMemberId>;
       readonly replyTo: KinMessageId | null;
@@ -1525,6 +1530,9 @@ const make = Effect.gen(function* () {
         ? {}
         : { attachments: input.attachments }),
       ...(input.refs === undefined || input.refs.length === 0 ? {} : { refs: input.refs }),
+      ...(input.fileRefs === undefined || input.fileRefs.length === 0
+        ? {}
+        : { fileRefs: input.fileRefs }),
       intent: input.intent,
       mentions: input.mentions,
       replyTo: input.replyTo,
@@ -2766,9 +2774,12 @@ const make = Effect.gen(function* () {
   // The message itself, once any files are claimed: one transaction, no file work inside it.
   const sendClaimed = Effect.fn("KinChatService.sendClaimed")(function* (
     caller: Caller,
-    input: SendInput,
+    asked: SendInput,
     attachments: ReadonlyArray<KinAttachment>,
   ) {
+    // With Files dark, a mention of a file is a field this host doesn't have: dropped, as unread.
+    const { fileRefs: _dark, ...unmentioned } = asked;
+    const input: SendInput = filesOn ? asked : unmentioned;
     const identity = yield* identityFor(caller, input);
     const request = yield* decodeSend(input).pipe(Effect.mapError(() => invalidState));
     const member = yield* memberFor(identity, request.chatId);
@@ -2777,6 +2788,24 @@ const make = Effect.gen(function* () {
     // A lead posts text; only a person's message can be files alone, or point at a doc.
     if (identity._tag === "agent" && request.body.trim().length === 0) return yield* invalidState;
     if (identity._tag === "agent" && (request.refs?.length ?? 0) > 0) return yield* invalidState;
+    // A person mentions only files they may open; one they can't reads as one that isn't there.
+    // An agent's mentions come with its file tools.
+    if ((request.fileRefs?.length ?? 0) > 0) {
+      if (identity._tag === "agent") return yield* invalidState;
+      const drawn = yield* fileChips(
+        identity.orgId,
+        { _tag: "person", personId: identity.personId, ownTap: false },
+        (request.fileRefs ?? []).map((ref) => ref.id),
+      ).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+        Effect.mapError(() => invalidState),
+      );
+      if (drawn.some((chip) => chip._tag === "locked" || chip._tag === "gone"))
+        return yield* new KinChatError({
+          reason: "not_found",
+          message: "Kin couldn't find one of those files.",
+        });
+    }
     if (request.mentions !== undefined && request.mentions.length > 100) return yield* invalidState;
     if (
       (identity._tag === "agent" && input.intent === undefined) ||

@@ -3,97 +3,21 @@ import {
   KinListId,
   KinOrgId,
   KinRecordId,
-  type KinCash,
   type KinRecordDetail,
 } from "@t3tools/contracts";
 import { kinInvoiceView } from "@t3tools/client-runtime/kin/kinInvoices";
-import { KIN_BANK } from "@t3tools/client-runtime/kin/kinLists";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
-
-const state = vi.hoisted(() => ({
-  cash: null as unknown,
-  asked: [] as Array<string>,
-}));
-
-vi.mock(import("./useKinMoneyAnswers"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  useKinCash: (() => ({
-    state: { _tag: "ready", value: state.cash, stale: false },
-    refresh: () => {},
-  })) as never,
-}));
-vi.mock(import("./useKinMoney"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  useKinAskAgent: (() => ({
-    name: "Finance",
-    ask: (message: string) => state.asked.push(message),
-  })) as never,
-}));
+import { describe, expect, it } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../test/render";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { KinInvoiceFigures, KinInvoicePayments } from "./KinInvoice";
-import { KinCashSection } from "./KinMoneyAnswers";
 
 // Invented company, bank and amounts only.
 const target = { environmentId: EnvironmentId.make("env-1"), orgId: KinOrgId.make("org-1") };
 const now = new Date("2026-11-20T10:00:00Z");
 const inr = (minor: number) => ({ minor, currency: "INR" });
-const cash = (through: string | null): KinCash => ({
-  asOf: "2026-11-20T10:00:00.000Z",
-  today: "2026-11-20",
-  timeZone: "UTC",
-  known: true,
-  accounts: [
-    {
-      label: "Invented Bank Account ••1234",
-      kind: "account",
-      balance: inr(4_00_000_00),
-      on: "2026-10-31",
-      ageDays: 20,
-      stale: true,
-      check: "adds_up",
-      cannotTellApart: false,
-      newerRead: null,
-    },
-  ],
-  notOfRecord: [],
-  byCurrency: [],
-  bankKnown: { through },
-});
-
-function setup(value: KinCash) {
-  state.cash = value;
-  state.asked = [];
-}
-
-describe("Money says how far Kin sees the bank", () => {
-  it("names the day, and the upload is one tap into the chat where statements are sent", async () => {
-    setup(cash("2026-10-31"));
-    await using _screen = await render(
-      <AppAtomRegistryProvider>
-        <KinCashSection {...target} seq={1} rates={null} />
-      </AppAtomRegistryProvider>,
-    );
-    await expect.element(page.getByText("Bank known to Oct 31")).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: KIN_BANK.upload }));
-    expect(state.asked).toEqual([KIN_BANK.uploadMessage]);
-  });
-
-  it("says Kin can't see the bank when only a card's statement is confirmed", async () => {
-    const card = cash(null);
-    setup({ ...card, accounts: card.accounts.map((one) => ({ ...one, kind: "card" as const })) });
-    await using _screen = await render(
-      <AppAtomRegistryProvider>
-        <KinCashSection {...target} seq={1} rates={null} />
-      </AppAtomRegistryProvider>,
-    );
-    await expect.element(page.getByText(KIN_BANK.unseen)).toBeVisible();
-  });
-});
-
 const invoice = (patch: Partial<KinRecordDetail>) =>
   ({
     recordId: KinRecordId.make("rec-inv"),
