@@ -4570,6 +4570,32 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  // regression: #46559 a request from a background child's own later turn was neither shown nor cancelled
+  it.effect.each(["form", "permission"] as const)(
+    "shows a %s a background child asks in a turn it starts after its call completed",
+    (kind) =>
+      Effect.gen(function* () {
+        const form = { ...colorForm, sessionID: CHILD };
+        const permission = { ...shellAsk.data, sessionID: CHILD };
+        const { runtime, thread } = yield* resumed([
+          ...launchedAndRunning,
+          event("session.execution.succeeded", { sessionID: SESSION }),
+          event("session.execution.succeeded", { sessionID: CHILD }),
+          childReport("msg_report", "CHILD_OK"),
+          // A background shell's completion note starts a new turn in the child.
+          event("session.execution.started", { sessionID: CHILD }),
+          kind === "form" ? event("form.created", { form }) : event("permission.asked", permission),
+        ]);
+        const requested = yield* requestOf(runtime).pipe(Effect.forkScoped);
+        yield* runtime.startTurn(withLineage(thread));
+        const request = yield* Fiber.join(requested);
+        assert.equal(
+          request?.nativeRequestRef?.nativeId,
+          kind === "form" ? form.id : permission.id,
+        );
+      }),
+  );
+
   it.effect("keeps a background child's question open past its parent's turn end", () =>
     Effect.gen(function* () {
       const form = { ...colorForm, sessionID: CHILD };
