@@ -1,3 +1,4 @@
+import { restoreRelaySession } from "../features/cloud/relaySessionRestore";
 import { perfProbe } from "../features/development/perf-probe-hooks";
 import { readLaunchLink } from "../features/layout/workspace/workspace-selection-store";
 import { appAtomRegistry } from "../state/atom-registry";
@@ -7,6 +8,8 @@ import { shellCachesReadAtom } from "../state/shell";
 // connect before those modules evaluate, not after the first render. The splash screen reads
 // this atom for the app's lifetime too, so the mount adds no work and is never released.
 perfProbe?.mark("connections-start");
+// Before the registry starts, so relay environments connect without waiting for Clerk.
+restoreRelaySession();
 appAtomRegistry.mount(shellCachesReadAtom);
 // The navigation tree waits for this answer, so it is asked for now, not at the first render.
 void readLaunchLink().catch(() => undefined);
