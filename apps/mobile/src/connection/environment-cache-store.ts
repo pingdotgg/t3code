@@ -284,18 +284,19 @@ export const deferCacheSaves = Effect.fn("MobileEnvironmentCache.deferCacheSaves
     `${DeferredCache}:${EnvironmentId}`,
     Effect.Effect<void, Persistence.ConnectionPersistenceError>
   >();
+  // A failed save is logged, never surfaced, so a load still reads the previously stored entry.
   const take = (key: `${DeferredCache}:${EnvironmentId}`) => {
     const write = pending.get(key) ?? Effect.void;
     pending.delete(key);
-    return write;
+    return write.pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Could not persist environment cache.", { key, cause: error.message }),
+      ),
+    );
   };
   const writePending = Effect.fn("MobileEnvironmentCache.writeDeferredCaches")(function* () {
     for (const key of pending.keys()) {
-      yield* take(key).pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("Could not persist environment cache.", { key, cause: error.message }),
-        ),
-      );
+      yield* take(key);
     }
   });
   const defer = Effect.fn("MobileEnvironmentCache.deferSave")(function* (

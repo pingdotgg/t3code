@@ -92,7 +92,7 @@ vi.mock("expo-constants", () => ({
 }));
 
 vi.mock("react-native", () => ({
-  AppState: { currentState: "active" },
+  AppState: { currentState: "active", addEventListener: () => ({ remove: () => undefined }) },
   Platform: {
     OS: "ios",
   },

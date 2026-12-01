@@ -45,6 +45,7 @@ import {
 } from "../connection/model.ts";
 import {
   applyServerConfigProjection,
+  expandCapabilityTables,
   type ServerConfigProjection,
   withoutEnvironmentThemes,
 } from "../state/serverConfigProjection.ts";
@@ -370,7 +371,11 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                 receivedAtMs: yield* Clock.currentTimeMillis,
               });
             }
-            yield* Deferred.succeed(initialConfigDeferred, event.config);
+            // The bootstrap value must match the projection's shape, which carries no tables.
+            yield* Deferred.succeed(initialConfigDeferred, {
+              ...event.config,
+              providers: expandCapabilityTables(event.config.providers),
+            });
           }
         }),
       ),

@@ -1,5 +1,5 @@
 import { useNavigation } from "@react-navigation/native";
-import { useSyncExternalStore } from "react";
+import { useRef, useSyncExternalStore } from "react";
 
 const subscribeNever = () => () => undefined;
 const unfocused = () => false;
@@ -29,6 +29,15 @@ export function useIsFocusedWhile(enabled: boolean): boolean {
  */
 export function useIsFocusedOnReturn(): boolean {
   const navigation = useNavigation();
-  const subscribe = (onChange: () => void) => navigation.addListener("focus", onChange);
-  return useSyncExternalStore(subscribe, navigation.isFocused, navigation.isFocused);
+  // Counts returns rather than holding focus: focus reads true both before a blur this hook never
+  // hears and after the return, so a focus snapshot alone would never re-render.
+  const returns = useRef(0);
+  const subscribe = (onChange: () => void) =>
+    navigation.addListener("focus", () => {
+      returns.current += 1;
+      onChange();
+    });
+  const readReturns = () => returns.current;
+  useSyncExternalStore(subscribe, readReturns, readReturns);
+  return navigation.isFocused();
 }

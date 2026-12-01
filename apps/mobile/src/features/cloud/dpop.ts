@@ -181,12 +181,14 @@ export function prewarmDpopProofKeyPair(): void {
 
 export const loadOrCreateDpopProofKeyPair = Effect.fn("dpop.loadOrCreateDpopProofKeyPair")(
   function* (): Effect.fn.Return<DpopProofKeyPair, CloudDpopError> {
-    const prewarmed = prewarmedKeyPair;
-    // A failed or stale read is not reused: the next load reads again.
+    const pending = prewarmedKeyPair;
     prewarmedKeyPair = null;
-    const stored = yield* prewarmed === null
-      ? loadStoredDpopProofKeyPair()
-      : Effect.flatten(Effect.promise(() => prewarmed));
+    const prewarmed = pending === null ? null : yield* Effect.promise(() => pending);
+    // A failed launch read is retried, so a transient Secure Store error does not outlive it.
+    const stored =
+      prewarmed !== null && Exit.isSuccess(prewarmed)
+        ? prewarmed.value
+        : yield* loadStoredDpopProofKeyPair();
     if (stored !== null) return stored;
     const generated = yield* generateDpopProofKeyPair();
     const encodedPrivateJwk = yield* encodeDpopPrivateJwkJson(generated.privateJwk).pipe(

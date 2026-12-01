@@ -1,5 +1,3 @@
-import type { ComposerDraft, ComposerDraftProject } from "./use-composer-drafts";
-
 const NEW_TASK_DRAFT_PREFIX = "new-task:";
 
 export function newTaskDraftKey(draftId: string): string {
@@ -10,11 +8,20 @@ export function isNewTaskDraftKey(draftKey: string): boolean {
   return draftKey.startsWith(NEW_TASK_DRAFT_PREFIX);
 }
 
-/** Thread lists show a new-task draft once it has a project and something to send. */
-export function isListedNewTaskDraft(
+interface ListableDraft {
+  readonly text: string;
+  readonly attachments: ReadonlyArray<unknown>;
+  readonly project?: unknown;
+}
+
+/**
+ * Thread lists show a new-task draft once it has a project and something to send. Typed by shape:
+ * importing the draft types here closes an import cycle through the attachment upload queue.
+ */
+export function isListedNewTaskDraft<Draft extends ListableDraft>(
   draftKey: string,
-  draft: ComposerDraft,
-): draft is ComposerDraft & { readonly project: ComposerDraftProject } {
+  draft: Draft,
+): draft is Draft & { readonly project: NonNullable<Draft["project"]> } {
   return (
     isNewTaskDraftKey(draftKey) &&
     draft.project !== undefined &&

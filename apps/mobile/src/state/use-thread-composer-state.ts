@@ -944,8 +944,14 @@ export function useThreadComposerState(input: {
     return null;
   })();
 
-  // Stable so the composer subtree skips the renders each streamed tool call or message causes here.
-  const onSendMessage = useStableCallback(sendMessage);
+  // Stable per thread so the composer subtree skips the renders each streamed tool call or message
+  // causes here. The latest sendMessage reads the selected thread, so a send still awaiting input
+  // when the thread changes is dropped rather than retargeted; its draft stays on its own thread.
+  const sendSelected = useStableCallback(sendMessage);
+  const readSelectedThreadKey = useStableCallback(() => selectedThreadKey);
+  const sendingThreadKey = selectedThreadKey;
+  const onSendMessage = async (...args: Parameters<typeof sendMessage>) =>
+    readSelectedThreadKey() === sendingThreadKey ? await sendSelected(...args) : null;
 
   /** Queues a standalone text command such as `/goal clear` and leaves the composer draft alone. */
   const onSendCommand = async (text: string) => {

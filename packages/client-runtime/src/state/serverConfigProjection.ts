@@ -69,7 +69,7 @@ export function reuseUnchanged<T>(previous: unknown, next: T): T {
 type ServerProviders = ServerConfig["providers"];
 
 /** Servers send shared capability tables only to clients that asked; others pass through. */
-function expandCapabilityTables<T extends Parameters<typeof expandModelCapabilities>[0]>(
+export function expandCapabilityTables<T extends Parameters<typeof expandModelCapabilities>[0]>(
   providers: ReadonlyArray<T>,
 ) {
   return providers.some((provider) => provider.capabilityTable !== undefined)

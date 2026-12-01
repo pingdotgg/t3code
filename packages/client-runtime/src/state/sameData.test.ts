@@ -20,6 +20,7 @@ describe("sameData", () => {
     ],
     ["an array and an object", { a: [] }, { a: {} }, false],
     ["null and an object", { a: null }, { a: {} }, false],
+    ["an inherited key name", {}, { constructor: "changed" }, false],
   ])("%s", (_, left, right, expected) => {
     expect(sameData(left, right)).toBe(expected);
     expect(sameData(right, left)).toBe(expected);

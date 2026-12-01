@@ -31,7 +31,7 @@ export function sameData(left: unknown, right: unknown): boolean {
     if (!sameData(leftRecord[key], rightRecord[key])) return false;
   }
   for (const key in rightRecord) {
-    if (rightRecord[key] !== undefined && !(key in leftRecord)) return false;
+    if (rightRecord[key] !== undefined && !Object.hasOwn(leftRecord, key)) return false;
   }
   return true;
 }

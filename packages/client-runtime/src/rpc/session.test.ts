@@ -6,6 +6,7 @@ import {
   ServerConfigStreamEvent,
   type ServerConfigStreamEvent as ServerConfigStreamEventType,
   ServerProvider,
+  shareModelCapabilities,
   WS_METHODS,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
@@ -368,6 +369,31 @@ describe("RpcSessionFactory", () => {
         yield* TestClock.adjust((bytes.length / 4000) * 1000);
         socket.serverMessage(new TextDecoder().decode(bytes));
       }
+      yield* Fiber.join(readyFiber);
+
+      expect(yield* session.initialConfig).toEqual(config);
+    }),
+  );
+
+  it.effect("hands out the first config with shared capability tables expanded", () =>
+    Effect.gen(function* () {
+      const { factory, sockets } = yield* makeFactory();
+      const session = yield* factory.connect(PREPARED);
+      const readyFiber = yield* Effect.forkChild(session.ready);
+      const socket = yield* awaitSocket(sockets);
+      socket.open();
+      const provider = {
+        ...PROVIDER,
+        models: PROVIDER.models.map((model) => ({
+          ...model,
+          capabilities: { optionDescriptors: [] },
+        })),
+      };
+      const config = { ...SERVER_CONFIG, providers: [provider] };
+      yield* completeInitialConfig(
+        socket,
+        encodeServerConfig({ ...config, providers: [shareModelCapabilities(provider)] }),
+      );
       yield* Fiber.join(readyFiber);
 
       expect(yield* session.initialConfig).toEqual(config);

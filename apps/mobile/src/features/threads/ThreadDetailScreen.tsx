@@ -338,10 +338,6 @@ export interface ThreadDetailScreenProps {
 // iOS questions overlay the controls; Android questions stack with child approvals.
 const ComposerPanels = Platform.OS === "android" ? Animated.ScrollView : Animated.View;
 
-/**
- * Hands the feed the screen width measured for a native column; elsewhere keeps the inherited one.
- * Always the same element, so the feed below is not remounted when the width arrives.
- */
 // Chosen inline, the React Compiler stops treating the ref as one and keys handlers on its
 // `.current`, which changes once the editor mounts and re-renders every feed row on open.
 function useComposerEditorRef(
@@ -351,6 +347,10 @@ function useComposerEditorRef(
   return draftEditorRef ?? ownRef;
 }
 
+/**
+ * Hands the feed the screen width measured for a native column; elsewhere keeps the inherited one.
+ * Always the same element, so the feed below is not remounted when the width arrives.
+ */
 function ColumnWidth(props: { readonly width: number | null; readonly children: React.ReactNode }) {
   const inherited = useWorkspaceSettledContentWidth();
   return (

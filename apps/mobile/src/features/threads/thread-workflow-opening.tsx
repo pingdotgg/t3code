@@ -171,15 +171,11 @@ function WorkflowScript(props: { readonly script: string }) {
   const canFold = lineCount > FOLDED_SCRIPT_LINES;
   const shownLines = canFold && !expanded ? FOLDED_SCRIPT_LINES : lineCount;
   const highlighted = lines
-    ? colorRuns(lines.slice(0, shownLines)).map((run) =>
-        run.color ? (
-          <Text key={run.start} style={{ color: run.color }}>
-            {run.content}
-          </Text>
-        ) : (
-          run.content
-        ),
-      )
+    ? colorRuns(lines.slice(0, shownLines)).map((run) => (
+        <Text key={run.start} style={run.color ? { color: run.color } : undefined}>
+          {run.content}
+        </Text>
+      ))
     : undefined;
   return (
     <View className="gap-1">
