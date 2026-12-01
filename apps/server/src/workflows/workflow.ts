@@ -69,10 +69,7 @@ export class RunContext extends Context.Service<
     readonly runId: string;
     readonly workflow: string;
     readonly store: WorkflowStore.WorkflowStore["Service"];
-    /**
-     * Names used so far in this pass over the body, each with the stage it was taken in: two steps
-     * with one name would share a result.
-     */
+    /** Names used so far in this pass, with the stage each was claimed in: two steps with one name would share a result. */
     readonly names: Map<string, string | null>;
     /** What the code of the step `name` may use. */
     readonly forStep: (name: string) => Context.Context<InStep>;
@@ -100,10 +97,7 @@ const CurrentStage = Context.Reference<string | null>("t3/workflows/workflow/Cur
   defaultValue: () => null,
 });
 
-/**
- * Takes `name` for one step of the run, in the stage around the call. Step results and the step
- * list are both kept by name.
- */
+/** Takes `name` for one step of the run. Step results and the step list are both kept by name. */
 export const claim = (name: string, internal = false) =>
   Effect.flatMap(Effect.all([RunContext, CurrentStage]), ([run, stage]) => {
     // The cleanup step's name is its own, or a body step would take it and cleanup never run.
@@ -790,9 +784,8 @@ export const within = <A, E, R>(
 };
 
 /**
- * Group what `body` does under the stage `name`: every step, agent, question, wait, sleep and pool
- * place it starts records the stage, in parallel branches too. An inner stage's name wins. Names
- * and the journal are untouched, so a workflow can wrap its steps without a new version.
+ * Every step `body` starts records the stage `name`, the innermost one winning. Step and journal
+ * names are untouched, so a workflow adopts stages without a new version.
  */
 export const stage = <A, E, R>(
   name: string,

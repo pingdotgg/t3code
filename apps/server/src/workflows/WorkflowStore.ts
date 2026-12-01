@@ -268,9 +268,8 @@ export class WorkflowStore extends Context.Service<
     /** What the run is about from now on, in place of anything it said before. */
     readonly runSubject: (runId: string, subject: ReferenceInput) => Effect.Effect<void>;
     /**
-     * Marks the step running in `stage`, which becomes the run's stage, and returns how many
-     * times it has now been started. The cleanup step passes `undefined`: it is in no stage, and
-     * the run stays in the one it stopped or was cancelled in.
+     * Marks the step running in `stage`, which also becomes the run's, and returns its attempts.
+     * `undefined` (the cleanup step) leaves the run's stage as it was.
      */
     readonly stepStarted: (
       runId: string,
