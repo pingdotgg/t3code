@@ -12,6 +12,8 @@ const state = vi.hoisted(() => ({
   configs: new Map<string, Machine>(),
   disconnected: new Set<string>(),
   presentationsAtom: Symbol("presentationsAtom"),
+  shell: null as object | null,
+  openHandoff: vi.fn(),
 }));
 vi.mock("../../state/presentation", () => ({
   environmentPresentations: { presentationsAtom: state.presentationsAtom },
@@ -33,8 +35,13 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
 });
 vi.mock("../../state/entities", () => ({
   useServerConfigs: () => state.configs,
-  useThreadShell: () => null,
+  useThreadShell: () => state.shell,
 }));
+vi.mock("../../state/threadHandoff", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const canMove = Atom.make(true);
+  return { canMoveThreadsAtom: () => canMove, openThreadHandoffDialog: state.openHandoff };
+});
 vi.mock("../chat/useForceStopThread", () => ({
   useForceStopThread: () => ({
     canForceStop: false,
@@ -162,6 +169,21 @@ describe("SidebarHostPressureWarning", () => {
     // The mocked configs are not reactive, so remount to read the new episode.
     await screen.rerender(<SidebarHostPressureWarning key="returned" />);
     expect(screen.container.textContent).toBe("cups is overloaded");
+  });
+
+  it("offers to move an idle heavy thread to another machine", async () => {
+    using _shell = { [Symbol.dispose]: () => (state.shell = null) };
+    state.shell = { title: "Big build", handoff: null, runtime: null };
+    setup({ cups: { memory: "severe" } });
+    await using screen = await render(<SidebarHostPressureWarning />);
+    await act(() =>
+      screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!.click(),
+    );
+    await page.getByRole("button", { name: "Move", exact: true }).click();
+    expect(state.openHandoff).toHaveBeenCalledWith({
+      environmentId: "cups",
+      threadId: "cups-thread",
+    });
   });
 
   it("leaves out a disconnected machine's last reading", async () => {
