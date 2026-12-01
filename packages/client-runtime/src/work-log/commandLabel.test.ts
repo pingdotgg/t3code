@@ -232,6 +232,8 @@ describe("commandProgramName", () => {
     ['cd . <<""\npretend\n\nprintf ok', "printf"],
     [": <<< hi\nprintf '%s' visible", "printf"],
     [": <<<-hi && printf '%s' visible", "printf"],
+    [': <<"E\\X"\nhello\nE\\X\nprintf ok', "printf"],
+    [': <<"E\\"X"\nhello\nE"X\nprintf ok', "printf"],
   ])("skips heredoc bodies before finding the next command: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
