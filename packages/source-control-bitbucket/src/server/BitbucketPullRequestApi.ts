@@ -560,18 +560,18 @@ export const make = Effect.gen(function* () {
     }),
   );
 
+  const allMembers = (workspace: string) =>
+    itemPages({
+      operation: "listReviewerCandidates",
+      url: membersUrl(workspace),
+      decode: decodeWorkspaceMembersJson,
+      items: [],
+      prepend: false,
+    });
+
   // Keyed by account too: credentials can change while the server runs.
   const workspaceMembers = yield* Cache.makeWith(
-    (key: string) => {
-      const [, workspace] = JSON.parse(key) as [string, string];
-      return itemPages({
-        operation: "listReviewerCandidates",
-        url: membersUrl(workspace),
-        decode: decodeWorkspaceMembersJson,
-        items: [],
-        prepend: false,
-      });
-    },
+    (key: string) => allMembers((JSON.parse(key) as [string, string])[1]),
     {
       capacity: WORKSPACE_MEMBERS_CAPACITY,
       timeToLive: (exit) => (Exit.isSuccess(exit) ? WORKSPACE_MEMBERS_TTL : Duration.zero),
@@ -728,9 +728,12 @@ export const make = Effect.gen(function* () {
                     decode: decodeWorkspaceMembersJson,
                   })
                 : viewer.pipe(
-                    Effect.flatMap((account) =>
-                      Cache.get(workspaceMembers, encodeMembersKey([account, workspace])),
-                    ),
+                    Effect.matchEffect({
+                      // Without an account to key the cache by, walk uncached.
+                      onFailure: () => allMembers(workspace),
+                      onSuccess: (account) =>
+                        Cache.get(workspaceMembers, encodeMembersKey([account, workspace])),
+                    }),
                     Effect.map((items) => ({ items, next: null })),
                   ),
             ],
