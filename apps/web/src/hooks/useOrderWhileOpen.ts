@@ -34,7 +34,11 @@ export function useOrderWhileOpen<T>(
   key: (item: T) => string,
   open: boolean,
 ): T[] {
-  const [order, setOrder] = useState<ReadonlyArray<string> | null>(null);
+  // Seeded with the first items' keys so an open mount does not set state during its
+  // first render and pay for a second pass.
+  const [order, setOrder] = useState<ReadonlyArray<string> | null>(() =>
+    open ? items.map(key) : null,
+  );
   if (!open) {
     if (order !== null) setOrder(null);
     return [...items];
