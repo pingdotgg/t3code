@@ -1,8 +1,12 @@
-import type { View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
+import { Mount, UiSchema, type View } from "@effect/ui";
+import { Html } from "@effect/ui/html";
 import { selectableProviderOptionChoices } from "@t3tools/client-runtime/model-traits";
 import type { ProviderSkillSourceKind } from "@t3tools/client-runtime/providerSkills";
 import type { ProviderInstanceId, ProviderOptionDescriptor } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 import {
@@ -139,6 +143,107 @@ const menuItemIcon = (
   }
 };
 
+const DESCRIPTION_CLASS = "min-w-0 flex-1 truncate text-left text-xs text-muted-foreground";
+
+const DescriptionMessage = UiSchema.TaggedEnum({
+  MeasuredDescription: { truncated: Schema.Boolean },
+  DismissedDescription: {},
+});
+type DescriptionMessage = typeof DescriptionMessage.Type;
+
+/**
+ * Keeps the highlighted row in view and reports whether its description is cut off. Scrolling
+ * the menu, or a modal making it inert, dismisses the tooltip; the tooltip is in the top layer,
+ * so the modal would not hide it.
+ */
+export const TrackHighlightedDescription = Mount.makeStream(
+  "t3/ComposerTrackHighlightedDescription",
+  { args: {} },
+  (node: HTMLElement) =>
+    Stream.callback<DescriptionMessage>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const list = node.closest<HTMLElement>('[role="listbox"]');
+          node.closest('[role="option"]')?.scrollIntoView({ block: "nearest" });
+          // Keeping the highlighted row in view must not close the tooltip it just opened.
+          const highlightScrollTop = list?.scrollTop ?? null;
+          Queue.offerUnsafe(
+            queue,
+            DescriptionMessage.MeasuredDescription({
+              truncated: node.scrollWidth > node.clientWidth,
+            }),
+          );
+          const dismiss = () => Queue.offerUnsafe(queue, DescriptionMessage.DismissedDescription());
+          const onScroll = () => {
+            if (list?.scrollTop !== highlightScrollTop) dismiss();
+          };
+          const observer = new MutationObserver(() => {
+            if (node.closest('[aria-hidden="true"], [inert]')) dismiss();
+          });
+          observer.observe(node.ownerDocument.body, {
+            subtree: true,
+            attributes: true,
+            attributeFilter: ["aria-hidden", "inert"],
+          });
+          list?.addEventListener("scroll", onScroll);
+          return () => {
+            observer.disconnect();
+            list?.removeEventListener("scroll", onScroll);
+          };
+        }),
+        (cleanup) => Effect.sync(cleanup),
+      ),
+    ),
+);
+
+/**
+ * apps/web's command-menu description tooltip: the highlighted row's description, shown at once
+ * while it is cut off. Keyed by the row, so a new highlight starts undismissed.
+ */
+const DescriptionTooltip = Html.component({
+  name: "ComposerDescriptionTooltip",
+  props: Schema.Struct({}),
+  model: Schema.Struct({ truncated: Schema.Boolean, dismissed: Schema.Boolean }),
+  message: DescriptionMessage,
+  restore: false,
+}).make({
+  init: () => ({ truncated: false, dismissed: false }),
+  update: {
+    MeasuredDescription: ($, { truncated }) => $.evolve({ truncated }),
+    DismissedDescription: ($) => $.evolve({ dismissed: true }),
+  },
+  parts: (p, model) => {
+    const anchorId = p.id("anchor");
+    const anchor = p.part(["span"], (b) =>
+      b.attr("id", anchorId).onMount(TrackHighlightedDescription({})),
+    );
+    return p.child(Tooltip.Root, {
+      props: {
+        open: model.truncated && !model.dismissed,
+        side: "top",
+        sideOffset: 4,
+        anchor: anchorId,
+      },
+      onEmit: (event) =>
+        event._tag === "RequestedClose" ? DescriptionMessage.DismissedDescription() : undefined,
+      parts: (tooltip) => ({ ...tooltip, anchor }),
+    });
+  },
+});
+
+const HighlightedDescription = (h: H, id: string, description: string) =>
+  DescriptionTooltip(h, {
+    key: `description-${id}`,
+    props: {},
+    view: (tooltip) =>
+      h.span
+        .class("contents")
+        .children(
+          tooltip.anchor(h.span.class(DESCRIPTION_CLASS)).children(description),
+          Tooltip.Content(h, tooltip, { children: [description] }),
+        ),
+  });
+
 /**
  * The `@`, `/`, `$` and `#` suggestions: apps/web's command menu, a drawer attached to the top of
  * the composer. The prompt keeps focus and drives the highlight, so it is a plain listbox.
@@ -182,19 +287,20 @@ export const SuggestionDrawer = (
                   .on("click", ComposerMessage.PickedMenuItem({ id: item.id }))
                   .children(
                     menuItemIcon(h, item, options.providers),
-                    h.span.class("flex min-w-0 flex-1 items-center gap-2").children(
-                      h.span
-                        .class(
-                          "min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium",
-                        )
-                        .children(item.label),
-                      h.span
-                        .attr("title", item.description || undefined)
-                        .class("min-w-0 flex-1 truncate text-left text-xs text-muted-foreground")
-                        .children(item.description),
-                      item.kind === "skill" &&
-                        SkillSourceBadge(h, options.m, item.source, item.sourceSuffix),
-                    ),
+                    h.span
+                      .class("flex min-w-0 flex-1 items-center gap-2")
+                      .children(
+                        h.span
+                          .class(
+                            "min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium",
+                          )
+                          .children(item.label),
+                        idx === options.index && item.description !== ""
+                          ? HighlightedDescription(h, item.id, item.description)
+                          : h.span.class(DESCRIPTION_CLASS).children(item.description),
+                        item.kind === "skill" &&
+                          SkillSourceBadge(h, options.m, item.source, item.sourceSuffix),
+                      ),
                   ),
               ),
         ),

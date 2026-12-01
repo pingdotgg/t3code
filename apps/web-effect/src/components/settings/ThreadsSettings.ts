@@ -6,6 +6,7 @@ import {
   MAX_SNOOZE_PRESET_MINUTES,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   ProviderInstanceId,
+  type ProjectId,
   type ModelSelection,
   type ResponseStreamingMode,
   type RuntimeMode,
@@ -211,11 +212,31 @@ function selectionOptions(selection: ModelSelection | null): ReadonlyArray<DataM
   return Array.isArray(options) ? (options as ReadonlyArray<DataModelOptionValue>) : [];
 }
 
+/** Whether the project in scope turned the provider instance off. */
+const offInProject = (
+  settings: SettingsDataApi.DataServerSettings,
+  members: ReadonlyArray<ProjectId>,
+  instanceId: ProviderInstanceId,
+) =>
+  members[0] !== undefined &&
+  settings.projectSettingsOverrides[members[0]]?.providerInstances?.[instanceId]?.enabled === false;
+
+/** The text generation picker's models, without providers the project in scope turned off. */
+const textModels = (
+  model: ThreadsSettingsModel,
+  settings: SettingsDataApi.DataServerSettings,
+  members: ReadonlyArray<ProjectId>,
+) =>
+  model.models.filter(
+    (entry) => entry.supportsTextGeneration && !offInProject(settings, members, entry.provider),
+  );
+
 /** The model a slot shows: the saved one, else the automatic default (as apps/web does). */
 function slotSelection(
   model: ThreadsSettingsModel,
   settings: SettingsDataApi.DataServerSettings,
   slot: ModelSlot,
+  members: ReadonlyArray<ProjectId>,
 ): ModelSelection | null {
   const automatic = SettingsDataApi.resolveAutomaticModel(model.models);
   switch (slot) {
@@ -223,8 +244,12 @@ function slotSelection(
       return settings.defaultModelSelection ?? automatic;
     case "fallback":
       return settings.fallbackModelSelection ?? settings.defaultModelSelection ?? automatic;
-    case "text":
-      return settings.textGenerationModelSelection;
+    case "text": {
+      const saved = settings.textGenerationModelSelection;
+      return offInProject(settings, members, saved.instanceId)
+        ? SettingsDataApi.resolveAutomaticModel(textModels(model, settings, members))
+        : saved;
+    }
   }
 }
 
@@ -355,7 +380,8 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
     ChangedModelOptions: ($, { slot, options }) => {
       const settings =
         $.model.settings && scopedDataSettings($.model.settings, projectScopeMembers($.props));
-      const current = settings && slotSelection($.model, settings, slot);
+      const current =
+        settings && slotSelection($.model, settings, slot, projectScopeMembers($.props));
       if (!current) return $.model;
       const patch: SettingsDataApi.DataSettingsPatch = {
         [SLOT_KEY[slot]]: withOptions(current, options),
@@ -492,7 +518,7 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
         readonly models?: ReadonlyArray<SettingsDataApi.DataModelOption>;
       },
     ) => {
-      const selection = slotSelection(model, settings, slot);
+      const selection = slotSelection(model, settings, slot, projectScopeMembers(h.props));
       if (selection === null || model.models.length === 0) {
         return h.span
           .class("text-sm text-muted-foreground")
@@ -899,7 +925,7 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
             control: picker("text", {
               label: m(msg("Text generation model")),
               showOptions: true,
-              models: model.models.filter((entry) => entry.supportsTextGeneration),
+              models: textModels(model, settings, projectScopeMembers(h.props)),
             }),
           }),
           // apps/web keeps these behind an Advanced fold.

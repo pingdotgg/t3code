@@ -29,6 +29,8 @@ import type { WorkflowsSearch as WorkflowsSearchType } from "../WorkflowsView.ts
 // Mirrors WorkflowsView's search schema so App doesn't import that module eagerly.
 const WorkflowsSearch: Schema.Codec<WorkflowsSearchType> = Schema.Struct({
   run: Schema.optional(Schema.String),
+  pane: Schema.optional(Schema.String),
+  tab: Schema.optional(Schema.String),
   definitions: Schema.optional(Schema.Literal("true")),
   file: Schema.optional(Schema.String),
 });
@@ -203,6 +205,8 @@ export const AppMessage = UiSchema.TaggedEnum({
     history: Schema.Literals(["push", "replace"]),
   },
   RequestedWorkflowsEnvironment: { environmentId: EnvironmentId },
+  /** A page another one links to, such as an issue a workflow run touched. */
+  RequestedRoute: { route: AppRoute },
   RequestedUsageEnvironments: { environmentIds: Schema.NullOr(Schema.Array(EnvironmentId)) },
   RequestedSettingsEnvironment: { environmentId: Schema.NullOr(EnvironmentId) },
   RequestedOpenFile: { path: Schema.String, line: Schema.Number },

@@ -336,6 +336,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   AcceptedPromptSuggestion: {},
   ToggledStash: {},
   PressedStashShortcut: {},
+  PressedStashShortcutBehindModal: {},
   RestoredStash: { id: Schema.String },
   DeletedStash: { id: Schema.String },
   StoredStash: { entries: Schema.Array(StashEntry) },

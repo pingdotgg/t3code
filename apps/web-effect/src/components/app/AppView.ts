@@ -26,6 +26,7 @@ import { PairingScreen } from "../PairingScreen.ts";
 import { KeybindingListener, Sidebar } from "../Sidebar.ts";
 import { sidebarProjectOf, sidebarThreadOf } from "../sidebar/sidebarLogic.ts";
 import { SidebarToggle, sidebarToggleTitle, Tip } from "../sidebar/sidebarVisuals.ts";
+import { AppRoute } from "../../routes.ts";
 import { ThreadView } from "../ThreadView.ts";
 import { AppMessage, type AppModel, AppProps } from "./appSchema.ts";
 import { ThreadNotifications } from "./ThreadNotifications.ts";
@@ -681,22 +682,29 @@ export function AppView(h: AppH, model: AppModel) {
                         },
                         onEmit: (event) =>
                           event._tag === "RequestedOpenThread"
-                            ? AppMessage.SelectedThread({
-                                thread: {
-                                  environmentId: workflowsEnvironmentId,
-                                  threadId: event.threadId,
-                                },
-                              })
-                            : event._tag === "RequestedEnvironment"
-                              ? AppMessage.RequestedWorkflowsEnvironment({
-                                  environmentId: event.environmentId,
+                            ? event.via === null
+                              ? AppMessage.SelectedThread({ thread: event.thread })
+                              : AppMessage.RequestedRoute({
+                                  route: AppRoute.LinkedThread({
+                                    params: {
+                                      viaEnvironmentId: event.via,
+                                      linkedEnvironmentId: event.thread.environmentId,
+                                      linkedThreadId: event.thread.threadId,
+                                    },
+                                  }),
                                 })
-                              : event._tag === "RequestedSearch"
-                                ? AppMessage.RequestedWorkflowsSearch({
-                                    search: event.search,
-                                    history: event.history,
+                            : event._tag === "RequestedOpenRoute"
+                              ? AppMessage.RequestedRoute({ route: event.route })
+                              : event._tag === "RequestedEnvironment"
+                                ? AppMessage.RequestedWorkflowsEnvironment({
+                                    environmentId: event.environmentId,
                                   })
-                                : undefined,
+                                : event._tag === "RequestedSearch"
+                                  ? AppMessage.RequestedWorkflowsSearch({
+                                      search: event.search,
+                                      history: event.history,
+                                    })
+                                  : undefined,
                       })
                     : (model.route._tag === "NewThread" || model.route._tag === "Draft") &&
                         primaryId !== null

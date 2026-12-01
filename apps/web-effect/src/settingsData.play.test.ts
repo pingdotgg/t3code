@@ -147,6 +147,38 @@ it.effect("threads settings toggle, reset and commit server settings", () =>
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
+it.effect("text generation settings skip a provider the project turned off (#46632)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(ThreadsSettings, projectProps);
+    const picker = HtmlLocator.role("button", { name: "Text generation model" });
+
+    yield* play.expect(picker).toHaveText("Claude Haiku");
+    yield* play.click(picker);
+    yield* play
+      .expect(HtmlLocator.role("option", { name: "Claude Haiku, Claude", hidden: true }))
+      .toExist();
+    yield* play
+      .expect(HtmlLocator.role("option", { name: "GPT-5.5, Codex", hidden: true }))
+      .toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      makeTestLayer({
+        settings: {
+          textGenerationModelSelection: {
+            instanceId: ProviderInstanceId.make("codex"),
+            model: "gpt-5.5",
+          },
+          projectSettingsOverrides: {
+            [ProjectId.make("proj-1")]: {
+              providerInstances: { [ProviderInstanceId.make("codex")]: { enabled: false } },
+            },
+          },
+        },
+      }),
+    ),
+  ),
+);
+
 it.effect("archived threads unarchive and confirm before deleting", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedArchivedSettings, props);

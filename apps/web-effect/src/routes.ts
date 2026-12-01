@@ -81,6 +81,9 @@ export const AppRoute = Route.union({
       /** The environment whose workflows show; absent is the primary. */
       env: Schema.optional(EnvironmentId),
       run: Schema.optional(Schema.String),
+      /** What is open beside the run: apps/web's JSON array of tabs, and which one shows. */
+      pane: Schema.optional(Schema.String),
+      tab: Schema.optional(Schema.String),
       definitions: Schema.optional(Schema.Literal("true")),
       file: Schema.optional(Schema.String),
     },

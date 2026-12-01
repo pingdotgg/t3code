@@ -3,12 +3,24 @@ import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 import {
   workflowChip,
+  workflowReferenceIssue,
+  workflowReferenceLabel,
+  workflowReferencePullRequest,
   workflowRunState,
   type WorkflowRunNode,
   type WorkflowRunTone,
 } from "@t3tools/client-runtime/workflows";
+import type { WorkflowRunReference, WorkflowRunSubject } from "@t3tools/contracts";
+import {
+  CircleCheck,
+  CircleDot,
+  GitMerge,
+  GitPullRequestArrow,
+  GitPullRequestClosed,
+  Link,
+} from "lucide";
 
-import { IDENTITY_TONE_CLASSES } from "../../ui/index.ts";
+import { IDENTITY_TONE_CLASSES, LucideIcon, PlainButton } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
 
 const CHIP_TONES = IDENTITY_TONE_CLASSES;
@@ -75,3 +87,66 @@ export function interleave<T>(text: string, parts: Readonly<Record<string, T>>):
     return found === undefined ? [] : [found];
   });
 }
+
+/** A reference, or a run's subject, which says nothing of where it stands. */
+type Shown = WorkflowRunSubject & Partial<Pick<WorkflowRunReference, "state">>;
+
+const OPEN_TONE = "text-emerald-600 dark:text-emerald-300/90";
+const MERGED_TONE = "text-violet-600 dark:text-violet-300/90";
+
+// apps/web's referenceGlyph: the kind's icon in the PR-state ink its own page uses. A subject
+// says nothing of its state, so its mark wears none.
+const referenceGlyph = (reference: Shown) => {
+  const unknown = reference.state === undefined ? "text-muted-foreground" : null;
+  if (workflowReferencePullRequest(reference) !== null) {
+    if (reference.state === "merged") return { icon: GitMerge, tone: MERGED_TONE };
+    if (reference.state === "closed")
+      return { icon: GitPullRequestClosed, tone: "text-red-600 dark:text-red-300/90" };
+    return { icon: GitPullRequestArrow, tone: unknown ?? OPEN_TONE };
+  }
+  if (workflowReferenceIssue(reference) !== null) {
+    return reference.state === "closed"
+      ? { icon: CircleCheck, tone: MERGED_TONE }
+      : { icon: CircleDot, tone: unknown ?? OPEN_TONE };
+  }
+  return { icon: Link, tone: "text-muted-foreground" };
+};
+
+export const WorkflowReferenceMark = <M>(h: Html.H<M>, reference: Shown) => {
+  const glyph = referenceGlyph(reference);
+  return h.span
+    .attr("aria-hidden", "true")
+    .class("inline-flex shrink-0", glyph.tone)
+    .children(LucideIcon(h, glyph.icon, { size: 12 }));
+};
+
+/** apps/web's WorkflowReferenceChip: a thing the run touched, which opens it beside the run. */
+export const WorkflowReferenceChip = <M>(
+  h: Html.H<M>,
+  options: {
+    readonly reference: Shown;
+    /** It shows in the pane now, so another press closes it. */
+    readonly open: boolean;
+    /** On a step, where the label is enough. */
+    readonly small?: boolean;
+    readonly onOpen: M;
+  },
+) => {
+  const { reference, small = false } = options;
+  const label = workflowReferenceLabel(reference);
+  const title = reference.title === label ? "" : reference.title;
+  return PlainButton(h, { onPress: options.onOpen })
+    .key(`${reference.kind}:${reference.key}`)
+    .attr("aria-pressed", options.open ? "true" : "false")
+    .attr("aria-label", title === "" ? label : `${label} ${title}`)
+    .class(
+      "inline-flex min-w-0 max-w-72 cursor-pointer items-center gap-1.5 rounded-full border bg-card text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none",
+      small ? "py-px ps-1.5 pe-2 text-2xs" : "py-0.5 ps-2 pe-2.5 text-xs",
+      options.open ? "border-primary ring-1 ring-primary" : "border-border",
+    )
+    .children(
+      WorkflowReferenceMark(h, reference),
+      h.span.class("shrink-0 text-muted-foreground").children(label),
+      small || title === "" ? null : h.span.class("min-w-0 truncate").children(title),
+    );
+};

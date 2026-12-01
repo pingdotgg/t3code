@@ -2568,6 +2568,7 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     ToggledStash: ($) => $.evolve({ panel: $.model.panel === "stash" ? "none" : "stash" }),
     PressedStashShortcut: ($) => stashDraft($),
+    PressedStashShortcutBehindModal: ($) => $.model,
     RestoredStash: ($, { id }) => {
       const entry = $.model.stash.find((e) => e.id === id);
       if (!entry) return $.model;
@@ -3122,6 +3123,11 @@ export const ComposerNoDeps = ComposerDef.make({
         const command = resolveComposerCommand(press, model, props, focused);
         if (command === null || PROMPT_COMMANDS.has(command)) return undefined;
         if (!handlesDocumentCommand(command, model, props)) return undefined;
+        // apps/web: Mod+S neither stashes nor restores behind a dialog or context menu, and the
+        // message still cancels the browser's save dialog.
+        if (command === "composer.stash" && press.modal) {
+          return ComposerMessage.PressedStashShortcutBehindModal();
+        }
         return command === "composer.dictation"
           ? ComposerMessage.PressedDictationKey({
               code: press.code || press.key,

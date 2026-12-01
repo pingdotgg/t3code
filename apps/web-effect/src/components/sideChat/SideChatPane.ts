@@ -42,6 +42,11 @@ export const SideChatPaneProps = Schema.Struct({
   environmentId: EnvironmentId,
   cwd: Schema.String,
   theme: Schema.Literals(["dark", "light"]),
+  /**
+   * Any thread shown inside another page, such as a workflow agent's transcript beside its run:
+   * no side chat header, and the page around it names and closes it.
+   */
+  embedded: Schema.optional(Schema.Boolean),
 });
 
 const SideChatPaneModel = Schema.Struct({
@@ -396,6 +401,17 @@ const SideChatPaneBase = Html.component({
         }),
       );
 
+    if (snapshot === null && props.embedded === true) {
+      return h.p
+        .attr("role", "status")
+        .class("p-3 text-xs text-muted-foreground")
+        .children(
+          model.streamError === null
+            ? m(msg("Loading the thread…"))
+            : m(msg("This thread is no longer there.")),
+        );
+    }
+
     if (snapshot === null) {
       return h.div
         .attr("data-side-chat-pane", props.threadId)
@@ -413,7 +429,7 @@ const SideChatPaneBase = Html.component({
       .attr("data-side-chat-pane", props.threadId)
       .class("flex h-full min-h-0 min-w-0 flex-1 flex-col")
       .children(
-        header,
+        props.embedded === true ? null : header,
         model.actionError !== null &&
           h.div
             .attr("role", "alert")
@@ -482,7 +498,9 @@ const SideChatPaneBase = Html.component({
             props: {
               threadId: props.threadId,
               environmentId: props.environmentId,
-              sideChatDisabledReason: m(msg("Side chats cannot start side chats.")),
+              ...(props.embedded === true
+                ? {}
+                : { sideChatDisabledReason: m(msg("Side chats cannot start side chats.")) }),
               cwd: snapshot.meta.worktreePath ?? props.cwd,
               isRunning,
               isSending: false,

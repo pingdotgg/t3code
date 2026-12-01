@@ -22,6 +22,7 @@ import * as Layers from "./services/layers.ts";
 
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { Composer, ComposerProps } from "./components/Composer.ts";
+import { TrackHighlightedDescription } from "./components/composer/ComposerControls.ts";
 import { PreviewComposerInbox } from "./components/preview/PreviewComposerInbox.ts";
 import { terminalContextRecord } from "./components/terminal/terminalContext.ts";
 import type {
@@ -453,4 +454,41 @@ it.effect("composer banners follow the environment's connection and server updat
       ),
     );
   }),
+);
+
+it.effect(
+  "closes the highlighted slash command's description tooltip when a modal opens over the menu (#46593)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      const tooltip = Locator.attr("data-slot", "tooltip-popup");
+      yield* play.type(HtmlLocator.label("Prompt"), "/mo");
+      yield* play.expect(HtmlLocator.role("option", { name: /\/model/ })).toExist();
+      yield* play.expect(tooltip).toBeAbsent();
+
+      // The measurement finds the description cut off, so its tooltip shows.
+      yield* play.mounted(TrackHighlightedDescription, {
+        _tag: "MeasuredDescription",
+        truncated: true,
+      });
+      yield* play.expect(tooltip).toHaveText("Switch response model for this thread");
+
+      // A modal makes the menu inert; the tooltip sits in the top layer and must close itself.
+      yield* play.mounted(TrackHighlightedDescription, { _tag: "DismissedDescription" });
+      yield* play.expect(tooltip).toBeAbsent();
+    }).pipe(Effect.provide(composerLayers({}))),
+);
+
+it.effect("Mod+S leaves the draft alone while a dialog or context menu is open (#46623)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    const prompt = HtmlLocator.label("Prompt");
+    yield* play.type(prompt, "Draft in composer");
+
+    yield* play.keydown("document", "s", { meta: true, modal: true });
+    yield* play.expect(prompt).toHaveValue("Draft in composer");
+
+    yield* play.keydown("document", "s", { meta: true });
+    yield* play.expect(prompt).toHaveValue("");
+  }).pipe(Effect.provide(composerLayers({}))),
 );

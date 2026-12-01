@@ -46,6 +46,39 @@ it.effect("answers a workflow question that requires a reason, then lists the ru
   }).pipe(Effect.provide(makeTestLayer("/workflows"))),
 );
 
+it.effect("opens a run's transcript and pull request in tabs beside it, in the address", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const router = yield* Router.Router;
+
+    yield* play.click(HtmlLocator.role("button", { name: "All" }));
+    yield* play.click(HtmlLocator.role("button", { name: /Nightly PR triage/ }));
+    yield* play.click(HtmlLocator.role("button", { name: /Transcript/ }));
+    yield* play.expect(HtmlLocator.role("tab", { name: /review-agent · transcript/ })).toExist();
+    yield* play
+      .expect(HtmlLocator.role("button", { name: /Transcript/ }))
+      .toHaveAttribute("aria-pressed", "true");
+    yield* play.click(
+      Locator.inside(
+        HtmlLocator.role("list", { name: "What the run touched" }),
+        HtmlLocator.role("button", { name: /port T3 Code web app/ }),
+      ),
+    );
+    yield* play
+      .expect(HtmlLocator.role("tab", { name: /port T3 Code web app/ }))
+      .toHaveAttribute("aria-selected", "true");
+    const search = new URL(router.location().url, "http://t3.local").searchParams;
+    assert.deepStrictEqual(JSON.parse(search.get("pane") ?? "null"), [
+      { thread: "thread-1" },
+      { kind: "pullRequest", key: "github:pingdotgg/t3code#142" },
+    ]);
+
+    yield* play.click(HtmlLocator.role("button", { name: "Close the pane" }));
+    yield* play.expect(HtmlLocator.role("tab", { name: /port T3 Code web app/ })).toBeAbsent();
+    assert.notMatch(router.location().url, /pane=/);
+  }).pipe(Effect.provide(makeTestLayer("/workflows"))),
+);
+
 it.effect("opens workflow definitions and edits a file", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
@@ -56,6 +89,25 @@ it.effect("opens workflow definitions and edits a file", () =>
     yield* play.expect(Locator.text("Unsaved changes")).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Save" }));
     yield* play.expect(Locator.text("Saved and running")).toExist();
+  }).pipe(Effect.provide(makeTestLayer("/workflows"))),
+);
+
+it.effect("undoing the only edit to a CRLF workflow file leaves it clean (#46636)", () =>
+  Effect.gen(function* () {
+    const api = yield* WorkflowsApi.WorkflowsApi;
+    const source = "// Original notes\r\nexport default 1;\r\n";
+    yield* api.saveDefinition({ name: "nightly-review.ts", source });
+    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+
+    yield* play.click(HtmlLocator.role("button", { name: "Definitions" }));
+    yield* play.click(HtmlLocator.role("button", { name: /nightly-review\.ts/ }));
+    const editor = HtmlLocator.label("Source of nightly-review.ts");
+    yield* play.type(editor, "~// Original notes\nexport default 1;\n");
+    yield* play.expect(Locator.text("Unsaved changes")).toExist();
+    // A textarea hands back the undone text with `\n` line breaks.
+    yield* play.type(editor, "// Original notes\nexport default 1;\n");
+    yield* play.expect(Locator.text("Unsaved changes")).toBeAbsent();
+    yield* play.expect(HtmlLocator.role("button", { name: "Save" })).toBeDisabled();
   }).pipe(Effect.provide(makeTestLayer("/workflows"))),
 );
 

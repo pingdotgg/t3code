@@ -11,9 +11,6 @@ import {
   workflowAnswer,
   workflowFlowFocus,
   workflowPausedBeat,
-  workflowReferenceIssue,
-  workflowReferenceLabel,
-  workflowReferencePullRequest,
   workflowResultLines,
   workflowRunNow,
   workflowSaidStart,
@@ -30,22 +27,12 @@ import {
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowRunReference,
-  ThreadId,
 } from "@t3tools/contracts";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import {
-  ArrowLeft,
-  CircleCheck,
-  CircleDot,
-  GitMerge,
-  GitPullRequestArrow,
-  GitPullRequestClosed,
-  Link,
-  Square,
-} from "lucide";
+import { ArrowLeft, ArrowUpRight, Square } from "lucide";
 import { msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
@@ -61,29 +48,12 @@ import {
   part,
   WORKFLOW_TONE_CLASS,
   WorkflowChip,
+  WorkflowReferenceChip,
   WorkflowStateWord,
 } from "./workflowUi.ts";
+import { WorkflowPaneTabSchema } from "./paneTabs.ts";
 
 const SAID_SHOWN = 320;
-
-// apps/web's referenceGlyph: the kind's icon in the PR-state ink its own page uses.
-const OPEN_TONE = "text-emerald-600 dark:text-emerald-300/90";
-const MERGED_TONE = "text-violet-600 dark:text-violet-300/90";
-
-const referenceGlyph = (reference: WorkflowRunReference) => {
-  if (workflowReferencePullRequest(reference) !== null) {
-    if (reference.state === "merged") return { icon: GitMerge, tone: MERGED_TONE };
-    if (reference.state === "closed")
-      return { icon: GitPullRequestClosed, tone: "text-red-600 dark:text-red-300/90" };
-    return { icon: GitPullRequestArrow, tone: OPEN_TONE };
-  }
-  if (workflowReferenceIssue(reference) !== null) {
-    return reference.state === "closed"
-      ? { icon: CircleCheck, tone: MERGED_TONE }
-      : { icon: CircleDot, tone: OPEN_TONE };
-  }
-  return { icon: Link, tone: "text-muted-foreground" };
-};
 
 const queuedText = (ahead: number | undefined, resolve: MFunctionType) =>
   ahead === undefined || ahead === 0
@@ -98,6 +68,8 @@ export const WorkflowRunFeedProps = Schema.Struct({
   runId: Schema.String,
   snapshot: WorkflowRunsSnapshot,
   theme: Schema.Literals(["dark", "light"]),
+  /** What shows beside the run now, so the control that opened it reads as pressed. */
+  shownTab: Schema.optional(Schema.NullOr(WorkflowPaneTabSchema)),
 });
 export type WorkflowRunFeedProps = typeof WorkflowRunFeedProps.Type;
 
@@ -122,7 +94,8 @@ export const WorkflowRunFeedMessage = UiSchema.TaggedEnum({
   PressedKeepRunning: {},
   PressedResume: {},
   PressedOpenRun: { runId: Schema.NullOr(Schema.String) },
-  PressedOpenThread: { threadId: Schema.String },
+  PressedOpenThread: { threadId: Schema.String, environmentId: Schema.NullOr(Schema.String) },
+  PressedOpenReference: { kind: Schema.String, key: Schema.String },
   PressedChoice: {
     key: Schema.String,
     name: Schema.String,
@@ -139,7 +112,9 @@ export type WorkflowRunFeedMessage = typeof WorkflowRunFeedMessage.Type;
 
 export const WorkflowRunFeedEvents = UiSchema.TaggedEnum({
   RequestedSelectRun: { runId: Schema.NullOr(Schema.String) },
-  RequestedOpenThread: { threadId: ThreadId },
+  /** `environmentId` is the linked environment the thread is in, when not the run's own. */
+  RequestedOpenThread: { threadId: Schema.String, environmentId: Schema.NullOr(Schema.String) },
+  RequestedOpenReference: { kind: Schema.String, key: Schema.String },
 });
 export type WorkflowRunFeedEvents = typeof WorkflowRunFeedEvents.Type;
 
@@ -275,9 +250,10 @@ export const WorkflowRunFeed = Html.component({
       PressedResume: ($) =>
         $.evolve({ actionError: null }).run(ResumeWorkflowRun.make({ runId: $.props.runId })),
       PressedOpenRun: ($, { runId }) => $.emit(WorkflowRunFeedEvents.RequestedSelectRun({ runId })),
-      // The workflow contracts carry thread ids as plain strings.
-      PressedOpenThread: ($, { threadId }) =>
-        $.emit(WorkflowRunFeedEvents.RequestedOpenThread({ threadId: ThreadId.make(threadId) })),
+      PressedOpenThread: ($, { threadId, environmentId }) =>
+        $.emit(WorkflowRunFeedEvents.RequestedOpenThread({ threadId, environmentId })),
+      PressedOpenReference: ($, { kind, key }) =>
+        $.emit(WorkflowRunFeedEvents.RequestedOpenReference({ kind, key })),
       PressedChoice: ($, { key, name, choice, requireReason }) => {
         const given = ($.model.reasons[key] ?? "").trim();
         // The server refuses it without a reason, so the field opens and says so instead.
@@ -337,6 +313,9 @@ export const WorkflowRunFeed = Html.component({
       const detail = model.detail?.run.runId === run.runId ? model.detail : null;
       const steps = detail?.steps;
       const references = detail?.references ?? [];
+      const shownTab = h.props.shownTab ?? null;
+      // An open transcript is one thread in one environment; `env` is absent for the run's own.
+      const openThread = shownTab !== null && "thread" in shownTab ? shownTab : null;
       const busy =
         h.isRunning(ResumeWorkflowRun) ||
         h.isRunning(CancelWorkflowRun) ||
@@ -645,6 +624,7 @@ export const WorkflowRunFeed = Html.component({
                           size: "micro",
                           onPress: WorkflowRunFeedMessage.PressedOpenThread({
                             threadId: question.thread.threadId,
+                            environmentId: question.thread.environmentId,
                           }),
                         })
                           .class(
@@ -693,6 +673,11 @@ export const WorkflowRunFeed = Html.component({
           .filter((part) => part !== null)
           .join(" · ");
         const thread = beat.thread;
+        const open =
+          thread !== null &&
+          openThread !== null &&
+          thread.threadId === openThread.thread &&
+          (thread.environmentId ?? undefined) === openThread.env;
         return h.section
           .attr("aria-label", beat.name)
           .class("min-w-0")
@@ -706,15 +691,25 @@ export const WorkflowRunFeed = Html.component({
               action:
                 thread === null
                   ? null
-                  : smallButton(
-                      WorkflowRunFeedMessage.PressedOpenThread({ threadId: thread.threadId }),
-                      "ghost",
-                    ).children(
-                      under
-                        ? m(msg("Watch live"))
-                        : m(msg("Transcript", { $context: "button that opens an agent's thread" })),
-                      Icons.externalLink(h, 11),
-                    ),
+                  : Button(h, {
+                      size: "compact",
+                      variant: open ? "secondary" : "ghost-muted",
+                      onPress: WorkflowRunFeedMessage.PressedOpenThread({
+                        threadId: thread.threadId,
+                        environmentId: thread.environmentId,
+                      }),
+                    })
+                      .attr("aria-pressed", open ? "true" : "false")
+                      .children(
+                        under
+                          ? m(msg("Watch live"))
+                          : m(
+                              msg("Transcript", {
+                                $context: "button that opens an agent's thread",
+                              }),
+                            ),
+                        LucideIcon(h, ArrowUpRight, { size: 12 }),
+                      ),
             }),
             beat.status === "failed" && beat.detail
               ? h.p
@@ -895,30 +890,20 @@ export const WorkflowRunFeed = Html.component({
         }
       };
 
-      // apps/web's WorkflowReferenceChip; this port has no side pane, so the chip opens the link.
-      const ReferenceChip = (reference: WorkflowRunReference, small = false) => {
-        const label = workflowReferenceLabel(reference);
-        const title = reference.title === label ? "" : reference.title;
-        const glyph = referenceGlyph(reference);
-        return h.a
-          .key(`${reference.kind}:${reference.key}`)
-          .attr("href", reference.url ?? "#")
-          .attr("target", "_blank")
-          .attr("rel", "noreferrer")
-          .attr("aria-label", title === "" ? label : `${label} ${title}`)
-          .class(
-            "inline-flex min-w-0 max-w-72 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none",
-            small ? "py-px ps-1.5 pe-2 text-2xs" : "py-0.5 ps-2 pe-2.5 text-xs",
-          )
-          .children(
-            h.span
-              .attr("aria-hidden", "true")
-              .class("inline-flex shrink-0", glyph.tone)
-              .children(LucideIcon(h, glyph.icon, { size: 12 })),
-            h.span.class("shrink-0 text-muted-foreground").children(label),
-            small || title === "" ? null : h.span.class("min-w-0 truncate").children(title),
-          );
-      };
+      const ReferenceChip = (reference: WorkflowRunReference, small = false) =>
+        WorkflowReferenceChip(h, {
+          reference,
+          small,
+          open:
+            shownTab !== null &&
+            "kind" in shownTab &&
+            shownTab.kind === reference.kind &&
+            shownTab.key === reference.key,
+          onOpen: WorkflowRunFeedMessage.PressedOpenReference({
+            kind: reference.kind,
+            key: reference.key,
+          }),
+        });
 
       const TimelineRow = (input: {
         readonly key: string;

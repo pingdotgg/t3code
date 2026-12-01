@@ -635,11 +635,18 @@ export const App = Html.component({
               Router.patchSearch(
                 AppRoute,
                 $.model.route,
-                { run: search.run, definitions: search.definitions, file: search.file },
+                {
+                  run: search.run,
+                  pane: search.pane,
+                  tab: search.tab,
+                  definitions: search.definitions,
+                  file: search.file,
+                },
                 { history },
               ).pipe(Command.asNoop),
             )
           : $,
+      RequestedRoute: ($, { route }) => $.run(Router.push(AppRoute, route).pipe(Command.asNoop)),
       RequestedSettingsEnvironment: ($, { environmentId }) =>
         $.evolve({ settingsEnvironmentId: environmentId }),
       RequestedUsageEnvironments: ($, { environmentIds }) =>
@@ -653,6 +660,8 @@ export const App = Html.component({
                 {
                   env: environmentId,
                   run: undefined,
+                  pane: undefined,
+                  tab: undefined,
                   definitions: undefined,
                   file: undefined,
                 },

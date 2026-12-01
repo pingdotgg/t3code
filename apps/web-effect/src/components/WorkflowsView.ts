@@ -10,6 +10,7 @@ import {
   workflowQuestionKinds,
   workflowRunAskingKind,
   workflowRunAsksKind,
+  workflowReferenceThreadId,
   workflowRunInvolves,
   workflowRunLists,
   workflowRunNow,
@@ -18,7 +19,12 @@ import {
   type WorkflowQuestionKind,
   type WorkflowRunNode,
 } from "@t3tools/client-runtime/workflows";
-import { WorkflowRunsSnapshot, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ScopedThreadRef,
+  WorkflowRunsSnapshot,
+  type WorkflowRunSubject,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { FileCode2 } from "lucide";
 import * as Schema from "effect/Schema";
@@ -28,12 +34,29 @@ import type { MFunctionType } from "gt-i18n/types";
 
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
+import { AppRoute } from "../routes.ts";
 import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as WorkflowsApi from "../services/WorkflowsApi.ts";
 import { Icons } from "./Icons.ts";
 import { WorkflowDefinitions } from "./workflows/WorkflowDefinitions.ts";
+import { WorkflowPane } from "./workflows/WorkflowPane.ts";
+import {
+  activeWorkflowPaneTab,
+  toggleWorkflowPaneTab,
+  workflowPaneFromSearch,
+  workflowPaneSearch,
+  WorkflowPaneTabSchema,
+  type WorkflowPaneState,
+  type WorkflowPaneTab,
+} from "./workflows/paneTabs.ts";
 import { WorkflowRunFeed } from "./workflows/WorkflowRunFeed.ts";
-import { interleave, part, WorkflowChip, WorkflowStateWord } from "./workflows/workflowUi.ts";
+import {
+  interleave,
+  part,
+  WorkflowChip,
+  WorkflowReferenceChip,
+  WorkflowStateWord,
+} from "./workflows/workflowUi.ts";
 import {
   Alert,
   Breadcrumb,
@@ -65,9 +88,14 @@ const NOTHING: Record<WorkflowListTab, string> = {
   all: msg("No runs yet."),
 };
 
-/** What the address keeps of the page: the open run, or the definitions and the open file. */
+/**
+ * What the address keeps of the page: the open run and what is open beside it (apps/web's `pane`
+ * and `tab`, kept as written), or the definitions and the open file.
+ */
 export const WorkflowsSearch = Schema.Struct({
   run: Schema.optional(Schema.String),
+  pane: Schema.optional(Schema.String),
+  tab: Schema.optional(Schema.String),
   definitions: Schema.optional(Schema.Literal("true")),
   file: Schema.optional(Schema.String),
 });
@@ -97,6 +125,9 @@ export const WorkflowsModel = Schema.Struct({
   /** Showing the definition files instead of the runs; `file` is the one open in the editor. */
   editing: Schema.Boolean,
   file: Schema.NullOr(Schema.String),
+  /** What is open beside the run, as the address writes it. */
+  pane: Schema.NullOr(Schema.String),
+  tab: Schema.NullOr(Schema.String),
   /** Whether the server has workflows on in Labs; null until it says. */
   enabled: Schema.NullOr(Schema.Boolean),
 });
@@ -115,13 +146,21 @@ export const WorkflowsMessage = UiSchema.TaggedEnum({
   PressedBackToRuns: {},
   RequestedOpenFileDefinitions: { name: Schema.NullOr(Schema.String) },
   RequestedSelectRunFeed: { runId: Schema.NullOr(Schema.String) },
-  RequestedOpenThreadFeed: { threadId: ThreadId },
+  RequestedOpenThreadFeed: { threadId: Schema.String, environmentId: Schema.NullOr(Schema.String) },
+  RequestedOpenReferenceFeed: { kind: Schema.String, key: Schema.String },
+  PressedSubject: { runId: Schema.String, kind: Schema.String, key: Schema.String },
+  ChangedPane: { pane: Schema.Array(WorkflowPaneTabSchema), tab: Schema.optional(Schema.Number) },
+  RequestedOpenThreadPane: { thread: ScopedThreadRef, via: Schema.NullOr(EnvironmentId) },
+  RequestedOpenRoutePane: { route: AppRoute },
   SelectedEnvironment: { environmentId: EnvironmentId },
 });
 export type WorkflowsMessage = typeof WorkflowsMessage.Type;
 
 export const WorkflowsEvents = UiSchema.TaggedEnum({
-  RequestedOpenThread: { threadId: ThreadId },
+  /** `via` reads the thread through the run's environment, which links to the thread's. */
+  RequestedOpenThread: { thread: ScopedThreadRef, via: Schema.NullOr(EnvironmentId) },
+  /** An issue or pull request on its own page. */
+  RequestedOpenRoute: { route: AppRoute },
   RequestedEnvironment: { environmentId: EnvironmentId },
   /** Asks for the address to name what is open now; "push" for a level Back should step out of. */
   RequestedSearch: { search: WorkflowsSearch, history: Schema.Literals(["push", "replace"]) },
@@ -131,6 +170,8 @@ interface Opened {
   readonly selectedRunId: string | null;
   readonly editing: boolean;
   readonly file: string | null;
+  readonly pane: string | null;
+  readonly tab: string | null;
 }
 
 /** What is open: from the address when the page has one, else from the Model. */
@@ -142,15 +183,51 @@ const opened = (model: WorkflowsModel, props: WorkflowsProps): WorkflowsModel =>
     selectedRunId: search.run ?? null,
     editing: search.definitions === "true" || search.file !== undefined,
     file: search.file ?? null,
+    pane: search.pane ?? null,
+    tab: search.tab ?? null,
   };
 };
 
+/** What is open beside the run, which belongs to the run: picking another one closes it. */
+const paneOf = (model: Opened): WorkflowPaneState =>
+  model.editing
+    ? {}
+    : workflowPaneFromSearch({ pane: model.pane ?? undefined, tab: model.tab ?? undefined });
+
+const withPane = (state: WorkflowPaneState) => {
+  const written = workflowPaneSearch(state);
+  return { pane: written.pane ?? null, tab: written.tab ?? null };
+};
+const NO_PANE = { pane: null, tab: null } as const;
+
 const searchOf = (next: Opened): WorkflowsSearch => ({
   ...(next.selectedRunId === null ? {} : { run: next.selectedRunId }),
+  ...(next.pane === null ? {} : { pane: next.pane }),
+  ...(next.tab === null ? {} : { tab: next.tab }),
   ...(next.editing ? { definitions: "true" as const } : {}),
   ...(next.file === null ? {} : { file: next.file }),
 });
 export type WorkflowsEvents = typeof WorkflowsEvents.Type;
+
+/**
+ * Opening something pins the run it is from, so the address keeps naming the run it belongs to.
+ * A tab of another run's starts a pane of that run's own.
+ */
+const paneStep = (current: WorkflowsModel, runId: string, tab: WorkflowPaneTab) => {
+  const next = {
+    ...current,
+    selectedRunId: runId,
+    ...withPane(toggleWorkflowPaneTab(runId === current.selectedRunId ? paneOf(current) : {}, tab)),
+  };
+  return {
+    patch: { selectedRunId: next.selectedRunId, pane: next.pane, tab: next.tab },
+    event: WorkflowsEvents.RequestedSearch({ search: searchOf(next), history: "replace" }),
+  };
+};
+
+/** The run the feed shows, which a control in it opens things beside. */
+const shownRunId = (model: WorkflowsModel): string | null =>
+  model.snapshot === null ? null : (listState(model, model.snapshot).shown?.run.runId ?? null);
 
 interface ListState {
   readonly groups: ReturnType<typeof groupWorkflowRuns>;
@@ -260,6 +337,8 @@ const WorkflowsViewBase = Html.component({
     selectedRunId: null,
     editing: false,
     file: null,
+    pane: null,
+    tab: null,
     enabled: null,
   }),
   update: {
@@ -286,11 +365,12 @@ const WorkflowsViewBase = Html.component({
       }
       const next = {
         ...current,
+        ...NO_PANE,
         selectedRunId:
           workflowRunAskingKind(snapshot.workflows, state.ofWorkflow, kind)?.run.runId ?? null,
       };
       return step
-        .evolve({ selectedRunId: next.selectedRunId })
+        .evolve({ selectedRunId: next.selectedRunId, ...NO_PANE })
         .emit(WorkflowsEvents.RequestedSearch({ search: searchOf(next), history: "replace" }));
     },
     ToggledSkipped: ($) => $.evolve({ showSkipped: (shown) => !shown }),
@@ -305,40 +385,78 @@ const WorkflowsViewBase = Html.component({
           ? null
           : (workflowRunAskingKind(snapshot.workflows, [row], state.kind)?.run.runId ?? null);
       const selectedRunId = asking ?? runId;
-      const next = { ...current, selectedRunId };
+      const next = { ...current, selectedRunId, ...NO_PANE };
       return $.evolve({
         selectedRunId,
+        ...NO_PANE,
         ...(state !== null && state.kind !== EVERY_KIND ? { pickedTab: "needs-you" as const } : {}),
       }).emit(WorkflowsEvents.RequestedSearch({ search: searchOf(next), history: "replace" }));
     },
     PressedOpenDefinitions: ($) => {
-      const next = { ...opened($.model, $.props), editing: true, file: null };
-      return $.evolve({ editing: true, file: null }).emit(
+      const next = { ...opened($.model, $.props), editing: true, file: null, ...NO_PANE };
+      return $.evolve({ editing: true, file: null, ...NO_PANE }).emit(
         WorkflowsEvents.RequestedSearch({ search: searchOf(next), history: "push" }),
       );
     },
     PressedBackToRuns: ($) => {
-      const next = { ...opened($.model, $.props), editing: false, file: null };
-      return $.evolve({ editing: false, file: null }).emit(
+      const next = { ...opened($.model, $.props), editing: false, file: null, ...NO_PANE };
+      return $.evolve({ editing: false, file: null, ...NO_PANE }).emit(
         WorkflowsEvents.RequestedSearch({ search: searchOf(next), history: "push" }),
       );
     },
     RequestedOpenFileDefinitions: ($, { name }) => {
-      const next = { ...opened($.model, $.props), editing: true, file: name };
-      return $.evolve({ editing: true, file: name }).emit(
+      const next = { ...opened($.model, $.props), editing: true, file: name, ...NO_PANE };
+      return $.evolve({ editing: true, file: name, ...NO_PANE }).emit(
         WorkflowsEvents.RequestedSearch({ search: searchOf(next), history: "push" }),
       );
     },
     RequestedSelectRunFeed: ($, { runId }) => {
-      const next = { ...opened($.model, $.props), selectedRunId: runId };
-      return $.evolve({ selectedRunId: runId }).emit(
+      const next = { ...opened($.model, $.props), selectedRunId: runId, ...NO_PANE };
+      return $.evolve({ selectedRunId: runId, ...NO_PANE }).emit(
         WorkflowsEvents.RequestedSearch({ search: searchOf(next), history: "replace" }),
       );
     },
     SelectedEnvironment: ($, { environmentId }) =>
       $.emit(WorkflowsEvents.RequestedEnvironment({ environmentId })),
-    RequestedOpenThreadFeed: ($, { threadId }) =>
-      $.emit(WorkflowsEvents.RequestedOpenThread({ threadId })),
+    RequestedOpenThreadFeed: ($, { threadId, environmentId }) => {
+      const runId = shownRunId(opened($.model, $.props));
+      if (runId === null) return $;
+      const step = paneStep(opened($.model, $.props), runId, {
+        thread: threadId,
+        ...(environmentId === null ? {} : { env: environmentId }),
+      });
+      return $.evolve(step.patch).emit(step.event);
+    },
+    RequestedOpenReferenceFeed: ($, { kind, key }) => {
+      const runId = shownRunId(opened($.model, $.props));
+      if (runId === null) return $;
+      const step = paneStep(opened($.model, $.props), runId, { kind, key });
+      return $.evolve(step.patch).emit(step.event);
+    },
+    PressedSubject: ($, { runId, kind, key }) => {
+      const current = opened($.model, $.props);
+      const subject = current.snapshot?.runs.find((run) => run.runId === runId)?.subject;
+      // A thread opens as an agent's does, as its transcript.
+      const threadId = subject === undefined ? null : workflowReferenceThreadId(subject);
+      const step = paneStep(
+        current,
+        runId,
+        threadId === null ? { kind, key } : { thread: threadId },
+      );
+      return $.evolve(step.patch).emit(step.event);
+    },
+    ChangedPane: ($, { pane, tab }) => {
+      const next = {
+        ...opened($.model, $.props),
+        ...withPane({ pane, ...(tab === undefined ? {} : { tab }) }),
+      };
+      return $.evolve({ pane: next.pane, tab: next.tab }).emit(
+        WorkflowsEvents.RequestedSearch({ search: searchOf(next), history: "replace" }),
+      );
+    },
+    RequestedOpenThreadPane: ($, { thread, via }) =>
+      $.emit(WorkflowsEvents.RequestedOpenThread({ thread, via })),
+    RequestedOpenRoutePane: ($, { route }) => $.emit(WorkflowsEvents.RequestedOpenRoute({ route })),
   },
   subscriptions: ({ model }) => [
     Subscription.make(
@@ -455,9 +573,12 @@ const WorkflowsViewBase = Html.component({
             }).children(LucideIcon(h, FileCode2), definitionsLabel),
       );
 
-    const frame = <C extends View.Input<WorkflowsMessage, any>>(body: C) =>
+    const frame = <C extends View.Input<WorkflowsMessage, any>>(body: C, besidePane = false) =>
       h.section
-        .class("flex min-h-0 flex-1 flex-col overflow-hidden bg-background text-foreground")
+        .class(
+          "min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground",
+          besidePane ? "hidden md:flex" : "flex",
+        )
         .children(header, body);
 
     if (model.editing) {
@@ -580,6 +701,15 @@ const WorkflowsViewBase = Html.component({
 
     const state = listState(model, snapshot);
     const currentRunId = state.listedFor(state.shown);
+    const pane = paneOf(model);
+    const paneOpen = pane.pane !== undefined;
+    const shownTab = activeWorkflowPaneTab(pane);
+    /** Whether `shownTab` is the subject's tab: a thread's is its transcript. */
+    const subjectShows = (subject: WorkflowRunSubject) =>
+      shownTab !== null &&
+      ("thread" in shownTab
+        ? shownTab.thread === workflowReferenceThreadId(subject)
+        : shownTab.kind === subject.kind && shownTab.key === subject.key);
 
     const RunListItem = (node: WorkflowRunNode) => {
       const { run } = node;
@@ -615,22 +745,25 @@ const WorkflowsViewBase = Html.component({
           run.subject === undefined
             ? null
             : h.div.class("flex min-w-0 px-2 pb-1.5").children(
-                h.a
-                  .attr("href", run.subject.url ?? "#")
-                  .attr("target", "_blank")
-                  .attr("rel", "noreferrer")
-                  .class(
-                    "inline-flex max-w-full items-center gap-1 truncate rounded-md border border-border px-1.5 py-px text-[11px] text-muted-foreground hover:text-foreground",
-                  )
-                  .children(run.subject.title || run.subject.key),
+                WorkflowReferenceChip(h, {
+                  reference: run.subject,
+                  small: true,
+                  open: run.runId === model.selectedRunId && subjectShows(run.subject),
+                  onOpen: WorkflowsMessage.PressedSubject({
+                    runId: run.runId,
+                    kind: run.subject.kind,
+                    key: run.subject.key,
+                  }),
+                }),
               ),
         );
     };
 
     const list = h.div
       .class(
-        "min-h-0 w-full shrink-0 flex-col md:flex md:w-72 md:border-e md:border-border",
+        "min-h-0 w-full shrink-0 flex-col md:w-72 md:border-e md:border-border",
         model.selectedRunId === null ? "flex" : "hidden",
+        paneOpen ? "xl:flex" : "md:flex",
       )
       .children(
         h.div.class("space-y-2 p-2 pb-1").children(
@@ -740,15 +873,27 @@ const WorkflowsViewBase = Html.component({
             : notHere
           : WorkflowRunFeed(h, {
               key: state.shown.run.runId,
-              props: { runId: state.shown.run.runId, snapshot, theme },
-              onEmit: (event) =>
-                event._tag === "RequestedSelectRun"
-                  ? WorkflowsMessage.RequestedSelectRunFeed({ runId: event.runId })
-                  : WorkflowsMessage.RequestedOpenThreadFeed({ threadId: event.threadId }),
+              props: { runId: state.shown.run.runId, snapshot, theme, shownTab },
+              onEmit: (event) => {
+                switch (event._tag) {
+                  case "RequestedSelectRun":
+                    return WorkflowsMessage.RequestedSelectRunFeed({ runId: event.runId });
+                  case "RequestedOpenThread":
+                    return WorkflowsMessage.RequestedOpenThreadFeed({
+                      threadId: event.threadId,
+                      environmentId: event.environmentId,
+                    });
+                  case "RequestedOpenReference":
+                    return WorkflowsMessage.RequestedOpenReferenceFeed({
+                      kind: event.kind,
+                      key: event.key,
+                    });
+                }
+              },
             }),
       );
 
-    return frame(
+    const runs = frame(
       h.div
         .class("flex min-h-0 min-w-0 flex-1 flex-col")
         .children(
@@ -757,6 +902,50 @@ const WorkflowsViewBase = Html.component({
             ? null
             : Alert(h, { variant: "error", size: "sm" }).class("mx-3 mt-3").children(model.error),
           h.div.class("flex min-h-0 min-w-0 flex-1").children(list, feed),
+        ),
+      paneOpen,
+    );
+    if (!paneOpen) return runs;
+    const shownRun = snapshot.runs.find((run) => run.runId === model.selectedRunId);
+    // Below md there is room for one thing, and an open pane is that thing.
+    return h.div.class("flex min-h-0 min-w-0 flex-1").children(
+      runs,
+      h.aside
+        .attr("aria-label", m(msg("Beside the run")))
+        .class(
+          "min-h-0 w-full shrink-0 bg-background text-foreground md:w-1/2 md:max-w-2xl md:border-s md:border-border",
+        )
+        .children(
+          WorkflowPane(h, {
+            props: {
+              environmentId: h.props.environmentId,
+              environmentLabel:
+                (h.props.environments ?? []).find(
+                  (environment) => environment.environmentId === h.props.environmentId,
+                )?.label ?? m(msg("this environment")),
+              runId: model.selectedRunId,
+              refresh: shownRun?.updatedAt ?? "",
+              pane: pane.pane ?? [],
+              ...(pane.tab === undefined ? {} : { tab: pane.tab }),
+              theme,
+            },
+            onEmit: (event) => {
+              switch (event._tag) {
+                case "Changed":
+                  return WorkflowsMessage.ChangedPane({
+                    pane: event.pane,
+                    ...(event.tab === undefined ? {} : { tab: event.tab }),
+                  });
+                case "RequestedOpenThread":
+                  return WorkflowsMessage.RequestedOpenThreadPane({
+                    thread: event.thread,
+                    via: event.via,
+                  });
+                case "RequestedOpenRoute":
+                  return WorkflowsMessage.RequestedOpenRoutePane({ route: event.route });
+              }
+            },
+          }),
         ),
     );
   },

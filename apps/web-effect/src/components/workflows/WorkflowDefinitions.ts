@@ -14,6 +14,8 @@ import * as WorkflowsApi from "../../services/WorkflowsApi.ts";
 import { Icons } from "../Icons.ts";
 import { interleave, part } from "./workflowUi.ts";
 
+const normalizeLineBreaks = (text: string) => text.replace(/\r\n?/g, "\n");
+
 const NEW_FILE = `const { workflow, step, agent, ask, stop } = T3;
 
 workflow(
@@ -312,7 +314,10 @@ export const WorkflowDefinitions = Html.component({
         const onDisk = shown?.source ?? NEW_FILE;
         const draft = model.drafts[name];
         const source = draft ?? onDisk;
-        const dirty = shown === null || (draft !== undefined && draft !== onDisk);
+        // A textarea reports every line break as `\n`, so undoing an edit to a CRLF file is clean.
+        const dirty =
+          shown === null ||
+          (draft !== undefined && normalizeLineBreaks(draft) !== normalizeLineBreaks(onDisk));
         const saving = h.isRunning(SaveDefinition);
         const status = m(
           saving
