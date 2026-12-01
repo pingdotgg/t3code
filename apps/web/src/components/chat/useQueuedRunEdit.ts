@@ -349,7 +349,7 @@ export function useQueuedRunEdit(input: {
         originalAttachments: request.attachments,
         existingAttachments: request.attachments,
         context,
-        ...(reply ? { originalReplyContextId: reply.contextId } : {}),
+        originalReplyContextId: reply?.contextId,
       },
       {
         runs: makeQueuedRunsAtom({
