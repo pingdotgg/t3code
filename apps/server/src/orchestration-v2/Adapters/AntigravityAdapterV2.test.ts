@@ -1688,6 +1688,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   const usage = { sessionUpdate: "usage_update", used: 9000, size: 1048576 } as const;
   const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
   const scheduledFinalizes = yield* Queue.unbounded<Duration.Input>();
+  const promptSettledWithBackgroundWork = yield* Queue.unbounded<void>();
   const instanceId = ProviderInstanceId.make("antigravity-wake-test");
   const threadId = ThreadId.make("thread-antigravity-wake");
   const selfInvocation = yield* resolveSelfInvocation();
@@ -1803,6 +1804,8 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
             : { continuationRequests: adapterOptions.continuationRequests }),
           testHooks: {
             onDeferredFinalizeScheduled: (debounce) => Queue.offer(scheduledFinalizes, debounce),
+            afterPromptSettledWithBackgroundWork: () =>
+              Queue.offer(promptSettledWithBackgroundWork, undefined),
           },
         });
   const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
@@ -1889,6 +1892,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     usage,
     offers,
     scheduledFinalizes,
+    promptSettledWithBackgroundWork,
     send,
     events,
     startTurn,
@@ -3527,8 +3531,25 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           "idle",
         );
 
-        // Turn 2 wakes the existing parked worker via post_message; members.json flips back to working.
+        // Turn 2 wakes the existing parked worker via post_message; write Round 2 entries
+        // before reactivation so the restarted follower reads them deterministically on first poll.
         yield* startTurn(2, false);
+        yield* writeTranscript([
+          ...roundOneSteps,
+          {
+            step_index: 2,
+            type: "SYSTEM_MESSAGE",
+            status: "DONE",
+            content:
+              "<SYSTEM_MESSAGE>\n[Message] sender=mock-session-1 content=@author please run round 2\n</SYSTEM_MESSAGE>",
+          },
+          {
+            step_index: 3,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            content: "Round 2 verified.",
+          },
+        ]);
         yield* writeMembers("working");
         yield* send({
           sessionUpdate: "tool_call",
@@ -3557,31 +3578,14 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           RunId.make("run-antigravity-wake-2"),
         );
 
-        // Append Round 2 transcript entries while the reactivated follower is running.
-        yield* writeTranscript([
-          ...roundOneSteps,
-          {
-            step_index: 2,
-            type: "SYSTEM_MESSAGE",
-            status: "DONE",
-            content:
-              "<SYSTEM_MESSAGE>\n[Message] sender=mock-session-1 content=@author please run round 2\n</SYSTEM_MESSAGE>",
-          },
-          {
-            step_index: 3,
-            type: "PLANNER_RESPONSE",
-            status: "DONE",
-            content: "Round 2 verified.",
-          },
-        ]);
-        yield* TestClock.adjust("1 second");
-        const liveRound2Events = yield* until(
-          (event) =>
-            event.type === "turn_item.updated" &&
-            event.turnItem.threadId === childThreadId &&
-            event.turnItem.type === "assistant_message" &&
-            event.turnItem.text === "Round 2 verified.",
-        );
+        const isRound2Reply = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.threadId === childThreadId &&
+          event.turnItem.type === "assistant_message" &&
+          event.turnItem.text === "Round 2 verified.";
+        const liveRound2Events = reactivatedEvents.some(isRound2Reply)
+          ? []
+          : yield* until(isRound2Reply);
         // Round 1 assistant message must NOT be re-emitted during Turn 2.
         const round1ReEmitted = [...reactivatedEvents, ...liveRound2Events].filter(
           (event) =>
@@ -3629,11 +3633,16 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             ? [event.subagent]
             : [],
         );
+        assert.isAbove(
+          helperUpdates.length,
+          0,
+          "expected subagent.updated events for the sibling swarm add",
+        );
         assert.isFalse(
           helperUpdates.some((subagent) => subagent.status === "idle"),
           "an in-flight swarm add must not idle before its launch tool call completes",
         );
-        assert.isNotNull(
+        assert.isString(
           helperUpdates.at(-1)?.providerThreadId,
           "completed sibling swarm add must still bind its childSessionId",
         );
@@ -3821,6 +3830,357 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           0,
         );
       }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "releases a post-settle held turn when a reactivated swarm worker parks without another root update",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-swarm-post-settle-park-",
+        });
+        const records = (conversationId: string, kind: string) =>
+          path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
+        const writeJson = (directory: string, name: string, value: unknown) =>
+          fileSystem
+            .makeDirectory(directory, { recursive: true })
+            .pipe(
+              Effect.andThen(
+                fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
+              ),
+            );
+        const writeTranscript = (lines: ReadonlyArray<unknown>) => {
+          const directory = records("worker-1", "logs");
+          return fileSystem
+            .makeDirectory(directory, { recursive: true })
+            .pipe(
+              Effect.andThen(
+                fileSystem.writeFileString(
+                  path.join(directory, "transcript.jsonl"),
+                  `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`,
+                ),
+              ),
+            );
+        };
+        const writeMembers = (wakeMode: "working" | "mentions") =>
+          writeJson(records("mock-session-1", "swarm"), "members.json", {
+            title: "Swarm post-settle park",
+            members: {
+              coordinator: {
+                conversation_id: "mock-session-1",
+                role: "coordinator",
+                wake_mode: "mentions",
+              },
+              author: {
+                conversation_id: "worker-1",
+                role: "worker",
+                phase: "RUNNING",
+                wake_mode: wakeMode,
+              },
+            },
+          });
+
+        yield* writeJson(records("mock-session-1", "subagents"), "worker-1.json", {
+          conversationId: "worker-1",
+          subagentDescriptor: { typeName: "self", role: "Swarm Worker (author)" },
+          state: "SUBAGENT_STATE_ALIVE",
+        });
+        yield* writeJson(records("worker-1", "messages"), "launch.json", {
+          sender: "mock-session-1",
+          content: "Initial task",
+          sourceMetadata: {
+            tool: {
+              conversationId: "mock-session-1",
+              toolCall: {
+                id: "call_swarm_author",
+                name: "swarm",
+                argumentsJson: JSON.stringify({
+                  action: "add",
+                  name: "author",
+                  brief: "Initial task",
+                }),
+              },
+            },
+          },
+        });
+        const roundOneSteps = [
+          { step_index: 0, type: "SYSTEM_MESSAGE", status: "DONE", content: "Initial task" },
+          {
+            step_index: 1,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            content: "Round 1 completed.",
+          },
+        ];
+        yield* writeTranscript(roundOneSteps);
+        yield* writeMembers("mentions");
+
+        const {
+          usage,
+          send,
+          startTurn,
+          until,
+          releaseSteer,
+          scheduledFinalizes,
+          promptSettledWithBackgroundWork,
+        } = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+          profileDirectory: profile,
+          initialToolCalls: [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "call_swarm_author",
+              kind: "other",
+              title: "Run swarm",
+              status: "completed",
+              rawInput: { action: "add", name: "author", brief: "Initial task" },
+              rawOutput: { conversation_id: "worker-1", name: "author" },
+            },
+          ],
+        });
+
+        yield* startTurn(1, false);
+        yield* TestClock.adjust("3 seconds");
+        yield* until((event) => event.type === "turn.terminal");
+        yield* Queue.clear(scheduledFinalizes);
+        yield* Queue.clear(promptSettledWithBackgroundWork);
+
+        // Turn 2 reactivates the worker and settles its prompt while the worker is still working.
+        yield* startTurn(2, false);
+        yield* writeMembers("working");
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: "call_post_round2",
+          kind: "other",
+          title: "Run post_message",
+          status: "completed",
+          rawInput: { text: "@author continue after settle" },
+        });
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Waiting on @author after settle." },
+        });
+        yield* send(usage);
+        yield* releaseSteer;
+        yield* Queue.take(promptSettledWithBackgroundWork);
+
+        // Worker writes its Round 2 reply and parks without any further root usage_update or tool call.
+        yield* writeTranscript([
+          ...roundOneSteps,
+          {
+            step_index: 2,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            content: "Round 2 done after prompt settlement.",
+          },
+        ]);
+        yield* writeMembers("mentions");
+        yield* TestClock.adjust("5 seconds");
+        assert.equal(yield* Queue.take(scheduledFinalizes), "3000 millis");
+        yield* TestClock.adjust("3 seconds");
+        const turn2Tail = yield* until((event) => event.type === "turn.terminal");
+        const idleUpdate = turn2Tail.findLast(
+          (event) =>
+            event.type === "subagent.updated" &&
+            event.subagent.nativeTaskRef?.nativeId === "call_swarm_author",
+        );
+        assert.equal(
+          idleUpdate?.type === "subagent.updated" ? idleUpdate.subagent.status : null,
+          "idle",
+        );
+        assert.equal(
+          idleUpdate?.type === "subagent.updated" ? idleUpdate.subagent.result : null,
+          "Round 2 done after prompt settlement.",
+        );
+        const terminal = turn2Tail.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "completed");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("captures a late closing reply written after a reactivated swarm worker parks", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-antigravity-swarm-late-reply-",
+      });
+      const records = (conversationId: string, kind: string) =>
+        path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
+      const writeJson = (directory: string, name: string, value: unknown) =>
+        fileSystem
+          .makeDirectory(directory, { recursive: true })
+          .pipe(
+            Effect.andThen(
+              fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
+            ),
+          );
+      const writeTranscript = (lines: ReadonlyArray<unknown>) => {
+        const directory = records("worker-1", "logs");
+        return fileSystem
+          .makeDirectory(directory, { recursive: true })
+          .pipe(
+            Effect.andThen(
+              fileSystem.writeFileString(
+                path.join(directory, "transcript.jsonl"),
+                `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`,
+              ),
+            ),
+          );
+      };
+      const writeMembers = (wakeMode: "working" | "mentions") =>
+        writeJson(records("mock-session-1", "swarm"), "members.json", {
+          title: "Swarm late reply",
+          members: {
+            coordinator: {
+              conversation_id: "mock-session-1",
+              role: "coordinator",
+              wake_mode: "mentions",
+            },
+            author: {
+              conversation_id: "worker-1",
+              role: "worker",
+              phase: "RUNNING",
+              wake_mode: wakeMode,
+            },
+          },
+        });
+
+      yield* writeJson(records("mock-session-1", "subagents"), "worker-1.json", {
+        conversationId: "worker-1",
+        subagentDescriptor: { typeName: "self", role: "Swarm Worker (author)" },
+        state: "SUBAGENT_STATE_ALIVE",
+      });
+      yield* writeJson(records("worker-1", "messages"), "launch.json", {
+        sender: "mock-session-1",
+        content: "Round 1 task",
+        sourceMetadata: {
+          tool: {
+            conversationId: "mock-session-1",
+            toolCall: {
+              id: "call_swarm_author",
+              name: "swarm",
+              argumentsJson: JSON.stringify({
+                action: "add",
+                name: "author",
+                brief: "Round 1 task",
+              }),
+            },
+          },
+        },
+      });
+      const roundOneSteps = [
+        { step_index: 0, type: "SYSTEM_MESSAGE", status: "DONE", content: "Round 1 task" },
+        {
+          step_index: 1,
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          content: "Round 1 completed.",
+        },
+      ];
+      yield* writeTranscript(roundOneSteps);
+      yield* writeMembers("mentions");
+
+      const { session, providerThread, usage, send, startTurn, until, releaseSteer } =
+        yield* openSessionWithRunningCommand({}, undefined, undefined, {
+          profileDirectory: profile,
+          initialToolCalls: [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "call_swarm_author",
+              kind: "other",
+              title: "Run swarm",
+              status: "completed",
+              rawInput: { action: "add", name: "author", brief: "Round 1 task" },
+              rawOutput: { conversation_id: "worker-1", name: "author" },
+            },
+          ],
+        });
+      const runKeepsIngesting = session.hasPendingBackgroundWorkForThread!(providerThread);
+
+      yield* startTurn(1, false);
+      yield* TestClock.adjust("3 seconds");
+      const turn1Events = yield* until((event) => event.type === "turn.terminal");
+      const childThread = turn1Events.find((event) => event.type === "app_thread.created");
+      const childThreadId =
+        childThread?.type === "app_thread.created" ? childThread.appThread.id : undefined;
+      assert.isDefined(childThreadId);
+
+      // Turn 2 reactivates the worker while transcript.jsonl still only contains Round 1.
+      yield* startTurn(2, false);
+      yield* writeMembers("working");
+      yield* send({
+        sessionUpdate: "tool_call",
+        toolCallId: "call_post_round2",
+        kind: "other",
+        title: "Run post_message",
+        status: "completed",
+        rawInput: { text: "@author round 2" },
+      });
+      yield* send({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Waiting on @author." },
+      });
+      const reactivatedEvents = yield* until((event) =>
+        JSON.stringify(event).includes("Waiting on @author."),
+      );
+
+      // Worker parks BEFORE its Round 2 closing PLANNER_RESPONSE flushes to transcript.jsonl.
+      // Round 1's unchanged PLANNER_RESPONSE must NOT suppress the trailing drain.
+      yield* writeMembers("mentions");
+      yield* send(usage);
+      yield* releaseSteer;
+      const parkedEvents = yield* until(
+        (event) =>
+          event.type === "subagent.updated" &&
+          event.subagent.nativeTaskRef?.nativeId === "call_swarm_author" &&
+          event.subagent.status === "idle",
+      );
+      assert.isTrue(yield* runKeepsIngesting);
+
+      // Closing Round 2 reply lands after the reactivated worker parked at idle.
+      yield* writeTranscript([
+        ...roundOneSteps,
+        {
+          step_index: 2,
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          content: "Late Round 2 reply.",
+        },
+      ]);
+      yield* TestClock.adjust("2 seconds");
+      const trailingEvents = yield* until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.threadId === childThreadId &&
+          event.turnItem.type === "assistant_message" &&
+          event.turnItem.text === "Late Round 2 reply.",
+      );
+      const allTurn2Events = [...reactivatedEvents, ...parkedEvents, ...trailingEvents];
+      assert.lengthOf(
+        allTurn2Events.filter(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.threadId === childThreadId &&
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.text === "Round 1 completed.",
+        ),
+        0,
+      );
+
+      let pending = true;
+      let lastResult: string | null = null;
+      for (let attempt = 0; attempt < 3 && pending; attempt += 1) {
+        const batch = yield* until((event) => event.type === "subagent.updated");
+        const updated = batch.findLast((event) => event.type === "subagent.updated");
+        if (updated?.type === "subagent.updated") {
+          lastResult = updated.subagent.result;
+        }
+        pending = yield* runKeepsIngesting;
+      }
+      assert.isFalse(pending);
+      assert.equal(lastResult, "Late Round 2 reply.");
+    }).pipe(Effect.provide(layerSession)),
   );
 
   it.effect("ends a continuation run whose replayed reply launched a subagent", () =>

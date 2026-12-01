@@ -772,6 +772,93 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       }),
   );
 
+  it.effect(
+    "does not let swarm roster entries displace classic children or let classic inbox failures discard roster matches",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-swarm-bounds-" });
+        const writeFile = (segments: ReadonlyArray<string>, body: string) => {
+          const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+          return fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(file, body)));
+        };
+
+        const members: Record<string, unknown> = {
+          coordinator: { conversation_id: ROOT, role: "coordinator", wake_mode: "mentions" },
+        };
+        const workingWorker = "00000000-0000-4000-8000-000000000001";
+        for (let index = 1; index <= 64; index += 1) {
+          const id = `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+          members[`worker-${index}`] = {
+            conversation_id: id,
+            role: "worker",
+            wake_mode: index === 1 ? "working" : "mentions",
+          };
+        }
+        yield* writeFile(
+          [ROOT, ".system_generated", "swarm", "members.json"],
+          JSON.stringify({ title: "Large roster", members }),
+        );
+
+        // Roster-only working matches work even when subagents/ does not exist.
+        expect(
+          yield* readAntigravityChildrenAtWork({
+            profileDirectory: profile,
+            rootSessionId: ROOT,
+            toolCallIds: ["call_worker_1"],
+            childSessionIds: new Map([["call_worker_1", workingWorker]]),
+          }),
+        ).toEqual(["call_worker_1"]);
+
+        // Add an active classic invoke_subagent child; 64 roster entries must not displace it.
+        const classicChild = "55555555-5555-4000-8000-555555555555";
+        yield* writeFile(
+          [ROOT, ".system_generated", "subagents", `${classicChild}.json`],
+          JSON.stringify({
+            conversationId: classicChild,
+            subagentDescriptor: { typeName: "research", role: "Classic" },
+            state: "SUBAGENT_STATE_ALIVE",
+          }),
+        );
+        yield* writeFile(
+          [classicChild, ".system_generated", "messages", "launch.json"],
+          JSON.stringify({
+            sender: ROOT,
+            content: "Classic task",
+            sourceMetadata: {
+              tool: {
+                conversationId: ROOT,
+                toolCall: { id: "call_classic", name: "invoke_subagent" },
+              },
+            },
+          }),
+        );
+        expect(
+          yield* readAntigravityChildrenAtWork({
+            profileDirectory: profile,
+            rootSessionId: ROOT,
+            toolCallIds: ["call_worker_1", "call_classic"],
+            childSessionIds: new Map([["call_worker_1", workingWorker]]),
+          }),
+        ).toEqual(["call_worker_1", "call_classic"]);
+
+        // A malformed coordinator inbox message fails closed for classic children only,
+        // without discarding already-confirmed working members from members.json.
+        yield* writeFile([ROOT, ".system_generated", "messages", "corrupt.json"], "{not valid");
+        expect(
+          yield* readAntigravityChildrenAtWork({
+            profileDirectory: profile,
+            rootSessionId: ROOT,
+            toolCallIds: ["call_worker_1", "call_classic"],
+            childSessionIds: new Map([["call_worker_1", workingWorker]]),
+          }),
+        ).toEqual(["call_worker_1"]);
+      }),
+  );
+
   it.effect("shares one transcript budget across the batch", () =>
     Effect.gen(function* () {
       const filler = JSON.stringify({

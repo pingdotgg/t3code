@@ -1613,24 +1613,36 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
       );
       if (detachedChildIds === undefined && swarmMembers.size === 0) return [];
       const childIds = new Set<string>();
-      for (const convId of swarmMembers.keys()) {
-        if (childIds.size >= MAX_DETACHED_CHILDREN) break;
+      let swarmCount = 0;
+      for (const [convId, member] of swarmMembers) {
+        if (member.killed || member.parked || member.stopped) continue;
+        if (swarmCount >= MAX_DETACHED_CHILDREN) break;
+        swarmCount += 1;
         childIds.add(convId);
       }
+      let detachedCount = 0;
       for (const convId of detachedChildIds ?? []) {
-        if (childIds.size >= MAX_DETACHED_CHILDREN) break;
+        if (detachedCount >= MAX_DETACHED_CHILDREN) break;
+        detachedCount += 1;
         childIds.add(convId);
       }
-      let reported: ReadonlySet<string | undefined> | undefined;
-      const getReported = async (): Promise<ReadonlySet<string | undefined>> => {
+      let reported: ReadonlySet<string | undefined> | null | undefined;
+      const getReported = async (): Promise<ReadonlySet<string | undefined> | null> => {
         if (reported === undefined) {
-          reported = new Set(
-            (await readInbox(profileRoot, input.rootSessionId)).map((message) =>
-              // A child that ends its turn without send_message is reported by the runtime's
-              // "has gone idle" notice, which names the child only in its metadata.
-              message.sender === "system" ? message.sourceMetadata?.conversationId : message.sender,
-            ),
-          );
+          try {
+            reported = new Set(
+              (await readInbox(profileRoot, input.rootSessionId)).map((message) =>
+                // A child that ends its turn without send_message is reported by the runtime's
+                // "has gone idle" notice, which names the child only in its metadata.
+                message.sender === "system"
+                  ? message.sourceMetadata?.conversationId
+                  : message.sender,
+              ),
+            );
+          } catch {
+            // Fail closed for classic children without discarding confirmed roster matches.
+            reported = null;
+          }
         }
         return reported;
       };
@@ -1650,8 +1662,9 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
           // Swarm workers report board notices into the coordinator inbox while still active;
           // live roster state in members.json takes precedence over historical inbox entries.
           if (swarmMember.killed || swarmMember.parked || swarmMember.stopped) continue;
-        } else if ((await getReported()).has(childId)) {
-          continue;
+        } else {
+          const reportedIds = await getReported();
+          if (reportedIds === null || reportedIds.has(childId)) continue;
         }
         // `manage_subagents` kill only marks the record; a killed child never reports.
         const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
@@ -1667,7 +1680,13 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
           matchedDirectly = true;
         }
         if (swarmMember !== undefined && matchedDirectly) continue;
-        for (const message of await readInbox(profileRoot, childId)) {
+        let childMessages: ReadonlyArray<ChildMessage>;
+        try {
+          childMessages = await readInbox(profileRoot, childId);
+        } catch {
+          continue;
+        }
+        for (const message of childMessages) {
           const launch = detachedLaunchCall(message, input.rootSessionId);
           if (launch !== undefined && input.toolCallIds.includes(launch.id)) {
             atWork.add(launch.id);
