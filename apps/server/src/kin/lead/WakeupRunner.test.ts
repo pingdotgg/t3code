@@ -5727,6 +5727,80 @@ describe("WakeupRunner", () => {
     },
   );
 
+  it.effect.each([
+    "a miss, then an unmeasured failed copy",
+    "two unmeasured failed copies",
+  ] as const)(
+    "a sent copy with no measured read that then failed counts as a miss (%s)",
+    (scenario) => {
+      const fixture = outsideFixture();
+      let context: KinSessionContext["Service"];
+      let firstRead: number | undefined = 0;
+      let failing = false;
+      return Effect.gen(function* () {
+        const sql = yield* seedCarry;
+        context = yield* KinSessionContext;
+        fixture.use(sql);
+        yield* wake("clean");
+        const [clean] = yield* carryRows;
+        yield* sql`UPDATE kin_wakeups SET context_tokens = 1000 WHERE wakeup_id = ${clean!.wakeupId}`;
+        const queue = yield* KinEventQueue.KinEventQueue;
+        const outside = Effect.fn("test.outside")(function* (id: string) {
+          yield* queue.enqueue(forkEvent(id));
+          yield* Fiber.await(yield* run());
+          return (yield* carryRows).at(-1)!;
+        });
+        const unmeasured = Effect.fn("test.unmeasured")(function* (id: string) {
+          failing = true;
+          firstRead = undefined;
+          const row = yield* outside(id);
+          failing = false;
+          firstRead = 0;
+          assert.include(row, { sent: "fork", status: "failed" });
+          assert.isNotNull(row.lastRequestAt);
+          return row;
+        });
+        if (scenario === "a miss, then an unmeasured failed copy")
+          assert.include(yield* outside("miss-one"), { sent: "fork", missed: 1 });
+        else assert.include(yield* unmeasured("unmeasured-zero"), { missed: 1 });
+        // Sent and never measured, then failed: it may have written the whole history, so it is
+        // a miss, never a hit.
+        assert.include(yield* unmeasured("unmeasured-one"), { missed: 1 });
+        firstRead = 1000;
+        const next = yield* outside("probe");
+        // Two misses in a row: copying pauses.
+        assert.include(next, { sent: "carried", threadId: clean!.threadId, outsideAtBuild: 1 });
+      }).pipe(
+        Effect.provide(
+          harnessWith(
+            {
+              prepare: fixture.prepare,
+              settings: { kinSessionCarry: true, kinSessionFork: true },
+              beforeTurn: ({ threadId }) => readCarryHook(threadId, context).pipe(Effect.asVoid),
+              get failed() {
+                return failing;
+              },
+            },
+            Layer.merge(
+              carryServices(),
+              Layer.effect(
+                KinCacheSessions,
+                KinCacheSessions.pipe(
+                  Effect.map((cache) => ({
+                    ...cache,
+                    recordTurn: ({ threadId }) =>
+                      Effect.succeed(threadId.startsWith(forkPrefix) ? firstRead : undefined),
+                  })),
+                ),
+              ).pipe(Layer.provide(KinCacheSessions.layer)),
+            ),
+          ),
+        ),
+        provideDeterministicTestRuntime,
+      );
+    },
+  );
+
   it.effect("a copy that sent nothing does not break the fork miss streak", () => {
     const fixture = outsideFixture();
     let context: KinSessionContext["Service"];

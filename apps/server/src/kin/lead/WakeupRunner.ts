@@ -1009,11 +1009,15 @@ const make = Effect.gen(function* () {
             AND substr(w.thread_id, 1, ${OWNER_CHAT_THREAD_PREFIX.length}) = ${OWNER_CHAT_THREAD_PREFIX}
           ORDER BY w.started_at DESC, w.wakeup_id DESC LIMIT 1`;
         if (parent !== undefined)
-          yield* recordCopyRequest(parent, {
-            wakeupId: row.wakeupId,
-            startedAt: DateTime.toEpochMillis(last.startedAt),
-            lastRequestAt,
-          }).pipe(provideSql);
+          yield* recordCopyRequest(
+            parent,
+            {
+              wakeupId: row.wakeupId,
+              startedAt: DateTime.toEpochMillis(last.startedAt),
+              lastRequestAt,
+            },
+            threadId,
+          ).pipe(provideSql);
       }
       const { now, wallNow } = yield* carryClocks;
       const lastRequestKinAt = lastRequestAt === null ? null : now - (wallNow - lastRequestAt);
@@ -1130,8 +1134,7 @@ const make = Effect.gen(function* () {
       const written = tokens((usage) => usage.cacheCreationTokens);
       const previousContext = shadow?.previousContext;
       // A copy whose request went out is a hit or a miss by its first read, whatever came after.
-      const sentCopy =
-        shadow?.sent === "fork" && firstForkRead !== undefined && lastRequestAt !== null;
+      const sentCopy = shadow?.sent === "fork" && lastRequestAt !== null;
       if (
         (completed || sentCopy) &&
         (shadow?.sent === "carried" || shadow?.sent === "fork") &&
@@ -1142,7 +1145,11 @@ const make = Effect.gen(function* () {
         const missed =
           shadow.sent === "fork" && firstForkRead !== undefined
             ? firstForkRead < previousContext / 2
-            : growth !== null && written - Math.max(growth, 0) >= previousContext / 2;
+            : shadow.sent === "fork" && !completed
+              ? // Sent, never measured, then failed: it may have written the whole history, so it
+                // counts as a miss and two of them pause copying.
+                true
+              : growth !== null && written - Math.max(growth, 0) >= previousContext / 2;
         if (missed) {
           yield* sql`UPDATE kin_wakeups SET carry_json = json_set(carry_json, '$.missed', json('true'))
             WHERE org_id = ${row.orgId} AND wakeup_id = ${row.wakeupId}`;
