@@ -6,6 +6,8 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import { passiveAsk } from "../../apps/server/src/kin/lead/passiveAsk.ts";
+
 import { agentOf, database, describeResult, personIdOf, rpcAs, runTurn } from "./actors.ts";
 import { type Instance, ORG, OWNER_PERSON, readSeed, serverCli, sleep } from "./instance.ts";
 import { type RpcConnection, VerifyError } from "./rpc.ts";
@@ -49,14 +51,47 @@ const LONG = `Here is where the Lumen Grove booking app stands.
  */
 const nextMinute = () => sleep(60_000 - (Date.now() % 60_000) + 1000);
 
-/** One scripted turn, waited out: a turn's card posts before its reply, which must land first. */
-async function turn(instance: Instance, input: Parameters<typeof runTurn>[1]) {
-  await nextMinute();
-  const results = await runTurn(instance, input);
+type TurnResult = Awaited<ReturnType<typeof runTurn>>[number];
+type Calls = Parameters<typeof runTurn>[1]["calls"];
+
+function checkResults(results: ReadonlyArray<TurnResult>) {
   for (const result of results) {
     const line = describeResult(result);
     if (!/^[^:]+: ok/.test(line)) throw new VerifyError(`lookbook seed: ${line}`);
   }
+}
+
+/** One scripted turn, waited out: a turn's card posts before its reply, which must land first. */
+async function turn(instance: Instance, input: Parameters<typeof runTurn>[1]) {
+  await nextMinute();
+  const results = await runTurn(instance, input);
+  checkResults(results);
+  await lookbookSettle(instance);
+  return results;
+}
+
+async function checkInTurn(
+  instance: Instance,
+  owner: RpcConnection,
+  scheduleId: string,
+  calls: Calls,
+) {
+  await nextMinute();
+  const turns = NodePath.join(instance.meta, "turns");
+  NodeFS.mkdirSync(turns, { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(turns, `${scheduleId}.json`), JSON.stringify({ calls }));
+  await owner.call("kin.checkIns.act", { orgId: ORG, scheduleId, action: "run_now" });
+  const resultPath = NodePath.join(turns, `${scheduleId}.result.json`);
+  const deadline = performance.now() + 120_000;
+  while (!NodeFS.existsSync(resultPath)) {
+    if (performance.now() >= deadline)
+      throw new VerifyError(`lookbook seed: check-in ${scheduleId} did not run`);
+    await sleep(250);
+  }
+  const { results } = JSON.parse(NodeFS.readFileSync(resultPath, "utf8")) as {
+    results: Array<TurnResult>;
+  };
+  checkResults(results);
   await lookbookSettle(instance);
   return results;
 }
@@ -76,8 +111,8 @@ export async function lookbookSettle(instance: Instance, quietMs = 12_000, timeo
       const row = db
         .prepare(
           `SELECT (SELECT COUNT(*) FROM kin_wakeups WHERE status = 'running')
-              + (SELECT COUNT(*) FROM kin_events WHERE state = 'queued'
-                  AND COALESCE(not_before, 0) <= ?) AS working,
+              + (SELECT COUNT(*) FROM kin_events e WHERE state = 'queued'
+                  AND NOT ${passiveAsk("e")} AND COALESCE(not_before, 0) <= ?) AS working,
             (SELECT COUNT(*) FROM kin_messages) AS messages`,
         )
         .get(Date.now() + 5 * 60_000) as { working: number; messages: number };
@@ -111,28 +146,28 @@ export async function lookbookTurns(instance: Instance) {
     })) as { checkIns: ReadonlyArray<{ scheduleId: string; title: string }> };
     const scheduleId = saved.checkIns.find((one) => one.title === "Morning brief")?.scheduleId;
     if (scheduleId === undefined) throw new VerifyError("lookbook seed: the check-in wasn't saved");
+    const [sent] = await checkInTurn(instance, owner, scheduleId, [
+      { name: "kin_send", arguments: { level: "now", text: LOOKBOOK_BRIEF } },
+    ]);
+    const response = sent?.response as
+      | { result?: { structuredContent?: { sent?: boolean; messageId?: string } } }
+      | undefined;
+    const posted = response?.result?.structuredContent;
+    if (posted?.sent !== true || posted.messageId === undefined)
+      throw new VerifyError("lookbook seed: the brief was not sent");
     const db = database(instance);
     try {
-      const replies = () =>
-        (
-          db
-            .prepare(
-              "SELECT COUNT(*) AS n FROM kin_messages WHERE chat_id = ? AND author_kind = 'agent'",
-            )
-            .get(chiefChat) as { n: number }
-        ).n;
-      const before = replies();
-      NodeFS.writeFileSync(NodePath.join(instance.meta, "checkin-reply.md"), LOOKBOOK_BRIEF);
-      await nextMinute();
-      await owner.call("kin.checkIns.act", { orgId: ORG, scheduleId, action: "run_now" });
-      for (let waited = 0; replies() === before; waited += 250) {
-        if (waited > 120_000) throw new VerifyError("lookbook seed: the brief never posted");
-        await sleep(250);
-      }
+      const brief = db
+        .prepare(
+          `SELECT 1 FROM kin_messages WHERE chat_id = ? AND message_id = ?
+            AND author_kind = 'agent' AND form = 'brief' AND status = 'posted'`,
+        )
+        .get(chiefChat, posted.messageId);
+      if (brief === undefined)
+        throw new VerifyError("lookbook seed: the send did not post a brief");
     } finally {
       db.close();
     }
-    await lookbookSettle(instance);
     await turn(instance, {
       agent: "chief",
       person: "owner",
@@ -322,8 +357,6 @@ export function lookbookImport(instance: Instance) {
     );
 }
 
-type TurnResult = Awaited<ReturnType<typeof runTurn>>[number];
-
 function askIdOf(result: TurnResult | undefined): string {
   const response = result?.response as {
     result?: { structuredContent?: { askId?: string }; content?: ReadonlyArray<{ text?: string }> };
@@ -352,7 +385,7 @@ async function answerAsk(owner: RpcConnection, askId: string, clientActionId: st
 
 /**
  * A money proposal is the one ask addressed to the owner level, and only in a turn no person
- * asked for: Finance's check-in, run now, calls `money_propose` from `turns/checkin.json`.
+ * asked for: Finance's check-in, run now, calls `money_propose`.
  */
 async function ownerLevelAsk(instance: Instance, owner: RpcConnection) {
   const finance = agentOf(instance, "finance");
@@ -376,35 +409,15 @@ async function ownerLevelAsk(instance: Instance, owner: RpcConnection) {
     })) as { checkIns: ReadonlyArray<{ scheduleId: string; title: string }> };
     const scheduleId = saved.checkIns.find((one) => one.title === "Bills to record")?.scheduleId;
     if (scheduleId === undefined) throw new VerifyError("lookbook seed: the check-in wasn't saved");
-    const turns = NodePath.join(instance.meta, "turns");
-    NodeFS.mkdirSync(turns, { recursive: true });
-    NodeFS.writeFileSync(
-      NodePath.join(turns, "checkin.json"),
-      JSON.stringify({
-        calls: [{ name: "money_propose", arguments: { kind: "record_bill", target: bill.key } }],
-        reply: "One bill for an owner to record.",
-      }),
-    );
-    await nextMinute();
-    await owner.call("kin.checkIns.act", { orgId: ORG, scheduleId, action: "run_now" });
-    const asked = () =>
-      (
-        db
-          .prepare(
-            "SELECT COUNT(*) AS n FROM kin_asks WHERE org_id = ? AND recipient = 'owner_level'",
-          )
-          .get(ORG) as { n: number }
-      ).n;
-    const result = NodePath.join(turns, "checkin.result.json");
-    for (let waited = 0; asked() === 0; waited += 250) {
-      if (waited > 120_000 || (NodeFS.existsSync(result) && waited > 5_000))
-        throw new VerifyError(
-          `lookbook seed: no owner-level ask${NodeFS.existsSync(result) ? `: ${NodeFS.readFileSync(result, "utf8").slice(0, 300)}` : ""}`,
-        );
-      await sleep(250);
-    }
+    await checkInTurn(instance, owner, scheduleId, [
+      { name: "money_propose", arguments: { kind: "record_bill", target: bill.key } },
+      { name: "kin_skip", arguments: {} },
+    ]);
+    const ask = db
+      .prepare("SELECT 1 FROM kin_asks WHERE org_id = ? AND recipient = 'owner_level'")
+      .get(ORG);
+    if (ask === undefined) throw new VerifyError("lookbook seed: no owner-level ask");
   } finally {
     db.close();
   }
-  await lookbookSettle(instance);
 }
