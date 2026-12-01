@@ -1124,6 +1124,7 @@ export const OrchestrationV2Subagent = Schema.Struct({
   progress: Schema.optional(Schema.String),
   workflow: Schema.optional(OrchestrationV2SubagentWorkflow),
   result: Schema.NullOr(Schema.String),
+  resultRunId: Schema.optional(RunId),
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
   updatedAt: Schema.DateTimeUtc,
@@ -3931,6 +3932,7 @@ export const OrchestrationV2Command = Schema.Union([
     parentThreadId: ThreadId,
     taskId: NodeId,
     observedByRunId: Schema.NullOr(RunId),
+    expectedResultRunId: Schema.optional(Schema.NullOr(RunId)),
   }),
   Schema.Struct({
     type: Schema.Literal("delegated_task.completion-delivery.dispose"),

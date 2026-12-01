@@ -342,6 +342,7 @@ export const layer = Layer.effectDiscard(
               }
             }),
           ),
+          Effect.ensuring(request.onDispatchSettled?.() ?? Effect.void),
           // A dispatch can wait on its parent's lock, so only its own thread's later requests queue behind it.
           (handled) => continuations.run(request.threadId, handled),
         ),

@@ -536,18 +536,34 @@ describe("ProviderContinuationService", () => {
     });
   });
 
-  it.effect("dispatches a current request exactly once", () => {
+  it.effect("dispatches command ownership before releasing the background work", () => {
     return Effect.gen(function* () {
       const dispatched = yield* Queue.unbounded<unknown>();
+      const settled = yield* Deferred.make<void>();
+      const runId = RunId.make("run-provider-continuation-command");
       yield* Effect.gen(function* () {
         const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-        yield* requests.offer(request());
-        yield* Queue.take(dispatched);
-        yield* Effect.yieldNow;
+        yield* requests.offer({
+          ...request(),
+          backgroundCompletionRunIds: [runId, null],
+          onDispatchSettled: () => Deferred.succeed(settled, undefined).pipe(Effect.asVoid),
+        });
+        assert.deepInclude(yield* Queue.take(dispatched), {
+          type: "message.dispatch",
+          backgroundCompletionRunIds: [runId, null],
+        });
+        yield* Deferred.await(settled);
         assert.isTrue(Option.isNone(yield* Queue.poll(dispatched)));
       }).pipe(
         Effect.provide(
-          layerTest({ dispatched, getThreadRecords: () => Effect.succeed(projection) }),
+          layerTest({
+            dispatched,
+            getThreadRecords: () => Effect.succeed(projection),
+            beforeDispatch: () =>
+              Effect.gen(function* () {
+                assert.isFalse(yield* Deferred.isDone(settled));
+              }),
+          }),
         ),
         Effect.scoped,
       );

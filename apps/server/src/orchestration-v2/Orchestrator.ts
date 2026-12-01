@@ -3879,7 +3879,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? "acknowledged"
         : "disposed";
     // A read of an earlier result can race a completion wake reopening the task.
-    if (state === "acknowledged" && !isTerminalDelegatedTaskStatus(task.status)) return;
+    if (
+      command.type === "delegated_task.completion-delivery.acknowledge" &&
+      (!isTerminalDelegatedTaskStatus(task.status) ||
+        (command.expectedResultRunId !== undefined &&
+          command.expectedResultRunId !== (task.resultRunId ?? null)))
+    )
+      return;
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     const {
@@ -10603,22 +10609,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       notification === undefined
         ? undefined
         : yield* Effect.gen(function* () {
-            const runIds = [...new Set(completionRunIds?.filter((id) => id !== null))];
-            if (runIds.length > 0) {
+            if (completionRunIds !== undefined) {
+              const runIds = [...new Set(completionRunIds.filter((id) => id !== null))];
+              if (runIds.length === 0) return undefined;
               const { runs } = yield* projectionStore
                 .getThreadRecords(command.threadId, ["runs"], { runIds })
                 .pipe(mapDispatchError(command));
-              const taskIds = new Set(
-                runs.flatMap((owner) =>
-                  owner.providerInstanceId === run.providerInstanceId &&
-                  owner.delegatedTaskId !== undefined
-                    ? [owner.delegatedTaskId]
-                    : [],
-                ),
-              );
-              if (taskIds.size > 1) return undefined;
-              const [id] = taskIds;
-              if (id !== undefined) return { id, attributed: true };
+              const id = runs[0]?.delegatedTaskId;
+              if (
+                id !== undefined &&
+                runs.length === runIds.length &&
+                runs.every(
+                  (owner) =>
+                    owner.providerInstanceId === run.providerInstanceId &&
+                    owner.delegatedTaskId === id,
+                )
+              )
+                return { id, attributed: true };
+              return undefined;
             }
             const records = yield* projectionStore
               .getThreadRecords(command.threadId, ["runs", "providerThreads"])
@@ -16175,6 +16183,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerThreadId: childRun.providerThreadId,
         status: terminalStatus,
         result: result.text,
+        resultRunId: childRun.id,
         completedAt: now,
         updatedAt: now,
         // The cancelling parent gets no wake, and the task records the run it settled from.
@@ -17260,7 +17269,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Effect.filterOrFail(
         (planned) =>
           planned.events.length > 0 ||
-          isUnobservedAcknowledgement(command) ||
+          command.type === "delegated_task.completion-delivery.acknowledge" ||
           command.type === "thread.background-work.settle" ||
           // A stale visit changes no read state.
           command.type === "thread.visit" ||

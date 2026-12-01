@@ -2146,6 +2146,7 @@ const make = Effect.gen(function* () {
           parentThreadId: scope.thread.threadId,
           taskId,
           observedByRunId: observingRun?.id ?? null,
+          expectedResultRunId: task.resultRunId ?? null,
         })
         .pipe(
           Effect.mapError((error) =>
@@ -2265,6 +2266,7 @@ const make = Effect.gen(function* () {
           parentThreadId: scope.thread.threadId,
           taskId: task.id,
           observedByRunId: observingRun?.id ?? null,
+          expectedResultRunId: task.resultRunId ?? null,
         })
         .pipe(
           Effect.mapError((error) =>

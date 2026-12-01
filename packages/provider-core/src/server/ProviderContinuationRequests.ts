@@ -32,6 +32,7 @@ export interface ProviderContinuationRequest {
     effect: Effect.Effect<A, E, R>,
   ) => Effect.Effect<Option.Option<A>, E, R>;
   readonly clearIfCurrent?: () => Effect.Effect<void>;
+  readonly onDispatchSettled?: () => Effect.Effect<void>;
   /** Called when the run this request dispatched ends without starting, such as a cancelled queued run. */
   readonly onRunEndedWithoutStarting?: () => Effect.Effect<void>;
 }
@@ -41,7 +42,10 @@ export class ProviderContinuationRequests extends Context.Reference<{
   readonly offer: (request: ProviderContinuationRequest) => Effect.Effect<void>;
   readonly take: Effect.Effect<ProviderContinuationRequest>;
 }>("@t3tools/provider-core/server/ProviderContinuationRequests", {
-  defaultValue: () => ({ offer: () => Effect.void, take: Effect.never }),
+  defaultValue: () => ({
+    offer: (request) => request.onDispatchSettled?.() ?? Effect.void,
+    take: Effect.never,
+  }),
 }) {}
 
 export const layer = Layer.effect(

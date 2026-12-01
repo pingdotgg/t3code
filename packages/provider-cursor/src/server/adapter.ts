@@ -1170,6 +1170,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             readonly command: string;
             readonly stop: () => void;
             awaited: boolean;
+            settling?: boolean;
           }
         >();
         // Runs a Stop ended; a shell they started that is reported only afterwards is stopped too.
@@ -1278,11 +1279,14 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             return yield* publishBackgroundShells(providerThreadId);
           }
           const started = backgroundShells.get(shell.id);
-          if (started === undefined) return;
-          backgroundShells.delete(shell.id);
-          yield* publishBackgroundShells(providerThreadId);
+          if (started === undefined || started.settling === true) return;
+          const release = Effect.fnUntraced(function* () {
+            if (backgroundShells.get(shell.id) !== started) return;
+            backgroundShells.delete(shell.id);
+            yield* publishBackgroundShells(providerThreadId);
+          });
           // Nobody waits to hear about a shell the agent or a Stop killed.
-          if (shell.stopped) return;
+          if (shell.stopped) return yield* release();
           // The run that started it is still working, so the agent can read the result itself.
           const turn = yield* Ref.get(activeTurn);
           if (
@@ -1291,8 +1295,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             !turn.turnEnded &&
             turn.input.runId === started.runId
           ) {
-            return;
+            return yield* release();
           }
+          const holdsFollowup =
+            started.awaited && turnInput.appThread.lineage.relationshipToParent === "subagent";
+          if (holdsFollowup) started.settling = true;
+          else yield* release();
           const generation = wakeGeneration;
           yield* continuationRequests.offer({
             threadId: turnInput.threadId,
@@ -1304,6 +1312,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             delivery: "message_text",
             detail: cursorBackgroundShellDetail(shell),
             backgroundCompletionRunIds: [started.runId],
+            ...(holdsFollowup ? { onDispatchSettled: release } : {}),
             notification: {
               ...backgroundWorkNotification([
                 {
@@ -1327,7 +1336,10 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           Effect.sync(() => {
             wakeGeneration += 1;
             for (const shell of backgroundShells.values()) {
-              if (providerThreadId === undefined || shell.providerThreadId === providerThreadId) {
+              if (
+                !shell.settling &&
+                (providerThreadId === undefined || shell.providerThreadId === providerThreadId)
+              ) {
                 shell.stop();
               }
             }
