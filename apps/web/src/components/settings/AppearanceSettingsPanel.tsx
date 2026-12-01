@@ -544,6 +544,33 @@ export function AppearanceSettingsPanel() {
             }
           />
         </AdvancedSettings>
+        <SettingsRow
+          {...searchableSetting("turn-token-usage")}
+          description={gt(
+            "Show output tokens per assistant response, with a full token breakdown on hover.",
+          )}
+          resetAction={
+            settings.showTurnTokenUsage !== DEFAULT_UNIFIED_SETTINGS.showTurnTokenUsage ? (
+              <SettingResetButton
+                ariaLabel={gt("Reset per-turn token usage to default")}
+                onClick={() =>
+                  updateSettings({
+                    showTurnTokenUsage: DEFAULT_UNIFIED_SETTINGS.showTurnTokenUsage,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.showTurnTokenUsage}
+              onCheckedChange={(checked) =>
+                updateSettings({ showTurnTokenUsage: Boolean(checked) })
+              }
+              aria-label={gt("Show per-turn token usage")}
+            />
+          }
+        />
       </SettingsSection>
 
       <TypographySection />

@@ -484,6 +484,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
   },
   {
+    id: "turn-token-usage",
+    title: msg("Per-turn token usage"),
+    to: "/settings/appearance",
+    searchTerms: [msg("tokens output badge assistant message breakdown")],
+  },
+  {
     id: "project-grouping",
     title: msg("Project grouping"),
     to: "/settings/general",

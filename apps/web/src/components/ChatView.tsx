@@ -150,7 +150,7 @@ import {
 import { BackgroundThreadContext } from "./chat/backgroundThread";
 import { WorkspaceMutationIdContext } from "./chat/ChatMarkdownMedia";
 import { TurnTokenStatsByIdContext } from "./chat/TurnTokenStatsBadge";
-import { buildTurnTokenStatsById } from "../lib/turnTokenStats";
+import { buildTurnTokenStatsById, type TurnTokenStats } from "../lib/turnTokenStats";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   assistantCitationFromLocation,
@@ -436,6 +436,7 @@ import {
 } from "./ChatView.logic";
 
 const EMPTY_PROVIDERS: ServerProvider[] = [];
+const EMPTY_TURN_TOKEN_STATS: ReadonlyMap<string, TurnTokenStats> = new Map();
 const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
   "preparing",
   "queued",
@@ -604,8 +605,6 @@ export default function ChatView(props: ChatViewProps) {
     serverProjection,
     activeProviderThread,
   );
-  // Per-turn token reports, keyed by provider turn id, for the assistant meta footer.
-  const turnTokenStatsById = buildTurnTokenStatsById(serverProjection?.providerTurns ?? []);
   const serverVisibleTurnItems = useQuietThreadVisibleTurnItems(routeThreadDetailRef);
   const serverThreadHistory = useThreadHistory(routeThreadDetailRef);
   const threadHistoryControls = (() => {
@@ -638,6 +637,11 @@ export default function ChatView(props: ChatViewProps) {
     return ids;
   })();
   const settings = useEnvironmentSettings(environmentId);
+  // Per-turn token reports, keyed by provider turn id, for the assistant meta footer.
+  // An empty map hides the badge entirely when the setting is off.
+  const turnTokenStatsById = settings.showTurnTokenUsage
+    ? buildTurnTokenStatsById(serverProjection?.providerTurns ?? [])
+    : EMPTY_TURN_TOKEN_STATS;
   const clientSettingsHydrated = useClientSettingsHydrated();
   const timestampFormat = settings.timestampFormat;
   const navigate = useNavigate();

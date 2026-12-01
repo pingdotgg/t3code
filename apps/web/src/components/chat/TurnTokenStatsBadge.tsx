@@ -1,9 +1,9 @@
 import { createContext } from "react";
+import { msg, useGT, useMessages } from "gt-react";
 
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   compactTokens,
-  formatTurnTokenStats,
   hasNoTurnUsage,
   type TurnTokenSegmentTone,
   type TurnTokenStats,
@@ -11,7 +11,6 @@ import {
   turnTokenTotal,
 } from "../../lib/turnTokenStats";
 
-// oxlint-disable t3code/no-untranslated-copy -- technical metric labels, not localized UI copy
 /** Provided by ChatView; keyed by OrchestrationV2ProviderTurn.id. */
 export const TurnTokenStatsByIdContext = createContext<ReadonlyMap<string, TurnTokenStats>>(
   new Map<string, TurnTokenStats>(),
@@ -26,8 +25,24 @@ const TONE_CLASS: Record<TurnTokenSegmentTone, string> = {
   subagent: "bg-foreground/40",
 };
 
+const SEGMENT_LABELS: Record<TurnTokenSegmentTone, string> = {
+  cached: msg("Cached"),
+  cacheWrite: msg("Cache write"),
+  input: msg("Input"),
+  reasoning: msg("Reasoning"),
+  output: msg("Output"),
+  subagent: msg("Subagents"),
+};
+
+const STATUS_LABELS = {
+  complete: msg("Complete"),
+  partial: msg("Partial"),
+  unavailable: msg("Unavailable"),
+} as const;
+
 /** The per-turn footer shown at the end of an assistant response. */
 export function TurnTokenStatsBadge({ stats }: { readonly stats: TurnTokenStats }) {
+  const gt = useGT();
   if (hasNoTurnUsage(stats)) return null;
   return (
     <SharedTooltipTrigger
@@ -35,7 +50,7 @@ export function TurnTokenStatsBadge({ stats }: { readonly stats: TurnTokenStats 
         <span
           data-testid="turn-token-stats"
           data-usage-status={stats.usageStatus}
-          aria-label={formatTurnTokenStats(stats)}
+          aria-label={gt("{count} output tokens", { count: compactTokens(stats.outputTokens) })}
           className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 font-mono text-3xs tabular-nums text-muted-foreground outline-none hover:bg-foreground/5 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         />
       }
@@ -44,15 +59,20 @@ export function TurnTokenStatsBadge({ stats }: { readonly stats: TurnTokenStats 
       className="max-w-none"
     >
       {stats.usageStatus === "partial" ? (
-        <span className="size-1 shrink-0 rounded-full bg-warning" aria-label="partial usage" />
+        <span
+          className="size-1 shrink-0 rounded-full bg-warning"
+          aria-label={gt("Partial usage report")}
+        />
       ) : null}
-      <span>{compactTokens(stats.outputTokens)} out</span>
+      <span>{gt("{count} out", { count: compactTokens(stats.outputTokens) })}</span>
     </SharedTooltipTrigger>
   );
 }
 
 /** Inline width: the popup caps its viewport and sets wrap-anywhere by default. */
 function TurnTokenStatsTooltip({ stats }: { readonly stats: TurnTokenStats }) {
+  const gt = useGT();
+  const m = useMessages();
   const segments = turnTokenSegments(stats);
   const total = turnTokenTotal(stats);
   return (
@@ -61,9 +81,9 @@ function TurnTokenStatsTooltip({ stats }: { readonly stats: TurnTokenStats }) {
       className="flex flex-col gap-2.5 p-1 font-sans text-xs"
     >
       <div className="flex items-center justify-between gap-3">
-        <span className="shrink-0 text-xs font-medium text-foreground">Turn usage</span>
+        <span className="shrink-0 text-xs font-medium text-foreground">{gt("Turn usage")}</span>
         <span className="shrink-0 rounded-full bg-foreground/10 px-1.5 py-0.5 text-2xs text-muted-foreground">
-          {stats.usageStatus}
+          {m(STATUS_LABELS[stats.usageStatus])}
         </span>
       </div>
 
@@ -71,7 +91,9 @@ function TurnTokenStatsTooltip({ stats }: { readonly stats: TurnTokenStats }) {
         <span className="shrink-0 font-mono text-xl font-semibold tabular-nums text-foreground">
           {compactTokens(total)}
         </span>
-        <span className="whitespace-nowrap text-2xs text-muted-foreground">tokens this turn</span>
+        <span className="whitespace-nowrap text-2xs text-muted-foreground">
+          {gt("tokens this turn")}
+        </span>
       </div>
 
       {total > 0 ? (
@@ -95,7 +117,7 @@ function TurnTokenStatsTooltip({ stats }: { readonly stats: TurnTokenStats }) {
             >
               <div className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
                 <span className={`size-1.5 shrink-0 rounded-full ${TONE_CLASS[segment.tone]}`} />
-                <span className="truncate">{segment.label}</span>
+                <span className="truncate">{m(SEGMENT_LABELS[segment.tone])}</span>
               </div>
               <div className="mt-0.5 whitespace-nowrap font-mono text-xs tabular-nums text-foreground">
                 {segment.value.toLocaleString("en-US")}
@@ -107,11 +129,10 @@ function TurnTokenStatsTooltip({ stats }: { readonly stats: TurnTokenStats }) {
 
       {stats.model ? (
         <div className="flex min-w-0 items-center justify-between gap-3 text-2xs text-muted-foreground">
-          <span className="shrink-0">Model</span>
+          <span className="shrink-0">{gt("Model")}</span>
           <span className="min-w-0 truncate font-mono text-foreground">{stats.model}</span>
         </div>
       ) : null}
     </div>
   );
 }
-// oxlint-enable t3code/no-untranslated-copy

@@ -13287,5 +13287,20 @@
   "38785e57e9d383b9": "Lägg till projekt och flytta",
   "47d674b1232b75b5": "{count, plural, =1 {Sökte efter pull requests} other {Sökte efter pull requests {count} gånger}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Försökte söka efter pull requests} other {Försökte söka efter pull requests {count} gånger}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Söker efter pull requests} completed {Sökte efter pull requests} failed {Det gick inte att söka efter pull requests} declined {Sökning efter pull requests nekades} stopped {Sökning efter pull requests stoppades} other {Söker efter pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Söker efter pull requests} completed {Sökte efter pull requests} failed {Det gick inte att söka efter pull requests} declined {Sökning efter pull requests nekades} stopped {Sökning efter pull requests stoppades} other {Söker efter pull requests}}",
+  "a6db9881784e85d0": "Cached",
+  "393d7bfc71efec5c": "Reasoning",
+  "b404539547dae339": "Subagents",
+  "1e84707a889198a0": "Complete",
+  "89fea43c0935af88": "Partial",
+  "42ee26987b45661a": "{count} output tokens",
+  "636696ea22843b37": "Partial usage report",
+  "711e7d24a34be569": "{count} out",
+  "23687e029a8c0818": "Turn usage",
+  "00819d9a8358d499": "tokens this turn",
+  "cddafc19e64fbbad": "Show output tokens per assistant response, with a full token breakdown on hover.",
+  "3379636fc2e96f55": "Reset per-turn token usage to default",
+  "2526bec275dbba8b": "Show per-turn token usage",
+  "25508aec30caee26": "Per-turn token usage",
+  "b04d48e4d7c67ecf": "tokens output badge assistant message breakdown"
 }
