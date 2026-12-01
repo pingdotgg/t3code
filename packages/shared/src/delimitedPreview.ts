@@ -108,13 +108,13 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
     hasContent = false;
     commas = 0;
     semicolons = 0;
+    if (!content) return;
     if (inHeader) {
       inHeader = false;
       headerCommas = recordCommas;
       headerSemicolons = recordSemicolons;
       return headerSemicolons === 0 ? "," : undefined;
     }
-    if (!content) return;
     dataRecords++;
     if (recordSemicolons !== headerSemicolons) return ",";
     if (headerCommas === 0 || recordCommas !== headerCommas) return ";";

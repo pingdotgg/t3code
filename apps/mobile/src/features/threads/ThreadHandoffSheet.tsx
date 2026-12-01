@@ -68,14 +68,14 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
   };
 
   const options = targets.data?.options ?? [];
-  const needsProject = options.some(
-    (option) => option.environmentId === picked && option.projectSelectionRequired,
-  );
+  const chosen = options.find((option) => option.environmentId === picked);
+  const needsProject = chosen?.projectSelectionRequired === true;
   const project = useHandoffProject(
     { environmentId, threadId },
     picked,
     needsProject,
     starting !== null || outboxWaiting,
+    chosen?.projectChoices,
   );
   const content = (
     <ScrollView

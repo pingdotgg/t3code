@@ -1143,6 +1143,42 @@ it.effect("resumed the other way round, the lock goes first and the other run af
   ),
 );
 
+it.effect("resumed runs show queue positions in the order they get their places back", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const { ask, pause, resume, leave } = yield* pools(["a", "b", "blocker"]);
+      for (const [runId, name, size, pool] of [
+        ["a", "first", 1, "first"],
+        ["b", "shared", 2, "shared"],
+        ["a", "shared", 2, "shared"],
+      ] as const) {
+        yield* store.stepStarted(runId, name, "queue");
+        assert.isTrue(yield* ask(runId, name, size, pool));
+        yield* store.stepEnded(runId, name, "completed", null);
+      }
+      yield* pause("a");
+      yield* pause("b");
+      assert.isTrue(yield* ask("blocker", "shared", 1, "shared"));
+      assert.deepStrictEqual(yield* resume("a"), []);
+      assert.deepStrictEqual(yield* resume("b"), []);
+      const ahead = (runId: string) =>
+        Effect.map(store.steps(runId), (steps) =>
+          steps.map((step) => `${runId}/${step.name}:${Number(step.ahead)}`),
+        );
+      assert.deepStrictEqual(
+        [...(yield* ahead("a")), ...(yield* ahead("b"))],
+        ["a/first:0", "a/shared:0", "b/shared:1"],
+      );
+      assert.deepStrictEqual(yield* leave("blocker", "shared"), [
+        "a/first",
+        "a/shared",
+        "b/shared",
+      ]);
+    }),
+  ),
+);
+
 it.effect("a resumed run takes back every place it had or none, ahead of whoever is queued", () =>
   withStore(
     Effect.gen(function* () {
