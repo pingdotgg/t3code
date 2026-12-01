@@ -14,7 +14,6 @@ it.live.each([
   "too-many-files",
   "script-failed",
   "outside-checkout",
-  "outside-symlink",
   "directory",
   "binary",
   "invalid-utf8",
@@ -42,11 +41,6 @@ it.live.each([
       case "outside-checkout":
         script = 'console.log(JSON.stringify(["../context.txt"]));';
         break;
-      case "outside-symlink": {
-        const outside = yield* fs.makeTempFileScoped();
-        yield* fs.symlink(outside, path.join(cwd, "context.txt"));
-        break;
-      }
       case "directory":
         yield* fs.makeDirectory(path.join(cwd, "context.txt"));
         break;
@@ -80,4 +74,60 @@ it.live.each([
       ),
     ),
   ),
+);
+
+it.live.each(["file", "directory"] as const)(
+  "reads explicitly selected SQL context through a shared %s symlink",
+  (kind) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mr-context-" });
+      const shared = yield* fs.makeTempDirectoryScoped({ prefix: "t3-shared-sql-" });
+      yield* fs.makeDirectory(path.join(cwd, ".t3code"));
+      yield* fs.makeDirectory(path.join(cwd, "daten"));
+      const content = "ALTER TABLE results ADD notification_id INT;\n";
+      yield* fs.writeFileString(path.join(shared, "feature_context.sql"), content);
+      if (kind === "directory") {
+        yield* fs.symlink(shared, path.join(cwd, "daten/sql"));
+      } else {
+        yield* fs.makeDirectory(path.join(cwd, "daten/sql"));
+        yield* fs.symlink(
+          path.join(shared, "feature_context.sql"),
+          path.join(cwd, "daten/sql/feature_context.sql"),
+        );
+      }
+      yield* fs.writeFileString(
+        path.join(cwd, ".t3code/vcs.json"),
+        JSON.stringify({
+          hooks: {
+            changeRequestContext: [
+              "node",
+              "-e",
+              'console.log(JSON.stringify([`daten/sql/${process.env.T3_HEAD_BRANCH.replace(/[^A-Za-z0-9._-]/g, "_")}.sql`, "daten/sql/missing.sql"]));',
+            ],
+          },
+        }),
+      );
+      const result = yield* readChangeRequestContext({
+        cwd,
+        headBranch: "feature/context",
+        baseBranch: "main",
+      });
+      expect(result).toEqual([
+        { path: "daten/sql/feature_context.sql", content },
+        { path: "daten/sql/missing.sql", content: null },
+      ]);
+      expect(
+        yield* fs.readLink(
+          path.join(cwd, kind === "directory" ? "daten/sql" : "daten/sql/feature_context.sql"),
+        ),
+      ).toBe(kind === "directory" ? shared : path.join(shared, "feature_context.sql"));
+    }).pipe(
+      Effect.provide(
+        Layer.merge(VcsProcess.layer, VcsProjectConfig.layer).pipe(
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    ),
 );

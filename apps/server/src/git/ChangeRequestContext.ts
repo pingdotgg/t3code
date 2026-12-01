@@ -49,7 +49,6 @@ export const readChangeRequestContext = Effect.fn("GitManager.readChangeRequestC
     if (result.stdoutTruncated || result.stdoutInvalidUtf8)
       return yield* fail(`${SCRIPT} must print a JSON array of at most 16 file paths (16 KB).`);
     const paths = yield* decodePaths(result.stdout);
-    const root = yield* fs.realPath(input.cwd);
     const files: Array<{ path: string; content: string | null }> = [];
     let bytes = 0;
     for (const file of new Set(paths)) {
@@ -72,13 +71,7 @@ export const readChangeRequestContext = Effect.fn("GitManager.readChangeRequestC
         files.push({ path: file, content: null });
         continue;
       }
-      const resolvedRelative = path.relative(root, resolved);
-      if (
-        path.isAbsolute(resolvedRelative) ||
-        resolvedRelative === ".." ||
-        resolvedRelative.startsWith(`..${path.sep}`)
-      )
-        return yield* fail(`${SCRIPT} selected a symlink pointing outside the checkout.`);
+      // The configured hook explicitly selects context and may use shared symlinked directories.
       const info = yield* fs.stat(resolved);
       if (info.type !== "File" || bytes + Number(info.size) > MAX_CONTEXT_BYTES)
         return yield* fail(`${SCRIPT} must select text files totaling at most 128 KB.`);

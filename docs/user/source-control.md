@@ -152,11 +152,11 @@ how to include them, such as copying the SQL into the template's SQL section. A 
 marked as missing; returning `[]` supplies no extra context. Paths are literal, so any discovery or
 conditional selection belongs in the script.
 
-The command has 30 seconds and can select at most 16 UTF-8 text files totaling 128 KB. Files and
-symlink targets must stay inside the checkout. Script errors, invalid output, unreadable files, and
-oversized context stop generation instead of silently dropping content. Selected files are read
-from the current checkout, even when regenerating a description for another branch. The configured
-command must be available on the environment; this example requires Node.js on PATH. An external
+The command has 30 seconds and can select at most 16 UTF-8 text files totaling 128 KB. Selected
+paths must be checkout-relative; symlinks may point to shared files or directories outside the
+checkout. Script errors, invalid output, unreadable files, and oversized context stop generation
+instead of silently dropping content. Selected files are read from the current checkout, even when
+regenerating a description for another branch. The configured command must be available on the environment; this example requires Node.js on PATH. An external
 script is also possible, for example `["python3", ".t3code/mr-context.py"]`.
 
 ### Run Git actions from an agent
