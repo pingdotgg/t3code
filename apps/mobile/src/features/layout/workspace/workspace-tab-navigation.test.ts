@@ -154,6 +154,44 @@ describe("opening a workspace tab", () => {
     expect(back.routes.at(-1)).toMatchObject({ key: "thread", params: thread.params });
   });
 
+  it("reopens the issue the Issues tab showed beside its list, and the list alone without columns", () => {
+    const issue = {
+      key: "issue-route",
+      name: "Issue",
+      params: {
+        environmentId: "env",
+        projectId: "project",
+        tracker: "github",
+        scope: "o/r",
+        issueKey: "42",
+      },
+    };
+    const iosColumns = {
+      columns: workspaceTabColumns("ios", "issues", true),
+      check: available,
+    };
+    let selections = workspaceSelectionsIn([home, issue], {});
+    const away = workspaceTabNavigationState(
+      { routes: [home, issue] },
+      "threads",
+      selections,
+      iosColumns,
+    );
+    selections = workspaceSelectionsIn(away.routes, selections);
+    const back = workspaceTabNavigationState(away, "issues", selections, iosColumns);
+    expect(names(back)).toEqual(["Home", "Issue"]);
+    expect(back.routes.at(-1)).toMatchObject({ key: "issue-route", params: issue.params });
+    expect(workspaceTabPage(away, "issues", selections, iosColumns)?.key).toBe("issue-route");
+    expect(
+      names(
+        workspaceTabNavigationState(away, "issues", selections, {
+          columns: false,
+          check: available,
+        }),
+      ),
+    ).toEqual(["Home"]);
+  });
+
   it("reopens a draft the tab showed after its last chat, until another chat opens", () => {
     const columns = { columns: true, check: available };
     const draft = { key: "draft", name: "Thread", params: { draft: { requestId: "r" } } };
