@@ -22,6 +22,7 @@ import { kinSectionNamed } from "./kinShell.ts";
 import { kinWorkDayOfTime, kinWorkDueLabel, type KinWorkNames } from "./kinWork.ts";
 import {
   kinDraftShowsNoBalance,
+  kinRecordOwes,
   kinInvoiceBankText,
   kinMoneyDraft,
   kinMoneyText,
@@ -507,7 +508,7 @@ export interface KinInvoiceView {
   readonly credited: string | null;
   /** TDS the client deducted, when there is any: not part of what was received. */
   readonly tdsDeducted: string | null;
-  /** Null on a void invoice, and on a draft nothing came in on: nothing is due on it. */
+  /** Null where nothing is due: a void invoice, a Draft, a Paid invoice with a balance left. */
   readonly balance: string | null;
   readonly settled: boolean;
   /** Remaining balance on an issued open invoice, for the credit-note form; null otherwise. */
@@ -599,7 +600,11 @@ export function kinInvoiceView(
     received: received === null || owesNothing ? null : kinMoneyText(received, true),
     credited: credited === null || owesNothing ? null : kinMoneyText(credited, true),
     tdsDeducted: tds === null ? null : kinMoneyText(tds, true),
-    balance: owesNothing || item.balance === undefined ? null : kinMoneyText(item.balance, true),
+    // A balance left on what owes nothing (a Draft, a Paid invoice) is not due; the raw one stays.
+    balance:
+      owesNothing || item.balance === undefined || (item.balance.minor > 0 && !kinRecordOwes(item))
+        ? null
+        : kinMoneyText(item.balance, true),
     settled: item.balance?.minor === 0,
     creditNoteMax,
     creditOffer,

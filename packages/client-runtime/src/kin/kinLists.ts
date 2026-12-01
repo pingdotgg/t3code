@@ -113,6 +113,15 @@ export const kinDraftShowsNoBalance = (
   item.amount !== undefined &&
   item.balance.minor >= item.amount.minor;
 
+/**
+ * Whether an entry counts as owed, mirroring the host's `owesIn` that the card and Money home use:
+ * not Paid, not void, and not an Invoices draft. Pinned to it in the server's money test.
+ */
+export const kinRecordOwes = (item: Pick<KinRecord, "list" | "state">) =>
+  item.state !== "done" &&
+  item.state !== "dropped" &&
+  !(item.list === "invoices" && item.state === "open");
+
 /** An issued invoice's line while some of it is owed: never more certain than the bank. */
 export const kinInvoiceBankText = (
   item: Pick<KinRecordDetail, "state" | "bankKnown" | "balance" | "amount">,

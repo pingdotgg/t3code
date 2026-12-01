@@ -361,7 +361,7 @@ const isPreset = (id: string): id is PresetId => (PRESET_IDS as ReadonlyArray<st
 export const isInvoiceDraft = (list: string, state: KinRecordState) =>
   list === "invoices" && state === "open";
 /** Whether an entry in `state` owes its balance: not closed, and not an Invoices draft. */
-export const owesIn = (def: ListDef, state: KinRecordState) =>
+export const owesIn = (def: Pick<ListDef, "id">, state: KinRecordState) =>
   state !== "done" && state !== "dropped" && !isInvoiceDraft(def.id, state);
 /**
  * Where a new entry with no state asked for starts: an invoice is Issued once it has a number or

@@ -13,10 +13,12 @@ import {
   KinCash,
   KinListDefinition,
   KinListField,
+  KinListId,
   type KinNamedFigure,
   KinOrgId,
   KinPersonId,
   KinRecordKey,
+  KinRecordState,
   KinWidgetId,
   KinWritableListFieldType,
   ProviderInstanceId,
@@ -35,6 +37,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import { kinRecordOwes } from "../../../../../packages/client-runtime/src/kin/kinLists.ts";
 import { McpInvocationContext, type McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
 import { HandlersLayer } from "../../mcp/McpToolAccess.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
@@ -93,7 +96,14 @@ import {
 import { KIN_OWNER_LEVEL, viewerOfPeople } from "./teamView.ts";
 import * as OwnerMoney from "./ownerMoney.ts";
 import { weeklyFigures } from "../pulse/weekly.ts";
-import { checkFields, defineProposed, listDef, presetList, proposalFor } from "./registers.ts";
+import {
+  checkFields,
+  defineProposed,
+  listDef,
+  owesIn,
+  presetList,
+  proposalFor,
+} from "./registers.ts";
 import { ensureBankList } from "./statements/bankList.ts";
 import { waitLine } from "./statements/passwordBudget.ts";
 import * as OwnerMoneyAnswers from "./ownerMoneyAnswers.ts";
@@ -1961,6 +1971,16 @@ describe("repeating entries", () => {
 });
 
 describe("invoices", () => {
+  it("count as owed on the invoice page exactly where the card and Money home count them", () => {
+    for (const list of ["invoices", "expenses"])
+      for (const state of KinRecordState.literals)
+        assert.strictEqual(
+          kinRecordOwes({ list: KinListId.make(list), state }),
+          owesIn({ id: list }, state),
+          `${list} ${state}`,
+        );
+  });
+
   it.effect("reach an agent's dates once each, issue and due day on one row", () =>
     Effect.gen(function* () {
       yield* seed;
