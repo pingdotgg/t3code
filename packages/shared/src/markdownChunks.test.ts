@@ -445,6 +445,60 @@ describe("splitMarkdown", () => {
   });
 
   it.each([
+    ["an ordered list", "1. Item", "   ", "```", ""],
+    ["a tab-padded list", "-\tItem", "\t", "~~~", ""],
+    ["a bullet list with extra fence indentation", "- Item", "     ", "```", ""],
+    ["a nested list with markers on the same line", "- - Item", "    ", "```", "  "],
+  ])(
+    "shares a dedented definition after a continuation fence in %s",
+    (_, item, indent, fence, outdent) => {
+      const definition = "[real]: /right";
+      const text = [
+        item,
+        `${indent}${fence}md`,
+        "",
+        `${indent}[fake]: /wrong`,
+        outdent + definition,
+      ].join("\n");
+      expect(splitMarkdown(text).definitions).toBe(definition);
+    },
+  );
+
+  it.each([
+    [
+      "an initially empty same-line item",
+      "- -\n    ```\n\n  [release]: /right",
+      "[release]: /right",
+    ],
+    ["an empty marker inside a parent item", "- - x\n  2.\n    ```\n  [release]: /wrong", ""],
+    [
+      "indented code in an initially empty item",
+      "1. x\n+\n      ```\n      code\n      ```\n[release]: /right",
+      "[release]: /right",
+    ],
+    ["a bullet item that interrupts prose", "text\n- -\n    ```\n  [release]: /right", ""],
+    [
+      "indented code after an empty nested item",
+      "- - x\n  2.\n\n      ~~~\n[release]: /right",
+      "[release]: /right",
+    ],
+    ["an outdented empty marker", "1. x\n  -\n\n   ```\n\n[release]: /wrong", ""],
+    [
+      "an intermediate same-line item",
+      "- - - x\n    ```\n\n  [release]: /right",
+      "[release]: /right",
+    ],
+    [
+      "a deeper marker indented relative to its parent",
+      "- outer\n  - inner\n      - deep\n        ```\n        code\n[release]: /right",
+      "[release]: /right",
+    ],
+  ])("shares only real definitions when a fence follows %s", (_, body, definitions) => {
+    const split = splitMarkdown(`[Notes][release]\n\n# Sample\n\n${body}`, 1);
+    expect(split.definitions).toBe(definitions);
+  });
+
+  it.each([
     ["nested markers on one line", "- - ```\n    code\n    ```"],
     ["a line of many nested markers", "- ".repeat(70_000) + "x"],
     ["a heading in a list item", "- # Heading\n  2. Item\n     ```\n     code\n        ```"],
