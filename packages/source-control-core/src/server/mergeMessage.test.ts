@@ -71,6 +71,21 @@ describe("removeAgentCredits", () => {
     expect(removeAgentCredits(`${content}\n\n${example}`)).toBe(content);
   });
 
+  it.each(["\u2028", "\u2029"])(
+    "keeps fenced examples whose info string contains a Unicode line separator: %j",
+    (separator) => {
+      const example = "Co-authored-by: Claude <noreply@anthropic.com>";
+      const content = `\`\`\`text${separator}extra\n${example}\n\`\`\``;
+      expect(removeAgentCredits(`${content}\n\n${example}`)).toBe(content);
+    },
+  );
+
+  it("does not treat a bare carriage return as part of a fence's info string", () => {
+    expect(
+      removeAgentCredits("~~~text\r~~~\n\nCo-authored-by: Claude <noreply@anthropic.com>"),
+    ).toBe("~~~text\r~~~");
+  });
+
   it("preserves CRLF line endings", () => {
     expect(
       removeAgentCredits(
