@@ -1,4 +1,5 @@
 import { restoreRelaySession } from "../features/cloud/relaySessionRestore";
+import { afterLaunchSocket } from "./launch-dial";
 import { perfProbe } from "../features/development/perf-probe-hooks";
 import { readLaunchLink } from "../features/layout/workspace/workspace-selection-store";
 import { appAtomRegistry } from "../state/atom-registry";
@@ -14,9 +15,8 @@ appAtomRegistry.mount(shellCachesReadAtom);
 // The navigation tree waits for this answer, so it is asked for now, not at the first render.
 void readLaunchLink().catch(() => undefined);
 
-// The UI modules hold the JS thread while they evaluate, so they load one task after the
-// launch requests above are made, not in the same one. A timer calls `run`: a promise would
-// swallow an error it throws, which must stay fatal like one thrown while the bundle loads.
+// The UI modules hold the JS thread while they evaluate, so they load after the launch requests
+// above are made and the first socket opened, not in the same task.
 export function afterConnectionsStart(run: () => void): void {
-  setTimeout(run, 0);
+  afterLaunchSocket(run);
 }

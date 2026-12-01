@@ -14,6 +14,7 @@ import * as Semaphore from "effect/Semaphore";
 import { perfProbe } from "../features/development/perf-probe-hooks";
 import { m } from "../i18n/messages";
 import * as MobileSecureStorage from "../persistence/mobile-secure-storage";
+import { launchSocketSettled } from "./launch-dial";
 import { migrateLegacyConnectionCatalog } from "./migration";
 
 export const CONNECTION_CATALOG_KEY = "t3code.connection-catalog.v1";
@@ -112,6 +113,9 @@ export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(funct
     } else {
       catalog = yield* loadLegacyCatalog();
     }
+    const disabled = new Set(catalog.disabledEnvironmentIds);
+    if (catalog.targets.every((target) => disabled.has(target.environmentId)))
+      launchSocketSettled();
     yield* Ref.set(state, Option.some(catalog));
     return catalog;
   });

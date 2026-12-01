@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
 import { requireOptionalNativeModule } from "expo";
 
+import { launchSocketSettled } from "../connection/launch-dial";
 import { perfProbe } from "../features/development/perf-probe-hooks";
 import { launchHintJson } from "./nativeWebSocketLaunchHint";
 
@@ -95,6 +96,7 @@ export class Connection implements WebSocketWithUpgradeStatus {
     const protocolList =
       protocols === undefined ? [] : typeof protocols === "string" ? [protocols] : protocols;
     const native = sockets.native;
+    perfProbe?.mark("socket-dialed");
     if (headers === undefined) {
       this.#id = native.connect(url, protocolList);
     } else if (native.connectWithHeaders !== undefined) {
@@ -149,7 +151,9 @@ export class Connection implements WebSocketWithUpgradeStatus {
   handleOpen(_event: NativeEvents["open"]): void {
     if (this.readyState !== Connection.CONNECTING) return;
     this.readyState = Connection.OPEN;
+    perfProbe?.mark("socket-opened");
     this.#dispatch("open", { type: "open" });
+    launchSocketSettled();
   }
 
   handleMessage(event: NativeEvents["message"]): void {
@@ -167,6 +171,7 @@ export class Connection implements WebSocketWithUpgradeStatus {
     if (this.readyState === Connection.CLOSED) return;
     this.readyState = Connection.CLOSED;
     this.#sockets.unregister(this.#id);
+    launchSocketSettled();
     this.#dispatch("close", {
       type: "close",
       code: event.code,

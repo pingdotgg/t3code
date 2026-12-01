@@ -5,6 +5,8 @@ import {
 import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
 
+import { launchSocketSettled } from "../connection/launch-dial";
+
 // OkHttp names the status of a refused upgrade only in the failure message,
 // which React Native passes on as the close reason.
 const REFUSED_UPGRADE = /^Expected HTTP 101 response but was '(\d{3})/;
@@ -61,8 +63,14 @@ function openWithHeaders(
 
 export const layer: Layer.Layer<Socket.WebSocketConstructor> = Layer.succeed(
   Socket.WebSocketConstructor,
-  (url, options) =>
-    options === undefined || typeof options === "string" || Array.isArray(options)
-      ? new WebSocket(url, options)
-      : openWithHeaders(url, options),
+  (url, options) => {
+    const socket =
+      options === undefined || typeof options === "string" || Array.isArray(options)
+        ? new WebSocket(url, options)
+        : openWithHeaders(url, options);
+    // The UI load these release starts in a later task, after the first requests go out.
+    socket.addEventListener("open", launchSocketSettled, { once: true });
+    socket.addEventListener("close", launchSocketSettled, { once: true });
+    return socket;
+  },
 ).pipe(Layer.merge(Layer.succeed(WebSocketUpgradeHeaders, true)));
