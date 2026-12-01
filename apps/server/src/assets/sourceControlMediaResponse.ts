@@ -26,12 +26,17 @@ const SVG_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inlin
 const NO_STORE = "private, no-store";
 
 /**
- * How long the upstream lets its bytes be reused. Bytes that can never change may be kept for
- * the signed URL's whole life unless the upstream forbids storing them; anything else is kept
- * no longer than the upstream says, and not at all when it says nothing.
+ * How long the upstream still lets its bytes be reused. Bytes that can never change may be kept
+ * for the signed URL's whole life unless the upstream forbids storing them; anything else is kept
+ * no longer than the upstream's `max-age` less the age the bytes already had when they arrived,
+ * and not at all when it says nothing.
  */
-function upstreamMaxAgeSeconds(cacheControl: string | undefined, immutable: boolean): number {
-  const directives = (cacheControl ?? "")
+function upstreamFreshSeconds(
+  responseHeaders: Readonly<Record<string, string | undefined>>,
+  immutable: boolean,
+  elapsedSeconds: number,
+): number {
+  const directives = (responseHeaders["cache-control"] ?? "")
     .toLowerCase()
     .split(",")
     .map((part) => part.trim());
@@ -40,7 +45,10 @@ function upstreamMaxAgeSeconds(cacheControl: string | undefined, immutable: bool
   const maxAge = directives
     .map((part) => /^max-age=(\d+)$/u.exec(part)?.[1])
     .find((value) => value !== undefined);
-  return maxAge === undefined ? 0 : Number(maxAge);
+  if (maxAge === undefined) return 0;
+  const age = Number(responseHeaders.age ?? 0);
+  // An unreadable Age means the age is unknown, so nothing is fresh.
+  return Number.isFinite(age) && age >= 0 ? Number(maxAge) - age - elapsedSeconds : 0;
 }
 
 export const sourceControlMediaResponse = Effect.fn(
@@ -54,7 +62,7 @@ export const sourceControlMediaResponse = Effect.fn(
   },
   requestHeaders: Record<string, string | undefined>,
 ) {
-  const remainingSeconds = Math.floor((asset.expiresAt - (yield* Clock.currentTimeMillis)) / 1000);
+  const requestedAt = yield* Clock.currentTimeMillis;
   const headers: Record<string, string> = {
     "cache-control": NO_STORE,
     "x-content-type-options": "nosniff",
@@ -107,9 +115,17 @@ export const sourceControlMediaResponse = Effect.fn(
     if (value !== undefined) headers[name] = value;
   }
   headers["content-type"] = contentType;
-  const maxAge = Math.min(
-    remainingSeconds,
-    upstreamMaxAgeSeconds(response.headers["cache-control"], media.immutable === true),
+  // Measured after the upstream answered: a slow upstream uses up both lifetimes.
+  const receivedAt = yield* Clock.currentTimeMillis;
+  const maxAge = Math.floor(
+    Math.min(
+      (asset.expiresAt - receivedAt) / 1000,
+      upstreamFreshSeconds(
+        response.headers,
+        media.immutable === true,
+        Math.ceil((receivedAt - requestedAt) / 1000),
+      ),
+    ),
   );
   if (maxAge > 0) headers["cache-control"] = `private, max-age=${maxAge}`;
   if (contentType === SVG_CONTENT_TYPE) {
