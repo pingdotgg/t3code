@@ -966,7 +966,7 @@ it.layer(
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect.each(["raw", "close"] as const)(
+  it.effect.each(["raw", "close", "deadline"] as const)(
     "holds a new shell's overlong command until its terminal leaves canonical mode (%s)",
     (outcome) =>
       Effect.gen(function* () {
@@ -1005,6 +1005,18 @@ it.layer(
           const error = yield* Fiber.join(pending).pipe(Effect.flip);
           expect(error._tag).toBe("TerminalNotRunningError");
           expect(process.writes).toEqual(["y\r"]);
+          return;
+        }
+        if (outcome === "deadline") {
+          // A shell with no line editor never reads raw: the write fails rather than being cut.
+          yield* TestClock.adjust("60 seconds");
+          const error = yield* Fiber.join(pending).pipe(Effect.flip);
+          expect(error._tag).toBe("TerminalWriteError");
+          expect(process.writes).toEqual(["y\r"]);
+          // The probe cut off at the deadline was the last one.
+          yield* Queue.take(probes);
+          yield* TestClock.adjust("10 seconds");
+          expect(yield* Queue.size(probes)).toBe(0);
           return;
         }
         process.emitData("$ ");

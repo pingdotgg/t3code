@@ -2143,14 +2143,17 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     // A UTF-16 code unit is at most three UTF-8 bytes, so keystrokes skip the scan.
     data.length * 3 > canonicalLineBytes &&
     data.split(/[\r\n]/).some((line) => Buffer.byteLength(line) > canonicalLineBytes);
-  // `true` once a shell has been sent input; a Deferred while its first input waits for raw mode.
-  const firstInputs = new WeakMap<PtyAdapter.PtyProcess, Deferred.Deferred<void> | true>();
+  // `true` once a shell has been sent input; a Deferred while its first input waits for raw mode,
+  // which resolves `false` when the shell is still reading whole lines at the deadline.
+  const firstInputs = new WeakMap<PtyAdapter.PtyProcess, Deferred.Deferred<boolean> | true>();
+  // Long enough for slow startup files; a shell with no line editor never reads raw.
+  const rawInputWait = "60 seconds";
 
   const watchRawInput = Effect.fnUntraced(function* (
     session: TerminalSessionState,
     process: PtyAdapter.PtyProcess,
   ) {
-    const raw = Deferred.makeUnsafe<void>();
+    const raw = Deferred.makeUnsafe<boolean>();
     let changed = Deferred.makeUnsafe<void>();
     const wake = () => Deferred.doneUnsafe(changed, Effect.void);
     // A line editor enters raw mode and then draws its prompt, so output is when to look again;
@@ -2165,12 +2168,16 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         yield* Deferred.await(next).pipe(Effect.timeoutOption("1 second"));
       }
     }).pipe(
-      Effect.ensuring(
+      Effect.timeoutOption(rawInputWait),
+      Effect.onExit((exit) =>
         Effect.sync(() => {
           stopData();
           stopExit();
-          firstInputs.set(process, true);
-          Deferred.doneUnsafe(raw, Effect.void);
+          const ready = Exit.isSuccess(exit) && Option.isSome(exit.value);
+          // A write that gave up leaves the next one to look again.
+          if (ready) firstInputs.set(process, true);
+          else firstInputs.delete(process);
+          Deferred.doneUnsafe(raw, Effect.succeed(ready));
         }),
       ),
       Effect.forkIn(workerScope),
@@ -4137,9 +4144,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           firstInputs.get(process) ?? (overlong ? yield* watchRawInput(session, process) : true);
         firstInputs.set(process, raw);
         if (overlong && raw !== true) {
-          yield* Deferred.await(raw);
+          const ready = yield* Deferred.await(raw);
           if (session.process !== process || session.status !== "running") {
             return yield* new TerminalNotRunningError({ threadId: input.threadId, terminalId });
+          }
+          if (!ready) {
+            return yield* writeError("The shell reads whole lines and would cut this input");
           }
         }
       }
