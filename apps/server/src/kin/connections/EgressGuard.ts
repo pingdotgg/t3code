@@ -30,7 +30,7 @@ const isPublicName = (host: string) =>
 /** Loopback, private, link-local, CGNAT and tailnet, ULA, multicast, unspecified: all refused. */
 const addressRefused = (address: string) => !isPublicFaviconHost(address);
 
-// @effect-diagnostics-next-line extendsNativeError:off -- undici's lookup callback takes an Error.
+// @effect-diagnostics-next-line extendsNativeError:off -- Node's lookup callback takes an Error.
 export class EgressRefused extends Error {
   override readonly name = "EgressRefused";
 }
@@ -94,7 +94,7 @@ export const guard = (client: HttpClient.HttpClient): HttpClient.HttpClient =>
     ),
   );
 
-/** Guards whichever client is beneath: undici in the server, a fake server in tests. */
+/** Guards whichever client is beneath: Node HTTP in the server, a fake server in tests. */
 export const guarded = Layer.effect(
   HttpClient.HttpClient,
   Effect.gen(function* () {
@@ -102,9 +102,9 @@ export const guarded = Layer.effect(
   }),
 );
 
-/** The gateway's only way out: undici, which follows no redirects, with the guarded lookup. */
-export const layer = guarded.pipe(
-  Layer.provide(
-    NodeHttpClient.layerUndiciOptions({ connect: { lookup: guardedLookup(NodeDns.lookup) } }),
-  ),
-);
+// The Node client follows no redirects and does not import undici into the single executable.
+export const layerWithGuardedLookup = (resolve: Resolve) =>
+  NodeHttpClient.layerNodeHttpOptions({ lookup: guardedLookup(resolve), keepAlive: true });
+
+/** The gateway's only way out. */
+export const layer = guarded.pipe(Layer.provide(layerWithGuardedLookup(NodeDns.lookup)));
