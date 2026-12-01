@@ -197,13 +197,13 @@ function ToolOutput(props: ToolOutputState) {
       <T>Loading output…</T>
     </div>
   ) : props.error ? (
-    <div className="text-destructive">
+    <div data-command-output-status className="text-destructive">
       <T>
         Couldn&apos;t load output: <Var>{props.error}</Var>
       </T>
     </div>
   ) : props.empty && props.images.length === 0 ? (
-    <div className="text-muted-foreground italic">
+    <div data-command-output-status className="text-muted-foreground italic">
       <T>No output.</T>
     </div>
   ) : null;
@@ -297,7 +297,16 @@ function ToolCallBody({
         </div>
       ) : null}
       {call.argsText ? <StructuredValue value={call.argsText} highlightJson /> : null}
-      {onOutputMount ? <div ref={onOutputMount}>{output}</div> : output}
+      {onOutputMount ? (
+        <div
+          ref={onOutputMount}
+          data-command-output-settled={(outputSlot === undefined && !props.pending) || undefined}
+        >
+          {output}
+        </div>
+      ) : (
+        output
+      )}
       {props.exitCode !== undefined && props.exitCode !== 0 ? (
         <div className="text-destructive">
           <T>

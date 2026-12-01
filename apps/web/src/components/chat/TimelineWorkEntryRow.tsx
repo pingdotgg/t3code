@@ -346,13 +346,14 @@ export function ViewedImagesTimelineRow({
   );
 }
 
-function firstVisibleCommandOutputLine(output: HTMLElement): DOMRect | undefined {
+function revealCommandOutputLine(output: HTMLElement): DOMRect | undefined {
   const text = output.querySelector("[data-command-output-text], pre");
-  if (!text) return;
+  if (!text) return output.querySelector("[data-command-output-status]")?.getBoundingClientRect();
   const scroller = text.matches("pre") ? text : text.parentElement!;
   const bounds = scroller.getBoundingClientRect();
   const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
+  let nearestLine: DOMRect | undefined;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const content = node.textContent ?? "";
     const start = content.search(/\S/u);
@@ -360,9 +361,25 @@ function firstVisibleCommandOutputLine(output: HTMLElement): DOMRect | undefined
     range.setStart(node, start);
     range.setEnd(node, content.trimEnd().length);
     for (const rect of range.getClientRects()) {
-      if (rect.width > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom) return rect;
+      if (rect.width === 0) continue;
+      if (rect.bottom > bounds.top && rect.top < bounds.bottom) return rect;
+      if (rect.bottom <= bounds.top) nearestLine = rect;
+      else nearestLine ??= rect;
     }
   }
+  if (!nearestLine) return;
+  const offset =
+    nearestLine.bottom <= bounds.top
+      ? Math.floor(nearestLine.top - bounds.top)
+      : Math.ceil(nearestLine.bottom - bounds.bottom);
+  const start = scroller.scrollTop;
+  scroller.scrollTop += offset;
+  return new DOMRect(
+    nearestLine.x,
+    nearestLine.y + start - scroller.scrollTop,
+    nearestLine.width,
+    nearestLine.height,
+  );
 }
 
 function watchCommandOutput(
@@ -374,10 +391,26 @@ function watchCommandOutput(
   const input = new AbortController();
   const observer = new MutationObserver(() => schedule());
   let frame: number | undefined;
+  let scrolling = false;
   const cleanup = () => {
     input.abort();
     observer.disconnect();
     if (frame !== undefined) cancelAnimationFrame(frame);
+    if (scrolling) {
+      scrolling = false;
+      void list
+        .scrollToOffset({
+          get offset() {
+            return viewport.scrollTop;
+          },
+          animated: false,
+        })
+        .catch(() => undefined);
+    }
+  };
+  const finishScroll = () => {
+    scrolling = false;
+    cleanup();
   };
   const cancelReveal = () => {
     settle();
@@ -387,8 +420,17 @@ function watchCommandOutput(
     if (frame !== undefined) return;
     frame = requestAnimationFrame(() => {
       frame = undefined;
-      const line = firstVisibleCommandOutputLine(output);
-      if (!line) return;
+      const line = revealCommandOutputLine(output);
+      if (!line) {
+        if (
+          output.matches("[data-command-output-settled]") ||
+          output.querySelector("[data-command-output-settled]")
+        ) {
+          settle();
+          cleanup();
+        }
+        return;
+      }
       settle();
       observer.disconnect();
       const composer = viewport
@@ -404,6 +446,7 @@ function watchCommandOutput(
         return;
       }
       const start = viewport.scrollTop;
+      scrolling = true;
       void list
         .scrollToOffset({
           // LegendList can read this after the user has already moved the viewport.
@@ -413,7 +456,7 @@ function watchCommandOutput(
           },
           animated: false,
         })
-        .then(cleanup, cleanup);
+        .then(finishScroll, finishScroll);
     });
   };
   const options = { capture: true, passive: true, signal: input.signal };
@@ -429,7 +472,13 @@ function watchCommandOutput(
     },
     options,
   );
-  observer.observe(output, { childList: true, characterData: true, subtree: true });
+  observer.observe(output, {
+    attributes: true,
+    attributeFilter: ["data-command-output-settled"],
+    childList: true,
+    characterData: true,
+    subtree: true,
+  });
   schedule();
   return cleanup;
 }

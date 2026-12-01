@@ -50,7 +50,7 @@ export function CommandOutputPanel(props: {
   if (text.length === 0) {
     if (error) {
       return (
-        <div className="text-destructive">
+        <div data-command-output-status className="text-destructive">
           <T>
             Couldn&apos;t load output: <Var>{error}</Var>
           </T>
@@ -65,7 +65,7 @@ export function CommandOutputPanel(props: {
       );
     }
     return data.running ? null : (
-      <div className="text-muted-foreground italic">
+      <div data-command-output-status className="text-muted-foreground italic">
         <T>No output.</T>
       </div>
     );
@@ -87,7 +87,7 @@ export function CommandOutputPanel(props: {
           <T>Earlier output not shown</T>
         </div>
       ) : null}
-      <span data-command-output-text>
+      <span data-command-output-text data-command-output-settled={!data?.running || undefined}>
         {spans.map((span, index) =>
           span.style === null ? (
             span.text
