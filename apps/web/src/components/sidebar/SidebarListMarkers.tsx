@@ -121,11 +121,9 @@ export function SidebarSearchHeader(props: { hasPinnedAbove: boolean; children: 
         "relative z-[1] pb-2",
         props.hasPinnedAbove && "sidebar-section-cap mt-1.5 pt-2",
       )}
-      style={
-        props.hasPinnedAbove
-          ? ({ "--sidebar-section-cap-extend": "-2.75rem" } as CSSProperties)
-          : undefined
-      }
+      {...(props.hasPinnedAbove
+        ? { style: { "--sidebar-section-cap-extend": "-2.75rem" } as CSSProperties }
+        : {})}
     >
       {props.children}
     </SortableSidebarMarker>
