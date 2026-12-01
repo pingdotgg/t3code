@@ -15,10 +15,21 @@ const harness = vi.hoisted(() => ({
     release: [{ name: "release-blocker", color: "d73a4a" }],
   } as Record<string, readonly PullRequestLabel[]>,
   setQuery: (_query: string) => {},
+  workspaceQuery: "",
+  dispatch: vi.fn(),
+  setControls: vi.fn(),
 }));
 
+vi.mock("../layout/workspace/WorkspaceTabsContext", () => ({
+  useWorkspaceTabs: () => ({
+    state: { tabs: { pullRequests: { searchMode: "searching", query: harness.workspaceQuery } } },
+    dispatch: harness.dispatch,
+  }),
+}));
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
-vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ goBack: () => {} }) }));
+vi.mock("@react-navigation/native", () => ({
+  useNavigation: () => ({ goBack: () => {} }),
+}));
 vi.mock("@legendapp/list/react-native", () => ({
   LegendList: (props: {
     data: readonly string[];
@@ -29,8 +40,15 @@ vi.mock("../../native/NativeScrollViewMarker", () => ({ NativeScrollView: () => 
 vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
 vi.mock("../../components/ui/EmptyState", () => ({ EmptyState: () => null }));
 vi.mock("../../components/ui/SelectionRow", () => ({
-  SelectionRow: (props: { title: string; leading?: ReactNode }) => (
-    <div aria-label={props.title}>{props.leading}</div>
+  SelectionRow: (props: {
+    title: string;
+    leading?: ReactNode;
+    selected: boolean;
+    onPress: () => void;
+  }) => (
+    <button aria-label={props.title} aria-pressed={props.selected} onClick={props.onPress}>
+      {props.leading}
+    </button>
   ),
 }));
 vi.mock("./PullRequestLabelDot", () => ({
@@ -50,7 +68,7 @@ vi.mock("./PullRequestSearchSheet", () => ({
 vi.mock("./usePullRequestListControls", () => ({
   usePullRequestListControls: () => ({
     controlsFor: () => ({ filters: { labels: [["release-blocker"]] } }),
-    setControls: () => {},
+    setControls: harness.setControls,
   }),
 }));
 vi.mock("../../state/queries", () => ({ useDebouncedValue: (value: string) => value }));
@@ -74,6 +92,43 @@ vi.mock("../../state/pull-requests", async () => {
 });
 
 import { PullRequestFilterSearchScreen } from "./PullRequestFilterSearchScreen";
+
+it("replaces a typed author qualifier with the author picked from the sheet", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  harness.workspaceQuery = "author:alice fix";
+  const registry = AtomRegistry.make();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const params = {
+    kind: "authors" as const,
+    environmentId: "env-1",
+    environmentIds: [],
+    suggestions: ["alice", "bob"],
+  };
+  act(() =>
+    root.render(
+      <RegistryContext.Provider value={registry}>
+        <PullRequestFilterSearchScreen route={{ params }} />
+      </RegistryContext.Provider>,
+    ),
+  );
+
+  expect(container.querySelector('[aria-label="alice"]')?.ariaPressed).toBe("true");
+  act(() => container.querySelector<HTMLButtonElement>('[aria-label="bob"]')!.click());
+  expect(harness.setControls).toHaveBeenCalledWith("env-1", {
+    filters: { labels: [["release-blocker"]], author: "bob" },
+  });
+  expect(harness.dispatch).toHaveBeenCalledWith({
+    type: "query",
+    tab: "pullRequests",
+    query: "fix",
+  });
+
+  act(() => root.unmount());
+  registry.dispose();
+  harness.workspaceQuery = "";
+  vi.unstubAllGlobals();
+});
 
 it("keeps a selected host label's color after clearing search and ignores inherited prototype keys", () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

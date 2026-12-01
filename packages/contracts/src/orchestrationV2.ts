@@ -4552,6 +4552,8 @@ export const OrchestrationV2ThreadHistoryPage = withRecordIdTable(
     hasMoreHistory: Schema.Boolean,
     /** Records of the page's subagent items, which a bounded snapshot can omit. */
     subagents: Schema.optionalKey(Schema.Array(OrchestrationV2Subagent)),
+    /** The page ends before the request's cursor: rows between them are not in it. */
+    detached: Schema.optionalKey(Schema.Literal(true)),
     idTable: IdTableMarker,
   }),
   () => null,

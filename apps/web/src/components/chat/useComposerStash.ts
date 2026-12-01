@@ -572,6 +572,18 @@ export function useComposerStash(input: {
       });
       return;
     }
+    if (
+      files.some((file) => {
+        const upload = readAttachmentUpload(file.id);
+        return upload?.status === "failed" && upload.environmentId === environmentId;
+      })
+    ) {
+      toastManager.add({
+        type: "error",
+        title: m(msg("Retry or remove failed file uploads before stashing this prompt")),
+      });
+      return;
+    }
     const stashedFiles: PersistedComposerFileAttachment[] = [];
     for (const file of files) {
       if (composerFileNeedsReattach(file)) {
@@ -782,6 +794,7 @@ export function useComposerStash(input: {
     // even when the composer is in a state that can't stash.
     event.preventDefault();
     event.stopPropagation();
+    if (event.repeat) return;
     if (isCommandPaletteOpen() || isRevertingCheckpoint()) return;
     if (pendingUserInputs.length > 0) {
       setIsStashMenuOpen((open) => !open);
