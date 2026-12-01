@@ -32,6 +32,7 @@ const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
 import { COMPOSER_CONTEXT_MAX_RECORDS } from "@t3tools/contracts";
 import {
   formatComposerContextReference,
+  isInsideMarkdownCode,
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
 import {
@@ -105,6 +106,15 @@ const idleWorkspaceSnapshotRefreshAtom: Atom.Atom<unknown> = Atom.make<void>(und
 
 function composerSelectionAtEnd(draftMessage: string): ComposerEditorSelection {
   return { start: draftMessage.length, end: draftMessage.length };
+}
+
+export function detectComposerMenuTrigger(
+  text: string,
+  cursor: number,
+  previous: ComposerTriggerSnapshot | null = null,
+) {
+  const trigger = continueComposerTrigger({ previous, text, cursor });
+  return trigger && !isInsideMarkdownCode(text, cursor) ? trigger : null;
 }
 
 /**
@@ -415,11 +425,7 @@ export function useComposerCommandMenu({
   const detectedTrigger =
     !enabled || selection.start !== selection.end
       ? null
-      : continueComposerTrigger({
-          previous: previous?.snapshot ?? null,
-          text: draftMessage,
-          cursor: triggerCursor,
-        });
+      : detectComposerMenuTrigger(draftMessage, triggerCursor, previous?.snapshot ?? null);
   const trigger =
     previous !== null && sameComposerTrigger(previous.snapshot.trigger, detectedTrigger)
       ? previous.snapshot.trigger
