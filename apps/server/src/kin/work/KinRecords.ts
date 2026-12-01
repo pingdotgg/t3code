@@ -499,7 +499,7 @@ export type QueryInput = {
   // oxlint-disable-next-line t3code/kin-viewer-scoped-reads -- the owner-level primitive; person reads and writes reach it through ownerWork/leadWork, which set it.
   readonly view?: ReadonlyArray<KinPersonId>;
   /** Server-only, never from a client: soonest due first, whatever the state. */
-  readonly order?: "dueFirst";
+  readonly order?: "dueFirst" | "newest";
   /** Server-only, never from a client: nothing a coding-agent key may not reach, before the limit. */
   readonly withoutSensitive?: boolean;
 };
@@ -4296,12 +4296,14 @@ const make = Effect.gen(function* () {
         const order =
           input.order === "dueFirst"
             ? sql`r.due_at IS NULL, r.due_at, r.created_at, r.key`
-            : list === "work"
-              ? sql`CASE r.state WHEN 'doing' THEN 0 WHEN 'waiting' THEN 1 WHEN 'open' THEN 2
+            : input.order === "newest" && !isBuiltIn(list)
+              ? sql`${moneyDay(sql)} DESC, r.created_at DESC, r.key DESC`
+              : list === "work"
+                ? sql`CASE r.state WHEN 'doing' THEN 0 WHEN 'waiting' THEN 1 WHEN 'open' THEN 2
                 ELSE 3 END, r.due_at IS NULL, r.due_at, r.created_at, r.key`
-              : isBuiltIn(list)
-                ? sql`r.state IN ('done', 'dropped'), lower(r.title), r.key`
-                : sql`r.state IN ('done', 'dropped'), r.due_at IS NULL, r.due_at,
+                : isBuiltIn(list)
+                  ? sql`r.state IN ('done', 'dropped'), lower(r.title), r.key`
+                  : sql`r.state IN ('done', 'dropped'), r.due_at IS NULL, r.due_at,
                   ${moneyDay(sql)} DESC, r.created_at DESC, r.key`;
         const viewer = queryViewer(input);
         const extra =

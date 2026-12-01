@@ -8324,6 +8324,16 @@ describe("money answers", () => {
           ["Invented open", "HDFC Bank ••4821", "unexplained"],
         ],
       );
+      // Read by day, the bank list is newest first whatever each row's state.
+      const byDay = yield* OwnerWork.list(people, {
+        orgId,
+        list: "bank_transactions",
+        newestFirst: true,
+      });
+      assert.deepStrictEqual(
+        byDay.records.map((one) => one.title),
+        ["Invented credit", "Invented confirmed", "Invented fee", "Invented open"],
+      );
       // The bank list says the same of every row it pages, by what each was matched to.
       const bank = { orgId, list: "bank_transactions", matches: true as const };
       assert.sameDeepMembers(

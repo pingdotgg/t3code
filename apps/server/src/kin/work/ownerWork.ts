@@ -622,7 +622,11 @@ const listAs = Effect.fn("KinWork.listAs")(function* (
       : yield* records.query(input.orgId, {
           ...filter,
           // "Due this week" and the like read by when, so tomorrow's comes before Tuesday's.
-          ...(input.dueBy === undefined ? {} : { order: "dueFirst" as const }),
+          ...(input.dueBy !== undefined
+            ? { order: "dueFirst" as const }
+            : input.newestFirst === true
+              ? { order: "newest" as const }
+              : {}),
           ...internal,
           offset: cursor.offset,
           limit,

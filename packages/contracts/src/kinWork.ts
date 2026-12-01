@@ -637,6 +637,11 @@ export const KinWorkListInput = Schema.Struct({
   partyTotals: Schema.optional(Schema.Literal(true)),
   /** Bank transactions: also answer `matched` for this page's rows. Ignored by older servers. */
   matches: Schema.optional(Schema.Literal(true)),
+  /**
+   * A defined list newest first by its own day, whatever each entry's state, as a list read by
+   * day is. Not with `dueBy`. Ignored by older servers.
+   */
+  newestFirst: Schema.optional(Schema.Literal(true)),
 });
 export type KinWorkListInput = typeof KinWorkListInput.Type;
 
