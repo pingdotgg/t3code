@@ -38,8 +38,11 @@ const FENCE_OPENER = /^ {0,3}(?:`{3,}|~{3,})/;
 const PICK_ANY_PREFIX = /^pick any:\s*/i;
 const MY_PICK_SUFFIX = /\s*\(my pick\)\s*$/i;
 
+// ConfirmBlock shows yes-no options through gt(), keyed on `reply`; these labels never render.
 const YES_NO_OPTIONS: ReadonlyArray<ConfirmOption> = [
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- never rendered, see above
   { label: "Yes", reply: "yes", suggested: false },
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- never rendered, see above
   { label: "No", reply: "no", suggested: false },
 ];
 

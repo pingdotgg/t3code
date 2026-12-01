@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { hasCloudPublicConfig } from "./publicConfig.ts";
+import {
+  hasCloudPublicConfig,
+  relayTelemetryEnabled,
+  resolveRelayTracingConfig,
+  setServerRelayTelemetry,
+} from "./publicConfig.ts";
 
 afterEach(() => {
+  setServerRelayTelemetry(null);
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -73,6 +79,63 @@ describe("hasCloudPublicConfig", () => {
       vi.stubGlobal("window", { location: new URL("file:///app/index.html"), desktopBridge: {} });
 
       expect(hasCloudPublicConfig()).toBe(true);
+    });
+  });
+});
+
+describe("relay tracing consent", () => {
+  const RELAY_TRACING = {
+    tracesUrl: "https://telemetry.example.test/v1/traces",
+    tracesDataset: "relay-test",
+    tracesToken: "test-token",
+  };
+
+  beforeEach(() => {
+    vi.stubEnv("VITE_RELAY_OTLP_TRACES_URL", RELAY_TRACING.tracesUrl);
+    vi.stubEnv("VITE_RELAY_OTLP_TRACES_DATASET", RELAY_TRACING.tracesDataset);
+    vi.stubEnv("VITE_RELAY_OTLP_TRACES_TOKEN", RELAY_TRACING.tracesToken);
+    vi.stubEnv("VITE_HOSTED_APP_URL", "https://app.example.test");
+  });
+
+  describe("hosted app", () => {
+    beforeEach(() => {
+      vi.stubGlobal("window", { location: new URL("https://app.example.test/") });
+    });
+
+    it("sends nothing while no server preference exists", () => {
+      expect(resolveRelayTracingConfig()).toBeNull();
+      expect(relayTelemetryEnabled()).not.toBe(true);
+    });
+
+    it("sends nothing when the server preference is off", () => {
+      setServerRelayTelemetry(false);
+
+      expect(resolveRelayTracingConfig()).toBeNull();
+      expect(relayTelemetryEnabled()).not.toBe(true);
+    });
+
+    it("sends when the server preference is on", () => {
+      setServerRelayTelemetry(true);
+
+      expect(resolveRelayTracingConfig()).toEqual(RELAY_TRACING);
+      expect(relayTelemetryEnabled()).toBe(true);
+    });
+  });
+
+  describe("browser served by its own server", () => {
+    beforeEach(() => {
+      vi.stubGlobal("window", { location: new URL("http://localhost:3773/") });
+    });
+
+    it("keeps the exporter ready but not sending until the server answers", () => {
+      expect(resolveRelayTracingConfig()).toEqual(RELAY_TRACING);
+      expect(relayTelemetryEnabled()).not.toBe(true);
+    });
+
+    it("sends nothing when the server preference is off", () => {
+      setServerRelayTelemetry(false);
+
+      expect(resolveRelayTracingConfig()).toBeNull();
     });
   });
 });

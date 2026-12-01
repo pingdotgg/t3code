@@ -82,9 +82,6 @@ vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 vi.mock("react-native-svg", () => ({ parse: vi.fn(), SvgAst: () => null }));
 vi.mock("@t3tools/client-runtime/state/assets", () => ({ MISSING_FILE_ACCESS_MESSAGE: "" }));
 vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
-vi.mock("../../components/ui/FilePreviewGallery", () => ({
-  useFilePreviewGallery: () => (source: unknown) => source,
-}));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
@@ -96,11 +93,65 @@ vi.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: 
 vi.mock("../../state/assets", () => ({ useAssetUrlState: vi.fn() }));
 
 import { RegistryContext } from "@effect/atom-react";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { AtomRegistry } from "effect/reactivity";
 import { fetch } from "expo/fetch";
 import { parse } from "react-native-svg";
 
-import { MarkdownImageAvailableWidthContext, ThreadMarkdownImageView } from "./ThreadMarkdownImage";
+import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
+import type { FilePreviewSource } from "../../components/ui/FilePreviewModal.types";
+import { useAssetUrlState } from "../../state/assets";
+import {
+  MarkdownImageAvailableWidthContext,
+  ThreadDirectMarkdownImage,
+  ThreadMarkdownImage,
+  ThreadMarkdownImageView,
+} from "./ThreadMarkdownImage";
+
+it("keeps the tapped workspace image fragment on its gallery page", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const root = createRoot(document.createElement("div"));
+  const environmentId = EnvironmentId.make("environment-1");
+  const threadId = ThreadId.make("thread-1");
+  const resource = { _tag: "media-file", threadId, path: "/repo/./red.png" } as const;
+  const red = { kind: "image", environmentId, resource, srcFragment: "#detail" } as const;
+  const blue = {
+    kind: "image",
+    environmentId,
+    resource: { ...resource, path: "/repo/./blue.png" },
+  } as const;
+  const openPreview = vi.fn<(source: FilePreviewSource) => void>();
+  vi.mocked(useAssetUrlState).mockReturnValueOnce({
+    _tag: "Success",
+    url: "https://example.test/red.png",
+    expiresAt: 0,
+  });
+  try {
+    await act(async () =>
+      root.render(
+        <FilePreviewGallery value={[red, blue]}>
+          <ThreadMarkdownImage
+            environmentId={environmentId}
+            resource={resource}
+            srcFragment="#detail"
+            alt="Red"
+            onPressPreview={openPreview}
+          />
+        </FilePreviewGallery>,
+      ),
+    );
+    await act(async () => harness.pressable.onPress?.({ nativeEvent: {} }));
+    expect(openPreview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        resource,
+        srcFragment: "#detail",
+        gallery: [expect.objectContaining(red), blue],
+      }),
+    );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
 
 it("keeps the frame size when the same image reports a different decoded width", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -396,5 +447,111 @@ it("zooms the inline image around the pinch and keeps it until the source or fra
     }
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+const directImage = (uri: string, approvedRemoteUris: Set<string>) => (
+  <ThreadDirectMarkdownImage
+    uri={uri}
+    sourceKey={uri}
+    unavailable={false}
+    alt={null}
+    approvedRemoteUris={approvedRemoteUris}
+    onPressPreview={() => {}}
+  />
+);
+
+async function renderDirectImage(uri: string, approvedRemoteUris = new Set<string>()) {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await act(async () => root.render(directImage(uri, approvedRemoteUris)));
+  return {
+    container,
+    root,
+    rerender: (next: string, approved: Set<string>) =>
+      act(async () => root.render(directImage(next, approved))),
+    unmount: () => act(async () => root.unmount()),
+  };
+}
+
+it("holds a remote image behind a tap and names the host it would contact", async () => {
+  const view = await renderDirectImage("https://images.example.test/a.png");
+  try {
+    expect(view.container.querySelector("img")).toBeNull();
+    expect(view.container.textContent).toContain("images.example.test");
+    expect(view.container.textContent).not.toContain("Image unavailable");
+
+    await act(async () => harness.pressable.onPress?.({ nativeEvent: {} }));
+    expect(view.container.querySelector("img")).not.toBeNull();
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("shows the unavailable state when a tapped remote image fails", async () => {
+  const view = await renderDirectImage("https://images.example.test/a.png");
+  try {
+    await act(async () => harness.pressable.onPress?.({ nativeEvent: {} }));
+    await act(async () => harness.failImage());
+    expect(view.container.textContent).toContain("Image unavailable");
+  } finally {
+    await view.unmount();
+  }
+});
+
+it.each(["", "https://", "//"])("makes no request for the unparseable source %j", async (uri) => {
+  const view = await renderDirectImage(uri);
+  try {
+    expect(view.container.querySelector("img")).toBeNull();
+    expect(view.container.textContent).toContain("Image unavailable");
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("loads a data URI without a tap", async () => {
+  const view = await renderDirectImage("data:image/png;base64,iVBORw0KGgo=");
+  try {
+    expect(view.container.querySelector("img")).not.toBeNull();
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("keeps a tapped image loaded when its row remounts but asks again for a new approval set", async () => {
+  const uri = "https://images.example.test/a.png";
+  const approved = new Set<string>();
+  const first = await renderDirectImage(uri, approved);
+  await act(async () => harness.pressable.onPress?.({ nativeEvent: {} }));
+  await first.unmount();
+
+  const scrolledBack = await renderDirectImage(uri, approved);
+  try {
+    expect(scrolledBack.container.querySelector("img")).not.toBeNull();
+  } finally {
+    await scrolledBack.unmount();
+  }
+
+  const reopened = await renderDirectImage(uri, new Set());
+  try {
+    expect(reopened.container.querySelector("img")).toBeNull();
+    expect(reopened.container.textContent).toContain("images.example.test");
+  } finally {
+    await reopened.unmount();
+  }
+});
+
+it("asks again when the same row switches to a different remote source", async () => {
+  const approved = new Set<string>();
+  const view = await renderDirectImage("https://images.example.test/a.png", approved);
+  try {
+    await act(async () => harness.pressable.onPress?.({ nativeEvent: {} }));
+    expect(view.container.querySelector("img")).not.toBeNull();
+
+    await view.rerender("https://images.example.test/b.png", approved);
+    expect(view.container.querySelector("img")).toBeNull();
+  } finally {
+    await view.unmount();
   }
 });

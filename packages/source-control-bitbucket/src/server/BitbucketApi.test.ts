@@ -21,6 +21,7 @@ import type * as SourceControlHost from "@t3tools/source-control-core/server/Sou
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
+import { userFacingSourceControlDetail } from "@t3tools/source-control-core/server/SourceControlProvider";
 
 type HostGit = SourceControlHost.SourceControlHost["Service"]["git"];
 
@@ -168,6 +169,7 @@ it.effect("parses pull request responses from the Bitbucket REST API", () => {
     response: () =>
       Response.json({
         ...bitbucketPullRequest,
+        destination: { ...bitbucketPullRequest.destination, branch: { name: "main\u00a0" } },
       }),
   });
 
@@ -182,7 +184,7 @@ it.effect("parses pull request responses from the Bitbucket REST API", () => {
       number: 42,
       title: "Add Bitbucket provider",
       url: "https://bitbucket.org/pingdotgg/t3code/pull-requests/42",
-      baseRefName: "main",
+      baseRefName: "main\u00a0",
       headRefName: "feature/source-control",
       state: "open",
       updatedAt: Option.some(DateTime.makeUnsafe("2026-01-02T00:00:00.000Z")),
@@ -476,7 +478,7 @@ it.effect("prefers an explicit repository and uses context when the repository i
         baseUrl: "https://bitbucket.org",
       },
       remoteName: "origin",
-      remoteUrl: "git@bitbucket.org:another/context.git",
+      remoteUrl: "alice+ci@bitbucket.org:another/context.git",
     };
     for (const repository of ["pingdotgg/t3code", "https://bitbucket.org/pingdotgg/t3code.git"]) {
       yield* bitbucket.getRepositoryCloneUrls({ cwd: "/repo", context, repository });
@@ -578,8 +580,8 @@ it.effect(
           request.url.endsWith("/branching-model")
             ? {
                 development: {
-                  branch: { name: "develop" },
-                  name: "develop",
+                  branch: { name: "develop\u00a0" },
+                  name: "develop\u00a0",
                   use_mainbranch: false,
                 },
               }
@@ -591,7 +593,7 @@ it.effect(
       const bitbucket = yield* BitbucketApi.BitbucketApi;
       const defaultBranch = yield* bitbucket.getDefaultBranch({ cwd: "/repo" });
 
-      assert.strictEqual(defaultBranch, "develop");
+      assert.strictEqual(defaultBranch, "develop\u00a0");
       assert.deepStrictEqual(
         execute.mock.calls.map((call) => call[0].url).toSorted(),
         [
@@ -617,7 +619,7 @@ it.effect(
                   is_valid: false,
                 },
               }
-            : repositoryJson,
+            : { ...repositoryJson, mainbranch: { name: "main\u00a0" } },
         ),
     });
 
@@ -625,7 +627,7 @@ it.effect(
       const bitbucket = yield* BitbucketApi.BitbucketApi;
       const defaultBranch = yield* bitbucket.getDefaultBranch({ cwd: "/repo" });
 
-      assert.strictEqual(defaultBranch, "main");
+      assert.strictEqual(defaultBranch, "main\u00a0");
     }).pipe(Effect.provide(layer));
   },
 );
@@ -784,6 +786,26 @@ it.effect("reports saved credentials as configured when Bitbucket cannot confirm
       host: Option.some("bitbucket.org"),
       detail: Option.some("An access token is configured."),
     });
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect.each([404, 403])("exposes repository lookup details only for HTTP 404 (%s)", (status) => {
+  const { layer } = makeLayer({
+    response: () => new Response("raw upstream response must not be shown", { status }),
+  });
+  return Effect.gen(function* () {
+    const bitbucket = yield* BitbucketApi.BitbucketApi;
+    for (const repository of ["team/project", "https://bitbucket.org/team/project.git"]) {
+      const error = yield* bitbucket
+        .getRepositoryCloneUrls({ cwd: "/repo", repository })
+        .pipe(Effect.flip);
+      assert.strictEqual(
+        userFacingSourceControlDetail(error),
+        status === 404
+          ? "Repository team/project was not found. Check the owner and name and try again."
+          : undefined,
+      );
+    }
   }).pipe(Effect.provide(layer));
 });
 

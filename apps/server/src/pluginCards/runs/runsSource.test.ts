@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { ThreadId, type PluginDispatchReadiness, type PluginRunMessage } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -18,7 +19,6 @@ import { makeRunsSource, type RunsSource } from "./runsSource.ts";
 const NOW = "2026-11-28T21:00:00.000Z";
 const UPDATED = "2026-11-28T21:01:00.000Z";
 const STATUS = "pair\tstatus\t--all\t--json";
-const digest = (slug: string) => `pair\tdigest\t${slug}\t--json`;
 const DRIVER_THREAD = ThreadId.make("driver-thread");
 const SUPERVISOR_THREAD = ThreadId.make("supervisor-thread");
 const PREVIOUS_THREAD = ThreadId.make("previous-thread");
@@ -37,16 +37,21 @@ const pair = (slug: string, fields: Record<string, unknown> = {}) => ({
   ...fields,
 });
 
+const withHeartbeat = (slug: string, minutesAgo: number, fields: Record<string, unknown> = {}) =>
+  pair(slug, {
+    arm: {
+      last_heartbeat_at: DateTime.formatIso(
+        DateTime.subtract(DateTime.makeUnsafe(NOW), { minutes: minutesAgo }),
+      ),
+    },
+    cadence: { heartbeat_minutes: 30 },
+    ...fields,
+  });
+
 const statusReply = (...pairs: ReadonlyArray<ReturnType<typeof pair>>) => ({
   v: 1,
   type: "pair-status",
   pairs,
-});
-const digestReply = (...flags: ReadonlyArray<string>) => ({
-  v: 1,
-  type: "pair-digest",
-  state: "running",
-  flags,
 });
 
 const ready = (status: PluginDispatchReadiness["dp"]["status"]): PluginDispatchReadiness => ({
@@ -112,7 +117,7 @@ const setup = Effect.fn("RunsSourceTest.setup")(function* (dpStatus = ready("ok"
   let replyNumber = 0;
 
   yield* fs.makeDirectory(bin);
-  for (const name of ["fake-dp.sh", "pair-status.json", "pair-digest.json"]) {
+  for (const name of ["fake-dp.sh", "pair-status.json"]) {
     yield* fs.copyFile(
       path.join(import.meta.dirname, "fixtures", name),
       path.join(bin, name === "fake-dp.sh" ? "dp" : name),
@@ -248,7 +253,7 @@ const observe = Effect.fn("RunsSourceTest.observe")(function* (source: RunsSourc
 const services = Layer.provideMerge(ProcessRunner.layer, NodeServices.layer);
 
 it.layer(services)("runs source", (it) => {
-  it.effect("builds slug-ordered runs and initial digests from the dp fixture", () =>
+  it.effect("builds slug-ordered runs from the dp fixture, flagging none of them", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
       const source = yield* fixture.source;
@@ -257,10 +262,10 @@ it.layer(services)("runs source", (it) => {
       });
       expect(concurrent).toEqual(snapshot);
       expect(
-        snapshot.runs.map(({ slug, state, needsPersonCount, flagsAt, spend }) => ({
+        snapshot.runs.map(({ slug, state, flags, flagsAt, spend }) => ({
           slug,
           state,
-          needsPersonCount,
+          flags,
           flagsAt,
           spend,
         })),
@@ -268,23 +273,19 @@ it.layer(services)("runs source", (it) => {
         {
           slug: "alpha-refactor",
           state: "running",
-          needsPersonCount: 1,
+          flags: [],
           flagsAt: NOW,
           spend: { usd: null, ceilingUsd: 920, state: "unknown", asOf: null },
         },
         {
           slug: "beta-cleanup",
           state: "running",
-          needsPersonCount: 1,
+          flags: [],
           flagsAt: NOW,
           spend: { usd: null, ceilingUsd: 800, state: "unknown", asOf: null },
         },
       ]);
-      expect(yield* fixture.calls).toEqual([
-        STATUS,
-        digest("alpha-refactor"),
-        digest("beta-cleanup"),
-      ]);
+      expect(yield* fixture.calls).toEqual([STATUS]);
     }),
   );
 
@@ -298,17 +299,17 @@ it.layer(services)("runs source", (it) => {
         yield* fixture.seedPair(alpha);
         yield* fixture.seedPair(beta);
         yield* fixture.reply(statusReply(beta, alpha));
-        yield* fixture.reply(digestReply());
-        yield* fixture.reply(digestReply());
         const source = yield* fixture.source;
         const published = yield* observe(source);
         expect((yield* source.snapshot).runs.map((run) => run.slug)).toEqual(["alpha", "beta"]);
         fixture.nudges.length = 0;
-        yield* TestClock.adjust("60 seconds");
 
-        const updated = pair("alpha", { state: "degraded", updated_at: UPDATED });
+        const updated = pair("alpha", {
+          state: "degraded",
+          state_reason: "supervisor_gone",
+          updated_at: UPDATED,
+        });
         yield* fixture.reply(statusReply(beta, updated));
-        yield* fixture.reply(digestReply("needs-person-2"));
         const record = fixture.path.join(fixture.pairDir("alpha"), "record.json");
         yield* fixture.rewriteRecord({ ...updated, state: "maintenance" });
         yield* fixture.fileEvent(record);
@@ -317,31 +318,25 @@ it.layer(services)("runs source", (it) => {
         yield* fixture.fileEvent(record);
         yield* TestClock.adjust("249 millis");
         expect(yield* Queue.size(published)).toBe(0);
-        expect(yield* fixture.calls).toEqual([STATUS, digest("alpha"), digest("beta")]);
+        expect(yield* fixture.calls).toEqual([STATUS]);
         yield* TestClock.adjust("1 millis");
 
         const { runs } = yield* Queue.take(published);
         expect(
-          runs.map(({ slug, updatedAt, state, needsPersonCount }) => ({
-            slug,
-            updatedAt,
-            state,
-            needsPersonCount,
-          })),
+          runs.map(({ slug, updatedAt, state, flags }) => ({ slug, updatedAt, state, flags })),
         ).toEqual([
-          { slug: "alpha", updatedAt: UPDATED, state: "degraded", needsPersonCount: 2 },
-          { slug: "beta", updatedAt: NOW, state: "running", needsPersonCount: 0 },
+          {
+            slug: "alpha",
+            updatedAt: UPDATED,
+            state: "degraded",
+            flags: [{ kind: "other", raw: "pair-degraded-supervisor_gone" }],
+          },
+          { slug: "beta", updatedAt: NOW, state: "running", flags: [] },
         ]);
         expect(fixture.nudges).toEqual(["alpha"]);
         yield* TestClock.adjust("10 minutes");
         expect(yield* Queue.size(published)).toBe(0);
-        expect(yield* fixture.calls).toEqual([
-          STATUS,
-          digest("alpha"),
-          digest("beta"),
-          STATUS,
-          digest("alpha"),
-        ]);
+        expect(yield* fixture.calls).toEqual([STATUS, STATUS]);
       }),
   );
 
@@ -354,7 +349,6 @@ it.layer(services)("runs source", (it) => {
         const old = pair("old", { state: "closed", closed_at: "2026-11-27T20:00:00.000Z" });
         yield* fixture.seedPair(alpha);
         yield* fixture.reply(statusReply(alpha, old));
-        yield* fixture.reply(digestReply());
         const source = yield* fixture.source;
         const published = yield* observe(source);
         yield* source.snapshot;
@@ -376,158 +370,169 @@ it.layer(services)("runs source", (it) => {
         yield* TestClock.adjust("250 millis");
         expect((yield* Queue.take(published)).runs).toEqual([]);
         expect(yield* source.hasRun("alpha")).toEqual({ exists: false, closed: false });
-        expect(yield* fixture.calls).toEqual([STATUS, digest("alpha"), STATUS, STATUS]);
+        expect(yield* fixture.calls).toEqual([STATUS, STATUS, STATUS]);
       }),
   );
 
-  it.effect(
-    "coalesces updates inside each slug's minute, runs at the deadline and stops when quiet",
-    () =>
-      Effect.gen(function* () {
-        const fixture = yield* setup();
-        yield* fixture.seedPair(pair("alpha"));
-        yield* fixture.reply(statusReply(pair("alpha")));
-        yield* fixture.reply(digestReply("needs-person-1"));
-        const source = yield* fixture.source;
-        const published = yield* observe(source);
-        expect((yield* source.snapshot).runs[0]?.needsPersonCount).toBe(1);
-        const record = fixture.path.join(fixture.pairDir("alpha"), "record.json");
-        const update = (updated_at: string) =>
-          Effect.gen(function* () {
-            const updated = pair("alpha", { updated_at });
-            yield* fixture.reply(statusReply(updated));
-            yield* fixture.rewriteRecord(updated);
-            yield* fixture.fileEvent(record);
-            yield* TestClock.adjust("250 millis");
-            const { runs } = yield* Queue.take(published);
-            expect(runs[0]?.updatedAt).toBe(updated_at);
-            expect(runs[0]?.needsPersonCount).toBe(1);
-          });
-
-        yield* update("2026-11-28T21:00:00.100Z");
-        yield* TestClock.adjust("30 seconds");
-        yield* update("2026-11-28T21:00:30.250Z");
-        yield* fixture.reply(digestReply("needs-person-3"));
-        yield* TestClock.adjust("29499 millis");
-        expect(yield* fixture.calls).toEqual([STATUS, digest("alpha"), STATUS, STATUS]);
-        yield* TestClock.adjust("1 millis");
-
-        const { runs } = yield* Queue.take(published);
-        expect(runs[0]?.flags).toEqual([{ kind: "needs-person", raw: "needs-person-3" }]);
-        expect(runs[0]?.flagsAt).toBe(UPDATED);
-        yield* TestClock.adjust("2 minutes");
-        expect(yield* Queue.size(published)).toBe(0);
-        expect(yield* fixture.calls).toEqual([
-          STATUS,
-          digest("alpha"),
-          STATUS,
-          STATUS,
-          digest("alpha"),
-        ]);
-      }),
-  );
-
-  it.effect(
-    "preserves flags on digest failure and counts that attempt against the next minute",
-    () =>
-      Effect.gen(function* () {
-        const fixture = yield* setup();
-        const alpha = pair("alpha");
-        yield* fixture.seedPair(alpha);
-        yield* fixture.reply(statusReply(alpha));
-        yield* fixture.reply(digestReply("run-done"));
-        const source = yield* fixture.source;
-        const published = yield* observe(source);
-        expect((yield* source.snapshot).runs[0]?.done).toBe(true);
-        yield* TestClock.adjust("60 seconds");
-        const record = fixture.path.join(fixture.pairDir("alpha"), "record.json");
-        const update = Effect.fn("RunsSourceTest.updateAfterFailure")(function* (
-          updated_at: string,
-        ) {
-          yield* fixture.rewriteRecord(pair("alpha", { updated_at }));
-          yield* fixture.fileEvent(record);
-          yield* TestClock.adjust("250 millis");
-          const { runs } = yield* Queue.take(published);
-          expect(runs[0]?.updatedAt).toBe(updated_at);
-          expect(runs[0]?.flagsAt).toBe(NOW);
-          expect(runs[0]?.done).toBe(true);
-        });
-        yield* fixture.reply(statusReply(pair("alpha", { updated_at: UPDATED })));
-        yield* fixture.reply({}, 1);
-        yield* update(UPDATED);
-
-        const later = "2026-11-28T21:01:00.300Z";
-        yield* fixture.reply(statusReply(pair("alpha", { updated_at: later })));
-        yield* update(later);
-        yield* fixture.reply(digestReply());
-        yield* TestClock.adjust("59749 millis");
-        expect(yield* fixture.calls).toEqual([
-          STATUS,
-          digest("alpha"),
-          STATUS,
-          digest("alpha"),
-          STATUS,
-        ]);
-        yield* TestClock.adjust("1 millis");
-        const { runs } = yield* Queue.take(published);
-        expect(runs[0]?.flagsAt).toBe("2026-11-28T21:02:00.250Z");
-        expect(runs[0]?.done).toBe(false);
-        expect(yield* fixture.calls).toEqual([
-          STATUS,
-          digest("alpha"),
-          STATUS,
-          digest("alpha"),
-          STATUS,
-          digest("alpha"),
-        ]);
-      }),
-  );
-
-  it.effect("times digest retries per slug and cancels a trailing digest when a pair closes", () =>
+  it.effect("flags a late heartbeat when the clock passes the threshold, and only then", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
-      yield* fixture.seedPair(pair("alpha"));
-      yield* fixture.reply(statusReply(pair("alpha")));
-      yield* fixture.reply(digestReply("needs-person-1"));
+      const alpha = withHeartbeat("alpha", 59);
+      yield* fixture.seedPair(alpha);
+      yield* fixture.reply(statusReply(alpha));
+      const source = yield* fixture.source;
+      const published = yield* observe(source);
+      const flagsOf = ({ runs }: Effect.Success<RunsSource["snapshot"]>) =>
+        runs[0] && [runs[0].flags, runs[0].flagsAt];
+      expect(flagsOf(yield* source.snapshot)).toEqual([[], NOW]);
+
+      yield* TestClock.adjust("60 seconds");
+      expect(yield* Queue.size(published)).toBe(0);
+      yield* TestClock.adjust("1 millis");
+      expect(flagsOf(yield* Queue.take(published))).toEqual([
+        [{ kind: "heartbeat-late", raw: "heartbeat-late" }],
+        "2026-11-28T21:01:00.001Z",
+      ]);
+
+      yield* TestClock.adjust("10 minutes");
+      expect(yield* Queue.size(published)).toBe(0);
+      expect(flagsOf(yield* source.snapshot)).toEqual([
+        [{ kind: "heartbeat-late", raw: "heartbeat-late" }],
+        "2026-11-28T21:01:00.001Z",
+      ]);
+      expect(yield* fixture.calls).toEqual([STATUS]);
+    }),
+  );
+
+  it.effect("reads the same runs a minute apart while a heartbeat stays late", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup();
+      const alpha = withHeartbeat("alpha", 90);
+      yield* fixture.seedPair(alpha);
+      yield* fixture.reply(statusReply(alpha));
+      const source = yield* fixture.source;
+      const first = yield* source.snapshot;
+      yield* TestClock.adjust("1 minute");
+      const second = yield* source.snapshot;
+      expect(first.runs[0]?.flags).toEqual([{ kind: "heartbeat-late", raw: "heartbeat-late" }]);
+      expect(second.runs).toEqual(first.runs);
+    }),
+  );
+
+  it.effect(
+    "clears a late heartbeat when the record is rewritten, and drops the old deadline",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setup();
+        const alpha = withHeartbeat("alpha", 90);
+        yield* fixture.seedPair(alpha);
+        yield* fixture.reply(statusReply(alpha));
+        const source = yield* fixture.source;
+        const published = yield* observe(source);
+        expect((yield* source.snapshot).runs[0]?.flags).toEqual([
+          { kind: "heartbeat-late", raw: "heartbeat-late" },
+        ]);
+
+        const fresh = pair("alpha", {
+          arm: { last_heartbeat_at: NOW },
+          cadence: { heartbeat_minutes: 30 },
+          updated_at: UPDATED,
+        });
+        yield* fixture.reply(statusReply(fresh));
+        yield* fixture.rewriteRecord(fresh);
+        yield* fixture.fileEvent(fixture.path.join(fixture.pairDir("alpha"), "record.json"));
+        yield* TestClock.adjust("250 millis");
+        const { runs } = yield* Queue.take(published);
+        expect([runs[0]?.flags, runs[0]?.flagsAt]).toEqual([[], "2026-11-28T21:00:00.250Z"]);
+
+        yield* TestClock.adjust("59 minutes");
+        expect(yield* Queue.size(published)).toBe(0);
+        yield* TestClock.adjust("59 seconds");
+        expect(yield* Queue.size(published)).toBe(0);
+        yield* TestClock.adjust("751 millis");
+        expect((yield* Queue.take(published)).runs[0]?.flags).toEqual([
+          { kind: "heartbeat-late", raw: "heartbeat-late" },
+        ]);
+        expect(yield* fixture.calls).toEqual([STATUS, STATUS]);
+      }),
+  );
+
+  it.effect("keeps the flag time while a reread leaves the flags as they were", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup();
+      const alpha = pair("alpha", { state: "degraded", state_reason: "supervisor_gone" });
+      yield* fixture.seedPair(alpha);
+      yield* fixture.reply(statusReply(alpha));
+      const source = yield* fixture.source;
+      const published = yield* observe(source);
+      expect((yield* source.snapshot).runs[0]?.flagsAt).toBe(NOW);
+
+      yield* TestClock.adjust("30 seconds");
+      const updated = { ...alpha, updated_at: UPDATED };
+      yield* fixture.reply(statusReply(updated));
+      yield* fixture.rewriteRecord(updated);
+      yield* fixture.fileEvent(fixture.path.join(fixture.pairDir("alpha"), "record.json"));
+      yield* TestClock.adjust("250 millis");
+      const { runs } = yield* Queue.take(published);
+      expect([runs[0]?.updatedAt, runs[0]?.flags, runs[0]?.flagsAt]).toEqual([
+        UPDATED,
+        [{ kind: "other", raw: "pair-degraded-supervisor_gone" }],
+        NOW,
+      ]);
+    }),
+  );
+
+  it.effect("still flags a late heartbeat after a failed status read kept the old record", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup();
+      const alpha = withHeartbeat("alpha", 59);
+      yield* fixture.seedPair(alpha);
+      yield* fixture.reply(statusReply(alpha));
       const source = yield* fixture.source;
       const published = yield* observe(source);
       yield* source.snapshot;
 
-      const refresh = Effect.fn("RunsSourceTest.refreshPair")(function* (
-        record: ReturnType<typeof pair>,
-        ...pairs: ReadonlyArray<ReturnType<typeof pair>>
-      ) {
-        yield* fixture.reply(statusReply(record, ...pairs));
-        yield* fixture.rewriteRecord(record);
-        yield* fixture.fileEvent(
-          fixture.path.join(fixture.pairDir(record.initiative), "record.json"),
-        );
-        yield* TestClock.adjust("250 millis");
-        return yield* Queue.take(published);
-      });
-      const closing = pair("alpha", { state: "closing", updated_at: UPDATED });
-      yield* refresh(closing);
-      yield* fixture.reply(statusReply(closing, pair("beta")));
-      yield* fixture.reply(digestReply("run-done"));
-      yield* fixture.seedPair(pair("beta"));
-      yield* fixture.fileEvent(fixture.pairDir("beta"));
+      yield* fixture.reply({}, 1);
+      yield* fixture.rewriteRecord(alpha);
+      yield* fixture.fileEvent(fixture.path.join(fixture.pairDir("alpha"), "record.json"));
       yield* TestClock.adjust("250 millis");
-      expect((yield* Queue.take(published)).runs.map((run) => [run.slug, run.done])).toEqual([
-        ["alpha", false],
-        ["beta", true],
+      expect((yield* Queue.take(published)).runs[0]?.flags).toEqual([]);
+
+      yield* TestClock.adjust("59750 millis");
+      expect(yield* Queue.size(published)).toBe(0);
+      yield* TestClock.adjust("1 millis");
+      expect((yield* Queue.take(published)).runs[0]?.flags).toEqual([
+        { kind: "heartbeat-late", raw: "heartbeat-late" },
       ]);
-      const closed = pair("alpha", { state: "closed", closed_at: NOW, updated_at: UPDATED });
-      expect((yield* refresh(closed, pair("beta"))).runs[0]?.state).toBe("closed");
-      expect(yield* source.hasRun("alpha")).toEqual({ exists: true, closed: true });
-      yield* TestClock.adjust("2 minutes");
-      expect(yield* fixture.calls).toEqual([
-        STATUS,
-        digest("alpha"),
-        STATUS,
-        STATUS,
-        digest("beta"),
-        STATUS,
-      ]);
+      expect(yield* fixture.calls).toEqual([STATUS, STATUS]);
+    }),
+  );
+
+  it.effect("stops checking a pair's heartbeat once the pair is closed", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup();
+      const alpha = withHeartbeat("alpha", 59);
+      yield* fixture.seedPair(alpha);
+      yield* fixture.reply(statusReply(alpha));
+      const source = yield* fixture.source;
+      const published = yield* observe(source);
+      yield* source.snapshot;
+
+      const closed = withHeartbeat("alpha", 59, {
+        state: "closed",
+        closed_at: NOW,
+        updated_at: UPDATED,
+      });
+      yield* fixture.reply(statusReply(closed));
+      yield* fixture.rewriteRecord(closed);
+      yield* fixture.fileEvent(fixture.path.join(fixture.pairDir("alpha"), "record.json"));
+      yield* TestClock.adjust("250 millis");
+      const { runs } = yield* Queue.take(published);
+      expect([runs[0]?.state, runs[0]?.flags]).toEqual(["closed", []]);
+
+      yield* TestClock.adjust("3 hours");
+      expect(yield* Queue.size(published)).toBe(0);
+      expect(yield* fixture.calls).toEqual([STATUS, STATUS]);
     }),
   );
 
@@ -541,13 +546,12 @@ it.layer(services)("runs source", (it) => {
         const published = yield* observe(source);
         expect((yield* source.snapshot).runs).toEqual([]);
         yield* fixture.reply(statusReply(pair("alpha")));
-        yield* fixture.reply(digestReply());
         yield* fixture.seedPair(pair("alpha"));
         yield* fixture.fileEvent(fixture.path.dirname(fixture.initiativesRoot));
         yield* TestClock.adjust("250 millis");
         expect((yield* Queue.take(published)).runs.map((run) => run.slug)).toEqual(["alpha"]);
         expect(yield* source.hasRun("alpha")).toEqual({ exists: true, closed: false });
-        expect(yield* fixture.calls).toEqual([STATUS, STATUS, digest("alpha")]);
+        expect(yield* fixture.calls).toEqual([STATUS, STATUS]);
       }),
   );
 
@@ -558,7 +562,6 @@ it.layer(services)("runs source", (it) => {
         const fixture = yield* setup();
         yield* fixture.seedPair(pair("alpha"));
         yield* fixture.reply(statusReply(pair("alpha")));
-        yield* fixture.reply(digestReply());
         const source = yield* fixture.source;
         const published = yield* observe(source);
         expect((yield* source.snapshot).runs[0]?.updatedAt).toBe(NOW);
@@ -574,7 +577,7 @@ it.layer(services)("runs source", (it) => {
         yield* fixture.fileEvent(record);
         yield* TestClock.adjust("250 millis");
         expect((yield* Queue.take(published)).runs[0]?.updatedAt).toBe(UPDATED);
-        expect(yield* fixture.calls).toEqual([STATUS, digest("alpha"), STATUS, STATUS]);
+        expect(yield* fixture.calls).toEqual([STATUS, STATUS, STATUS]);
       }),
   );
 
@@ -584,7 +587,6 @@ it.layer(services)("runs source", (it) => {
       const alpha = pair("alpha");
       yield* fixture.seedPair(alpha);
       yield* fixture.reply(statusReply(alpha));
-      yield* fixture.reply(digestReply());
       const source = yield* fixture.source;
       const published = yield* observe(source);
       expect((yield* source.snapshot).runs[0]?.state).toBe("running");
@@ -605,35 +607,22 @@ it.layer(services)("runs source", (it) => {
       yield* fixture.fileEvent(fixture.path.join(dir, "record.json"));
       yield* TestClock.adjust("250 millis");
       expect((yield* Queue.take(published)).runs[0]?.state).toBe("degraded");
-      expect(yield* fixture.calls).toEqual([STATUS, digest("alpha"), STATUS, STATUS]);
+      expect(yield* fixture.calls).toEqual([STATUS, STATUS, STATUS]);
     }),
   );
 
-  it.effect.each(["status", "digest"] as const)(
-    "disables runs and steering when a %s reply has an incompatible envelope",
-    (verb) =>
-      Effect.gen(function* () {
-        const fixture = yield* setup();
-        if (verb === "status") {
-          yield* fixture.reply({ ...statusReply(pair("alpha")), v: 2 });
-        } else {
-          yield* fixture.reply(statusReply(pair("alpha")));
-          yield* fixture.reply({ ...digestReply("run-done"), type: "wrong" });
-        }
-        const source = yield* fixture.source;
-        const { runs, dispatch } = yield* source.snapshot;
-        expect(runs).toEqual([]);
-        expect(dispatch.dp.status).toBe("incompatible");
-        expect(dispatch.dp.detail).toBe(
-          verb === "status"
-            ? "dp printed pair-status v2; expected pair-status v1."
-            : "dp printed wrong v1; expected pair-digest v1.",
-        );
-        expect(dispatch.steering).toEqual({ available: false, reason: "dp-incompatible" });
-        expect(yield* fixture.calls).toEqual(
-          verb === "status" ? [STATUS] : [STATUS, digest("alpha")],
-        );
-      }),
+  it.effect("disables runs and steering when the status reply has an incompatible envelope", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup();
+      yield* fixture.reply({ ...statusReply(pair("alpha")), v: 2 });
+      const source = yield* fixture.source;
+      const { runs, dispatch } = yield* source.snapshot;
+      expect(runs).toEqual([]);
+      expect(dispatch.dp.status).toBe("incompatible");
+      expect(dispatch.dp.detail).toBe("dp printed pair-status v2; expected pair-status v1.");
+      expect(dispatch.steering).toEqual({ available: false, reason: "dp-incompatible" });
+      expect(yield* fixture.calls).toEqual([STATUS]);
+    }),
   );
 
   it.effect(
@@ -646,7 +635,6 @@ it.layer(services)("runs source", (it) => {
         const log = fixture.path.join(fixture.pairDir("alpha"), "checkins.md");
         yield* fixture.fs.writeFileString(log, "");
         yield* fixture.reply(statusReply(alpha));
-        yield* fixture.reply(digestReply());
         const source = yield* fixture.source;
         const published = yield* observe(source);
         expect((yield* source.snapshot).runs[0]?.lastCheckIn).toBeNull();
@@ -675,15 +663,7 @@ it.layer(services)("runs source", (it) => {
         expect(yield* append("\n")).toBeNull();
         const embedded = "- 2026-11-28T21:00:00Z Embedded in a non-check-in line\n";
         expect(yield* append(`prefix ${embedded}${"x".repeat(4096 - embedded.length)}`)).toBeNull();
-        expect(yield* fixture.calls).toEqual([
-          STATUS,
-          digest("alpha"),
-          STATUS,
-          STATUS,
-          STATUS,
-          STATUS,
-          STATUS,
-        ]);
+        expect(yield* fixture.calls).toEqual(Array.from({ length: 6 }, () => STATUS));
       }),
   );
 
@@ -713,7 +693,6 @@ it.layer(services)("runs source", (it) => {
         const fixture = yield* setup(ready("missing"));
         yield* fixture.seedPair(pair("alpha"));
         yield* fixture.reply(statusReply(pair("alpha")));
-        yield* fixture.reply(digestReply());
         const source = yield* fixture.source;
         const published = yield* observe(source);
         expect(yield* source.snapshot).toEqual({ runs: [], dispatch: ready("missing") });
@@ -735,7 +714,7 @@ it.layer(services)("runs source", (it) => {
         expect(yield* Queue.take(published)).toEqual({ runs: [], dispatch: ready("incompatible") });
         yield* TestClock.adjust("60 seconds");
         expect(yield* Queue.size(published)).toBe(0);
-        expect(yield* fixture.calls).toEqual([STATUS, digest("alpha"), STATUS]);
+        expect(yield* fixture.calls).toEqual([STATUS, STATUS]);
       }),
   );
 
@@ -745,7 +724,6 @@ it.layer(services)("runs source", (it) => {
       const alpha = pair("alpha", { spend_ceiling_usd: 20 });
       yield* fixture.fs.makeDirectory(fixture.liveDir, { recursive: true });
       yield* fixture.reply(statusReply(alpha));
-      yield* fixture.reply(digestReply());
       const source = yield* fixture.source;
       const published = yield* observe(source);
       const [run] = (yield* source.snapshot).runs;
@@ -780,7 +758,7 @@ it.layer(services)("runs source", (it) => {
         state: "exact",
         asOf: UPDATED,
       });
-      expect(yield* fixture.calls).toEqual([STATUS, digest("alpha"), STATUS]);
+      expect(yield* fixture.calls).toEqual([STATUS, STATUS]);
     }),
   );
 
@@ -828,7 +806,6 @@ it.layer(services)("runs source", (it) => {
             }),
           ),
         );
-        yield* fixture.reply(digestReply());
         const source = yield* fixture.source;
         const { runs } = yield* source.snapshot;
         expect(runs[0]?.roles.supervisor.threadIds).toEqual([SUPERVISOR_THREAD, PREVIOUS_THREAD]);
@@ -892,7 +869,6 @@ it.layer(services)("runs source", (it) => {
             }),
           ),
         );
-        yield* fixture.reply(digestReply());
         const source = yield* fixture.source;
         const roleThreads = ({ runs }: Effect.Success<RunsSource["snapshot"]>) =>
           runs[0] && [runs[0].roles.driver.threadId, runs[0].roles.supervisor.threadId];
@@ -928,7 +904,6 @@ it.layer(services)("runs source", (it) => {
             }),
           ),
         );
-        yield* fixture.reply(digestReply());
         const source = yield* fixture.source;
         yield* source.snapshot;
         const empty = { sessions: [], nextBeforeIncarnation: null };
@@ -959,7 +934,6 @@ it.layer(services)("runs source", (it) => {
           }),
         ),
       );
-      yield* fixture.reply(digestReply());
       const source = yield* fixture.source;
       const input = { slug: "alpha", role: "supervisor" } as const;
       yield* source.snapshot;

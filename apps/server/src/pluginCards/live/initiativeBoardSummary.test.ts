@@ -969,6 +969,69 @@ describe("headline", () => {
     ).toEqual({ kind: "running", part: "part-a", phase: { index: 2, total: 2 }, nextPart: null });
   });
 
+  it("names the running phase, not the count of done phases plus one, when an earlier phase failed", () => {
+    const phases: DispatchLivePart["phases"] = [
+      { id: "1", name: "Schema", wave: 1, tier: "standard" },
+      { id: "2", name: "Parser", wave: 1, tier: "standard" },
+      { id: "3", name: "Watcher", wave: 1, tier: "standard" },
+    ];
+    expect(
+      headlineOf({
+        state: state({ parts: [ledgerPart("part-a", 1, "specced")] }),
+        records: new Map([
+          [
+            "part-a",
+            records({
+              waveLive: [
+                live({
+                  alive: true,
+                  complete: false,
+                  phases,
+                  children: [
+                    executor({ id: "1", phase: "1", disposition: "deadline" }),
+                    executor({ id: "2", phase: "2", disposition: "settled" }),
+                    executor({ id: "3", phase: "3" }),
+                  ],
+                }),
+              ],
+            }),
+          ],
+        ]),
+      }),
+    ).toEqual({ kind: "running", part: "part-a", phase: { index: 3, total: 3 }, nextPart: null });
+  });
+
+  it("names the failed phase when no phase is running", () => {
+    const phases: DispatchLivePart["phases"] = [
+      { id: "1", name: "Schema", wave: 1, tier: "standard" },
+      { id: "2", name: "Parser", wave: 1, tier: "standard" },
+      { id: "3", name: "Watcher", wave: 1, tier: "standard" },
+    ];
+    expect(
+      headlineOf({
+        state: state({ parts: [ledgerPart("part-a", 1, "specced")] }),
+        records: new Map([
+          [
+            "part-a",
+            records({
+              waveLive: [
+                live({
+                  alive: true,
+                  complete: false,
+                  phases,
+                  children: [
+                    executor({ id: "1", phase: "1", disposition: "deadline" }),
+                    executor({ id: "2", phase: "2", disposition: "settled" }),
+                  ],
+                }),
+              ],
+            }),
+          ],
+        ]),
+      }),
+    ).toEqual({ kind: "running", part: "part-a", phase: { index: 1, total: 3 }, nextPart: null });
+  });
+
   it("waits on the next unstarted part in the current or a later wave", () => {
     expect(
       headlineOf({

@@ -47,6 +47,39 @@ const isSlackFailure = Schema.is(
   }),
 );
 
+const gatewayFrame = /<untrusted(?:\s[^>]*)?>([\s\S]*?)<\/untrusted>/g;
+const gatewayOpeningTag = /<untrusted(?:\s[^>]*)?>/;
+
+function stripGatewayFrames(input: unknown): unknown {
+  const pending: object[] = [];
+  const copy = (value: unknown): unknown => {
+    if (typeof value === "string") {
+      // Slack escapes literal `<` in message text, so raw frames come from the gateway.
+      let text = value;
+      while (true) {
+        const unwrapped = text.replace(gatewayFrame, "$1");
+        if (unwrapped === text) {
+          return text !== value && gatewayOpeningTag.test(text) ? value : text;
+        }
+        text = unwrapped;
+      }
+    }
+    if (value === null || typeof value !== "object") return value;
+    const container = Array.isArray(value) ? [...value] : { ...value };
+    pending.push(container);
+    return container;
+  };
+
+  const result = copy(input);
+  while (pending.length > 0) {
+    const container = pending.pop()!;
+    for (const [key, value] of Object.entries(container)) {
+      Reflect.set(container, key, copy(value));
+    }
+  }
+  return result;
+}
+
 function resultError(body: unknown, message: string): SlackError | undefined {
   if (!isSlackFailure(body)) return undefined;
 
@@ -109,10 +142,14 @@ export const make = Effect.fn("SlackGatewayCli.make")(function* (options: {
   const resolveExecutable = yield* SpawnExecutableResolution;
   // ProcessRunner falls back to cmd.exe when Windows resolution returns a batch shim.
   const resolveDirectExecutable: SpawnExecutableResolver = (command, platform, env) => {
+    const direct = (resolved: string | undefined) =>
+      platform === "win32" && resolved !== undefined && windowsShellShim.test(resolved)
+        ? undefined
+        : resolved;
     const resolved = resolveExecutable(command, platform, env);
-    return platform === "win32" && resolved !== undefined && windowsShellShim.test(resolved)
-      ? undefined
-      : resolved;
+    return typeof resolved === "string" || resolved === undefined
+      ? direct(resolved)
+      : resolved.then(direct);
   };
 
   const call = Effect.fn("SlackGatewayCli.call")(function* <T extends SlackReadTool>(
@@ -184,7 +221,7 @@ export const make = Effect.fn("SlackGatewayCli.make")(function* (options: {
     switch (code) {
       case 0: {
         if (Result.isSuccess(stdout)) {
-          const decoded = decodeResponse[tool](stdout.success);
+          const decoded = decodeResponse[tool](stripGatewayFrames(stdout.success));
           if (Result.isSuccess(decoded)) return decoded.success;
         }
         return yield* new SlackError({ reason: "failed", message });

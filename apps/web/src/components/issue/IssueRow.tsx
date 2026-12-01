@@ -1,8 +1,13 @@
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
 import { MessageSquareIcon } from "lucide-react";
+import { useGT } from "gt-react";
 import { memo } from "react";
 
+import { NOTE_DRAG_MIME } from "~/lib/noteContext";
 import { cn } from "~/lib/utils";
+
+import { encodeNoteDragPayload } from "../chat/composerMentionDrag";
+import { Checkbox } from "../ui/checkbox";
 
 import {
   PULL_REQUEST_ROW_CLASS,
@@ -15,6 +20,7 @@ import {
   PullRequestActorAvatar,
 } from "../pullRequest/pullRequestPresentation";
 import { IssueStateGlyph, issueTrackerPresentation } from "./issuePresentation";
+import { noteChipRefFromEntry } from "./noteSelection.logic";
 
 export type IssueRowTarget = Pick<
   EnvironmentIssueEntry,
@@ -28,6 +34,8 @@ function IssueRowImpl({
   showScope,
   showTracker,
   environmentLabel,
+  noteSelected,
+  onToggleNote,
   onSelect,
 }: {
   entry: EnvironmentIssueEntry;
@@ -38,16 +46,40 @@ function IssueRowImpl({
   showTracker: boolean;
   /** Names the server this row was read from, where the list spans more than one. */
   environmentLabel?: string | undefined;
+  /** Whether a notes row is ticked for "Start a thread with these"; only notes rows have the box. */
+  noteSelected?: boolean;
+  onToggleNote?: (entry: EnvironmentIssueEntry) => void;
   onSelect: (entry: IssueRowTarget) => void;
 }) {
+  const gt = useGT();
   const tracker = issueTrackerPresentation(entry.tracker);
+  const note = noteChipRefFromEntry(entry);
   return (
     <div
+      draggable={note === null ? undefined : true}
+      onDragStart={
+        note === null
+          ? undefined
+          : (event) => {
+              event.dataTransfer.effectAllowed = "copy";
+              event.dataTransfer.setData(NOTE_DRAG_MIME, encodeNoteDragPayload(note));
+            }
+      }
       className={cn(
         "flex items-center rounded-md [content-visibility:auto] [contain-intrinsic-block-size:56.5px]",
-        selected ? "bg-accent" : "hover:bg-accent/60",
+        // The browser anchors scrolling on the selected row; a write that moves it to the top
+        // would drag the list there with it.
+        selected ? "bg-accent [overflow-anchor:none]" : "hover:bg-accent/60",
       )}
     >
+      {note !== null && onToggleNote !== undefined ? (
+        <Checkbox
+          className="ml-3 shrink-0"
+          checked={noteSelected === true}
+          onCheckedChange={() => onToggleNote(entry)}
+          aria-label={gt("Select {title}", { title: entry.title })}
+        />
+      ) : null}
       <button
         type="button"
         aria-current={selected ? "true" : undefined}
@@ -81,7 +113,7 @@ function IssueRowImpl({
           }
           meta={
             <>
-              <PullRequestRowAuthor actor={entry.author} />
+              {note === null ? <PullRequestRowAuthor actor={entry.author} /> : null}
               {showTracker ? (
                 <span className="inline-flex shrink-0 items-center gap-1">
                   <tracker.Icon aria-hidden className="size-3" />
@@ -89,6 +121,9 @@ function IssueRowImpl({
                 </span>
               ) : null}
               {showScope ? <span className="truncate">{entry.scope}</span> : null}
+              {entry.repository !== undefined ? (
+                <span className="min-w-0 truncate font-mono">{entry.repository}</span>
+              ) : null}
               {environmentLabel ? <span className="truncate">{environmentLabel}</span> : null}
               {entry.labels.length > 0 ? (
                 <span className="hidden min-w-0 items-center gap-1 @xl/issue-row-meta:flex">

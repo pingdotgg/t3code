@@ -30,7 +30,12 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import { mentionNames, SlackDirectory, type SlackConversationInfo } from "./SlackDirectory.ts";
+import {
+  mentionNames,
+  SLACKBOT_ID,
+  SlackDirectory,
+  type SlackConversationInfo,
+} from "./SlackDirectory.ts";
 import { SlackGateway, type SlackToolArgs, type SlackToolResponse } from "./SlackGateway.ts";
 import { SlackLocalState } from "./SlackLocalState.ts";
 import { SlackSearchBudget } from "./SlackSearchBudget.ts";
@@ -91,18 +96,34 @@ interface TabCache {
   readonly invalidated: boolean;
 }
 
-interface TabState {
-  readonly cache: TabCache | undefined;
-  /** Bumped by every invalidation, so a fetch that started earlier stores an invalidated cache. */
-  readonly generation: number;
-  /** Bumped when the Slack account changes, so a fetch that started earlier stores nothing. */
-  readonly epoch: number;
+interface PreparedRow {
+  readonly conversationKey: string;
+  readonly degraded: boolean;
+  /** False when the conversation lookup failed; such a row is rebuilt on the next list call. */
+  readonly complete: boolean;
+  readonly render: (seenTs: SlackTs | undefined) => SlackRow;
 }
 
-interface IdentityState {
+interface PreparedList {
+  readonly cache: TabCache;
+  readonly team: SlackTeamId | undefined;
+  readonly rows: ReadonlyArray<PreparedRow>;
+}
+
+interface TabState {
+  readonly cache: TabCache | undefined;
+  readonly prepared?: PreparedList;
+  /** Bumped by every invalidation, so a fetch that started earlier stores an invalidated cache. */
+  readonly generation: number;
+}
+
+interface ReadState {
   readonly current: Identity | undefined;
-  /** The last identity that was set, kept across a disconnect so a reconnect can be compared with it. */
+  /** Retains the last known team across disconnects and incomplete identity updates. */
   readonly confirmed: Identity | undefined;
+  /** Bumped on account changes to reject lists that were already in flight. */
+  readonly epoch: number;
+  readonly tabs: Readonly<Record<SlackListTab, TabState>>;
 }
 
 const sameAccount = (a: Identity, b: Identity) =>
@@ -211,11 +232,15 @@ export const make = Effect.gen(function* () {
   const budget = yield* SlackSearchBudget;
   const localState = yield* SlackLocalState;
 
-  const identity = yield* Ref.make<IdentityState>({ current: undefined, confirmed: undefined });
-  const tabs = yield* Ref.make<Record<SlackListTab, TabState>>({
-    dms: { cache: undefined, generation: 0, epoch: 0 },
-    threads: { cache: undefined, generation: 0, epoch: 0 },
-    channels: { cache: undefined, generation: 0, epoch: 0 },
+  const state = yield* Ref.make<ReadState>({
+    current: undefined,
+    confirmed: undefined,
+    epoch: 0,
+    tabs: {
+      dms: { cache: undefined, generation: 0 },
+      threads: { cache: undefined, generation: 0 },
+      channels: { cache: undefined, generation: 0 },
+    },
   });
   const locks = {
     dms: yield* Semaphore.make(1),
@@ -223,7 +248,7 @@ export const make = Effect.gen(function* () {
     channels: yield* Semaphore.make(1),
   };
 
-  const teamId = Ref.get(identity).pipe(Effect.map(({ current }) => current?.teamId));
+  const teamId = Ref.get(state).pipe(Effect.map(({ current }) => current?.teamId));
 
   const runSearch = (args: Omit<SlackToolArgs["slack_search"], "sort">) =>
     searchWithBudget({ gateway, budget }, args);
@@ -236,14 +261,13 @@ export const make = Effect.gen(function* () {
 
   const historyAuthor = (message: HistoryMessage): Effect.Effect<SlackPerson | null> => {
     const id = Option.getOrUndefined(decodeUserId(message.user));
-    if (id !== undefined) return directory.person(id);
-    if (message.bot_id === undefined && message.author_name === undefined) {
-      return Effect.succeed(null);
+    const name = message.author_name?.trim();
+    const isBot = message.bot_id !== undefined || id === SLACKBOT_ID;
+    if (name) {
+      return Effect.succeed({ ...(id === undefined ? {} : { id }), name, isBot });
     }
-    return Effect.succeed({
-      name: message.author_name ?? null,
-      isBot: message.bot_id !== undefined,
-    });
+    if (id !== undefined) return directory.person(id);
+    return Effect.succeed(isBot ? { name: null, isBot } : null);
   };
 
   const readThreadSummary = Effect.fn("SlackReads.readThreadSummary")(
@@ -347,57 +371,70 @@ export const make = Effect.gen(function* () {
     }),
   };
 
+  const identityChanged = Effect.fail(
+    new SlackError({ reason: "unavailable", message: "Slack account changed during list request" }),
+  );
+
   const loadCache = Effect.fn("SlackReads.loadCache")(function* (tab: SlackListTab) {
     const now = yield* Clock.currentTimeMillis;
-    const { cache, generation, epoch } = (yield* Ref.get(tabs))[tab];
+    const { current, tabs, epoch } = yield* Ref.get(state);
+    const { cache, generation } = tabs[tab];
+    const team = current?.teamId;
     if (cache !== undefined && !cache.invalidated && now - cache.fetchedAt < SLACK_LIST_STALE_MS) {
-      return { cache, stale: false };
+      return { cache, stale: false, epoch, team };
     }
     const fetched = yield* Effect.result(fetchers[tab]);
     if (fetched._tag === "Failure") {
-      if (
-        fetched.failure.reason === "rate-limited" &&
-        cache !== undefined &&
-        (yield* Ref.get(tabs))[tab].epoch === epoch
-      ) {
-        return { cache, stale: true };
+      if (fetched.failure.reason === "rate-limited" && cache !== undefined) {
+        if ((yield* Ref.get(state)).epoch !== epoch) return yield* identityChanged;
+        return { cache, stale: true, epoch, team };
       }
       return yield* fetched.failure;
     }
-    return yield* Ref.modify(tabs, (current) => {
+    const stored = yield* Ref.modify(state, (current) => {
+      if (current.epoch !== epoch) return [undefined, current];
+      const tabState = current.tabs[tab];
       const next: TabCache = {
         ...fetched.success,
         fetchedAt: now,
-        invalidated: current[tab].generation !== generation,
+        invalidated: tabState.generation !== generation,
       };
-      if (current[tab].epoch !== epoch) return [{ cache: next, stale: false }, current];
       return [
-        { cache: next, stale: false },
-        { ...current, [tab]: { ...current[tab], cache: next } },
+        next,
+        {
+          ...current,
+          tabs: { ...current.tabs, [tab]: { generation: tabState.generation, cache: next } },
+        },
       ];
     });
+    if (stored === undefined) return yield* identityChanged;
+    return { cache: stored, stale: false, epoch, team };
   });
 
-  // Runs once per row on every list call; the listConversations span already covers it.
-  const buildListRow = Effect.fnUntraced(function* (
+  // The listConversations span covers preparation for all rows.
+  const prepareListRow = Effect.fnUntraced(function* (
     tab: SlackListTab,
     entry: ListEntry,
     team: SlackTeamId | undefined,
-  ) {
+  ): Effect.fn.Return<PreparedRow> {
     const info = yield* conversationInfo(entry.channelId);
     const infoDegraded = info === undefined || info.degraded;
     if (tab !== "threads") {
       const ref = { channelId: entry.channelId };
-      const row = rowFromSearchMessage({
+      const context = {
         message: entry.hit,
         teamId: team,
         info,
         author: searchAuthor(entry.hit),
-        seenTs: yield* localState.seenTs(slackConversationKey(ref)),
         withUnreadCount: tab === "dms",
         userNames: yield* mentionNames(directory, searchMessageText(entry.hit)),
-      });
-      return { row: { ...row, ref }, degraded: infoDegraded };
+      };
+      return {
+        conversationKey: slackConversationKey(ref),
+        degraded: infoDegraded,
+        complete: info !== undefined,
+        render: (seenTs) => ({ ...rowFromSearchMessage({ ...context, seenTs }), ref }),
+      };
     }
 
     const threadTs = entry.threadTs ?? entry.ts;
@@ -415,48 +452,83 @@ export const make = Effect.gen(function* () {
       latestTs: optionalTs(parent?.latest_reply),
       unreadCountDisplay: undefined,
     };
-    const seenTs = yield* localState.seenTs(
-      slackConversationKey({ channelId: entry.channelId, threadTs }),
-    );
-    const context = { teamId: team, info: threadInfo, seenTs };
-    const row: SlackRow =
-      lastReply === undefined
-        ? rowFromSearchMessage({
-            ...context,
-            message: entry.hit,
-            threadTs,
-            author: searchAuthor(entry.hit),
-            userNames: yield* mentionNames(directory, searchMessageText(entry.hit)),
-          })
-        : rowFromHistoryMessage({
-            ...context,
-            channelId: entry.channelId,
-            message: { ...lastReply, thread_ts: threadTs },
-            ...(entry.hit.permalink === undefined ? {} : { permalink: entry.hit.permalink }),
-            author: yield* historyAuthor(lastReply),
-            userNames: yield* mentionNames(directory, historyMessageText(lastReply)),
-          });
+    const context = {
+      teamId: team,
+      info: threadInfo,
+      author: lastReply === undefined ? searchAuthor(entry.hit) : yield* historyAuthor(lastReply),
+      userNames: yield* mentionNames(
+        directory,
+        lastReply === undefined ? searchMessageText(entry.hit) : historyMessageText(lastReply),
+      ),
+    };
     const replyCount = parent?.reply_count;
     return {
-      row: replyCount === undefined ? row : { ...row, replyCount },
+      conversationKey: slackConversationKey({ channelId: entry.channelId, threadTs }),
       degraded: infoDegraded || entry.degraded === true,
+      complete: info !== undefined,
+      render: (seenTs) => {
+        const row =
+          lastReply === undefined
+            ? rowFromSearchMessage({ ...context, seenTs, message: entry.hit, threadTs })
+            : rowFromHistoryMessage({
+                ...context,
+                seenTs,
+                channelId: entry.channelId,
+                message: { ...lastReply, thread_ts: threadTs },
+                ...(entry.hit.permalink === undefined ? {} : { permalink: entry.hit.permalink }),
+              });
+        return replyCount === undefined ? row : { ...row, replyCount };
+      },
     };
   });
 
   const listConversations = Effect.fn("SlackReads.listConversations")(function* ({
     tab,
   }: SlackListInput) {
-    const team = yield* teamId;
-    const { cache, stale } = yield* locks[tab].withPermits(1)(loadCache(tab));
-    const built = yield* Effect.forEach(cache.entries, (entry) => buildListRow(tab, entry, team), {
-      concurrency: INFO_CONCURRENCY,
-    });
+    const { cache, stale, epoch, prepared } = yield* locks[tab].withPermits(1)(
+      Effect.gen(function* () {
+        const loaded = yield* loadCache(tab);
+        const { cache, team } = loaded;
+        const memo = (yield* Ref.get(state)).tabs[tab].prepared;
+        const memoRows = memo?.cache === cache && memo.team === team ? memo.rows : undefined;
+        if (memoRows?.every(({ complete }) => complete)) {
+          return { ...loaded, prepared: memoRows };
+        }
+        const prepared = yield* Effect.forEach(
+          cache.entries,
+          (entry, index) => {
+            const kept = memoRows?.[index];
+            return kept?.complete ? Effect.succeed(kept) : prepareListRow(tab, entry, team);
+          },
+          { concurrency: INFO_CONCURRENCY },
+        );
+        yield* Ref.update(state, (current) => {
+          const tabState = current.tabs[tab];
+          if (tabState.cache !== cache || current.current?.teamId !== team) return current;
+          return {
+            ...current,
+            tabs: {
+              ...current.tabs,
+              [tab]: { ...tabState, prepared: { cache, team, rows: prepared } },
+            },
+          };
+        });
+        return { ...loaded, prepared };
+      }),
+    );
+    const rows = yield* Effect.forEach(
+      prepared,
+      ({ conversationKey, render }) => localState.seenTs(conversationKey).pipe(Effect.map(render)),
+      { concurrency: INFO_CONCURRENCY },
+    );
+    const current = yield* Ref.get(state);
+    if (current.epoch !== epoch) return yield* identityChanged;
     return {
       tab,
-      rows: built.map(({ row }) => row).sort((a, b) => compareSlackTs(b.ts, a.ts)),
+      rows: rows.sort((a, b) => compareSlackTs(b.ts, a.ts)),
       fetchedAt: DateTime.formatIso(DateTime.makeUnsafe(cache.fetchedAt)),
       stale,
-      degraded: cache.degraded || built.some(({ degraded }) => degraded),
+      degraded: cache.degraded || prepared.some(({ degraded }) => degraded),
     };
   });
 
@@ -572,35 +644,32 @@ export const make = Effect.gen(function* () {
   const invalidate = Effect.fn("SlackReads.invalidate")(function* (
     invalidated: ReadonlyArray<SlackListTab>,
   ) {
-    yield* Ref.update(tabs, (current) => {
-      const next = { ...current };
+    yield* Ref.update(state, (current) => {
+      const tabs = { ...current.tabs };
       for (const tab of TABS) {
         if (!invalidated.includes(tab)) continue;
-        const { cache, generation, epoch } = current[tab];
-        next[tab] = {
+        const { cache, generation } = tabs[tab];
+        tabs[tab] = {
           cache: cache === undefined ? undefined : { ...cache, invalidated: true },
           generation: generation + 1,
-          epoch,
         };
       }
-      return next;
+      return { ...current, tabs };
     });
   });
 
   const setIdentity = Effect.fn("SlackReads.setIdentity")(function* (next: Identity | undefined) {
-    const changed = yield* Ref.modify(identity, ({ confirmed }) => {
+    yield* Ref.update(state, ({ confirmed, tabs, epoch }) => {
       const changed =
         next !== undefined && confirmed !== undefined && !sameAccount(confirmed, next);
-      return [changed, { current: next, confirmed: next ?? confirmed }];
-    });
-    if (!changed) return;
-    yield* Ref.update(tabs, (current) => {
-      const next = { ...current };
+      const known =
+        next !== undefined && (changed || next.teamId !== undefined) ? next : (confirmed ?? next);
+      if (!changed) return { current: next, confirmed: known, tabs, epoch };
+      const reset = { ...tabs };
       for (const tab of TABS) {
-        const { generation, epoch } = current[tab];
-        next[tab] = { cache: undefined, generation: generation + 1, epoch: epoch + 1 };
+        reset[tab] = { cache: undefined, generation: tabs[tab].generation + 1 };
       }
-      return next;
+      return { current: next, confirmed: known, tabs: reset, epoch: epoch + 1 };
     });
   });
 

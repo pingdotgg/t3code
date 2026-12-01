@@ -15,7 +15,11 @@ import {
   PluginInitiativeDropInput,
   PluginInitiativeHeadline,
   PluginLiveState,
+  CONSULT_SKIP_MIN_WORDS,
+  consultSkipReasonIsValid,
   flattenRunMessage,
+  initiativeCloseArgs,
+  pairCloseArgs,
   runMessageDelivery,
   runMessageRefusal,
   type PluginCard as PluginCardType,
@@ -405,6 +409,16 @@ describe("PluginCardError", () => {
     expect(new Set(messages).size).toBe(PluginCardErrorReason.literals.length);
   });
 
+  it.each(["consult-missing", "close-refused"] as const)(
+    "puts the detail after the base text for %s",
+    (reason) => {
+      const base = new PluginCardError({ reason }).message;
+      expect(new PluginCardError({ reason, detail: "dp said so" }).message).toBe(
+        `${base} dp said so`,
+      );
+    },
+  );
+
   it("keeps answer recording details available without including them in the message", () => {
     const error = new PluginCardError({ reason: "dp-failed", detail: "exit 2" });
     expect(error.message).toBe("Couldn't record your answer.");
@@ -457,6 +471,218 @@ describe("live run state", () => {
     ["incomplete readiness", { dispatch: { checkedAt: "2026-11-21T10:00:00Z" } }],
   ])("rejects %s", (_name, fields) => {
     expect(Exit.isFailure(decodeLiveStateExit({ ...live, ...fields }))).toBe(true);
+  });
+});
+
+describe("live state additions", () => {
+  const decode = Schema.decodeUnknownSync(PluginLiveState);
+  const decodeExit = Schema.decodeUnknownExit(PluginLiveState);
+  const legacyInitiative = {
+    slug: "alpha",
+    title: "Alpha",
+    closed: false,
+    wave: { current: 1, total: 2, partsSettled: 1, partsTotal: 3 },
+    settled: { count: 1, total: 4 },
+    running: 0,
+    openDecisions: 1,
+    spend: { usd: null, state: "unknown" },
+    orchestratorThreadId: null,
+    asOf: "2026-11-21T10:00:00Z",
+    parts: [],
+  };
+  const legacyDecision = {
+    cardId: "dispatch.decision:/repo#d1",
+    decisionId: "d1",
+    dir: "/repo",
+    kind: "choice",
+    question: "Which way?",
+    initiative: "alpha",
+    part: "core",
+    threadId: null,
+    needsPerson: true,
+    raisedAt: "2026-11-21T09:00:00Z",
+    applyAfter: null,
+  };
+  const legacy = {
+    asOf: "2026-11-21T10:00:00Z",
+    initiatives: [legacyInitiative],
+    children: [],
+    decisions: [legacyDecision],
+    waitingThreadIds: [],
+  };
+  const additions = {
+    initiatives: [
+      {
+        ...legacyInitiative,
+        lastLedgerEventAt: "2026-11-20T10:00:00Z",
+        lastDecisionActivityAt: null,
+        checkout: "/repo",
+        repoRoots: ["/repo"],
+      },
+    ],
+    decisions: [{ ...legacyDecision, waitsOnPerson: true }],
+    closedInitiatives: [
+      {
+        slug: "beta",
+        title: null,
+        outcome: "dropped",
+        closedAt: "2026-11-19T10:00:00Z",
+        note: "superseded",
+        repoRoots: [],
+      },
+    ],
+    board: {
+      revision: 3,
+      placements: [{ slug: "alpha", column: "now", movedAt: "2026-11-21T08:00:00Z" }],
+      quietAfterDays: 14,
+      unreadable: "not valid JSON",
+    },
+    readAt: "2026-11-21T10:00:00Z",
+    readFailure: { at: "2026-11-21T09:59:00Z", detail: "dp exited 2" },
+  };
+
+  it("decodes a live state that has none of the new keys, adding nothing", () => {
+    expect(decode(legacy)).toStrictEqual(legacy);
+  });
+
+  it("round-trips every new key", () => {
+    const input = { ...legacy, ...additions };
+    expect(decode(input)).toStrictEqual(input);
+  });
+
+  it("accepts a null read failure and a board with no unreadable reason", () => {
+    const input = {
+      ...legacy,
+      readFailure: null,
+      board: { revision: 0, placements: [], quietAfterDays: null },
+    };
+    expect(decode(input)).toStrictEqual(input);
+  });
+
+  it.each([
+    ["a negative revision", { board: { ...additions.board, revision: -1 } }],
+    ["a fractional revision", { board: { ...additions.board, revision: 1.5 } }],
+    [
+      "a column outside the four",
+      {
+        board: {
+          ...additions.board,
+          placements: [{ slug: "alpha", column: "done", movedAt: "2026-11-21T08:00:00Z" }],
+        },
+      },
+    ],
+    [
+      "an unknown close outcome",
+      { closedInitiatives: [{ ...additions.closedInitiatives[0], outcome: "abandoned" }] },
+    ],
+    ["a read failure with no detail", { readFailure: { at: "2026-11-21T09:59:00Z" } }],
+  ])("rejects %s", (_name, fields) => {
+    expect(Exit.isFailure(decodeExit({ ...legacy, ...fields }))).toBe(true);
+  });
+});
+
+describe("initiativeCloseArgs", () => {
+  const base = { slug: "alpha", outcome: "verified", note: "tests pass", dir: null } as const;
+
+  it.each([
+    ["verified", ["initiative", "close", "alpha", "--verified=tests pass"]],
+    ["unverified", ["initiative", "close", "alpha", "--unverified=tests pass"]],
+    ["dropped", ["initiative", "close", "alpha", "--dropped=tests pass"]],
+  ] as const)("carries the %s outcome and its note in one argument", (outcome, expected) => {
+    expect(initiativeCloseArgs({ ...base, outcome })).toStrictEqual(expected);
+  });
+
+  it("adds the checkout when there is one and omits it when there is none", () => {
+    expect(initiativeCloseArgs({ ...base, dir: "/work/alpha" })).toStrictEqual([
+      "initiative",
+      "close",
+      "alpha",
+      "--verified=tests pass",
+      "--dir=/work/alpha",
+    ]);
+    expect(initiativeCloseArgs(base)).not.toContain("--dir=null");
+    expect(initiativeCloseArgs(base)).toHaveLength(4);
+  });
+
+  it("adds the consult skip after the checkout", () => {
+    expect(
+      initiativeCloseArgs({
+        ...base,
+        dir: "/work/alpha",
+        consultSkipReason: "reviewed by hand",
+      }),
+    ).toStrictEqual([
+      "initiative",
+      "close",
+      "alpha",
+      "--verified=tests pass",
+      "--dir=/work/alpha",
+      "--consult-skip=reviewed by hand",
+    ]);
+    expect(initiativeCloseArgs({ ...base, consultSkipReason: "reviewed by hand" })).toStrictEqual([
+      "initiative",
+      "close",
+      "alpha",
+      "--verified=tests pass",
+      "--consult-skip=reviewed by hand",
+    ]);
+  });
+
+  it("keeps a note that begins with a dash inside one --outcome=note argument", () => {
+    expect(
+      initiativeCloseArgs({ ...base, outcome: "dropped", note: "--force is not wanted here" }),
+    ).toStrictEqual(["initiative", "close", "alpha", "--dropped=--force is not wanted here"]);
+  });
+});
+
+describe("pairCloseArgs", () => {
+  it("names the abandon action in the flag and in the confirmation", () => {
+    expect(pairCloseArgs({ slug: "alpha", abandon: true, reason: "stuck" })).toStrictEqual([
+      "pair",
+      "close",
+      "alpha",
+      "--abandon",
+      "--reason=stuck",
+      "--operator=rucode",
+      "--confirm=pair close --abandon alpha",
+      "--json",
+    ]);
+  });
+
+  it("omits abandon and reason when neither is given", () => {
+    expect(pairCloseArgs({ slug: "alpha", abandon: false })).toStrictEqual([
+      "pair",
+      "close",
+      "alpha",
+      "--operator=rucode",
+      "--confirm=pair close alpha",
+      "--json",
+    ]);
+  });
+
+  it("keeps a plain close's reason", () => {
+    expect(pairCloseArgs({ slug: "alpha", abandon: false, reason: "done" })).toContain(
+      "--reason=done",
+    );
+  });
+});
+
+describe("consultSkipReasonIsValid", () => {
+  it("requires three words", () => {
+    expect(CONSULT_SKIP_MIN_WORDS).toBe(3);
+    expect(consultSkipReasonIsValid("two words")).toBe(false);
+    expect(consultSkipReasonIsValid("three whole words")).toBe(true);
+    expect(consultSkipReasonIsValid("one two three four")).toBe(true);
+  });
+
+  it.each([
+    ["  three  whole   words  ", true],
+    ["\tthree\nwhole\twords\n", true],
+    ["  two   words  ", false],
+    ["", false],
+    ["   ", false],
+  ])("counts words around whitespace in %j", (reason, valid) => {
+    expect(consultSkipReasonIsValid(reason)).toBe(valid);
   });
 });
 
@@ -596,14 +822,18 @@ describe("plugin card RPC methods", () => {
     WS_METHODS.pluginCardsCancelRunMessage,
     WS_METHODS.pluginCardsRetryRunMessage,
     WS_METHODS.pluginCardsDropInitiative,
+    WS_METHODS.pluginCardsCloseInitiative,
+    WS_METHODS.pluginCardsMoveBoardInitiative,
   ];
 
   it("names every method on the wire", () => {
     expect([...readMethods, ...operateMethods].toSorted()).toEqual([
       "pluginCards.answerDecision",
       "pluginCards.cancelRunMessage",
+      "pluginCards.closeInitiative",
       "pluginCards.dropInitiative",
       "pluginCards.listRunSessions",
+      "pluginCards.moveBoardInitiative",
       "pluginCards.readAsset",
       "pluginCards.refreshDispatchReadiness",
       "pluginCards.retryRunMessage",

@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -67,7 +68,7 @@ const adapter = {
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerOrchestration = Layer.mergeAll(
   layerDatabase,
-  ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
   ProviderSessionRuntime.layer.pipe(Layer.provide(layerDatabase)),
   IdAllocator.layer,
   ProviderReplayHarness.layerWithRegistry(
@@ -127,7 +128,7 @@ const attachment = (fields: Partial<ClaudeSessionRegistry.Attachment> = {}) => (
 
 interface Fixture {
   readonly stateDir: string;
-  /** The server's home directory; unlike the temp tree, it is outside `/tmp`. */
+  /** The server's home directory, which does not exist on disk. */
   readonly home: string;
   readonly repo: string;
   readonly transcript: string;
@@ -148,9 +149,9 @@ interface Fixture {
   readonly writeSession: (sessionId: string, cwd: string, contents: string) => Effect.Effect<void>;
   /** Contents served for `/proc/<key>`, such as `200/environ`; every other `/proc` path fails. */
   readonly proc: Map<string, string>;
-  readonly addProject: (id: ProjectId, workspaceRoot: string) => void;
-  /** Workspace roots passed to `ProjectService.bootstrap`. */
-  readonly bootstraps: Array<string>;
+  readonly addProject: (id: ProjectId, workspaceRoot: string, archivedAt?: string) => void;
+  /** Calls to any `ProjectService` method that creates or changes a project. */
+  readonly projectWrites: Array<string>;
   readonly touch: Effect.Effect<void>;
   /** How many times the whole transcript has been loaded. */
   readonly wholeReads: () => number;
@@ -175,8 +176,7 @@ const withFixture = <A, E, R>(
     const claudeHome = `${home}/.claude`;
     const transcriptDir = `${claudeHome}/projects/-home-dev-repo`;
     const transcript = `${transcriptDir}/${SESSION}.jsonl`;
-    // Placement skips anything under /tmp as temporary, so new session cwds live below a home
-    // outside it. Nothing is created there; a cwd only names where Claude ran.
+    // A cwd here only names where Claude ran; nothing is created below it.
     const serverHome = "/nonexistent/home/acme";
     yield* fs.makeDirectory(repo, { recursive: true });
     yield* fs.makeDirectory(transcriptDir, { recursive: true });
@@ -227,16 +227,17 @@ const withFixture = <A, E, R>(
     const projectShells = [
       { id: PROJECT, workspaceRoot: repo } as unknown as OrchestrationProjectShell,
     ];
-    const bootstraps: Array<string> = [];
+    const projectWrites: Array<string> = [];
+    // The sync swallows an adopt failure, so a write is recorded before it fails.
+    const refuseWrite = (method: string) => () => {
+      projectWrites.push(method);
+      return Effect.die(`The session sync called ProjectService.${method}`);
+    };
     const projects = Layer.mock(ProjectService.ProjectService)({
       listShells: () => Effect.sync(() => [...projectShells]),
-      bootstrap: (input) =>
-        Effect.sync(() => {
-          bootstraps.push(input.workspaceRoot);
-          return { project: { id: input.projectId }, created: true } as unknown as Effect.Success<
-            ReturnType<ProjectService.ProjectService["Service"]["bootstrap"]>
-          >;
-        }),
+      create: refuseWrite("create"),
+      bootstrap: refuseWrite("bootstrap"),
+      update: refuseWrite("update"),
     });
     const config = yield* ProviderReplayHarness.makeReplayServerConfig("cli-session-sync");
     const syncLayer = CliSessionSync.layer.pipe(
@@ -300,10 +301,14 @@ const withFixture = <A, E, R>(
       write,
       writeSession,
       proc,
-      addProject: (id, workspaceRoot) => {
-        projectShells.push({ id, workspaceRoot } as unknown as OrchestrationProjectShell);
+      addProject: (id, workspaceRoot, archivedAt) => {
+        projectShells.push({
+          id,
+          workspaceRoot,
+          archivedAt: archivedAt ?? null,
+        } as unknown as OrchestrationProjectShell);
       },
-      bootstraps,
+      projectWrites,
       touch,
       wholeReads: () => wholeReads,
     });
@@ -788,11 +793,9 @@ it.effect("nests a session another Claude session started under that session's t
       launchedBy(fixture, 200, { sessionId: PARENT_SESSION, pid: 100 }, [150]);
       launchedBy(fixture, 300, { sessionId: CHILD_SESSION, pid: 200 }, []);
       yield* fixture.writeSession(CHILD_SESSION, fixture.repo, conversation("Write the notes"));
-      yield* fixture.writeSession(
-        OTHER_SESSION,
-        `${fixture.home}/dev/checkout-retries`,
-        conversation("Retry the checkout"),
-      );
+      const checkout = `${fixture.home}/dev/checkout-retries`;
+      fixture.addProject(ProjectId.make("project-checkout"), checkout);
+      yield* fixture.writeSession(OTHER_SESSION, checkout, conversation("Retry the checkout"));
       yield* attachSessions(fixture, [
         { sessionId: PARENT_SESSION, pid: 100 },
         { sessionId: CHILD_SESSION, pid: 200 },
@@ -826,6 +829,7 @@ it.effect("holds a child back until its parent's thread exists", () =>
   withFixture({ enabled: true }, (fixture) =>
     Effect.gen(function* () {
       const checkout = `${fixture.home}/dev/checkout-retries`;
+      fixture.addProject(ProjectId.make("project-checkout"), checkout);
       launchedBy(fixture, 200, { sessionId: PARENT_SESSION, pid: 100 }, [150]);
       launchedBy(fixture, 210, { sessionId: PARENT_SESSION, pid: 100 }, [150]);
       yield* fixture.writeSession(CHILD_SESSION, checkout, conversation("Retry the checkout"));
@@ -838,7 +842,6 @@ it.effect("holds a child back until its parent's thread exists", () =>
       yield* sync.drain;
       assert.isNull(yield* findThread(sessionThread(CHILD_SESSION)));
       assert.isNull(yield* findThread(sessionThread(OTHER_SESSION)));
-      assert.deepEqual(fixture.bootstraps, []);
 
       // The other child's process ends before its parent has a thread.
       yield* fixture.writeSession(PARENT_SESSION, fixture.repo, conversation("Plan the release"));
@@ -861,16 +864,16 @@ it.effect("holds a child back until its parent's thread exists", () =>
   ),
 );
 
-it.effect("hides a session in a throwaway checkout without creating a project", () =>
+it.effect("hides a session in a throwaway checkout below a project root, not at one", () =>
   withFixture({ enabled: true }, (fixture) =>
     Effect.gen(function* () {
+      fixture.addProject(ProjectId.make("project-dev"), `${fixture.home}/dev`);
       const spike = `${fixture.home}/dev/acme-spike.Qw3rTy`;
       yield* fixture.writeSession(CHILD_SESSION, spike, conversation("Try the spike"));
       yield* attachSessions(fixture, [{ sessionId: CHILD_SESSION, pid: 200 }]);
       const first = yield* fixture.start;
       yield* first.sync.drain;
       assert.isNull(yield* findThread(sessionThread(CHILD_SESSION)));
-      assert.deepEqual(fixture.bootstraps, []);
       yield* Scope.close(first.scope, Exit.void);
 
       const spikeProject = ProjectId.make("project-spike");
@@ -903,5 +906,75 @@ it.effect("ignores the Claude session the server itself was started from", () =>
           rootThreadId: sessionThread(CHILD_SESSION),
         });
       }),
+  ),
+);
+
+it.effect("adopts a session no project holds only once a project covers its folder", () =>
+  withFixture({ enabled: true }, (fixture) =>
+    Effect.gen(function* () {
+      const scratch = `${fixture.home}/scratch/notes`;
+      yield* fixture.writeSession(OTHER_SESSION, scratch, conversation("Sketch the notes"));
+      yield* attachSessions(fixture, [{ sessionId: OTHER_SESSION, pid: 300 }]);
+      const { sync } = yield* fixture.start;
+      yield* sync.drain;
+      assert.isNull(yield* findThread(sessionThread(OTHER_SESSION)));
+      assert.deepEqual(fixture.projectWrites, []);
+
+      const scratchProject = ProjectId.make("project-scratch");
+      fixture.addProject(scratchProject, `${fixture.home}/scratch`);
+      yield* SubscriptionRef.set(
+        fixture.attachments,
+        new Map([
+          [OTHER_SESSION, attachment({ sessionId: OTHER_SESSION, pid: 300, status: "busy" })],
+        ]),
+      );
+      yield* awaitThreadCreated(sessionThread(OTHER_SESSION));
+      yield* sync.drain;
+      const adopted = yield* findThread(sessionThread(OTHER_SESSION));
+      assert.equal(adopted?.projectId, scratchProject);
+      assert.deepEqual(yield* messages(sessionThread(OTHER_SESSION)), [
+        "Sketch the notes",
+        "Done.",
+      ]);
+      assert.deepEqual(fixture.projectWrites, []);
+    }),
+  ),
+);
+
+it.effect("adopts a session in a project subdirectory into that project, resuming there", () =>
+  withFixture({ enabled: true }, (fixture) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const subdirectory = `${fixture.repo}/packages/web`;
+      yield* fs.makeDirectory(subdirectory, { recursive: true });
+      yield* fixture.writeSession(OTHER_SESSION, subdirectory, conversation("Fix the header"));
+      yield* attachSessions(fixture, [{ sessionId: OTHER_SESSION, pid: 300 }]);
+      const { sync } = yield* fixture.start;
+      yield* sync.drain;
+      const adopted = yield* findThread(sessionThread(OTHER_SESSION));
+      assert.equal(adopted?.projectId, PROJECT);
+      assert.isNull(adopted?.worktreePath);
+      const runtime =
+        yield* (yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository).getByThreadId({
+          threadId: sessionThread(OTHER_SESSION),
+        });
+      assert.propertyVal(Option.getOrThrow(runtime).runtimePayload, "cwd", subdirectory);
+      assert.deepEqual(fixture.projectWrites, []);
+    }),
+  ),
+);
+
+it.effect("places a session in the nearest unarchived project, never an archived one", () =>
+  withFixture({ enabled: true }, (fixture) =>
+    Effect.gen(function* () {
+      const packages = `${fixture.repo}/packages`;
+      yield* (yield* FileSystem.FileSystem).makeDirectory(`${packages}/api`, { recursive: true });
+      fixture.addProject(ProjectId.make("project-packages"), packages, "2026-11-01T00:00:00.000Z");
+      yield* fixture.writeSession(OTHER_SESSION, `${packages}/api`, conversation("Fix the api"));
+      yield* attachSessions(fixture, [{ sessionId: OTHER_SESSION, pid: 300 }]);
+      const { sync } = yield* fixture.start;
+      yield* sync.drain;
+      assert.equal((yield* findThread(sessionThread(OTHER_SESSION)))?.projectId, PROJECT);
+    }),
   ),
 );

@@ -386,10 +386,55 @@ describe("OtelEnvironment", () => {
   });
 });
 
+describe("isCiEnvironment", () => {
+  it("treats a set CI variable as CI, except empty, false, and 0", () => {
+    assert.isFalse(OtelEnvironment.isCiEnvironment({}));
+    assert.isTrue(OtelEnvironment.isCiEnvironment({ CI: "1" }));
+    assert.isTrue(OtelEnvironment.isCiEnvironment({ TF_BUILD: "True" }));
+    assert.isTrue(OtelEnvironment.isCiEnvironment({ BITBUCKET_BUILD_NUMBER: "42" }));
+    for (const value of ["", " ", "false", "FALSE", "0"]) {
+      assert.isFalse(OtelEnvironment.isCiEnvironment({ CI: value }), `CI=${value}`);
+    }
+    assert.isTrue(OtelEnvironment.isCiEnvironment({ CI: "false", GITLAB_CI: "true" }));
+  });
+});
+
 describe("isRelayTracingEnabled", () => {
+  it.each(["", " ", "false", "0", "no", "off", "n", "-1", "2", "maybe"])(
+    "keeps tracing off when the telemetry flag is %j",
+    (value) => {
+      assert.isFalse(OtelEnvironment.isRelayTracingEnabled({ T3CODE_TELEMETRY_ENABLED: value }));
+    },
+  );
+
+  it.each(["1", "true", "yes", "on", "y", " TrUe "])(
+    "keeps tracing off with DO_NOT_TRACK=%j even when telemetry is on",
+    (value) => {
+      assert.isFalse(
+        OtelEnvironment.isRelayTracingEnabled({
+          T3CODE_TELEMETRY_ENABLED: "1",
+          DO_NOT_TRACK: value,
+        }),
+      );
+    },
+  );
+
+  it.each(["", " ", "0", "false", "no", "off", "n", "-1", "2", "maybe"])(
+    "allows explicitly enabled tracing when DO_NOT_TRACK=%j",
+    (value) => {
+      assert.isTrue(
+        OtelEnvironment.isRelayTracingEnabled({
+          T3CODE_TELEMETRY_ENABLED: "1",
+          DO_NOT_TRACK: value,
+        }),
+      );
+    },
+  );
+
   it("defaults off and respects the T3CODE SDK override of the standard kill switch", () => {
     const optedIn = { T3CODE_TELEMETRY_ENABLED: "true" };
     assert.isFalse(OtelEnvironment.isRelayTracingEnabled({}));
+    assert.isFalse(OtelEnvironment.isRelayTracingEnabled({ DO_NOT_TRACK: "1" }));
     assert.isFalse(OtelEnvironment.isRelayTracingEnabled({ OTEL_SDK_DISABLED: "false" }));
     assert.isTrue(OtelEnvironment.isRelayTracingEnabled(optedIn));
     assert.isFalse(
@@ -408,6 +453,17 @@ describe("isRelayTracingEnabled", () => {
         OTEL_SDK_DISABLED: "false",
         T3CODE_OTEL_SDK_DISABLED: "true",
       }),
+    );
+  });
+
+  it("is off on a CI runner unless T3CODE_TELEMETRY_ENABLED turns it on", () => {
+    assert.isFalse(OtelEnvironment.isRelayTracingEnabled({ CI: "true" }));
+    assert.isFalse(OtelEnvironment.isRelayTracingEnabled({ JENKINS_URL: "https://ci.example" }));
+    assert.isTrue(
+      OtelEnvironment.isRelayTracingEnabled({ CI: "true", T3CODE_TELEMETRY_ENABLED: "true" }),
+    );
+    assert.isFalse(
+      OtelEnvironment.isRelayTracingEnabled({ CI: "true", T3CODE_TELEMETRY_ENABLED: "false" }),
     );
   });
 

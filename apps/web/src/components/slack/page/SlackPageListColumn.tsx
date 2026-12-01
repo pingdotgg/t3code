@@ -25,13 +25,15 @@ import { Skeleton } from "../../ui/skeleton";
 import { Toggle, ToggleGroup } from "../../ui/toggle-group";
 import { SlackReconnectingBanner } from "../SlackConnectionStates";
 import { SlackRowList } from "../SlackRowList";
+import { useSlackLoadDeadline } from "../useSlackLoadDeadline";
 import { SlackPageSearchStatus } from "./SlackPageSearchStatus";
 import {
   groupSlackActivityRows,
   slackHoldFreshRows,
+  slackKnownUnread,
+  slackPageListTab,
   slackRateLimit,
   slackSearchQuery,
-  slackUnreadRowCount,
   type SlackPageSearch,
   type SlackPageTab,
 } from "./slackPage.logic";
@@ -126,7 +128,28 @@ function SlackPageEmpty({
   );
 }
 
-/** Pending, failed or answered: a request whose outcome is lost ends failed, never pending. */
+function SlackPageQueryRetry({
+  title,
+  disabled = false,
+  onRetry,
+}: {
+  readonly title: string;
+  readonly disabled?: boolean;
+  readonly onRetry: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <SlackPageEmpty
+      title={title}
+      action={
+        <Button size="sm" variant="outline" disabled={disabled} onClick={onRetry}>
+          {gt("Try again")}
+        </Button>
+      }
+    />
+  );
+}
+
 export function SlackPageQueryBody<A>({
   query,
   failedTitle,
@@ -137,11 +160,21 @@ export function SlackPageQueryBody<A>({
   readonly children: (data: A) => ReactNode;
 }) {
   const gt = useGT();
+  const { expired, retry } = useSlackLoadDeadline({
+    waiting: query.data === null && query.isPending,
+    refresh: query.refresh,
+  });
   if (query.data !== null) return <>{children(query.data)}</>;
-  if (query.error === null && query.isPending) return <SlackPageRowsSkeleton />;
+  if (query.error === null && query.isPending) {
+    return expired ? (
+      <SlackPageQueryRetry title={gt("Slack is busy. Try again in a moment.")} onRetry={retry} />
+    ) : (
+      <SlackPageRowsSkeleton />
+    );
+  }
   const busy = slackRateLimit(query.failure);
   return (
-    <SlackPageEmpty
+    <SlackPageQueryRetry
       title={
         busy === null
           ? failedTitle
@@ -151,11 +184,8 @@ export function SlackPageQueryBody<A>({
                 count: busy.retryAfterSeconds,
               })
       }
-      action={
-        <Button size="sm" variant="outline" disabled={query.isPending} onClick={query.refresh}>
-          {gt("Try again")}
-        </Button>
-      }
+      disabled={query.isPending && !expired}
+      onRetry={retry}
     />
   );
 }
@@ -257,18 +287,22 @@ export function SlackPageListColumn({
   const nextHeld = slackHoldFreshRows(held, activityRows, selectedConversationKey);
   if (nextHeld !== held) setHeld(nextHeld);
 
-  const dms = useEnvironmentQuery(conversationsQuery(environmentId, "dms"));
-  const threads = useEnvironmentQuery(conversationsQuery(environmentId, "threads"));
-  const channels = useEnvironmentQuery(
-    tab === "channels" && query === undefined
-      ? conversationsQuery(environmentId, "channels")
-      : null,
+  const listTab = slackPageListTab(tab, query);
+  const listQuery = useEnvironmentQuery(
+    listTab === null ? null : conversationsQuery(environmentId, listTab),
   );
+  const [knownUnread, setKnownUnread] = useState<Readonly<Partial<Record<SlackListTab, number>>>>(
+    {},
+  );
+  if (listTab !== null && listQuery.data !== null) {
+    const nextKnownUnread = slackKnownUnread(knownUnread, listTab, listQuery.data.rows);
+    if (nextKnownUnread !== knownUnread) setKnownUnread(nextKnownUnread);
+  }
 
   const counts: Readonly<Record<SlackPageTab, number>> = {
     activity: activityCount,
-    dms: slackUnreadRowCount(dms.data?.rows ?? []),
-    threads: slackUnreadRowCount(threads.data?.rows ?? []),
+    dms: knownUnread.dms ?? 0,
+    threads: knownUnread.threads ?? 0,
     channels: 0,
   };
   const labels: Readonly<Record<SlackPageTab, string>> = {
@@ -322,9 +356,10 @@ export function SlackPageListColumn({
   } else {
     body = (
       <SlackPageList
+        key={tab}
         environmentId={environmentId}
         tab={tab}
-        query={tab === "dms" ? dms : tab === "threads" ? threads : channels}
+        query={listQuery}
         selectedConversationKey={selectedConversationKey}
         onOpenRow={onOpenRow}
       />

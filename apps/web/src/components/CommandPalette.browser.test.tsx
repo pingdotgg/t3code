@@ -1,3 +1,5 @@
+import { RegistryContext } from "@effect/atom-react";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -5,20 +7,24 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
-import { useCommandPaletteStore } from "../commandPaletteStore";
+import { dispatchCommandPalette, useCommandPaletteStore } from "../commandPaletteStore";
 import { LAST_USED_PROJECT_STORAGE_KEY } from "../hooks/useHandleNewThread";
 import { removeLocalStorageItem } from "../hooks/useLocalStorage";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
-import { ensureLocalApi } from "../localApi";
+import { slackEnvironment } from "../state/slack";
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project, Thread } from "../types";
 import { CommandPalette } from "./CommandPalette";
 import Sidebar from "./Sidebar";
+import { SidebarChromeFooter } from "./sidebar/SidebarChrome";
+import { isSidebarUtilityPage, startMainAppLocationTracking } from "./sidebar/mainAppLocation";
 import { SidebarProvider } from "./ui/sidebar";
 
 const entities = vi.hoisted(() => ({
+  slackEnvironmentId: null as EnvironmentId | null,
   projects: [] as ReadonlyArray<Project>,
   threads: [] as ReadonlyArray<Thread>,
+  activeThread: null as Thread | null,
   delegatedUnderParent: new Set<string>() as ReadonlySet<string>,
   handleNewThread: vi.fn(async () => undefined),
 }));
@@ -42,6 +48,7 @@ vi.mock("../hooks/useHandleNewThread", async (original) => {
     ...actual,
     useHandleNewThread: () => ({
       ...actual.useHandleNewThread(),
+      activeThread: entities.activeThread,
       handleNewThread: entities.handleNewThread,
     }),
   };
@@ -54,13 +61,19 @@ vi.mock("../state/entities", async (original) => ({
   useDelegatedUnderParent: () => entities.delegatedUnderParent,
 }));
 
+vi.mock("./slack/page/useSlackPageEnvironmentId", () => ({
+  useSlackPageEnvironmentId: () => entities.slackEnvironmentId,
+}));
+
 function setup(state: Partial<typeof entities> = {}) {
   // Earlier browser test files share this origin's localStorage; a remembered project
   // that is not listed here hides the default "New thread in <project>" row.
   removeLocalStorageItem(LAST_USED_PROJECT_STORAGE_KEY);
   useCommandPaletteStore.setState(useCommandPaletteStore.getInitialState(), true);
+  entities.slackEnvironmentId = state.slackEnvironmentId ?? null;
   entities.projects = state.projects ?? [];
   entities.threads = state.threads ?? [];
+  entities.activeThread = state.activeThread ?? null;
   entities.delegatedUnderParent = state.delegatedUnderParent ?? new Set();
   entities.handleNewThread.mockClear();
 }
@@ -185,80 +198,15 @@ describe("CommandPalette open intents", () => {
     await expect.element(input).toHaveValue("acme");
   });
 
-  it("switches sidebar layouts and reverses the Needs you first action", async () => {
-    const project = makeProject("acme-app");
-    const thread = makeThreadFixture({
-      environmentId: project.environmentId,
-      projectId: project.id,
-      title: "Checkout retries",
-    });
-    setup({ projects: [project], threads: [thread] });
-    using settings = new DisposableStack();
-    const previousSettings = getClientSettings();
-    settings.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests({
-      ...previousSettings,
-      sidebarLayout: "projects",
-      sidebarNeedsYouFirst: true,
-    });
-    await using screen = await render(
-      <CommandPalette>
-        <SidebarProvider>
-          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-        </SidebarProvider>
-      </CommandPalette>,
-    );
-    using _persist = vi
-      .spyOn(ensureLocalApi().persistence, "setClientSettings")
-      .mockResolvedValue();
-
-    const projectFolder = screen.getByTestId("sidebar-project-folder");
-    const list = page.getByRole("option", { name: /^Sidebar layout: List/ });
-    const projects = page.getByRole("option", { name: /^Sidebar layout: Projects/ });
-    const hide = page.getByRole("option", { name: 'Hide "Needs you" first', exact: true });
-    const show = page.getByRole("option", { name: 'Show "Needs you" first', exact: true });
-    await expect.element(projectFolder.getByText("acme-app", { exact: true })).toBeVisible();
-    openCommandPalette({ query: "sidebar" });
-    await expect.element(list).toBeVisible();
-    await expect.element(list.getByText("Current")).not.toBeInTheDocument();
-    await expect.element(projects.getByText("Current")).toBeVisible();
-    await expect.element(hide).toBeVisible();
-    await expect.element(show).not.toBeInTheDocument();
-
-    await list.click();
-    expect(getClientSettings()).toMatchObject({
-      sidebarLayout: "list",
-      sidebarNeedsYouFirst: true,
-    });
-    await expect.element(projectFolder).not.toBeInTheDocument();
-    await expect.element(screen.getByText("Checkout retries", { exact: true })).toBeVisible();
-
-    openCommandPalette({ query: "sidebar" });
-    await expect.element(list.getByText("Current")).toBeVisible();
-    await expect.element(projects.getByText("Current")).not.toBeInTheDocument();
-    await hide.click();
-    expect(getClientSettings()).toMatchObject({
-      sidebarLayout: "list",
-      sidebarNeedsYouFirst: false,
-    });
-
-    openCommandPalette({ query: "sidebar" });
-    await expect.element(hide).not.toBeInTheDocument();
-    await show.click();
-    expect(getClientSettings()).toMatchObject({
-      sidebarLayout: "list",
-      sidebarNeedsYouFirst: true,
-    });
-
-    openCommandPalette({ query: "sidebar" });
-    await expect.element(hide).toBeVisible();
-    await expect.element(show).not.toBeInTheDocument();
-    await projects.click();
-    expect(getClientSettings()).toMatchObject({
-      sidebarLayout: "projects",
-      sidebarNeedsYouFirst: true,
-    });
-    await expect.element(projectFolder.getByText("acme-app", { exact: true })).toBeVisible();
+  it.each([
+    { label: "Open Slack", query: "slack", pathname: "/slack" },
+    { label: "Open board", query: "board", pathname: "/board" },
+  ])("navigates to $pathname from the palette", async ({ label, query, pathname }) => {
+    setup();
+    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+    openCommandPalette({ query });
+    await page.getByRole("option", { name: label, exact: true }).click();
+    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe(pathname));
   });
 
   it("opens a searched project's latest listed thread, not a newer subagent, delegated task, or parked thread", async () => {
@@ -329,6 +277,45 @@ describe("CommandPalette open intents", () => {
     await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/parent"));
   });
 
+  it("starts a thread in an open copy when the current project's copy is archived", async () => {
+    const repositoryIdentity = {
+      canonicalKey: "github.com/example/acme",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/example/acme.git",
+      },
+    };
+    const archived = {
+      ...makeProject("acme"),
+      repositoryIdentity,
+      archivedAt: "2026-03-02T00:00:00.000Z",
+    };
+    const open = {
+      ...makeProject("acme"),
+      environmentId: EnvironmentId.make("remote"),
+      repositoryIdentity,
+    };
+    setup({
+      projects: [archived, open],
+      activeThread: makeThreadFixture({
+        environmentId: archived.environmentId,
+        projectId: archived.id,
+      }),
+    });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ open: "new-thread-in" });
+    await page.getByRole("option", { name: /acme/i }).click();
+
+    await vi.waitFor(() =>
+      expect(entities.handleNewThread).toHaveBeenCalledWith({
+        environmentId: open.environmentId,
+        projectId: open.id,
+      }),
+    );
+  });
+
   it("numbers filtered New thread in... rows from 1 and jumps to them", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     setup({ projects: [makeProject("server"), makeProject("lima")] });
@@ -346,5 +333,222 @@ describe("CommandPalette open intents", () => {
         projectId: ProjectId.make("lima"),
       }),
     );
+  });
+
+  it("leaves a submenu only on a fresh, unmodified Backspace", async () => {
+    setup({ projects: [makeProject("Acme"), makeProject("Beta")] });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({});
+    const rootInput = page.getByPlaceholder("Search commands, projects, and threads...");
+    await expect.element(rootInput).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect
+      .element(page.getByRole("option", { name: /^New thread in\.\.\./ }))
+      .toHaveAttribute("data-highlighted");
+    await userEvent.keyboard("{Enter}");
+
+    const submenuInput = page.getByPlaceholder("Search...");
+    await expect.element(submenuInput).toHaveFocus();
+
+    for (const init of [
+      { repeat: true },
+      { ctrlKey: true },
+      { isComposing: true },
+    ] satisfies ReadonlyArray<KeyboardEventInit>) {
+      const event = new KeyboardEvent("keydown", {
+        key: "Backspace",
+        bubbles: true,
+        cancelable: true,
+        ...init,
+      });
+      await act(() => submenuInput.element().dispatchEvent(event));
+      expect(event.defaultPrevented).toBe(false);
+      await expect.element(submenuInput).toBeVisible();
+    }
+
+    await userEvent.keyboard("{Backspace}");
+    await expect.element(rootInput).toHaveFocus();
+  });
+
+  it("ignores repeated Escape keydowns after stepping back from file search", async () => {
+    setup();
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({});
+    const palette = page.getByTestId("command-palette");
+    await expect.element(palette).toHaveAttribute("data-palette-mode", "command");
+
+    await act(() => {
+      dispatchCommandPalette({
+        _tag: "OpenChildSearch",
+        mode: "files",
+        context: { query: "", linkedThreadSearch: null },
+      });
+    });
+    await expect.element(palette).toHaveAttribute("data-palette-mode", "files");
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(palette).toHaveAttribute("data-palette-mode", "command");
+    await expect
+      .element(page.getByPlaceholder("Search commands, projects, and threads..."))
+      .toHaveFocus();
+
+    await act(() => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          repeat: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(useCommandPaletteStore.getState().open).toBe(true);
+    await expect.element(palette).toHaveAttribute("data-palette-mode", "command");
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(palette).not.toBeInTheDocument();
+  });
+});
+
+describe("sidebar inbox and utility pages", () => {
+  it("renders the inbox thread list with Slack and Board in its footer", async () => {
+    const project = makeProject("acme-app");
+    const thread = makeThreadFixture({
+      environmentId: project.environmentId,
+      projectId: project.id,
+      title: "Checkout retries",
+      settledOverride: "active",
+    });
+    setup({ projects: [project], threads: [thread] });
+    const previousSettings = getClientSettings();
+    using settings = new DisposableStack();
+    settings.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...previousSettings, boringSidebarEnabled: false });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    await expect
+      .element(screen.getByTestId("sidebar-row-card").filter({ hasText: thread.title }))
+      .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Slack", exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Board", exact: true })).toBeVisible();
+  });
+
+  it.each([
+    { state: "no environment", environmentId: null, count: 7, label: "Slack", text: "" },
+    {
+      state: "zero unseen",
+      environmentId: EnvironmentId.make("local"),
+      count: 0,
+      label: "Slack",
+      text: "",
+    },
+    {
+      state: "one unseen",
+      environmentId: EnvironmentId.make("local"),
+      count: 1,
+      label: "Slack, 1 new",
+      text: "1",
+    },
+    {
+      state: "several unseen",
+      environmentId: EnvironmentId.make("local"),
+      count: 12,
+      label: "Slack, 12 new",
+      text: "12",
+    },
+    {
+      state: "the display limit",
+      environmentId: EnvironmentId.make("local"),
+      count: 99,
+      label: "Slack, 99 new",
+      text: "99",
+    },
+    {
+      state: "above the display limit",
+      environmentId: EnvironmentId.make("local"),
+      count: 100,
+      label: "Slack, 100 new",
+      text: "99+",
+    },
+  ])("shows the Slack entry with $state", async ({ environmentId, count, label, text }) => {
+    setup({ slackEnvironmentId: environmentId });
+    const selectedCount = Atom.make(count);
+    const otherCount = Atom.make(35);
+    using _unseenCount = vi
+      .spyOn(slackEnvironment, "unseenCount")
+      .mockImplementation((id) => (id === environmentId ? selectedCount : otherCount));
+
+    await using screen = await render(
+      <SidebarProvider>
+        <SidebarChromeFooter />
+      </SidebarProvider>,
+    );
+    const slack = screen.getByRole("button", { name: label, exact: true });
+    await expect.element(slack).toBeVisible();
+    expect(slack.element().textContent).toBe(text);
+  });
+
+  it("updates the Slack count as unseen messages arrive and are read", async () => {
+    setup({ slackEnvironmentId: EnvironmentId.make("local") });
+    const registry = AtomRegistry.make();
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    const unseenCount = Atom.make(0);
+    using _unseenCount = vi.spyOn(slackEnvironment, "unseenCount").mockReturnValue(unseenCount);
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <SidebarProvider>
+          <SidebarChromeFooter />
+        </SidebarProvider>
+      </RegistryContext.Provider>,
+    );
+
+    await expect.element(screen.getByRole("button", { name: "Slack", exact: true })).toBeVisible();
+    await act(() => registry.set(unseenCount, 2));
+    const slack = screen.getByRole("button", { name: "Slack, 2 new", exact: true });
+    await expect.element(slack).toBeVisible();
+    expect(slack.element().textContent).toBe("2");
+    await act(() => registry.set(unseenCount, 0));
+    const cleared = screen.getByRole("button", { name: "Slack", exact: true });
+    await expect.element(cleared).toBeVisible();
+    expect(cleared.element().textContent).toBe("");
+  });
+
+  it.each([
+    { label: "Slack", pathname: "/slack" },
+    { label: "Board", pathname: "/board" },
+  ])("returns to the inbox from $pathname", async ({ label, pathname }) => {
+    setup();
+    await using screen = await render(
+      <SidebarProvider>
+        <SidebarChromeFooter />
+      </SidebarProvider>,
+    );
+    const router = screen.router!;
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+
+    await screen.getByRole("button", { name: label, exact: true }).click();
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe(pathname));
+    await screen.getByRole("button", { name: "Back", exact: true }).click();
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
+  });
+
+  it.each([
+    ["/workflows", true],
+    ["/issues", true],
+    ["/pull-requests", true],
+    ["/projects/local/project", true],
+    ["/slack/settings", false],
+    ["/boardwalk", false],
+    ["/", false],
+    ["", false],
+  ])("classifies the utility route %j as %s", (pathname, expected) => {
+    expect(isSidebarUtilityPage(pathname)).toBe(expected);
   });
 });

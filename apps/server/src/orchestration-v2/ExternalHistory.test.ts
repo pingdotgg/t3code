@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -37,7 +38,7 @@ const heldThreadId = ThreadId.make("thread:external-held");
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerTest = Layer.mergeAll(
   layerDatabase,
-  ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
   ProviderReplayHarness.layerWithRegistry(
     { name: "external-history" },
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
@@ -238,7 +239,7 @@ it.layer(layerTest)("external history", (it) => {
     }),
   );
 
-  it.effect("unsettles on live human activity and leaves backfill settled", () =>
+  it.effect("keeps a settled thread settled on live terminal history and on backfill", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const live = ThreadId.make("thread:external-live");
@@ -251,10 +252,50 @@ it.layer(layerTest)("external history", (it) => {
           threadId,
         });
       }
-      yield* orchestrator.dispatch(append(live, "live", { activity: "live", entries: twoEntries }));
-      yield* orchestrator.dispatch(append(backfill, "backfill", { entries: twoEntries }));
-      assert.isNull((yield* records(live)).thread.settledOverride);
-      assert.equal((yield* records(backfill)).thread.settledOverride, "settled");
+      const liveAppend = append(live, "live", { activity: "live", entries: twoEntries });
+      const backfillAppend = append(backfill, "backfill", { entries: twoEntries });
+      yield* orchestrator.dispatch(liveAppend);
+      yield* orchestrator.dispatch(backfillAppend);
+
+      for (const threadId of [live, backfill]) {
+        const { thread, messages } = yield* records(threadId);
+        assert.equal(thread.settledOverride, "settled");
+        assert.lengthOf(messages, 2);
+      }
+      for (const command of [liveAppend, backfillAppend]) {
+        const sink = yield* EventSink.EventSinkV2;
+        const stored = yield* Stream.runCollect(
+          sink.readByCommandId({ commandId: command.commandId }),
+        );
+        const types = stored.map((item) => item.event.type);
+        assert.include(types, "message.updated");
+        assert.notInclude(types, "thread.unsettled");
+      }
+    }),
+  );
+
+  it.effect("still unsettles a settled thread when a person sends from the app", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("thread:external-app-send");
+      yield* createThread(threadId);
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make(`settle:${threadId}`),
+        threadId,
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`send:${threadId}`),
+        threadId,
+        messageId: MessageId.make(`message:${threadId}`),
+        text: "From the app",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      assert.isNull((yield* records(threadId)).thread.settledOverride);
     }),
   );
 

@@ -416,7 +416,7 @@ Global `outline-ring/50` with `outline-offset: -2px` (outlines stay inside contr
 
 ### Do:
 
-- **Do** keep T3 Code's anatomy and add RuCode only where T3 Code has no concept. Row shape, density, status words, hover actions, pinned on top and Settled at the bottom stay as upstream draws them; a RuCode feature (initiatives, spawned sessions, "Needs you") is expressed with a piece T3 Code already has, such as a section header shaped like Settled or a folder shaped like a project folder. Restyling a core T3 Code surface diverges from the product people chose and conflicts on every upstream sync.
+- **Do** keep RuCode's anatomy and add RuCode only where RuCode has no concept. Row shape, density, status words, hover actions, pinned on top and Settled at the bottom stay as upstream draws them; a RuCode feature (initiatives, spawned sessions, "Needs you") is expressed with a piece RuCode already has, such as a section header shaped like Settled or a folder shaped like a project folder. Restyling a core RuCode surface diverges from the product people chose and conflicts on every upstream sync.
 - **Do** start every mock from `rucode-app.css` plus `theme-t3-chat-dark.css` or `theme-t3-chat-light.css`, with `<html class="dark" data-theme-id="t3-chat">` (or no class), and use only the app's Tailwind classes and semantic variables.
 - **Do** build with the primitives in `components/ui` and the `ComposerBanner` slot pattern; pick `variant` / `size`, never restyle.
 - **Do** express new features as rows: 32px controls, 36px nav rows, 28px menu rows, two-line 60px list rows, 14px titles over 12px meta.
@@ -430,7 +430,7 @@ Global `outline-ring/50` with `outline-offset: -2px` (outlines stay inside contr
 
 - **Don't** use any colour, radius, font, shadow or component that is not in the theme variables and `components/ui`. No hex or Tailwind palette colours (`bg-pink-500`) in components.
 - **Don't** use gradient text, glass cards inside the page, coloured left-edge stripes, big-number stat tiles, or uppercase eyebrow labels on sections. Section labels are 12px 500 sentence case in muted foreground.
-- **Don't** build SaaS dashboard layouts: card grids, KPI tiles, Jira or Linear style kanban boards. Lists of rows and a plain `Table` are the vocabulary.
+- **Don't** build SaaS dashboard layouts: card grids, KPI tiles, or a board that looks like another product. Lists of rows, shelf sections and a plain `Table` are the vocabulary.
 - **Don't** add drop shadows or borders around in-page groups; separate with space or a 1px `border-border` line.
 - **Don't** use the accent for decoration, headings or icons; it marks the one primary action, focus, and selection.
 - **Don't** add continuously repainting animation (spinners outside `visible-animate-spin`, shimmer, gradients that move, per-frame CSS animation).

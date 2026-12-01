@@ -9,52 +9,107 @@ import {
 } from "./sessionPlacement.ts";
 
 const SESSION = "0b7c2a1e-5f3d-4c1a-9e8b-1d2f3a4b5c6d";
+const DEV = ProjectId.make("project-dev");
 const REPO = ProjectId.make("project-repo");
+const WEB = ProjectId.make("project-web");
+const FIX = ProjectId.make("project-fix");
+
+const dev = { id: DEV, workspaceRoot: "/home/someone/dev" };
+const repo = { id: REPO, workspaceRoot: "/home/someone/dev/repo" };
+const web = { id: WEB, workspaceRoot: "/home/someone/dev/repo/packages/web" };
+const worktreeRoot = "/home/someone/dev/repo-worktrees/fix";
+const fixWorktree = {
+  checkoutRoot: worktreeRoot,
+  mainCheckout: "/home/someone/dev/repo",
+  worktree: { path: worktreeRoot, branch: "fix" },
+};
+const mainCheckout = {
+  checkoutRoot: "/home/someone/dev/repo",
+  mainCheckout: "/home/someone/dev/repo",
+  worktree: null,
+};
 
 const input = (fields: Partial<SessionPlacementInput>): SessionPlacementInput => ({
   sessionId: SESSION,
   cwd: "/home/someone/dev/repo",
-  homeDir: "/home/someone",
-  projects: [{ id: REPO, workspaceRoot: "/home/someone/dev/repo" }],
-  linkedWorktree: null,
+  checkout: null,
+  projects: [repo],
   names: [],
   pairSessionIds: new Set(),
   ...fields,
 });
 
 describe("placeSession", () => {
-  it("puts a session whose cwd is a project root in that project", () => {
-    expect(placeSession(input({}))).toEqual({ _tag: "Project", projectId: REPO, worktree: null });
-  });
-
-  it("puts a session in a linked worktree of a project's repository in that project", () => {
-    expect(
-      placeSession(
-        input({
-          cwd: "/home/someone/dev/repo-worktrees/fix",
-          linkedWorktree: { mainCheckout: "/home/someone/dev/repo", branch: "fix" },
-        }),
-      ),
-    ).toEqual({
-      _tag: "Project",
-      projectId: REPO,
-      worktree: { path: "/home/someone/dev/repo-worktrees/fix", branch: "fix" },
-    });
-  });
-
-  it("creates a project at a subdirectory of a project root rather than reusing the root", () => {
-    expect(placeSession(input({ cwd: "/home/someone/dev/repo/packages/web" }))).toEqual({
-      _tag: "NewProject",
-      workspaceRoot: "/home/someone/dev/repo/packages/web",
-    });
-  });
-
-  it("skips sessions under /tmp and outside the home directory", () => {
-    expect(placeSession(input({ cwd: "/tmp/x" }))).toEqual({ _tag: "Skip", reason: "temporary" });
-    expect(placeSession(input({ cwd: "/srv/build" }))).toEqual({
-      _tag: "Skip",
-      reason: "outside-home",
-    });
+  it.each<[string, Partial<SessionPlacementInput>, ReturnType<typeof placeSession>]>([
+    [
+      "a project root",
+      { checkout: mainCheckout },
+      { _tag: "Project", projectId: REPO, worktree: null },
+    ],
+    [
+      "a subdirectory of a project root",
+      { cwd: "/home/someone/dev/repo/packages/api", checkout: mainCheckout },
+      { _tag: "Project", projectId: REPO, worktree: null },
+    ],
+    [
+      "a subdirectory outside git",
+      { cwd: "/home/someone/dev/repo/notes" },
+      { _tag: "Project", projectId: REPO, worktree: null },
+    ],
+    [
+      "a linked worktree root",
+      { cwd: worktreeRoot, checkout: fixWorktree },
+      { _tag: "Project", projectId: REPO, worktree: fixWorktree.worktree },
+    ],
+    [
+      "a subdirectory of a linked worktree, mapped onto the nested project it mirrors",
+      {
+        cwd: `${worktreeRoot}/packages/web/src`,
+        checkout: fixWorktree,
+        projects: [repo, web],
+      },
+      { _tag: "Project", projectId: WEB, worktree: fixWorktree.worktree },
+    ],
+    [
+      "nested projects, picking the deepest",
+      {
+        cwd: "/home/someone/dev/repo/packages/web/src",
+        checkout: mainCheckout,
+        projects: [dev, repo, web],
+      },
+      { _tag: "Project", projectId: WEB, worktree: null },
+    ],
+    [
+      "a worktree under ~/dev, in its repository's project rather than ~/dev",
+      { cwd: `${worktreeRoot}/src`, checkout: fixWorktree, projects: [dev, repo] },
+      { _tag: "Project", projectId: REPO, worktree: fixWorktree.worktree },
+    ],
+    [
+      "a linked worktree opened as its own project, there and not in the main checkout's",
+      {
+        cwd: `${worktreeRoot}/src`,
+        checkout: fixWorktree,
+        projects: [repo, { id: FIX, workspaceRoot: worktreeRoot }],
+      },
+      { _tag: "Project", projectId: FIX, worktree: null },
+    ],
+    [
+      "a worktree whose repository has no project, in a folder that contains the worktree",
+      {
+        cwd: worktreeRoot,
+        checkout: { ...fixWorktree, mainCheckout: "/srv/repo" },
+        projects: [dev, repo],
+      },
+      { _tag: "Project", projectId: DEV, worktree: null },
+    ],
+    [
+      "a folder no project contains, ignoring a sibling that shares a name prefix",
+      { cwd: "/home/someone/dev/repository", projects: [repo] },
+      { _tag: "Skip", reason: "no-project" },
+    ],
+    ["no projects at all", { projects: [] }, { _tag: "Skip", reason: "no-project" }],
+  ])("places a session in %s", (_name, fields, expected) => {
+    expect(placeSession(input(fields))).toEqual(expected);
   });
 
   it("skips dispatch pair sessions by name suffix or pair record", () => {

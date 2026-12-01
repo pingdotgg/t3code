@@ -4,6 +4,7 @@ import {
   SlackListTab,
   SlackTs,
   slackConversationKey,
+  type EnvironmentId,
   type SlackConversationRef,
   type SlackRow,
 } from "@t3tools/contracts";
@@ -52,8 +53,24 @@ export function slackSearchQuery(input: string): string | null {
   return input.trim().slice(0, SLACK_SEARCH_QUERY_MAX_CHARS).trim() || null;
 }
 
+export function slackPageListTab(
+  tab: SlackPageTab,
+  query: string | undefined,
+): SlackListTab | null {
+  return tab === "activity" || query !== undefined ? null : tab;
+}
+
 export function slackUnreadRowCount(rows: ReadonlyArray<SlackRow>): number {
   return rows.reduce((count, row) => count + Number(row.unread), 0);
+}
+
+export function slackKnownUnread(
+  known: Readonly<Partial<Record<SlackListTab, number>>>,
+  tab: SlackListTab,
+  rows: ReadonlyArray<SlackRow>,
+): Readonly<Partial<Record<SlackListTab, number>>> {
+  const count = slackUnreadRowCount(rows);
+  return known[tab] === count ? known : { ...known, [tab]: count };
 }
 
 /** Keys of the open conversation's rows that are unread now, so they stay under New once seen. */
@@ -119,4 +136,39 @@ export function slackRateLimit(
   return isSlackError(failure) && failure.reason === "rate-limited"
     ? { retryAfterSeconds: failure.retryAfterSeconds }
     : null;
+}
+
+/**
+ * An environment seen with a gateway keeps the choice while it is disconnected, so its URL state
+ * and account are not handed to another environment. `undefined` is an older server, or one not
+ * connected yet in this session: it never beats a `true` and resolves to the connected fallback.
+ */
+export function slackEnvironmentChoice(
+  primary: EnvironmentId | null,
+  known: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly connected: boolean;
+    readonly slackGateway: boolean | undefined;
+  }>,
+): { readonly environmentId: EnvironmentId | null; readonly unavailable: boolean } {
+  const hasGateway = known.filter((entry) => entry.slackGateway === true);
+  const chosen =
+    primary !== null && hasGateway.some((entry) => entry.environmentId === primary)
+      ? primary
+      : (hasGateway[0]?.environmentId ??
+        primary ??
+        known.find((entry) => entry.connected)?.environmentId ??
+        null);
+  return {
+    environmentId: chosen,
+    unavailable: hasGateway.some((entry) => entry.environmentId === chosen && !entry.connected),
+  };
+}
+
+export function slackSettingsLink(environmentId: EnvironmentId) {
+  return {
+    to: "/settings/source-control" as const,
+    hash: "slack",
+    search: { machine: environmentId },
+  };
 }

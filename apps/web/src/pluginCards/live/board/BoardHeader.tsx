@@ -124,10 +124,9 @@ export function BoardHeader({
   return (
     <header className="flex flex-col gap-3">
       <div className="flex flex-col gap-1 px-2.5">
-        <h2 className="text-sm font-medium text-foreground">{board.title || board.slug}</h2>
-        <p className="text-sm leading-relaxed text-muted-foreground">
+        <h2 className="text-sm leading-relaxed font-medium text-foreground">
           {headlineText(board, board.headline, decisions, gt)}
-        </p>
+        </h2>
         <p className="text-xs text-muted-foreground">
           {gt(
             "{parts, plural, one {# part} other {# parts}} in {waves, plural, one {# wave} other {# waves}}",

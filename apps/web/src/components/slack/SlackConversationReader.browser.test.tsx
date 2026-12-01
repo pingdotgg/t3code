@@ -19,7 +19,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { act, fakeTimers, render } from "../../../test/render";
+import { act, clickWithFakeTimers, fakeTimers, render } from "../../../test/render";
 
 type Result<A> = AsyncResult.AsyncResult<A, unknown>;
 
@@ -478,9 +478,18 @@ it("calls back on Esc", async () => {
 });
 
 it("shows an empty conversation with Open in Slack", async () => {
-  const { registry } = setup(AsyncResult.success(conversation({ messages: [] })));
+  const { registry, setConversation } = setup(AsyncResult.initial(false));
   await using screen = await render(reader(registry));
+  using _timers = fakeTimers();
+  await setConversation(AsyncResult.initial(true));
+  await act(() => vi.advanceTimersByTime(29_999));
+  await setConversation(AsyncResult.success(conversation({ messages: [] })));
+  await act(() => vi.advanceTimersByTime(1));
   await expect.element(screen.getByText("No messages yet")).toBeVisible();
+  expect(screen.container.querySelectorAll("[data-slot=skeleton], article")).toHaveLength(0);
+  await expect
+    .element(screen.getByText("Slack is busy. Try again in a moment."))
+    .not.toBeInTheDocument();
   await expect
     .element(screen.getByRole("link", { name: "Open in Slack" }).last())
     .toHaveAttribute("href", permalink);
@@ -509,23 +518,125 @@ it("links Not found to Slack from the status's team when no row is known", async
 });
 
 it("shows the wait for a rate limit, and Try again settles on the messages", async () => {
-  const { registry } = setup(slackFailure("rate-limited", 12));
+  const { registry, setConversation } = setup(AsyncResult.initial(false));
   await using screen = await render(reader(registry));
+  using _timers = fakeTimers();
+  await setConversation(AsyncResult.initial(true));
+  await act(() => vi.advanceTimersByTime(29_999));
+  await setConversation(slackFailure("rate-limited", 12));
+  await act(() => vi.advanceTimersByTime(1));
   await expect.element(screen.getByText("Slack is busy. Try again in 12 seconds.")).toBeVisible();
+  expect(screen.container.querySelectorAll("[data-slot=skeleton]")).toHaveLength(0);
   state.conversation = AsyncResult.success(conversation());
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
   await expect.element(screen.getByText("Message 4")).toBeVisible();
 });
 
+it("shows an enabled Try again at the deadline and gives each retry 30 seconds", async () => {
+  const { registry, setConversation } = setup(AsyncResult.initial(false));
+  await using screen = await render(reader(registry));
+  using _timers = fakeTimers();
+  using refresh = vi.spyOn(registry, "refresh");
+  const busy = screen.getByText("Slack is busy. Try again in a moment.", { exact: true });
+  const retry = screen.getByRole("button", { name: "Try again" });
+  const skeletons = () => screen.container.querySelectorAll("[data-slot=skeleton]");
+
+  await setConversation(AsyncResult.initial(true));
+  refresh.mockClear();
+  expect(skeletons()).toHaveLength(9);
+  await act(() => vi.advanceTimersByTime(29_999));
+  expect(skeletons()).toHaveLength(9);
+  await expect.element(busy).not.toBeInTheDocument();
+
+  await act(() => vi.advanceTimersByTime(1));
+  await expect.element(busy).toBeVisible();
+  await expect.element(retry).toBeEnabled();
+  expect(skeletons()).toHaveLength(0);
+  expect(refresh).not.toHaveBeenCalled();
+
+  await act(() => vi.advanceTimersByTime(1));
+  await clickWithFakeTimers(retry);
+  expect(refresh).toHaveBeenCalledExactlyOnceWith(state.atoms!.conversation);
+  expect(skeletons()).toHaveLength(9);
+  await expect.element(busy).not.toBeInTheDocument();
+  await expect.element(retry).not.toBeInTheDocument();
+
+  await act(() => vi.advanceTimersByTime(29_999));
+  expect(skeletons()).toHaveLength(9);
+  await expect.element(busy).not.toBeInTheDocument();
+  await act(() => vi.advanceTimersByTime(1));
+  await expect.element(busy).toBeVisible();
+  await expect.element(retry).toBeEnabled();
+  expect(skeletons()).toHaveLength(0);
+
+  await setConversation(AsyncResult.success(conversation()));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+  expect(messageTexts(screen.container)).toEqual([
+    "Message 1",
+    "Message 2",
+    "Message 3",
+    "Message 4",
+  ]);
+  await expect.element(busy).not.toBeInTheDocument();
+});
+
+it("keeps an unanswered read in the busy state until late messages arrive", async () => {
+  const { registry, setConversation } = setup(AsyncResult.initial(true));
+  await using screen = await render(null);
+  using _timers = fakeTimers();
+  using refresh = vi.spyOn(registry, "refresh");
+  const busy = screen.getByText("Slack is busy. Try again in a moment.", { exact: true });
+  const retry = screen.getByRole("button", { name: "Try again" });
+
+  await screen.rerender(reader(registry, { placement: "page" }));
+  await act(() => vi.advanceTimersByTime(30_001));
+  await expect.element(busy).toBeVisible();
+  await act(() => vi.advanceTimersByTime(60_000));
+  await expect.element(busy).toBeVisible();
+  await expect.element(retry).toBeEnabled();
+  expect(screen.container.querySelectorAll("[data-slot=skeleton]")).toHaveLength(0);
+  expect(refresh).not.toHaveBeenCalled();
+
+  await setConversation(AsyncResult.success(conversation({ messages: [message(1)] })));
+  await expect.element(screen.getByText("Message 1")).toBeVisible();
+  await expect.element(busy).not.toBeInTheDocument();
+  await expect.element(retry).not.toBeInTheDocument();
+});
+
+it.each(["settlement", "unmount"] as const)("clears the pending deadline on %s", async (end) => {
+  const { registry, setConversation } = setup(AsyncResult.initial(false));
+  await using screen = await render(reader(registry, { conversation: threadRef }));
+  using _timers = fakeTimers();
+  await setConversation(AsyncResult.initial(true));
+  expect(vi.getTimerCount()).toBe(1);
+
+  if (end === "settlement") {
+    await setConversation(slackFailure("not-found"));
+  } else {
+    await screen.unmount();
+  }
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it.each(["unavailable", "failed"] as const)(
   "shows Couldn't load for %s, and Try again settles on the same error",
   async (reason) => {
-    const { registry } = setup(slackFailure(reason));
+    const { registry, setConversation } = setup(slackFailure(reason));
     await using screen = await render(reader(registry));
     await expect.element(screen.getByText("Couldn't load this conversation")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     await expect.element(screen.getByText("Couldn't load this conversation")).toBeVisible();
-    await expect.element(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+    const retry = screen.getByRole("button", { name: "Try again" });
+    await expect.element(retry).toBeEnabled();
+
+    using _timers = fakeTimers();
+    await setConversation(AsyncResult.waiting(slackFailure(reason)));
+    await expect.element(retry).toBeDisabled();
+    await act(() => vi.advanceTimersByTime(29_999));
+    await expect.element(retry).toBeDisabled();
+    await act(() => vi.advanceTimersByTime(1));
+    await expect.element(retry).toBeEnabled();
+    await expect.element(screen.getByText("Couldn't load this conversation")).toBeVisible();
   },
 );
 

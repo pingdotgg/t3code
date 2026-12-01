@@ -5,44 +5,32 @@ import {
   sortPinnedThreadsByOrderKey,
 } from "@t3tools/client-runtime/state/thread-sort";
 
-import { hasUnseenCompletion, resolveThreadLastVisitedAt } from "../components/Sidebar.logic";
-import { readThreadHasOpenDecision } from "../pluginCards/live/liveAtoms";
+import {
+  resolveSidebarRowStatus,
+  resolveThreadLastVisitedAt,
+  sidebarStatusCountsAsWaiting,
+} from "../components/Sidebar.logic";
+import { readDispatchDecisionThreadKeys } from "../pluginCards/live/liveAtoms";
 
 export interface WaitingContext {
   readonly localLastVisitedAt: string | undefined;
+  /** Read from the live dispatch attention of the thread's environment when omitted. */
+  readonly decisionThreadKeys?: ReadonlySet<string>;
 }
 
-export type WaitingSource = (thread: EnvironmentThreadShell, context: WaitingContext) => boolean;
-
-const hasPendingApproval: WaitingSource = (thread) =>
-  thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval";
-
-const hasPendingQuestion: WaitingSource = (thread) =>
-  thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input";
-
-// Shares the sidebar's rule so the jump and the "Completed" label agree.
-const hasUnseenFinishedTurn: WaitingSource = (thread, context) =>
-  hasUnseenCompletion({
-    ...thread,
-    lastVisitedAt: resolveThreadLastVisitedAt(thread.lastVisitedAt, context.localLastVisitedAt),
-  });
-
-const hasOpenDispatchDecision: WaitingSource = (thread) =>
-  readThreadHasOpenDecision(thread.environmentId, thread.id);
-
-export const WAITING_SOURCES: ReadonlyArray<WaitingSource> = [
-  hasPendingApproval,
-  hasPendingQuestion,
-  hasUnseenFinishedTurn,
-  hasOpenDispatchDecision,
-];
-
-export function isThreadWaiting(
-  thread: EnvironmentThreadShell,
-  context: WaitingContext,
-  sources: ReadonlyArray<WaitingSource> = WAITING_SOURCES,
-): boolean {
-  return sources.some((source) => source(thread, context));
+/** The sidebar header count's rule, so the jump lands only where the count says something waits. */
+export function isThreadWaiting(thread: EnvironmentThreadShell, context: WaitingContext): boolean {
+  const decisionThreadKeys =
+    context.decisionThreadKeys ?? readDispatchDecisionThreadKeys([thread.environmentId]);
+  return sidebarStatusCountsAsWaiting(
+    resolveSidebarRowStatus({
+      ...thread,
+      // Partial shells omit runtime, which the status resolver reads as null or an object.
+      runtime: thread.runtime ?? null,
+      lastVisitedAt: resolveThreadLastVisitedAt(thread.lastVisitedAt, context.localLastVisitedAt),
+      hasDispatchDecision: decisionThreadKeys.has(threadShellKey(thread)),
+    }),
+  );
 }
 
 /** Pinned threads first, then the rest, each in sidebar order; archived threads are left out. */

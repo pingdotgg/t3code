@@ -1,8 +1,9 @@
-import { EnvironmentId, SlackChannelId, SlackTs, ThreadId } from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { expect, it } from "vite-plus/test";
+import { EnvironmentId, ProjectId, SlackChannelId, SlackTs, ThreadId } from "@t3tools/contracts";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { beforeEach, expect, it } from "vite-plus/test";
 
-import { DraftId } from "~/composerDraftStore";
+import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import type { ThreadRouteTarget } from "~/threadRoutes";
 import { makeThreadFixture } from "~/test-fixtures";
 import type { ThreadShell } from "~/types";
 
@@ -10,6 +11,7 @@ import {
   isAnsweringQuestion,
   latestMentionTargetThread,
   mentionComposerTarget,
+  mentionRouteTargetOnEnvironment,
   slackMentionLabel,
 } from "./slackMention.logic";
 import { projectionWithRequest } from "./slackMention.fixtures";
@@ -183,3 +185,57 @@ it.each([
     expect(isAnsweringQuestion(projection, { hasPendingUserInput: shellAwaiting })).toBe(answering);
   },
 );
+
+const sameEnvironment = EnvironmentId.make("devbox-personal");
+const otherEnvironment = EnvironmentId.make("devbox-work");
+
+const serverTarget = (environmentId: EnvironmentId): ThreadRouteTarget => ({
+  kind: "server",
+  threadRef: scopeThreadRef(environmentId, ThreadId.make("thread-open")),
+});
+
+const draftTarget = (draftId: DraftId): ThreadRouteTarget => ({ kind: "draft", draftId });
+
+beforeEach(() => {
+  useComposerDraftStore.setState({
+    draftThreadsByThreadKey: {},
+    logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+  });
+});
+
+it("keeps a chat open on the Slack environment as the mention target", () => {
+  const target = serverTarget(sameEnvironment);
+  expect(mentionRouteTargetOnEnvironment(target, sameEnvironment)).toBe(target);
+});
+
+it("drops a chat open on another environment", () => {
+  expect(
+    mentionRouteTargetOnEnvironment(serverTarget(otherEnvironment), sameEnvironment),
+  ).toBeNull();
+});
+
+it("has no target when no chat is open", () => {
+  expect(mentionRouteTargetOnEnvironment(null, sameEnvironment)).toBeNull();
+});
+
+it.each([
+  ["on the Slack environment", sameEnvironment, true],
+  ["on another environment", otherEnvironment, false],
+] as const)("handles a draft %s", (_name, draftEnvironment, kept) => {
+  const draftId = DraftId.make("draft-open");
+  useComposerDraftStore
+    .getState()
+    .setLogicalProjectDraftThreadId(
+      "project-key",
+      scopeProjectRef(draftEnvironment, ProjectId.make("project-1")),
+      draftId,
+    );
+  const target = draftTarget(draftId);
+  expect(mentionRouteTargetOnEnvironment(target, sameEnvironment)).toBe(kept ? target : null);
+});
+
+it("drops a draft the store has no record of", () => {
+  expect(
+    mentionRouteTargetOnEnvironment(draftTarget(DraftId.make("draft-unknown")), sameEnvironment),
+  ).toBeNull();
+});

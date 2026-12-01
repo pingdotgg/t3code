@@ -1,12 +1,17 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
+import { ORCHESTRATION_PROTOCOL_VERSION, SLACK_DEFAULT_COMMAND } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -19,6 +24,7 @@ import {
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
+import { ServerSettingsService, layerTest as layerTestSettings } from "../serverSettings.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
 
 const layerServerEnvironment = (baseDir: string) =>
@@ -78,7 +84,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
   it.effect("publishes proven install ownership only for manually updated servers", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped();
+      const platform = yield* HostProcess.Platform;
+      const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
       const prefix = `${baseDir}/node`;
       const entry = `${prefix}/lib/node_modules/t3/dist/bin.mjs`;
       yield* fs.makeDirectory(`${prefix}/lib/node_modules/t3/dist`, { recursive: true });
@@ -104,11 +111,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
           ),
           Effect.provideService(HostProcess.Arguments, ["node", entry]),
           Effect.provideService(HostProcess.IsExecutable, false),
-          Effect.provideService(HostProcess.Platform, "linux"),
           Effect.provideService(HostProcess.Environment, {}),
         );
         expect(descriptor.capabilities.serverInstallation).toEqual(
-          mode === "web" ? { kind: "npm-global", prefix } : undefined,
+          mode === "web" && platform !== "win32" ? { kind: "npm-global", prefix } : undefined,
         );
         expect(descriptor.capabilities.serverSelfUpdate).toBe(
           mode === "web" ? undefined : "desktop-managed",
@@ -166,6 +172,35 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
           serverSelfUpdateProgress: advertised,
         });
       }),
+  );
+  it.effect("names the environment and its machine from the overrides", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-server-environment-override-test-",
+      });
+      const descriptor = yield* Effect.gen(function* () {
+        const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+        return yield* serverEnvironment.getDescriptor;
+      }).pipe(
+        Effect.provide(
+          layerServerEnvironment(baseDir).pipe(
+            Layer.provide(
+              ConfigProvider.layer(
+                ConfigProvider.fromEnv({
+                  env: {
+                    T3CODE_ENVIRONMENT_LABEL: " MacBook ",
+                    T3CODE_ENVIRONMENT_MACHINE_KIND: "laptop",
+                  },
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(descriptor.label).toBe("MacBook");
+      expect(descriptor.platform.machine).toBe("laptop");
+    }),
   );
   it.effect.each([
     { platform: "darwin", architecture: "arm64", supported: true },
@@ -334,5 +369,184 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         expect(disabled.capabilities.agentActivityPublishing).toBe(false);
       }).pipe(Effect.provide(layerTest));
     }),
+  );
+
+  // The descriptor is the clients' liveness probe; a stalled secrets read must not hang it.
+  it.effect("answers the descriptor while secret file reads are stalled", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-server-environment-stalled-secrets-test-",
+      });
+      let stalled = false;
+      let stalledReads = 0;
+      const layerStallableSecretStore = Layer.effect(
+        ServerSecretStore.ServerSecretStore,
+        Effect.map(ServerSecretStore.ServerSecretStore, (secrets) =>
+          ServerSecretStore.ServerSecretStore.of({
+            ...secrets,
+            get: (name) =>
+              stalled
+                ? Effect.sync(() => {
+                    stalledReads++;
+                  }).pipe(Effect.andThen(Effect.never))
+                : secrets.get(name),
+          }),
+        ),
+      ).pipe(Layer.provide(ServerSecretStore.layer));
+
+      const descriptor = yield* Effect.gen(function* () {
+        const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+        yield* serverEnvironment.getDescriptor;
+        stalled = true;
+        const probe = Effect.gen(function* () {
+          const pending = yield* serverEnvironment.getDescriptor.pipe(
+            Effect.timeoutOption("10 seconds"),
+            Effect.forkChild,
+          );
+          yield* TestClock.adjust("10 seconds");
+          return yield* Fiber.join(pending);
+        });
+        yield* probe;
+        return yield* probe;
+      }).pipe(
+        Effect.provide(
+          ServerEnvironment.layer.pipe(
+            Layer.provide(layerStallableSecretStore),
+            Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
+          ),
+        ),
+      );
+
+      expect(Option.isSome(descriptor)).toBe(true);
+      // Both probes wait on the one stalled read instead of each starting another.
+      expect(stalledReads).toBe(1);
+    }),
+  );
+
+  const writeExecutable = Effect.fn(function* (directory: string, name: string) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const platform = yield* HostProcess.Platform;
+    const file = path.join(directory, platform === "win32" ? `${name}.cmd` : name);
+    yield* fileSystem.writeFileString(file, "");
+    yield* fileSystem.chmod(file, 0o755);
+    return file;
+  });
+
+  it.effect.each([
+    { onPath: true, expected: true },
+    { onPath: false, expected: false },
+  ])(
+    "reports slackGateway $expected when the default command on PATH is $onPath",
+    ({ onPath, expected }) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const binDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-server-environment-slack-bin-",
+        });
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-server-environment-slack-",
+        });
+        if (onPath) yield* writeExecutable(binDir, SLACK_DEFAULT_COMMAND);
+        const descriptor = yield* Effect.gen(function* () {
+          const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+          return yield* serverEnvironment.getDescriptor;
+        }).pipe(
+          Effect.provide(layerServerEnvironment(baseDir)),
+          Effect.provideService(HostProcess.Environment, { PATH: binDir }),
+        );
+        expect(descriptor.capabilities.slackGateway).toBe(expected);
+      }),
+  );
+
+  it.effect("picks up a changed Slack command once the cached answer expires", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const binDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-server-environment-slack-bin-",
+      });
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-server-environment-slack-",
+      });
+      const nextGateway = yield* writeExecutable(binDir, "next-gateway");
+      const probedNext = yield* Deferred.make<void>();
+      const watchedFileSystem = {
+        ...fileSystem,
+        stat: (path: string) =>
+          fileSystem
+            .stat(path)
+            .pipe(
+              Effect.tap(() =>
+                path === nextGateway ? Deferred.succeed(probedNext, undefined) : Effect.void,
+              ),
+            ),
+      } satisfies FileSystem.FileSystem;
+
+      yield* Effect.gen(function* () {
+        const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+        const settings = yield* ServerSettingsService;
+        const slackGateway = serverEnvironment.getDescriptor.pipe(
+          Effect.map((descriptor) => descriptor.capabilities.slackGateway),
+        );
+
+        yield* settings.updateSettings({ slack: { command: "first-gateway" } });
+        expect(yield* slackGateway).toBe(false);
+
+        yield* settings.updateSettings({ slack: { command: "next-gateway" } });
+        expect(yield* slackGateway).toBe(false);
+
+        yield* TestClock.adjust("1 minute");
+        expect(yield* slackGateway).toBe(false);
+        yield* Deferred.await(probedNext);
+        expect(yield* slackGateway).toBe(true);
+      }).pipe(
+        Effect.provide(Layer.merge(layerServerEnvironment(baseDir), layerTestSettings())),
+        Effect.provideService(FileSystem.FileSystem, watchedFileSystem),
+        Effect.provideService(HostProcess.Environment, { PATH: binDir }),
+      );
+    }),
+  );
+
+  it.effect(
+    "answers the descriptor without the Slack gateway when the first PATH check stalls",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const binDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-server-environment-slack-bin-",
+        });
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-server-environment-slack-",
+        });
+        const gateway = yield* writeExecutable(binDir, SLACK_DEFAULT_COMMAND);
+        const probeStarted = yield* Deferred.make<void>();
+        const stalledFileSystem = {
+          ...fileSystem,
+          stat: (path: string) =>
+            path === gateway
+              ? Deferred.succeed(probeStarted, undefined).pipe(Effect.andThen(Effect.never))
+              : fileSystem.stat(path),
+        } satisfies FileSystem.FileSystem;
+
+        const descriptor = yield* Effect.gen(function* () {
+          const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+          const pending = yield* serverEnvironment.getDescriptor.pipe(
+            Effect.timeoutOption("10 seconds"),
+            Effect.forkChild,
+          );
+          yield* Deferred.await(probeStarted);
+          yield* TestClock.adjust("1 second");
+          return yield* Fiber.join(pending);
+        }).pipe(
+          Effect.provide(layerServerEnvironment(baseDir)),
+          Effect.provideService(FileSystem.FileSystem, stalledFileSystem),
+          Effect.provideService(HostProcess.Environment, { PATH: binDir }),
+        );
+
+        expect(Option.map(descriptor, (value) => value.capabilities.slackGateway)).toEqual(
+          Option.some(false),
+        );
+      }),
   );
 });

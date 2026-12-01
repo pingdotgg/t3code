@@ -7,7 +7,7 @@ import {
   type Iter8ReviewSnapshot,
   type PreviewAnnotationSubmissionResult,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -117,15 +117,9 @@ function setup(
   ]) {
     stack.use(vi.spyOn(command, "permissionAtom").mockReturnValue(Atom.make(true)));
   }
-  const create = stack.use(
-    vi.spyOn(iter8Rpc.createIter8Note, "run").mockResolvedValue(AsyncResult.success(undefined)),
-  );
-  const update = stack.use(
-    vi.spyOn(iter8Rpc.updateIter8Note, "run").mockResolvedValue(AsyncResult.success(undefined)),
-  );
-  const remove = stack.use(
-    vi.spyOn(iter8Rpc.deleteIter8Note, "run").mockResolvedValue(AsyncResult.success(undefined)),
-  );
+  const create = stack.use(vi.spyOn(iter8Rpc.createIter8Note, "run").mockReturnValue(Effect.void));
+  const update = stack.use(vi.spyOn(iter8Rpc.updateIter8Note, "run").mockReturnValue(Effect.void));
+  const remove = stack.use(vi.spyOn(iter8Rpc.deleteIter8Note, "run").mockReturnValue(Effect.void));
   const send = stack.use(vi.spyOn(iter8Rpc.sendIter8Round, "run"));
   const toast = stack.use(vi.spyOn(toastManager, "add"));
   const navigate = vi.fn<(url: string) => void>();
@@ -257,7 +251,7 @@ it("sends the pins to the tab that becomes active even when they did not change"
 it("keeps Send disabled after an accepted send until the snapshot stops listing the drafts", async () => {
   const source = Atom.make<ReviewResult>(AsyncResult.success(snapshot));
   using env = setup(source);
-  env.send.mockResolvedValue(AsyncResult.success({ outcome: "accepted", roundId: "r2" } as const));
+  env.send.mockReturnValue(Effect.succeed({ outcome: "accepted", roundId: "r2" } as const));
   await using screen = await render(env.frame({ url: `${origin}/plans` }));
   const sendButton = screen.getByRole("button", { name: "Send round" });
 
@@ -420,7 +414,7 @@ it("creates a draft from the picked element, and keeps the text in a toast when 
   });
   expect(env.toast).not.toHaveBeenCalled();
 
-  env.create.mockResolvedValueOnce(AsyncResult.fail(new Iter8ReviewError({ reason: "rejected" })));
+  env.create.mockReturnValueOnce(Effect.fail(new Iter8ReviewError({ reason: "rejected" })));
   await screen.getByRole("button", { name: "Add note" }).click();
   await vi.waitFor(() => expect(env.toast).toHaveBeenCalledTimes(1));
   expect(env.toast).toHaveBeenCalledWith(
@@ -457,9 +451,7 @@ it("deletes a draft and saves an edited intent and text", async () => {
 
 it("shows iter8's refusal in the bar and keeps Send disabled", async () => {
   using env = setup();
-  env.send.mockResolvedValue(
-    AsyncResult.success({ outcome: "refused", reason: "session-gone" } as const),
-  );
+  env.send.mockReturnValue(Effect.succeed({ outcome: "refused", reason: "session-gone" } as const));
   await using screen = await render(env.frame({ url: `${origin}/plans` }));
   const sendButton = screen.getByRole("button", { name: "Send round" });
   await expect.element(sendButton).toBeEnabled();
@@ -482,8 +474,8 @@ it("shows iter8's refusal in the bar and keeps Send disabled", async () => {
 
 it("abbreviates a stale-page refusal in the bar and keeps the full sentence for screen readers", async () => {
   using env = setup();
-  env.send.mockResolvedValue(
-    AsyncResult.success({ outcome: "refused", reason: "stale-generation" } as const),
+  env.send.mockReturnValue(
+    Effect.succeed({ outcome: "refused", reason: "stale-generation" } as const),
   );
   await using screen = await render(env.frame({ url: `${origin}/plans` }));
   const full = "iter8 reopened this page since it loaded. Reload it, then send again.";
@@ -498,16 +490,16 @@ it("abbreviates a stale-page refusal in the bar and keeps the full sentence for 
 
 it("retries a send with an unknown outcome under the same idempotency key", async () => {
   using env = setup();
-  const first = Promise.withResolvers<Awaited<ReturnType<typeof iter8Rpc.sendIter8Round.run>>>();
+  const first = Promise.withResolvers<ReturnType<typeof iter8Rpc.sendIter8Round.run>>();
   env.send
-    .mockReturnValueOnce(first.promise)
-    .mockResolvedValueOnce(AsyncResult.success({ outcome: "accepted", roundId: "r2" } as const));
+    .mockReturnValueOnce(Effect.flatten(Effect.promise(() => first.promise)))
+    .mockReturnValueOnce(Effect.succeed({ outcome: "accepted", roundId: "r2" } as const));
   await using screen = await render(env.frame({ url: `${origin}/plans` }));
 
   await screen.getByRole("button", { name: "Send round" }).click();
   await expect.element(screen.getByRole("button", { name: "Sending…" })).toBeDisabled();
   await act(async () => {
-    first.resolve(AsyncResult.failure(Cause.interrupt()));
+    first.resolve(Effect.interrupt);
   });
   await vi.waitFor(() => expect(env.toast).toHaveBeenCalledTimes(1));
   const toast = env.toast.mock.calls[0]![0];

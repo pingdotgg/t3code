@@ -1,6 +1,6 @@
-import { MISSING_FILE_ACCESS_MESSAGE } from "@t3tools/client-runtime/state/assets";
 import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import type { AssetResource, EnvironmentId, SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts";
+import { msg, useGT, useMessages } from "gt-react";
 import { AudioLinesIcon, ImageIcon, TriangleAlertIcon, VideoIcon } from "lucide-react";
 import {
   createContext,
@@ -16,6 +16,7 @@ import {
 } from "react";
 
 import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
+import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { MediaActions, type MediaActionSource } from "../media/MediaActions";
@@ -91,6 +92,16 @@ export function authoredImageSizeStyle(
   return undefined;
 }
 
+/**
+ * A loading or unavailable file has no dimensions, so its `aspect-video w-full`
+ * frame would fill the row and `max-height` would squash it. Bound the width so
+ * the frame stays 16:9 at the height cap.
+ */
+function unsizedImageFrameStyle(maxHeightRem: number): CSSProperties | undefined {
+  if (maxHeightRem === 30) return undefined;
+  return { maxWidth: `min(100%, 30rem, ${(maxHeightRem * 16) / 9}rem)` };
+}
+
 const CHAT_MARKDOWN_WORKSPACE_IMAGE_CLASS_NAME = cn(
   CHAT_MARKDOWN_MEDIA_LAYOUT_CLASS_NAME,
   CHAT_MARKDOWN_MEDIA_FRAME_CLASS_NAME,
@@ -102,9 +113,10 @@ export const WorkspaceMutationIdContext = createContext<string | null | undefine
 function expandableMarkdownImageProps(
   onImageExpand: ((preview: ExpandedImagePreview) => void) | undefined,
   alt: string,
+  resolve: MessageResolver,
 ) {
   if (!onImageExpand) return {};
-  const previewName = alt.trim() || "image";
+  const previewName = alt.trim();
   const expand = (event: ReactMouseEvent | ReactKeyboardEvent) => {
     if (event.currentTarget.closest("a")) return;
     event.preventDefault();
@@ -115,7 +127,9 @@ function expandableMarkdownImageProps(
   return {
     role: "button" as const,
     tabIndex: 0,
-    "aria-label": `Preview ${previewName}`,
+    "aria-label": previewName
+      ? resolve(msg("Preview {name}", { name: previewName }))
+      : resolve(msg("Preview image")),
     onClick: expand,
     onKeyDown: (event: ReactKeyboardEvent) => {
       if (event.key === "Enter" || event.key === " ") expand(event);
@@ -128,12 +142,13 @@ function ChatMarkdownMediaUnavailableLabel(props: {
   readonly kind?: "image" | "video" | "audio" | undefined;
   readonly detail?: string | undefined;
 }) {
+  const gt = useGT();
   const label =
     props.kind === "audio"
-      ? "Audio unavailable"
+      ? gt("Audio unavailable")
       : props.kind === "video"
-        ? "Video unavailable"
-        : "Image unavailable";
+        ? gt("Video unavailable")
+        : gt("Image unavailable");
   return (
     <span data-thread-find-ignore className="inline-flex items-center gap-1.5">
       <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
@@ -164,12 +179,6 @@ export function ChatMarkdownImageFallback(props: {
 // Module-level because the timeline remounts rows as they scroll; per-instance state would ask
 // again for media the user already loaded. Not persisted: a reload starts gated.
 const approvedRemoteMedia = new Set<string>();
-
-const REMOTE_MEDIA_LABEL = {
-  image: "Image",
-  video: "Video",
-  audio: "Audio",
-} as const;
 
 const REMOTE_MEDIA_ICON = {
   image: ImageIcon,
@@ -202,6 +211,7 @@ export function ChatMarkdownRemoteMedia(props: {
   readonly copyMarkdown: string | undefined;
   readonly children: ReactNode;
 }) {
+  const gt = useGT();
   const [approved, setApproved] = useState(() => approvedRemoteMedia.has(props.src));
   const insideLink = use(MarkdownLinkContext);
   const focusAfterApproval = useRef(false);
@@ -222,7 +232,20 @@ export function ChatMarkdownRemoteMedia(props: {
     );
   }
   const Icon = REMOTE_MEDIA_ICON[props.kind];
-  const label = REMOTE_MEDIA_LABEL[props.kind];
+  const host = props.host;
+  const source =
+    props.kind === "audio"
+      ? gt("Audio from {host}", { host })
+      : props.kind === "video"
+        ? gt("Video from {host}", { host })
+        : gt("Image from {host}", { host });
+  const loadLabel =
+    props.kind === "audio"
+      ? gt("Load audio from {host}", { host })
+      : props.kind === "video"
+        ? gt("Load video from {host}", { host })
+        : gt("Load image from {host}", { host });
+  const load = gt("Load", { $context: "verb, fetches remote media into the chat" });
   const approve = (event: ReactMouseEvent) => {
     // The placeholder can sit inside a link that wraps the image.
     event.preventDefault();
@@ -242,7 +265,7 @@ export function ChatMarkdownRemoteMedia(props: {
         ? {
             onClick: approve,
             role: "group",
-            "aria-label": `Load ${label.toLowerCase()} from ${props.host}`,
+            "aria-label": loadLabel,
             [REMOTE_MEDIA_GATE_ATTRIBUTE]: "",
           }
         : {})}
@@ -250,9 +273,7 @@ export function ChatMarkdownRemoteMedia(props: {
       <span className="inline-flex max-w-full items-center gap-1.5">
         <Icon aria-hidden className="size-3.5 shrink-0" />
         <Tooltip>
-          <TooltipTrigger render={<span className="min-w-0 truncate" />}>
-            {`${label} from ${props.host}`}
-          </TooltipTrigger>
+          <TooltipTrigger render={<span className="min-w-0 truncate" />}>{source}</TooltipTrigger>
           <TooltipPopup className="break-all">{props.src}</TooltipPopup>
         </Tooltip>
         {props.alt ? <span className="min-w-0 truncate">{` · ${props.alt}`}</span> : null}
@@ -261,16 +282,11 @@ export function ChatMarkdownRemoteMedia(props: {
             aria-hidden
             className="shrink-0 rounded-md border border-border px-1.5 text-foreground"
           >
-            Load
+            {load}
           </span>
         ) : (
-          <Button
-            variant="outline"
-            size="xs"
-            aria-label={`Load ${label.toLowerCase()} from ${props.host}`}
-            onClick={approve}
-          >
-            Load
+          <Button variant="outline" size="xs" aria-label={loadLabel} onClick={approve}>
+            {load}
           </Button>
         )}
       </span>
@@ -300,6 +316,8 @@ export function ChatMarkdownImage(props: {
   readonly remoteHost?: string | undefined;
   readonly className?: string | undefined;
   readonly style?: CSSProperties | undefined;
+  /** The loading or unavailable frame's size, when it differs from the image's. */
+  readonly frameStyle?: CSSProperties | undefined;
   readonly imageProps?:
     | Omit<ComponentProps<"img">, "src" | "alt" | "className" | "style">
     | undefined;
@@ -307,6 +325,8 @@ export function ChatMarkdownImage(props: {
   readonly originalUrl?: string | undefined;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
 }) {
+  const gt = useGT();
+  const m = useMessages();
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const src = props.src ?? loadedSrc;
@@ -353,7 +373,7 @@ export function ChatMarkdownImage(props: {
             props.onImageExpand && "cursor-zoom-in",
           )}
           style={props.style}
-          {...expandableMarkdownImageProps(props.onImageExpand, props.alt)}
+          {...expandableMarkdownImageProps(props.onImageExpand, props.alt, m)}
           {...imageEvents(src)}
         />
       </MediaActions>
@@ -381,7 +401,9 @@ export function ChatMarkdownImage(props: {
       >
         <span className="inline-flex max-w-full items-center gap-1.5">
           <ImageIcon aria-hidden className="size-3.5 shrink-0" />
-          <span className="min-w-0 truncate">{`Loading image from ${props.remoteHost}`}</span>
+          <span className="min-w-0 truncate">
+            {gt("Loading image from {host}", { host: props.remoteHost })}
+          </span>
         </span>
         <img
           ref={markLoadedIfComplete}
@@ -399,7 +421,7 @@ export function ChatMarkdownImage(props: {
         id={props.imageProps?.id}
         data-markdown-copy={props.copyMarkdown}
         role="status"
-        aria-label="Loading image"
+        aria-label={gt("Loading image")}
         className={CHAT_MARKDOWN_MEDIA_LAYOUT_CLASS_NAME}
       />
     );
@@ -414,10 +436,10 @@ export function ChatMarkdownImage(props: {
           CHAT_MARKDOWN_IMAGE_FRAME_CLASS_NAME,
           "relative",
         )}
-        style={props.style}
+        style={props.frameStyle ?? props.style}
         {...(failed
           ? { role: "alert" as const }
-          : { role: "status" as const, "aria-label": "Loading image" })}
+          : { role: "status" as const, "aria-label": gt("Loading image") })}
       >
         {failed ? (
           <span className="flex size-full items-center justify-center p-2 text-center text-xs text-muted-foreground">
@@ -432,7 +454,7 @@ export function ChatMarkdownImage(props: {
               >
                 <span className="inline-flex items-center gap-1.5">
                   <ImageIcon aria-hidden className="size-3.5 shrink-0" />
-                  Loading image
+                  {gt("Loading image")}
                 </span>
               </span>
             ) : null}
@@ -513,6 +535,8 @@ export function assetMediaActionsSource(input: {
   readonly workspaceRoot?: string | undefined;
   readonly originalUrl?: string | undefined;
   readonly downloadable?: boolean | undefined;
+  /** The file may not exist yet: keep only actions that do not read it. */
+  readonly pending?: boolean | undefined;
 }): MediaActionSource {
   const { environmentId, resource } = input;
   const path =
@@ -531,9 +555,13 @@ export function assetMediaActionsSource(input: {
     kind: input.kind,
     name: input.name,
     src: input.src,
-    ...(input.downloadable === false ? {} : { asset: { environmentId, resource } }),
+    ...(input.downloadable === false || input.pending
+      ? {}
+      : { asset: { environmentId, resource } }),
     ...(reference ? { reference } : {}),
-    ...(relativePath && (resource._tag === "media-file" || resource._tag === "workspace-file")
+    ...(relativePath &&
+    !input.pending &&
+    (resource._tag === "media-file" || resource._tag === "workspace-file")
       ? {
           onOpenFile: () =>
             useRightPanelStore
@@ -547,6 +575,8 @@ export function assetMediaActionsSource(input: {
 export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props: {
   readonly environmentId: EnvironmentId;
   readonly resource: ChatMarkdownAssetResource;
+  /** Hold the loading frame without asking for the file, which may not exist yet. */
+  readonly pending?: boolean | undefined;
   readonly kind?: "image" | "video";
   readonly alt: string;
   readonly copyMarkdown?: string;
@@ -565,12 +595,13 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
   readonly workspaceMutationId?: string | null | undefined;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
 }) {
+  const gt = useGT();
   const resource = props.resource;
   const threadWorkspaceMutationId = use(WorkspaceMutationIdContext);
   const workspaceMutationId = props.workspaceMutationId ?? threadWorkspaceMutationId;
   const assetUrl = useAssetUrlState(
     props.environmentId,
-    resource,
+    props.pending ? null : resource,
     workspaceMutationId !== undefined &&
       props.kind !== "video" &&
       (resource._tag === "media-file" || resource._tag === "workspace-file")
@@ -583,7 +614,9 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     assetUrl._tag === "Failure" &&
     assetUrl.reason === "missing-file-access" &&
     fallbackSrc === undefined;
-  const unavailableDetail = missingFileAccess ? MISSING_FILE_ACCESS_MESSAGE : undefined;
+  const unavailableDetail = missingFileAccess
+    ? gt("This connection cannot read host files. Pair again with a new link to view it.")
+    : undefined;
   const src =
     assetUrl._tag === "Success"
       ? assetUrl.url + (props.srcFragment ?? "")
@@ -592,6 +625,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
         : fallbackSrc + (props.srcFragment ?? "");
   const knownSize = assetUrl._tag === "Success" ? assetUrl.imageDimensions : undefined;
   const maxHeightRem = props.maxHeightRem ?? 30;
+  const unavailable = assetUrl._tag === "Failure" && fallbackSrc === undefined;
   const style =
     props.style ??
     (knownSize
@@ -599,6 +633,8 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
       : maxHeightRem !== 30
         ? { maxHeight: `${maxHeightRem}rem` }
         : undefined);
+  // Kept until the image decodes: an SVG's URL arrives without dimensions.
+  const frameStyle = props.style ?? (knownSize ? style : unsizedImageFrameStyle(maxHeightRem));
   const actionsSource = assetMediaActionsSource({
     environmentId: props.environmentId,
     resource,
@@ -608,13 +644,14 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     workspaceRoot: props.workspaceRoot,
     originalUrl: props.originalUrl,
     downloadable: fallbackSrc === undefined,
+    pending: props.pending,
   });
 
   if (props.kind === "video") {
     return (
       <ChatMarkdownVideo
         src={src}
-        sourceFailed={assetUrl._tag === "Failure" && fallbackSrc === undefined}
+        sourceFailed={unavailable}
         unavailableDetail={unavailableDetail}
         alt={props.alt}
         copyMarkdown={props.copyMarkdown}
@@ -632,7 +669,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     <ChatMarkdownImage
       key={JSON.stringify([props.environmentId, props.resource, props.srcFragment])}
       src={src}
-      sourceFailed={assetUrl._tag === "Failure" && fallbackSrc === undefined}
+      sourceFailed={unavailable}
       unavailableDetail={unavailableDetail}
       alt={props.alt}
       copyMarkdown={props.copyMarkdown}
@@ -642,6 +679,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
         props.className,
       )}
       style={style}
+      frameStyle={frameStyle}
       imageProps={props.imageProps}
       actionsSource={actionsSource}
       originalUrl={props.originalUrl}

@@ -77,16 +77,16 @@ describe("fallbackTextGenerationModelSelection", () => {
       applyServerSettingsPatch(settings, { fallbackModelSelection: null }).fallbackModelSelection,
     ).toBeNull();
   });
-  it("falls back to a configured non-default instance", () => {
-    const configured = ProviderInstanceId.make("codex_work");
+  it.each(["claude_work", "opencode"])("uses the configured driver's text model for %s", (id) => {
+    const configured = ProviderInstanceId.make(id);
     const providerInstances = {
-      [configured]: { driver: ProviderDriverKind.make("codex"), config: {} },
+      [configured]: { driver: ProviderDriverKind.make("claudeAgent"), config: {} },
     };
     const fallback = fallbackTextGenerationModelSelection(
       providerInstances,
       (instanceId) => instanceId === configured,
     );
-    expect(fallback?.instanceId).toBe(configured);
+    expect(fallback).toEqual({ instanceId: configured, model: "claude-haiku-5-5" });
   });
 });
 
@@ -1093,5 +1093,46 @@ describe("resolveSpeechPostProcessingModelSelection", () => {
       applyServerSettingsPatch(pinned, { speechPostProcessingModelSelection: null })
         .speechPostProcessingModelSelection,
     ).toBeNull();
+  });
+});
+
+describe("applyServerSettingsPatch notes directory", () => {
+  const withNotes = applyServerSettingsPatch(
+    DEFAULT_SERVER_SETTINGS,
+    decodeServerSettingsPatch({ notesDirectory: "/notes", worktreesDirectory: "/trees" }),
+  );
+
+  it("sets the notes directory from a patch", () => {
+    expect(withNotes.notesDirectory).toBe("/notes");
+  });
+
+  it("removes the key when the patch clears it and leaves every other key unchanged", () => {
+    const cleared = applyServerSettingsPatch(
+      withNotes,
+      decodeServerSettingsPatch({ notesDirectory: null }),
+    );
+    const { notesDirectory: _removed, ...expected } = withNotes;
+
+    expect(Object.hasOwn(cleared, "notesDirectory")).toBe(false);
+    expect(cleared).toStrictEqual(expected);
+  });
+
+  it("keeps the notes directory when the patch omits it", () => {
+    const next = applyServerSettingsPatch(
+      withNotes,
+      decodeServerSettingsPatch({ worktreesDirectory: "/other" }),
+    );
+
+    expect(next.notesDirectory).toBe("/notes");
+    expect(next.worktreesDirectory).toBe("/other");
+  });
+
+  it("clearing an unset notes directory leaves the key absent", () => {
+    const next = applyServerSettingsPatch(
+      DEFAULT_SERVER_SETTINGS,
+      decodeServerSettingsPatch({ notesDirectory: null }),
+    );
+
+    expect(Object.hasOwn(next, "notesDirectory")).toBe(false);
   });
 });

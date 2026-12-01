@@ -14,7 +14,9 @@ import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "~/components/Works
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
+import { useEnvironment } from "~/state/environments";
 
+import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "../../ui/empty";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../ui/menu";
@@ -25,14 +27,15 @@ import { SlackConversationReader } from "../SlackConversationReader";
 import { useSlackActivity } from "../useSlackActivity";
 import { SlackPageListColumn, SlackPageRowsSkeleton } from "./SlackPageListColumn";
 import { SlackPageSearchResults } from "./SlackPageSearchResults";
-import { slackPageConversation, type SlackPageSearch } from "./slackPage.logic";
-import { useSlackPageEnvironmentId } from "./useSlackPageEnvironmentId";
+import { slackPageConversation, slackSettingsLink, type SlackPageSearch } from "./slackPage.logic";
+import { useSlackPageEnvironment } from "./useSlackPageEnvironmentId";
 
 export function SlackPage() {
   const gt = useGT();
   const navigate = useNavigate({ from: "/slack" });
   const search = useSearch({ from: "/_chat/slack" });
-  const environmentId = useSlackPageEnvironmentId();
+  const { environmentId, unavailable } = useSlackPageEnvironment();
+  const environmentLabel = useEnvironment(environmentId)?.label;
   const { state, failed, retry } = useSlackActivity(environmentId);
   const [openedRow, setOpenedRow] = useState<SlackRow | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -47,6 +50,7 @@ export function SlackPage() {
   const status = state?.status;
   const live =
     environmentId !== null &&
+    !unavailable &&
     !failed &&
     (status?._tag === "connected" ||
       (status?._tag === "reconnecting" && status.userId !== undefined));
@@ -91,7 +95,7 @@ export function SlackPage() {
   }, [selectedKey]);
 
   let centred: ReactNode = null;
-  if (environmentId === null || failed) {
+  if (environmentId === null || unavailable || failed) {
     centred = <SlackUnavailableState onRetry={retry} />;
   } else if (status?._tag === "not-connected") {
     centred = <SlackNotConnectedState status={status} environmentId={environmentId} />;
@@ -108,9 +112,17 @@ export function SlackPage() {
     >
       <WorkspaceBreadcrumb ariaLabel={gt("Slack breadcrumb")}>
         <WorkspaceBreadcrumbItem current>
+          {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product name */}
           <h1 className="truncate">Slack</h1>
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {environmentLabel === undefined ? null : (
+        <div className="flex min-w-0 overflow-hidden">
+          <Badge variant="outline" size="sm">
+            {environmentLabel}
+          </Badge>
+        </div>
+      )}
       <div className="min-w-0 flex-1" />
       {live ? (
         <Menu>
@@ -143,9 +155,7 @@ export function SlackPage() {
                 {gt("Open Slack")}
               </MenuItem>
             )}
-            <MenuItem
-              onClick={() => void navigate({ to: "/settings/source-control", hash: "slack" })}
-            >
+            <MenuItem onClick={() => void navigate(slackSettingsLink(environmentId))}>
               <SettingsIcon aria-hidden />
               {gt("Slack settings")}
             </MenuItem>
@@ -199,6 +209,7 @@ export function SlackPage() {
           {header}
           {live && environmentId !== null ? (
             <SlackPageListColumn
+              key={environmentId}
               environmentId={environmentId}
               search={search}
               activityRows={rows}
@@ -210,6 +221,7 @@ export function SlackPage() {
               searchResults={
                 search.q === undefined ? null : (
                   <SlackPageSearchResults
+                    key={search.q}
                     environmentId={environmentId}
                     query={search.q}
                     selectedConversationKey={selectedKey}

@@ -42,6 +42,50 @@ it.effect.each(["t3code", "T3 Code (Alpha)"])(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+const devBuildVersion = `1.2.3-dev.${"a".repeat(40)}`;
+
+it.effect.each(["darwin", "linux", "win32"] as const)(
+  "gives a packaged Dev build its own profile apart from the release build on %s",
+  (platform) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const appDataDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-dev-profile-" });
+
+      const dev = yield* resolveUserDataPath({
+        appDataDirectory,
+        appVersion: devBuildVersion,
+        isDevelopment: false,
+        platform,
+      });
+      const release = yield* resolveUserDataPath({
+        appDataDirectory,
+        appVersion: "1.2.3",
+        isDevelopment: false,
+        platform,
+      });
+
+      assert.equal(dev, path.join(appDataDirectory, "t3code-dev"));
+      assert.equal(release, path.join(appDataDirectory, "t3code-v2"));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("keeps the release profile when no version is given", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const appDataDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-release-profile-" });
+
+    const release = yield* resolveUserDataPath({
+      appDataDirectory,
+      isDevelopment: false,
+      platform: "linux",
+    });
+
+    assert.equal(release, path.join(appDataDirectory, "t3code-v2"));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 const gpuCacheDirectories = [
   "GPUCache",
   "GrShaderCache",

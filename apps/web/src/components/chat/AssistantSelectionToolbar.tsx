@@ -148,6 +148,7 @@ export function AssistantSelectionToolbar({
       element: viewport,
       getActionElement: () => toolbarRef.current,
       restoreAfterScroll: true,
+      immediateMultiClick: true,
       onSelection: update,
       onDismiss: clear,
     });
@@ -220,7 +221,9 @@ export function AssistantSelectionToolbar({
         onClick={() => choose("cite")}
       >
         <QuoteIcon aria-hidden="true" className="size-3.5" />
-        {tooLong ? gt("Shorten selection") : gt("Cite")}
+        {tooLong
+          ? gt("Shorten selection")
+          : gt("Cite", { $context: "verb, button that quotes the selected text" })}
       </Button>
       <Button
         size="xs"

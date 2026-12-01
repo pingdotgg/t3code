@@ -1,3 +1,4 @@
+import { useGT, useMessages } from "gt-react";
 import {
   legacyThreadPullRequestKey,
   threadPullRequestKeyOf,
@@ -10,6 +11,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import type {
   EnvironmentId,
+  IssueListEntry,
+  IssueListInput,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -32,9 +35,11 @@ import {
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
 } from "@t3tools/client-runtime/providerSkills";
+import { NOTES_TRACKER } from "../issue/noteCapture.logic";
 import { searchProviderSkills } from "../../providerSkillSearch";
-import { useVisibleThreadShells } from "~/state/entities";
+import { useServerConfigs, useVisibleThreadShells } from "~/state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
+import { useIssueList, type IssueListTarget } from "~/state/issues";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
 import {
   pullRequestEnvironment,
@@ -60,6 +65,71 @@ const COMPOSER_PULL_REQUEST_LIST_LIMIT = 99;
 const COMPOSER_PULL_REQUEST_RESULT_LIMIT = 12;
 const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>> =
   [];
+const COMPOSER_NOTE_RESULT_LIMIT = 5;
+// The server's per-scope row cap. A folder can hold more notes than this, so the list is narrowed
+// by what was typed instead of read whole.
+const COMPOSER_NOTE_LIST_LIMIT = 200;
+const EMPTY_NOTE_LIST_TARGETS: ReadonlyArray<IssueListTarget> = [];
+
+/**
+ * The server matches one phrase against a note's title and body, while the menu wants every typed
+ * word in the title. The longest word is the narrowest search that still finds every such note.
+ */
+export function composerNoteSearchWord(query: string): string {
+  return query
+    .trim()
+    .split(/\s+/u)
+    .reduce((longest, word) => (word.length > longest.length ? word : longest), "");
+}
+
+export function composerNoteListInput(projectId: ProjectId, searchWord: string): IssueListInput {
+  return {
+    state: "all",
+    projectId,
+    host: NOTES_TRACKER,
+    limit: COMPOSER_NOTE_LIST_LIMIT,
+    query: searchWord,
+  };
+}
+
+/** Notes whose title holds every word typed, open and in-progress first, newest edit first. */
+export function matchComposerNoteItems(input: {
+  readonly entries: ReadonlyArray<IssueListEntry>;
+  readonly environmentId: EnvironmentId;
+  readonly query: string;
+}): ComposerCommandItem[] {
+  const words = input.query.trim().toLowerCase().split(/\s+/u).filter(Boolean);
+  if (words.length === 0) return [];
+  return input.entries
+    .filter((entry) => {
+      const title = entry.title.toLowerCase();
+      return entry.tracker === NOTES_TRACKER && words.every((word) => title.includes(word));
+    })
+    .toSorted(
+      (left, right) =>
+        Number(right.state.category === "open") - Number(left.state.category === "open") ||
+        Date.parse(right.updatedAt) - Date.parse(left.updatedAt),
+    )
+    .slice(0, COMPOSER_NOTE_RESULT_LIMIT)
+    .map((entry) => ({
+      id: `note:${input.environmentId}:${entry.host}:${entry.scope}:${entry.key}`,
+      type: "note" as const,
+      note: {
+        environmentId: input.environmentId,
+        projectId: entry.projectId,
+        tracker: "notes" as const,
+        host: entry.host,
+        scope: entry.scope,
+        key: entry.key,
+        title: entry.title,
+      },
+      label: entry.title,
+      description:
+        entry.repository === undefined
+          ? entry.state.name
+          : `${entry.state.name} · ${entry.repository}`,
+    }));
+}
 
 /** Builds the @, /, $ and # suggestion lists, running the searches each trigger needs. */
 export function useComposerMenuItems({
@@ -106,6 +176,8 @@ export function useComposerMenuItems({
     readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
   };
 }) {
+  const gt = useGT();
+  const messages = useMessages();
   // Thread mentions rank by recency as of when the composer mounted.
   const [now] = useState(() => Date.now());
   const composerTriggerKind = composerTrigger?.kind ?? null;
@@ -138,11 +210,26 @@ export function useComposerMenuItems({
     ...identity,
     machine: environmentMachines.get(identity.environmentId) ?? ("server" as const),
   }));
-  const workspaceEntries = useComposerPathSearch({
-    environmentId,
-    cwd: isPathTrigger ? gitCwd : null,
-    query: isPathTrigger ? pathTriggerQuery : null,
-  });
+  const serverConfigs = useServerConfigs();
+  const noteQuery = isPathTrigger ? pathTriggerQuery.trim() : "";
+  // The last settled word keeps the menu's notes on screen while the next keystrokes are typed.
+  const noteSearchWord = useDebouncedValue(composerNoteSearchWord(noteQuery), 180);
+  const noteListTargets =
+    serverConfigs.get(environmentId)?.environment.capabilities.issues === true &&
+    pullRequestProjectId !== null &&
+    noteQuery.length > 0 &&
+    noteSearchWord.length > 0
+      ? [{ environmentId, input: composerNoteListInput(pullRequestProjectId, noteSearchWord) }]
+      : EMPTY_NOTE_LIST_TARGETS;
+  const noteList = useIssueList(noteListTargets);
+  const workspaceEntries = useComposerPathSearch(
+    {
+      environmentId,
+      cwd: isPathTrigger ? gitCwd : null,
+      query: isPathTrigger ? pathTriggerQuery : null,
+    },
+    messages,
+  );
 
   const pullRequestListTargets =
     composerTriggerKind !== "pull-request" ||
@@ -206,22 +293,34 @@ export function useComposerMenuItems({
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
       return [
-        ...matchComposerThreadItems({
-          shells: environmentThreadShells,
-          environmentId,
-          linkedEnvironments,
-          excludeThreadId: activeThreadId,
-          query: composerTrigger.query,
-          now,
-        }),
+        ...matchComposerThreadItems(
+          {
+            shells: environmentThreadShells,
+            environmentId,
+            linkedEnvironments,
+            excludeThreadId: activeThreadId,
+            query: composerTrigger.query,
+            now,
+          },
+          messages,
+        ),
         // An answer to an agent's question carries thread links, not machines.
         ...(questionAttachmentTarget === null && offersMachines
-          ? matchComposerEnvironmentItems({
-              environments: mentionableEnvironments,
-              environmentId,
-              query: composerTrigger.query,
-            })
+          ? matchComposerEnvironmentItems(
+              {
+                environments: mentionableEnvironments,
+                linkedEnvironments,
+                environmentId,
+                query: composerTrigger.query,
+              },
+              messages,
+            )
           : []),
+        ...matchComposerNoteItems({
+          entries: noteList.answers.flatMap(([, result]) => result.entries),
+          environmentId,
+          query: noteQuery,
+        }),
         ...matchComposerModelItems({
           instanceEntries: modelMentions.instanceEntries,
           modelOptionsByInstance: modelMentions.modelOptionsByInstance,
@@ -233,8 +332,10 @@ export function useComposerMenuItems({
           path: entry.path,
           pathKind: entry.kind,
           searchTarget: workspaceEntries.searchedTarget,
-          label: basenameOfPath(entry.path),
-          description: entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/"))),
+          label: basenameOfPath(entry.path).normalize("NFC"),
+          description: entry.path
+            .slice(0, Math.max(0, entry.path.lastIndexOf("/")))
+            .normalize("NFC"),
         })),
       ];
     }
@@ -245,7 +346,7 @@ export function useComposerMenuItems({
           type: "slash-command",
           command: "model",
           label: "/model",
-          description: "Switch response model for this thread",
+          description: gt("Switch response model for this thread"),
         },
         ...(sideChatAvailable
           ? ([
@@ -254,14 +355,14 @@ export function useComposerMenuItems({
                 type: "slash-command",
                 command: "side",
                 label: "/side",
-                description: sideChatDisabledReason ?? "Ask a side question in a new side chat",
+                description: sideChatDisabledReason ?? gt("Ask a side question in a new side chat"),
               },
               {
                 id: "slash:btw",
                 type: "slash-command",
                 command: "btw",
                 label: "/btw",
-                description: sideChatDisabledReason ?? "Same as /side",
+                description: sideChatDisabledReason ?? gt("Same as /side"),
               },
             ] as const)
           : []),
@@ -272,7 +373,7 @@ export function useComposerMenuItems({
                 type: "slash-command",
                 command: "clear",
                 label: "/clear",
-                description: "Start a fresh session; earlier messages stay visible",
+                description: gt("Start a fresh session; earlier messages stay visible"),
               },
             ] as const)
           : []),
@@ -290,7 +391,7 @@ export function useComposerMenuItems({
         provider: selectedProvider,
         command,
         label: `/${command.name}`,
-        description: command.description ?? command.input?.hint ?? "Run provider command",
+        description: command.description ?? command.input?.hint ?? gt("Run provider command"),
       }));
       const query = composerTrigger.query.trim().toLowerCase();
       const skillItems = slashMenuSkills.map((skill) => ({
@@ -302,7 +403,7 @@ export function useComposerMenuItems({
         description:
           skill.shortDescription ??
           skill.description ??
-          (skill.scope ? `${skill.scope} skill` : ""),
+          (skill.scope ? gt("{scope} skill", { scope: skill.scope }) : ""),
       }));
       // T3's `/clear` replaces the provider's, which would clear a session T3 still treats as live.
       const visibleProviderSlashCommandItems = providerSlashCommandItems.filter(
@@ -326,7 +427,7 @@ export function useComposerMenuItems({
         description:
           skill.shortDescription ??
           skill.description ??
-          (skill.scope ? `${skill.scope} skill` : "Run provider skill"),
+          (skill.scope ? gt("{scope} skill", { scope: skill.scope }) : gt("Run provider skill")),
       }));
     }
     if (
@@ -402,6 +503,7 @@ export function useComposerMenuItems({
   })();
   const isLoading =
     (composerTriggerKind === "path" && workspaceEntries.isPending) ||
+    (noteListTargets.length > 0 && noteList.isPending && noteList.answers.length === 0) ||
     ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&
       workspaceSkillsScanning) ||
     (composerTriggerKind === "pull-request" &&
@@ -413,25 +515,25 @@ export function useComposerMenuItems({
         exactPullRequestLookup.isPending));
   const emptyState = (() => {
     if (composerTriggerKind === "skill") {
-      return "No skills found. Try / to browse provider commands.";
+      return gt("No skills found. Try / to browse provider commands.");
     }
     if (composerTriggerKind === "pull-request") {
       if (pullRequestProjectId === null || pullRequestRepository === null) {
-        return "Pull requests are not available for this project.";
+        return gt("Pull requests are not available for this project.");
       }
       if (
         pullRequestLookup.error !== null ||
         pullRequestLookup.data?.errors.some((error) => error.projectId === pullRequestProjectId)
       ) {
-        return "Pull requests could not be read for this project.";
+        return gt("Pull requests could not be read for this project.");
       }
       return composerTrigger?.query
-        ? `No pull request matches ${composerTrigger.query}.`
-        : "No pull requests found in this repository.";
+        ? gt("No pull request matches {query}.", { query: composerTrigger.query })
+        : gt("No pull requests found in this repository.");
     }
     return composerTriggerKind === "path"
-      ? "No matching files or folders."
-      : "No matching command.";
+      ? gt("No matching files or folders.")
+      : gt("No matching command.");
   })();
 
   return { items, isLoading, emptyState };

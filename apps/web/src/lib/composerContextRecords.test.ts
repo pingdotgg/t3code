@@ -270,6 +270,50 @@ describe("composerContextRecords", () => {
     expect(context.records.map((record) => record.kind)).toEqual(["preview-annotation", "file"]);
     expect(context.records[0]).not.toHaveProperty("screenshotContextId");
   });
+  it("sends a note's record with the other records and its files after the draft's own", () => {
+    const note = {
+      version: 1 as const,
+      kind: "note",
+      contextId: "note_abc" as ComposerContextId,
+      label: "Flaky login",
+      payload: { title: "Flaky login", text: "body" },
+    };
+    const noteImage = {
+      version: 1 as const,
+      kind: "image" as const,
+      contextId: "image_note-shot" as ComposerContextId,
+      label: "shot.png",
+      attachmentId: "pending-shot",
+      name: "shot.png",
+      mimeType: "image/png",
+      sizeBytes: 1,
+    };
+    const context = buildMessageContext({
+      terminalContexts: [],
+      reviewComments: [],
+      previewAnnotations: [],
+      notes: [{ note, files: [noteImage] }],
+      attachments: [
+        {
+          attachment: {
+            type: "file",
+            id: "draft-file",
+            name: "notes.txt",
+            mimeType: "text/plain",
+            sizeBytes: 1,
+            file: null,
+          },
+          attachmentId: "uploaded-file",
+        },
+      ],
+    })!;
+    expect(context.records.map(({ contextId }) => contextId)).toEqual([
+      "note_abc",
+      "file_draft-file",
+      "image_note-shot",
+    ]);
+    expect(decodeMessageContext(context).records[0]).toEqual(note);
+  });
   it.each(["x", "terminal_x"])(
     "preserves canonical terminal IDs across repeated imports: %s",
     (id) => {
@@ -353,12 +397,17 @@ describe("composerContextRecords", () => {
     expect(image).toMatchObject({ attachmentId: "uploaded-image" });
   });
 
-  it("shortens a long annotation comment label without splitting an emoji", () => {
+  it("shortens a long annotation comment label without splitting an emoji or leaving a space", () => {
     const record = previewAnnotationContextRecord({
       ...annotation,
       comment: `${"a".repeat(46)}😀 and make the button bigger`,
     });
     expect(record.label).toBe(`${"a".repeat(46)}…`);
+    const betweenWords = previewAnnotationContextRecord({
+      ...annotation,
+      comment: `${"a".repeat(46)} make the button bigger`,
+    });
+    expect(betweenWords.label).toBe(`${"a".repeat(46)}…`);
   });
 
   it("shortens a long reply label without splitting an emoji", () => {

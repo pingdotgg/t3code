@@ -1,4 +1,5 @@
 import type { PluginCardId, ScopedThreadRef } from "@t3tools/contracts";
+import { useGT } from "gt-react";
 import { ImageIcon, ImageOffIcon } from "lucide-react";
 import { useEffect } from "react";
 
@@ -25,6 +26,7 @@ export function LivecheckThumbnail({
   /** Reports the object URL while it is valid, and null once it is revoked. */
   onLoaded?: ((assetId: string, url: string | null) => void) | undefined;
 }) {
+  const gt = useGT();
   const asset = usePluginCardAsset(threadRef, cardId, assetId);
   const url = asset.status === "ready" ? asset.url : null;
 
@@ -63,7 +65,7 @@ export function LivecheckThumbnail({
           onExpand ? (
             <button
               type="button"
-              aria-label={`Preview ${caption}`}
+              aria-label={gt("Preview {caption}", { caption })}
               className="block size-full cursor-zoom-in"
               onClick={onExpand}
             >

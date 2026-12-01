@@ -5,8 +5,9 @@ import * as FileSystem from "effect/FileSystem";
 
 import {
   classifyFlag,
-  decodePairDigest,
   decodePairStatus,
+  derivePairFlags,
+  nextPairFlagChangeMs,
   type PairRecord,
   parseLastCheckIn,
 } from "./pairStatus.ts";
@@ -26,6 +27,8 @@ const minimalRecord = {
   updated_at: "2026-11-28T20:00:00Z",
   closed_at: "",
   paths: { checkins: "", done: "" },
+  arm: { last_heartbeat_at: "" },
+  cadence: { heartbeat_minutes: 0 },
   roles: {
     driver: { session_id: "", pane_id: "", socket: "", incarnation: 0, previous: null },
     supervisor: null,
@@ -64,6 +67,8 @@ it.layer(NodeServices.layer)("decodePairStatus on the real capture", (it) => {
         donePath: "/home/user/projects/alpha/.claude/work/pair-alpha-refactor/DONE",
         updatedAt: "2026-11-28T20:10:25.509766593Z",
         closedAt: null,
+        lastHeartbeatAt: "2026-11-28T20:10:22.956909499Z",
+        heartbeatMinutes: 30,
         roles: {
           driver: {
             sessionId: "00000000-0000-4000-8000-000000000002",
@@ -144,6 +149,8 @@ describe("decodePairStatus", () => {
           donePath: null,
           updatedAt: "2026-11-28T20:00:00Z",
           closedAt: null,
+          lastHeartbeatAt: null,
+          heartbeatMinutes: 0,
           roles: {
             driver: {
               sessionId: null,
@@ -207,36 +214,196 @@ describe("decodePairStatus", () => {
   });
 });
 
-describe("decodePairDigest", () => {
-  it.layer(NodeServices.layer)((it) => {
-    it.effect("classifies each digest flag and keeps dp's raw string", () =>
-      Effect.gen(function* () {
-        expect(decodePairDigest(yield* fixture("pair-digest.json"))).toEqual({
-          kind: "ok",
-          value: {
-            flags: [
-              { kind: "needs-person", raw: "needs-person-1" },
-              { kind: "spend-near-ceiling", raw: "spend-near-ceiling" },
-              { kind: "status-stale", raw: "status-stale-12m" },
-            ],
-            state: "running",
-          },
-        });
-      }),
-    );
-  });
+describe("decodePairStatus heartbeat fields", () => {
+  const read = (fields: Record<string, unknown>) => {
+    const result = decodePairStatus(statusOf([{ ...minimalRecord, ...fields }]));
+    if (result.kind !== "ok") return expect.fail(`did not decode: ${result.kind}`);
+    return result.value[0]!;
+  };
 
-  it("reads null flags as none", () => {
-    expect(
-      decodePairDigest(JSON.stringify({ v: 1, type: "pair-digest", flags: null, state: "closed" })),
-    ).toEqual({ kind: "ok", value: { flags: [], state: "closed" } });
+  it("reads the last heartbeat and the heartbeat cadence from the record", () => {
+    const record = read({
+      arm: { last_heartbeat_at: "2026-11-28T20:10:22.5Z" },
+      cadence: { heartbeat_minutes: 30 },
+    });
+    expect([record.lastHeartbeatAt, record.heartbeatMinutes]).toEqual([
+      "2026-11-28T20:10:22.5Z",
+      30,
+    ]);
   });
 
   it.each([
-    ["the wrong type", { v: 1, type: "pair-status", flags: [], state: "running" }],
-    ["version 2", { v: 2, type: "pair-digest", flags: [], state: "running" }],
-  ])("reports %s as incompatible", (_, payload) => {
-    expect(decodePairDigest(JSON.stringify(payload)).kind).toBe("incompatible");
+    ["absent arm and cadence", { arm: undefined, cadence: undefined }],
+    ["null arm and cadence", { arm: null, cadence: null }],
+    ["an arm without a heartbeat", { arm: {}, cadence: {} }],
+  ])("reads %s as no heartbeat and no cadence", (_, fields) => {
+    const record = read(fields);
+    expect([record.lastHeartbeatAt, record.heartbeatMinutes]).toEqual([null, null]);
+  });
+
+  it("keeps the state reason on a degraded pair", () => {
+    expect(read({ state: "degraded", state_reason: "supervisor_gone" }).stateReason).toBe(
+      "supervisor_gone",
+    );
+  });
+});
+
+describe("derivePairFlags", () => {
+  const HEARTBEAT = "2026-11-28T20:00:00.000Z";
+  const HEARTBEAT_MS = Date.parse(HEARTBEAT);
+  const minutes = (count: number) => count * 60_000;
+  const record = (overrides: { [K in keyof PairRecord]?: PairRecord[K] | undefined } = {}) =>
+    ({
+      slug: "slug-a",
+      dir: "/home/user/repo",
+      state: "running",
+      stateReason: null,
+      stateAt: null,
+      admission: "open",
+      incarnation: 1,
+      spendCeilingUsd: null,
+      checkinsPath: null,
+      donePath: null,
+      updatedAt: HEARTBEAT,
+      closedAt: null,
+      lastHeartbeatAt: HEARTBEAT,
+      heartbeatMinutes: 30,
+      roles: {
+        driver: {
+          sessionId: null,
+          paneId: null,
+          socket: null,
+          incarnation: 0,
+          model: null,
+          name: null,
+          previous: [],
+        },
+        supervisor: {
+          sessionId: null,
+          paneId: null,
+          socket: null,
+          incarnation: 0,
+          model: null,
+          name: null,
+          previous: [],
+        },
+      },
+      ...overrides,
+    }) as PairRecord;
+  const raws = (pair: PairRecord, nowMs: number) =>
+    derivePairFlags(pair, nowMs).map((flag) => flag.raw);
+
+  it.each([
+    ["now", 0, []],
+    ["exactly twice the cadence", minutes(60), []],
+    ["one millisecond past twice the cadence", minutes(60) + 1, ["heartbeat-late"]],
+    ["61 minutes after", minutes(61), ["heartbeat-late"]],
+    ["five hours after", minutes(300), ["heartbeat-late"]],
+  ])("flags a running pair's heartbeat %s", (_, elapsed, expected) => {
+    expect(raws(record(), HEARTBEAT_MS + elapsed)).toEqual(expected);
+  });
+
+  it("scales the threshold with the cadence", () => {
+    const pair = record({ heartbeatMinutes: 10 });
+    expect(raws(pair, HEARTBEAT_MS + minutes(20))).toEqual([]);
+    expect(raws(pair, HEARTBEAT_MS + minutes(21))).toEqual(["heartbeat-late"]);
+  });
+
+  it("classifies the late flag as heartbeat-late", () => {
+    expect(derivePairFlags(record(), HEARTBEAT_MS + minutes(75))).toEqual([
+      { kind: "heartbeat-late", raw: "heartbeat-late" },
+    ]);
+  });
+
+  it("gives the same flags however long the heartbeat has been late", () => {
+    expect(derivePairFlags(record(), HEARTBEAT_MS + minutes(61))).toEqual(
+      derivePairFlags(record(), HEARTBEAT_MS + minutes(62)),
+    );
+  });
+
+  it.each([
+    ["degraded", "degraded"],
+    ["maintenance", "maintenance"],
+    ["closing", "closing"],
+    ["closed", "closed"],
+  ] as const)("does not flag a late heartbeat on a %s pair", (_, state) => {
+    expect(raws(record({ state }), HEARTBEAT_MS + minutes(500))).toEqual([]);
+  });
+
+  it.each([
+    ["no heartbeat recorded", { lastHeartbeatAt: null }],
+    ["an unreadable heartbeat time", { lastHeartbeatAt: "yesterday" }],
+    ["no cadence", { heartbeatMinutes: null }],
+    ["a zero cadence", { heartbeatMinutes: 0 }],
+    ["a negative cadence", { heartbeatMinutes: -5 }],
+    [
+      "fields a hand-built record leaves out",
+      { lastHeartbeatAt: undefined, heartbeatMinutes: undefined },
+    ],
+  ])("has no late flag with %s", (_, overrides) => {
+    expect(raws(record(overrides), HEARTBEAT_MS + minutes(500))).toEqual([]);
+  });
+
+  it("does not flag a heartbeat that is in the future", () => {
+    expect(raws(record(), HEARTBEAT_MS - minutes(500))).toEqual([]);
+  });
+
+  it("flags a degraded pair with its reason", () => {
+    const pair = record({ state: "degraded", stateReason: "supervisor_gone" });
+    expect(derivePairFlags(pair, HEARTBEAT_MS)).toEqual([
+      { kind: "other", raw: "pair-degraded-supervisor_gone" },
+    ]);
+  });
+
+  it.each([
+    ["no reason", null],
+    ["a reason on a running pair", "settled"],
+  ])("does not flag a degraded state from %s", (_, stateReason) => {
+    const state = stateReason === null ? "degraded" : "running";
+    expect(raws(record({ state, stateReason }), HEARTBEAT_MS)).toEqual([]);
+  });
+
+  it("does not flag a reason on a pair in another state", () => {
+    for (const state of ["maintenance", "closing", "closed"] as const) {
+      expect(raws(record({ state, stateReason: "settled" }), HEARTBEAT_MS)).toEqual([]);
+    }
+  });
+});
+
+describe("nextPairFlagChangeMs", () => {
+  const HEARTBEAT = "2026-11-28T20:00:00.000Z";
+  const HEARTBEAT_MS = Date.parse(HEARTBEAT);
+  const running = (overrides: Partial<PairRecord> = {}) =>
+    ({
+      state: "running",
+      lastHeartbeatAt: HEARTBEAT,
+      heartbeatMinutes: 30,
+      ...overrides,
+    }) as PairRecord;
+
+  it("is one millisecond past twice the cadence while the heartbeat is on time", () => {
+    expect(nextPairFlagChangeMs(running(), HEARTBEAT_MS + 1_000)).toBe(
+      HEARTBEAT_MS + 60 * 60_000 + 1,
+    );
+  });
+
+  it("is null once the heartbeat is late, since the flag no longer changes", () => {
+    expect(nextPairFlagChangeMs(running(), HEARTBEAT_MS + 61 * 60_000 + 5_000)).toBeNull();
+  });
+
+  it("is the first late millisecond when asked exactly at the threshold", () => {
+    expect(nextPairFlagChangeMs(running(), HEARTBEAT_MS + 60 * 60_000)).toBe(
+      HEARTBEAT_MS + 60 * 60_000 + 1,
+    );
+  });
+
+  it.each([
+    ["a degraded pair", { state: "degraded" }],
+    ["a closed pair", { state: "closed" }],
+    ["a pair with no heartbeat", { lastHeartbeatAt: null }],
+    ["a pair with no cadence", { heartbeatMinutes: null }],
+  ] as const)("is null for %s", (_, overrides) => {
+    expect(nextPairFlagChangeMs(running(overrides), HEARTBEAT_MS + 1_000)).toBeNull();
   });
 });
 
@@ -245,6 +412,7 @@ it.each([
   ["needs-person-12", "needs-person"],
   ["driver-waiting-5m", "driver-waiting"],
   ["status-stale-4404m", "status-stale"],
+  ["heartbeat-late", "heartbeat-late"],
   ["heartbeat-late-31m", "heartbeat-late"],
   ["spend-near-ceiling", "spend-near-ceiling"],
   ["run-done", "run-done"],

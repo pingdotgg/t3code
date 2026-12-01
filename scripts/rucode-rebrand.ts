@@ -32,6 +32,8 @@ const PRESERVED_LITERALS = [
   '"clientInfo":{"name":"T3 Code","title":"T3 Code"',
   'clientInfo: { name: "T3 Code", title: "T3 Code"',
   '"originator":"T3 Code"',
+  'requireOriginator: "T3 Code"',
+  "identifies codex exec as T3 Code",
   '"userAgent":"T3 Code/',
   'userAgent: "T3 Code/',
   "unknown (T3 Code; ",
@@ -57,6 +59,8 @@ const EXCLUDED_PATHS: ReadonlyArray<RegExp> = [
   /^evals\//,
   /^PRODUCT\.md$/,
   /^CLAUDE\.md$/,
+  /^TRADEMARK\.md$/,
+  /^SECURITY\.md$/,
   /^apps\/marketing\/src\/lib\/tweets\.ts$/,
   /^apps\/marketing\/src\/pages\/(privacy-policy|terms-of-service|security-policy|legal)\.astro$/,
   /^\.(agents|cursor|devcontainer|github)\//,
@@ -90,6 +94,7 @@ function isExcluded(relativePath: string): boolean {
 
 function rebrandLine(filePath: string, line: string): string {
   if (PRESERVED_LINE.test(line)) return line;
+  if (filePath === "AGENTS.md" && line.includes("not T3 Code's trademarks")) return line;
   if (filePath === "scripts/install.test.ts" && DEFERRED_INSTALLER_OUTPUT.test(line)) return line;
   if (
     filePath === "packages/shared/src/t3McpToolPresentation.test.ts" &&

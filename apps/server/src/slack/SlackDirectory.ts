@@ -45,6 +45,9 @@ type Channel = SlackToolResponse<"slack_get_channel_info">["channel"];
 const decodeUserId = Schema.decodeUnknownOption(SlackUserId);
 const decodeTs = Schema.decodeUnknownOption(SlackTs);
 
+/** Slackbot messages carry this user id and no bot id. */
+export const SLACKBOT_ID = "USLACKBOT";
+
 function conversationKind(channelId: SlackChannelId, channel: Channel) {
   if (channel?.is_im) return "dm";
   if (channel?.is_mpim) return "group-dm";
@@ -60,15 +63,17 @@ export const make = Effect.gen(function* () {
     return {
       id: userId,
       name: profile?.display_name?.trim() || profile?.real_name?.trim() || null,
-      isBot: profile?.bot_id !== undefined || userId === "USLACKBOT",
+      isBot: profile?.bot_id !== undefined || userId === SLACKBOT_ID,
     };
   });
   const people = yield* Cache.make({
     capacity: 2000,
     lookup: (userId: SlackUserId) =>
-      Effect.cachedWithTTL(fetchPerson(userId), (exit) =>
-        Exit.isSuccess(exit) ? "24 hours" : "5 minutes",
-      ),
+      Effect.cachedWithTTL(fetchPerson(userId), (exit) => {
+        if (Exit.isSuccess(exit)) return "24 hours";
+        const reason = Option.getOrUndefined(Cause.findErrorOption(exit.cause))?.reason;
+        return reason === "missing-scope" || reason === "not-found" ? "5 minutes" : 0;
+      }),
   });
   const person = Effect.fn("SlackDirectory.person")(function* (userId: SlackUserId) {
     return yield* Effect.flatten(Cache.get(people, userId)).pipe(

@@ -63,6 +63,7 @@ const keepalive: SlackSseFrame = { _tag: "Keepalive" };
 
 const start = Effect.fnUntraced(function* (options: {
   readonly cursor: SlackStreamCursor | undefined;
+  readonly catchUpOnFirstConnect?: boolean;
   readonly ticketErrors?: Readonly<Record<number, SlackError>>;
   readonly jitter?: number;
 }) {
@@ -99,7 +100,9 @@ const start = Effect.fnUntraced(function* (options: {
       ),
   });
 
-  yield* run(options.cursor).pipe(
+  yield* run(options.cursor, {
+    catchUpOnFirstConnect: options.catchUpOnFirstConnect === true,
+  }).pipe(
     Stream.runIntoQueue(signals),
     Effect.provideService(SlackGateway, gateway),
     Effect.provideService(SlackEventSource, source),
@@ -278,6 +281,48 @@ describe("SlackLiveEvents.run", () => {
       const signals = yield* loop.takeUntilSettled();
       expect(signals[0]).toEqual({ _tag: "CatchUp", since });
       expect(signals.filter((signal) => signal._tag === "CatchUp")).toHaveLength(1);
+    }),
+  );
+
+  it.effect("catches up from a five-minute-old cursor when asked to on the first connect", () =>
+    Effect.gen(function* () {
+      const since = NOW - 5 * 60_000;
+      const loop = yield* start({
+        cursor: { lastEventId: "41", lastFrameAt: since },
+        catchUpOnFirstConnect: true,
+      });
+      const connection = yield* loop.nextConnection;
+      expect(connection.input.lastEventId).toBeUndefined();
+      yield* loop.play(connection, [keepalive]);
+      const signals = yield* loop.takeUntilSettled();
+      expect(signals[0]).toEqual({ _tag: "CatchUp", since });
+      expect(signals.filter((signal) => signal._tag === "CatchUp")).toHaveLength(1);
+    }),
+  );
+
+  it.effect("keeps asking for the catch-up until a ticket succeeds, then resumes normally", () =>
+    Effect.gen(function* () {
+      const since = NOW - 5 * 60_000;
+      const loop = yield* start({
+        cursor: { lastEventId: "41", lastFrameAt: since },
+        catchUpOnFirstConnect: true,
+        ticketErrors: { 1: unavailable },
+      });
+      yield* loop.takeUntilSettled();
+      yield* TestClock.adjust(2_000);
+      const second = yield* loop.nextConnection;
+      expect(second.input.lastEventId).toBeUndefined();
+      yield* loop.play(second, [{ _tag: "Id", id: "7" }]);
+      const signals = yield* loop.takeUntilSettled();
+      expect(signals[0]).toEqual({ _tag: "CatchUp", since });
+
+      yield* TestClock.adjust(10_000);
+      const third = yield* loop.nextConnection;
+      expect(third.input.lastEventId).toBe("7");
+      yield* loop.play(third, [keepalive]);
+      expect(
+        (yield* loop.takeUntilSettled()).filter((signal) => signal._tag === "CatchUp"),
+      ).toEqual([]);
     }),
   );
 

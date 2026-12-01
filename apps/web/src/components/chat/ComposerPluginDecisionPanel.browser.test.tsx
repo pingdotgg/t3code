@@ -8,7 +8,7 @@ import {
   type PluginCard,
   type PluginThreadCards,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
 import { createElement } from "react";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
@@ -90,14 +90,14 @@ function setup({ canAnswer = true }: { canAnswer?: boolean } = {}) {
   return { registry, publish, drop, [Symbol.dispose]: () => stack.dispose() };
 }
 
-type AnswerResult = Awaited<ReturnType<typeof pluginCardsRpc.answerPluginDecision.run>>;
+type AnswerResult = ReturnType<typeof pluginCardsRpc.answerPluginDecision.run>;
 
 function stubAnswer() {
   const calls: Array<PromiseWithResolvers<AnswerResult>> = [];
   const spy = vi.spyOn(pluginCardsRpc.answerPluginDecision, "run").mockImplementation(() => {
     const call = Promise.withResolvers<AnswerResult>();
     calls.push(call);
-    return call.promise;
+    return Effect.flatten(Effect.promise(() => call.promise));
   });
   return { spy, calls, [Symbol.dispose]: () => spy.mockRestore() };
 }
@@ -216,7 +216,7 @@ it("answers the picked option in two steps and shows recording until the decisio
     decisionCard("d-answered", { state: "answered", choice: "keep" }),
   ]);
   await act(async () => {
-    answer.calls[0]!.resolve(AsyncResult.success({ delivery: "started" }));
+    answer.calls[0]!.resolve(Effect.succeed({ delivery: "started" }));
   });
   await expect.element(screen.getByRole("button", { name: "Recording answer…" })).toBeDisabled();
 
@@ -371,7 +371,7 @@ it.each(["legacy", "versioned"] as const)(
     {
       using _timers = fakeTimers();
       await act(async () => {
-        answer.calls[0]!.resolve(AsyncResult.success({ delivery: "reused" }));
+        answer.calls[0]!.resolve(Effect.succeed({ delivery: "reused" }));
       });
       await expect
         .element(screen.getByRole("button", { name: "Recording answer…" }))
@@ -386,9 +386,7 @@ it.each(["legacy", "versioned"] as const)(
 
     await screen.getByRole("button", { name: "Try again" }).click();
     await act(async () => {
-      answer.calls[1]!.resolve(
-        AsyncResult.fail(new PluginCardError({ reason: "decision-closed" })),
-      );
+      answer.calls[1]!.resolve(Effect.fail(new PluginCardError({ reason: "decision-closed" })));
     });
     await expect
       .element(screen.getByText("This decision was already answered or closed."))
@@ -452,7 +450,7 @@ it.each([
     await screen.getByRole("button", { name: /Keep it open/ }).click();
     await answerButton(screen).click();
     await act(async () => {
-      answer.calls[0]!.resolve(AsyncResult.failure(Cause.interrupt()));
+      answer.calls[0]!.resolve(Effect.interrupt);
     });
     await expect
       .element(screen.getByText("The connection dropped before the answer was confirmed."))

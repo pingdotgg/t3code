@@ -1,5 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 
+import { NOTE_DRAG_MIME, type NoteChipRef } from "../../lib/noteContext";
 import {
   COMPOSER_MENTION_DRAG_TYPE,
   type ComposerMentionDropHost,
@@ -46,6 +48,29 @@ const makeHost = (insertResult = true) => {
   return { host, log };
 };
 
+const makeNoteHost = (accept = true) => {
+  const { host, log } = makeHost();
+  const notes: Array<NoteChipRef> = [];
+  const noteHost: ComposerMentionDropHost = {
+    ...host,
+    onNote: (note) => {
+      notes.push(note);
+      return accept;
+    },
+  };
+  return { host: noteHost, log, notes };
+};
+
+const draggedNote = {
+  environmentId: "local",
+  projectId: "project-1",
+  tracker: "notes",
+  host: "notes",
+  scope: "notes",
+  key: "2026-12-01-abc12345",
+  title: "Flaky login",
+};
+
 describe("makeComposerMentionDragHandlers", () => {
   it("leaves drags without the mention payload alone", () => {
     const { host, log } = makeHost();
@@ -74,5 +99,62 @@ describe("makeComposerMentionDragHandlers", () => {
     const { event } = makeDragEvent();
     handlers.onDragOver(event);
     expect(event.dataTransfer.dropEffect).toBe("move");
+  });
+
+  it("attaches a dragged note to the composer", () => {
+    const { host, log, notes } = makeNoteHost();
+    const handlers = makeComposerMentionDragHandlers(host);
+    const { event, calls } = makeDragEvent({
+      format: NOTE_DRAG_MIME,
+      mention: JSON.stringify(draggedNote),
+    });
+    handlers.onDrop(event);
+    expect(notes).toEqual([
+      {
+        ...draggedNote,
+        environmentId: EnvironmentId.make("local"),
+        projectId: ProjectId.make("project-1"),
+      },
+    ]);
+    expect(log).toEqual(["active:false"]);
+    expect(calls).toContain("preventDefault");
+  });
+
+  it("tells the user when the composer refuses a dragged note", () => {
+    const { host, log } = makeNoteHost(false);
+    const handlers = makeComposerMentionDragHandlers(host);
+    const { event } = makeDragEvent({
+      format: NOTE_DRAG_MIME,
+      mention: JSON.stringify(draggedNote),
+    });
+    handlers.onDrop(event);
+    expect(log).toEqual(["active:false", "rejected"]);
+  });
+
+  it.each([
+    { name: "not JSON", mention: "{not json" },
+    { name: "another tracker", mention: JSON.stringify({ ...draggedNote, tracker: "github" }) },
+    { name: "no key", mention: JSON.stringify({ ...draggedNote, key: undefined }) },
+    { name: "a blank title", mention: JSON.stringify({ ...draggedNote, title: "  " }) },
+  ])("drops a note payload with $name without attaching anything", ({ mention }) => {
+    const { host, log, notes } = makeNoteHost();
+    const handlers = makeComposerMentionDragHandlers(host);
+    const { event } = makeDragEvent({ format: NOTE_DRAG_MIME, mention });
+    handlers.onDrop(event);
+    expect(notes).toEqual([]);
+    expect(log).toEqual(["active:false"]);
+  });
+
+  it("leaves note drags to the editor when the composer cannot take notes", () => {
+    const { host, log } = makeHost();
+    const handlers = makeComposerMentionDragHandlers(host);
+    const { event, calls } = makeDragEvent({
+      format: NOTE_DRAG_MIME,
+      mention: JSON.stringify(draggedNote),
+    });
+    handlers.onDragEnter(event);
+    handlers.onDrop(event);
+    expect(calls).toEqual([]);
+    expect(log).toEqual([]);
   });
 });

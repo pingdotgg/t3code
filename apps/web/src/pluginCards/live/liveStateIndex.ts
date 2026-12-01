@@ -1,5 +1,5 @@
 import type {
-  EnvironmentId,
+  OrchestrationV2ThreadShell,
   PluginInitiativeBoard,
   PluginInitiativeDecision,
   PluginLiveCliSession,
@@ -7,11 +7,10 @@ import type {
   PluginLiveState,
   ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import { msg } from "gt-react";
 
-export interface EnvironmentLiveState {
-  readonly environmentId: EnvironmentId;
-  readonly state: PluginLiveState | null;
-}
+import { m, type MessageResolver } from "~/i18n/messages";
 
 export interface InitiativeMetric {
   readonly label: string;
@@ -22,31 +21,9 @@ export interface InitiativeMetric {
   readonly tooltip: string;
 }
 
-export interface InitiativeSidebarGroup {
-  readonly key: string;
-  readonly environmentId: EnvironmentId;
-  readonly slug: string;
-  readonly label: string;
-  readonly threadIds: ReadonlyArray<ThreadId>;
-  readonly endLabel: string;
-}
-
-export interface BoardInitiative {
-  readonly key: string;
-  readonly environmentId: EnvironmentId;
-  readonly initiative: PluginLiveInitiative;
-  readonly metrics: ReadonlyArray<InitiativeMetric>;
-  readonly active: boolean;
-}
-
 export interface InitiativeNeedsYouItem extends PluginInitiativeDecision {
   readonly threadId: ThreadId | null;
   readonly answerableInPlace: boolean;
-}
-
-export interface InitiativeProgress {
-  readonly wave: { readonly current: number; readonly total: number };
-  readonly parts: { readonly merged: number; readonly settled: number; readonly total: number };
 }
 
 const MINUTE_MS = 60_000;
@@ -55,10 +32,6 @@ const DAY_MS = 24 * HOUR_MS;
 
 function share(part: number, total: number): number | null {
   return total > 0 ? Math.min(1, Math.max(0, part / total)) : null;
-}
-
-function initiativeKey(environmentId: EnvironmentId, slug: string): string {
-  return `${environmentId}:${slug}`;
 }
 
 function openInitiatives(state: PluginLiveState | null): ReadonlyArray<PluginLiveInitiative> {
@@ -72,17 +45,6 @@ export function liveInitiative(
   return (
     state?.initiatives.find((initiative) => initiative.slug === slug && !initiative.closed) ?? null
   );
-}
-
-export function initiativeProgress(initiative: PluginLiveInitiative): InitiativeProgress {
-  const { current, total } = initiative.wave;
-  let merged = 0;
-  let settled = 0;
-  for (const { status } of initiative.parts) {
-    if (status === "merged") merged++;
-    if (status === "gate-pass" || status === "mr-open" || status === "merged") settled++;
-  }
-  return { wave: { current, total }, parts: { merged, settled, total: initiative.parts.length } };
 }
 
 export function initiativeNeedsYou(
@@ -129,32 +91,51 @@ export function initiativeForThread(
   );
 }
 
-function spendMetric(spend: PluginLiveInitiative["spend"]): InitiativeMetric {
-  const tooltips = {
-    exact: "Exact",
-    estimated: "Estimated",
-    incomplete: "Incomplete: some runs have no cost yet",
-    unknown: "Unknown",
-  } as const;
+const SPEND_TOOLTIPS = {
+  exact: msg("Exact", { $context: "how precise a spend total is" }),
+  estimated: msg("Estimated", { $context: "how precise a spend total is" }),
+  incomplete: msg("Incomplete: some runs have no cost yet"),
+  unknown: msg("Unknown", { $context: "how precise a spend total is" }),
+} as const;
+
+function spendMetric(
+  spend: PluginLiveInitiative["spend"],
+  resolve: MessageResolver,
+): InitiativeMetric {
   const approximate = spend.state === "estimated" || spend.state === "incomplete";
   return {
-    label: "Spend",
-    value: spend.usd === null ? "Unknown" : `${approximate ? "~" : ""}$${spend.usd.toFixed(2)}`,
+    label: resolve(msg("Spend", { $context: "noun, money spent on runs" })),
+    value:
+      spend.usd === null
+        ? resolve(msg("Unknown", { $context: "a spend total with no value" }))
+        : `${approximate ? "~" : ""}$${spend.usd.toFixed(2)}`,
     fill: null,
     tone: null,
-    tooltip: tooltips[spend.state],
+    tooltip: resolve(SPEND_TOOLTIPS[spend.state]),
   };
 }
 
 type Wave = PluginLiveInitiative["wave"];
 
-const waveLabel = (wave: Wave) => `Wave ${wave.current} of ${wave.total}`;
+const waveLabel = (wave: Wave, resolve: MessageResolver) =>
+  resolve(msg("Wave {current} of {total}", { current: wave.current, total: wave.total }));
 
-const wavePartsValue = (wave: Wave) =>
-  wave.partsTotal > 0 ? `${wave.partsSettled} of ${wave.partsTotal} parts` : "None";
+const noneValue = (resolve: MessageResolver) =>
+  resolve(msg("None", { $context: "a metric with nothing to count" }));
+
+const wavePartsValue = (wave: Wave, resolve: MessageResolver) =>
+  wave.partsTotal > 0
+    ? resolve(
+        msg("{settled} of {total, plural, one {{total} part} other {{total} parts}}", {
+          settled: wave.partsSettled,
+          total: wave.partsTotal,
+        }),
+      )
+    : noneValue(resolve);
 
 export function initiativeMetrics(
   initiative: PluginLiveInitiative,
+  resolve: MessageResolver = m,
 ): ReadonlyArray<InitiativeMetric> {
   const { wave, settled, running, openDecisions, spend } = initiative;
   return [
@@ -162,129 +143,105 @@ export function initiativeMetrics(
       ? []
       : [
           {
-            label: waveLabel(wave),
-            value: wavePartsValue(wave),
+            label: waveLabel(wave, resolve),
+            value: wavePartsValue(wave, resolve),
             fill: share(wave.partsSettled, wave.partsTotal),
             tone: null,
-            tooltip: `Parts settled in wave ${wave.current} of ${wave.total}`,
+            tooltip: resolve(
+              msg("Parts settled in wave {current} of {total}", {
+                current: wave.current,
+                total: wave.total,
+              }),
+            ),
           },
         ]),
     {
-      label: "Runs settled",
-      value: settled.total > 0 ? `${settled.count} of ${settled.total}` : "None",
+      label: resolve(msg("Runs settled")),
+      value:
+        settled.total > 0
+          ? resolve(msg("{count} of {total}", { count: settled.count, total: settled.total }))
+          : noneValue(resolve),
       fill: share(settled.count, settled.total),
       tone: null,
-      tooltip: "Runs settled out of all runs started",
+      tooltip: resolve(msg("Runs settled out of all runs started")),
     },
     {
-      label: "Running",
+      label: resolve(msg("Running", { $context: "status of a check, phase or run" })),
       value: `${running}`,
       fill: null,
       tone: null,
-      tooltip: "Runs working right now",
+      tooltip: resolve(msg("Runs working right now")),
     },
     {
-      label: "Decisions",
-      value: openDecisions > 0 ? `${openDecisions} open` : "None",
+      label: resolve(msg("Decisions", { $context: "noun, choices agents ask for" })),
+      value:
+        openDecisions > 0
+          ? resolve(msg("{count} open", { count: openDecisions }))
+          : noneValue(resolve),
       fill: null,
       tone: openDecisions > 0 ? "warning" : null,
-      tooltip: "Decisions waiting for an answer",
+      tooltip: resolve(msg("Decisions waiting for an answer")),
     },
-    spendMetric(spend),
+    spendMetric(spend, resolve),
   ];
 }
 
-function distinct<T>(values: ReadonlyArray<T>): ReadonlyArray<T> {
-  return [...new Set(values)];
-}
-
-function initiativeThreadIds(
-  state: PluginLiveState,
-  initiative: PluginLiveInitiative,
-): ReadonlyArray<ThreadId> {
-  const ids: ThreadId[] = [];
-  if (initiative.orchestratorThreadId !== null) ids.push(initiative.orchestratorThreadId);
-  for (const part of initiative.parts) ids.push(...part.threadIds);
-  for (const child of state.children) {
-    if (child.initiative === initiative.slug && child.threadId !== null) ids.push(child.threadId);
-  }
-  return distinct(ids);
-}
-
-function groupEndLabel(wave: Wave): string {
-  const partsLabel = wave.partsTotal > 0 ? `${wavePartsValue(wave)} settled` : "";
-  if (wave.total === 0) return partsLabel;
-  return partsLabel === "" ? waveLabel(wave) : `${waveLabel(wave)} · ${partsLabel}`;
-}
-
-export function initiativeSidebarGroups(
-  states: ReadonlyArray<EnvironmentLiveState>,
-): ReadonlyArray<InitiativeSidebarGroup> {
-  const groups: InitiativeSidebarGroup[] = [];
-  for (const { environmentId, state } of states) {
-    if (state === null) continue;
-    const runSlugs = new Set(state.runs?.map((run) => run.slug));
-    for (const initiative of openInitiatives(state)) {
-      if (runSlugs.has(initiative.slug)) continue;
-      const threadIds = initiativeThreadIds(state, initiative);
-      if (threadIds.length === 0) continue;
-      groups.push({
-        key: initiativeKey(environmentId, initiative.slug),
-        environmentId,
-        slug: initiative.slug,
-        label: initiative.title ?? initiative.slug,
-        threadIds,
-        endLabel: groupEndLabel(initiative.wave),
-      });
-    }
-  }
-  return groups.toSorted(
-    (a, b) => a.label.localeCompare(b.label) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
-  );
-}
-
-function asOfMs(asOf: string): number {
-  const ms = Date.parse(asOf);
-  return Number.isNaN(ms) ? 0 : ms;
-}
-
-export function boardInitiatives(
-  states: ReadonlyArray<EnvironmentLiveState>,
-): ReadonlyArray<BoardInitiative> {
-  const items: BoardInitiative[] = [];
-  for (const { environmentId, state } of states) {
-    for (const initiative of openInitiatives(state)) {
-      items.push({
-        key: initiativeKey(environmentId, initiative.slug),
-        environmentId,
-        initiative,
-        metrics: initiativeMetrics(initiative),
-        active: initiative.running > 0 || initiative.openDecisions > 0,
-      });
-    }
-  }
-  return items.toSorted(
-    (a, b) =>
-      Number(b.active) - Number(a.active) ||
-      asOfMs(b.initiative.asOf) - asOfMs(a.initiative.asOf) ||
-      (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
-  );
-}
-
-const PART_STATUS_LABELS: Readonly<Record<string, string>> = {
-  planned: "Planned",
-  "mr-open": "MR open",
-  "gate-fail": "Gate failed",
-  "gate-pass": "Gate passed",
-  merged: "Merged",
-};
-
-export const partStatusLabel = (status: string) => PART_STATUS_LABELS[status] ?? status;
-
-export function formatAsOf(asOf: string, now: string): string {
+export function formatAsOf(asOf: string, now: string, resolve: MessageResolver = m): string {
   const elapsed = Date.parse(now) - Date.parse(asOf);
-  if (!(elapsed >= MINUTE_MS)) return "updated just now";
-  if (elapsed < HOUR_MS) return `updated ${Math.floor(elapsed / MINUTE_MS)}m ago`;
-  if (elapsed < DAY_MS) return `updated ${Math.floor(elapsed / HOUR_MS)}h ago`;
-  return `updated ${Math.floor(elapsed / DAY_MS)}d ago`;
+  if (!(elapsed >= MINUTE_MS)) return resolve(msg("updated just now"));
+  if (elapsed < HOUR_MS) {
+    return resolve(msg("updated {count}m ago", { count: Math.floor(elapsed / MINUTE_MS) }));
+  }
+  if (elapsed < DAY_MS) {
+    return resolve(msg("updated {count}h ago", { count: Math.floor(elapsed / HOUR_MS) }));
+  }
+  return resolve(msg("updated {count}d ago", { count: Math.floor(elapsed / DAY_MS) }));
+}
+
+type MemberShell = Pick<
+  OrchestrationV2ThreadShell,
+  "id" | "latestUserMessageAt" | "latestUserAuthoredMessageAt"
+>;
+
+/**
+ * The newest person-authored message time of every thread an open initiative names. A server
+ * that predates the authored time leaves it absent, so the plain user-message time stands in.
+ */
+export function initiativeMemberActivity(
+  state: PluginLiveState | null,
+  threads: ReadonlyArray<MemberShell>,
+): ReadonlyMap<ThreadId, string | null> {
+  const members = new Set<ThreadId>();
+  for (const initiative of openInitiatives(state)) {
+    if (initiative.orchestratorThreadId !== null) members.add(initiative.orchestratorThreadId);
+    for (const part of initiative.parts)
+      for (const threadId of part.threadIds) members.add(threadId);
+  }
+  const activity = new Map<ThreadId, string | null>();
+  if (members.size === 0) return activity;
+  for (const thread of threads) {
+    if (!members.has(thread.id)) continue;
+    const at =
+      thread.latestUserAuthoredMessageAt === undefined
+        ? thread.latestUserMessageAt
+        : thread.latestUserAuthoredMessageAt;
+    activity.set(thread.id, at === null ? null : DateTime.formatIso(at));
+  }
+  return activity;
+}
+
+/** Loading only until some environment answers; an offline one with nothing cached never will. */
+export function boardIsLoading(
+  environments: ReadonlyArray<{
+    readonly online: boolean;
+    readonly status: "loading" | "ready" | "failed";
+    readonly state: PluginLiveState | null;
+  }>,
+): boolean {
+  const online = environments.filter((environment) => environment.online);
+  return (
+    online.length > 0 &&
+    online.every(({ status }) => status === "loading") &&
+    environments.every(({ state }) => state === null)
+  );
 }

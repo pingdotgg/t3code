@@ -2,14 +2,19 @@ import {
   EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  SLACK_DEFAULT_COMMAND,
   type ExecutionEnvironmentDescriptor,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isCommandAvailable } from "@t3tools/shared/shell";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -23,7 +28,11 @@ import { claudeTerminalSessionsDefault as resolveClaudeTerminalSessionsDefault }
 import * as ServerConfig from "../config.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
+import { SlackFixtureState } from "../slack/SlackFixture.ts";
+import { SLACK_FIXTURE_ENV } from "../slack/SlackLayer.ts";
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
+import { makeStaleWhileRevalidate } from "./staleWhileRevalidate.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
 
@@ -57,6 +66,8 @@ export class ServerEnvironmentIdentity extends Context.Service<
     readonly getEnvironmentId: Effect.Effect<EnvironmentId>;
   }
 >()("t3/environment/ServerEnvironment/ServerEnvironmentIdentity") {}
+
+const decodeSlackFixture = Schema.decodeUnknownOption(SlackFixtureState);
 
 function platformOs(platform: NodeJS.Platform): ExecutionEnvironmentDescriptor["platform"]["os"] {
   switch (platform) {
@@ -185,6 +196,7 @@ const makeIdentity = Effect.gen(function* () {
 
 /** @public */
 export const make = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
@@ -227,12 +239,15 @@ export const make = Effect.gen(function* () {
       repositoryIdentity: true,
       connectionProbe: true,
       attachmentUploads: true,
+      accessTokenRenewal: true,
       questionAttachments: true,
       fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES },
       pullRequests: true,
       pullRequestChecks: true,
       issues: true,
       linkedThreadRefreshes: true,
+      issueLinkedThreads: true,
+      issueTrackerAccounts: true,
       sideChats: true,
       vcsBranchStatus: true,
       inlineMessageContext: true,
@@ -254,6 +269,7 @@ export const make = Effect.gen(function* () {
       projectProviderInstanceOverrides: true,
       threadSnooze: true,
       threadForceStop: true,
+      hostPressure: true,
       environmentThemes: true,
       usageLimitSources: true,
       providerWorkspaceSnapshotsOnDemand: true,
@@ -276,6 +292,7 @@ export const make = Effect.gen(function* () {
       serverResolvedCommandContext: true,
       threadStop: true,
       ...(hostPlatform === "win32" ? {} : { localServerStop: true }),
+      previewTunnelSetting: true,
       environmentIcon: true,
       projectCloneTracking: true,
       projectOrganization: true,
@@ -299,21 +316,97 @@ export const make = Effect.gen(function* () {
       peerLinks: true,
       mcpModeLimitHeader: true,
       linkFence: true,
+      linkThreadStream: true,
+      linkClientPairing: true,
+      linkPairingForLink: true,
+      threadImport: true,
       mcpApprovalCodes: true,
       peerLinkPairingCodes: true,
       mcpHostedApproval: true,
       shellThreadFamilies: true,
       shellOlderSettled: true,
+      htmlPreviewTheme: true,
+      agentFeedback: true,
     },
   };
 
+  // Publishing opt-in and relay links change at runtime (also from the `t3 connect` CLI), so the
+  // capability is read per request. The descriptor is the clients' liveness probe: when file I/O
+  // stalls, answer with the last value read and keep one shared read in flight instead of hanging.
+  const scope = yield* Effect.scope;
+  let lastAgentActivityPublishing = false;
+  let pendingRead: Deferred.Deferred<boolean> | undefined;
+  const startRead = Effect.suspend(() => {
+    if (pendingRead !== undefined) return Effect.succeed(pendingRead);
+    const read = Deferred.makeUnsafe<boolean>();
+    pendingRead = read;
+    return readAgentActivityPublishingActive(secrets).pipe(
+      Effect.tap((active) =>
+        Effect.sync(() => {
+          lastAgentActivityPublishing = active;
+        }),
+      ),
+      Effect.ensuring(
+        Effect.sync(() => {
+          pendingRead = undefined;
+        }),
+      ),
+      Deferred.into(read),
+      Effect.forkIn(scope),
+      Effect.as(read),
+    );
+  }).pipe(Effect.uninterruptible);
+  const agentActivityPublishing = startRead.pipe(
+    Effect.flatMap((read) => Deferred.await(read).pipe(Effect.timeoutOption("1 second"))),
+    Effect.map(Option.getOrElse(() => lastAgentActivityPublishing)),
+  );
+
+  // Same gate the Slack layer applies, so a fixture-backed dev server reports a gateway.
+  const slackFixtureActive =
+    serverConfig.devUrl !== undefined &&
+    (yield* Config.option(Config.String(SLACK_FIXTURE_ENV)).pipe(
+      Effect.map((fixture) => Option.flatMap(fixture, decodeSlackFixture).pipe(Option.isSome)),
+      Effect.orElseSucceed(() => false),
+    ));
+  // Settings are read from the requesting fiber: this layer is built before the settings service
+  // exists in server.ts, so a build-time lookup would never see it.
+  const slackGatewayAvailable = Effect.fn("ServerEnvironment.slackGateway")(function* () {
+    if (slackFixtureActive) return true;
+    const settings = yield* Effect.serviceOption(ServerSettingsService);
+    const command = Option.isNone(settings)
+      ? SLACK_DEFAULT_COMMAND
+      : yield* settings.value.getSettings.pipe(
+          Effect.map((current) => current.slack.command),
+          Effect.catchTags({
+            ServerSettingsError: (cause) =>
+              Effect.logWarning("Failed to read the Slack command setting", { cause }).pipe(
+                Effect.as(SLACK_DEFAULT_COMMAND),
+              ),
+          }),
+        );
+    return yield* isCommandAvailable(command);
+  });
+  const cachedSlackGateway = yield* makeStaleWhileRevalidate(
+    slackGatewayAvailable().pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    ),
+    "1 minute",
+  );
+  const slackGateway = cachedSlackGateway.pipe(
+    Effect.timeoutOption("1 second"),
+    Effect.map(Option.getOrElse(() => false)),
+  );
+
   return ServerEnvironment.of({
     getEnvironmentId: Effect.succeed(environmentId),
-    // Publishing opt-in and relay links change at runtime; read the capability per request.
-    getDescriptor: readAgentActivityPublishingActive(secrets).pipe(
-      Effect.map((agentActivityPublishing) => ({
+    getDescriptor: Effect.all(
+      { agentActivityPublishing, slackGateway },
+      { concurrency: "unbounded" },
+    ).pipe(
+      Effect.map((dynamic) => ({
         ...descriptor,
-        capabilities: { ...descriptor.capabilities, agentActivityPublishing },
+        capabilities: { ...descriptor.capabilities, ...dynamic },
       })),
     ),
   });

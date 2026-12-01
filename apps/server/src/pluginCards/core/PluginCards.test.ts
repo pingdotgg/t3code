@@ -1,16 +1,21 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  DEFAULT_SERVER_SETTINGS,
   type PluginCard,
   type PluginCardAction,
   type PluginCardError,
+  type PluginClosedInitiative,
   type PluginLiveDecision,
+  type PluginLiveInitiative,
   type PluginLiveState,
   type PluginThreadCards,
+  type ServerSettings,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
@@ -27,6 +32,7 @@ import * as ProcessRunner from "../../processRunner.ts";
 import type { DispatchDecisionLive, DispatchDecisionSource } from "../dispatch/decisionSource.ts";
 import type {
   PluginCardSource,
+  PluginLiveSource,
   RecognizableCommand,
   ResolvedPluginCard,
 } from "./PluginCardSource.ts";
@@ -68,6 +74,8 @@ const makeHarness = Effect.fnUntraced(function* (options?: {
   readonly source?: Partial<PluginCardSource>;
   readonly decisionSource?: DispatchDecisionSource;
   readonly cliSessions?: CliSessionsLiveValue;
+  readonly liveSources?: ReadonlyArray<Effect.Effect<PluginLiveSource>>;
+  readonly board?: NonNullable<Parameters<typeof PluginCards.make>[0]>["board"];
 }) {
   const cards = new Map<string, ResolvedPluginCard | null>();
   const resolves = yield* Queue.unbounded<string>();
@@ -95,9 +103,13 @@ const makeHarness = Effect.fnUntraced(function* (options?: {
   });
   const service = yield* PluginCards.make({
     cardSources: [Effect.succeed(source)],
-    liveSources: options?.cliSessions === undefined ? [] : [cliSessionsLiveSource],
+    liveSources: [
+      ...(options?.cliSessions === undefined ? [] : [cliSessionsLiveSource]),
+      ...(options?.liveSources ?? []),
+    ],
     decisionSource:
       options?.decisionSource === undefined ? null : Effect.succeed(options.decisionSource),
+    board: options?.board ?? null,
   }).pipe(
     options?.cliSessions === undefined
       ? (effect) => effect
@@ -377,7 +389,9 @@ const makeDecisionSource = Effect.fnUntraced(function* (mapped: ReadonlyArray<Pl
   const signal = Effect.forEach(subscribers, (feed) => Queue.offer(feed, undefined), {
     discard: true,
   });
-  const state: { live: DispatchDecisionLive } = { live: { decisions: [], waitingThreadIds: [] } };
+  const state: { live: DispatchDecisionLive } = {
+    live: { decisions: [], waitingThreadIds: [], lastActivityByInitiative: new Map() },
+  };
   const source: DispatchDecisionSource = {
     id: "dispatch",
     recognize: () => [],
@@ -403,6 +417,7 @@ it.effect("fills the live state's open decisions and waiting chats from the deci
         liveDecision("d-3", null),
       ],
       waitingThreadIds: [other, THREAD, other],
+      lastActivityByInitiative: new Map(),
     };
     const { service } = yield* makeHarness({ decisionSource: decisions.source });
     const states = yield* Queue.unbounded<PluginLiveState>();
@@ -421,7 +436,11 @@ it.effect("fills the live state's open decisions and waiting chats from the deci
     assert.deepStrictEqual(first.waitingThreadIds, [THREAD, other]);
     assert.deepStrictEqual([first.initiatives, first.children], [[], []]);
 
-    decisions.state.live = { decisions: [liveDecision("d-3", null)], waitingThreadIds: [] };
+    decisions.state.live = {
+      decisions: [liveDecision("d-3", null)],
+      waitingThreadIds: [],
+      lastActivityByInitiative: new Map(),
+    };
     yield* decisions.signal;
     yield* Queue.take(decisions.consumed);
     yield* Queue.take(decisions.consumed);
@@ -517,6 +536,358 @@ it.effect("answers no decision when the server runs without the decision source"
           cardId: "dispatch.decision:/repo#d-1",
           optionKey: "go",
         }),
+      ),
+      "unavailable",
+    );
+  }),
+);
+
+const liveInitiative = (slug: string): PluginLiveInitiative => ({
+  slug,
+  title: null,
+  closed: false,
+  wave: { current: 1, total: 1, partsSettled: 0, partsTotal: 0 },
+  settled: { count: 0, total: 0 },
+  running: 0,
+  openDecisions: 0,
+  spend: { usd: null, state: "unknown" },
+  orchestratorThreadId: null,
+  asOf: "2026-11-21T10:00:00.000Z",
+  parts: [],
+  lastLedgerEventAt: null,
+  checkout: null,
+  repoRoots: [],
+});
+
+const closedInitiative = (slug: string): PluginClosedInitiative => ({
+  slug,
+  title: `Title of ${slug}`,
+  outcome: "dropped",
+  closedAt: "2026-11-20T10:00:00.000Z",
+  note: "moot",
+  repoRoots: [],
+});
+
+type DispatchFragment = Pick<
+  PluginLiveState,
+  "initiatives" | "children" | "closedInitiatives" | "readAt" | "readFailure"
+>;
+
+/** A live source serving `state.fragment`; each signal is reported on `consumed` once pulled. */
+const makeDispatchLive = Effect.fnUntraced(function* (fragment: DispatchFragment) {
+  const signals = yield* Queue.unbounded<void>();
+  const consumed = yield* Queue.unbounded<void>();
+  const state = { fragment };
+  const source = {
+    id: "dispatch.live",
+    snapshot: Effect.sync(() => state.fragment),
+    changes: Stream.fromQueue(signals).pipe(Stream.tap(() => Queue.offer(consumed, undefined))),
+  } satisfies PluginLiveSource;
+  const signal = Effect.gen(function* () {
+    yield* Queue.offer(signals, undefined);
+    yield* Queue.take(consumed);
+    yield* TestClock.adjust(DEBOUNCE);
+  });
+  return { source, state, signal };
+});
+
+const subscribeStates = (service: PluginCards.PluginCards["Service"]) =>
+  Effect.gen(function* () {
+    const states = yield* Queue.unbounded<PluginLiveState>();
+    yield* Stream.runForEach(service.subscribeLive, (state) => Queue.offer(states, state)).pipe(
+      Effect.forkScoped,
+    );
+    return states;
+  });
+
+it.effect("carries dispatch closures, read time and read failure into the live state", () =>
+  Effect.gen(function* () {
+    const live = yield* makeDispatchLive({
+      initiatives: [liveInitiative("alpha")],
+      children: [],
+      closedInitiatives: [closedInitiative("zeta"), closedInitiative("beta")],
+      readAt: "2026-11-21T10:00:00.000Z",
+      readFailure: null,
+    });
+    const { service } = yield* makeHarness({ liveSources: [Effect.succeed(live.source)] });
+    const states = yield* subscribeStates(service);
+
+    const first = yield* Queue.take(states);
+    assert.deepStrictEqual(
+      first.closedInitiatives?.map((closed) => closed.slug),
+      ["beta", "zeta"],
+    );
+    assert.strictEqual(first.readAt, "2026-11-21T10:00:00.000Z");
+    assert.isNull(first.readFailure);
+
+    live.state.fragment = {
+      ...live.state.fragment,
+      readFailure: { at: "2026-11-21T10:05:00.000Z", detail: "not a directory" },
+    };
+    yield* live.signal;
+    const failed = yield* Queue.take(states);
+    assert.deepStrictEqual(failed.readFailure, {
+      at: "2026-11-21T10:05:00.000Z",
+      detail: "not a directory",
+    });
+    assert.strictEqual(failed.readAt, "2026-11-21T10:00:00.000Z");
+    assert.deepStrictEqual(
+      failed.initiatives.map((initiative) => initiative.slug),
+      ["alpha"],
+    );
+  }),
+);
+
+it.effect("does not republish when only the dispatch read time moves", () =>
+  Effect.gen(function* () {
+    const live = yield* makeDispatchLive({
+      initiatives: [liveInitiative("alpha")],
+      children: [],
+      closedInitiatives: [],
+      readAt: "2026-11-21T10:00:00.000Z",
+      readFailure: null,
+    });
+    const { service } = yield* makeHarness({ liveSources: [Effect.succeed(live.source)] });
+    const states = yield* subscribeStates(service);
+    yield* Queue.take(states);
+
+    live.state.fragment = { ...live.state.fragment, readAt: "2026-11-21T10:00:30.000Z" };
+    yield* live.signal;
+    live.state.fragment = {
+      ...live.state.fragment,
+      readAt: "2026-11-21T10:01:00.000Z",
+      closedInitiatives: [closedInitiative("alpha")],
+      initiatives: [],
+    };
+    yield* live.signal;
+    const next = yield* Queue.take(states);
+    assert.deepStrictEqual(
+      next.closedInitiatives?.map((closed) => closed.slug),
+      ["alpha"],
+    );
+    assert.strictEqual(next.readAt, "2026-11-21T10:01:00.000Z");
+    assert.strictEqual(yield* Queue.size(states), 0);
+  }),
+);
+
+it.effect("does not republish when only the time of a repeated read failure moves", () =>
+  Effect.gen(function* () {
+    const live = yield* makeDispatchLive({
+      initiatives: [liveInitiative("alpha")],
+      children: [],
+      closedInitiatives: [],
+      readAt: "2026-11-21T10:00:00.000Z",
+      readFailure: { at: "2026-11-21T10:05:00.000Z", detail: "not a directory" },
+    });
+    const { service } = yield* makeHarness({ liveSources: [Effect.succeed(live.source)] });
+    const states = yield* subscribeStates(service);
+    yield* Queue.take(states);
+
+    live.state.fragment = {
+      ...live.state.fragment,
+      readFailure: { at: "2026-11-21T10:05:30.000Z", detail: "not a directory" },
+    };
+    yield* live.signal;
+    live.state.fragment = {
+      ...live.state.fragment,
+      readFailure: { at: "2026-11-21T10:06:00.000Z", detail: "permission denied" },
+    };
+    yield* live.signal;
+    const next = yield* Queue.take(states);
+    assert.strictEqual(next.readFailure?.detail, "permission denied");
+    assert.strictEqual(yield* Queue.size(states), 0);
+
+    live.state.fragment = { ...live.state.fragment, readFailure: null };
+    yield* live.signal;
+    assert.isNull((yield* Queue.take(states)).readFailure);
+  }),
+);
+
+it.effect("leaves closures and read health out when no source reports them", () =>
+  Effect.gen(function* () {
+    const decisions = yield* makeDecisionSource([]);
+    const { service } = yield* makeHarness({ decisionSource: decisions.source });
+    const first = yield* Queue.take(yield* subscribeStates(service));
+    assert.deepStrictEqual(
+      [first.closedInitiatives, first.readAt, first.readFailure, first.board],
+      [undefined, undefined, undefined, undefined],
+    );
+  }),
+);
+
+it.effect("gives each initiative its latest decision activity from the decision source", () =>
+  Effect.gen(function* () {
+    const decisions = yield* makeDecisionSource([]);
+    decisions.state.live = {
+      decisions: [],
+      waitingThreadIds: [],
+      lastActivityByInitiative: new Map([
+        ["alpha", "2026-11-21T09:30:00.000Z"],
+        ["elsewhere", "2026-11-21T11:00:00.000Z"],
+      ]),
+    };
+    const live = yield* makeDispatchLive({
+      initiatives: [liveInitiative("beta"), liveInitiative("alpha")],
+      children: [],
+      closedInitiatives: [],
+      readAt: "2026-11-21T10:00:00.000Z",
+      readFailure: null,
+    });
+    const { service } = yield* makeHarness({
+      decisionSource: decisions.source,
+      liveSources: [Effect.succeed(live.source)],
+    });
+    const first = yield* Queue.take(yield* subscribeStates(service));
+    assert.deepStrictEqual(
+      first.initiatives.map(({ slug, lastDecisionActivityAt }) => [slug, lastDecisionActivityAt]),
+      [
+        ["alpha", "2026-11-21T09:30:00.000Z"],
+        ["beta", null],
+      ],
+    );
+  }),
+);
+
+/**
+ * A board persisted in a scratch directory. Its settings serve `sidebarAutoSettleAfterDays`, and
+ * `setQuietAfterDays` changes it and waits until the change reaches the live refresh.
+ */
+const makeBoard = Effect.fnUntraced(function* (
+  quietAfterDays: number | null,
+  placementFile?: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-plugin-cards-board-" });
+  const placementPath = `${dir}/board.json`;
+  if (placementFile !== undefined) yield* fs.writeFileString(placementPath, placementFile);
+  const current = {
+    settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: quietAfterDays },
+  };
+  const changes = yield* Queue.unbounded<ServerSettings>();
+  const consumed = yield* Queue.unbounded<void>();
+  const setQuietAfterDays = Effect.fnUntraced(function* (days: number | null) {
+    current.settings = { ...current.settings, sidebarAutoSettleAfterDays: days };
+    yield* Queue.offer(changes, current.settings);
+    yield* Queue.take(consumed);
+    yield* TestClock.adjust(DEBOUNCE);
+  });
+  return {
+    option: {
+      placementPath,
+      settings: {
+        getSettings: Effect.sync(() => current.settings),
+        subscribeChanges: Effect.succeed(
+          Stream.fromQueue(changes).pipe(Stream.tap(() => Queue.offer(consumed, undefined))),
+        ),
+      },
+    },
+    setQuietAfterDays,
+  };
+});
+
+const MOVED_AT = "2026-11-30T12:00:00.000Z";
+
+it.effect("publishes the board's placements and the environment's quiet window", () =>
+  Effect.gen(function* () {
+    const board = yield* makeBoard(
+      14,
+      JSON.stringify({
+        version: 1,
+        revision: 3,
+        placements: {
+          beta: { column: "later", movedAt: MOVED_AT },
+          alpha: { column: "now", movedAt: MOVED_AT },
+        },
+      }),
+    );
+    const { service } = yield* makeHarness({ board: board.option });
+    const first = yield* Queue.take(yield* subscribeStates(service));
+    assert.deepStrictEqual(first.board, {
+      revision: 3,
+      placements: [
+        { slug: "alpha", column: "now", movedAt: MOVED_AT },
+        { slug: "beta", column: "later", movedAt: MOVED_AT },
+      ],
+      quietAfterDays: 14,
+    });
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("publishes the new board revision before a move answers, and refuses a stale one", () =>
+  Effect.gen(function* () {
+    const board = yield* makeBoard(7);
+    const { service } = yield* makeHarness({ board: board.option });
+    const states = yield* subscribeStates(service);
+    assert.deepStrictEqual((yield* Queue.take(states)).board, {
+      revision: 0,
+      placements: [],
+      quietAfterDays: 7,
+    });
+
+    yield* TestClock.setTime(Date.parse(MOVED_AT));
+    assert.deepStrictEqual(
+      yield* service.moveBoardInitiative({ slug: "alpha", column: "now", expectedRevision: 0 }),
+      { revision: 1 },
+    );
+    assert.deepStrictEqual((yield* Queue.take(states)).board, {
+      revision: 1,
+      placements: [{ slug: "alpha", column: "now", movedAt: MOVED_AT }],
+      quietAfterDays: 7,
+    });
+
+    assert.strictEqual(
+      yield* failureReason(
+        service.moveBoardInitiative({ slug: "alpha", column: "later", expectedRevision: 0 }),
+      ),
+      "placement-conflict",
+    );
+    assert.strictEqual(yield* Queue.size(states), 0);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("publishes the new quiet window when the auto-settle setting changes", () =>
+  Effect.gen(function* () {
+    const board = yield* makeBoard(7);
+    const { service } = yield* makeHarness({ board: board.option });
+    const states = yield* subscribeStates(service);
+    assert.strictEqual((yield* Queue.take(states)).board?.quietAfterDays, 7);
+
+    yield* board.setQuietAfterDays(null);
+    assert.strictEqual((yield* Queue.take(states)).board?.quietAfterDays, null);
+    yield* board.setQuietAfterDays(3);
+    assert.strictEqual((yield* Queue.take(states)).board?.quietAfterDays, 3);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("reports an unreadable placement file and refuses moves while it stays", () =>
+  Effect.gen(function* () {
+    const board = yield* makeBoard(7, "{");
+    const { service } = yield* makeHarness({ board: board.option });
+    const first = yield* Queue.take(yield* subscribeStates(service));
+    assert.strictEqual(first.board?.revision, 0);
+    assert.deepStrictEqual(first.board?.placements, []);
+    assert.isString(first.board?.unreadable);
+    assert.strictEqual(
+      yield* failureReason(
+        service.moveBoardInitiative({ slug: "alpha", column: "now", expectedRevision: 0 }),
+      ),
+      "placement-unreadable",
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("closes and moves nothing when the server runs without runs or a board", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    assert.strictEqual(
+      yield* failureReason(
+        service.closeInitiative({ slug: "alpha", outcome: "dropped", note: "moot", dir: null }),
+      ),
+      "unavailable",
+    );
+    assert.strictEqual(
+      yield* failureReason(
+        service.moveBoardInitiative({ slug: "alpha", column: "now", expectedRevision: 0 }),
       ),
       "unavailable",
     );

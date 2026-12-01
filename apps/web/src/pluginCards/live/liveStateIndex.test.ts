@@ -1,33 +1,30 @@
 import {
-  EnvironmentId,
   ThreadId,
+  type OrchestrationV2ThreadShell,
   type PluginInitiativeBoard,
   type PluginInitiativeDecision,
   type PluginLiveChild,
   type PluginLiveDecision,
   type PluginLiveInitiative,
   type PluginLiveState,
-  type PluginRun,
-  type PluginRunRoleState,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
+
+import { m, type MessageResolver } from "~/i18n/messages";
 import {
-  boardInitiatives,
+  boardIsLoading,
   cliSessionForThread,
   formatAsOf,
-  partStatusLabel,
   hasOpenDecision,
   initiativeForThread,
+  initiativeMemberActivity,
   initiativeMetrics,
   initiativeNeedsYou,
-  initiativeProgress,
-  initiativeSidebarGroups,
   liveInitiative,
 } from "./liveStateIndex";
 
 const t = (id: string) => ThreadId.make(id);
-const envA = EnvironmentId.make("env-a");
-const envB = EnvironmentId.make("env-b");
 const at = "2026-11-21T09:00:00Z";
 
 function initiative(overrides: Partial<PluginLiveInitiative> = {}): PluginLiveInitiative {
@@ -96,25 +93,6 @@ it.each([
 ] as const)("liveInitiative returns null for %s", (_name, state, slug) => {
   expect(liveInitiative(state, slug)).toBeNull();
 });
-
-it.each([
-  [1, 3, ["merged", "gate-pass", "planned"], { merged: 1, settled: 2, total: 3 }],
-  [3, 3, ["mr-open"], { merged: 0, settled: 1, total: 1 }],
-  [3, 3, ["merged", "merged", "gate-pass", "gate-pass"], { merged: 2, settled: 4, total: 4 }],
-  [2, 3, ["planned", "briefed", "specced", "gate-fail"], { merged: 0, settled: 0, total: 4 }],
-  [0, 0, [], { merged: 0, settled: 0, total: 0 }],
-] as const)(
-  "initiative progress for wave %i of %i with statuses %j",
-  (current, total, statuses, parts) => {
-    const result = initiativeProgress(
-      initiative({
-        wave: { current, total, partsSettled: 0, partsTotal: 0 },
-        parts: statuses.map((status, index) => ({ ...part(`part-${index}`, []), status })),
-      }),
-    );
-    expect(result).toStrictEqual({ wave: { current, total }, parts });
-  },
-);
 
 const openDecision: PluginInitiativeDecision = {
   cardId: "dispatch.decision:alpha",
@@ -276,145 +254,6 @@ it("cliSessionForThread finds the thread's terminal session, and none from an ol
   expect(cliSessionForThread(null, t("x"))).toBeNull();
 });
 
-it("sidebar groups list orchestrator, then parts, then children, without repeats", () => {
-  const state = live({
-    initiatives: [
-      initiative({
-        orchestratorThreadId: t("orch"),
-        parts: [part("p1", ["a", "b"]), part("p2", ["b", "c"])],
-      }),
-    ],
-    children: [
-      child({ threadId: t("c"), initiative: "alpha" }),
-      child({ id: "c2", threadId: t("d"), initiative: "alpha" }),
-      child({ id: "c3", threadId: t("other"), initiative: "beta" }),
-      child({ id: "c4", threadId: null, initiative: "alpha" }),
-    ],
-  });
-  const [group] = initiativeSidebarGroups([{ environmentId: envA, state }]);
-  expect(group?.threadIds).toEqual(["orch", "a", "b", "c", "d"]);
-});
-
-it("sidebar groups skip closed initiatives, initiatives with no chats and missing state", () => {
-  const groups = initiativeSidebarGroups([
-    { environmentId: envA, state: null },
-    {
-      environmentId: envB,
-      state: live({
-        initiatives: [
-          initiative({ slug: "empty" }),
-          initiative({ slug: "closed", closed: true, orchestratorThreadId: t("x") }),
-        ],
-      }),
-    },
-  ]);
-  expect(groups).toEqual([]);
-});
-
-it("sidebar groups for two environments with the same slug stay separate", () => {
-  const state = live({ initiatives: [initiative({ orchestratorThreadId: t("x") })] });
-  const groups = initiativeSidebarGroups([
-    { environmentId: envA, state },
-    { environmentId: envB, state },
-  ]);
-  expect(groups.map((g) => g.key)).toEqual(["env-a:alpha", "env-b:alpha"]);
-  expect(groups.map((g) => g.environmentId)).toEqual([envA, envB]);
-});
-
-it("a run replaces its own initiative sidebar group while the Board still lists the initiative", () => {
-  const alpha = initiative({ title: "Alpha", orchestratorThreadId: t("orch") });
-  const beta = initiative({ slug: "beta", orchestratorThreadId: t("beta-chat") });
-  const driver: PluginRunRoleState = {
-    role: "driver",
-    threadId: t("driver"),
-    threadIds: [t("driver")],
-    sessionId: null,
-    incarnation: 1,
-    incarnations: 1,
-    model: null,
-    name: null,
-    paneId: null,
-    attachCommand: null,
-  };
-  const run: PluginRun = {
-    slug: "alpha",
-    dir: "/repo",
-    state: "running",
-    stateReason: null,
-    stateAt: null,
-    admission: "open",
-    done: false,
-    needsPersonCount: 0,
-    flags: [],
-    flagsAt: null,
-    lastCheckIn: null,
-    spend: { usd: null, ceilingUsd: null, state: "unknown", asOf: null },
-    roles: {
-      driver,
-      supervisor: {
-        ...driver,
-        role: "supervisor",
-        threadId: t("supervisor"),
-        threadIds: [t("supervisor")],
-      },
-    },
-    messages: [],
-    updatedAt: at,
-    closedAt: null,
-  };
-  const states = [
-    { environmentId: envA, state: live({ initiatives: [alpha, beta], runs: [run] }) },
-    { environmentId: envB, state: live({ initiatives: [alpha], runs: [] }) },
-  ];
-
-  expect(initiativeSidebarGroups(states).map(({ key }) => key)).toEqual([
-    "env-b:alpha",
-    "env-a:beta",
-  ]);
-  expect(boardInitiatives(states).map(({ key }) => key)).toEqual([
-    "env-a:alpha",
-    "env-a:beta",
-    "env-b:alpha",
-  ]);
-});
-
-it("sidebar groups use the title, else the slug, as the label and sort by it", () => {
-  const state = live({
-    initiatives: [
-      initiative({ slug: "zeta", title: "Alpha work", orchestratorThreadId: t("1") }),
-      initiative({ slug: "mid", orchestratorThreadId: t("2") }),
-      initiative({ slug: "aaa", title: "Zulu", orchestratorThreadId: t("3") }),
-    ],
-  });
-  const groups = initiativeSidebarGroups([{ environmentId: envA, state }]);
-  expect(groups.map((g) => g.label)).toEqual(["Alpha work", "mid", "Zulu"]);
-});
-
-it.each([
-  [{ current: 2, total: 3, partsSettled: 3, partsTotal: 5 }, "Wave 2 of 3 · 3 of 5 parts settled"],
-  [{ current: 1, total: 1, partsSettled: 0, partsTotal: 0 }, "Wave 1 of 1"],
-  [{ current: 0, total: 0, partsSettled: 0, partsTotal: 0 }, ""],
-  [{ current: 0, total: 0, partsSettled: 1, partsTotal: 2 }, "1 of 2 parts settled"],
-])("sidebar group end label for %j", (wave, expected) => {
-  const state = live({ initiatives: [initiative({ wave, orchestratorThreadId: t("x") })] });
-  expect(initiativeSidebarGroups([{ environmentId: envA, state }])[0]?.endLabel).toBe(expected);
-});
-
-it("sidebar groups are structurally equal when only as-of times change", () => {
-  const build = (asOf: string) =>
-    initiativeSidebarGroups([
-      {
-        environmentId: envA,
-        state: live({
-          asOf,
-          initiatives: [initiative({ asOf, orchestratorThreadId: t("x") })],
-        }),
-      },
-    ]);
-  expect(build("2026-11-21T09:00:00Z")).toEqual(build("2026-11-21T09:05:00Z"));
-  expect(JSON.stringify(build(at))).not.toContain("asOf");
-});
-
 it("metrics for zero parts have no bars and the stated wording", () => {
   expect(initiativeMetrics(initiative())).toMatchObject([
     { label: "Wave 1 of 1", value: "None", fill: null, tone: null },
@@ -453,6 +292,45 @@ it("metrics show bar shares, running count and open decisions with a warning ton
   ]);
 });
 
+// The initiative block's copy passes through the resolver; counts and money stay as computed.
+const marked = ((message, variables) => `⟦${m(message, variables)}⟧`) as MessageResolver;
+
+it("metrics take their copy from the resolver", () => {
+  const busy = initiative({
+    wave: { current: 2, total: 3, partsSettled: 1, partsTotal: 4 },
+    settled: { count: 6, total: 8 },
+    running: 2,
+    openDecisions: 3,
+    spend: { usd: 12.345, state: "estimated" },
+  });
+  expect(initiativeMetrics(busy, marked)).toMatchObject([
+    {
+      label: "⟦Wave 2 of 3⟧",
+      value: "⟦1 of 4 parts⟧",
+      tooltip: "⟦Parts settled in wave 2 of 3⟧",
+    },
+    {
+      label: "⟦Runs settled⟧",
+      value: "⟦6 of 8⟧",
+      tooltip: "⟦Runs settled out of all runs started⟧",
+    },
+    { label: "⟦Running⟧", value: "2", tooltip: "⟦Runs working right now⟧" },
+    { label: "⟦Decisions⟧", value: "⟦3 open⟧", tooltip: "⟦Decisions waiting for an answer⟧" },
+    { label: "⟦Spend⟧", value: "~$12.35", tooltip: "⟦Estimated⟧" },
+  ]);
+
+  const idle = initiative({ wave: { current: 1, total: 1, partsSettled: 0, partsTotal: 1 } });
+  expect(initiativeMetrics(idle, marked).map(({ value, tooltip }) => [value, tooltip])).toEqual([
+    ["⟦0 of 1 part⟧", "⟦Parts settled in wave 1 of 1⟧"],
+    ["⟦None⟧", "⟦Runs settled out of all runs started⟧"],
+    ["0", "⟦Runs working right now⟧"],
+    ["⟦None⟧", "⟦Decisions waiting for an answer⟧"],
+    ["⟦Unknown⟧", "⟦Unknown⟧"],
+  ]);
+  expect(formatAsOf(at, "2026-11-21T09:00:30Z", marked)).toBe("⟦updated just now⟧");
+  expect(formatAsOf(at, "2026-11-21T09:03:00Z", marked)).toBe("⟦updated 3m ago⟧");
+});
+
 it.each([
   [12.3, "exact", "$12.30", "Exact"],
   [12.345, "estimated", "~$12.35", "Estimated"],
@@ -461,40 +339,6 @@ it.each([
   [null, "exact", "Unknown", "Exact"],
 ] as const)("spend %s in state %s reads %s", (usd, state, value, tooltip) => {
   expect(spendValue(usd, state)).toMatchObject({ value, tooltip });
-});
-
-it("board lists open initiatives across environments, active first then newest as-of", () => {
-  const stateA = live({
-    initiatives: [
-      initiative({ slug: "idle-new", asOf: "2026-11-21T08:00:00Z" }),
-      initiative({ slug: "busy-old", asOf: "2026-11-01T08:00:00Z", running: 1 }),
-      initiative({ slug: "done", closed: true, running: 5 }),
-    ],
-  });
-  const stateB = live({
-    initiatives: [
-      initiative({ slug: "asking", asOf: "2026-11-10T08:00:00Z", openDecisions: 1 }),
-      initiative({ slug: "idle-old", asOf: "2026-10-01T08:00:00Z" }),
-    ],
-  });
-  const board = boardInitiatives([
-    { environmentId: envA, state: stateA },
-    { environmentId: envB, state: stateB },
-    { environmentId: EnvironmentId.make("env-c"), state: null },
-  ]);
-  expect(board.map((b) => [b.key, b.active])).toEqual([
-    ["env-b:asking", true],
-    ["env-a:busy-old", true],
-    ["env-a:idle-new", false],
-    ["env-b:idle-old", false],
-  ]);
-  expect(board[0]?.metrics.map((m) => m.label)).toEqual([
-    "Wave 1 of 1",
-    "Runs settled",
-    "Running",
-    "Decisions",
-    "Spend",
-  ]);
 });
 
 it.each([
@@ -513,13 +357,120 @@ it.each([
   expect(formatAsOf(at, now)).toBe(expected);
 });
 
+type MemberShell = Pick<
+  OrchestrationV2ThreadShell,
+  "id" | "latestUserMessageAt" | "latestUserAuthoredMessageAt"
+>;
+
+function shell(id: string, userAt: string | null, authoredAt?: string | null): MemberShell {
+  const toUtc = (iso: string | null) => (iso === null ? null : DateTime.makeUnsafe(iso));
+  return {
+    id: t(id),
+    latestUserMessageAt: toUtc(userAt),
+    ...(authoredAt === undefined ? {} : { latestUserAuthoredMessageAt: toUtc(authoredAt) }),
+  };
+}
+
+it("member activity covers the orchestrator and part threads of open initiatives only", () => {
+  const state = live({
+    initiatives: [
+      initiative({
+        orchestratorThreadId: t("lead"),
+        parts: [part("p1", ["part-a"]), part("p2", ["part-b"])],
+      }),
+      initiative({ slug: "old", closed: true, orchestratorThreadId: t("closed-lead") }),
+    ],
+    children: [child({ threadId: t("child-only") })],
+  });
+  const activity = initiativeMemberActivity(state, [
+    shell("lead", "2026-11-20T10:00:00.000Z", "2026-11-20T10:00:00.000Z"),
+    shell("part-a", "2026-11-19T10:00:00.000Z", "2026-11-19T10:00:00.000Z"),
+    shell("closed-lead", "2026-11-21T08:00:00.000Z", "2026-11-21T08:00:00.000Z"),
+    shell("child-only", "2026-11-21T08:00:00.000Z", "2026-11-21T08:00:00.000Z"),
+    shell("stranger", "2026-11-21T08:00:00.000Z", "2026-11-21T08:00:00.000Z"),
+  ]);
+  // part-b is named but has no shell in the client, so it has no entry.
+  expect([...activity]).toStrictEqual([
+    [t("lead"), "2026-11-20T10:00:00.000Z"],
+    [t("part-a"), "2026-11-19T10:00:00.000Z"],
+  ]);
+});
+
 it.each([
-  ["mr-open", "MR open"],
-  ["gate-fail", "Gate failed"],
-  ["gate-pass", "Gate passed"],
-  ["merged", "Merged"],
-  ["planned", "Planned"],
-  ["something-new", "something-new"],
-])("labels part status %s as %s", (status, label) => {
-  expect(partStatusLabel(status)).toBe(label);
+  [
+    "prefers the person-authored time over a newer wake",
+    shell("lead", "2026-11-21T08:00:00.000Z", "2026-11-18T08:00:00.000Z"),
+    "2026-11-18T08:00:00.000Z",
+  ],
+  [
+    "falls back to the user-message time when the server sends no authored time",
+    shell("lead", "2026-11-21T08:00:00.000Z"),
+    "2026-11-21T08:00:00.000Z",
+  ],
+  [
+    "keeps an authored time of none rather than counting wakes",
+    shell("lead", "2026-11-21T08:00:00.000Z", null),
+    null,
+  ],
+  ["reads none when the thread has no user message at all", shell("lead", null), null],
+] as const)("member activity %s", (_name, thread, expected) => {
+  const state = live({ initiatives: [initiative({ orchestratorThreadId: t("lead") })] });
+  expect(initiativeMemberActivity(state, [thread]).get(t("lead"))).toBe(expected);
+});
+
+it("member activity is empty without live state", () => {
+  expect(initiativeMemberActivity(null, [shell("lead", "2026-11-21T08:00:00.000Z")]).size).toBe(0);
+});
+
+it.each([
+  ["no environments are known", [], false],
+  ["the only online environment is still loading", [["online", "loading", false]], true],
+  [
+    "every online environment is loading and an offline one never answered",
+    [
+      ["online", "loading", false],
+      ["online", "loading", false],
+      ["offline", "loading", false],
+    ],
+    true,
+  ],
+  [
+    "one of two online environments has answered",
+    [
+      ["online", "loading", false],
+      ["online", "ready", true],
+    ],
+    false,
+  ],
+  [
+    "an online environment failed while the other still loads",
+    [
+      ["online", "loading", false],
+      ["online", "failed", false],
+    ],
+    false,
+  ],
+  [
+    "an offline environment still has its last snapshot",
+    [
+      ["online", "loading", false],
+      ["offline", "ready", true],
+    ],
+    false,
+  ],
+  [
+    "only offline environments that never answered are known",
+    [["offline", "loading", false]],
+    false,
+  ],
+] as const)("the Board loading state when %s", (_name, environments, expected) => {
+  expect(
+    boardIsLoading(
+      environments.map(([connection, status, hasState]) => ({
+        online: connection === "online",
+        status,
+        state: hasState ? live() : null,
+      })),
+    ),
+  ).toBe(expected);
 });

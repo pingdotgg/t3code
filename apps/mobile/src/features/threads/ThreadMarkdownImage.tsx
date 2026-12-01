@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { MISSING_FILE_ACCESS_MESSAGE } from "@t3tools/client-runtime/state/assets";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { Image } from "expo-image";
+import { T, useGT } from "gt-react-native";
 import { createContext, useContext, useId, useState } from "react";
 import { fetch } from "expo/fetch";
 import { parse, SvgAst, type JsxAST } from "react-native-svg";
@@ -29,6 +29,7 @@ import {
   resolveMarkdownImageDisplaySize,
   resolveSvgImageSize,
 } from "./markdownImageSize";
+import { markdownImageLoad } from "./markdownImageLoad";
 
 /** Use known feed width immediately; later image measurement would move already-positioned rows. */
 export const MarkdownImageAvailableWidthContext = createContext(0);
@@ -102,6 +103,7 @@ export function ThreadMarkdownImageView(props: {
   readonly actionsSource?: MediaActionsSource;
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }) {
+  const gt = useGT();
   const withGallery = useFilePreviewGallery();
   const localSourceIdentifier = useId();
   const sourceIdentifier = props.sourceIdentifier ?? localSourceIdentifier;
@@ -150,9 +152,9 @@ export function ThreadMarkdownImageView(props: {
         <MediaActionsMenu media={mediaActions}>
           <Pressable
             accessibilityRole="imagebutton"
-            accessibilityLabel={props.alt ?? "Markdown image"}
+            accessibilityLabel={props.alt ?? gt("Markdown image")}
             accessibilityHint={
-              mediaActions.actions.length > 0 ? "Touch and hold for media actions" : undefined
+              mediaActions.actions.length > 0 ? gt("Touch and hold for media actions") : undefined
             }
             className="items-center justify-center rounded-[10px] bg-md-code-bg"
             style={frameStyle}
@@ -160,8 +162,8 @@ export function ThreadMarkdownImageView(props: {
             {failed ? (
               <Text className="px-3 text-center text-xs text-foreground-muted">
                 {props.unavailableDetail
-                  ? `Image unavailable. ${props.unavailableDetail}`
-                  : "Image unavailable"}
+                  ? gt("Image unavailable. {detail}", { detail: props.unavailableDetail })
+                  : gt("Image unavailable")}
               </Text>
             ) : (
               <AppActivityIndicator />
@@ -174,16 +176,16 @@ export function ThreadMarkdownImageView(props: {
             <ZoomableImagePressable
               key={props.sourceKey}
               accessibilityRole="imagebutton"
-              accessibilityLabel={props.alt ?? "Markdown image"}
+              accessibilityLabel={props.alt ?? gt("Markdown image")}
               accessibilityHint={
-                mediaActions.actions.length > 0 ? "Touch and hold for media actions" : undefined
+                mediaActions.actions.length > 0 ? gt("Touch and hold for media actions") : undefined
               }
               onPress={() =>
                 props.onPressPreview(
                   withGallery({
                     kind: "image",
                     uri: props.uri!,
-                    name: props.actionsSource?.name ?? props.alt ?? "Image",
+                    name: props.actionsSource?.name ?? props.alt ?? gt("Image"),
                     sourceIdentifier,
                     actionsSource: props.actionsSource,
                   }),
@@ -215,6 +217,53 @@ export function ThreadMarkdownImageView(props: {
           </MediaActionsMenu>
         </PresentationSource>
       )}
+      {props.alt ? (
+        <Text selectable className="text-xs text-foreground-muted">
+          {props.alt}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+type ThreadMarkdownImageViewProps = Parameters<typeof ThreadMarkdownImageView>[0];
+
+/** Fetches a remote source only after a tap; `approvedRemoteUris` outlives row remounts, not the thread screen. */
+export function ThreadDirectMarkdownImage(
+  props: ThreadMarkdownImageViewProps & {
+    readonly uri: string;
+    readonly approvedRemoteUris: Set<string>;
+  },
+) {
+  const gt = useGT();
+  const availableWidth = useContext(MarkdownImageAvailableWidthContext);
+  const [tappedUri, setTappedUri] = useState<string | null>(null);
+  const { approvedRemoteUris, ...viewProps } = props;
+  const load = markdownImageLoad(props.uri);
+  if (load.kind === "unavailable") {
+    return <ThreadMarkdownImageView {...viewProps} uri={null} unavailable />;
+  }
+  if (load.kind === "immediate" || approvedRemoteUris.has(props.uri) || tappedUri === props.uri) {
+    return <ThreadMarkdownImageView {...viewProps} />;
+  }
+  const frameWidth: ViewStyle["width"] =
+    availableWidth > 0 ? Math.min(availableWidth, MARKDOWN_IMAGE_MAX_WIDTH) : "100%";
+  return (
+    <View style={{ alignSelf: "stretch", gap: 6 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt("Load image from {host}", { host: load.hostname })}
+        onPress={() => {
+          approvedRemoteUris.add(props.uri);
+          setTappedUri(props.uri);
+        }}
+        className="items-center justify-center rounded-[10px] bg-md-code-bg"
+        style={{ width: frameWidth, aspectRatio: 16 / 9 }}
+      >
+        <Text className="px-3 text-center text-xs text-foreground-muted">
+          {gt("Tap to load image from {host}", { host: load.hostname })}
+        </Text>
+      </Pressable>
       {props.alt ? (
         <Text selectable className="text-xs text-foreground-muted">
           {props.alt}
@@ -257,7 +306,9 @@ function ThreadMarkdownImageLoading() {
       pointerEvents="none"
       style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center" }]}
     >
-      <Text className="text-xs text-foreground-muted">Loading image…</Text>
+      <Text className="text-xs text-foreground-muted">
+        <T>Loading image…</T>
+      </Text>
     </View>
   );
 }
@@ -281,6 +332,7 @@ export function ThreadMarkdownImage(props: {
   readonly actionsSource?: MediaActionsSource;
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }) {
+  const gt = useGT();
   const withGallery = useFilePreviewGallery();
   const workspaceMutationId = useContext(WorkspaceMutationIdContext);
   const assetUrl = useAssetUrlState(
@@ -318,7 +370,7 @@ export function ThreadMarkdownImage(props: {
       unavailable={assetUrl._tag === "Failure"}
       unavailableDetail={
         assetUrl._tag === "Failure" && assetUrl.reason === "missing-file-access"
-          ? MISSING_FILE_ACCESS_MESSAGE
+          ? gt("This connection cannot read host files. Pair again with a new link to view it.")
           : undefined
       }
       knownSize={assetUrl._tag === "Success" ? assetUrl.imageDimensions : undefined}
@@ -338,6 +390,7 @@ export function ThreadMarkdownImage(props: {
             gallery: undefined,
             environmentId: props.environmentId,
             resource: props.resource,
+            ...(props.srcFragment === undefined ? {} : { srcFragment: props.srcFragment }),
           }),
         );
       }}

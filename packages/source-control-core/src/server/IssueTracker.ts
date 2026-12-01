@@ -9,6 +9,7 @@ import type {
   IssueCandidates,
   IssueCapabilities,
   IssueComment,
+  IssueCommentAudience,
   IssueCommentsPage,
   IssueCreateResult,
   IssueEvent,
@@ -73,6 +74,17 @@ export interface IssueTarget extends IssueScopeTarget {
 
 /** An issue as the tracker sees it, before the service attaches project context. */
 export type TrackerIssueSummary = Omit<IssueSummary, "tracker" | "host" | "scope">;
+export type TrackerIssueLink = Pick<TrackerIssueSummary, "title" | "url" | "displayKey">;
+
+export interface TrackerAttachmentUpload {
+  readonly name: string;
+  readonly mimeType: string;
+  readonly path: string;
+}
+
+export interface TrackerAttachmentFile extends TrackerAttachmentUpload {
+  readonly sizeBytes: number;
+}
 
 export interface TrackerIssuePage {
   readonly items: ReadonlyArray<TrackerIssueSummary>;
@@ -88,11 +100,20 @@ export interface TrackerIssueDetail extends TrackerIssueSummary {
   readonly states: ReadonlyArray<IssueState>;
   readonly reactions?: ReadonlyArray<IssueReaction>;
   readonly comments: ReadonlyArray<IssueComment>;
+  readonly commentAudiences?: boolean | undefined;
   /** Where older comments carry on; null once the conversation is whole. */
   readonly commentsCursor: string | null;
   readonly events: ReadonlyArray<IssueEvent>;
   readonly linkedPullRequests: ReadonlyArray<IssueLinkedPullRequest>;
 }
+
+/**
+ * Whose issues a listing keeps. Only a narrowed listing names the signed-in account it compares
+ * against, so an `all` listing never has to read it.
+ */
+export type IssueInvolvementFilter =
+  | { readonly involvement: "all" }
+  | { readonly involvement: Exclude<IssueInvolvement, "all">; readonly viewer: string };
 
 export interface IssueTrackerApi {
   readonly kind: IssueTrackerKind;
@@ -105,44 +126,56 @@ export interface IssueTrackerApi {
   }) => Effect.Effect<string, IssueTrackerError>;
 
   readonly listIssues: (
-    input: IssueScopeTarget & {
-      readonly state: IssueListState;
-      readonly involvement: IssueInvolvement;
-      readonly viewer: string;
-      readonly limit: number;
-      /** Free text as the tracker understands it; ignored by a tracker without `search`. */
-      readonly query?: string | undefined;
-      /** Label names an issue must carry, every one of them. */
-      readonly labels?: ReadonlyArray<string> | undefined;
-      /** The `login` of an assignee, as this tracker's own issues name them. */
-      readonly assignee?: string | undefined;
-      readonly sort: IssueListSort;
-      /** A cursor this tracker handed back from an earlier page. Absent asks for the first. */
-      readonly cursor?: string | undefined;
-    },
+    input: IssueScopeTarget &
+      IssueInvolvementFilter & {
+        readonly state: IssueListState;
+        readonly limit: number;
+        /** Free text as the tracker understands it; ignored by a tracker without `search`. */
+        readonly query?: string | undefined;
+        /** Label names an issue must carry, every one of them. */
+        readonly labels?: ReadonlyArray<string> | undefined;
+        /** The `login` of an assignee, as this tracker's own issues name them. */
+        readonly assignee?: string | undefined;
+        readonly sort: IssueListSort;
+        /** A cursor this tracker handed back from an earlier page. Absent asks for the first. */
+        readonly cursor?: string | undefined;
+        /** Whether to re-read tracker metadata for a first page. */
+        readonly refresh?: boolean | undefined;
+      },
   ) => Effect.Effect<TrackerIssuePage, IssueTrackerError>;
 
   /** The issue with its first page of conversation, in one read where the tracker allows. */
   readonly getIssue: (input: IssueTarget) => Effect.Effect<TrackerIssueDetail, IssueTrackerError>;
+
+  /** Confirms an issue exists and names it for a thread link. */
+  readonly getIssueLink?: (
+    input: IssueTarget,
+  ) => Effect.Effect<TrackerIssueLink, IssueTrackerError>;
 
   /** One page of older comments past a cursor `getIssue` or a previous page handed over. */
   readonly getComments: (
     input: IssueTarget & { readonly cursor: string },
   ) => Effect.Effect<IssueCommentsPage, IssueTrackerError>;
 
-  /** Only called when `capabilities.create` is true. */
+  /** Only called when `capabilities.create` is true; `attachments` only with `capabilities.attachments`. */
   readonly create?: (
     input: IssueScopeTarget & {
       readonly title: string;
       readonly body: string;
       readonly labels: ReadonlyArray<string>;
       readonly assignees: ReadonlyArray<string>;
+      readonly repository?: string | undefined;
+      /** Files to copy into the issue, named as the user knew them; `path` is on this machine. */
+      readonly attachments?: ReadonlyArray<TrackerAttachmentUpload> | undefined;
     },
   ) => Effect.Effect<IssueCreateResult, IssueTrackerError>;
 
-  /** Only called when `capabilities.comment` is true. */
+  /** Only called when `capabilities.comment` is true; an internal audience only with `internalComments`. */
   readonly comment?: (
-    input: IssueTarget & { readonly body: string },
+    input: IssueTarget & {
+      readonly body: string;
+      readonly audience?: IssueCommentAudience | undefined;
+    },
   ) => Effect.Effect<void, IssueTrackerError>;
 
   /**
@@ -155,8 +188,15 @@ export interface IssueTrackerApi {
       readonly body?: string | undefined;
       readonly labels?: ReadonlyArray<string> | undefined;
       readonly assignees?: ReadonlyArray<string> | undefined;
+      /** Null clears it. */
+      readonly repository?: string | null | undefined;
     },
   ) => Effect.Effect<void, IssueTrackerError>;
+
+  /** Only called when `capabilities.attachments` is true. */
+  readonly listAttachments?: (
+    input: IssueTarget,
+  ) => Effect.Effect<ReadonlyArray<TrackerAttachmentFile>, IssueTrackerError>;
 
   /**
    * Moves the issue to the state `getIssue` listed under that name, and refuses any other: the
@@ -185,8 +225,14 @@ export interface IssueTrackerApi {
 
   /** Only called when `capabilities.labels` or `capabilities.assignees` is true. */
   readonly listCandidates?: (
-    input: IssueScopeTarget,
+    input: IssueScopeTarget & { readonly query?: string | undefined },
   ) => Effect.Effect<IssueCandidates, IssueTrackerError>;
+}
+
+/** What a user saved to reach a standalone tracker: the secret, and the descriptor's fields. */
+export interface IssueTrackerCredential {
+  readonly token: string;
+  readonly fields: Readonly<Record<string, string>>;
 }
 
 /**
@@ -203,10 +249,13 @@ export interface StandaloneIssueTrackerApi extends IssueTrackerApi {
    * Who a credential signs in as and which scopes it reaches, asked of the tracker itself. Run on
    * a credential before it is stored, and on the stored one to report connection status.
    */
-  readonly probeCredential: (
-    token: string,
-  ) => Effect.Effect<
-    { readonly account: string; readonly scopes: ReadonlyArray<IssueTrackerScope> },
+  readonly probeCredential: (credential: IssueTrackerCredential) => Effect.Effect<
+    {
+      readonly account: string;
+      /** What the tracker's issue URLs name the credential's workspace by, where they name one. */
+      readonly workspace?: string | undefined;
+      readonly scopes: ReadonlyArray<IssueTrackerScope>;
+    },
     IssueTrackerError
   >;
 }

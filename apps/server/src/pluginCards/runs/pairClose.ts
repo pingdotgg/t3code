@@ -1,4 +1,5 @@
 import {
+  pairCloseArgs,
   PluginCardError,
   type PluginPairCloseInput,
   type PluginPairCloseResult,
@@ -25,8 +26,7 @@ import { tabSendArgs } from "./tabSend.ts";
 
 /** The first dp that accepts `pair close --operator`, so a person can close from RuCode. */
 const PAIR_CLOSE_MIN_VERSION = "0.83.0";
-const OPERATOR = "rucode";
-const MAX_REASON = 500;
+export const MAX_REASON = 500;
 
 const PairCloseReply = Schema.Struct({
   record: Schema.Struct({
@@ -37,25 +37,6 @@ const PairCloseReply = Schema.Struct({
   }),
   next: Schema.NullOr(Schema.Array(Schema.String)),
 });
-
-/** The confirmation is dp's canonical action string; the dialog the person confirmed names it. */
-function pairCloseArgs(input: {
-  readonly slug: string;
-  readonly abandon: boolean;
-  readonly reason: string | null;
-}): ReadonlyArray<string> {
-  const action = input.abandon ? "close --abandon" : "close";
-  return [
-    "pair",
-    "close",
-    input.slug,
-    ...(input.abandon ? ["--abandon"] : []),
-    ...(input.reason === null ? [] : [`--reason=${input.reason}`]),
-    `--operator=${OPERATOR}`,
-    `--confirm=pair ${action} ${input.slug}`,
-    "--json",
-  ];
-}
 
 const stripDpPrefix = (detail: string) => detail.replace(/^dp:\s*/, "");
 
@@ -127,7 +108,7 @@ export const makePairClose = Effect.fn("DispatchRuns.makePairClose")(function* (
           if (dp === null) return yield* new PluginCardError({ reason: "dp-missing" });
           const read = yield* runDpJson(
             dp,
-            pairCloseArgs({ slug, abandon, reason: text === "" ? null : text }),
+            pairCloseArgs({ slug, abandon, ...(text === "" ? {} : { reason: text }) }),
             (stdout) => decodeVersionedDpJson(stdout, "pair-close", PairCloseReply),
             // dp waits up to a minute for pending consults before it closes.
             { timeout: Duration.seconds(90) },
