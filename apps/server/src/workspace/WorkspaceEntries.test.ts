@@ -11,7 +11,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { FilesystemBrowseResult } from "@t3tools/contracts";
+import { FilesystemBrowseResult, ProjectListEntriesResult } from "@t3tools/contracts";
 import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
@@ -38,6 +38,7 @@ const layerTest = Layer.empty.pipe(
 );
 
 const encodeFilesystemBrowseResult = Schema.encodeEffect(FilesystemBrowseResult);
+const encodeProjectListEntriesResult = Schema.encodeEffect(ProjectListEntriesResult);
 
 const makeTempDir = Effect.fn(function* (opts?: { prefix?: string; git?: boolean }) {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -1246,6 +1247,21 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           { name: " lead", fullPath: path.join(cwd, " lead") },
           { name: "normal", fullPath: path.join(cwd, "normal") },
         ]);
+      }),
+    );
+
+    it.effect("keeps trailing spaces in listed file names on the wire", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-list-padded-" });
+        yield* writeTextFile(cwd, "notes ", "x");
+
+        const listed = yield* workspaceEntries.list({ cwd, directoryPath: "" });
+        const encoded = yield* encodeProjectListEntriesResult(listed);
+
+        expect(listed.entries.map((entry) => entry.path)).toEqual(["notes "]);
+        expect(encoded.entries.map((entry) => entry.path)).toEqual(["notes "]);
       }),
     );
 
