@@ -56,7 +56,6 @@ import {
   formatCount,
   formatDateTimeShort,
   formatDayShort,
-  formatHourShort,
   formatPercent,
   formatTokens,
   formatUsd,
@@ -95,6 +94,7 @@ import { UsageProviderChart } from "./UsageProviderChart";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
 import { UsageShareBar } from "./UsageShareBar";
 import {
+  breakdownHourLabel,
   costTypeSegments,
   modelShare,
   sortModelsByTokens,
@@ -640,7 +640,7 @@ export function UsagePage() {
       {showingLimits ? null : (
         <UsageModelDialogHost
           models={merged.models}
-          environments={selectedEnvironments}
+          environments={shown?.environments ?? selectedEnvironments}
           metric={metric === "tokens" ? "tokens" : "cost"}
           chartWindow={{
             days,
@@ -902,7 +902,10 @@ function UsageOverview({
                     </TooltipTrigger>
                     <TooltipPopup>
                       {metric === "cost"
-                        ? gt("{tokens} tokens", { tokens: formatTokens(totals?.totalTokens ?? 0) })
+                        ? gt("{n, plural, one {{tokens} token} other {{tokens} tokens}}", {
+                            n: Math.round(totals?.totalTokens ?? 0),
+                            tokens: formatTokens(totals?.totalTokens ?? 0),
+                          })
                         : formatUsd(totals?.costUsd ?? 0, locale)}
                     </TooltipPopup>
                   </Tooltip>
@@ -1170,7 +1173,13 @@ function UsageOverview({
                     >
                       <td className="text-foreground">
                         {"hourStart" in period
-                          ? formatHourShort(period.hourStart, shownWindow.timeZone, hour12, locale)
+                          ? breakdownHourLabel(
+                              period.hourStart,
+                              hours,
+                              shownWindow.timeZone,
+                              hour12,
+                              locale,
+                            )
                           : formatDayShort(period.day, locale)}
                       </td>
                       {activeProviders.map((provider) => (

@@ -1,6 +1,6 @@
 import { threadIssueKeyOf, type ScopedThreadRef, type ThreadIssueLink } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { useGT } from "gt-react";
+import { useGT, useLocale } from "gt-react";
 import { MessageSquareIcon } from "lucide-react";
 import { useState, type MouseEvent } from "react";
 
@@ -19,7 +19,10 @@ import {
   PULL_REQUEST_ROW_NUMBER_CLASS,
   PullRequestRowLines,
 } from "../pullRequest/PullRequestListRow";
-import { PullRequestActorLabel } from "../pullRequest/pullRequestPresentation";
+import {
+  PullRequestActorAvatar,
+  PullRequestActorLabel,
+} from "../pullRequest/pullRequestPresentation";
 import {
   PAGE_ROW_CLASS,
   PAGE_ROW_HOVER_CLASS,
@@ -42,6 +45,7 @@ function LinkedIssueRow({
   onOpen: (() => void) | undefined;
 }) {
   const gt = useGT();
+  const locale = useLocale();
   const configs = useServerConfigs();
   const detail = useLinkedIssueDetail(threadRef.environmentId, link, mountScope);
   const trackerPresentation = issueTrackerPresentation(link.tracker);
@@ -83,6 +87,42 @@ function LinkedIssueRow({
         <span aria-hidden>{detail.commentCount}</span>
       </span>
     ) : null;
+  const assignedActors = detail?.assignees ?? [];
+  const [firstAssignee] = assignedActors;
+  const assigneeLabel = firstAssignee
+    ? gt("Assignees: {names}", {
+        names: new Intl.ListFormat(locale).format(
+          assignedActors.map((assignee) => assignee.name || assignee.login),
+        ),
+      })
+    : undefined;
+  const assignees = firstAssignee ? (
+    <SharedTooltipTrigger
+      render={
+        <span role="img" aria-label={assigneeLabel} className="flex shrink-0 items-center gap-1" />
+      }
+      label={assigneeLabel}
+      disabled={mountScope === "sidebar-tooltip"}
+    >
+      <span className="flex items-center -space-x-1">
+        {assignedActors.slice(0, 3).map((assignee) => (
+          <PullRequestActorAvatar
+            key={assignee.login}
+            actor={assignee}
+            className="ring-1 ring-background"
+          />
+        ))}
+      </span>
+      {assignedActors.length > 3 ? <span aria-hidden>+{assignedActors.length - 3}</span> : null}
+    </SharedTooltipTrigger>
+  ) : null;
+  const status =
+    assignees || comments ? (
+      <>
+        {assignees}
+        {comments}
+      </>
+    ) : null;
   const trackerIcon = (
     <trackerPresentation.Icon
       role="img"
@@ -96,7 +136,7 @@ function LinkedIssueRow({
       <PullRequestRowLines
         number={<span className={PULL_REQUEST_ROW_NUMBER_CLASS}>{link.displayKey}</span>}
         title={title}
-        status={comments}
+        status={status}
         meta={
           <>
             {detail?.author ? (
@@ -128,7 +168,7 @@ function LinkedIssueRow({
             {link.displayKey}
           </span>
           {trackerIcon}
-          {comments}
+          {status}
         </div>
       </div>
     </div>

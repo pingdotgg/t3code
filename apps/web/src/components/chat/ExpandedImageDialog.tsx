@@ -640,7 +640,9 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   aria-selected={thumbnailIndex === index}
                   aria-label={`${thumbnail.name} (${thumbnailIndex + 1}/${imageCount})`}
                   tabIndex={thumbnailIndex === index ? 0 : -1}
-                  className="group flex h-9 w-14 shrink-0 cursor-pointer outline-none"
+                  // Unsaved strokes keep the gallery on the drawing, as main's arrows do.
+                  disabled={thumbnailIndex !== index && editing && editStatus.dirty}
+                  className="group flex h-9 w-14 shrink-0 cursor-pointer outline-none disabled:cursor-default"
                   onClick={() => selectImage(thumbnailIndex)}
                 >
                   <span

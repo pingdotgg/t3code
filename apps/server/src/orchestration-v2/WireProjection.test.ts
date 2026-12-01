@@ -165,6 +165,24 @@ describe("orchestration V2 wire projection", () => {
     expect(item.output).toEqual({ ok: true });
   });
 
+  it("keeps a thread read's title and link beside a large omitted result", () => {
+    const thread = {
+      threadId: "thread-1",
+      title: "Recorded title",
+      link: "[Recorded title](t3-thread://v2/linked-environment/thread-1)",
+    };
+    const item = {
+      ...base,
+      toolName: "mcp__t3-code__t3_thread_read",
+      output: [{ type: "text", text: JSON.stringify({ thread, items: ["x".repeat(24_000)] }) }],
+    };
+    expect(projectTurnItemForWire(item)).toEqual({
+      ...item,
+      output: { thread },
+      outputOmitted: true,
+    });
+  });
+
   it("uses encoded JSON bytes for strings near the dynamic-value limit", () => {
     const small = '"'.repeat(8_191);
     const large = '"'.repeat(8_192);
@@ -184,6 +202,30 @@ describe("orchestration V2 wire projection", () => {
       summary: '{"text":"' + "a".repeat(149) + "…",
       truncated: true,
     });
+  });
+
+  it("marks truncated command notices while preserving their detail on demand", () => {
+    const detail = `printf '${"é".repeat(20_000)}'`;
+    const item = {
+      ...base,
+      type: "notification",
+      source: { kind: "command" },
+      outcome: "completed",
+      summary: "Command finished",
+      detail,
+    } satisfies OrchestrationV2TurnItem;
+    const projected = decodeTurnItem(
+      decodeTurnItemJson(encodeTurnItemJson(projectTurnItemForWire(item))),
+    );
+
+    expect(projected).toMatchObject({
+      detailTruncated: true,
+      detail: expect.stringContaining("… output truncated for transport"),
+    });
+    expect(projectTurnItemForWire(projected)).toEqual(projected);
+    expect(projectTurnItemForDetail(item)).toEqual(item);
+    const short = { ...item, detail: "printf ok" };
+    expect(projectTurnItemForWire(short)).toBe(short);
   });
 
   it("truncates detail at a UTF-8 boundary without changing the source", () => {
