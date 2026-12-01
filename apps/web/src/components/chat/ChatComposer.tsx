@@ -4575,6 +4575,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     )}
                   >
                     <ComposerPinnedModelsRow
+                      className="justify-center"
                       environmentId={environmentId}
                       showProviderUnavailable={showProviderUnavailable}
                       providerCatalogPending={providerCatalogPending}

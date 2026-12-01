@@ -494,22 +494,22 @@ describe("resolveComposerBottomRowMode", () => {
     override: null,
   } as const;
 
-  it("defaults to showing both custom controls and pinned models on a new thread when pins are available", () => {
+  it("defaults to showing both custom controls and pinned models on new and existing threads when pins are available", () => {
     expect(resolveComposerBottomRowMode(base)).toStrictEqual({
+      canUsePinMode: true,
+      mode: "both",
+    });
+    expect(resolveComposerBottomRowMode({ ...base, threadStarted: true })).toStrictEqual({
+      canUsePinMode: true,
+      mode: "both",
+    });
+    expect(resolveComposerBottomRowMode({ ...base, isTurnRunning: true })).toStrictEqual({
       canUsePinMode: true,
       mode: "both",
     });
   });
 
-  it("defaults to custom controls after the first prompt, while running, or editing a queued prompt", () => {
-    expect(resolveComposerBottomRowMode({ ...base, threadStarted: true })).toStrictEqual({
-      canUsePinMode: true,
-      mode: "custom",
-    });
-    expect(resolveComposerBottomRowMode({ ...base, isTurnRunning: true })).toStrictEqual({
-      canUsePinMode: true,
-      mode: "custom",
-    });
+  it("defaults to custom controls while editing a queued prompt", () => {
     expect(resolveComposerBottomRowMode({ ...base, isEditingQueuedMessage: true })).toStrictEqual({
       canUsePinMode: true,
       mode: "custom",

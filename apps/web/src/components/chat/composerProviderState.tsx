@@ -246,8 +246,7 @@ export function resolveComposerBottomRowMode(input: ComposerBottomRowModeInput):
   if (input.override !== null) {
     return { canUsePinMode: true, mode: input.override };
   }
-  const showBothByDefault =
-    !input.threadStarted && !input.isTurnRunning && !input.isEditingQueuedMessage;
+  const showBothByDefault = !input.isEditingQueuedMessage;
   return {
     canUsePinMode: true,
     mode: showBothByDefault ? "both" : "custom",
