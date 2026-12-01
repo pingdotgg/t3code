@@ -48,6 +48,7 @@ export const withUpkeep = (core: FilesCore) => {
     chainNow,
     planMove,
     run,
+    stagingDir,
     trashedIn,
     starting,
   } = core.own;
@@ -142,6 +143,7 @@ export const withUpkeep = (core: FilesCore) => {
   };
   /** The doc's bytes as a file on disk for the step: its stored file, or its text staged once. */
   const withSource = <A, E, R>(
+    orgId: KinOrgId,
     doc: DocRow,
     file: KinDocFile | undefined,
     use: (source: { readonly path: string; readonly linkable: boolean }) => Effect.Effect<A, E, R>,
@@ -153,16 +155,16 @@ export const withUpkeep = (core: FilesCore) => {
       });
       return path === null ? Effect.undefined : use({ path, linkable: true });
     }
-    const staging = NodePath.join(roots.stateDir, "kin", "files-staging");
-    const path = NodePath.join(staging, NodeCrypto.randomUUID());
-    return Effect.acquireUseRelease(
-      disk("stage", async () => {
-        await NodeFS.promises.mkdir(staging, { recursive: true });
-        await NodeFS.promises.writeFile(path, doc.body, { flag: "wx" });
-      }).pipe(Effect.mapError(asChatError)),
-      () => use({ path, linkable: false }),
-      () => disk("unstage", () => NodeFS.promises.rm(path, { force: true })).pipe(Effect.ignore),
-    );
+    return Effect.flatMap(stagingDir(orgId), (staging) => {
+      const path = NodePath.join(staging, NodeCrypto.randomUUID());
+      return Effect.acquireUseRelease(
+        disk("stage", () => NodeFS.promises.writeFile(path, doc.body, { flag: "wx" })).pipe(
+          Effect.mapError(asChatError),
+        ),
+        () => use({ path, linkable: false }),
+        () => disk("unstage", () => NodeFS.promises.rm(path, { force: true })).pipe(Effect.ignore),
+      );
+    });
   };
   /**
    * Brings a doc's file in line with the doc: made in its home folder, rewritten when a version
@@ -190,7 +192,7 @@ export const withUpkeep = (core: FilesCore) => {
             WHERE org_id = ${orgId} AND source_key = ${sourceKey} LIMIT 1`;
           if (dropped && filed !== undefined) return true;
           const parent = yield* chainOf(orgId, yield* folderFor(orgId, home));
-          const made = yield* withSource(doc, file, (source) =>
+          const made = yield* withSource(orgId, doc, file, (source) =>
             addFile(
               orgId,
               actor,
@@ -223,7 +225,7 @@ export const withUpkeep = (core: FilesCore) => {
           yield* restoreOne(orgId, { _tag: "system" }, newBatch(), chain);
         chain = yield* chainOf(orgId, held.fileId);
         if ((held.docVersion ?? 0) < doc.version && !trashedIn(chain)) {
-          const wrote = yield* withSource(doc, file, (source) =>
+          const wrote = yield* withSource(orgId, doc, file, (source) =>
             replaceBytes(orgId, actor, newBatch(), chain, source.path, {
               docVersion: doc.version,
             }).pipe(Effect.as(true)),

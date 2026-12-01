@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { assert, describe } from "@effect/vitest";
+import { KIN_CODING_AGENT_UNNAMED } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import { ASK_OWNER } from "./KinFiles.ts";
@@ -13,6 +14,8 @@ import {
   filesTest,
   finance,
   itemOf,
+  kai,
+  key,
   meera,
   member,
   orgId,
@@ -384,5 +387,180 @@ describe("Files, the first adversarial pass", () => {
       assert.deepStrictEqual(answers, ["Success", "Success"]);
       // What she couldn't see is kept, out of Trash, never sent there by her Undo.
       assert.isUndefined((yield* files.get(orgId, owner, { id: secret.id })).item.trashed);
+    }));
+});
+
+type Sql = Effect.Success<typeof setup>["sql"];
+const clientRecord = (sql: Sql, id: string, title: string, sensitive: number) =>
+  Effect.gen(function* () {
+    yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, created_at)
+      VALUES (${orgId}, 'clients', 'Clients', 'C', 1) ON CONFLICT DO NOTHING`;
+    yield* sql`INSERT INTO kin_records (org_id, record_id, register_id, key, title, owner_kind,
+        owner_id, created_by_kind, origin_key, created_at, updated_at, sensitive)
+      VALUES (${orgId}, ${id}, 'clients', ${`C-${id}`}, ${title}, 'person', ${rhea}, 'person',
+        ${`seed:${id}`}, 1, 1, ${sensitive})`;
+  });
+const docFor = (sql: Sql, id: string, title: string, partyId: string | null) =>
+  Effect.gen(function* () {
+    yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, created_at)
+      VALUES (${orgId}, 'docs', 'Docs', 'D', 1) ON CONFLICT DO NOTHING`;
+    yield* sql`INSERT INTO kin_records (org_id, record_id, register_id, key, title, owner_kind,
+        owner_id, created_by_kind, origin_key, created_at, updated_at, state, team_shared,
+        party_id, fields_json)
+      VALUES (${orgId}, ${id}, 'docs', ${`D-${id}`}, ${title}, 'person', ${rhea}, 'person',
+        ${`seed:${id}`}, 1, 1, 'open', 1, ${partyId}, '{"home":"company"}')`;
+    yield* sql`INSERT INTO kin_doc_versions (org_id, record_id, version, body_kind, body, title,
+        kind, summary, operations_json, actor_kind, actor_id, via, origin_key, created_at)
+      VALUES (${orgId}, ${id}, 1, 'markdown', '# Body', 'x', 'created', 'New', '[]', 'person',
+        ${rhea}, 'owner', ${`seed:${id}:1`}, 1)`;
+  });
+
+// The second adversarial pass's findings, each one a test.
+describe("Files, the second adversarial pass", () => {
+  test("B1. Kin making a client's folder again keeps the old one's gate, in Trash and back from it", () =>
+    Effect.gen(function* () {
+      const { files, sql, roleOf, upload } = yield* setup;
+      yield* clientRecord(sql, "c1", "Harbourline", 1);
+      const harbourline = yield* files.folderFor(orgId, "client:c1");
+      const brief = yield* upload(owner, harbourline, "Brief.txt", "brief");
+      assert.strictEqual(
+        (yield* failure(files.get(orgId, member, { id: brief.id }))).reason,
+        "not_found",
+      );
+      const clients = yield* roleOf("clients");
+      itemOf(yield* files.trash(orgId, owner, [clients]));
+      const again = yield* files.folderFor(orgId, "client:c1");
+      assert.notStrictEqual(again, harbourline);
+      const inTrash = yield* files.get(orgId, member, { id: brief.id }).pipe(Effect.exit);
+      itemOf(yield* files.restore(orgId, member, [clients]));
+      const afterRestore = yield* files.get(orgId, member, { id: brief.id }).pipe(Effect.exit);
+      assert.deepStrictEqual([inTrash._tag, afterRestore._tag], ["Failure", "Failure"]);
+      // Back from Trash, the old folder files nothing: Harbourline's new work goes to the new one.
+      assert.strictEqual(yield* files.folderFor(orgId, "client:c1"), again);
+    }));
+
+  test("B2. an agent's Undo of its own Trash of a client folder puts back the doc it moved out", () =>
+    Effect.gen(function* () {
+      const { files, sql } = yield* setup;
+      yield* clientRecord(sql, "c2", "Pierline", 0);
+      yield* docFor(sql, "d2", "Pierline brief", "c2");
+      yield* files.syncDocs(orgId);
+      const pierline = yield* files.folderFor(orgId, "client:c2");
+      const filed = yield* files.get(orgId, owner, { path: "Clients/Pierline/Pierline brief.md" });
+      const trashed = batchOf(yield* files.trash(orgId, agent, [pierline]));
+      assert.strictEqual(
+        (yield* files.get(orgId, owner, { id: filed.item.id })).item.audience,
+        "owners",
+      );
+      itemOf(yield* files.undo(orgId, agent, trashed));
+      const back = yield* files.get(orgId, owner, { id: filed.item.id });
+      assert.deepStrictEqual(
+        [back.item.parentId, back.item.audience],
+        [pierline, filed.item.audience],
+      );
+      // An agent still can't open a narrowing a person made: only its own Trash's comes back.
+      const narrowed = batchOf(yield* files.label(orgId, owner, filed.item.id, "owners"));
+      assert.strictEqual((yield* failure(files.undo(orgId, agent, narrowed))).message, ASK_OWNER);
+    }));
+
+  test("B3. a doc's text is never staged through a link that leaves Kin's state folder", () =>
+    Effect.gen(function* () {
+      const { files, sql, stateDir } = yield* setup;
+      yield* files.list(orgId, owner, {});
+      const outside = NodePath.join(
+        NodePath.dirname(stateDir),
+        `${NodePath.basename(stateDir)}-out`,
+      );
+      NodeFS.mkdirSync(outside);
+      NodeFS.symlinkSync(outside, NodePath.join(stateDir, "kin", "files-staging"));
+      NodeFS.utimesSync(outside, 0, 0);
+      yield* docFor(sql, "d3", "Board notes", null);
+      assert.strictEqual(yield* files.syncDocs(orgId), 1);
+      assert.strictEqual(NodeFS.statSync(outside).mtimeMs, 0);
+    }));
+
+  test("B4. a coding-agent key's change is recorded as the key's, never as the person's own hand", () =>
+    Effect.gen(function* () {
+      const { files, roleOf } = yield* setup;
+      const company = yield* roleOf("company");
+      const made = itemOf(yield* files.makeFolder(orgId, key, company, "From the key"));
+      const lines = (who: "people" | "agents") =>
+        files
+          .activity(orgId, owner, { who })
+          .pipe(Effect.map(({ changes }) => changes.filter((line) => line.item.id === made.id)));
+      assert.deepStrictEqual(yield* lines("people"), []);
+      const byKey = {
+        _tag: "person" as const,
+        personId: rhea,
+        codingAgent: KIN_CODING_AGENT_UNNAMED,
+      };
+      assert.deepStrictEqual(
+        (yield* lines("agents")).map((line) => line.by),
+        [byKey],
+      );
+      assert.deepStrictEqual(made.changedBy, byKey);
+    }));
+
+  test("B5. a file over 100 MB, which keeps no restore copy, is opened from the tree", () =>
+    Effect.gen(function* () {
+      const { files, roleOf, stateDir } = yield* setup;
+      const company = yield* roleOf("company");
+      const id = "pending-00000000-0000-4000-8000-999999999999";
+      const path = NodePath.join(stateDir, "pending", id);
+      NodeFS.writeFileSync(path, "");
+      NodeFS.truncateSync(path, 100 * 1024 * 1024 + 1);
+      const result = yield* files.upload(
+        orgId,
+        owner,
+        company,
+        [
+          {
+            type: "file",
+            id,
+            name: "Survey.bin",
+            mimeType: "application/octet-stream",
+            sizeBytes: 100 * 1024 * 1024 + 1,
+          },
+        ],
+        "session:test",
+      );
+      const got = yield* files.get(orgId, owner, { id: itemOf(result).id });
+      assert.strictEqual(got.open?.bytes, 100 * 1024 * 1024 + 1);
+      const served = yield* files.bytesFor(orgId, owner, itemOf(result).id);
+      assert.strictEqual(
+        served?.path,
+        NodePath.join(files.rootDir(orgId), "Company", "Survey.bin"),
+      );
+      // A teammate who can't see it gets nothing, the same as no file.
+      itemOf(yield* files.label(orgId, owner, itemOf(result).id, "owners"));
+      assert.isUndefined(yield* files.bytesFor(orgId, member, itemOf(result).id));
+    }));
+
+  test("B6. a widening tap acts only for the people its confirm named", () =>
+    Effect.gen(function* () {
+      const { files, sql, roleOf, upload } = yield* setup;
+      const company = yield* roleOf("company");
+      const q4 = itemOf(yield* files.makeFolder(orgId, owner, company, "Q4"));
+      itemOf(yield* files.setAudience(orgId, owner, q4.id, "owners"));
+      const pay = yield* upload(owner, q4.id, "Pay.txt", "pay");
+      const asked = yield* files.move(orgId, owner, [pay.id], company);
+      assert.deepStrictEqual(asked, { _tag: "wider", gains: [{ personId: meera, name: "Meera" }] });
+      yield* sql`UPDATE kin_people SET sees_docs = 1 WHERE person_id = ${kai}`;
+      // The tap names Meera only; Kai would gain too, so nothing moves and the sheet comes back.
+      const tapped = yield* files.move(orgId, owner, [pay.id], company, "widen", [meera]);
+      assert.deepStrictEqual(tapped, {
+        _tag: "wider",
+        gains: [
+          { personId: kai, name: "Kai" },
+          { personId: meera, name: "Meera" },
+        ],
+      });
+      assert.strictEqual((yield* files.get(orgId, owner, { id: pay.id })).item.parentId, q4.id);
+      // A widening tap that names no one is the same: it asks.
+      assert.strictEqual(
+        (yield* files.move(orgId, owner, [pay.id], company, "widen"))._tag,
+        "wider",
+      );
+      itemOf(yield* files.move(orgId, owner, [pay.id], company, "widen", [meera, kai]));
     }));
 });

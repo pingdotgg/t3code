@@ -183,7 +183,7 @@ describe("KinFiles", () => {
 
   test("widening is a person's own tap: an agent, a key, an API key and Kin itself are told to ask the owner", () =>
     Effect.gen(function* () {
-      const { files, roleOf, upload } = yield* setup;
+      const { files, roleOf, upload, widen } = yield* setup;
       const quotes = yield* roleOf("money.quotes");
       const company = yield* roleOf("company");
       const quote = yield* upload(owner, quotes, "Q-3.txt", "quote");
@@ -234,7 +234,7 @@ describe("KinFiles", () => {
       itemOf(yield* files.label(orgId, owner, quote.id, null));
       const back = itemOf(yield* files.move(orgId, owner, [quote.id], quotes));
       assert.strictEqual(back.audience, "owners");
-      const widened = itemOf(yield* files.move(orgId, coOwner, [quote.id], company, "widen"));
+      const widened = itemOf(yield* widen(coOwner, [quote.id], company));
       assert.strictEqual(widened.audience, "team");
     }));
 

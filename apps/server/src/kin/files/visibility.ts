@@ -43,7 +43,7 @@ export type FilesActor =
       readonly wakeupId: string;
       readonly chatId?: string | undefined;
     }
-  | { readonly _tag: "key"; readonly personId: KinPersonId }
+  | { readonly _tag: "key"; readonly personId: KinPersonId; readonly keyId: string }
   | { readonly _tag: "system"; readonly author?: FilesActor };
 
 export type Kind = "folder" | "file";
@@ -71,9 +71,12 @@ export type Row = {
   readonly changedAt: number;
   readonly changedByKind: ByKind;
   readonly changedById: string | null;
+  /** Set when the change came through one of the person's coding-agent keys. */
+  readonly changedByKey: string | null;
   readonly trashedAt: number | null;
   readonly trashedByKind: ByKind | null;
   readonly trashedById: string | null;
+  readonly trashedByKey: string | null;
   /** Who could open it when it went to Trash, as `Reach` JSON: Restore never goes wider. */
   readonly trashedReach: string | null;
 };
@@ -83,7 +86,9 @@ const ROW = `f.file_id AS "fileId", f.serial, f.kind, f.parent_id AS "parentId",
   (SELECT d.key FROM kin_records d WHERE d.org_id = f.org_id AND d.record_id = f.record_id) AS "docKey",
   f.doc_version AS "docVersion", f.sha256, f.bytes, f.mime_type AS "mimeType", f.untrusted,
   f.changed_at AS "changedAt", f.changed_by_kind AS "changedByKind", f.changed_by_id AS "changedById",
-  f.trashed_at AS "trashedAt", f.trashed_by_kind AS "trashedByKind", f.trashed_by_id AS "trashedById"`;
+  f.changed_by_key AS "changedByKey", f.trashed_at AS "trashedAt",
+  f.trashed_by_kind AS "trashedByKind", f.trashed_by_id AS "trashedById",
+  f.trashed_by_key AS "trashedByKey"`;
 
 export type Person = {
   readonly personId: KinPersonId;
@@ -103,9 +108,18 @@ export const peopleOf = (actor: FilesActor): ReadonlyArray<KinPersonId> =>
       ? actor.people
       : [];
 
+/**
+ * A role a folder gave up when Kin made the role's folder anew: it files nothing more, and keeps
+ * the client or project it gates (`client:<record>~<file>`), so giving it up opens nothing.
+ */
+export const released = (role: string, fileId: string) => `${role.split("~")[0]!}~${fileId}`;
+/** A role Kin files by; a given-up one is none. */
+export const filingRole = (role: string | null) =>
+  role === null || role.includes("~") ? null : role;
 /** The parts of a role a client or project folder carries: `client:<record>`. */
-export const roleRecord = (role: string | null) => {
-  if (role === null) return undefined;
+export const roleRecord = (full: string | null) => {
+  if (full === null) return undefined;
+  const role = full.split("~")[0]!;
   const at = role.indexOf(":");
   return at > 0 && (role.startsWith("client:") || role.startsWith("project:"))
     ? role.slice(at + 1)

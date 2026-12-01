@@ -42,7 +42,11 @@ export type KinFileName = typeof KinFileName.Type;
 
 /** Who made a change: a person, an agent for the person its turn was for, or Kin itself. */
 export const KinFileBy = Schema.Union([
-  Schema.TaggedStruct("person", { personId: KinPersonId }),
+  Schema.TaggedStruct("person", {
+    personId: KinPersonId,
+    /** Through one of the person's coding-agent keys, not their own hand. */
+    codingAgent: Schema.optional(KinText),
+  }),
   Schema.TaggedStruct("agent", { agentId: KinAgentId, for: Schema.optional(KinPersonId) }),
   Schema.TaggedStruct("system", {}),
 ]);
@@ -167,6 +171,11 @@ export const KinFilesMoveInput = Schema.Struct({
   ids,
   toId: KinFileId,
   whenWider: Schema.optional(KinFilesWhenWider),
+  /**
+   * With `widen`: the people the confirm named. If anyone else would gain sight now, or someone
+   * named no longer would, nothing changes and the host answers `wider` again to ask anew.
+   */
+  confirmed: Schema.optional(Schema.Array(KinPersonId).check(Schema.isMaxLength(1000))),
 });
 export type KinFilesMoveInput = typeof KinFilesMoveInput.Type;
 export const KinFilesRenameInput = Schema.Struct({

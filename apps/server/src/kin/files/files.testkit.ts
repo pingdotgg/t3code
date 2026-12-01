@@ -45,7 +45,7 @@ export const teamAgent: FilesActor = {
   people: [meera],
   wakeupId: "turn-2",
 };
-export const key: FilesActor = { _tag: "key", personId: rhea };
+export const key: FilesActor = { _tag: "key", personId: rhea, keyId: "key-laptop" };
 export const system: FilesActor = { _tag: "system" };
 export const DAY = 24 * 60 * 60 * 1000;
 
@@ -121,7 +121,18 @@ export const setup = Effect.gen(function* () {
     return row!.id;
   });
   const onDisk = (...parts: Array<string>) => NodePath.join(files.rootDir(orgId), ...parts);
-  return { sql, files, stateDir, upload, roleOf, onDisk };
+  /** A widening move as a client makes it: asked first, then the tap naming who the sheet showed. */
+  const widen = Effect.fn("test.widen")(function* (
+    actor: FilesActor,
+    ids: ReadonlyArray<string>,
+    toId: string,
+  ) {
+    const asked = yield* files.move(orgId, actor, ids, toId);
+    if (asked._tag === "changed") return asked;
+    const confirmed = asked.gains.map((person) => person.personId);
+    return yield* files.move(orgId, actor, ids, toId, "widen", confirmed);
+  });
+  return { sql, files, stateDir, upload, roleOf, onDisk, widen };
 });
 
 /** A fresh migrated database per test; call it at the top of a test file. */

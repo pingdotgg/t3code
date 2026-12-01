@@ -143,7 +143,7 @@ describe("Files, the first review's fix round", () => {
 
   test("4. Money and From mail stay the owners' by rule, wherever they or their folders go", () =>
     Effect.gen(function* () {
-      const { files, roleOf, sql, stateDir } = yield* setup;
+      const { files, roleOf, sql, stateDir, widen } = yield* setup;
       const company = yield* roleOf("company");
       for (const role of ["money", "money.invoices", "mail"])
         assert.strictEqual(
@@ -152,7 +152,7 @@ describe("Files, the first review's fix round", () => {
         );
       // An inherited Money folder moved out by the owner's own choice is still the owners'.
       const bills = yield* roleOf("money.bills");
-      yield* files.move(orgId, owner, [bills], company, "widen");
+      itemOf(yield* widen(owner, [bills], company));
       assert.strictEqual(
         (yield* failure(files.list(orgId, member, { folderId: bills }))).reason,
         "not_found",
@@ -170,7 +170,7 @@ describe("Files, the first review's fix round", () => {
       const [bill] = yield* sql<{
         id: string;
       }>`SELECT file_id AS id FROM kin_files WHERE name = 'Cafe.jpg'`;
-      yield* files.move(orgId, owner, [bill!.id], company, "widen");
+      itemOf(yield* widen(owner, [bill!.id], company));
       assert.strictEqual(
         (yield* failure(files.get(orgId, member, { id: bill!.id }))).reason,
         "not_found",

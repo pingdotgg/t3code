@@ -34,9 +34,11 @@ export default Effect.gen(function* () {
     changed_at INTEGER NOT NULL,
     changed_by_kind TEXT NOT NULL CHECK (changed_by_kind IN ('person', 'agent', 'system')),
     changed_by_id TEXT,
+    changed_by_key TEXT,
     trashed_at INTEGER,
     trashed_by_kind TEXT CHECK (trashed_by_kind IN ('person', 'agent', 'system')),
     trashed_by_id TEXT,
+    trashed_by_key TEXT,
     trashed_reach_json TEXT,
     PRIMARY KEY (org_id, file_id),
     UNIQUE (org_id, serial),
@@ -62,7 +64,8 @@ export default Effect.gen(function* () {
     WHERE trashed_at IS NOT NULL`;
   yield* sql`CREATE INDEX IF NOT EXISTS kin_files_changed ON kin_files (org_id, changed_at)`;
   // Every change, with who made it, so Activity and Undo are true. A batch is one tap or one
-  // tool call; `undone_in` names the batch that undid it.
+  // tool call; `undone_in` names the batch that undid it. A person's coding-agent key is marked
+  // by `coding_agent_key` (and `*_by_key` on the item), never read as the person's own hand.
   yield* sql`CREATE TABLE IF NOT EXISTS kin_file_changes (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     org_id TEXT NOT NULL REFERENCES kin_orgs(org_id) ON DELETE CASCADE,
@@ -76,6 +79,7 @@ export default Effect.gen(function* () {
     for_person_id TEXT,
     wakeup_id TEXT,
     chat_id TEXT,
+    coding_agent_key TEXT,
     from_parent TEXT,
     from_name TEXT,
     to_parent TEXT,

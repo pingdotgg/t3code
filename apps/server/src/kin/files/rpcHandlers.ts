@@ -103,11 +103,11 @@ export const makeKinFilesHandlers = Effect.fn("makeKinFilesHandlers")(function* 
       ),
     "kin.files.move": (input) =>
       call(input.orgId, (files, actor) =>
-        files.move(input.orgId, actor, input.ids, input.toId, input.whenWider),
+        files.move(input.orgId, actor, input.ids, input.toId, input.whenWider, input.confirmed),
       ),
     "kin.files.copy": (input) =>
       call(input.orgId, (files, actor) =>
-        files.copy(input.orgId, actor, input.ids, input.toId, input.whenWider),
+        files.copy(input.orgId, actor, input.ids, input.toId, input.whenWider, input.confirmed),
       ),
     "kin.files.rename": (input) =>
       call(input.orgId, (files, actor) => files.rename(input.orgId, actor, input.id, input.name)),

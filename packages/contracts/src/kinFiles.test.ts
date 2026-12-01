@@ -77,6 +77,10 @@ describe("Files contracts", () => {
       expect(move({ ...base, whenWider })).toEqual({ ...base, whenWider });
     expect(() => move({ ...base, whenWider: "share" })).toThrow();
     expect(() => move({ ...base, ids: [] })).toThrow();
+    // A widening tap carries the people its confirm named, and only people.
+    const confirmed = { ...base, whenWider: "widen", confirmed: ["meera"] };
+    expect(move(confirmed)).toEqual(confirmed);
+    expect(() => move({ ...base, whenWider: "widen", confirmed: "meera" })).toThrow();
     // A label is the owners' only, or none: there is no list of named people.
     const label = decode(KinFilesLabelInput);
     expect(label({ orgId: "org", id: "F-2", label: null })).toEqual({
