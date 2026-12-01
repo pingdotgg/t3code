@@ -209,6 +209,54 @@ function panel(activeSurface: RightPanelSurface) {
   return <RightPanelTabs {...props} />;
 }
 
+it("shows scroll arrows only when the panel tabs and add button cannot fit", async () => {
+  const files: RightPanelSurface[] = ["architecture", "configuration", "implementation"].map(
+    (section) => ({
+      id: `file:${section}`,
+      kind: "file",
+      relativePath: `workspace-${section}-notes.txt`,
+      revealLine: null,
+      revealRequestId: 0,
+    }),
+  );
+  const container = document.createElement("div");
+  container.style.cssText = "width: 320px; height: 200px; display: flex";
+  await using screen = await render(
+    <RightPanelTabs
+      {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
+      mode="embedded"
+      surfaces={[DIFF_SURFACE, ...files]}
+    >
+      {null}
+    </RightPanelTabs>,
+    { container },
+  );
+  const arrows = screen.getByRole("group", { name: "Scroll panel tabs" });
+  const addButton = screen.getByRole("button", { name: "Add panel surface" }).element();
+  const viewport = screen.container.querySelector<HTMLElement>(
+    '[data-slot="scroll-area-viewport"]',
+  )!;
+  await expect.element(arrows).toBeVisible();
+
+  const stripWidth =
+    arrows.element().getBoundingClientRect().right - viewport.getBoundingClientRect().left;
+  const fitWidth = container.clientWidth + viewport.scrollWidth - stripWidth;
+  container.style.width = `${fitWidth + 3}px`;
+  await expect.element(arrows).not.toBeInTheDocument();
+
+  const visibleBounds = viewport.getBoundingClientRect();
+  for (const element of [...viewport.querySelectorAll("[data-active-tab]"), addButton]) {
+    const bounds = element.getBoundingClientRect();
+    expect(bounds.left).toBeGreaterThanOrEqual(visibleBounds.left);
+    expect(bounds.right).toBeLessThanOrEqual(visibleBounds.right);
+  }
+
+  container.style.width = `${fitWidth - 3}px`;
+  await expect.element(arrows).toBeVisible();
+  container.style.width = `${fitWidth + 3}px`;
+  await expect.element(arrows).not.toBeInTheDocument();
+});
+
 it("drags a Shift-clicked range and closes it from a selected tab's menu", async () => {
   const files: RightPanelSurface = { id: "files", kind: "files" };
   const linkedItems: RightPanelSurface = { id: "pull-requests", kind: "pull-requests" };
@@ -404,21 +452,22 @@ describe("add surface launcher", () => {
     expect(page.getByRole("menu").query()).toBeNull();
   });
 
-  it("ignores launcher shortcuts and Mod+T while a fallback context menu is open", async () => {
+  it("ignores launcher shortcuts and Mod+T while a fallback context menu is open or the panel is closing", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     const onAddFiles = vi.fn();
-    await using _screen = await render(
+    const tabs = (open: boolean) => (
       <RightPanelTabs
         {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
-        open
+        open={open}
         surfaces={[]}
         activeSurfaceId={null}
         keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
         onAddFiles={onAddFiles}
       >
         {null}
-      </RightPanelTabs>,
+      </RightPanelTabs>
     );
+    await using screen = await render(tabs(true));
 
     try {
       const menuPromise = showContextMenuFallback([{ id: "pin", label: "Pin thread" }]);
@@ -433,6 +482,11 @@ describe("add surface launcher", () => {
       await expect(menuPromise).resolves.toBeNull();
       await userEvent.keyboard("f");
       expect(onAddFiles).toHaveBeenCalledTimes(1);
+
+      await screen.rerender(tabs(false));
+      await userEvent.keyboard("f");
+      expect(onAddFiles).toHaveBeenCalledTimes(1);
+      expect(document.querySelector("[data-surface-launcher-keys]")).toBeNull();
     } finally {
       dismissContextMenu(false);
     }
