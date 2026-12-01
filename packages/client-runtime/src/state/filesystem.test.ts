@@ -89,6 +89,14 @@ describe("filesystem browse model", () => {
     expect(getFilesystemBrowsePath("~/projects/", "", false).isBrowsing).toBe(false);
   });
 
+  it("goes up from a path that already ends in ..", () => {
+    expect(getFilesystemBrowsePath("../../").parentPath).toBe("../../../");
+    expect(getFilesystemBrowsePath("../").parentPath).toBe("../../");
+    expect(getFilesystemBrowsePath("~/../").parentPath).toBe("~/../../");
+    expect(getFilesystemBrowsePath("/tmp/a/../").parentPath).toBe("/tmp/a/../../");
+    expect(getFilesystemBrowsePath("./a/").parentPath).toBe("./");
+  });
+
   it("completes Tab like a shell", () => {
     const entry = (name: string) => ({ name, fullPath: `/Users/me/${name}` });
     expect(getFilesystemBrowseTabCompletion([entry("Creations")], "Creation")).toEqual({
