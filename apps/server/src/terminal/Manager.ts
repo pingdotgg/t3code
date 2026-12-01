@@ -3024,7 +3024,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }
 
     // PATH lookup must use the child's working directory, not the server's.
-    const searchDirectories = (spawnEnv.PATH ?? spawnEnv.Path ?? spawnEnv.path ?? "")
+    // With no PATH, execvp searches the system default, never the working directory.
+    const searchDirectories = (spawnEnv.PATH ?? spawnEnv.Path ?? spawnEnv.path ?? "/bin:/usr/bin")
       .split(":")
       // An empty entry means the working directory, which resolve("") yields.
       .map((entry) => path.resolve(session.cwd, entry.replace(/^"+|"+$/g, "")));

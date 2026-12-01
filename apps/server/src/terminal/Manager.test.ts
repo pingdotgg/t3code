@@ -3199,9 +3199,10 @@ it.layer(
           { shell: "custom-shell", searchPath: '"./tools"', expectedShell: customShell },
           { shell: "custom-shell", searchPath: ":/bin", cwd: toolsDir, expectedShell: customShell },
           { shell: "custom-shell", searchPath: `${spacedDir}:/bin`, expectedShell: spacedShell },
+          { shell: "custom-shell", searchPath: undefined, cwd: toolsDir, expectedShell: "/bin/sh" },
         ] as ReadonlyArray<{
           shell: string;
-          searchPath: string;
+          searchPath: string | undefined;
           cwd?: string;
           expectedShell: string;
         }>) {
