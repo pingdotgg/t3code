@@ -1210,11 +1210,10 @@ const make = Effect.gen(function* () {
         workspaceReleased = true;
         yield* releaseWorkspace;
       }).pipe(Effect.uninterruptible);
-      // The agent does not wait for the branch rename. The rename fiber updates the
-      // thread branch metadata once the generated name is back, while the provider
-      // session is already opening on the worktree.
-      if (branchRename !== null) yield* Fiber.join(branchRename);
+      // The agent stage ends at release: mobile reads it to offer Stop on the live
+      // session, so it cannot wait on the background branch rename.
       yield* setupTracker.stageStatus(threadId, "agent", "done");
+      if (branchRename !== null) yield* Fiber.join(branchRename);
       yield* awaitAsyncSetup;
       yield* setupTracker.finish(threadId, "done");
     }).pipe(

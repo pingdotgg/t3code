@@ -4008,6 +4008,19 @@ it.effect("releases the agent of a new worktree thread before its branch is rena
       // The release must already have been dispatched while rename is still blocked.
       yield* Deferred.await(released);
       assert.isFalse(renameCompleted, "the branch rename completed before the agent was released");
+      // The agent stage is done while the rename is still blocked, so mobile can offer Stop.
+      yield* tracker.stream(launched.threadId).pipe(
+        Stream.filter(
+          (snapshot) =>
+            snapshot?.stages.some((stage) => stage.id === "agent" && stage.status === "done") ===
+            true,
+        ),
+        Stream.runHead,
+      );
+      assert.isFalse(
+        renameCompleted,
+        "the branch rename completed before the agent stage was done",
+      );
       yield* Deferred.succeed(allowRename, undefined);
       yield* tracker.stream(launched.threadId).pipe(
         Stream.filter((snapshot) => snapshot?.phase === "done"),
@@ -4268,7 +4281,7 @@ it.effect.each([0, 1])("releases an async setup before its completion with exit 
   }),
 );
 
-it.effect("shows an async setup as done while the agent still waits for its branch name", () =>
+it.effect("shows the agent as done while its branch name is still being generated", () =>
   Effect.gen(function* () {
     const branchNameStarted = yield* Deferred.make<void>();
     const allowBranchName = yield* Deferred.make<void>();
@@ -4305,12 +4318,8 @@ it.effect("shows an async setup as done while the agent still waits for its bran
       const snapshot = yield* tracker.stream(launched.threadId).pipe(
         Stream.filter(
           (current) =>
-            current?.stages.some(
-              (stage) =>
-                (stage.id === "setup-script" &&
-                  (stage.status === "done" || stage.status === "failed")) ||
-                (stage.id === "agent" && stage.status === "done"),
-            ) === true,
+            current?.stages.some((stage) => stage.id === "agent" && stage.status === "done") ===
+            true,
         ),
         Stream.runHead,
       );
@@ -4318,7 +4327,7 @@ it.effect("shows an async setup as done while the agent still waits for its bran
       const setupStage = stages.find((stage) => stage.id === "setup-script");
       assert.equal(setupStage?.status, "done");
       assert.isNotNull(setupStage?.endedAt ?? null);
-      assert.notEqual(stages.find((stage) => stage.id === "agent")?.status, "done");
+      assert.equal(stages.find((stage) => stage.id === "agent")?.status, "done");
       yield* Deferred.succeed(allowBranchName, undefined);
     }).pipe(Effect.provide(harness.layer));
   }),
