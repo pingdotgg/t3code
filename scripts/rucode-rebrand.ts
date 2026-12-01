@@ -32,6 +32,8 @@ const PRESERVED_LITERALS = [
   '"clientInfo":{"name":"T3 Code","title":"T3 Code"',
   'clientInfo: { name: "T3 Code", title: "T3 Code"',
   '"originator":"T3 Code"',
+  'requireOriginator: "T3 Code"',
+  "identifies codex exec as T3 Code",
   '"userAgent":"T3 Code/',
   'userAgent: "T3 Code/',
   "unknown (T3 Code; ",

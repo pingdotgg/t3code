@@ -5,17 +5,17 @@ A T3 Connect connection passes through four stages:
 1. **This device** reaches T3 Connect over the internet.
 2. **T3 Connect** verifies your sign-in and host link.
 3. **The host's tunnel** (`cloudflared`) forwards the request to the host.
-4. **T3 Code on the host** answers.
+4. **RuCode on the host** answers.
 
 When a connection fails, open **Settings → Environments**, select the environment, and choose **Details**—the first failed stage identifies the cause below. On the host itself, run `t3 connect status` or check **Settings → Sharing & access**.
 
 ## The host's tunnel is offline
 
-T3 Connect could not reach the host's tunnel (host is asleep/offline, T3 Code isn't running, or outbound port 7844 is blocked).
+T3 Connect could not reach the host's tunnel (host is asleep/offline, RuCode isn't running, or outbound port 7844 is blocked).
 
-1. Confirm the host is awake and running T3 Code.
+1. Confirm the host is awake and running RuCode.
 2. Run `t3 connect status` on the host.
-3. If the host was offline for 7+ days on an older version, start and update T3 Code on the host to recreate its tunnel.
+3. If the host was offline for 7+ days on an older version, start and update RuCode on the host to recreate its tunnel.
 
 ## Port 7844 is blocked on the host
 
@@ -24,11 +24,11 @@ T3 Connect could not reach the host's tunnel (host is asleep/offline, T3 Code is
 - **Tailscale exit node**: Run `tailscale set --exit-node=` on the host or allow outbound 7844 on the exit node.
 - **Work VPN / firewall**: Allow outbound TCP/UDP 7844, or bypass T3 Connect by adding a direct Tailscale route ([Reach one machine several ways](./remote-access.md#reach-one-machine-several-ways)).
 
-## The tunnel works, but T3 Code does not answer
+## The tunnel works, but RuCode does not answer
 
-The tunnel is up, but T3 Code didn't respond on `127.0.0.1` (crashed, starting up, port changed, or `T3CODE_HOST` bound only a non-loopback IP).
+The tunnel is up, but RuCode didn't respond on `127.0.0.1` (crashed, starting up, port changed, or `T3CODE_HOST` bound only a non-loopback IP).
 
-Restart T3 Code on the host (`t3 service restart` for a background service) and run `t3 connect status`.
+Restart RuCode on the host (`t3 service restart` for a background service) and run `t3 connect status`.
 
 ## The T3 Connect address does not resolve or answer
 
@@ -50,7 +50,7 @@ The issue is on the client device's network:
 
 - **Different account**: Sign in to the same T3 Connect account on both sides (on host: `t3 connect logout && t3 connect`).
 - **T3 Connect disabled on host**: Turn on **Settings → Sharing & access → T3 Connect** or run `t3 connect`.
-- **Link not yet applied**: Restart T3 Code on the host (`t3 service restart` or restart desktop app).
+- **Link not yet applied**: Restart RuCode on the host (`t3 service restart` or restart desktop app).
 - **Expired session**: Sign out of T3 Connect and sign back in.
 - **Waiting for device approval**: Approve the displayed code from an existing device or run `t3 auth connect-device approve <code>` on the host ([Approve new devices](./remote-access.md#approve-new-devices)).
 - **Machine limit reached**: Deregister an unused host or [link a paid T3 Chat account](./remote-access.md#more-machines-with-t3-chat), then restart the host.
@@ -59,9 +59,9 @@ The issue is on the client device's network:
 
 T3 Connect uses short-lived signed proofs. Enable automatic date and time on both the host and client device, then retry.
 
-## The host runs an older T3 Code
+## The host runs an older RuCode
 
-Update T3 Code on the host machine ([Updating T3 Code](./updating.md)).
+Update RuCode on the host machine ([Updating RuCode](./updating.md)).
 
 ## T3 Connect returned an error
 
@@ -69,11 +69,11 @@ Update T3 Code on the host machine ([Updating T3 Code](./updating.md)).
 | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
 | `environment_link_limit_exceeded` / tunnel limit | Deregister an unused host or link a paid T3 Chat account, then restart the host.                                              |
 | `auth_invalid` / `invalid_bearer`                | Run `t3 connect login` (or `t3 connect logout && t3 connect`), then restart the server.                                       |
-| Expired or invalid link proof                    | Sync system clock, update T3 Code, and restart.                                                                               |
+| Expired or invalid link proof                    | Sync system clock, update RuCode, and restart.                                                                                |
 | HTTP 403 (unrecognized)                          | If device approval is on, update the client and approve it; otherwise check proxies/firewalls and save any Cloudflare Ray ID. |
 | HTTP 408, 429, or 5xx                            | Temporary—wait a few minutes for automatic retry.                                                                             |
 
-After fixing a permanent error, restart the host (`t3 service restart` or restart `t3 serve`). If T3 Code stops when SSH disconnects, see [background-service troubleshooting](./background-service.md#troubleshooting).
+After fixing a permanent error, restart the host (`t3 service restart` or restart `t3 serve`). If RuCode stops when SSH disconnects, see [background-service troubleshooting](./background-service.md#troubleshooting).
 
 ## Report a problem
 

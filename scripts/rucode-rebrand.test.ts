@@ -216,6 +216,8 @@ describe("rebrandText", () => {
     '{"frame":{"params":{"clientInfo":{"name":"T3 Code","title":"T3 Code","version":"0.0.44"}}}}',
     'params: { clientInfo: { name: "T3 Code", title: "T3 Code", version: "1" } },',
     '{"result":{"originator":"T3 Code","source":"vscode"}}',
+    '      { output: JSON.stringify({ title: "Live title" }), requireOriginator: "T3 Code" },',
+    '  it.effect("identifies codex exec as T3 Code", () =>',
     '{"result":{"userAgent":"T3 Code/0.157.0 (Mac OS 27.0.0; arm64) unknown (T3 Code; 0.0.45)"}}',
     'result: { userAgent: "T3 Code/0.144.3 (Mac OS 15.5.0; x86_64) unknown (T3 Code; 0.1.5)" },',
     '  appName: "T3 Code for GitHub",',

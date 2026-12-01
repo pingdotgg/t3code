@@ -11,7 +11,7 @@ The server sends usage events to `ingest.t3.codes` under a hashed random install
 - **Server or CLI**. Set `T3CODE_TELEMETRY_ENABLED=true` before starting. Set it to `false` or remove it and restart to turn telemetry off. `DO_NOT_TRACK=1` takes precedence.
 - **Desktop app**. Export `T3CODE_TELEMETRY_ENABLED=true` in your shell profile on macOS or Linux, or set it as a user environment variable on Windows, then restart the app.
 - **Managed policy**. Administrators can disable telemetry with `"telemetry": false` in [managed policy](./managed-policy.md#other-capabilities) for servers and desktop apps.
-- **T3 Code mobile app**. Manage **Send crash reports** and **Send connection traces** separately in **Settings → About T3 Code → Diagnostics** on your phone.
+- **RuCode mobile app**. Manage **Send crash reports** and **Send connection traces** separately in **Settings → About RuCode → Diagnostics** on your phone.
 
 ## Relay connection diagnostics
 
@@ -19,7 +19,7 @@ T3 Connect sends connection timings, request paths, environment/thread IDs, and 
 
 ## Agent feedback
 
-Agent feedback reports bugs or missing capabilities to T3 Code. When server telemetry is enabled, reports go to T3 Code's ingest service at `ingest.t3.codes`. Configure **Settings → Labs → Agent feedback**:
+Agent feedback reports bugs or missing capabilities to upstream T3 Code. When server telemetry is enabled, reports go to T3 Code's ingest service at `ingest.t3.codes`. Configure **Settings → Labs → Agent feedback**:
 
 - **Off** (default): Feedback tools and `t3 feedback` are disabled.
 - **When I ask**: Agents submit a report only when you ask, shown as an interactive approval card before anything leaves your machine.
