@@ -75,13 +75,18 @@ const SCHEME_URL_PATTERN = /(?<![A-Za-z\d+.-])[+-]?[A-Za-z][A-Za-z\d+.-]+:\/\/[^
 // path wholly inside the tail is dropped, so `src/contact@support.vue:12:3` keeps its link.
 const SCP_REMOTE_PATTERN = /(?<![\w.@-])[\w.-]+@[\w.-]+:[^\s"'`<>]+/gu;
 
-function trimClosingDelimiters(rawValue: string, kind: TerminalLinkKind): string {
+function trimClosingDelimiters(rawValue: string, kind: TerminalLinkKind, emphasis: string): string {
   // A URL or path that is ASCII up to a full-width mark ends there, as the chat renderer ends it.
   const stop = scriptPunctuationAfterAscii(rawValue);
   const value = stop > 0 ? rawValue.slice(0, stop) : rawValue;
   const trailingPunctuation =
     kind === "path" ? TRAILING_PATH_PUNCTUATION_PATTERN : TRAILING_PUNCTUATION_PATTERN;
-  const output = value.replace(trailingPunctuation, "");
+  const unpunctuated = value.replace(trailingPunctuation, "");
+  // Only the marks that close `**https://example.com**` go; `https://example.com/?q=*` keeps its own.
+  const output =
+    emphasis.length > 0 && unpunctuated.endsWith(emphasis)
+      ? unpunctuated.slice(0, -emphasis.length).replace(trailingPunctuation, "")
+      : unpunctuated;
   if (output.length === 0) return output;
   const excess = new Map<string, number>(
     (
@@ -127,7 +132,10 @@ function collectMatches(
     const start = rawMatch.index + (quotedPath === undefined ? 0 : 1);
     if (start < 0 || raw.length === 0) continue;
 
-    const trimmed = quotedPath === undefined ? trimClosingDelimiters(raw, kind) : raw;
+    let emphasisStart = start;
+    while (kind === "url" && line.charAt(emphasisStart - 1) === "*") emphasisStart -= 1;
+    const emphasis = line.slice(emphasisStart, start);
+    const trimmed = quotedPath === undefined ? trimClosingDelimiters(raw, kind, emphasis) : raw;
     if (trimmed.length === 0) continue;
     if (kind === "path" && isTerminalUrl(trimmed)) continue;
 
