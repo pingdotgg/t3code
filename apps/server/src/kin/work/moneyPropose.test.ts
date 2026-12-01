@@ -367,7 +367,7 @@ const juniperCredit = Effect.fn("test.juniperCredit")(function* (
 });
 
 it.effect(
-  "an open bank payment card with no invoice binding closes as stale, records nothing, and a fresh card records once",
+  "an open bank payment card with no invoice binding closes as stale, records nothing, tells its bank line again, and a fresh card records once",
   () =>
     Effect.gen(function* () {
       const { direct, chat, records, sql, owner, invoice } = yield* juniperInvoice(400_00);
@@ -375,11 +375,26 @@ it.effect(
       const lead = yield* askTurn("bank-check", direct.chatId);
       const old = yield* proposeMoney(lead, { kind: "record_payment", target: credit.key });
       const { widget } = yield* chat.readAsk([meera], old.askId);
+      // The bank line as Pulse left it once told and woken for.
+      const fact = `payment_seen:${credit.key}`;
+      yield* sql`INSERT INTO kin_pulse_facts (org_id, fact_key, sense, first_seen_at, last_seen_at, woke_at)
+        VALUES (${orgId}, ${fact}, 'payment_seen', ${started}, ${started}, ${started})`;
+      yield* sql`INSERT INTO kin_pulse_told (org_id, fact_key, person_id, event_id, sig, told_at)
+        VALUES (${orgId}, ${fact}, ${rhea.personId}, 'invented-told', 'invented-sig', ${started})`;
       // As drawn before the binding existed: the same card, without its sealed invoice.
       yield* sql`UPDATE kin_card_plans SET plan_json = json_remove(plan_json, '$.invoiceAt')
         WHERE org_id = ${orgId} AND widget_id = ${widget.widgetId}`;
       yield* chat.act(meera, tapOf(widget, "old-card")).pipe(Effect.exit);
       assert.strictEqual((yield* records.get(orgId, invoice.key))!.paid, 0);
+      assert.deepStrictEqual(yield* sql`SELECT ending FROM kin_asks WHERE ask_id = ${old.askId}`, [
+        { ending: "moot" },
+      ]);
+      assert.deepStrictEqual(
+        yield* sql`SELECT woke_at AS wokeAt, (SELECT COUNT(*) FROM kin_pulse_told t
+          WHERE t.org_id = f.org_id AND t.fact_key = f.fact_key) AS told
+          FROM kin_pulse_facts f WHERE org_id = ${orgId} AND fact_key = ${fact}`,
+        [{ wokeAt: null, told: 0 }],
+      );
       yield* (yield* KinEventQueue).finish({ orgId, wakeupId: lead.wakeupId, status: "completed" });
       const fresh = yield* proposeMoney(yield* askTurn("bank-check again", direct.chatId), {
         kind: "record_payment",

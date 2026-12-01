@@ -133,16 +133,22 @@ export const quoted = (text: string, max = 80) => {
 class CardStale extends Schema.TaggedError<CardStale>()("KinCardStale", {
   why: Schema.String,
   outcome: Schema.optionalKey(Schema.Struct({ title: Schema.String, text: Schema.String })),
+  /** The Pulse fact the card came from, told again so the next pass offers a fresh card. */
+  retell: Schema.optionalKey(Schema.String),
 }) {}
-const stale = (why: string) => new CardStale({ why });
+const stale = (why: string, retell?: string) =>
+  new CardStale(retell === undefined ? { why } : { why, retell });
 
 export const NOTHING_DONE = "Nothing was done";
 /** What a tap left undone, and why: the card closes with it. */
-export const nothingDone = (why: string) =>
-  markStalePlan({
-    title: NOTHING_DONE,
-    text: `${why.charAt(0).toUpperCase()}${why.slice(1)}, so nothing was done.`,
-  });
+export const nothingDone = (why: string, retell?: string) =>
+  markStalePlan(
+    {
+      title: NOTHING_DONE,
+      text: `${why.charAt(0).toUpperCase()}${why.slice(1)}, so nothing was done.`,
+    },
+    retell,
+  );
 
 /** An agent's turn drawing a card: who it acts for, and the teammates of the chat it is in. */
 type DrawnTurn = {
@@ -378,10 +384,7 @@ const holds = Effect.fn("KinActionCatalogue.holds")(function* (
   for (const one of revs) {
     if (one.rev === undefined) continue;
     const row = yield* recordRow(ctx.tap.orgId, one.at);
-    if (row?.rev !== one.rev) {
-      if (fact !== undefined) yield* retell(ctx.tap.orgId, fact);
-      return yield* stale(changed);
-    }
+    if (row?.rev !== one.rev) return yield* stale(changed, fact);
   }
 });
 
@@ -607,14 +610,13 @@ const recordPaymentEntry = define({
       `payment_seen:${plan.bankKey}`,
     );
     // Every invoice it shows, and whose, as drawn; a card that can't say is drawn afresh.
-    if (!(yield* invoicesHold(ctx.tap.orgId, plan))) {
-      yield* retell(ctx.tap.orgId, `payment_seen:${plan.bankKey}`);
+    if (!(yield* invoicesHold(ctx.tap.orgId, plan)))
       return yield* stale(
         paymentUnbound(plan)
           ? `this card for ${plan.bankKey} was made before Kin sealed which invoices it pays; ask for a fresh one`
           : `${plan.bankKey} or an invoice on this card changed since this was offered`,
+        `payment_seen:${plan.bankKey}`,
       );
-    }
   }),
   run: Effect.fn("KinActionCatalogue.runPayment")(function* (plan: PaymentPlan, ctx: TapCtx) {
     const done = yield* recordPayment(
@@ -1341,6 +1343,7 @@ export const runTap = Effect.fn("KinActionCatalogue.runTap")(function* (
       Effect.as(undefined),
       Effect.catchTags({ KinCardStale: (one: CardStale) => Effect.succeed(one) }),
     );
-  if (refused !== undefined) return refused.outcome ?? nothingDone(refused.why);
-  return yield* entry.run(plan, ctx);
+  if (refused === undefined) return yield* entry.run(plan, ctx);
+  if (refused.retell !== undefined) yield* retell(ctx.tap.orgId, refused.retell);
+  return refused.outcome ?? nothingDone(refused.why, refused.retell);
 });

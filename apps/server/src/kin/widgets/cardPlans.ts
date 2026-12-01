@@ -53,11 +53,16 @@ export type ActionName = keyof typeof ASK_ACTIONS;
 export const isCompanyAskPlan = (plan: CardPlan) => Object.hasOwn(MONEY_ACTIONS, plan.kind);
 
 const stalePlan = Symbol("staleCardPlan");
-export const markStalePlan = (outcome: KinChoiceOutcome) => ({
+const staleFact = Symbol("staleCardFact");
+/** A stale outcome; `retell` is the Pulse fact to tell again, re-armed even where the tap rolls back. */
+export const markStalePlan = (outcome: KinChoiceOutcome, retell?: string) => ({
   ...outcome,
   [stalePlan]: true,
+  ...(retell === undefined ? {} : { [staleFact]: retell }),
 });
 export const isStalePlan = (outcome: KinChoiceOutcome) => stalePlan in outcome;
+export const staleRetell = (outcome: KinChoiceOutcome): string | undefined =>
+  staleFact in outcome ? (outcome as { readonly [staleFact]: string })[staleFact] : undefined;
 
 const CARD_ACTIONS = [
   "done",
