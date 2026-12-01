@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { createEnvironmentTunnels } from "./environmentTunnel.ts";
 
@@ -54,4 +55,40 @@ it("uses the latest hints when addresses change during the first dial", async ()
   expect(await Promise.all([first, refreshed])).toEqual([ready, ready]);
   expect(tried).toEqual(["old", "new"]);
   tunnels.lan.release(peer.peerId);
+});
+
+it("uses discovered routes for cached credentials only when they match the credential's peer", async () => {
+  const tunnel = { httpBaseUrl: "", wsBaseUrl: "", close: vi.fn(), updateAddresses: vi.fn() };
+  const open = vi.fn(async () => tunnel);
+  const tunnels = createEnvironmentTunnels({ open, verifyPeer: async () => {} });
+  const endpoint = {
+    providerKind: "libp2p_tunnel" as const,
+    httpBaseUrl: "",
+    wsBaseUrl: "",
+    libp2pPeerId: "paired",
+    libp2pRelayMultiaddrs: ["old"],
+  };
+  const listed = (peerId: string) => ({
+    environmentId: EnvironmentId.make("env"),
+    endpoint: { ...endpoint, libp2pPeerId: peerId, libp2pRelayMultiaddrs: ["new"] },
+  });
+
+  tunnels.observeEndpoints([listed("paired")]);
+  await tunnels.prepare("env", endpoint, { cached: true });
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({ peerId: "paired", relays: ["new"] }));
+
+  tunnels.observeEndpoints([listed("other")]);
+  await tunnels.prepare("env", endpoint, { cached: true });
+  expect(tunnel.updateAddresses).toHaveBeenLastCalledWith(
+    expect.objectContaining({ peerId: "paired", relays: ["old"] }),
+  );
+
+  tunnels.observeEndpoints([listed("paired")]);
+  const fresh = { ...endpoint, libp2pRelayMultiaddrs: ["fresh"] };
+  await tunnels.prepare("env", fresh);
+  await tunnels.prepare("env", fresh, { cached: true });
+  expect(tunnel.updateAddresses).toHaveBeenLastCalledWith(
+    expect.objectContaining({ relays: ["fresh"] }),
+  );
+  expect(tunnel.close).not.toHaveBeenCalled();
 });

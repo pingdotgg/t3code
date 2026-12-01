@@ -1,6 +1,6 @@
 import type { LanPeer } from "@t3tools/contracts";
 import * as Context from "effect/Context";
-import type { RelayManagedEndpoint } from "@t3tools/contracts/relay";
+import type { RelayClientEnvironmentRecord, RelayManagedEndpoint } from "@t3tools/contracts/relay";
 
 export interface EnvironmentTunnelDial {
   readonly discoveryBaseUrl?: string;
@@ -43,6 +43,7 @@ export function createEnvironmentTunnels(platform: {
     updates?: Promise<LiveTunnel>;
   }
   const active = new Map<string, Session>();
+  const observed = new Map<string, RelayManagedEndpoint>();
   const sameList = (a: readonly string[], b: readonly string[]) =>
     a.length === b.length && a.every((entry, index) => entry === b[index]);
   const sameAddresses = (a: EnvironmentTunnelDial, b: EnvironmentTunnelDial) =>
@@ -125,7 +126,30 @@ export function createEnvironmentTunnels(platform: {
       prepare: (peer) => open("lan:" + peer.peerId, { ...peer, relays: [] }),
       release: (peerId) => release("lan:" + peerId),
     }),
-    prepare(environmentId: string, endpoint: RelayManagedEndpoint): Promise<OpenEnvironmentTunnel> {
+    observeEndpoints(
+      environments: ReadonlyArray<Pick<RelayClientEnvironmentRecord, "environmentId" | "endpoint">>,
+    ) {
+      observed.clear();
+      for (const { environmentId, endpoint } of environments) {
+        observed.set(environmentId, endpoint);
+      }
+    },
+    prepare(
+      environmentId: string,
+      endpoint: RelayManagedEndpoint,
+      options?: { readonly cached: boolean },
+    ): Promise<OpenEnvironmentTunnel> {
+      const listed = observed.get(environmentId);
+      if (!options?.cached) {
+        observed.delete(environmentId);
+      } else if (
+        endpoint.providerKind === "libp2p_tunnel" &&
+        listed?.providerKind === "libp2p_tunnel" &&
+        listed.libp2pPeerId === endpoint.libp2pPeerId &&
+        (listed.libp2pDirectMultiaddrs?.length || listed.libp2pRelayMultiaddrs?.length)
+      ) {
+        endpoint = listed;
+      }
       const key = "managed:" + environmentId;
       const current = active.get(key);
       if (
@@ -146,6 +170,7 @@ export function createEnvironmentTunnels(platform: {
       return open(key, input, () => platform.verifyPeer(environmentId, input.peerId));
     },
     clear() {
+      observed.clear();
       for (const id of active.keys()) if (id.startsWith("managed:")) release(id);
     },
   };

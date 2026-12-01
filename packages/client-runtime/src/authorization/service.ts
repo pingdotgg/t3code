@@ -371,6 +371,7 @@ export const make = Effect.gen(function* () {
   const prepareEndpoint = Effect.fn("environment.tunnel.prepare")(function* (
     id: EnvironmentId,
     endpoint: RelayManagedEndpoint,
+    cached = false,
   ) {
     const tunnels = relay.tunnels;
     if (!tunnels || endpoint.providerKind !== "libp2p_tunnel" || !endpoint.libp2pPeerId)
@@ -379,7 +380,7 @@ export const make = Effect.gen(function* () {
         ...translatableDetail(msg("Encrypted environment transport is unavailable.")),
       });
     const route = yield* Effect.tryPromise({
-      try: () => tunnels.prepare(id, endpoint),
+      try: () => tunnels.prepare(id, endpoint, { cached }),
       catch: (cause) =>
         isConnectionBlockedError(cause)
           ? cause
@@ -577,7 +578,8 @@ export const make = Effect.gen(function* () {
     input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDpopHttp"]>[0],
   ) {
     let issued = yield* readDpopToken(input);
-    const prepare = () => prepareEndpoint(input.expectedEnvironmentId, issued.token.endpoint);
+    const prepare = () =>
+      prepareEndpoint(input.expectedEnvironmentId, issued.token.endpoint, issued.fromCache);
     let route = yield* prepare().pipe(Effect.result);
     if (
       Result.isFailure(route) &&
@@ -735,22 +737,22 @@ export const make = Effect.gen(function* () {
     // A cached token comes without a descriptor. That read needs no ticket, so
     // it runs beside the ticket request, and a failed ticket abandons it.
     const openSocket = Effect.fnUntraced(function* (issued: IssuedDpopToken, timeoutMs?: number) {
-      const socket = createDpopSocketUrl(issued.token, timeoutMs).pipe(Effect.result);
+      const socket = createDpopSocketUrl(issued.token, timeoutMs);
       const known = issued.descriptor;
       if (known !== undefined) {
-        return Result.map(yield* socket, (socketUrl) => authorized(issued.token, socketUrl, known));
+        return authorized(issued.token, yield* socket, known);
       }
       const reading = yield* fetchDescriptor(issued.token.endpoint.httpBaseUrl, "relay").pipe(
         Effect.provideService(HttpClient.HttpClient, httpClient),
         Effect.forkChild,
       );
-      const opened = yield* socket;
+      const opened = yield* socket.pipe(Effect.result);
       if (Result.isFailure(opened)) {
         yield* Fiber.interrupt(reading);
-        return Result.fail(opened.failure);
+        return yield* opened.failure;
       }
-      return Result.succeed(authorized(issued.token, opened.success, yield* Fiber.join(reading)));
-    });
+      return authorized(issued.token, opened.success, yield* Fiber.join(reading));
+    }, Effect.result);
     let selected = yield* getDpopToken(input);
     if (selected.fromCache) {
       const cachedSocket = yield* openSocket(selected, CACHED_ENDPOINT_SOCKET_TIMEOUT_MS);

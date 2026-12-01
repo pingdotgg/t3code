@@ -9,20 +9,26 @@ android {
     minSdkVersion rootProject.ext.minSdkVersion
     consumerProguardFiles 'consumer-rules.pro'
   }
-  sourceSets.main.jniLibs.srcDir(layout.buildDirectory.dir('coveJni'))
 }
 dependencies { implementation project(':expo-modules-core') }
 
 def rustRoot = file('../../../../../native/cove-p2p')
 def architectures = (findProperty('reactNativeArchitectures') ?: 'armeabi-v7a,arm64-v8a,x86,x86_64').split(',')
-def rustTask = tasks.register('buildCoveRust', Exec) {
+abstract class BuildCoveRust extends Exec {
+  @OutputDirectory
+  abstract DirectoryProperty getJniDirectory()
+}
+
+def rustTask = tasks.register('buildCoveRust', BuildCoveRust) {
   inputs.files(fileTree(rustRoot) { exclude 'target/**' }, file('../build-native.sh'))
   inputs.property('abis', architectures.join(','))
-  outputs.dir(layout.buildDirectory.dir('coveJni'))
+  jniDirectory.set(layout.buildDirectory.dir('coveJni'))
   doFirst {
     commandLine(['bash', file('../build-native.sh'), 'android',
       androidComponents.sdkComponents.ndkDirectory.get().asFile.absolutePath,
-      layout.buildDirectory.dir('coveJni').get().asFile.absolutePath] + architectures.toList())
+      jniDirectory.get().asFile.absolutePath] + architectures.toList())
   }
 }
-tasks.named('preBuild').configure { dependsOn rustTask }
+androidComponents.onVariants(androidComponents.selector().all(), { variant ->
+  variant.sources.jniLibs.addGeneratedSourceDirectory(rustTask) { task -> task.jniDirectory }
+} as Action)

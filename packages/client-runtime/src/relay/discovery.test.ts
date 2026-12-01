@@ -663,6 +663,50 @@ describe("RelayEnvironmentDiscovery", () => {
     }),
   );
 
+  it.effect("updates P2P addresses when a known environment changes on foregrounding", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const first = environments[0]!;
+      const old = {
+        ...first,
+        endpoint: {
+          ...first.endpoint,
+          providerKind: "libp2p_tunnel" as const,
+          libp2pPeerId: "peer",
+          libp2pRelayMultiaddrs: ["relay-old"],
+        },
+      };
+      const updated = {
+        ...old,
+        endpoint: { ...old.endpoint, libp2pRelayMultiaddrs: ["relay-new"] },
+      };
+      yield* Ref.set(harness.listedEnvironments, [old]);
+      yield* Effect.gen(function* () {
+        const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+        const requests = yield* Ref.get(harness.statusRequests);
+        yield* Deferred.succeed(requests.get(old.environmentId)!, status(old, "online"));
+        yield* Effect.yieldNow;
+        yield* discovery.refresh;
+
+        yield* Ref.set(harness.listedEnvironments, [updated]);
+        yield* harness.wake("application-active");
+        const latest = yield* SubscriptionRef.changes(discovery.state).pipe(
+          Stream.filter(
+            (state) =>
+              state.environments.get(old.environmentId)?.environment.endpoint
+                .libp2pRelayMultiaddrs?.[0] === "relay-new",
+          ),
+          Stream.runHead,
+        );
+        expect(Option.getOrThrow(latest).environments.get(old.environmentId)?.availability).toBe(
+          "online",
+        );
+        expect(yield* Ref.get(harness.listCalls)).toBe(2);
+        expect(yield* Ref.get(harness.statusCalls)).toBe(1);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
   it.effect("settles to a clean empty state when refreshed while signed out", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();

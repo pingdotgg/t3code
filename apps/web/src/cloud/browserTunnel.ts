@@ -16,21 +16,48 @@ const decodeLanDescriptor = Schema.decodeUnknownSync(Schema.Struct({ lanPeer: La
 let handlersInstalled = false;
 let installed: Promise<string> | undefined;
 
-function workerClientId(controller: ServiceWorker): Promise<string> {
-  const { port1, port2 } = new MessageChannel();
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      port1.close();
-      reject(new Error("Environment resource worker did not respond"));
-    }, 10_000);
-    port1.onmessage = ({ data }) => {
-      clearTimeout(timer);
-      port1.close();
-      if (typeof data === "string" && /^[a-zA-Z0-9-]+$/u.test(data)) resolve(data);
-      else reject(new Error("Invalid environment resource owner"));
-    };
-    controller.postMessage({ type: "cove-tunnel-owner" }, [port2]);
+async function initializeWorker(workers: ServiceWorkerContainer): Promise<string> {
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  const deadline = new Promise<never>((_, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
   });
+  const timer = setTimeout(
+    () => lifetime.abort(new Error("Environment resource worker did not become ready")),
+    10_000,
+  );
+  const initialize = async () => {
+    await workers.register("/cove-tunnel-sw.js");
+    await workers.ready;
+    signal.throwIfAborted();
+    if (!workers.controller) {
+      await new Promise<void>((resolve) => {
+        workers.addEventListener("controllerchange", () => resolve(), { once: true, signal });
+      });
+    }
+    signal.throwIfAborted();
+    const controller = workers.controller;
+    if (!controller) throw new Error("Environment resource worker did not take control");
+    const { port1, port2 } = new MessageChannel();
+    try {
+      const reply = new Promise<string>((resolve, reject) => {
+        port1.onmessage = ({ data }) => {
+          if (typeof data === "string" && /^[a-zA-Z0-9-]+$/u.test(data)) resolve(data);
+          else reject(new Error("Invalid environment resource owner"));
+        };
+        controller.postMessage({ type: "cove-tunnel-owner" }, [port2]);
+      });
+      return await Promise.race([reply, deadline]);
+    } finally {
+      port1.close();
+      port2.close();
+    }
+  };
+  try {
+    return await Promise.race([initialize(), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function install() {
@@ -113,22 +140,10 @@ export async function openWebPeer(
       install();
       handlersInstalled = true;
     }
-    installed = navigator.serviceWorker
-      .register("/cove-tunnel-sw.js")
-      .then(async () => {
-        await navigator.serviceWorker.ready;
-        if (!navigator.serviceWorker.controller)
-          await new Promise<void>((resolve) =>
-            navigator.serviceWorker.addEventListener("controllerchange", () => resolve(), {
-              once: true,
-            }),
-          );
-        return workerClientId(navigator.serviceWorker.controller!);
-      })
-      .catch((error) => {
-        installed = undefined;
-        throw error;
-      });
+    installed = initializeWorker(navigator.serviceWorker).catch((error) => {
+      installed = undefined;
+      throw error;
+    });
   }
   const owner = await installed;
   const peer = await open(input);

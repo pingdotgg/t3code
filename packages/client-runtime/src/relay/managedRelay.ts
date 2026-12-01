@@ -374,7 +374,9 @@ interface EnvironmentTunnelPlatform {
   readonly prepare: (
     environmentId: string,
     endpoint: RelayManagedEndpoint,
+    options?: { readonly cached: boolean },
   ) => Promise<{ readonly httpBaseUrl: string; readonly wsBaseUrl: string }>;
+  readonly observeEndpoints?: (environments: ReadonlyArray<RelayClientEnvironmentRecord>) => void;
   readonly clear: () => void;
 }
 

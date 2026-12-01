@@ -1,11 +1,9 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
-import type {
-  RelayClientEnvironmentRecord,
-  RelayEnvironmentStatusResponse,
-} from "@t3tools/contracts/relay";
+import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
 import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
 import {
+  RelayClientEnvironmentRecord,
   RelayEnvironmentConnectScope,
   RelayEnvironmentStatusScope,
 } from "@t3tools/contracts/relay";
@@ -14,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -24,6 +23,8 @@ import * as Connectivity from "../connection/connectivity.ts";
 import { mapManagedRelayError } from "../connection/errors.ts";
 import { ConnectionBlockedError, type ConnectionAttemptError } from "../connection/model.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
+
+const sameEnvironment = Schema.toEquivalence(RelayClientEnvironmentRecord);
 
 export type RelayEnvironmentAvailability = "checking" | "online" | "offline" | "error";
 
@@ -277,6 +278,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       if ((yield* Ref.get(accountGeneration)) !== generation) {
         return;
       }
+      relay.tunnels?.observeEndpoints?.(environments);
       const next = new Map<string, RelayDiscoveredEnvironment>();
       for (const environment of environments) {
         next.set(environment.environmentId, {
@@ -344,11 +346,23 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       if ((yield* Ref.get(accountGeneration)) !== generation) {
         return;
       }
-      const known = (yield* SubscriptionRef.get(state)).environments;
+      if ((yield* SubscriptionRef.get(state)) !== current) return;
+      const known = current.environments;
       if (
         listed.length === known.size &&
         listed.every((environment) => known.has(environment.environmentId))
       ) {
+        relay.tunnels?.observeEndpoints?.(listed);
+        const next = new Map(known);
+        let changed = false;
+        for (const environment of listed) {
+          const row = known.get(environment.environmentId)!;
+          if (!sameEnvironment(row.environment, environment)) {
+            next.set(environment.environmentId, { ...row, environment });
+            changed = true;
+          }
+        }
+        if (changed) yield* SubscriptionRef.set(state, { ...current, environments: next });
         return;
       }
       yield* refresh;
@@ -390,6 +404,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       reason === "credentials-changed"
         ? Effect.gen(function* () {
             yield* Ref.update(accountGeneration, (current) => current + 1);
+            relay.tunnels?.observeEndpoints?.([]);
             yield* Ref.set(activeAccountId, Option.none());
             yield* Ref.set(offlineReportFingerprints, new Map());
             yield* SubscriptionRef.set(state, EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE);

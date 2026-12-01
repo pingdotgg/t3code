@@ -16,6 +16,7 @@ import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ManagedRelay from "../relay/managedRelay.ts";
+import { createEnvironmentTunnels } from "../relay/environmentTunnel.ts";
 import * as RpcHttp from "../rpc/http.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as RemoteEnvironmentAuthorization from "./service.ts";
@@ -636,16 +637,26 @@ describe("RemoteEnvironmentAuthorization", () => {
           httpBaseUrl: "https://verified.invalid/",
           wsBaseUrl: "wss://verified.invalid/ws",
         };
+        let addresses: readonly string[] = [];
+        const tunnels = createEnvironmentTunnels({
+          verifyPeer: async (_, peerId) => {
+            expect(peerId).toBe(endpoint.libp2pPeerId);
+          },
+          open: async ({ relays }) => {
+            expect(relays).toEqual(["relay"]);
+            return {
+              ...route,
+              close: () => {},
+              updateAddresses: (input) => {
+                addresses = input.relays;
+              },
+            };
+          },
+        });
         const harness = yield* makeHarness({
           initialToken: persistedToken({ expiresAtEpochMs: 0 }),
           bootstrap: { ...BOOTSTRAP, endpoint },
-          tunnels: {
-            prepare: async (_, received) => {
-              expect(received).toEqual(endpoint);
-              return route;
-            },
-            clear: () => {},
-          },
+          tunnels,
           descriptor: DESCRIPTOR,
           responses: [
             accessToken("private-access"),
@@ -656,12 +667,21 @@ describe("RemoteEnvironmentAuthorization", () => {
         yield* Effect.gen(function* () {
           const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
           for (const ticket of ["private-ticket", "cached-ticket"]) {
+            if (ticket === "cached-ticket") {
+              tunnels.observeEndpoints([
+                {
+                  environmentId: ENVIRONMENT_ID,
+                  endpoint: { ...endpoint, libp2pRelayMultiaddrs: ["new-relay"] },
+                },
+              ]);
+            }
             const connection = yield* remote.authorizeDpop({
               expectedEnvironmentId: ENVIRONMENT_ID,
             });
             expect(connection.socketUrl).toContain(route.wsBaseUrl + "?wsTicket=" + ticket);
           }
         }).pipe(Effect.provide(harness.layer));
+        expect(addresses).toEqual(["new-relay"]);
         expect(yield* Ref.get(harness.bootstrapCalls)).toBe(1);
         expect(
           harness.fetch.calls.every(([url]) => String(url).startsWith(route.httpBaseUrl)),

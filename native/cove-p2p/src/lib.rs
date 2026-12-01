@@ -25,6 +25,7 @@ use tokio::{
 use uuid::Uuid;
 
 const TUNNEL: StreamProtocol = StreamProtocol::new("/cove/http-tunnel/1.0.0");
+const OPEN_QUEUE_CAPACITY: usize = 64;
 const DIAL_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -162,6 +163,32 @@ struct OpenedStream {
 
 type Open = oneshot::Sender<io::Result<OpenedStream>>;
 
+async fn dial_batch(
+    requests: &mut mpsc::Receiver<Open>,
+    first: Open,
+    connect: impl Future<Output = Result<(), Error>>,
+) -> (Vec<Open>, Result<(), Error>) {
+    let mut waiting = vec![first];
+    tokio::pin!(connect);
+    let result = loop {
+        waiting.retain(|reply| !reply.is_closed());
+        tokio::select! {
+            result = &mut connect => break result,
+            Some(reply) = requests.recv(), if waiting.len() < OPEN_QUEUE_CAPACITY => {
+                waiting.push(reply);
+            }
+        }
+    };
+    // Include requests already queued when the dial finished, including a synchronous failure.
+    for _ in 0..requests.len() {
+        if let Ok(reply) = requests.try_recv() {
+            waiting.push(reply);
+        }
+    }
+    waiting.retain(|reply| !reply.is_closed());
+    (waiting, result)
+}
+
 fn dial_addresses(endpoint: &Endpoint, peer: PeerId) -> Vec<Multiaddr> {
     let mut addresses = Vec::new();
     for (list, circuit) in [(&endpoint.direct, false), (&endpoint.relays, true)] {
@@ -227,7 +254,7 @@ pub async fn open(endpoint: Endpoint) -> Result<Tunnel, Error> {
     let task = tokio::spawn(async move {
         let mut discovered = Vec::new();
         let mut jobs = JoinSet::new();
-        let (tx, mut rx) = mpsc::channel::<Open>(64);
+        let (tx, mut rx) = mpsc::channel::<Open>(OPEN_QUEUE_CAPACITY);
         let (_lifetime, lifetime) = watch::channel(());
         loop {
             tokio::select! {
@@ -238,15 +265,28 @@ pub async fn open(endpoint: Endpoint) -> Result<Tunnel, Error> {
                 }
                 Some(reply) = rx.recv() => {
                     if reply.is_closed() { continue; }
-                    if !swarm.is_connected(&peer) {
-                        let mut addresses = latest.borrow().clone();
-                        addresses.extend(discovered.iter().cloned());
-                        if let Err(error) = connect(&mut swarm, peer, &addresses, discover_lan).await {
-                            let _ = reply.send(Err(io::Error::other(error.to_string())));
-                            continue;
+                    if swarm.is_connected(&peer) {
+                        swarm.behaviour_mut().streams.open(peer, reply);
+                        continue;
+                    }
+                    let mut addresses = latest.borrow().clone();
+                    addresses.extend(discovered.iter().cloned());
+                    let (waiting, result) = dial_batch(
+                        &mut rx, reply, connect(&mut swarm, peer, &addresses, discover_lan),
+                    ).await;
+                    match result {
+                        Ok(()) => {
+                            for reply in waiting {
+                                swarm.behaviour_mut().streams.open(peer, reply);
+                            }
+                        }
+                        Err(error) => {
+                            let message = error.to_string();
+                            for reply in waiting {
+                                let _ = reply.send(Err(io::Error::other(message.clone())));
+                            }
                         }
                     }
-                    swarm.behaviour_mut().streams.open(peer, reply);
                 }
                 event = swarm.select_next_some() => {
                     match event {
