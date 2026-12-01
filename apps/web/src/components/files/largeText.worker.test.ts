@@ -17,7 +17,7 @@ async function openWorker(input: Omit<Extract<TextPreviewRequest, { type: "open"
     "self",
     Object.assign(worker, {
       postMessage: (result: TextPreviewResult) => {
-        if (result.type === "error") throw new Error(result.code);
+        if (result.type === "error") loaded.reject(new Error(result.code));
         if (result.type === "meta") complete = result.complete;
         if (result.type === "page") {
           if (complete) loaded.resolve();
@@ -76,6 +76,24 @@ it("detects a semicolon CSV streamed with quotes and line breaks across chunks",
       ["Doe, Jane", "Engineer"],
       ['Pri"nce', 'Writer\r\nand "artist"'],
     ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  [1024 * 1024, ""],
+  [1024 * 1024, "\n"],
+  [1024 * 1024 + 1, ""],
+  [1024 * 1024 + 1, "\n"],
+])("limits a %i-byte TSV record ending with %j", async (length, terminator) => {
+  try {
+    const opened = openWorker({ text: "a".repeat(length) + terminator, delimiter: "\t" });
+    if (length > 1024 * 1024) {
+      await expect(opened).rejects.toThrow("text-line-too-long");
+    } else {
+      expect((await (await opened)(0))[0]![0]).toHaveLength(length);
+    }
   } finally {
     vi.unstubAllGlobals();
   }
