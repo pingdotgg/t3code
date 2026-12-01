@@ -1,6 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Schema from "effect/Schema";
+import * as AcpSchema from "effect-acp/schema";
 
 import { parseElicitationForm, withOptionalChoices } from "./elicitationForm.ts";
+
+const decodeElicitationSchema = Schema.decodeUnknownSync(AcpSchema.ElicitationSchema);
 
 describe("parseElicitationForm", () => {
   for (const type of ["string", "array"] as const) {
@@ -44,6 +48,37 @@ describe("parseElicitationForm", () => {
       },
     );
   }
+
+  it("keeps a titled choice whose value and title are both empty", () => {
+    const choices = [
+      { const: "", title: "" },
+      { const: "fast", title: "Fast" },
+    ];
+    const requestedSchema = decodeElicitationSchema({
+      type: "object",
+      required: ["mode", "tags"],
+      properties: {
+        mode: { type: "string", oneOf: choices },
+        tags: { type: "array", items: { anyOf: choices } },
+      },
+    });
+    const form = parseElicitationForm(requestedSchema, "Configure this run");
+    assert(form !== undefined);
+    assert.deepStrictEqual(
+      form.questions.map((question) => question.options.map(({ label, value }) => [label, value])),
+      [
+        [
+          ['""', ""],
+          ["Fast", "fast"],
+        ],
+        [
+          ['""', ""],
+          ["Fast", "fast"],
+        ],
+      ],
+    );
+    assert.deepStrictEqual(form.content({ mode: "", tags: [""] }), { mode: "", tags: [""] });
+  });
 
   it("asks each question once when a choice has a free-text companion field", () => {
     // OMP's ask dialog follows each choice `q<n>` with a free-text `q<n>__other` field.
