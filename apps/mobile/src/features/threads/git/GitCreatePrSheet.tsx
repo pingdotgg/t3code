@@ -115,10 +115,19 @@ export function GitCreatePrSheet(props: GitCreatePrSheetProps) {
           accessibilityLabel={gt("Cancel")}
         />
       }
+      footer={
+        <Button
+          label={submitLabel}
+          tone="primary"
+          fullWidth
+          disabled={!canSubmit}
+          onPress={() => void handleSubmit()}
+        />
+      }
+      avoidsKeyboard
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
-      automaticallyAdjustKeyboardInsets
-      contentContainerClassName="px-5 pt-4 gap-3"
+      contentContainerClassName="px-4 pt-4 pb-4 gap-3"
     >
       <TextInput
         accessibilityLabel={gt("Search labels")}
@@ -169,13 +178,6 @@ export function GitCreatePrSheet(props: GitCreatePrSheetProps) {
           </T>
         </Text>
       ) : null}
-      <Button
-        label={submitLabel}
-        tone="primary"
-        fullWidth
-        disabled={!canSubmit}
-        onPress={() => void handleSubmit()}
-      />
     </FitSheet>
   );
 }
