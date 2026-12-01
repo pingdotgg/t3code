@@ -10,7 +10,7 @@
 #
 # Adopting upstream changes writes files, so it is not part of this run. Run these by hand:
 #   node crates/conn-provider-codex/tools/capture-ts-events.mjs        # testdata/ts, testdata/cli
-#   node crates/conn-provider-acp/tools/capture-ts-events.mjs          # testdata/grok, antigravity
+#   node crates/conn-provider-acp/tools/capture-ts-events.mjs grok     # grok, kiro, fx or acpRegistry
 #   crates/conn-provider-claude/tools/capture-ts/run.sh                # Claude testdata
 #   node crates/conn-provider-codex/tools/gen-model-catalog.mjs        # src/model_catalog.json
 #   node crates/conn-provider-acp/tools/gen-model-catalog.mjs          # antigravity_catalog.json

@@ -154,8 +154,6 @@ describe("conn acp capture", () => {
     if (ONLY.length > 0 && !ONLY.includes(input.fixtureName)) return Effect.void;
     return capture(input);
   });
-});
-describe("conn acp scenarios", () => {
 __SCENARIO_TESTS__
 });
 `;

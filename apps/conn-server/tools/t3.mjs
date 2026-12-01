@@ -60,7 +60,16 @@ export function t3PackageImporter(fromPackage) {
   return (specifier) => import(NodeURL.pathToFileURL(require.resolve(specifier)).href);
 }
 
-if (process.argv[1] && import.meta.url === NodeURL.pathToFileURL(process.argv[1]).href) {
+function isEntryPoint() {
+  if (!process.argv[1]) return false;
+  try {
+    return NodeFS.realpathSync(NodeURL.fileURLToPath(import.meta.url)) === NodeFS.realpathSync(process.argv[1]);
+  } catch {
+    return import.meta.url === NodeURL.pathToFileURL(process.argv[1]).href;
+  }
+}
+
+if (isEntryPoint()) {
   try {
     console.log(t3Root());
   } catch (error) {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Writes the hand-made ACP scenarios in testdata/<flavor>-scenarios/ from recorded T3 test kit
-// transcripts in the Conn monorepo:
+// transcripts in the selected upstream checkout:
 //
 //   node crates/conn-provider-acp/tools/make-scenarios.mjs
 //
@@ -75,7 +75,7 @@ function turn(second, { n, text, wrapped, answer, extra = [] }) {
         {
           type: "text",
           text: wrapped
-            ? `<conn_instructions>\n<any>\n</conn_instructions>\n\n<user_request>\n${text}\n</user_request>`
+            ? `<t3_code_instructions>\n<any>\n</t3_code_instructions>\n\n<user_request>\n${text}\n</user_request>`
             : text,
         },
       ];

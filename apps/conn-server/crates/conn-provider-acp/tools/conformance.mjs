@@ -13,7 +13,7 @@
 //    runtime (`makeGrokAdapterV2` without a test runtime), `binaryPath` set to the stub. The
 //    file is deleted afterwards.
 // 2. Rust: `cargo run --example conformance` replays the same adapter calls into
-//    `AcpProvider`, with the same stub and transcript.
+//    `AcpProvider`, with the same stub and Conn's checked-in recording.
 // 3. The two stub logs are compared: argv, the environment the child got (relative to its
 //    parent's), every stdin line byte for byte (the workspace path written as <workspace>),
 //    and the order of the end of input and signals.
@@ -96,6 +96,7 @@ const plan = scenarios.map((name) => {
   const dir = NodePath.join(work, name);
   const golden = JSON.parse(NodeFS.readFileSync(NodePath.join(goldenDir, `${name}.json`), "utf8"));
   const transcript = NodePath.join(dir, "transcript.json");
+  const tsTranscript = NodePath.join(dir, "ts-transcript.json");
   NodeFS.mkdirSync(dir, { recursive: true });
   NodeFS.writeFileSync(transcript, JSON.stringify({ scenario: name, entries: golden.transcripts[0] }));
   const rustWorkspace = NodePath.join(dir, "workspace");
@@ -104,7 +105,8 @@ const plan = scenarios.map((name) => {
     name,
     dir,
     golden: NodePath.join(goldenDir, `${name}.json`),
-    tsBinary: wrapper(NodePath.join(dir, "ts"), transcript, golden.gates ?? []),
+    tsTranscript,
+    tsBinary: wrapper(NodePath.join(dir, "ts"), tsTranscript, golden.gates ?? []),
     binary: wrapper(NodePath.join(dir, "rust"), transcript, golden.gates ?? []),
     tsGateDir: NodePath.join(dir, "ts", "gates"),
     gateDir: NodePath.join(dir, "rust", "gates"),
@@ -160,9 +162,11 @@ const bridgeGates = (scenario: any, gate: any) => {
 
 const stubHarness = (scenario: any) => ({
   ...GrokOrchestratorReplayHarness,
-  makeProviderAdapterRegistryLayer: (_transcript: any, options?: any) =>
+  makeProviderAdapterRegistryLayer: (transcript: any, options?: any) =>
     ProviderAdapterRegistry.layerFromAdaptersEffect(
       Effect.gen(function* () {
+        // Upstream materializes its own prompt instructions into the replay transcript.
+        fs.writeFileSync(scenario.tsTranscript, JSON.stringify(transcript));
         const gate = options?.replayGate;
         bridgeGates(scenario, gate);
         // The /mcp scenario: every thread of this run has a T3 MCP session (thread ids
@@ -221,8 +225,6 @@ const runOne = (input: any) => {
 
 describe("conn acp conformance", () => {
   itRunsReplayFixtures("${FLAVOR}", runOne);
-});
-describe("conn acp conformance scenarios", () => {
 __SCENARIO_TESTS__
 });
 `;
@@ -329,7 +331,8 @@ for (const scenario of plan) {
   const outcome = NodeFS.existsSync(NodePath.join(scenario.dir, "ts-outcome.txt"))
     ? NodeFS.readFileSync(NodePath.join(scenario.dir, "ts-outcome.txt"), "utf8")
     : "not run";
-  if (ts.length === 0) problems.push(`the T3 side recorded nothing (T3 outcome: ${outcome.slice(0, 300)})`);
+  if (outcome !== "passed") problems.push(`T3 fixture: ${outcome.slice(0, 300)}`);
+  if (ts.length === 0) problems.push("the T3 side recorded nothing");
   if (rust.length === 0) problems.push("the Rust side recorded nothing");
   const starts = (log) => log.filter((e) => e.kind === "start");
   const [tsStarts, rustStarts] = [starts(ts), starts(rust)];
@@ -343,17 +346,6 @@ for (const scenario of plan) {
     }
     const tsEnv = JSON.parse(JSON.stringify(envDelta(a.env, tsParent)).replaceAll(a.cwd, "<workspace>"));
     const rustEnv = JSON.parse(JSON.stringify(envDelta(b.env, rustParent)).replaceAll(b.cwd, "<workspace>"));
-    // The embedded TypeScript adapter predates 16acd718's per-thread ACP bridge
-    // environment. Derive those expected fields from the scenario that issued
-    // the credentials, then compare the complete child environment.
-    if (scenario.mcp !== null) {
-      const golden = JSON.parse(NodeFS.readFileSync(scenario.golden, "utf8"));
-      const open = golden.calls.find((c) => c.method === "openSession");
-      tsEnv.T3CODE_THREAD_ID = open.input.threadId;
-      tsEnv.T3_ACP_MCP_ENDPOINT = scenario.mcp.endpoint;
-      tsEnv.T3_ACP_MCP_AUTHORIZATION = scenario.mcp.authorization;
-      tsEnv.T3_ACP_MCP_NODE = "/conn-server";
-    }
     const sortedEnv = (env) => JSON.stringify(Object.entries(env).toSorted(([a], [b]) => a.localeCompare(b)));
     if (sortedEnv(tsEnv) !== sortedEnv(rustEnv)) {
       problems.push(`environment of process ${i}: T3 adds ${JSON.stringify(tsEnv)}, Rust adds ${JSON.stringify(rustEnv)}`);
