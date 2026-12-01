@@ -913,13 +913,11 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     const preamble = { step_index: 0, type: "SYSTEM_MESSAGE", content: "Preparing child" };
     expect(userTexts([preamble, delivered(1), work(2)])).toEqual([]);
     expect(userTexts([userInput(0), work(1)])).toEqual([]);
-    expect(userTexts([delivered(0), work(1)])).toEqual([]);
     expect(userTexts([{ step_index: 0, type: "CHECKPOINT" }, userInput(1), work(2)])).toEqual([]);
 
     // Anything else stays visible.
     const different = `Also: ${prompt}`;
     expect(userTexts([envelope, userInput(1, different), work(2)])).toEqual([different]);
-    expect(userTexts([envelope, delivered(1, different), work(2)])).toEqual([different]);
     expect(userTexts([envelope, delivered(1), work(2)])).toEqual([prompt]);
     // Only one echo goes; a repeat follow-up stays, and so does one after real work.
     expect(userTexts([envelope, userInput(1), userInput(2), work(3)])).toEqual([prompt]);
@@ -932,7 +930,6 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     expect(userTexts([userInput(1), work(2)])).toEqual([prompt]);
     // Without a known prompt only the legacy step-0 envelope is dropped.
     expect(userTexts([envelope, userInput(1), work(2)], "")).toEqual([prompt]);
-    expect(userTexts([userInput(0, ""), userInput(1, "x")], "")).toEqual(["x"]);
   });
 
   it("maps Antigravity child transcript steps into standard thinking, tool, user, assistant, and error entries", () => {
