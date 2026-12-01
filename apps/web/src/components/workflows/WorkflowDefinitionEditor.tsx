@@ -15,7 +15,7 @@ import { createPortal } from "react-dom";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useTheme } from "../../hooks/useTheme";
-import { resolveDiffThemeName } from "../../lib/diffRendering";
+import { useDiffThemeName } from "../../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
 import { isMacPlatform } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
@@ -114,6 +114,7 @@ function Surface({
   readonly actions: HTMLElement | null;
 }) {
   const { resolvedTheme } = useTheme();
+  const diffThemeName = useDiffThemeName(resolvedTheme);
   const gt = useGT();
   const canSave = useAtomValue(
     serverEnvironment.saveWorkflowDefinition.permissionAtom(environmentId),
@@ -330,7 +331,7 @@ function Surface({
             options={{
               disableFileHeader: true,
               overflow: "scroll",
-              theme: resolveDiffThemeName(resolvedTheme),
+              theme: diffThemeName,
               preferredHighlighter: PREFERRED_HIGHLIGHTER,
               themeType: resolvedTheme,
               onPostRender: (_container, instance, phase) => onPostRender(instance.file, phase),
