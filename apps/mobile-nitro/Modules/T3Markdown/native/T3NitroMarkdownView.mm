@@ -24,6 +24,7 @@
 #import "StreamingMarkdownFilter.h"
 #import "StyleConfig.h"
 #import "TableContainerView.h"
+#import <React/RCTUtils.h>
 #import <os/signpost.h>
 #include <vector>
 
@@ -320,7 +321,9 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
     styles = [NSCache new];
     styles.countLimit = 16;
   });
-  T3MarkdownStyle *cached = [styles objectForKey:json];
+  CGFloat fontScale = RCTFontSizeMultiplier();
+  NSString *cacheKey = [NSString stringWithFormat:@"%.4f\x1F%@", fontScale, json];
+  T3MarkdownStyle *cached = [styles objectForKey:cacheKey];
   if (cached != nil) {
     return cached;
   }
@@ -330,6 +333,7 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
   }
   T3MarkdownStyle *result = [[T3MarkdownStyle alloc] init];
   StyleConfig *config = [[StyleConfig alloc] init];
+  [config setFontScaleMultiplier:fontScale];
   NSMutableDictionary<NSString *, NSString *> *labels = [NSMutableDictionary dictionary];
   [style enumerateKeysAndObjectsUsingBlock:^(NSString *key, id value, BOOL *stop) {
     if ([key isEqualToString:@"codeBlockSyntaxColors"]) {
@@ -387,7 +391,7 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
   result.labels = labels;
   result.linkConfigs = [NSCache new];
   result.linkConfigs.countLimit = 64;
-  [styles setObject:result forKey:json];
+  [styles setObject:result forKey:cacheKey];
   return result;
 }
 
@@ -430,6 +434,7 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
 @implementation T3NitroMarkdownView {
   ENRMMarkdownParser *_parser;
   ENRMMd4cFlags *_flags;
+  NSString *_styleJSON;
   T3MarkdownStyle *_style;
   NSString *_linksJSON;
   StyleConfig *_config;
@@ -459,6 +464,7 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
 }
 
 static void *kT3MarkdownGeometryContext = &kT3MarkdownGeometryContext;
+static CGFloat sLastMeasuredWidth = 0;
 
 static NSString *T3DocumentCacheKey(NSString *markdown, NSString *linksJSON)
 {
@@ -504,13 +510,52 @@ static void T3SyncTextSegmentViewport(EnrichedMarkdownInternalText *text, ENRMVi
   }
 }
 
-static void T3UpdateNestedTextViewports(UIView *view, ENRMVisibleArea *area, BOOL forceLayout, BOOL refresh)
+static void T3SyncCodeBlockViewport(ENRMCodeBlockContainerView *codeBlock, ENRMVisibleArea *area, BOOL forceLayout)
 {
+  BOOL needsLayout = forceLayout;
+  if (!needsLayout && codeBlock.bounds.size.width > 0) {
+    for (UIView *subview in codeBlock.subviews) {
+      if ([subview isKindOfClass:[UIScrollView class]]) {
+        if (subview.bounds.size.width <= 0) {
+          needsLayout = YES;
+        }
+        break;
+      }
+    }
+  }
+  if (needsLayout) {
+    [codeBlock setNeedsLayout];
+    [codeBlock layoutIfNeeded];
+    for (UIView *subview in codeBlock.subviews) {
+      if ([subview isKindOfClass:[UIScrollView class]]) {
+        for (UIView *content in subview.subviews) {
+          [content setNeedsLayout];
+          [content layoutIfNeeded];
+        }
+        break;
+      }
+    }
+  }
+  [codeBlock updateViewportInVisibleArea:area];
+}
+
+static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL forceLayout, BOOL refresh)
+{
+  if ([view isKindOfClass:[ENRMCodeBlockContainerView class]]) {
+    T3SyncCodeBlockViewport((ENRMCodeBlockContainerView *)view, area, forceLayout);
+    return;
+  }
+  if (forceLayout && [view isKindOfClass:[ENRMBlockquoteContainerView class]]) {
+    [view setNeedsLayout];
+    [view layoutIfNeeded];
+  }
   for (UIView *subview in view.subviews) {
     if ([subview isKindOfClass:[EnrichedMarkdownInternalText class]]) {
       T3SyncTextSegmentViewport((EnrichedMarkdownInternalText *)subview, area, forceLayout, refresh);
+    } else if ([subview isKindOfClass:[ENRMCodeBlockContainerView class]]) {
+      T3SyncCodeBlockViewport((ENRMCodeBlockContainerView *)subview, area, forceLayout);
     } else if (![subview isKindOfClass:[UITextView class]]) {
-      T3UpdateNestedTextViewports(subview, area, forceLayout, refresh);
+      T3UpdateNestedViewports(subview, area, forceLayout, refresh);
     }
   }
 }
@@ -541,8 +586,24 @@ static void T3UpdateNestedTextViewports(UIView *view, ENRMVisibleArea *area, BOO
                            : NSWritingDirectionLeftToRight;
     self.backgroundColor = UIColor.clearColor;
     [self configureRegistry];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(contentSizeCategoryDidChange:)
+                                                 name:UIContentSizeCategoryDidChangeNotification
+                                               object:nil];
   }
   return self;
+}
+
+- (void)contentSizeCategoryDidChange:(NSNotification *)notification
+{
+  if (_styleJSON.length == 0) {
+    return;
+  }
+  T3MarkdownStyle *previous = _style;
+  [self applyStyleJSON:_styleJSON];
+  if (_style != previous && self.onContentSizeInvalidated) {
+    self.onContentSizeInvalidated();
+  }
 }
 
 - (void)attachSegmentView:(UIView *)view
@@ -573,6 +634,7 @@ static void T3UpdateNestedTextViewports(UIView *view, ENRMVisibleArea *area, BOO
     codeBlock.onCopyPress = ^(NSString *code, NSString *language) {
       UIPasteboard.generalPasteboard.string = code;
     };
+    [codeBlock updateViewportInVisibleArea:_visibleArea];
   } else if ([view isKindOfClass:[ENRMBlockquoteContainerView class]]) {
     ENRMBlockquoteContainerView *quote = (ENRMBlockquoteContainerView *)view;
     if (quote.config != _config) {
@@ -656,6 +718,11 @@ static void T3UpdateNestedTextViewports(UIView *view, ENRMVisibleArea *area, BOO
                               view = [[EnrichedMarkdownInternalText alloc] initWithConfig:strongSelf->_config];
                             }
                             [strongSelf attachSegmentView:view];
+                            CGFloat preparedWidth =
+                                strongSelf.bounds.size.width > 0 ? strongSelf.bounds.size.width : sLastMeasuredWidth;
+                            if (preparedWidth > 0) {
+                              [view prepareForWidth:preparedWidth];
+                            }
                             [strongSelf configureTextView:view withResult:segment.textResult];
                             return view;
                           }
@@ -746,6 +813,11 @@ static void T3UpdateNestedTextViewports(UIView *view, ENRMVisibleArea *area, BOO
                               view.lineBreakStrategy = NSLineBreakStrategyNone;
                             }
                             [strongSelf attachSegmentView:view];
+                            CGFloat preparedWidth =
+                                strongSelf.bounds.size.width > 0 ? strongSelf.bounds.size.width : sLastMeasuredWidth;
+                            if (preparedWidth > 0) {
+                              view.preparedOuterWidth = preparedWidth;
+                            }
                             [view applyBlockquoteNode:segment.blockquoteSegment.blockquoteNode
                                       taskIndexOffset:segment.blockquoteSegment.taskIndexOffset];
                             return view;
@@ -942,6 +1014,7 @@ static void T3UpdateNestedTextViewports(UIView *view, ENRMVisibleArea *area, BOO
 
 - (void)applyStyleJSON:(NSString *)json
 {
+  _styleJSON = [json copy];
   T3MarkdownStyle *style = [T3MarkdownStyle styleForJSON:json];
   if (style == nil || style == _style) {
     return;
@@ -1136,8 +1209,6 @@ static void T3UpdateNestedTextViewports(UIView *view, ENRMVisibleArea *area, BOO
 
 #pragma mark - Layout
 
-static CGFloat sLastMeasuredWidth = 0;
-
 /** Stacks the segments the way EnrichedMarkdown's computeSegmentLayoutForWidth does. */
 - (CGFloat)measureSegmentsForWidth:(CGFloat)width
 {
@@ -1254,6 +1325,7 @@ static CGFloat sLastMeasuredWidth = 0;
 
 - (void)dealloc
 {
+  [[NSNotificationCenter defaultCenter] removeObserver:self];
   for (CALayer *layer in _observedLayers) {
     [layer removeObserver:self forKeyPath:@"position" context:kT3MarkdownGeometryContext];
     [layer removeObserver:self forKeyPath:@"bounds" context:kT3MarkdownGeometryContext];
@@ -1356,8 +1428,10 @@ static CGFloat sLastMeasuredWidth = 0;
   for (UIView *segment in _segmentViews) {
     if ([segment isKindOfClass:[EnrichedMarkdownInternalText class]]) {
       T3SyncTextSegmentViewport((EnrichedMarkdownInternalText *)segment, _visibleArea, forceLayout, NO);
+    } else if ([segment isKindOfClass:[ENRMCodeBlockContainerView class]]) {
+      T3SyncCodeBlockViewport((ENRMCodeBlockContainerView *)segment, _visibleArea, forceLayout);
     } else {
-      T3UpdateNestedTextViewports(segment, _visibleArea, forceLayout, NO);
+      T3UpdateNestedViewports(segment, _visibleArea, forceLayout, NO);
     }
   }
 }
@@ -1382,8 +1456,10 @@ static CGFloat sLastMeasuredWidth = 0;
   for (UIView *segment in _segmentViews) {
     if ([segment isKindOfClass:[EnrichedMarkdownInternalText class]]) {
       T3SyncTextSegmentViewport((EnrichedMarkdownInternalText *)segment, _visibleArea, forceLayout, YES);
+    } else if ([segment isKindOfClass:[ENRMCodeBlockContainerView class]]) {
+      T3SyncCodeBlockViewport((ENRMCodeBlockContainerView *)segment, _visibleArea, forceLayout);
     } else {
-      T3UpdateNestedTextViewports(segment, _visibleArea, forceLayout, YES);
+      T3UpdateNestedViewports(segment, _visibleArea, forceLayout, YES);
     }
   }
 }
@@ -1600,6 +1676,9 @@ static void T3RunIdleWarmStep(void)
       textView.lastElementMarginBottom = segment.textResult.lastElementMarginBottom;
       textView.accessibilityInfo = segment.textResult.accessibilityInfo;
       textView.textView.selectable = YES;
+      if (width > 0) {
+        [textView prepareForWidth:width];
+      }
       [textView applyAttributedText:segment.textResult.attributedText context:segment.textResult.context];
       textView.renderedRevision = segment.textResult.revision;
       view = textView;
@@ -1641,6 +1720,7 @@ static void T3RunIdleWarmStep(void)
         quoteView.allowFontScaling = YES;
         quoteView.lineBreakStrategy = NSLineBreakStrategyNone;
       }
+      quoteView.preparedOuterWidth = width;
       [quoteView applyBlockquoteNode:segment.blockquoteSegment.blockquoteNode
                      taskIndexOffset:segment.blockquoteSegment.taskIndexOffset];
       view = quoteView;

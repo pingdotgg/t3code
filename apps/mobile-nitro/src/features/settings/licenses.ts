@@ -40,7 +40,7 @@ export const NITRO_LICENSES: ReadonlyArray<LicenseEntry> = [
   },
   {
     name: "react-native-enriched-markdown (T3 fork, native renderer only)",
-    version: "1.2.0-t3.19",
+    version: "1.2.0-t3.20",
     license: "MIT",
     source: "https://github.com/juliusmarminge/enriched-markdown",
   },

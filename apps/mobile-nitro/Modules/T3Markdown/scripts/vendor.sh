@@ -6,7 +6,7 @@
 # does not have.
 set -euo pipefail
 module="$(cd "$(dirname "$0")/.." && pwd)"
-tarball="$module/../../../mobile/deps/react-native-enriched-markdown-1.2.0-t3.19-9a8bc858.tgz"
+tarball="$module/../../../mobile/deps/react-native-enriched-markdown-1.2.0-t3.20-f4d92161.tgz"
 destination="$module/vendor/enrm"
 stamp="$destination/.tarball"
 icons="$module/../../../mobile/assets"
