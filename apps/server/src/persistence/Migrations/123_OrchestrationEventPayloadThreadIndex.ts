@@ -7,5 +7,12 @@ export default Effect.gen(function* () {
   yield* sql`
     CREATE INDEX idx_orchestration_events_payload_thread_sequence
     ON orchestration_events(json_extract(payload_json, '$.threadId'), sequence)
+    WHERE json_valid(payload_json)
+  `;
+  // Readers can report incomplete history without scanning the excluded payloads.
+  yield* sql`
+    CREATE INDEX idx_orchestration_events_invalid_payload_sequence
+    ON orchestration_events(sequence)
+    WHERE NOT json_valid(payload_json)
   `;
 });

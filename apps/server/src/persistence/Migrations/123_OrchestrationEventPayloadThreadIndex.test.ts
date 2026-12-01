@@ -1,12 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { runMigrations } from "../Migrations.ts";
 
 const indexName = "idx_orchestration_events_payload_thread_sequence";
+const invalidIndexName = "idx_orchestration_events_invalid_payload_sequence";
 const expectedMigration = [[123, "OrchestrationEventPayloadThreadIndex"] as const];
 const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
 
@@ -33,6 +33,7 @@ const page = Effect.fnUntraced(function* (cursor: number) {
     SELECT sequence, event_id
     FROM orchestration_events
     WHERE sequence > ${cursor}
+      AND json_valid(payload_json)
       AND json_extract(payload_json, '$.threadId') = 'target'
       AND event_type = 'run.updated'
     ORDER BY sequence ASC LIMIT 1
@@ -54,7 +55,8 @@ describe("123_OrchestrationEventPayloadThreadIndex", () => {
       const plan = yield* sql<{ readonly detail: string }>`
         EXPLAIN QUERY PLAN SELECT sequence, event_id
         FROM orchestration_events
-        WHERE sequence > 0 AND json_extract(payload_json, '$.threadId') = 'target'
+        WHERE sequence > 0 AND json_valid(payload_json)
+          AND json_extract(payload_json, '$.threadId') = 'target'
         ORDER BY sequence ASC LIMIT 1
       `;
       assert.isTrue(plan.some(({ detail }) => detail.includes(indexName)));
@@ -66,22 +68,49 @@ describe("123_OrchestrationEventPayloadThreadIndex", () => {
     }).pipe(Effect.provide(sqlite)),
   );
 
-  it.effect("rolls back the index and migration ledger if old JSON cannot be indexed", () =>
+  it.effect("upgrades a malformed store and keeps excluded events discoverable", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 122 });
+      yield* insertEvent("valid", "different-stream", '{"threadId":"target"}');
       yield* insertEvent("bad", "bad-stream", "{malformed");
+      const [first] = yield* page(0);
+      assert.isDefined(first);
+      assert.equal(first.event_id, "valid");
 
-      assert.isTrue(Exit.isFailure(yield* Effect.exit(runMigrations())));
-      assert.deepEqual(yield* sql`SELECT name FROM sqlite_schema WHERE name = ${indexName}`, []);
-      assert.deepEqual(
-        yield* sql`SELECT migration_id FROM effect_sql_migrations WHERE migration_id = 123`,
-        [],
-      );
-      assert.deepEqual(
-        yield* sql`SELECT payload_json FROM orchestration_events WHERE event_id = 'bad'`,
-        [{ payload_json: "{malformed" }],
-      );
+      assert.deepEqual(yield* runMigrations(), expectedMigration);
+      const coverage = (cursor: number) => sql<{ readonly invalid: number }>`
+        SELECT EXISTS (
+          SELECT 1 FROM orchestration_events
+          WHERE sequence > ${cursor} AND NOT json_valid(payload_json)
+        ) AS invalid
+      `;
+      const plan = yield* sql<{ readonly detail: string }>`
+        EXPLAIN QUERY PLAN SELECT EXISTS(
+          SELECT 1 FROM orchestration_events WHERE sequence > 0 AND NOT json_valid(payload_json)
+        )
+      `;
+      assert.isTrue(plan.some(({ detail }) => detail.includes(invalidIndexName)));
+      assert.deepEqual(yield* coverage(0), [{ invalid: 1 }]);
+      const [bad] = yield* sql<{ readonly sequence: number; readonly payload_json: string }>`
+        SELECT sequence, payload_json FROM orchestration_events WHERE event_id = 'bad'
+      `;
+      assert.isDefined(bad);
+      assert.equal(bad.payload_json, "{malformed");
+      assert.deepEqual(yield* coverage(bad.sequence), [{ invalid: 0 }]);
+      assert.deepEqual(yield* page(0), [first]);
+      assert.deepEqual(yield* page(first.sequence), []);
+
+      // If native maintenance repairs a payload, both indexes reflect it.
+      yield* sql`
+        UPDATE orchestration_events SET payload_json = '{"threadId":"target"}'
+        WHERE event_id = 'bad'
+      `;
+      assert.deepEqual(yield* coverage(0), [{ invalid: 0 }]);
+      assert.equal((yield* page(first.sequence))[0]?.event_id, "bad");
+      yield* insertEvent("later-bad", "other-stream", "{malformed-again");
+      assert.deepEqual(yield* coverage(bad.sequence), [{ invalid: 1 }]);
+      assert.deepEqual(yield* runMigrations(), []);
     }).pipe(Effect.provide(sqlite)),
   );
 });
