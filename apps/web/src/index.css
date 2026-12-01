@@ -909,7 +909,32 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     }
   }
 
-  :is(html[data-theme-id="t3-chat"], html[data-theme-id="ocean"], html[data-theme-id="iris"]) {
+  html[data-theme-id="labservant"] {
+    --stage-art-top: oklch(0.801045 0.07617 215.315);
+    --stage-art-mid: oklch(0.628122 0.101258 221.611);
+    --stage-art-bottom: oklch(0.459038 0.069979 229.278);
+    --stage-art-highlight: oklch(0.977927 0.010656 204.126);
+    --stage-art-secondary: oklch(0.696786 0.099195 218.817);
+    --stage-art-tertiary: oklch(0.629275 0.212357 27.28);
+    --stage-art-line: oklch(0.939083 0.026136 211.626);
+
+    @variant dark {
+      --stage-art-top: oklch(0.580396 0.09187 203.594);
+      --stage-art-mid: oklch(0.459038 0.069979 229.278);
+      --stage-art-bottom: oklch(0.276693 0.039674 236.228);
+      --stage-art-highlight: oklch(0.939083 0.026136 211.626);
+      --stage-art-secondary: oklch(0.696786 0.099195 218.817);
+      --stage-art-tertiary: oklch(0.629275 0.212357 27.28);
+      --stage-art-line: oklch(0.882514 0.046725 213.435);
+    }
+  }
+
+  :is(
+    html[data-theme-id="t3-chat"],
+    html[data-theme-id="ocean"],
+    html[data-theme-id="iris"],
+    html[data-theme-id="labservant"]
+  ) {
     --stage-night-top: color-mix(in oklch, var(--stage-art-top) 38%, var(--stage-night-base-top));
     --stage-night-mid: color-mix(in oklch, var(--stage-art-mid) 38%, var(--stage-night-base-mid));
     --stage-night-bottom: color-mix(
@@ -936,7 +961,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     html[data-theme-id="grove"],
     html[data-theme-id="ocean"],
     html[data-theme-id="ember"],
-    html[data-theme-id="iris"]
+    html[data-theme-id="iris"],
+    html[data-theme-id="labservant"]
   ) {
     --stage-art-celeste-highlight: var(--stage-art-highlight);
     --stage-art-celeste-secondary: var(--stage-art-secondary);
