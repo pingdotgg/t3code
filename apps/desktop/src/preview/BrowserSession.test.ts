@@ -473,6 +473,26 @@ describe("BrowserSession", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("lets a page read a file the user picked", () =>
+    Effect.gen(function* () {
+      const browserSessions = yield* BrowserSession.BrowserSession;
+      const partition = yield* browserSessions.getPartition("scope-a");
+      yield* browserSessions.getSession("scope-a");
+
+      const checkHandler = sessions.get(partition)?.setPermissionCheckHandler.mock.calls[0]?.[0];
+      assert.isFunction(checkHandler);
+
+      // Electron 44 asks the check handler for every File System Access grant, even for a picked file.
+      assert.isTrue(
+        checkHandler(null, "fileSystem", "http://127.0.0.1:8000", {
+          filePath: "/tmp/picked.txt",
+          isDirectory: false,
+          fileAccessType: "readable",
+        }) as boolean,
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("opens custom-scheme links externally only after the user confirms", () =>
     Effect.gen(function* () {
       const browserSessions = yield* BrowserSession.BrowserSession;
