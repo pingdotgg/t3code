@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -65,6 +66,18 @@ const ROUTE_CHECK_TIMEOUT_MS = 2_500;
 // wait the full probe timeout for a LAN the device has already left. A route
 // that misses it connects over relay, then upgrades with a second reconnect.
 const ROUTE_CHECK_HEAD_START_MS = 500;
+
+/** The host answered a header-authorized upgrade with a refusal, not a network failure. */
+const isUpgradeRefusal = (prepared: PreparedConnection, error: ConnectionAttemptError) =>
+  prepared.socketHeaders !== undefined &&
+  error._tag === "ConnectionTransientError" &&
+  (error.httpStatus === 401 || error.httpStatus === 403);
+
+const socketCredential = (prepared: PreparedConnection) => {
+  const authorization = prepared.httpAuthorization;
+  if (authorization === null) return null;
+  return authorization._tag === "Bearer" ? authorization.token : authorization.accessToken;
+};
 
 export class ConnectionDriver extends Context.Service<
   ConnectionDriver,
@@ -267,16 +280,42 @@ export const make = Effect.gen(function* () {
       "connection.route.count": connectionRoutes(entry).length,
     });
     yield* reportProgress({ stage: "preparing" });
+    // Each socket gets its own scope, so a refused one closes before the ticket retry.
+    const openRoute = Effect.fnUntraced(function* (route: ConnectionRoute) {
+      yield* reportProgress({ stage: "preparing" });
+      const prepared = yield* resolver.prepare(routeEntry(entry, route));
+      yield* reportProgress({ stage: "opening", prepared });
+      const socketScope = yield* Scope.fork(yield* Scope.Scope);
+      const opened = yield* Effect.gen(function* () {
+        const session = yield* sessions.connect(prepared);
+        yield* reportProgress({ stage: "synchronizing", prepared, session });
+        yield* session.ready;
+        return session;
+      }).pipe(Scope.provide(socketScope), Effect.result);
+      if (Result.isFailure(opened)) yield* Scope.close(socketScope, Exit.void);
+      return { prepared, opened };
+    });
     return yield* connectOverRoutes(
       entry,
       (route) => checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
-        yield* reportProgress({ stage: "preparing" });
-        const prepared = yield* resolver.prepare(routeEntry(entry, route));
-        yield* reportProgress({ stage: "opening", prepared });
-        const session = yield* sessions.connect(prepared);
-        yield* reportProgress({ stage: "synchronizing", prepared, session });
-        yield* session.ready;
+        let { prepared, opened } = yield* openRoute(route);
+        // A proxy that drops upgrade headers refuses a credential its ticket would carry.
+        // The ticket retry also renews a credential the host refused for itself.
+        if (Result.isFailure(opened) && isUpgradeRefusal(prepared, opened.failure)) {
+          const refused = prepared;
+          yield* remote.setUpgradeHeadersRefused(refused.httpBaseUrl, true);
+          ({ prepared, opened } = yield* openRoute(route));
+          // Only the same credential accepted by ticket shows the headers were the problem.
+          if (
+            Result.isFailure(opened) ||
+            socketCredential(prepared) !== socketCredential(refused)
+          ) {
+            yield* remote.setUpgradeHeadersRefused(refused.httpBaseUrl, false);
+          }
+        }
+        if (Result.isFailure(opened)) return yield* opened.failure;
+        const session = opened.success;
         // The server closes a socket when its session expires, unless the same key renewed it.
         if (prepared.httpAuthorization?._tag === "Dpop") {
           yield* remote

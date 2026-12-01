@@ -36,7 +36,93 @@ const ENTRY: ConnectionCatalogEntry = {
   alternateRoutes: [{ target: sshTarget("ssh-second"), profile: Option.none() }],
 };
 
+const HOST = "https://host.example.test";
+
+/** Connects one route whose host refuses upgrade headers and takes tickets. */
+const connectBehindHeaderStrippingHost = Effect.fn("TestDriver.connectBehindHeaderStrippingHost")(
+  function* (tokens: ReadonlyArray<string>) {
+    const refusing = new Set<string>();
+    const opened: Array<PreparedConnection> = [];
+    const driver = yield* ConnectionDriver.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(ConnectionResolver.ConnectionResolver)({
+            prepare: (entry) =>
+              Effect.sync(() => {
+                const token = tokens[Math.min(opened.length, tokens.length - 1)]!;
+                return {
+                  environmentId: entry.target.environmentId,
+                  label: entry.target.label,
+                  httpBaseUrl: HOST,
+                  socketUrl: "wss://host.example.test/ws",
+                  ...(refusing.has(HOST)
+                    ? {}
+                    : { socketHeaders: { authorization: `Bearer ${token}` } }),
+                  httpAuthorization: { _tag: "Bearer", token },
+                  target: entry.target,
+                } satisfies PreparedConnection;
+              }),
+          }),
+          Layer.mock(RpcSession.RpcSessionFactory)({
+            connect: (prepared) =>
+              Effect.sync(() => {
+                opened.push(prepared);
+                return {
+                  ...({} as RpcSession.RpcSession),
+                  ready:
+                    prepared.socketHeaders === undefined
+                      ? Effect.void
+                      : Effect.fail(
+                          new ConnectionTransientError({
+                            reason: "transport",
+                            detail: "Upgrade refused.",
+                            httpStatus: 401,
+                          }),
+                        ),
+                };
+              }),
+          }),
+          Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({
+            setUpgradeHeadersRefused: (host, refused) =>
+              Effect.sync(() => {
+                if (refused) refusing.add(host);
+                else refusing.delete(host);
+              }),
+          }),
+          FetchHttpClient.layer,
+        ),
+      ),
+    );
+    const lease = yield* driver
+      .connect(
+        { target: sshTarget("only"), profile: Option.none(), enabled: true },
+        () => Effect.void,
+      )
+      .pipe(Effect.scoped);
+    return { lease, opened, refusing };
+  },
+);
+
 describe("ConnectionDriver", () => {
+  it.effect("retries a refused header upgrade with a ticket and keeps tickets for that host", () =>
+    Effect.gen(function* () {
+      const { lease, opened, refusing } = yield* connectBehindHeaderStrippingHost(["token"]);
+
+      expect(opened.map((prepared) => prepared.socketHeaders !== undefined)).toEqual([true, false]);
+      expect(lease.prepared.socketHeaders).toBeUndefined();
+      expect([...refusing]).toEqual([HOST]);
+    }),
+  );
+
+  it.effect("goes back to header upgrades when the ticket retry renewed the credential", () =>
+    Effect.gen(function* () {
+      const { lease, refusing } = yield* connectBehindHeaderStrippingHost(["revoked", "renewed"]);
+
+      expect(lease.prepared.httpAuthorization).toEqual({ _tag: "Bearer", token: "renewed" });
+      expect(refusing.size).toBe(0);
+    }),
+  );
+
   it.effect("reports preparing before each route it prepares", () =>
     Effect.gen(function* () {
       const stages = yield* Ref.make<ReadonlyArray<string>>([]);

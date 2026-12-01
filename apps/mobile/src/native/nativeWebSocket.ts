@@ -1,3 +1,40 @@
+import {
+  WebSocketUpgradeHeaders,
+  type WebSocketWithUpgradeStatus,
+} from "@t3tools/client-runtime/rpc";
+import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
 
-export const layer = Socket.layerWebSocketConstructorGlobal;
+// OkHttp names the status of a refused upgrade only in the failure message,
+// which React Native passes on as the close reason.
+const REFUSED_UPGRADE = /^Expected HTTP 101 response but was '(\d{3})/;
+
+/** React Native's WebSocket, unlike a browser's, takes upgrade headers as a third argument. */
+const ReactNativeWebSocket: new (
+  url: string,
+  protocols: string | Array<string> | undefined,
+  options: { readonly headers: Record<string, string> },
+) => WebSocket = WebSocket;
+
+function openWithHeaders(
+  url: string,
+  options: Socket.WebSocketClientOptions,
+): WebSocketWithUpgradeStatus {
+  const socket = new ReactNativeWebSocket(url, options.protocols, {
+    headers: { ...options.headers },
+  });
+  let upgradeStatus: number | undefined;
+  socket.addEventListener("close", (event) => {
+    const status = REFUSED_UPGRADE.exec(event.reason ?? "")?.[1];
+    if (status !== undefined) upgradeStatus = Number(status);
+  });
+  return Object.defineProperty(socket, "upgradeStatus", { get: () => upgradeStatus });
+}
+
+export const layer: Layer.Layer<Socket.WebSocketConstructor> = Layer.succeed(
+  Socket.WebSocketConstructor,
+  (url, options) =>
+    options === undefined || typeof options === "string" || Array.isArray(options)
+      ? new WebSocket(url, options)
+      : openWithHeaders(url, options),
+).pipe(Layer.merge(Layer.succeed(WebSocketUpgradeHeaders, true)));

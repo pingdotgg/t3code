@@ -53,6 +53,25 @@ import { recordServerClock } from "../clock.ts";
 
 const SOCKET_OPEN_TIMEOUT = "15 seconds";
 
+/**
+ * Whether this platform's WebSocket can send headers on the upgrade. A browser's
+ * cannot, so it authenticates with a ticket in the socket URL instead.
+ */
+export class WebSocketUpgradeHeaders extends Context.Reference<boolean>(
+  "@t3tools/client-runtime/rpc/session/WebSocketUpgradeHeaders",
+  { defaultValue: () => false },
+) {}
+
+/** A platform socket that keeps the HTTP status of a refused upgrade, which a browser's hides. */
+export interface WebSocketWithUpgradeStatus extends Socket.WebSocketLike {
+  readonly upgradeStatus?: number | undefined;
+}
+
+const upgradeStatusOf = (socket: Socket.WebSocketLike | undefined) =>
+  socket !== undefined && "upgradeStatus" in socket && typeof socket.upgradeStatus === "number"
+    ? socket.upgradeStatus
+    : undefined;
+
 export interface RpcSession {
   readonly client: WsRpcProtocolClient;
   readonly initialConfig: Effect.Effect<ServerConfig, ConnectionAttemptError>;
@@ -217,6 +236,16 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     const connected = yield* Deferred.make<void>();
     const disconnected = yield* Deferred.make<never, ConnectionTransientError>();
     let pingTimedOut = false;
+    let socket: Socket.WebSocketLike | undefined;
+    // Only a header-authorized upgrade reports its status: the driver retries a refused one
+    // with a ticket. A refused ticket stays a plain transport failure, as on the web.
+    const refusedUpgrade = () => {
+      const httpStatus =
+        connection.socketHeaders === undefined || Deferred.isDoneUnsafe(connected)
+          ? undefined
+          : upgradeStatusOf(socket);
+      return httpStatus === undefined ? {} : { httpStatus };
+    };
     const socketFailure = () =>
       new ConnectionTransientErrorClass({
         reason: "transport",
@@ -240,6 +269,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
               )
             : translatableDetail(msg("{host} disconnected.", { host: connection.label }))),
         ...socketFailureLocation(via),
+        ...refusedUpgrade(),
       });
     const mapRpcError = (error: Parameters<typeof mapSessionRpcError>[0]) =>
       mapSessionRpcError(error, via, socketFailure);
@@ -254,12 +284,13 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     let inboundFrames = 0;
     let awaitingReply = false;
     const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
-      const socket = webSocketConstructor(url, options);
-      socket.addEventListener("message", () => {
+      const opened = webSocketConstructor(url, options);
+      socket = opened;
+      opened.addEventListener("message", () => {
         inboundFrames += 1;
         awaitingReply = false;
       });
-      return socket;
+      return opened;
     };
     const socketUrl = new URL(connection.socketUrl);
     socketUrl.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
@@ -270,6 +301,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       Layer.provide(
         Socket.layerWebSocket(socketUrl.toString(), {
           openTimeout: SOCKET_OPEN_TIMEOUT,
+          ...(connection.socketHeaders === undefined ? {} : { headers: connection.socketHeaders }),
         }),
       ),
       Layer.provide(Layer.succeed(Socket.WebSocketConstructor, countingWebSocketConstructor)),

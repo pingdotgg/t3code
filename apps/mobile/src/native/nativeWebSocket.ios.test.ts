@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { WebSocketUpgradeHeaders } from "@t3tools/client-runtime/rpc";
 import * as Effect from "effect/Effect";
 import * as Socket from "effect/socket/Socket";
 import { vi } from "vite-plus/test";
@@ -12,6 +13,7 @@ function setup() {
   let nextId = 7;
   const native = {
     connect: vi.fn(() => nextId++),
+    connectWithHeaders: vi.fn(() => nextId++),
     sendText: vi.fn(),
     sendBinary: vi.fn(),
     close: vi.fn(),
@@ -78,6 +80,33 @@ describe("NativeWebSocket", () => {
       { type: "close", code: 1006, reason: "", wasClean: false },
     ]);
   });
+
+  it("keeps the status of a refused upgrade, not of a later failure", () => {
+    const { emit, socket, id } = setup();
+    emit("error", { id, message: "bad response", status: 401 });
+    expect(socket.upgradeStatus).toBe(401);
+
+    const opened = setup();
+    opened.emit("open", { id: opened.id });
+    opened.emit("error", { id: opened.id, message: "reset", status: 500 });
+    expect(opened.socket.upgradeStatus).toBeUndefined();
+  });
+
+  it.effect("sends upgrade headers through a native build that supports them", () =>
+    Effect.gen(function* () {
+      const { native } = setup();
+      const [makeSocket, headersSupported] = yield* Effect.all([
+        Socket.WebSocketConstructor,
+        WebSocketUpgradeHeaders,
+      ]).pipe(Effect.provide(NativeWebSocket.layerFromModule(native)));
+      makeSocket("wss://host/ws", { headers: { authorization: "Bearer token" } });
+
+      expect(headersSupported).toBe(true);
+      expect(native.connectWithHeaders).toHaveBeenCalledWith("wss://host/ws", [], {
+        authorization: "Bearer token",
+      });
+    }).pipe(Effect.scoped),
+  );
 
   it("closes through the native module once and honours once listeners", () => {
     const { native, emit, socket, id } = setup();

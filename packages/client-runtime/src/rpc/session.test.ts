@@ -58,12 +58,26 @@ class TestWebSocket {
   readyState = TestWebSocket.CONNECTING;
   readonly sent: string[] = [];
   readonly url: string;
+  readonly options: Socket.WebSocketConstructorOptions | undefined;
   readonly sentChanges: Queue.Queue<void>;
+  upgradeStatus: number | undefined;
   private readonly listeners = new Map<SocketEventType, Set<SocketListener>>();
 
-  constructor(url: string, sentChanges: Queue.Queue<void>) {
+  constructor(
+    url: string,
+    sentChanges: Queue.Queue<void>,
+    options?: Socket.WebSocketConstructorOptions,
+  ) {
     this.url = url;
     this.sentChanges = sentChanges;
+    this.options = options;
+  }
+
+  /** The server answers the upgrade with an HTTP error, as a platform socket reports it. */
+  refuseUpgrade(status: number) {
+    this.upgradeStatus = status;
+    this.emit("error", { type: "error" });
+    this.close(1006);
   }
 
   addEventListener(type: SocketEventType, listener: SocketListener) {
@@ -220,8 +234,8 @@ const makeFactory = Effect.fn("TestRpcSessionFactory.make")(function* (
 ) {
   const sentChanges = yield* Queue.unbounded<void>();
   const sockets = Object.assign([] as TestWebSocket[], { changes: yield* Queue.unbounded<void>() });
-  const layerConstructor = Layer.succeed(Socket.WebSocketConstructor, (url) => {
-    const socket = new TestWebSocket(url, sentChanges);
+  const layerConstructor = Layer.succeed(Socket.WebSocketConstructor, (url, socketOptions) => {
+    const socket = new TestWebSocket(url, sentChanges, socketOptions);
     sockets.push(socket);
     Queue.offerUnsafe(sockets.changes, undefined);
     return socket as unknown as globalThis.WebSocket;
@@ -342,6 +356,31 @@ describe("RpcSessionFactory", () => {
             detail: "Test environment disconnected.",
           });
         }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { socketHeaders: { authorization: "Bearer token" }, httpStatus: 401 },
+    { socketHeaders: undefined, httpStatus: undefined },
+  ])(
+    "reports a refused upgrade's status only for header authorization: $httpStatus",
+    ({ socketHeaders, httpStatus }) =>
+      Effect.gen(function* () {
+        const { factory, sockets } = yield* makeFactory();
+        const session = yield* factory.connect({
+          ...PREPARED,
+          ...(socketHeaders === undefined ? {} : { socketHeaders }),
+        });
+        const ready = yield* Effect.forkChild(Effect.flip(session.ready));
+        const socket = yield* awaitSocket(sockets);
+        socket.refuseUpgrade(401);
+
+        const error = yield* Fiber.join(ready);
+        expect(socket.options).toEqual(
+          socketHeaders === undefined ? undefined : { headers: socketHeaders },
+        );
+        expect(error).toMatchObject({ _tag: "ConnectionTransientError", reason: "transport" });
+        expect(error.httpStatus).toBe(httpStatus);
       }).pipe(Effect.scoped),
   );
 

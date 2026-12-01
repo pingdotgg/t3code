@@ -17,6 +17,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import * as RpcHttp from "../rpc/http.ts";
+import { WebSocketUpgradeHeaders } from "../rpc/session.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as RemoteEnvironmentAuthorization from "./service.ts";
 import * as TokenStore from "./tokenStore.ts";
@@ -128,6 +129,8 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
   readonly beforePut?: Effect.Effect<void>;
   readonly clerkToken?: ClientCapabilities.CloudSession["Service"]["clerkToken"];
   readonly credentials?: ReadonlyArray<readonly [string, ConnectionCredential]>;
+  /** The platform socket can send upgrade headers, as on mobile. */
+  readonly upgradeHeaders?: boolean;
 }) {
   const tokens = yield* Ref.make(
     new Map(
@@ -223,6 +226,7 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
           deviceId: Effect.succeedSome("device-1"),
         }),
         Layer.succeed(TokenStore.RemoteDpopAccessTokenStore, tokenStore),
+        Layer.succeed(WebSocketUpgradeHeaders, input.upgradeHeaders === true),
         ConnectionCredentialStore.layerMemory(input.credentials),
         Layer.succeed(
           ClientCapabilities.ClientPresentation,
@@ -330,6 +334,75 @@ describe("RemoteEnvironmentAuthorization", () => {
         "/.well-known/t3/environment",
         "/api/auth/websocket-ticket/rpc",
       ]);
+    }),
+  );
+
+  it.effect("sends a direct bearer credential in the upgrade headers, without a ticket", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        responses: [],
+        descriptor: { ...DESCRIPTOR, orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION },
+        upgradeHeaders: true,
+      });
+
+      const [prepared] = yield* prepareDirectBearer(harness, 1);
+
+      expect(prepared).toMatchObject({
+        _tag: "Success",
+        success: { socketHeaders: { authorization: "Bearer bearer-token" } },
+      });
+      const socketUrl = prepared?._tag === "Success" ? prepared.success.socketUrl : "";
+      expect(new URL(socketUrl).searchParams.has("wsTicket")).toBe(false);
+      expect(requestsTo(harness, "/api/auth/websocket-ticket/rpc")).toBe(0);
+    }),
+  );
+
+  it.effect("signs a T3 Connect upgrade for the socket request it authorizes", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        initialToken: persistedToken(),
+        responses: [],
+        descriptor: DESCRIPTOR,
+        upgradeHeaders: true,
+      });
+
+      const authorized = yield* Effect.gen(function* () {
+        const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+        return yield* remote.authorizeDpop({ expectedEnvironmentId: ENVIRONMENT_ID });
+      }).pipe(Effect.provide(harness.layer));
+
+      expect(authorized.socketHeaders).toEqual({
+        authorization: "DPoP cached-access-token",
+        dpop: `proof:${ENDPOINT.httpBaseUrl}/ws`,
+      });
+      expect(yield* Ref.get(harness.proofInputs)).toEqual([
+        { method: "GET", url: `${ENDPOINT.httpBaseUrl}/ws`, accessToken: "cached-access-token" },
+      ]);
+      expect(requestsTo(harness, "/api/auth/websocket-ticket/rpc")).toBe(0);
+    }),
+  );
+
+  it.effect("uses a ticket on a host that refused upgrade headers", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        responses: [websocketTicket("fallback-ticket")],
+        descriptor: { ...DESCRIPTOR, orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION },
+        upgradeHeaders: true,
+      });
+      const authorized = yield* Effect.gen(function* () {
+        const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+        yield* remote.setUpgradeHeadersRefused(ENDPOINT.httpBaseUrl, true);
+        return yield* remote.authorizeBearer({
+          expectedEnvironmentId: ENVIRONMENT_ID,
+          httpBaseUrl: ENDPOINT.httpBaseUrl,
+          wsBaseUrl: ENDPOINT.wsBaseUrl,
+          bearerToken: "bearer-token",
+          connectionMethod: "direct",
+        });
+      }).pipe(Effect.provide(harness.layer));
+
+      expect(authorized.socketUrl).toContain("wsTicket=fallback-ticket");
+      expect(authorized.socketHeaders).toBeUndefined();
     }),
   );
 
