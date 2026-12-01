@@ -26,15 +26,21 @@ const bash = installed("bash")
       encoding: "utf8",
     }).stdout.trim()
   : "";
-const bashMajor =
+const [bashMajor = 0, bashMinor = 0] =
   bash === ""
-    ? 0
-    : Number(
-        NodeChildProcess.spawnSync(bash, ["-c", "echo ${BASH_VERSINFO[0]}"], { encoding: "utf8" })
-          .stdout,
-      );
+    ? []
+    : NodeChildProcess.spawnSync(bash, ["-c", "echo ${BASH_VERSINFO[0]} ${BASH_VERSINFO[1]}"], {
+        encoding: "utf8",
+      })
+        .stdout.trim()
+        .split(" ")
+        .map(Number);
 // macOS /bin/bash starts without integration; see bashReadsEnvInPosixMode.
 const bashIntegrated = bashMajor >= 4 && (PLATFORM !== "darwin" || bash !== "/bin/bash");
+// From 5.3 bash hands the hook the prompt it is about to draw.
+const bashRenders = bashIntegrated && (bashMajor > 5 || (bashMajor === 5 && bashMinor >= 3));
+// bash before 5.3 marks its prompt by PS1's text. A later bash does too once told to.
+const MARK_BY_TEXT = "PROMPT_COMMAND=__t3code_mark_prompt\n";
 
 // An interactive shell reading piped commands still prints each prompt to stderr.
 const runInteractive = (input: {
@@ -163,90 +169,142 @@ describe("terminal shell integration", () => {
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.live.skipIf(!bashIntegrated)("bash marks where the prompt's last line starts", () =>
-    Effect.gen(function* () {
-      const { home, paths } = yield* bashFixture;
-      for (const [login, assignment, drawn] of [
-        [false, "PS1='rc> '", `${PROMPT_START}rc> ${INPUT_START}`],
-        [
-          true,
-          "PS1='top\\nlast> '",
-          `${PROMPT_START}top\r\n${PROMPT_LINE_START}last> ${INPUT_START}`,
-        ],
-        // A prompt tool such as Starship sets a prompt with real newlines.
-        [
-          false,
-          "PS1=$'top\\nlast> '",
-          `${PROMPT_START}top\n${PROMPT_LINE_START}last> ${INPUT_START}`,
-        ],
-      ] as const) {
-        const { stderr } = runBash({ paths, home, login, commands: `${assignment}\n` });
-        expect.soft(stderr, assignment).toContain(drawn);
-      }
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  // Every prompt a review found a mark inside. The break before the last line may be
-  // part of a command, so the marks stay around the prompt and ask for the last line.
   it.live.skipIf(!bashIntegrated)(
-    "bash draws a prompt that runs a command before its last line as it would unmarked",
+    "bash before 5.3 marks where the last line starts in the prompt's text",
     () =>
       Effect.gen(function* () {
-        const { home, paths } = yield* fixture({
-          ".bashrc": "unset PROMPT_COMMAND\nPS1='first> '\n",
-        });
-        for (const prompt of [
-          '$(printf "sub\\nst")> ',
-          'q`printf "sub\\nst"`> ',
-          '$(printf "%s\\n" foo)> ',
-          '$(printf ")%s\\n" foo)> ',
-          "$(printf ')%s\\n' foo)> ",
-          '$(printf "%s" "$(printf "sub\\nst")")> ',
-          '$(case x in x) printf "%s\\n" foo;; esac)> ',
-          '$(printf "(%s)" main)\\n> ',
-          "$(printf main)\\n:) ",
-        ]) {
-          // What bash writes after its first prompt: the new prompt, then "exit".
-          const afterFirstPrompt = (bashPaths: typeof paths | null) => {
-            const { stderr } = runBash({
-              paths: bashPaths,
-              home,
-              login: false,
-              commands: `PS1=${quote(prompt)}\n`,
-            });
-            return stderr.slice(stderr.lastIndexOf("first> ") + "first> ".length);
-          };
-          // Readline's piped-mode echo and redraws differ by host, so compare the prompt
-          // drawn between the marks with the unmarked output instead of whole streams.
-          const marked = afterFirstPrompt(paths);
-          const start = marked.lastIndexOf(LAST_LINE_PROMPT_START);
-          expect.soft(start, prompt).toBeGreaterThanOrEqual(0);
-          const rest = marked.slice(start + LAST_LINE_PROMPT_START.length);
-          const drawn = rest.slice(0, rest.indexOf(INPUT_START));
-          expect.soft(drawn, prompt).toMatch(/(> |:\) )$/);
-          expect.soft(drawn, prompt).not.toContain("\u001b]133;");
-          expect.soft(afterFirstPrompt(null), prompt).toContain(drawn);
+        const { home, paths } = yield* bashFixture;
+        for (const [login, assignment, drawn] of [
+          [false, "PS1='rc> '", `${PROMPT_START}rc> ${INPUT_START}`],
+          [
+            true,
+            "PS1='top\\nlast> '",
+            `${PROMPT_START}top\r\n${PROMPT_LINE_START}last> ${INPUT_START}`,
+          ],
+          // A prompt tool such as Starship sets a prompt with real newlines.
+          [
+            false,
+            "PS1=$'top\\nlast> '",
+            `${PROMPT_START}top\n${PROMPT_LINE_START}last> ${INPUT_START}`,
+          ],
+        ] as const) {
+          const commands = `${MARK_BY_TEXT}${assignment}\n`;
+          expect
+            .soft(runBash({ paths, home, login, commands }).stderr, assignment)
+            .toContain(drawn);
         }
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  // Every prompt a review found a mark inside, and one whose command prints the break.
+  const PROMPTS_THAT_RUN_COMMANDS = [
+    '$(printf "sub\\nst")> ',
+    'q`printf "sub\\nst"`> ',
+    '$(printf "%s\\n" foo)> ',
+    '$(printf ")%s\\n" foo)> ',
+    "$(printf ')%s\\n' foo)> ",
+    '$(printf "%s" "$(printf "sub\\nst")")> ',
+    '$(case x in x) printf "%s\\n" foo;; esac)> ',
+    '$(printf "(%s)" main)\\n> ',
+    "$(printf main)\\n:) ",
+    "$(echo main; echo x) > ",
+  ];
+  const promptFixture = fixture({ ".bashrc": "unset PROMPT_COMMAND\nPS1='first> '\n" });
+  // Readline's piped-mode echo and redraws differ by host, so these tests read the
+  // last prompt drawn between its marks instead of comparing whole streams.
+  const lastPromptDrawn = (stderr: string, start: string) => {
+    const rest = stderr.slice(stderr.lastIndexOf(start) + start.length);
+    return stderr.includes(start) ? rest.slice(0, rest.indexOf(INPUT_START)) : null;
+  };
+  const drawPrompt = (input: {
+    readonly paths: Parameters<typeof withShellIntegration>[0]["paths"] | null;
+    readonly home: string;
+    readonly commands: string;
+  }) => runBash({ ...input, login: false }).stderr;
+
+  // By its text alone, the break before such a prompt's last line may be part of a
+  // command. The marks stay around the prompt and ask for the last line.
+  it.live.skipIf(!bashIntegrated)(
+    "bash before 5.3 draws a prompt that runs a command as it would unmarked",
+    () =>
+      Effect.gen(function* () {
+        const { home, paths } = yield* promptFixture;
+        for (const prompt of PROMPTS_THAT_RUN_COMMANDS.filter((text) => text.includes("\\n"))) {
+          const commands = `PS1=${quote(prompt)}\n`;
+          const drawn = lastPromptDrawn(
+            drawPrompt({ paths, home, commands: `${MARK_BY_TEXT}${commands}` }),
+            LAST_LINE_PROMPT_START,
+          );
+          expect.soft(drawn, prompt).toMatch(/(> |:\) )$/);
+          expect.soft(drawn, prompt).not.toContain("\u001b]133;");
+          expect.soft(drawPrompt({ paths: null, home, commands }), prompt).toContain(drawn);
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live.skipIf(!bashRenders)(
+    "bash 5.3 marks the last line of the prompt it draws, whatever printed the break",
+    () =>
+      Effect.gen(function* () {
+        const { home, paths } = yield* promptFixture;
+        for (const prompt of [...PROMPTS_THAT_RUN_COMMANDS, "rc> ", "top\\nlast> "]) {
+          const commands = `PS1=${quote(prompt)}\n`;
+          const marked = lastPromptDrawn(drawPrompt({ paths, home, commands }), PROMPT_START);
+          expect.soft(marked?.split(PROMPT_LINE_START), prompt).toHaveLength(2);
+          const drawn = marked?.replace(PROMPT_LINE_START, "") ?? "";
+          expect.soft(drawn, prompt).toMatch(/(> |:\) )$/);
+          expect.soft(drawn, prompt).not.toContain("\u001b]133;");
+          expect.soft(drawPrompt({ paths: null, home, commands }), prompt).toContain(drawn);
+          // The mark sits where the last line of that prompt starts.
+          expect.soft(marked?.indexOf(PROMPT_LINE_START), prompt).toBe(drawn.lastIndexOf("\n") + 1);
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  // While the user types, PS1 names the text bash was handed. A command sees the
+  // prompt the user set, so a tool that saves it and puts it back still works.
+  it.live.skipIf(!bashRenders)("bash 5.3 gives a command the prompt the user set", () =>
+    Effect.gen(function* () {
+      const { home, paths } = yield* promptFixture;
+      const { stdout, stderr } = runBash({
+        paths,
+        home,
+        login: false,
+        commands:
+          "PS1='[$?] rc> '\n" +
+          'echo "seen=$PS1"\n' +
+          'OLD="$PS1"; PS1="(venv) $PS1"\n' +
+          'PS1="$OLD"\n' +
+          "(exit 3)\n" +
+          'echo "status=$?"\n',
+      });
+      expect(stdout).toContain("seen=[$?] rc> \n");
+      expect(stdout).toContain("status=3\n");
+      expect(stderr).toContain(`${PROMPT_LINE_START}(venv) [0] rc> ${INPUT_START}`);
+      expect(stderr).toContain(`${PROMPT_LINE_START}[3] rc> ${INPUT_START}`);
+      expect(lastPromptDrawn(stderr, PROMPT_LINE_START)).toBe("[0] rc> ");
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   // The hook runs from PROMPT_COMMAND, where a failing status would end a set -e shell.
   it.live.skipIf(!bashIntegrated)("bash marks the prompt of a shell that sets -e", () =>
     Effect.gen(function* () {
       const { home, paths } = yield* fixture({ ".bashrc": "unset PROMPT_COMMAND\nset -e\n" });
-      for (const [prompt, drawn] of [
-        ["rc> ", `${PROMPT_START}rc> ${INPUT_START}`],
-        ["top\\nlast> ", `\r\n${PROMPT_LINE_START}last> ${INPUT_START}`],
-        ["$(printf main)\\n> ", `${LAST_LINE_PROMPT_START}main\r\n> ${INPUT_START}`],
-      ] as const) {
-        const { stdout, stderr } = runBash({
-          paths,
-          home,
-          login: false,
-          commands: `PS1=${quote(prompt)}\necho alive\n`,
-        });
-        expect.soft(stdout, prompt).toContain("alive\n");
-        expect.soft(stderr, prompt).toContain(drawn);
+      for (const hook of bashRenders ? ["", MARK_BY_TEXT] : [""]) {
+        for (const [prompt, drawn] of [
+          ["rc> ", `rc> ${INPUT_START}`],
+          ["top\\nlast> ", `\r\n${PROMPT_LINE_START}last> ${INPUT_START}`],
+          ["$(false)top\\n$(false)> ", `> ${INPUT_START}`],
+        ] as const) {
+          const { stdout, stderr } = runBash({
+            paths,
+            home,
+            login: false,
+            commands: `${hook}PS1=${quote(prompt)}\necho alive\n`,
+          });
+          expect.soft(stdout, hook + prompt).toContain("alive\n");
+          expect.soft(stderr, hook + prompt).toContain(drawn);
+        }
       }
     }).pipe(Effect.provide(NodeServices.layer)),
   );

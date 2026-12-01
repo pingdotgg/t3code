@@ -659,7 +659,16 @@ describe("GhosttyTerminalCore prompt redraw", () => {
       rows: ["first-line", "user@workstation:~/proj", "ects/a-rather-long-fold", "er $"],
     },
     {
-      // The first line comes from a command, so the last line has no mark of its own.
+      // A command printed the first line. bash 5.3 marks the last line of what it draws.
+      lines: "two lines, the first from a command",
+      from: 44,
+      to: 23,
+      drawn: `\x1b]133;A;redraw=1\x07\x1b[?2004hmain\r\n${lastLine}x ${prompt}${input}`,
+      redrawn: `\r\x1b[K\r\x1b[A\x1b[K\r${lastLine}x ${prompt}${input}`,
+      rows: ["main", "x user@workstation:~/pr", "ojects/a-rather-long-fo", "lder $"],
+    },
+    {
+      // A bash before 5.3 can't tell where that last line starts, so it has no mark.
       lines: "two lines that asks for its last line",
       from: 60,
       to: 30,

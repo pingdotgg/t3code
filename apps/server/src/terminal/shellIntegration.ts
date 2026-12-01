@@ -104,7 +104,7 @@ fi
 # the end of the line, where output starts. bash 3.2's readline miscounts a
 # wrapped prompt's marks, so its prompts get none.
 __t3code_mark_prompt() {
-  builtin local ret=$? redraw=1 head last
+  builtin local ret=\${1-$?} redraw=1 head last
   # bash redraws only the prompt's last line: the text after its last line
   # break, written as \\n or as a newline. P marks where that line starts.
   last="\${PS1##*'\\n'}"
@@ -125,13 +125,49 @@ __t3code_mark_prompt() {
   builtin printf '\\e]133;A;redraw=%s\\a' "$redraw" >&2
   return $ret
 }
-if (( BASH_VERSINFO[0] >= 4 )); then
+# bash 5.3 can run a function in the shell itself as it expands a prompt, so
+# there the hook renders the prompt and hands bash the text. The mark for the
+# last line then goes where that line starts in what bash draws, whatever
+# printed the line break.
+__t3code_restore_prompt() {
+  builtin local ret=$?
+  # A tool that ran after the hook wrote around the text bash was handed. It writes
+  # again at the next prompt, so only the prompt the user set comes back.
+  if [[ "$PS1" == *'\${__t3code_prompt}'* ]]; then PS1="$__t3code_ps1"; fi
+  builtin return $ret
+}
+__t3code_draw_prompt() {
+  # One statement, so the prompt's commands see the last command's status.
+  __t3code_ret=$? __t3code_prompt="\${PS1@P}" || builtin :
+  builtin local last p='\\[\\e]133;P;k=i\\a\\]' i='\\[\\e]133;I\\a\\]' restore='\${ __t3code_restore_prompt; }'
+  PS0="\${PS0//"$restore"/}"
+  # bash expands the text it is handed only with promptvars on.
+  if ! builtin shopt -q promptvars; then
+    __t3code_mark_prompt "$__t3code_ret"
+    builtin return
+  fi
+  # A command reads the prompt the user set: PS0 puts it back before one runs.
+  PS0+="$restore"
+  __t3code_ps1="$PS1"
+  last="\${__t3code_prompt##*$'\\n'}"
+  __t3code_prompt="\${__t3code_prompt%"$last"}\${p@P}$last\${i@P}"
+  PS1='\${__t3code_prompt}'
+  builtin printf '\\e]133;A;redraw=1\\a' >&2
+  builtin return $__t3code_ret
+}
+if (( BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 3) )); then
+  __t3code_hooks=(__t3code_restore_prompt __t3code_draw_prompt)
+elif (( BASH_VERSINFO[0] >= 4 )); then
+  __t3code_hooks=("" __t3code_mark_prompt)
+fi
+if [[ -n "\${__t3code_hooks[1]-}" ]]; then
   if [[ "$(builtin declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
-    PROMPT_COMMAND+=(__t3code_mark_prompt)
+    PROMPT_COMMAND=(\${__t3code_hooks[0]} "\${PROMPT_COMMAND[@]}" "\${__t3code_hooks[1]}")
   else
-    PROMPT_COMMAND="\${PROMPT_COMMAND:+$PROMPT_COMMAND$'\\n'}__t3code_mark_prompt"
+    PROMPT_COMMAND="\${__t3code_hooks[0]:+\${__t3code_hooks[0]}$'\\n'}\${PROMPT_COMMAND:+$PROMPT_COMMAND$'\\n'}\${__t3code_hooks[1]}"
   fi
 fi
+builtin unset __t3code_hooks
 `;
 
 const FILES = [
