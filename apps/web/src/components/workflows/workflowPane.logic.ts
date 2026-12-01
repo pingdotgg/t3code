@@ -58,18 +58,17 @@ export function readWorkflowPane(rawPane: unknown, rawTab: unknown): WorkflowPan
   }
   // The router keeps any address value validateSearch leaves out, so what cannot be read is cleared, not omitted.
   if (tabs.length === 0) return { pane: undefined, tab: undefined };
-  const requestedIndex =
+  const tab =
     typeof rawTab === "number"
       ? rawTab
       : typeof rawTab === "string" && rawTab.trim() !== ""
         ? Number(rawTab)
         : Number.NaN;
-  const selected = Number.isInteger(requestedIndex) ? readTab(entries[requestedIndex]) : null;
-  const tab =
-    selected === null ? -1 : tabs.findIndex((open) => sameWorkflowPaneTab(open, selected));
+  const selected = readTab(entries[tab]);
+  const at = selected === null ? -1 : tabs.findIndex((open) => sameWorkflowPaneTab(open, selected));
   return {
     pane: tabs,
-    tab: tab >= 0 && tab < tabs.length - 1 ? tab : undefined,
+    tab: at >= 0 && at < tabs.length - 1 ? at : undefined,
   };
 }
 
