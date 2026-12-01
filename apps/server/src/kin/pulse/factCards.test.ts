@@ -441,6 +441,96 @@ it.effect("fact card: its card is an ask that lives until answered, expiry or mo
   ),
 );
 
+/** The ask behind each of Kin's fact cards, oldest first. */
+const factAsks = (ctx: Ctx) =>
+  ctx.sql<{ widgetId: string; ending: string | null; expiresAt: number; askedAt: number }>`SELECT
+      widget_id AS "widgetId", ending, expires_at AS "expiresAt", asked_at AS "askedAt"
+    FROM kin_asks WHERE org_id = ${ctx.orgId} ORDER BY serial`;
+/** Who an open card waits on in Needs you. */
+const waitingOn = (ctx: Ctx, widgetId: string) =>
+  ctx.sql<{ personId: string }>`SELECT person_id AS "personId" FROM kin_waiting
+    WHERE org_id = ${ctx.orgId} AND widget_id = ${widgetId} AND resolved_at IS NULL`;
+
+it.effect(
+  "fact card: an ask that expires while its fact stands is offered again, once; none after the fact clears",
+  () =>
+    run((ctx) =>
+      Effect.gen(function* () {
+        // The waited-on card: its ask runs to the record's 30-day ceiling, the most it may.
+        yield* TestClock.setTime(NOW);
+        yield* tickAt(ctx, NOW);
+        const [first] = yield* factAsks(ctx);
+        assert.strictEqual(first!.expiresAt, first!.askedAt + 30 * DAY);
+        const later = first!.expiresAt + HOUR;
+        yield* TestClock.setTime(later);
+        yield* ctx.chats.sweepAsks(ctx.orgId, later);
+        assert.strictEqual((yield* factAsks(ctx))[0]!.ending, "expired");
+        assert.strictEqual((yield* ctx.records.get(ctx.orgId, "W-1"))?.state, "waiting");
+        yield* freshDay(ctx);
+        yield* tickAt(ctx, later);
+        yield* freshDay(ctx);
+        yield* tickAt(ctx, later + HOUR);
+        const open = (yield* cards(ctx)).filter((one) => !one.closed);
+        assert.deepStrictEqual(
+          open.map((one) => [one.who, one.question]),
+          [[arjunId, "Zoya's W-1 Revised pilot quote has waited on you for 36 days. Where is it?"]],
+        );
+        assert.deepStrictEqual(yield* waitingOn(ctx, open[0]!.widgetId), [{ personId: arjunId }]);
+        // Arjun's task is done: the card closes with it, and no pass offers it again.
+        yield* ctx.records.update(ctx.orgId, ctx.byOwner, "W-1", { state: "done" });
+        yield* freshDay(ctx);
+        yield* tickAt(ctx, later + DAY);
+        assert.deepStrictEqual(
+          (yield* cards(ctx)).filter((one) => !one.closed),
+          [],
+        );
+        assert.strictEqual((yield* cards(ctx)).length, 2);
+      }),
+    ),
+);
+
+it.effect(
+  "milestone card: an ask that expires while the milestone still slips is offered again, once; none after its day moves",
+  () =>
+    run((ctx) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        for (const key of ["W-1", "W-2"])
+          yield* ctx.records.update(ctx.orgId, ctx.byOwner, key, { state: "done" });
+        const rhea: KinWorkPrincipal = { _tag: "person", personId: ctx.owner.personId };
+        const lastDay = NOV_30 + 60 * DAY;
+        const live = yield* plan(ctx, "Pilot live", rhea, NOV_27, [
+          { title: "Load test", dueAt: lastDay },
+        ]);
+        yield* tickAt(ctx, NOW);
+        const [first] = yield* factAsks(ctx);
+        assert.strictEqual(first!.expiresAt, first!.askedAt + 30 * DAY);
+        const later = first!.expiresAt + HOUR;
+        yield* TestClock.setTime(later);
+        yield* ctx.chats.sweepAsks(ctx.orgId, later);
+        assert.strictEqual((yield* factAsks(ctx))[0]!.ending, "expired");
+        yield* tickAt(ctx, later);
+        yield* tickAt(ctx, later + HOUR);
+        const open = (yield* cards(ctx)).filter((one) => !one.closed);
+        assert.deepStrictEqual(
+          open.map((one) => [one.who, one.labels]),
+          [[ctx.owner.personId, ["Move to Fri 29 Jan", "Leave it"]]],
+        );
+        assert.deepStrictEqual(yield* waitingOn(ctx, open[0]!.widgetId), [
+          { personId: ctx.owner.personId },
+        ]);
+        // Rhea moves the milestone to its last task's day herself: nothing is left to ask.
+        yield* ctx.records.update(ctx.orgId, ctx.byOwner, live.milestone, { dueAt: lastDay });
+        yield* tickAt(ctx, later + DAY);
+        assert.deepStrictEqual(
+          (yield* cards(ctx)).filter((one) => !one.closed),
+          [],
+        );
+        assert.strictEqual((yield* cards(ctx)).length, 2);
+      }),
+    ),
+);
+
 it.effect("no card while an agent already nudged them today, nor on a task they can't see", () =>
   run((ctx) =>
     Effect.gen(function* () {

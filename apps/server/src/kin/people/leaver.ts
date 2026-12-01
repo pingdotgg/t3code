@@ -9,6 +9,7 @@ import {
   KinPersonId,
   KinWidgetId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -20,6 +21,7 @@ import { KinChatRepository } from "../chat/KinChatRepository.ts";
 import { sharedChatOf } from "../triggers/deferralOrigin.ts";
 
 import { KinChatService } from "../chat/KinChatService.ts";
+import { DAY_MS } from "../durations.ts";
 import { CHIEF_OF_STAFF_DOMAIN, liveLead } from "../lead/orgLeads.ts";
 import { noticeHolder } from "../pulse/holderNotice.ts";
 import type { LeaverPlan } from "../widgets/cardPlans.ts";
@@ -36,6 +38,8 @@ import { accessSql, ownerLevel } from "./KinAccess.ts";
 const RECEIVERS_SHOWN = 7;
 const LABEL_MAX = 80;
 const LEAVE = "Leave them as they are";
+/** The longest a host ask may live (`KinAsks.open`); one that runs out comes back (`leaverCardsAgain`). */
+const ASK_LIFE_MS = 30 * DAY_MS;
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
@@ -74,12 +78,14 @@ export const leaverShown = (plan: Pick<LeaverPlan, "personName" | "to">) =>
 
 /**
  * In the removal's transaction: when `gone` looked after anything a hand-over moves, one card for
- * the owner level. A card that can't be posted is logged and never fails the removal.
+ * the owner level. A card that can't be posted is logged and never fails the removal. `expired`
+ * counts this removal's asks that ran out, so the card offered again has a key of its own.
  */
 export const leaverCards = Effect.fn("KinLeaver.cards")(function* (input: {
   readonly orgId: KinOrgId;
   readonly gone: { readonly personId: KinPersonId; readonly displayName: string };
   readonly removedAt: number;
+  readonly expired?: number;
 }) {
   const { orgId, gone, removedAt } = input;
   const held = yield* leaverHeld(orgId, gone.personId);
@@ -125,7 +131,8 @@ export const leaverCards = Effect.fn("KinLeaver.cards")(function* (input: {
       agentId: lead.agentId,
       to: { level: "owner" },
       about: [gone.displayName],
-      clientId: `kin-leaver:${gone.personId}:${removedAt}`,
+      clientId: `kin-leaver:${gone.personId}:${removedAt}${input.expired ? `:${input.expired}` : ""}`,
+      expiresAt: (yield* Clock.currentTimeMillis) + ASK_LIFE_MS,
       render: () => ({
         question: clamp(
           `${gone.displayName} left the team and looked after ${heldText(held)}. Who takes them?`,
@@ -142,6 +149,41 @@ export const leaverCards = Effect.fn("KinLeaver.cards")(function* (input: {
         Effect.logWarning("Kin couldn't ask who takes what a leaver looked after", { cause }),
       ),
     );
+});
+
+/**
+ * In the pulse: a removal whose last ask ran out unanswered, while the person is still gone, is
+ * asked again (`leaverCards` posts nothing once they hold nothing). A dismissed or answered ask
+ * is not asked again.
+ */
+export const leaverCardsAgain = Effect.fn("KinLeaver.cardsAgain")(function* (orgId: KinOrgId) {
+  const chat = yield* Effect.serviceOption(KinChatService);
+  if (Option.isNone(chat)) return;
+  const sql = yield* SqlClient.SqlClient;
+  const asks = sql`SELECT a.serial, a.ending FROM kin_asks a
+    WHERE a.org_id = p.org_id AND a.widget_id IN (SELECT c.widget_id FROM kin_card_plans c
+      WHERE c.org_id = p.org_id AND json_extract(c.plan_json, '$.kind') = 'leaver'
+        AND json_extract(c.plan_json, '$.personId') = p.person_id
+        AND json_extract(c.plan_json, '$.removedAt') = p.removed_at)`;
+  const rows = yield* sql<{
+    personId: string;
+    displayName: string;
+    removedAt: number;
+    expired: number;
+  }>`SELECT p.person_id AS "personId", p.display_name AS "displayName",
+      p.removed_at AS "removedAt",
+      (SELECT COUNT(*) FROM (${asks}) WHERE ending = 'expired') AS expired
+    FROM kin_people p
+    WHERE p.org_id = ${orgId} AND p.removed_at IS NOT NULL
+      AND (SELECT ending FROM (${asks}) ORDER BY serial DESC LIMIT 1) = 'expired'
+    ORDER BY p.person_id`;
+  for (const row of rows)
+    yield* leaverCards({
+      orgId,
+      gone: { personId: KinPersonId.make(row.personId), displayName: row.displayName },
+      removedAt: row.removedAt,
+      expired: row.expired,
+    }).pipe(Effect.provideService(KinChatService, chat.value));
 });
 
 /** Every open card about `personId`'s leaving; `removedAt` limits it to that removal's. */
