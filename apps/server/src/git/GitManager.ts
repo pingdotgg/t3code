@@ -4633,7 +4633,7 @@ export const make = Effect.gen(function* () {
           branch: branchStep,
           commit,
           push,
-          pr,
+          pr: labelsAdded ? pr : { ...pr, labelsAdded },
           toast,
         };
         yield* progress.emit({

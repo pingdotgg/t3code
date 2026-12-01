@@ -6174,6 +6174,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         labels: ["no-greptile"],
       });
       expect(refusedStacked.toast.description).toBe("The labels could not be added.");
+      expect(refusedStacked.pr.labelsAdded).toBe(false);
 
       // A host failure after the push says the branch was pushed, and a retry that none was needed.
       NodeFS.writeFileSync(NodePath.join(repoDir, "limited.txt"), "limited\n");

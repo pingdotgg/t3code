@@ -357,6 +357,8 @@ export const GitRunStackedActionResult = Schema.Struct({
     baseBranch: Schema.optional(GitRefName),
     headBranch: Schema.optional(GitRefName),
     title: Schema.optional(TrimmedNonEmptyStringSchema),
+    /** Set when labels were asked for and could not be added; the pull request is open anyway. */
+    labelsAdded: Schema.optional(Schema.Boolean),
   }),
   toast: GitRunStackedActionToast,
 });

@@ -1,4 +1,4 @@
-import type { PullRequestLabel } from "@t3tools/contracts";
+import { PULL_REQUEST_CHANGE_BATCH_LIMIT, type PullRequestLabel } from "@t3tools/contracts";
 import { requiresDefaultBranchConfirmation } from "@t3tools/client-runtime/state/vcs";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -72,6 +72,7 @@ export function GitCreatePrSheet(props: GitCreatePrSheetProps) {
     `${label.name} ${label.description ?? ""}`.toLowerCase().includes(needle),
   );
   const isSelected = (name: string) => selected.some((label) => label.name === name);
+  const atLimit = selected.length >= PULL_REQUEST_CHANGE_BATCH_LIMIT;
 
   const shortLabel = sourceControlClients.get(gitStatus?.sourceControlProvider?.kind).changeRequest
     .shortLabel;
@@ -146,6 +147,7 @@ export function GitCreatePrSheet(props: GitCreatePrSheetProps) {
               {...(label.description ? { subtitle: label.description } : {})}
               role="checkbox"
               selected={isSelected(label.name)}
+              disabled={atLimit && !isSelected(label.name)}
               isFirst={index === 0}
               isLast={index === candidates.length - 1}
               leading={<PullRequestLabelDot color={pullRequestLabelColor(label.color)} />}

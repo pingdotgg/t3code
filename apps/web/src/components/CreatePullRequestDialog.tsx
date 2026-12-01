@@ -1,4 +1,9 @@
-import type { EnvironmentId, ProjectId, PullRequestLabel } from "@t3tools/contracts";
+import {
+  PULL_REQUEST_CHANGE_BATCH_LIMIT,
+  type EnvironmentId,
+  type ProjectId,
+  type PullRequestLabel,
+} from "@t3tools/contracts";
 import { CheckIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
@@ -59,6 +64,7 @@ export function CreatePullRequestDialog({
     `${label.name} ${label.description ?? ""}`.toLowerCase().includes(needle),
   );
   const isSelected = (name: string) => selected.some((label) => label.name === name);
+  const atLimit = selected.length >= PULL_REQUEST_CHANGE_BATCH_LIMIT;
   const toggle = (label: PullRequestLabel) =>
     setSelected((current) =>
       isSelected(label.name)
@@ -108,6 +114,7 @@ export function CreatePullRequestDialog({
                       <CommandItem
                         key={label.name}
                         value={label.name}
+                        disabled={atLimit && !isSelected(label.name)}
                         onClick={() => toggle(label)}
                       >
                         <span

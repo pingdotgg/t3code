@@ -1325,7 +1325,11 @@ function CheckoutGitActionsControl({
             term: changeRequestTermKind(changeRequestTerminology),
           })
         : actionResult.toast.title,
-      description: createdPullRequest ? null : (actionResult.toast.description ?? null),
+      // A created PR's description is its title, shown elsewhere; a label failure replaces it.
+      description:
+        createdPullRequest && actionResult.pr.labelsAdded !== false
+          ? null
+          : (actionResult.toast.description ?? null),
       expiresAtMs: inlineSuccessExpiresAt(),
     });
     return true;
