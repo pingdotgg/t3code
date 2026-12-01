@@ -15,6 +15,7 @@ const contextChipVariants = cva(
         image: "[--context-chip-accent:var(--context-chip-image)]",
         video: "[--context-chip-accent:var(--context-chip-video)]",
         file: "[--context-chip-accent:var(--context-chip-file)]",
+        note: "[--context-chip-accent:var(--context-chip-note)]",
         mention: "[--context-chip-accent:var(--context-chip-mention)]",
         terminal: "[--context-chip-accent:var(--context-chip-terminal)]",
         element: "[--context-chip-accent:var(--context-chip-element)]",

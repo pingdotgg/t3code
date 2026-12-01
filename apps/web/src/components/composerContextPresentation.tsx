@@ -12,7 +12,7 @@ import type {
 } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { videoMimeType } from "@t3tools/shared/video";
-import { MessageCircleIcon, MousePointerClickIcon, NotebookTextIcon } from "lucide-react";
+import { MessageCircleIcon, MousePointerClickIcon, NotebookPenIcon } from "lucide-react";
 import { createContext, type ReactElement, type ReactNode, use } from "react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
@@ -666,12 +666,12 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
       render: (entry, context, definition) =>
         entry.kind === NOTE_CONTEXT_KIND ? (
           <ContextChip
-            icon={<NotebookTextIcon />}
+            icon={<NotebookPenIcon />}
             label={entry.record.title}
             kindLabel={msg("Note")}
             details={entry.record.title}
             detailsMode={definition.capabilities.details}
-            kind="file"
+            kind="note"
           />
         ) : (
           <UnresolvedContextChip label={context.label} />
