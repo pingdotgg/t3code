@@ -1,5 +1,3 @@
-import { installPermissionUpdateNotice } from "./features/connection/permissionUpdateNotice";
-import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
 import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
@@ -52,9 +50,7 @@ import { RootStack, rootPathnameFromState, workspaceLocationFromState } from "./
 import { I18nProvider } from "./i18n/I18nProvider";
 import { DEFAULT_LOCALE } from "./i18n/locales";
 import { appAtomRegistry } from "./state/atom-registry";
-import { subscribeComposerDraftModelReconciliation } from "./state/use-composer-drafts";
-import { environmentThreadShells, threadEnvironment } from "./state/threads";
-import { environmentShell, shellCachesReadAtom } from "./state/shell";
+import { shellCachesReadAtom } from "./state/shell";
 import { OverlayPortalHost } from "./components/ui/OverlayPortal";
 import { shouldHandleAppLink, restoreDraftLinkState } from "./lib/appLinking";
 import { hasCloudPublicConfig } from "./features/cloud/publicConfig";
@@ -77,10 +73,8 @@ import {
   type FoundationHotModule,
 } from "./lib/foundation-fast-refresh";
 import { useMobileNavigationTheme } from "./lib/useMobileNavigationTheme";
-import { installUiRuntimeMemoryWarningGc } from "./lib/useUiRuntimeMemoryWarningGc";
 import { SubscriptionUsageCoordinator } from "./widgets/SubscriptionUsageCoordinator";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator";
-import { installSubscriptionUsageRefresh } from "./widgets/useSubscriptionUsage";
 import { GlobalVoiceInputControl } from "./features/voice-input/GlobalVoiceInputControl";
 import {
   launchSplashHomeRowsPending,
@@ -110,13 +104,14 @@ import {
 } from "./lib/rootNavigation";
 import { pruneNewTaskFlowStates } from "./features/threads/new-task-flow-state";
 import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRouteScreen";
-import { installAppUpdateChecks } from "./features/updates/app-updates";
 import { perfProbe } from "./features/development/perf-probe-hooks";
 import { PerfMark } from "./components/PerfMark";
 
 import "../global.css";
 // Registers its draft pruner at module scope; resolutions can land before any thread screen loads.
 import "./state/use-selected-thread-requests";
+// Registers the composer's unused-attachment handler at module scope.
+import "./state/use-composer-drafts";
 
 if (process.env.EXPO_PUBLIC_SHOWCASE === "1") {
   prepareNativeShowcaseCapture();
@@ -238,24 +233,16 @@ disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.ho
   for (const dispose of appServiceDisposers) dispose();
 });
 
+type DeferredAppServicesModule = typeof import("./deferredAppServices");
+
 // Starts once the splash screen hides, so their reads and requests do not compete with the launch.
+// Required here, not imported: this file is excluded from inline requires, and an import would
+// evaluate these modules before the first frame.
 function installDeferredAppServices(): void {
   if (appServicesDisposed || deferredAppServicesInstalled) return;
   deferredAppServicesInstalled = true;
-  appServiceDisposers.push(
-    installUiRuntimeMemoryWarningGc(),
-    subscribeComposerDraftModelReconciliation({
-      registry: appAtomRegistry,
-      threadShellAtom: environmentThreadShells.threadShellAtom,
-      threadRefsAtom: environmentThreadShells.threadRefsAtom,
-      shellStateAtom: environmentShell.stateAtom,
-      pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
-    }),
-    installSubscriptionUsageRefresh(),
-    installPermissionUpdateNotice(),
-    installComposerAttachmentUploads(),
-    installAppUpdateChecks(),
-  );
+  const deferred: DeferredAppServicesModule = require("./deferredAppServices");
+  appServiceDisposers.push(...deferred.installDeferredAppServices());
 }
 
 // Cached shells are local reads that end in a fraction of this time; the limit keeps a failed
