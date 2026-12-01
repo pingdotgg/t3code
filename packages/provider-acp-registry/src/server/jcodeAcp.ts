@@ -270,7 +270,7 @@ export function jcodeUsageLimits(usage: JcodeAccountUsage): ServerProviderUsageL
 export function makeJcodeAcpFlavor(options: {
   readonly onUsageLimits?: ((report: ProviderUsageLimitsReport) => Effect.Effect<void>) | undefined;
 }) {
-  // Keyed by the tool call that runs the subagent; the tool's own update follows each notice.
+  // Keyed by the tool call that runs the subagent, so its tool row shows as the subagent.
   // shortcut: entries live as long as the adapter, fine for the few subagent calls a thread makes.
   const toolSubagents = new Map<string, AcpAdapterV2SubagentUpdate>();
 
@@ -284,17 +284,13 @@ export function makeJcodeAcpFlavor(options: {
             : Effect.void,
         ),
         context.runtime.handleExtNotification("_jcode/subagent", JcodeSubagent, (notice) => {
-          if (notice.source === "tool" && notice.parentToolCallId) {
-            toolSubagents.set(
-              notice.parentToolCallId,
-              jcodeSubagentUpdate(notice, toolSubagents.get(notice.parentToolCallId)),
-            );
-            return Effect.void;
-          }
-          return context.emitSubagent({
-            sessionId: notice.sessionId,
-            update: jcodeSubagentUpdate(notice),
-          });
+          const toolCallId = notice.source === "tool" ? notice.parentToolCallId : undefined;
+          const update = jcodeSubagentUpdate(
+            notice,
+            toolCallId ? toolSubagents.get(toolCallId) : undefined,
+          );
+          if (toolCallId) toolSubagents.set(toolCallId, update);
+          return context.emitSubagent({ sessionId: notice.sessionId, update });
         }),
         context.runtime.handleExtNotification(
           "_jcode/background_task",
@@ -335,8 +331,13 @@ export function makeJcodeAcpFlavor(options: {
     capabilities: jcodeAcpCapabilities,
     clientCapabilitiesMeta: { jcode: { extensions: [...JCODE_EXTENSIONS] } },
     steering: jcodeSteering,
-    // Workers outlive the prompt, and jcode does not report between prompts yet.
-    subagentsIdleOnTurnCompletion: true,
+    // jcode reports background tasks and subagents between prompts too. A finished task wakes
+    // jcode, and its reply arrives as a turn of its own that ends when the reply goes quiet.
+    deferFinalizeForBackgroundWork: (initializeResult: AcpSchema.InitializeResponse) =>
+      jcodeOffers(initializeResult, "background_tasks"),
+    enablePostSettleContinuation: (initializeResult: AcpSchema.InitializeResponse) =>
+      jcodeOffers(initializeResult, "background_tasks"),
+    subagentsReportAfterPrompt: true,
     registerExtensions,
     extractSubagentUpdate,
   } satisfies Partial<AcpAdapterV2Flavor>;

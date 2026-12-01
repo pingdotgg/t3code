@@ -135,6 +135,11 @@ describe("jcode ACP extension", () => {
     assert.isFalse(jcodeOffers(initializeResult(["steer"], "other-agent"), "steer"));
     assert.isTrue(jcodeSteering.supported?.(initializeResult(["steer"])));
     assert.isFalse(jcodeSteering.supported?.(initializeResult()));
+    // Background work then streams between prompts, so a finished task's reply ends on its own.
+    assert.isTrue(flavor.deferFinalizeForBackgroundWork(initializeResult(["background_tasks"])));
+    assert.isTrue(flavor.enablePostSettleContinuation(initializeResult(["background_tasks"])));
+    assert.isFalse(flavor.deferFinalizeForBackgroundWork(initializeResult(["steer"])));
+    assert.isFalse(flavor.enablePostSettleContinuation(initializeResult()));
   });
 
   it.effect("steers through _jcode/steer and treats no_active_turn as declined", () =>
@@ -276,7 +281,11 @@ describe("jcode ACP extension", () => {
         status: "completed",
         result: "Two tests are flaky.",
       });
-      assert.lengthOf(calls.subagents, 0, "the tool's own updates drive the subagent row");
+      // Each report also reaches the subagent directly, for a background one that ends between turns.
+      assert.deepStrictEqual(
+        calls.subagents.map(({ update }) => update.status),
+        ["running", "completed"],
+      );
     }),
   );
 

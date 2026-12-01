@@ -293,7 +293,10 @@ export interface AcpAdapterV2ExtensionContext {
     readonly status: "completed" | "failed" | "cancelled";
     readonly result: string | null;
   }) => Effect.Effect<void>;
-  /** For subagents reported outside tool calls. Between turns only an end applies. */
+  /**
+   * For subagents reported outside tool calls. Between turns it updates a subagent carried over
+   * from an earlier turn (`subagentsReportAfterPrompt`); others wait for the next turn.
+   */
   readonly emitSubagent: (notice: {
     readonly sessionId: string;
     readonly update: AcpAdapterV2SubagentUpdate;
@@ -596,6 +599,12 @@ export interface AcpAdapterV2Flavor {
     cwd: string,
   ) => Effect.Effect<void>;
   readonly subagentsIdleOnTurnCompletion?: boolean;
+  /**
+   * Subagents go on after the prompt and the agent reports their changes by itself, so they
+   * neither hold the turn nor go idle. Running and idle ones carry over and keep updating the
+   * run that started them.
+   */
+  readonly subagentsReportAfterPrompt?: boolean;
   /**
    * Subagents the agent goes on running after its prompt, with no update when one ends. Asked
    * when the prompt ends and when a reply the agent started by itself ends; the native task ids
@@ -4513,8 +4522,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           // finalizeTurn idles these subagents, so waiting on them would never settle.
           if (
-            flavor.subagentsIdleOnTurnCompletion === true &&
-            flavor.subagentsOutlivingPrompt === undefined
+            (flavor.subagentsIdleOnTurnCompletion === true &&
+              flavor.subagentsOutlivingPrompt === undefined) ||
+            flavor.subagentsReportAfterPrompt === true
           )
             return false;
           for (const subagent of context.subagents.values()) {
@@ -7943,17 +7953,32 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       yield* rearmDeferredFinalize(context);
                       return;
                     }
+                    const key = update.childSessionId ?? update.nativeTaskId;
                     if (
                       update.status === "completed" ||
                       update.status === "failed" ||
                       update.status === "cancelled"
                     ) {
                       yield* finishSubagentFromNotice({
-                        childSessionId: update.childSessionId ?? update.nativeTaskId,
+                        childSessionId: key,
                         status: update.status,
                         result: update.result,
                       });
+                      return;
                     }
+                    const carryover = yield* Ref.get(carryoverSubagents);
+                    const carried = carryover?.subagents.some(
+                      (subagent) =>
+                        subagent.childSessionId === key ||
+                        (subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id)) ===
+                          update.nativeTaskId,
+                    );
+                    if (carryover === null || carried !== true) return;
+                    yield* updateCarryoverSubagentStatus(key, update.status, update.result, {
+                      project:
+                        carryover.sessionId === (yield* Ref.get(activeSessionId)) &&
+                        carryover.projectsLateTerminals,
+                    });
                   }),
                 ).pipe(Effect.asVoid),
               reportSteerInjected: (steerId) =>
@@ -9081,7 +9106,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 },
           );
           const subagentsRequiringCarryover = [...context.subagents.values()].filter(
-            acpSubagentHasPendingBackgroundWork,
+            (subagent) =>
+              acpSubagentHasPendingBackgroundWork(subagent) ||
+              (flavor.subagentsReportAfterPrompt === true && subagent.task.status === "idle"),
           );
           if (subagentsRequiringCarryover.length > 0 && !directStopQuarantine) {
             const sessionId = yield* Ref.get(activeSessionId);
