@@ -266,29 +266,25 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
 
   yield* runCachePersistence(persistence, persist).pipe(Effect.forkScoped);
 
+  // Every supervisor stage lands in one of these, and each publish wakes every reader of the
+  // shell, so a stage that changes nothing here publishes nothing.
   const setDisconnected = Ref.set(awaitingCompletion, false).pipe(
     Effect.andThen(
-      SubscriptionRef.update(state, (current) => ({
-        ...current,
-        status: shellStatusForSnapshot(current.snapshot),
-      })),
+      SubscriptionRef.updateSome(state, (current) => {
+        const status = shellStatusForSnapshot(current.snapshot);
+        return current.status === status ? Option.none() : Option.some({ ...current, status });
+      }),
     ),
     Effect.andThen(flushLiveShellSnapshot.pipe(Effect.forkScoped)),
     Effect.asVoid,
   );
-  const setSynchronizing = SubscriptionRef.update(state, (current) => ({
-    ...current,
-    status: "synchronizing" as const,
-    error: Option.none(),
-  }));
-  const setReady = SubscriptionRef.update(state, (current) =>
-    current.status === "live"
-      ? current
-      : {
-          ...current,
-          status: "synchronizing" as const,
-          error: Option.none(),
-        },
+  const synchronizing = (current: EnvironmentShellState) =>
+    current.status === "synchronizing" && Option.isNone(current.error)
+      ? Option.none()
+      : Option.some({ ...current, status: "synchronizing" as const, error: Option.none() });
+  const setSynchronizing = SubscriptionRef.updateSome(state, synchronizing);
+  const setReady = SubscriptionRef.updateSome(state, (current) =>
+    current.status === "live" ? Option.none() : synchronizing(current),
   );
   const setStreamError = (error: unknown) =>
     Ref.set(awaitingCompletion, false).pipe(

@@ -491,6 +491,8 @@ export interface ServerConfigSubscriptionOptions {
   readonly providerCatalogsOnDemand?: boolean;
   readonly providerCatalogDigests?: boolean;
   readonly providerStatusDeltas?: boolean;
+  readonly omitKeybindings?: boolean;
+  readonly modelCapabilityTables?: boolean;
 }
 
 type ServerProviderEntry = ServerConfig["providers"][number];
@@ -686,6 +688,8 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       ...(subscription.providerCatalogsOnDemand === true ? { providerCatalogsOnDemand: true } : {}),
       ...(subscription.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
       ...(subscription.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
+      ...(subscription.omitKeybindings === true ? { omitKeybindings: true } : {}),
+      ...(subscription.modelCapabilityTables === true ? { modelCapabilityTables: true } : {}),
     }).pipe(
       Stream.map((event): Update => (current) => {
         const next = applyServerConfigProjection(current, event);
@@ -993,6 +997,8 @@ export function createServerEnvironmentAtoms<R, E>(
     readonly providerCatalogsOnDemand?: boolean;
     readonly providerCatalogDigests?: boolean;
     readonly providerStatusDeltas?: boolean;
+    readonly omitKeybindings?: boolean;
+    readonly modelCapabilityTables?: boolean;
     /** Machine refresh replies carry no providers; the config stream already delivers them. */
     readonly omitRefreshedProviders?: boolean;
   },
@@ -1023,6 +1029,8 @@ export function createServerEnvironmentAtoms<R, E>(
               : {}),
             ...(options.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
             ...(options.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
+            ...(options.omitKeybindings === true ? { omitKeybindings: true } : {}),
+            ...(options.modelCapabilityTables === true ? { modelCapabilityTables: true } : {}),
           },
           // Scoped to the stream, which restarts with every new session.
           AtomRegistry.toStream(get.registry, fetchedMachineCatalogsAtom(environmentId)),
