@@ -1028,9 +1028,11 @@ describe("assetResponseHeaders", () => {
 });
 
 describe("downloadContentDisposition", () => {
-  it("quotes plain names and strips quotes and control characters", () => {
+  it("quotes plain names, strips control characters and keeps a quote in the encoded name", () => {
     expect(downloadContentDisposition("report.pdf")).toBe('attachment; filename="report.pdf"');
-    expect(downloadContentDisposition('we"ird\n.pdf')).toBe('attachment; filename="we_ird_.pdf"');
+    expect(downloadContentDisposition('we"ird\n.pdf')).toBe(
+      `attachment; filename="we_ird_.pdf"; filename*=UTF-8''we%22ird_.pdf`,
+    );
   });
 
   it("adds an RFC 5987 encoded name for non-ASCII filenames", () => {

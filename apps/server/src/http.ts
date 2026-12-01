@@ -102,8 +102,9 @@ export function downloadContentDisposition(fileName?: string): string {
     return "attachment";
   }
   // toWellFormed: encodeURIComponent throws URIError on unpaired surrogates.
-  const sanitized = fileName.toWellFormed().replace(/[\p{Cc}"\\]/gu, "_");
-  const asciiFallback = sanitized.replace(/[^\u0020-\u007e]/g, "_");
+  const sanitized = fileName.toWellFormed().replace(/[\p{Cc}\\]/gu, "_");
+  // A quote cannot sit inside the quoted fallback, but the encoded name can carry it.
+  const asciiFallback = sanitized.replace(/[^\u0020-\u007e]|"/g, "_");
   const needsExtended = asciiFallback !== sanitized;
   const extendedName = encodeURIComponent(sanitized).replace(
     /['()*]/g,
