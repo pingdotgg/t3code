@@ -5,13 +5,17 @@ import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   applyPullRequestSummaryEdits,
+  comparePullRequestSummaries,
   createLinkedPullRequestSummaryAtomFamily,
+  newestPullRequestSummary,
   createPullRequestEnvironmentAtoms,
   createPullRequestStackAtomFamily,
   pullRequestPendingEditsFor,
   pullRequestHostAnswer,
   type PullRequestPendingEdit,
 } from "@t3tools/client-runtime/state/pull-requests";
+
+export { newestPullRequestSummary };
 import {
   PullRequestListResult,
   PullRequestOperationError,
@@ -62,24 +66,6 @@ export interface ObservedPullRequestSummary {
   readonly summary: PullRequestSummary;
   /** Client arrival time, the only ordering older servers leave us for same-dated snapshots. */
   readonly observedAt: number;
-}
-
-function compareSummaries(current: PullRequestSummary, incoming: PullRequestSummary): number {
-  const merged = Number(incoming.state === "merged") - Number(current.state === "merged");
-  if (merged !== 0) return merged;
-  const updated = Date.parse(incoming.updatedAt) - Date.parse(current.updatedAt);
-  if (updated !== 0) return updated;
-  if (current.observedAt === undefined && incoming.observedAt === undefined) return 0;
-  return (incoming.observedAt ?? -Infinity) - (current.observedAt ?? -Infinity);
-}
-
-export function newestPullRequestSummary(
-  current: PullRequestSummary | null,
-  observed: PullRequestSummary | null,
-): PullRequestSummary | null {
-  if (current === null) return observed;
-  if (observed === null) return current;
-  return compareSummaries(current, observed) >= 0 ? observed : current;
 }
 
 /** A stored snapshot carries no edit, so a shared summary dated the same wins over it. */
@@ -184,7 +170,7 @@ export function newestPullRequestObservation(
 ): ObservedPullRequestSummary | null {
   if (current === null) return incoming;
   if (incoming === null) return current;
-  let order = compareSummaries(current.summary, incoming.summary);
+  let order = comparePullRequestSummaries(current.summary, incoming.summary);
   if (
     order === 0 &&
     current.summary.observedAt === undefined &&
