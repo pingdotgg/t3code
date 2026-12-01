@@ -662,7 +662,8 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                       "flex size-full items-center justify-center overflow-hidden rounded-row bg-muted group-focus-visible:ring-2 group-focus-visible:ring-inset group-focus-visible:ring-ring",
                       thumbnailIndex === index
                         ? "ring-2 ring-ring"
-                        : "opacity-70 ring-1 ring-border group-hover:opacity-100",
+                        : // Disabled: the primitives' 64% of the unselected 70%.
+                          "opacity-70 ring-1 ring-border group-enabled:group-hover:opacity-100 group-disabled:opacity-45",
                     )}
                   >
                     <MediaThumbnail item={thumbnail} />
