@@ -250,6 +250,21 @@ describe("document preview contents", () => {
     );
   });
 
+  it("shows LibreOffice superscript and subscript runs raised or lowered with \\up and \\dn", () => {
+    // LibreOffice Writer writes x² and H₂O as \up and \dn with an \updnprop destination, not \super.
+    const source = String.raw`{\rtf1\ansi{\pard x}{{\*\updnprop8000}\up8
+2}{
+ and H}{{\*\updnprop8000}\dn2
+2}{
+O, then {\up0 level} again.}
+\par}`;
+    const result = openRtf(bytes(source));
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>x<sup>2</sup> and H<sub>2</sub>O, then level again.<br></p>",
+    );
+  });
+
   it("keeps RTF footnotes after blank source lines", () => {
     const source = String.raw`{\rtf1 A{\super\chftn}{\*${"\r\n".repeat(40)}\footnote\pard{\super\chftn} Comment.}B}`;
     const result = openRtf(bytes(source));
