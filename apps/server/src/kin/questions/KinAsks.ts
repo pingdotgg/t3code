@@ -52,6 +52,7 @@ import {
   sealPlans,
   CardPlan,
 } from "../widgets/cardPlans.ts";
+import { entryFor } from "../widgets/actionCatalogue.ts";
 import { choiceCardState, type AskInput } from "../widgets/choiceCard.ts";
 import { personClock, personOfChat } from "./openQuestions.ts";
 
@@ -570,26 +571,42 @@ const make = Effect.gen(function* () {
     return { state, blocks };
   });
 
-  /** The owners' decisions and a draft review are tapped by an owner or co-owner, never in words. */
+  /**
+   * The owners' decisions and a draft review are tapped by an owner or co-owner, never in words: as
+   * is any action the catalogue marks protected or keeps to the owner level.
+   */
   const protects = (card: CardContent, owner: boolean) =>
     owner ||
     card.extras?.draft !== undefined ||
     card.extras?.draftDoc !== undefined ||
-    (card.plans ?? []).some(
-      (one) => one !== undefined && (isCompanyAskPlan(one.plan) || one.plan.kind === "create_list"),
-    );
-  /** Whether each action on the card may run from an ask about `agentId`'s chat. */
-  const plansFit = (card: CardContent, agentId: KinAgentId) =>
+    (card.plans ?? []).some((one) => {
+      if (one === undefined) return false;
+      const entry = entryFor(one.plan);
+      return (
+        isCompanyAskPlan(one.plan) ||
+        one.plan.kind === "create_list" ||
+        entry?.protected === true ||
+        entry?.tapper === "owner_level"
+      );
+    });
+  /**
+   * Whether each action on the card may run from it. An agent's ask keeps its own drawn kinds; the
+   * host may seal any catalogue action, with no draw, and one drawn only by this card's agent.
+   */
+  const plansFit = (card: CardContent, agentId: KinAgentId, by: "agent" | "host") =>
     !(card.plans ?? []).some(
       (one, i) =>
         one !== undefined &&
         (i >= card.options.length ||
-          !(
-            isCompanyAskPlan(one.plan) ||
-            Object.values(ASK_ACTIONS).some((kind) => kind === one.plan.kind)
-          ) ||
-          !("draw" in one.plan) ||
-          one.plan.draw.agentId !== agentId),
+          (by === "agent"
+            ? !(
+                isCompanyAskPlan(one.plan) ||
+                Object.values(ASK_ACTIONS).some((kind) => kind === one.plan.kind)
+              ) ||
+              !("draw" in one.plan) ||
+              one.plan.draw.agentId !== agentId
+            : entryFor(one.plan) === undefined ||
+              ("draw" in one.plan && one.plan.draw.agentId !== agentId))),
     );
 
   const open = Effect.fn("KinAsks.open")(function* (input: Open) {
@@ -641,7 +658,7 @@ const make = Effect.gen(function* () {
     const person = { _tag: "person", orgId, personId } as const;
     const protectedAsk = protects(card, owner);
     if (
-      !plansFit(card, agentId) ||
+      !plansFit(card, agentId, input.source) ||
       // Only the host asks the owners without a company plan (a draft review, Kin's own card).
       (owner &&
         input.source === "agent" &&
@@ -823,7 +840,7 @@ const make = Effect.gen(function* () {
     const before = yield* decodeCard(widget.state);
     const card = input.render();
     const owner = row.recipient === "owner_level";
-    if (!plansFit(card, row.agentId) || card.extras?.send !== undefined)
+    if (!plansFit(card, row.agentId, "host") || card.extras?.send !== undefined)
       return yield* invalid("This action can't run from an ask.");
     if ((protects(card, owner) ? 1 : 0) !== row.protected)
       return yield* invalid("A revised card keeps who may answer it.");

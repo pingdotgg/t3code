@@ -1630,3 +1630,102 @@ it.effect("a host card's tap acts once from two windows, and does nothing once e
     assert.deepStrictEqual(ran, ["done"]);
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect(
+  "a host-made card carries any catalogue action with no draw; an agent's ask keeps today's kinds and its draw",
+  () =>
+    Effect.gen(function* () {
+      const { asks, chat, open, sql } = yield* seed();
+      // Kin's own Undo on a repayment: sealed by the host, no draw, protected, to the owners.
+      const undo = {
+        kind: "undo_repaid" as const,
+        personId: meera.personId,
+        bank: {
+          recordId: "bank",
+          key: "BNK-4",
+          rev: 2,
+          change: 1,
+          state: "done" as const,
+          category: null,
+        },
+        expenses: [],
+      };
+      const undoCard = () => ({
+        question: "Undo the repayment to Meera?",
+        options: [{ label: "Undo" }, { label: "Keep it" }],
+        plans: [{ plan: undo, label: "Undo", line: "Undo BNK-4's repayment to Meera" }],
+      });
+      const hosted = yield* asks.open({
+        source: "host",
+        orgId,
+        agentId,
+        to: { level: "owner" },
+        about: ["BNK-4"],
+        clientId: "undo",
+        render: undoCard,
+      });
+      const { widget } = yield* asks.read(hosted.askId, [meera]);
+      assert.deepStrictEqual(
+        decode(widget.state).options.map(({ label, action }) => ({ label, action })),
+        [
+          { label: "Undo", action: { line: "Undo BNK-4's repayment to Meera" } },
+          { label: "Keep it", action: undefined },
+        ],
+      );
+      assert.deepStrictEqual(
+        yield* sql`SELECT protected FROM kin_asks WHERE ask_id = ${hosted.askId}`,
+        [{ protected: 1 }],
+      );
+      // Zoya can't tap it; Meera's tap reaches the catalogue's own Undo check, which finds no such
+      // repayment: nothing is undone, and the card stays as it is.
+      assert.propertyVal(yield* Effect.flip(chat.act([zoya], tap(widget))), "reason", "not_found");
+      assert.propertyVal(
+        yield* Effect.flip(chat.act([meera], tap(widget))),
+        "message",
+        "Nothing was undone. BNK-4 is no longer there.",
+      );
+      assert.isNull((yield* asks.read(hosted.askId, [meera])).widget.closedAt);
+      // The same plan from an agent's ask: refused, as today.
+      assert.propertyVal(
+        yield* Effect.flip(
+          open({
+            clientId: "agent-undo",
+            to: rhea.personId,
+            question: "Undo the repayment to Meera?",
+            options: [{ label: "Undo" }, { label: "Keep it" }],
+            plans: [{ plan: undo, label: "Undo", line: "Undo it" }],
+          }),
+        ),
+        "message",
+        "This action can't run from an ask.",
+      );
+      // A host plan drawn by another agent, or a kind the catalogue doesn't hold, is refused.
+      const leaver = {
+        kind: "leaver" as const,
+        personId: zoya.personId,
+        personName: "Zoya",
+        removedAt: 1,
+        to: null,
+      };
+      for (const plan of [{ ...payment, draw: { ...draw, agentId: "someone-else" } }, leaver])
+        assert.propertyVal(
+          yield* Effect.flip(
+            asks.open({
+              source: "host",
+              orgId,
+              agentId,
+              to: rhea.personId,
+              about: [],
+              clientId: `refused-${plan.kind}`,
+              render: () => ({
+                question: "Go ahead?",
+                options: [{ label: "Yes" }, { label: "No" }],
+                plans: [{ plan, label: "Yes", line: "Do it" }],
+              }),
+            }),
+          ),
+          "message",
+          "This action can't run from an ask.",
+        );
+    }).pipe(Effect.provide(layer)),
+);
