@@ -72,8 +72,15 @@ describe("EnvironmentCredentials", () => {
         readonly values: Record<string, unknown>;
         readonly condition: unknown;
       }> = [];
+      let transactionCount = 0;
 
       const fakeDb = {
+        $client: {
+          withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => {
+            transactionCount += 1;
+            return effect;
+          },
+        },
         insert: (table: unknown) => {
           expect(table).toBe(relayEnvironmentCredentials);
           return {
@@ -108,6 +115,7 @@ describe("EnvironmentCredentials", () => {
         expect(credentialId).toHaveLength(64);
         expect(secret).toHaveLength(96);
         expect(insertedValues).toHaveLength(1);
+        expect(transactionCount).toBe(1);
         expect(insertedValues[0]).toMatchObject({
           credentialId,
           environmentId: "env_test",

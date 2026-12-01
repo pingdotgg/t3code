@@ -7,6 +7,7 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SqlError from "effect/sql/SqlError";
 import { and, eq, exists, isNull, ne, notExists } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 
@@ -128,7 +129,7 @@ const make = Effect.gen(function* () {
         ),
       );
       const now = DateTime.formatIso(yield* DateTime.now);
-      yield* db
+      const insertCredential = db
         .insert(relayEnvironmentCredentials)
         .values({
           credentialId: credential.credentialId,
@@ -150,7 +151,7 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
-      yield* db
+      const revokePreviousCredentials = db
         .update(relayEnvironmentCredentials)
         .set({
           revokedAt: now,
@@ -173,6 +174,20 @@ const make = Effect.gen(function* () {
                 credentialId: credential.credentialId,
                 cause,
               }),
+          ),
+        );
+      yield* db.$client
+        .withTransaction(insertCredential.pipe(Effect.andThen(revokePreviousCredentials)))
+        .pipe(
+          Effect.mapError((cause) =>
+            SqlError.isSqlError(cause)
+              ? new EnvironmentCredentialCreatePersistenceError({
+                  stage: "insert-credential",
+                  environmentId: input.environmentId,
+                  credentialId: credential.credentialId,
+                  cause,
+                })
+              : cause,
           ),
         );
       return credential.token;
