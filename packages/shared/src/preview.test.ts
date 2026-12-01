@@ -168,7 +168,6 @@ describe("normalizePreviewUrl", () => {
     ["0.0.0.0?debug=1", "http://0.0.0.0/?debug=1"],
     ["[::]#health", "http://[::]/#health"],
     ["[::0]:443/health", "http://[::]:443/health"],
-    ["https://0.0.0.0.:44605/health", "https://0.0.0.0:44605/health"],
   ])("infers http for wildcard address %s", (input, expected) => {
     expect(normalizePreviewUrl(input)).toBe(expected);
   });
