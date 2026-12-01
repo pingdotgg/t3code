@@ -51,7 +51,7 @@ export function ManagedRuntimeModeNotice(props: {
         <Button
           label={gt("Switch to {mode}", { mode: messages(targetLabel) })}
           onPress={() =>
-            selectThreadRuntimeMode(
+            void selectThreadRuntimeMode(
               { environmentId: props.environmentId, threadId: props.threadId },
               target,
             )

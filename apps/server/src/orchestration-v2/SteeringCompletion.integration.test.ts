@@ -2200,6 +2200,15 @@ it.effect("refuses a keep-running-turn mode change that would detach a running s
         ],
       });
 
+      // A pick of the mode the thread already has changes nothing, so it ends nothing either.
+      yield* orchestrator.dispatch({
+        type: "thread.runtime-mode.set",
+        commandId: CommandId.make("pick-same"),
+        threadId,
+        runtimeMode: "full-access",
+        keepRunningTurn: true,
+      });
+
       const refused = yield* orchestrator
         .dispatch({
           type: "thread.runtime-mode.set",

@@ -3699,7 +3699,7 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runtimeMode: RuntimeMode,
-    /** Refuses the change when applying it would end a running turn. */
+    /** A picker's change: refused when applying it would end a running turn, and nothing when the thread already has the mode. */
     keepRunningTurn: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({

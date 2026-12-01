@@ -4653,6 +4653,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is deleted.`,
       });
     }
+    // A picker sends every pick, since its cached thread lags; one the thread already has is done.
+    if (
+      command.type === "thread.runtime-mode.set" &&
+      command.keepRunningTurn === true &&
+      command.runtimeMode === thread.runtimeMode
+    ) {
+      return;
+    }
     if (
       command.type === "thread.pull-request.watch" &&
       command.watching &&
@@ -17251,7 +17259,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "subagent.stop" ||
           // Closing a share again, or after it ended, is not an error.
           command.type === "thread.guest-share.close" ||
-          (command.type === "thread.delete" && command.onlyIfUnused === true),
+          (command.type === "thread.delete" && command.onlyIfUnused === true) ||
+          // A pick of the mode the thread already has.
+          (command.type === "thread.runtime-mode.set" && command.keepRunningTurn === true),
         (_planned) =>
           new OrchestratorDispatchError({
             commandId: command.commandId,

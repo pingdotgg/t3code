@@ -9,19 +9,23 @@ import { selectThreadRuntimeMode } from "./thread-model-selection";
 import { getComposerDraftSnapshot } from "./use-composer-drafts";
 
 const sent = vi.hoisted(() => [] as Array<unknown>);
+const replies = vi.hoisted(() => [] as Array<Promise<void>>);
 
 vi.mock("../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("./session", () => ({ readEnvironmentScope: () => true }));
 vi.mock("./threads", () => ({
   environmentThreadShells: {
-    threadShellAtom: () => Atom.make({ runtimeMode: "full-access" }),
+    threadShellAtom: () => Atom.make({ runtimeMode: "approval-required" }),
   },
   threadEnvironment: {
     setRuntimeMode: {
       label: "change permissions",
       run: (_registry: unknown, input: unknown) => {
         sent.push(input);
-        return Effect.fail({ _tag: "Refused", message: "The current turn would end." });
+        const reply = replies.shift();
+        return reply === undefined
+          ? Effect.fail({ _tag: "Refused", message: "The current turn would end." })
+          : Effect.promise(() => reply);
       },
     },
   },
@@ -39,6 +43,28 @@ vi.mock("expo-file-system", () => ({
   Paths: { document: { uri: "file:///documents" } },
 }));
 
+// regression: #29632 a pick equal to the cached thread mode was dropped while another was in flight
+it("sends a pick back to the cached mode after the pick still in flight", async () => {
+  const ref = { environmentId: EnvironmentId.make("env-order"), threadId: ThreadId.make("thread") };
+  const threadKey = scopedThreadKey(ref.environmentId, ref.threadId);
+  const first = Promise.withResolvers<void>();
+  replies.push(first.promise, Promise.resolve());
+  sent.length = 0;
+
+  const fullAccess = selectThreadRuntimeMode(ref, "full-access");
+  const supervised = selectThreadRuntimeMode(ref, "approval-required");
+  expect(getComposerDraftSnapshot(threadKey).runtimeMode).toBe("approval-required");
+  first.resolve();
+  await fullAccess;
+  expect(getComposerDraftSnapshot(threadKey).runtimeMode).toBe("approval-required");
+  await supervised;
+
+  expect(
+    sent.map((command) => (command as { input: { runtimeMode: string } }).input.runtimeMode),
+  ).toEqual(["full-access", "approval-required"]);
+  expect(getComposerDraftSnapshot(threadKey).runtimeMode).toBeUndefined();
+});
+
 // regression: #29632 a refused permission pick must not stay on screen as the thread's mode
 it("drops a permission pick the server refused, so the thread's own mode shows", async () => {
   const ref = { environmentId: EnvironmentId.make("env-mode"), threadId: ThreadId.make("thread") };
@@ -48,14 +74,16 @@ it("drops a permission pick the server refused, so the thread's own mode shows",
   });
   vi.spyOn(console, "error").mockImplementation(() => {});
 
-  selectThreadRuntimeMode(ref, "approval-required");
-  expect(getComposerDraftSnapshot(threadKey).runtimeMode).toBe("approval-required");
+  sent.length = 0;
+  const pick = selectThreadRuntimeMode(ref, "full-access");
+  expect(getComposerDraftSnapshot(threadKey).runtimeMode).toBe("full-access");
+  await pick;
   await alerted;
 
   expect(sent).toEqual([
     {
       environmentId: ref.environmentId,
-      input: { threadId: ref.threadId, runtimeMode: "approval-required", keepRunningTurn: true },
+      input: { threadId: ref.threadId, runtimeMode: "full-access", keepRunningTurn: true },
     },
   ]);
   expect(getComposerDraftSnapshot(threadKey).runtimeMode).toBeUndefined();

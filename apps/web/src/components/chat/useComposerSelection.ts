@@ -99,7 +99,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
 
   const handleRuntimeModeChange = (mode: RuntimeMode) => {
     if (mode === runtimeMode) {
-      // Re-picking a mode an earlier build left only in the draft saves it to the thread.
+      // Re-picking the shown mode saves it again: the thread may not have it.
       if (!isLocalDraftThread) void applyThreadRuntimeModePick(composerDraftTarget, mode);
       return;
     }

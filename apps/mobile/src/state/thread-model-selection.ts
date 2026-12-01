@@ -74,30 +74,37 @@ export function selectThreadModel(
   });
 }
 
-/** Sets an existing thread's permission pick on the thread, so any next turn runs with it. */
+const latestRuntimeModePickByThreadKey = new Map<string, Promise<void>>();
+
+/**
+ * Sets an existing thread's permission pick on the thread, so any next turn runs with it. A pick
+ * is sent after the picks before it, so the last one is the mode the thread ends on; the cached
+ * thread cannot stand in for that order, because it lags picks still in flight.
+ */
 export function selectThreadRuntimeMode(
   ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
   runtimeMode: RuntimeMode,
-): void {
+): Promise<void> {
   const threadKey = scopedThreadKey(ref.environmentId, ref.threadId);
   updateComposerDraftSettings(threadKey, { runtimeMode });
-  const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
-  if (!thread) return;
-  if (thread.runtimeMode === runtimeMode) {
-    releaseComposerDraftRuntimeMode(threadKey, runtimeMode);
-    return;
-  }
-  void runAtomCommand(
-    appAtomRegistry,
-    threadEnvironment.setRuntimeMode,
-    {
-      environmentId: ref.environmentId,
-      input: { threadId: ref.threadId, runtimeMode, keepRunningTurn: true },
-    },
-    { label: "change permissions", reportFailure: true, reportDefect: true },
-  ).then((result) => {
-    // Released on the reply either way: the picker shows the mode the thread really has.
-    releaseComposerDraftRuntimeMode(threadKey, runtimeMode);
+  if (!appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref))) return Promise.resolve();
+  const pick: Promise<void> = (
+    latestRuntimeModePickByThreadKey.get(threadKey) ?? Promise.resolve()
+  ).then(async () => {
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      threadEnvironment.setRuntimeMode,
+      {
+        environmentId: ref.environmentId,
+        input: { threadId: ref.threadId, runtimeMode, keepRunningTurn: true },
+      },
+      { label: "change permissions", reportFailure: true, reportDefect: true },
+    );
+    // The thread's own mode shows once the last pick is settled, whether it was taken or not.
+    if (latestRuntimeModePickByThreadKey.get(threadKey) === pick) {
+      latestRuntimeModePickByThreadKey.delete(threadKey);
+      releaseComposerDraftRuntimeMode(threadKey, runtimeMode);
+    }
     if (result._tag !== "Success") {
       const error = squashAtomCommandFailure(result);
       Dialog.alert(
@@ -110,4 +117,6 @@ export function selectThreadRuntimeMode(
       );
     }
   });
+  latestRuntimeModePickByThreadKey.set(threadKey, pick);
+  return pick;
 }

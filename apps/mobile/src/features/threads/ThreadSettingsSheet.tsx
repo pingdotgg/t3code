@@ -1653,7 +1653,7 @@ export function ExistingThreadSettingsRouteScreen({
         updateModelSelection({ ...modelSelection, options });
       }}
       runtimeMode={threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode}
-      onUpdateRuntimeMode={(runtimeMode) => selectThreadRuntimeMode(route.params, runtimeMode)}
+      onUpdateRuntimeMode={(runtimeMode) => void selectThreadRuntimeMode(route.params, runtimeMode)}
       onClose={() => navigation.goBack()}
     />
   );
