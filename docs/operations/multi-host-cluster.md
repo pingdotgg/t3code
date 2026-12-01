@@ -24,6 +24,14 @@ A thread must never be resumed twice. The registry's leases expire after at most
 - The resumer takes the lease `resume:<threadId>`. It skips the thread if the state blob of the same name already exists, writes that blob with its fence after the launch, and holds both for good.
 - A host that comes back interrupts any of its own working threads only when another holder has the lease **and** the state blob exists. Losing the network for a while must not leave two agents on one branch.
 
+## Thread copies
+
+Each member keeps a copy of the open threads (the report's thread list) of every host it has a link to (`apps/server/src/cluster/ThreadCopies.ts`). It reads them through the link, the same way a client reads a linked thread. It follows working threads live, and it fetches idle ones again whenever their `updatedAt` changes. The copies are files under `<stateDir>/thread-copies/`, not database rows, so fork code never needs a migration.
+
+When a client reads a linked thread and the owner does not answer, the server sends its copy instead. The snapshot is marked with `copy.copiedAt`, and clients show a banner saying it is a copy. The server keeps checking the owner and switches back to live once it answers. A copy holds only what was in the owner's snapshot window. Older history needs the owner.
+
+A copy is deleted 3 days after its owner, while answering, stopped listing the thread (settled, archived or deleted). Copies of a host that is no longer in the registry at all are deleted after 30 days.
+
 ## Fleet reservations
 
 `fleet leases --json` on the controller shows the RAM the fleet has reserved. Hosts report it as `fleetReservedMemoryBytes`, and load balancing subtracts it. A whole-node lease counts as all of that node's RAM. The node name comes from `T3CODE_FLEET_NODE`, else the controller's `~/.fleet/config.json`, else the hostname when a fleet root exists.

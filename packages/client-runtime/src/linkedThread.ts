@@ -211,6 +211,34 @@ export function linkedThreadFailure(
   }
 }
 
+/**
+ * What a view showing another environment's copy says: the thread's own environment does not
+ * answer, and `via` shows what it copied at `copiedAt` (already formatted for the user).
+ */
+export function linkedThreadCopyNotice(
+  names: { readonly via: string; readonly label: string; readonly copiedAt: string },
+  resolve: MFunctionType = mFallback,
+): { readonly title: string; readonly detail: string } {
+  const { via, label, copiedAt } = names;
+  return {
+    title: resolve(msg("{label} is not answering", { label })),
+    detail: resolve(
+      msg(
+        "Showing the copy {via} kept, as of {copiedAt}. It goes live again once {label} answers.",
+        { via, label, copiedAt },
+      ),
+    ),
+  };
+}
+
+/** A view that keeps newer turns than a copy offers says its thread's environment stopped answering. */
+const copyIsOlder = {
+  _tag: "PeerLinkThreadReadError",
+  reason: "unreachable",
+  label: null,
+  message: "",
+} as const;
+
 const WORKING_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 
 /** Whether the thread has work under way, for the note that stands where its composer would. */
@@ -246,6 +274,11 @@ function includesHistoryAnchor(rows: ReadonlyArray<HistoryAnchor>, anchor: Histo
 /** A linked thread as its view holds it: the thread's own stream, reduced as any thread's is. */
 export interface LinkedThreadView {
   readonly thread: ThreadStreamState;
+  /**
+   * When the thread shown is another environment's copy, taken then (epoch milliseconds), because
+   * the thread's own environment did not answer; null while it reads the thread itself.
+   */
+  readonly copiedAt: number | null;
   /** Why the stream stopped, while the view waits to ask again; the next item clears it. */
   readonly error: unknown;
   readonly history: { readonly loading: boolean; readonly failed: boolean };
@@ -298,8 +331,11 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
         requested = true;
         Queue.offerUnsafe(requests, { window, cursor });
       };
+      // Set while a copy older than the thread shown arrives, with the events that follow it.
+      let skippingCopy = false;
       let view: LinkedThreadView = {
         thread: initialThreadStreamState,
+        copiedAt: null,
         error: null,
         history: { loading: false, failed: false },
         loadedHistory: null,
@@ -315,6 +351,17 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
       };
 
       const onItem = (item: OrchestrationV2ThreadStreamItem) => {
+        if (item.kind === "snapshot") {
+          const shown = view.thread.projection !== null ? view : previous;
+          skippingCopy =
+            item.copy !== undefined &&
+            shown !== null &&
+            shown.thread.projection !== null &&
+            item.snapshotSequence < shown.thread.sequence;
+          if (skippingCopy) return show({ error: copyIsOlder });
+        } else if (skippingCopy) {
+          return view;
+        }
         let thread = applyThreadStreamItem(view.thread, item);
         if (item.kind !== "snapshot") return show({ thread, error: null });
 
@@ -363,6 +410,7 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
         }
         return show({
           thread,
+          copiedAt: item.copy?.copiedAt ?? null,
           loadedHistory,
           history: { loading: requested, failed: false },
           error: null,

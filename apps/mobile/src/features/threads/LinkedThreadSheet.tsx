@@ -6,6 +6,7 @@ import {
 } from "@react-navigation/native";
 import {
   isLinkedThreadWorking,
+  linkedThreadCopyNotice,
   linkedThreadFailure,
   type LinkedThreadFailure,
   type LinkedThreadTarget,
@@ -202,6 +203,19 @@ function FailureCard(props: {
   );
 }
 
+/** Says the thread shown is another environment's copy, kept while its own one does not answer. */
+function CopyCard(props: { readonly notice: { readonly title: string; readonly detail: string } }) {
+  return (
+    <View
+      accessibilityLiveRegion="polite"
+      className="gap-1 rounded-2xl border border-warning-border bg-warning px-3.5 py-3"
+    >
+      <Text className="font-t3-medium text-sm text-warning-foreground">{props.notice.title}</Text>
+      <Text className="text-sm text-warning-foreground">{props.notice.detail}</Text>
+    </View>
+  );
+}
+
 /**
  * Stands where a composer would: the thread takes no messages from here. `action` is the one way
  * forward it offers, and `notice` what came of it.
@@ -272,6 +286,20 @@ export function LinkedThreadView(props: {
   const projection = view?.thread.projection ?? null;
   const label = target.label;
   const failure = error === null ? null : linkedThreadFailure(error, { via, label }, m);
+  const copyNotice =
+    failure !== null || view === null || view.copiedAt === null
+      ? null
+      : linkedThreadCopyNotice(
+          {
+            via,
+            label,
+            copiedAt: new Date(view.copiedAt).toLocaleString(locale, {
+              dateStyle: "medium",
+              timeStyle: "short",
+            }),
+          },
+          m,
+        );
   const [feedCache] = useState(() => createThreadFeedCache());
   const feed =
     projection === null
@@ -387,6 +415,7 @@ export function LinkedThreadView(props: {
               {feed.map((entry) => (
                 <LinkedThreadEntry key={entry.id} entry={entry} target={target} />
               ))}
+              {copyNotice === null ? null : <CopyCard notice={copyNotice} />}
               {failure === null ? null : <FailureCard failure={failure} stale onRetry={retry} />}
             </>
           )}

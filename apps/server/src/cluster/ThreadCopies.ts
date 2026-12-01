@@ -248,7 +248,7 @@ const make = Effect.gen(function* () {
       concurrency: 2,
       discard: true,
     });
-    for (const key of [...dirtyMeta]) {
+    for (const key of dirtyMeta) {
       const copy = copies.get(key);
       dirtyMeta.delete(key);
       if (copy !== undefined) yield* writeMeta(copy);

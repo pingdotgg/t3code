@@ -2,7 +2,7 @@ import { T, msg, useGT, useMessages } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { type EnvironmentId } from "@t3tools/contracts";
+import { type EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import { type EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
@@ -21,6 +21,8 @@ import {
   useEnvironmentStateHeldFor,
 } from "../../hooks/useEnvironmentDisconnectDelay";
 import { serverEnvironment } from "../../state/server";
+import { useLinkedReader } from "../../state/peerLinks";
+import { openLinkedThreadRead } from "../../lib/sideChatPane";
 import { type EnvironmentPresentation } from "../../state/environments";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { ENVIRONMENT_RECONNECT_WARNING_GRACE_MS } from "../ChatView.logic";
@@ -48,6 +50,8 @@ interface SystemComposerBannersInput {
   readonly activeEnvironmentUnavailable: boolean;
   readonly activeEnvironmentUnavailableState: EnvironmentUnavailableState | null;
   readonly activeThreadEnvironmentId: EnvironmentId | null;
+  /** The open thread, which an environment linked to its offline one may still read. */
+  readonly activeThread: { readonly threadId: ThreadId; readonly title: string } | null;
   readonly serverConfig: EnvironmentPresentation["serverConfig"] | null;
   readonly hasMultipleRegisteredEnvironments: boolean;
   readonly automaticEnvironment: boolean;
@@ -64,6 +68,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
     activeEnvironmentUnavailable,
     activeEnvironmentUnavailableState,
     activeThreadEnvironmentId,
+    activeThread,
     serverConfig,
     hasMultipleRegisteredEnvironments,
     automaticEnvironment,
@@ -107,6 +112,11 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
   };
   const handleReconnectActiveEnvironmentStable = useStableCallback(
     handleReconnectActiveEnvironment,
+  );
+  const linkedReader = useLinkedReader(
+    activeEnvironmentUnavailableState !== null && activeThread !== null
+      ? activeEnvironmentUnavailableState.environmentId
+      : null,
   );
   const disconnectDelayElapsed = useEnvironmentDisconnectDelay(
     activeEnvironmentUnavailable && activeEnvironment ? activeEnvironment.environmentId : null,
@@ -230,6 +240,32 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
                 }
               >
                 {environmentReconnecting ? gt("Retry now") : gt("Reconnect")}
+              </Button>
+            ) : null}
+            {linkedReader !== null && activeThread !== null ? (
+              <Button
+                size="xs"
+                variant="ghost"
+                title={gt("Read this thread through {via}, which is linked to {environment}", {
+                  via: linkedReader.via,
+                  environment: activeEnvironmentUnavailableState.label,
+                })}
+                onClick={() =>
+                  openLinkedThreadRead({
+                    panelRef: null,
+                    target: {
+                      viaEnvironmentId: linkedReader.viaEnvironmentId,
+                      environmentId: activeEnvironmentUnavailableState.environmentId,
+                      threadId: activeThread.threadId,
+                      label: activeEnvironmentUnavailableState.label,
+                      title: activeThread.title,
+                    },
+                    intent: "primary",
+                    navigate,
+                  })
+                }
+              >
+                {gt("Read through {via}", { via: linkedReader.via })}
               </Button>
             ) : null}
             {disconnectAction}

@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/link-request";
 import { createPeerLinkEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useContext, useEffect, useEffectEvent, useMemo } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -15,6 +16,48 @@ import { useEnvironmentQuery } from "./query";
 import { useAtomCommand } from "./use-atom-command";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
+
+const linkNamesOfAtom = Atom.family((key: string) =>
+  Atom.make((get) =>
+    key === ""
+      ? []
+      : (key.split("\n") as EnvironmentId[]).map((environmentId) =>
+          get(peerLinkEnvironment.names({ environmentId, input: {} })),
+        ),
+  ).pipe(Atom.withLabel(`peer-links:names-of:${key}`)),
+);
+
+/**
+ * A connected environment this app may read threads on that links to `environmentId`, so a
+ * thread there can still be read through it while `environmentId` itself is out of reach. Asks
+ * only while `environmentId` is given.
+ */
+export function useLinkedReader(environmentId: EnvironmentId | null): {
+  readonly viaEnvironmentId: EnvironmentId;
+  readonly via: string;
+  readonly label: string;
+} | null {
+  const { environments } = useEnvironments();
+  const hosts = environments.filter(
+    (environment) =>
+      environmentId !== null &&
+      environment.environmentId !== environmentId &&
+      environment.connection.phase === "connected" &&
+      offersLinkedEnvironments(environment.serverConfig),
+  );
+  const lists = useAtomValue(linkNamesOfAtom(hosts.map((host) => host.environmentId).join("\n")));
+  for (const [index, host] of hosts.entries()) {
+    const list = lists[index];
+    const link =
+      list !== undefined && AsyncResult.isSuccess(list)
+        ? list.value.links.find((candidate) => candidate.environmentId === environmentId)
+        : undefined;
+    if (link !== undefined) {
+      return { viaEnvironmentId: host.environmentId, via: host.label, label: link.label };
+    }
+  }
+  return null;
+}
 
 /**
  * The machines `environmentId` links to, by name, while it offers links, and none otherwise.
