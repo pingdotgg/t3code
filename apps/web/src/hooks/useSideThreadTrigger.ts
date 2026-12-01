@@ -58,7 +58,8 @@ export function useSideThreadTrigger() {
           .show(items, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event))
           .then((clicked) => {
             if (clicked === "panel" || clicked === "main") open(clicked);
-          });
+          })
+          .catch(() => undefined);
       },
     };
   };
