@@ -24,6 +24,7 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import { DurableDeferred, WorkflowEngine } from "effect/workflow";
@@ -77,6 +78,10 @@ import * as WorkflowStore from "./WorkflowStore.ts";
 import { routineSpan, withoutRoutineSpans } from "@t3tools/shared/observability";
 
 const SWEEP_EVERY = Duration.seconds(15);
+const STOP_RETRY_EVERY = Duration.seconds(30);
+// A remote peer may need time both to answer its probe and to start an MCP session.
+const STOP_TIMEOUT = Duration.seconds(30);
+const STOP_CONCURRENCY = 4;
 const LOOK_EVERY = Duration.minutes(1);
 const LOOK_AT_MOST = 100;
 const DEFAULT_SIGNAL_TTL = Duration.days(7);
@@ -759,37 +764,40 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     if (definition?.onEnd === undefined || ending.has(row.run_id)) return;
     const onEnd = definition.onEnd;
     ending.add(row.run_id);
-    // A step still running would race the cleanup: a machine deleted before it is made.
-    yield* link.inFlight.settled(row.run_id);
-    // The body may have run its own `onEnd` just as the run was cancelled: once is enough.
-    const steps = yield* store.steps(row.run_id);
-    if (steps.some((step) => step.name === END_STEP && step.status === "completed")) {
-      ending.delete(row.run_id);
-      return;
-    }
-    yield* store.stepStarted(row.run_id, END_STEP, "step");
-    const payloadCodec = Schema.toCodecJson(definition.payload);
-    const decode = Schema.decodeEffect(payloadCodec);
-    yield* decode(row.input_json === null ? null : WorkflowStore.jsonValue(row.input_json)).pipe(
-      Effect.flatMap((input) =>
-        withoutRoutineSpans(
-          onEnd(input as never, {
-            id: row.run_id,
-            outcome: "cancelled",
-            reason: row.detail ?? undefined,
-          }),
+    yield* Effect.gen(function* () {
+      // A step still running would race the cleanup: a machine deleted before it is made.
+      yield* link.inFlight.settled(row.run_id);
+      // The body may have run its own `onEnd` just as the run was cancelled: once is enough.
+      const steps = yield* store.steps(row.run_id);
+      if (
+        steps.some((step) => step.name === END_STEP && step.status === "completed") ||
+        !(yield* store.cancelStopReady(row.run_id))
+      ) {
+        return;
+      }
+      yield* store.stepStarted(row.run_id, END_STEP, "step");
+      const payloadCodec = Schema.toCodecJson(definition.payload);
+      const decode = Schema.decodeEffect(payloadCodec);
+      yield* decode(row.input_json === null ? null : WorkflowStore.jsonValue(row.input_json)).pipe(
+        Effect.flatMap((input) =>
+          withoutRoutineSpans(
+            onEnd(input as never, {
+              id: row.run_id,
+              outcome: "cancelled",
+              reason: row.detail ?? undefined,
+            }),
+          ),
         ),
-      ),
-      Effect.provideContext(forStep(store, keyValues, link, forge, row.run_id, END_STEP)),
-      // The sweep that runs it reads the engine's BigInts; the cleanup's own code must not.
-      Effect.provideService(SqlClient.SafeIntegers, false),
-      Effect.matchCauseEffect({
-        onSuccess: () => store.stepEnded(row.run_id, END_STEP, "completed", null),
-        onFailure: (cause) =>
-          store.stepEnded(row.run_id, END_STEP, "failed", text(Cause.squash(cause))),
-      }),
-      Effect.ensuring(Effect.sync(() => ending.delete(row.run_id))),
-    );
+        Effect.provideContext(forStep(store, keyValues, link, forge, row.run_id, END_STEP)),
+        // The sweep that runs it reads the engine's BigInts; the cleanup's own code must not.
+        Effect.provideService(SqlClient.SafeIntegers, false),
+        Effect.matchCauseEffect({
+          onSuccess: () => store.stepEnded(row.run_id, END_STEP, "completed", null),
+          onFailure: (cause) =>
+            store.stepEnded(row.run_id, END_STEP, "failed", text(Cause.squash(cause))),
+        }),
+      );
+    }).pipe(Effect.ensuring(Effect.sync(() => ending.delete(row.run_id))));
   });
 
   const prune = Effect.fn("WorkflowEngine.prune")(function* (at: DateTime.Utc) {
@@ -840,14 +848,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     yield* placesTaken(yield* store.placesUnwoken);
     // A cancel that was cut short before it reached what the run had invoked.
     for (const child of yield* store.orphans) {
-      yield* Effect.ignore(cancel(child.run_id, "the run that invoked it was cancelled"));
-    }
-    // A cancel cut short after the run was ended: what it had not stopped yet is stopped here.
-    for (const row of yield* store.cancelsCutShort(END_STEP)) {
-      if (cancelling.has(row.run_id) || ending.has(row.run_id)) continue;
-      const engine = byTag.get(row.engine_tag);
-      if (engine !== undefined) yield* withEngine(engine.interrupt(row.run_id));
-      yield* stopSteps(row.run_id, yield* store.runningThreads(row.run_id));
+      yield* cancelRun(child, "the run that invoked it was cancelled", false);
     }
     // A run that ended without its parent hearing of it. Telling twice is harmless.
     for (const child of yield* store.untold) yield* ended(child.run_id);
@@ -866,7 +867,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         );
         if (DateTime.isLessThan(at, due)) continue;
       }
-      if (!link.inFlight.busy(row.run_id)) yield* endCancelled(row);
+      if (!cancelling.has(row.run_id) && !link.inFlight.busy(row.run_id)) {
+        yield* endCancelled(row);
+      }
     }
     for (const row of yield* store.everyRun("running")) yield* reconcile(row);
     for (const row of yield* store.everyRun("waiting")) yield* reconcile(row);
@@ -877,16 +880,6 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     }
     yield* prune(at);
   }).pipe(Effect.withSpan("Workflows.sweep"));
-
-  // With nothing registered there is nothing to resume, end or start: only history to read.
-  if (registered.length > 0) {
-    yield* sweep.pipe(
-      Effect.catchCause((cause) => Effect.logWarning("Workflow sweep failed", cause)),
-      Effect.andThen(Effect.sleep(SWEEP_EVERY)),
-      Effect.forever,
-      Effect.forkScoped,
-    );
-  }
 
   const questions = Effect.flatMap(store.requests, (waits) =>
     Effect.forEach(
@@ -1202,56 +1195,109 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   });
 
   /** A step in flight cannot be interrupted, so the agent it waits on is stopped instead. */
-  const stopSteps = Effect.fn("WorkflowEngine.stopSteps")(function* (
-    runId: string,
-    threads: ReadonlyArray<Parameters<typeof stopTurn>[0]>,
-  ) {
-    yield* Effect.forEach(threads, (thread) => Effect.ignore(stopTurn(thread)), {
-      discard: true,
-    });
-    yield* store.stepsCancelled(runId, END_STEP);
+  const stopSteps = Effect.fn("WorkflowEngine.stopSteps")(function* (runId: string) {
+    // A launch already in flight can still record its turn after the run is cancelled.
+    const idleBeforeStops = !link.inFlight.busy(runId);
+    const threads = yield* store.runningThreads(runId);
+    const stopped = yield* Effect.filter(
+      threads,
+      ({ name, turn }) =>
+        Effect.gen(function* () {
+          const result = yield* stopTurn(turn, { once: true }).pipe(
+            Effect.result,
+            Effect.timeoutOption(STOP_TIMEOUT),
+          );
+          if (Option.isNone(result)) return false;
+          if (Result.isSuccess(result.value)) return true;
+          if (!result.value.failure.final) return false;
+          yield* Effect.logWarning("Workflow agent stop refused", {
+            runId,
+            step: name,
+            error: result.value.failure,
+          });
+          return true;
+        }),
+      { concurrency: STOP_CONCURRENCY },
+    );
+    yield* store.stepsCancelled(
+      runId,
+      END_STEP,
+      stopped,
+      idleBeforeStops && !link.inFlight.busy(runId),
+    );
   });
 
-  // Cancels under way, whose slow part the sweep must not take for one cut short.
+  // Initial cancellation and retry sweeps must not both stop the same turn.
   const cancelling = new Set<string>();
+  const recovery = yield* Semaphore.make(1);
+  const recoverCancels = recovery.withPermit(
+    Effect.flatMap(store.cancelsCutShort(END_STEP), (rows) =>
+      Effect.forEach(
+        rows,
+        (row) =>
+          Effect.gen(function* () {
+            if (row.ended_at === null || cancelling.has(row.run_id)) return;
+            const engine = byTag.get(row.engine_tag);
+            if (engine !== undefined) yield* withEngine(engine.interrupt(row.run_id));
+            yield* stopSteps(row.run_id);
+          }),
+        { discard: true, concurrency: STOP_CONCURRENCY },
+      ),
+    ),
+  );
+  const cancelRun = Effect.fn("WorkflowEngine.cancelRun")(function* (
+    row: WorkflowStore.RunRow,
+    reason: string | undefined,
+    stopNow: boolean,
+  ) {
+    const runId = row.run_id;
+    if (row.ended_at !== null || cancelling.has(runId)) return;
+    const engine = byTag.get(row.engine_tag);
+    cancelling.add(runId);
+    const cancelled = yield* Effect.gen(function* () {
+      // Ended first, so nothing the run still does can be recorded as its outcome. A run that
+      // finished in the meantime keeps its own ending, and its cleanup is its own. Not cut off
+      // midway: the engine would go on with a cancelled run, or its parent wait forever.
+      const endedNow = yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          if (!(yield* store.runEnded(runId, "cancelled", reason ?? null, null))) return false;
+          if (engine !== undefined) yield* withEngine(engine.interrupt(runId));
+          yield* ended(runId);
+          yield* placesFreed;
+          return true;
+        }),
+      );
+      if (endedNow && stopNow) yield* stopSteps(runId);
+      return endedNow;
+    }).pipe(Effect.ensuring(Effect.sync(() => cancelling.delete(runId))));
+    if (!cancelled || !stopNow) return;
+    // What this run invoked was part of it.
+    yield* Effect.forEach(
+      yield* store.children(runId),
+      (child) => Effect.ignore(cancel(child.run_id, reason)),
+      { discard: true },
+    );
+    // Waited for briefly, so the caller usually hears of a run that is cleaned up. A cleanup
+    // can take minutes; it goes on by itself, and the sweep finishes one that is cut short.
+    const cleanup = yield* Effect.forkIn(endCancelled({ ...row, detail: reason ?? null }), scope);
+    yield* Fiber.join(cleanup).pipe(Effect.timeoutOption(CANCEL_WAITS));
+  });
   const cancel: Workflows["Service"]["cancel"] = Effect.fn("Workflows.cancel")(
     function* (runId, reason) {
-      const row = yield* requireRun(runId);
-      if (row.ended_at !== null) return;
-      const threads = yield* store.runningThreads(runId);
-      const engine = byTag.get(row.engine_tag);
-      cancelling.add(runId);
-      yield* Effect.gen(function* () {
-        // Ended first, so nothing the run still does can be recorded as its outcome. A run that
-        // finished in the meantime keeps its own ending, and its cleanup is its own. Not cut off
-        // midway: the engine would go on with a cancelled run, or its parent wait forever.
-        const cancelled = yield* Effect.uninterruptible(
-          Effect.gen(function* () {
-            if (!(yield* store.runEnded(runId, "cancelled", reason ?? null, null))) return false;
-            if (engine !== undefined) yield* withEngine(engine.interrupt(runId));
-            yield* ended(runId);
-            yield* placesFreed;
-            return true;
-          }),
-        );
-        if (!cancelled) return;
-        yield* stopSteps(runId, threads);
-        // What this run invoked was part of it.
-        yield* Effect.forEach(
-          yield* store.children(runId),
-          (child) => Effect.ignore(cancel(child.run_id, reason)),
-          { discard: true },
-        );
-        // Waited for briefly, so the caller usually hears of a run that is cleaned up. A cleanup
-        // can take minutes; it goes on by itself, and the sweep finishes one that is cut short.
-        const cleanup = yield* Effect.forkIn(
-          endCancelled({ ...row, detail: reason ?? null }),
-          scope,
-        );
-        yield* Fiber.join(cleanup).pipe(Effect.timeoutOption(CANCEL_WAITS));
-      }).pipe(Effect.ensuring(Effect.sync(() => cancelling.delete(runId))));
+      yield* cancelRun(yield* requireRun(runId), reason, true);
     },
   );
+
+  const repeatSweep = (work: Effect.Effect<void>, interval: Duration.Duration) =>
+    work.pipe(
+      Effect.catchCause((cause) => Effect.logWarning("Workflow sweep failed", cause)),
+      Effect.andThen(Effect.sleep(interval)),
+      Effect.forever,
+      Effect.forkScoped,
+    );
+  // Definition-dependent work needs loaded workflows. Pending stops only need the store.
+  if (registered.length > 0) yield* repeatSweep(sweep, SWEEP_EVERY);
+  yield* repeatSweep(recoverCancels, STOP_RETRY_EVERY);
 
   // Steps were registered before this engine existed; now they can reach it.
   link.current = {
@@ -1405,7 +1451,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       yield* keyValues.delete(key);
     }),
     watch,
-    sweep,
+    sweep: Effect.all([sweep, recoverCancels], { concurrency: 2, discard: true }),
   });
 });
 
