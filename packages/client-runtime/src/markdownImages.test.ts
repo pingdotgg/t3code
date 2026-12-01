@@ -20,6 +20,21 @@ describe("classifyMarkdownImageSource", () => {
     });
   });
 
+  it.each([
+    ["./a%5Cb.png", "/workspace/project", "/workspace/project/./a\\b.png", true],
+    ["/workspace/project/a%5Cb.png", "/workspace/project", "/workspace/project/a\\b.png", false],
+    ["images%5Cresult.png", "C:\\project", "C:\\project\\images\\result.png", true],
+  ])(
+    "keeps encoded backslash in %s as the host's filename byte",
+    (source, root, path, relative) => {
+      expect(classifyMarkdownImageSource(source, root)).toEqual({
+        _tag: "WorkspaceFile",
+        path,
+        ...(relative ? { relative: true } : {}),
+      });
+    },
+  );
+
   it.each(["image.png", "javascript:alert(1)", "file://%"])(
     "blocks unsupported or unresolved source %s",
     (source) => {
