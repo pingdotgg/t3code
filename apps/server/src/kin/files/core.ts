@@ -711,11 +711,6 @@ export function build(
     );
   });
   /**
-   * Runs a planned change whole or not at all: the disk steps in order, and on any failure those
-   * done are put back newest first; then the index takes every step in one transaction, and if
-   * that fails the disk is put back too.
-   */
-  /**
    * A step's disk work: `act` does it and returns its way back. If the run gives up while `act`
    * is still going (a timeout, an interrupted tap), `act` lands later and goes back by itself:
    * the act, the run's put-back and this flag share one thread, so nothing falls between them.
@@ -2319,9 +2314,9 @@ export function build(
 
   const HOLD_PREFIX = `${TEMP_PREFIX}purge-`;
   /**
-   * What an earlier purge left set aside (it stopped, or the host did): a slot whose row is
-   * still in Trash goes back to it; one whose row was deleted for good is reclaimed now. Runs
-   * under the change lock, at every purge and every sweep, so no purge is ever in progress.
+   * What an earlier purge left set aside (it stopped, or the host did): back to its slot while
+   * its row is in Trash, else reclaimed; and empty slots no trashed row names. Runs under the
+   * change lock, at every purge, sweep, Restore and Undo, so no purge is ever in progress.
    */
   const recoverHolds = Effect.fn("KinFiles.recoverHolds")(function* (orgId: KinOrgId) {
     const found = yield* disk("findHolds", async () => {
