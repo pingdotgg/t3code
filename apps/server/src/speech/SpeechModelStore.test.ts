@@ -238,8 +238,15 @@ it.effect("links a verified model file from another folder and never deletes it"
     expect(yield* h.store.link([h.model], h.directory)).toEqual([]);
     expect(yield* h.store.installedPath(h.model)).toBe(h.stale);
 
+    const partial = `${h.stale}.part`;
+    const unrelated = path.join(h.directory, "other.gguf.part");
+    yield* h.fs.writeFile(partial, Uint8Array.of(1, 2, 3, 4));
+    yield* h.fs.writeFile(unrelated, Uint8Array.of(5));
+
     yield* h.store.remove(h.model);
     expect(yield* h.store.isReady(h.model)).toBe(false);
+    expect(yield* h.fs.exists(partial)).toBe(false);
+    expect(yield* h.fs.exists(unrelated)).toBe(true);
     expect([...(yield* h.fs.readFile(existing))]).toEqual([...bytes]);
   }).pipe(Effect.scoped, Effect.provide(dependencies)),
 );
