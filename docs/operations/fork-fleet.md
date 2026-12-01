@@ -38,18 +38,18 @@ silently leaving every phone unable to connect after a restart.
 
 ## Activating around running agents
 
-For a live fleet rollout, pause the Software Factory by adding the `pause` label
-to [Factory control](https://github.com/flexi767/caria/issues/1). Verify the
-label before activation. This pauses factory dispatch independently of T3's
-per-host turn holds.
+R pauses Software Factory dispatch through
+[Factory control](https://github.com/flexi767/caria/issues/1) before activation.
+R checks for turns waiting on a reply before the drain and again before
+switching. If a waiting turn would be interrupted, the job reports its host,
+thread ID and title. Resolve those turns before retrying.
 
-Before activating, inspect `host-active` with the staged helper on every host.
-Surface any `waiting` turns with their thread links so the owner can answer
-or decide how to handle them before the switch.
-
-After R reports success, run `fleet-verify --version VERSION` for the whole
-fleet. Remove the rollout's `pause` label and check R's
-`caria-dispatch.service` journal for a live tick without the pause stop reason.
+R clears its own factory pause after verification or if the rollout ends
+before the first switch. If switching starts and verification fails, the
+factory stays paused. Retry activation after resolving the failure. A
+successful retry also clears a pause left by an interrupted job. Pauses
+already set by an operator are preserved. Check R's `caria-dispatch.service`
+journal to confirm live dispatch.
 
 Use `fleet-stage` with the same version and upstream flags to build, publish and
 stage without switching, or `fleet-publish --version VERSION` to publish an
@@ -65,9 +65,10 @@ runtime from its archive.
 
 A drain preserves work that running turns depend on, such as child tasks, wakes
 and steers. New sends are refused and scheduled tasks wait. Threads waiting on
-a person do not hold the switch. R renews each host's pause while waiting and
-retries a host that temporarily drops SSH. If R stops, pauses expire within
-15 minutes. A host needs a build that enforces the pause.
+a person are reported before the switch. R renews each host's pause while
+waiting and retries a host that temporarily drops SSH. If R stops, T3's
+per-host holds expire within 15 minutes. A host needs a build that enforces the
+hold.
 
 From a T3 turn, pass `--detach` with a drain flag and end the turn. Watch the
 job with `ssh r journalctl --user -u t3-fork-rollout.service -f`. Use
@@ -117,9 +118,11 @@ and restores that field with the unit. It refuses while the launcher has an upda
 ## Distributor setup
 
 R needs a lingering systemd user manager and batch SSH access to the fleet
-aliases. Install the Linux `t3-fork-deploy` helper to `~/.local/bin` on R.
+aliases. Its systemd user needs authenticated `gh` access to change the pause
+label on the factory issue. Install the Linux `t3-fork-deploy` helper to
+`~/.local/bin` on R.
 Build it on J with `cargo build --locked --release --manifest-path native/fork-deploy/Cargo.toml`.
-The launch command uses one transient `t3-fork-rollout.service` on R, so two
+R's installed helper runs one transient `t3-fork-rollout.service`, so two
 rollouts cannot switch the fleet at the same time. To disable submissions,
 remove the installed helper on R after the job finishes. Keep the release
 archive for recovery.

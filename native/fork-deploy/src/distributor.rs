@@ -15,6 +15,7 @@ const COORDINATOR: &str = "r";
 const COORDINATOR_HOSTNAME: &str = "r.jlzov.com";
 const CONTROL: &str = "./.local/bin/t3-fork-deploy";
 const UNIT: &str = "t3-fork-rollout";
+const FACTORY_LABELS: &str = "repos/flexi767/caria/issues/1/labels";
 const MANIFEST: &str = "fleet-release.json";
 const RUNNER: &str = "ssh-runner.sh";
 const MAC_HELPER: &str = "helper-darwin-arm64";
@@ -389,8 +390,8 @@ pub fn submit(operation: &str, ver: &str, flags: &BTreeMap<String, String>) -> R
 }
 
 pub fn launch(operation: &str, ver: &str, flags: &BTreeMap<String, String>) -> Result<()> {
-    let release = Release::new(release_path(ver)?, ver)?;
-    let helper = release.verify_file(LINUX_HELPER)?;
+    Release::new(release_path(ver)?, ver)?;
+    let helper = env::current_exe()?;
     let mut command = vec![
         "--user".to_string(),
         "--collect".into(),
@@ -658,6 +659,159 @@ fn verify_fleet(hosts: &[Host], runner: &[u8], ver: &str, source: &str) -> Resul
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum FactoryAction {
+    Read,
+    Pause,
+    Resume,
+}
+
+fn with_factory_pause(
+    state: &Path,
+    control: impl Fn(FactoryAction) -> Result<bool>,
+    activate: impl FnOnce(&dyn Fn() -> Result<()>) -> Result<()>,
+) -> Result<()> {
+    let paused = control(FactoryAction::Read)?;
+    let owned = match fs::read_to_string(state) {
+        Ok(record) if matches!(record.as_str(), "held" | "switching") => true,
+        Ok(_) => return Err(format!("Invalid factory pause record: {}", state.display()).into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error.into()),
+    };
+    if paused && !owned {
+        println!("The factory is already paused. The rollout will preserve that pause.");
+        return activate(&|| Ok(()));
+    }
+
+    fn record(path: &Path, phase: &str) -> Result<()> {
+        let temporary = path.with_extension("tmp");
+        fs::write(&temporary, phase)?;
+        fs::rename(temporary, path)?;
+        Ok(())
+    }
+
+    if !owned {
+        // Record ownership before the API call so a lost response can be recovered.
+        record(state, "held")?;
+    }
+    let result = (|| {
+        if !paused && !control(FactoryAction::Pause)? {
+            return Err("Could not verify the Software Factory pause".into());
+        }
+        println!("Software Factory dispatch paused for the rollout.");
+        activate(&|| record(state, "switching"))
+    })();
+
+    if result.is_err() && fs::read_to_string(state)? == "switching" {
+        eprintln!("Software Factory stays paused until a complete rollout is verified.");
+        return result;
+    }
+    let resume = (|| -> Result<()> {
+        if control(FactoryAction::Resume)? {
+            return Err("The pause label is still present".into());
+        }
+        fs::remove_file(state)?;
+        println!("Software Factory dispatch resumed.");
+        Ok(())
+    })();
+    match (result, resume) {
+        (result, Ok(())) => result,
+        (Ok(()), Err(error)) => Err(format!("Could not resume the Software Factory: {error}. Retry the activation to clear the rollout pause.").into()),
+        (Err(rollout), Err(error)) => Err(format!("{rollout}\nCould not resume the Software Factory: {error}. Retry the activation to clear the rollout pause.").into()),
+    }
+}
+
+fn factory_issue(action: FactoryAction) -> Result<bool> {
+    let read = || -> Result<bool> {
+        Ok(output(
+            "timeout",
+            &[
+                "20",
+                "gh",
+                "api",
+                FACTORY_LABELS,
+                "--paginate",
+                "--jq",
+                ".[].name",
+            ],
+        )?
+        .lines()
+        .any(|label| label == "pause"))
+    };
+    let apply = |args: &[&str], expected: bool| -> Result<bool> {
+        let mut last_error = "Factory pause label did not reach the requested state".to_string();
+        for _ in 0..3 {
+            let change = output("timeout", args);
+            match read() {
+                Ok(paused) if paused == expected => return Ok(paused),
+                Ok(_) => {
+                    if let Err(error) = change {
+                        last_error = error.to_string();
+                    }
+                }
+                Err(error) => last_error = error.to_string(),
+            }
+        }
+        Err(last_error.into())
+    };
+    match action {
+        FactoryAction::Read => read(),
+        FactoryAction::Pause => apply(
+            &[
+                "20",
+                "gh",
+                "api",
+                FACTORY_LABELS,
+                "--method",
+                "POST",
+                "-f",
+                "labels[]=pause",
+            ],
+            true,
+        ),
+        FactoryAction::Resume => apply(
+            &[
+                "20",
+                "gh",
+                "api",
+                &format!("{FACTORY_LABELS}/pause"),
+                "--method",
+                "DELETE",
+                "--silent",
+            ],
+            false,
+        ),
+    }
+}
+
+fn reject_waiting_turns(runs: &[Value]) -> Result<()> {
+    let waiting: Vec<_> = runs
+        .iter()
+        .filter(|run| run["status"] == "waiting")
+        .cloned()
+        .collect();
+    if waiting.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "Resolve the turns waiting for a reply before retrying the rollout:\n{}",
+        describe_runs(&waiting)
+    )
+    .into())
+}
+
+fn turns(hosts: &[Host], ver: &str) -> Result<Vec<Value>> {
+    let mut runs = Vec::new();
+    for host in hosts {
+        let active: Vec<Value> = serde_json::from_str(&host.request(ver, &["host-active"])?)?;
+        runs.extend(active.into_iter().map(|mut run| {
+            run["host"] = host.name.into();
+            run
+        }));
+    }
+    Ok(runs)
+}
+
 pub fn coordinate(operation: &str, ver: &str, activation: Activation) -> Result<()> {
     let release = Release::new(release_path(ver)?, ver)?;
     let hosts = Host::inventory();
@@ -690,6 +844,24 @@ pub fn coordinate(operation: &str, ver: &str, activation: Activation) -> Result<
         );
         return Ok(());
     }
+    with_factory_pause(
+        &archive_root()?.join(".factory-pause"),
+        factory_issue,
+        |switching| activate_fleet(&release, &hosts, &runner, ver, activation, switching),
+    )?;
+    println!("Fleet complete: {ver}");
+    Ok(())
+}
+
+fn activate_fleet(
+    release: &Release,
+    hosts: &[Host],
+    runner: &[u8],
+    ver: &str,
+    activation: Activation,
+    mark_switching: &dyn Fn() -> Result<()>,
+) -> Result<()> {
+    let source = release.source();
     let owner = format!("fleet:{ver}:r:{}:{}", std::process::id(), now_ms());
     let local = drain::LocalHost::current(COORDINATOR)?;
     let remotes: Vec<_> = hosts
@@ -715,11 +887,12 @@ pub fn coordinate(operation: &str, ver: &str, activation: Activation) -> Result<
         .into_iter()
         .all(|active| active);
     if all_current {
-        verify_fleet(&hosts, &runner, ver, source)?;
-        return write_receipt(&release, &hosts, ver, false, Vec::new());
+        verify_fleet(hosts, runner, ver, source)?;
+        return write_receipt(release, hosts, ver, false);
     }
+    reject_waiting_turns(&turns(hosts, ver)?)?;
     if !activation.drains() {
-        for host in &hosts {
+        for host in hosts {
             let check = if host.desktop() {
                 "host-desktop-idle"
             } else {
@@ -742,14 +915,15 @@ pub fn coordinate(operation: &str, ver: &str, activation: Activation) -> Result<
         &drain::interrupted,
         &mut || {
             // A reboot can remove an unused staged runtime. Refill it from R before switching anything.
-            for host in &hosts {
-                host.stage(&release, ver)?;
+            for host in hosts {
+                host.stage(release, ver)?;
             }
+            reject_waiting_turns(&turns(hosts, ver)?)?;
             if drain::interrupted() {
                 return Err("Cancelled before switching".into());
             }
-            let mut interrupted = Vec::new();
-            for host in &hosts {
+            let mut switching = false;
+            for host in hosts {
                 if host.current(ver, source)? {
                     continue;
                 }
@@ -758,15 +932,11 @@ pub fn coordinate(operation: &str, ver: &str, activation: Activation) -> Result<
                     .find(|hold| hold.name() == host.name)
                     .ok_or("Missing host hold")?;
                 hold.hold(&owner, drain::ACTIVATION_GRACE_SECONDS)?;
-                let runs: Vec<Value> = serde_json::from_str(&host.request(ver, &["host-active"])?)?;
-                interrupted.extend(
-                    runs.into_iter()
-                        .filter(|run| run["status"] == "waiting")
-                        .map(|mut run| {
-                            run["host"] = host.name.into();
-                            run
-                        }),
-                );
+                reject_waiting_turns(&turns(std::slice::from_ref(host), ver)?)?;
+                if !switching {
+                    mark_switching()?;
+                    switching = true;
+                }
                 let action = if host.desktop() {
                     "host-desktop-activate"
                 } else {
@@ -778,14 +948,8 @@ pub fn coordinate(operation: &str, ver: &str, activation: Activation) -> Result<
                     host.request(ver, &[action, "--version", ver, "--owner", &owner])?
                 );
             }
-            if !interrupted.is_empty() {
-                println!(
-                    "The switch interrupted threads waiting for a person:\n{}",
-                    describe_runs(&interrupted)
-                );
-            }
-            verify_fleet(&hosts, &runner, ver, source)?;
-            write_receipt(&release, &hosts, ver, activation.drains(), interrupted)
+            verify_fleet(hosts, runner, ver, source)?;
+            write_receipt(release, hosts, ver, activation.drains())
         },
     )?;
     match result {
@@ -801,13 +965,7 @@ pub fn coordinate(operation: &str, ver: &str, activation: Activation) -> Result<
     }
 }
 
-fn write_receipt(
-    release: &Release,
-    hosts: &[Host],
-    ver: &str,
-    drained: bool,
-    interrupted: Vec<Value>,
-) -> Result<()> {
+fn write_receipt(release: &Release, hosts: &[Host], ver: &str, drained: bool) -> Result<()> {
     let path = release.path.join("fleet-complete.json");
     let temporary = path.with_extension("tmp");
     fs::write(
@@ -817,19 +975,85 @@ fn write_receipt(
             "hosts": hosts.iter().map(|host| host.name).collect::<Vec<_>>(),
             "source": release.manifest["source"],
             "drained": drained,
-            "interrupted": interrupted,
+            "interrupted": [],
         }))?,
     )?;
     fs::rename(temporary, path)?;
-    println!("Fleet complete: {ver}");
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::{Cell, RefCell};
 
     const VERSION: &str = "1.2.3-preview.20261201.1";
+
+    #[test]
+    fn factory_pause_is_released_only_when_owned_and_safe_to_resume() {
+        use FactoryAction::{Pause, Read, Resume};
+
+        for (manual, switches, fails, expected, remaining) in [
+            (false, true, false, vec![Read, Pause, Resume], false),
+            (false, false, true, vec![Read, Pause, Resume], false),
+            (false, true, true, vec![Read, Pause], true),
+            (true, true, false, vec![Read], true),
+        ] {
+            let dir = crate::tests::temporary("factory-pause");
+            let state = dir.join(".factory-pause");
+            let paused = Cell::new(manual);
+            let actions = RefCell::new(Vec::new());
+            let control = |action| {
+                actions.borrow_mut().push(action);
+                match action {
+                    Read => {}
+                    Pause => paused.set(true),
+                    Resume => paused.set(false),
+                }
+                Ok(paused.get())
+            };
+            let result = with_factory_pause(&state, control, |switching| {
+                assert!(paused.get(), "the factory must pause before activation");
+                if switches {
+                    switching()?;
+                }
+                if fails {
+                    Err("activation failed".into())
+                } else {
+                    Ok(())
+                }
+            });
+            assert_eq!(result.is_err(), fails);
+            assert_eq!(*actions.borrow(), expected);
+            assert_eq!(paused.get(), remaining);
+            assert_eq!(state.exists(), remaining && !manual);
+
+            if switches && fails {
+                assert!(
+                    with_factory_pause(&state, control, |_| Err("preflight failed".into()))
+                        .is_err()
+                );
+                assert!(paused.get());
+                with_factory_pause(&state, control, |_| Ok(())).unwrap();
+                assert!(!paused.get());
+                assert!(!state.exists());
+            }
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn waiting_turn_blocks_the_switch_and_names_the_thread() {
+        let running = json!({"status":"running", "host":"m3", "threadId":"turn-1"});
+        let waiting = json!({"status":"waiting", "host":"m5", "threadId":"turn-2", "title":"Need a decision"});
+        assert!(reject_waiting_turns(std::slice::from_ref(&running)).is_ok());
+        let error = reject_waiting_turns(&[running, waiting])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("m5 turn-2 [waiting] Need a decision"));
+        assert!(!error.contains("turn-1"));
+    }
+
     fn upload(parent: &Path, name: &str, body: &str) -> Release {
         let path = parent.join(name);
         fs::create_dir(&path).unwrap();
