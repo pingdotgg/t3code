@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { type EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
+import { type EnvironmentId, type WorkflowRun, type WorkflowRunSubject } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { WorkflowIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
@@ -473,6 +473,7 @@ export function WorkflowRunsView({
         {(shown === null && selectedRunId === null) || (selectedRunId === null && !wide) ? null : (
           <WorkflowRunPanel
             environmentId={environmentId}
+            liveRuns={snapshot.runs}
             runId={shown?.run.runId ?? selectedRunId ?? ""}
             title={shown?.run.title ?? gt("Workflow run")}
             mode={selectedRunId === null || listBeside ? "inline" : "embedded"}
@@ -508,6 +509,7 @@ export function WorkflowRunsView({
  */
 function WorkflowRunPanel({
   environmentId,
+  liveRuns,
   runId,
   title,
   mode,
@@ -516,6 +518,7 @@ function WorkflowRunPanel({
   children,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly liveRuns: ReadonlyArray<WorkflowRun>;
   readonly runId: string;
   readonly title: string;
   readonly mode: "inline" | "embedded";
@@ -538,13 +541,14 @@ function WorkflowRunPanel({
       !named &&
       !current.isOpen &&
       remembered?.kind === "workflow-run" &&
-      remembered.environmentId === environmentId
+      remembered.environmentId === environmentId &&
+      liveRuns.some((run) => run.runId === remembered.runId)
     ) {
       return;
     }
     panels.openWorkflowRun(WORKFLOWS_PANEL_REF, { environmentId, runId, title });
     if (named) panels.show(WORKFLOWS_PANEL_REF);
-  }, [environmentId, runId, title, named]);
+  }, [environmentId, liveRuns, runId, title, named]);
   const surface = panel.surfaces[0];
   if (!panel.isOpen || surface?.kind !== "workflow-run") return null;
   const close = () => {
