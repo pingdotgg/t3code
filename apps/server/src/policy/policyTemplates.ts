@@ -1,11 +1,12 @@
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import {
+  MACOS_POLICY_DOMAIN,
   WINDOWS_POLICY_KEY,
   WINDOWS_POLICY_GROUPS,
   WINDOWS_POLICY_LISTS,
   WINDOWS_POLICY_VALUES,
 } from "@t3tools/shared/managedPolicyFile";
-import { DESKTOP_APP_ID, PRODUCT_NAME, PRODUCT_SLUG } from "@t3tools/shared/productIdentity";
+import { PRODUCT_NAME, PRODUCT_SLUG } from "@t3tools/shared/productIdentity";
 
 import { knownDriverLabels } from "./managedProviders.ts";
 
@@ -344,7 +345,7 @@ const nullPath = (
   return undefined;
 };
 
-/** A device configuration profile that installs `document` for `DESKTOP_APP_ID`. */
+/** A device configuration profile that installs `document` for `MACOS_POLICY_DOMAIN`. */
 export function macosProfile(
   document: ManagedPolicyDocument,
   uuids: { readonly profile: string; readonly payload: string },
@@ -365,8 +366,8 @@ export function macosProfile(
     PayloadContent: [
       {
         PayloadDisplayName: "T3 Code policy",
-        PayloadIdentifier: `${DESKTOP_APP_ID}.policy.${uuids.payload}`,
-        PayloadType: DESKTOP_APP_ID,
+        PayloadIdentifier: `${MACOS_POLICY_DOMAIN}.policy.${uuids.payload}`,
+        PayloadType: MACOS_POLICY_DOMAIN,
         PayloadUUID: uuids.payload,
         PayloadVersion: 1,
         ...document,
@@ -374,7 +375,7 @@ export function macosProfile(
     ],
     PayloadDescription: "Configures T3 Code for every user on this Mac.",
     PayloadDisplayName: `T3 Code policy for ${document.organization}`,
-    PayloadIdentifier: `${DESKTOP_APP_ID}.policy`,
+    PayloadIdentifier: `${MACOS_POLICY_DOMAIN}.policy`,
     PayloadOrganization: document.organization,
     PayloadScope: "System",
     PayloadType: "Configuration",

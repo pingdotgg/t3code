@@ -1,8 +1,13 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
+import { ChildProcessSpawner } from "effect/process";
 
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -10,6 +15,7 @@ import {
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { readManagedPolicy, WindowsRegistry } from "@t3tools/shared/managedPolicyFile";
 
 import { BUILT_IN_DRIVERS } from "../provider/builtInDrivers.ts";
 import * as ManagedPolicy from "./ManagedPolicy.ts";
@@ -492,3 +498,68 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
       }),
   );
 });
+
+it.effect("enforces a native policy an earlier release's administrator deployed", () =>
+  Effect.gen(function* () {
+    const legacy = JSON.stringify({
+      schemaVersion: 1,
+      organization: "Legacy Corp",
+      limits: { webhookTasks: false },
+    });
+    const machine = Layer.mergeAll(
+      FileSystem.layerNoop({
+        exists: (path) =>
+          Effect.succeed(path === "/Library/Managed Preferences/com.t3tools.t3code.plist"),
+      }),
+      Layer.succeed(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make(() =>
+          Effect.succeed(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.make(new TextEncoder().encode(legacy)),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            }),
+          ),
+        ),
+      ),
+      Layer.succeed(
+        WindowsRegistry,
+        WindowsRegistry.of({
+          readMachineKey: (subkey) =>
+            Effect.succeed(
+              subkey === "SOFTWARE\\Policies\\T3Tools\\T3Code"
+                ? { values: [{ name: "Policy", type: "REG_SZ", data: legacy }], subkeys: [] }
+                : undefined,
+            ),
+        }),
+      ),
+      ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+    );
+
+    // macOS through the server's startup layer; Windows' layer binds the real registry.
+    const mac = yield* Effect.service(ManagedPolicy.ManagedPolicy).pipe(
+      Effect.provide(ManagedPolicy.layer),
+      Effect.provideService(HostProcess.Platform, "darwin"),
+      Effect.provide(machine),
+    );
+    assert.equal(mac.path, "/Library/Managed Preferences/com.t3tools.t3code.plist");
+    assert.equal(ManagedPolicy.deniedBy(mac, "webhookTasks"), "Legacy Corp");
+
+    const found = yield* readManagedPolicy("win32").pipe(Effect.provide(machine));
+    if (found === undefined) return assert.fail("the Windows policy was not read");
+    const windows = yield* ManagedPolicy.fromDocument(found.source, found.document).pipe(
+      Effect.provideService(HostProcess.Platform, "win32"),
+    );
+    assert.equal(windows.path, "HKLM\\SOFTWARE\\Policies\\T3Tools\\T3Code");
+    assert.equal(ManagedPolicy.deniedBy(windows, "webhookTasks"), "Legacy Corp");
+  }),
+);

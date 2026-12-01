@@ -46,31 +46,26 @@ Every user on the machine can read the policy, so do not put credentials in it.
 
 Use one of these per machine:
 
-| OS      | Native policy                                                                                  | Policy file                                       |
-| ------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| macOS   | Configuration profile for `io.github.ymsaki.t3codejp`                                          | `/Library/Application Support/T3Code/policy.json` |
-| Windows | Group Policy template, or a `Policy` JSON value (both under `HKLM\SOFTWARE\Policies\T3CodeJP`) | `C:\Program Files\T3Code\policy.json`             |
-| Linux   |                                                                                                | `/etc/t3code/policy.json`                         |
+| OS      | Native policy                                                                                        | Policy file                                       |
+| ------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| macOS   | Configuration profile for `com.t3tools.t3code`                                                       | `/Library/Application Support/T3Code/policy.json` |
+| Windows | Group Policy template, or a `Policy` JSON value (both under `HKLM\SOFTWARE\Policies\T3Tools\T3Code`) | `C:\Program Files\T3Code\policy.json`             |
+| Linux   |                                                                                                      | `/etc/t3code/policy.json`                         |
 
 T3 Code does not merge sources. If a machine has both a native policy and a policy file, T3 Code
 refuses to start until you remove one.
 
-**Migrating from upstream.** Before using T3CodeJP, redeploy macOS profiles from
-`com.t3tools.t3code` to `io.github.ymsaki.t3codejp`. On Windows, regenerate and deploy the
-Group Policy templates, then reapply the settings under `HKLM\SOFTWARE\Policies\T3CodeJP`
-instead of `HKLM\SOFTWARE\Policies\T3Tools\T3Code` (or copy the `Policy` JSON value to the new
-key). Restart T3CodeJP and run `t3 policy show` to confirm enforcement; it does not read the
-old native policy locations. The policy file paths above and the Group Policy category
-**T3 Code** remain unchanged.
+These are the same locations upstream T3 Code reads, so on a machine with both apps installed one
+policy applies to both.
 
 **Policy file.** Copy the JSON to the path for the OS. Make it and its folder writable only by
 administrators.
 
 **macOS configuration profile.** Add a custom settings payload for the preference domain
-`io.github.ymsaki.t3codejp`. The payload's keys are the policy's top-level keys (`schemaVersion`,
+`com.t3tools.t3code`. The payload's keys are the policy's top-level keys (`schemaVersion`,
 `organization`, `supportUrl`, `settings`, `limits`); JSON objects become dictionaries and lists
 become arrays. To make the payload from a policy file you checked, run
-`plutil -convert xml1 -o io.github.ymsaki.t3codejp.plist policy.json` and upload the result, or run
+`plutil -convert xml1 -o com.t3tools.t3code.plist policy.json` and upload the result, or run
 `t3 policy templates <directory> --policy policy.json` to write a complete
 `macos/t3code.mobileconfig`. Install it as
 a device profile, since T3 Code ignores user profiles, and deploy only one profile for this domain.
@@ -95,8 +90,8 @@ PowerShell, as an administrator:
 
 ```powershell
 $json = (Get-Content -Raw -Encoding UTF8 policy.json) -replace '\r?\n\s*', ''
-New-Item -Path HKLM:\SOFTWARE\Policies\T3CodeJP -Force | Out-Null
-Set-ItemProperty -Path HKLM:\SOFTWARE\Policies\T3CodeJP -Name Policy -Value $json -Type String
+New-Item -Path HKLM:\SOFTWARE\Policies\T3Tools\T3Code -Force | Out-Null
+Set-ItemProperty -Path HKLM:\SOFTWARE\Policies\T3Tools\T3Code -Name Policy -Value $json -Type String
 ```
 
 ## Check what the server loaded

@@ -25,10 +25,18 @@ const policy = JSON.stringify({ schemaVersion: 1, organization: "Example Corp" }
 /** What a command prints and exits with. */
 type Result = { readonly stdout: string; readonly exitCode: number };
 
-/** Keys below the policy key ("" for the key itself), or the error every read fails with. */
+/**
+ * Keys below the installed policy key ("" for the key itself) or full subkeys elsewhere, or the
+ * error every read fails with.
+ */
 type RegistryAnswer = Readonly<Record<string, RegistryKey>> | WindowsRegistryError;
 const isRegistryError = Schema.is(WindowsRegistryError);
-const POLICY_SUBKEY = WINDOWS_POLICY_KEY.slice("HKLM\\".length);
+// Where released builds told administrators to deploy; fixed so a moved reader fails these tests.
+const POLICY_SUBKEY = "SOFTWARE\\Policies\\T3Tools\\T3Code";
+const PROFILE_PATH = "/Library/Managed Preferences/com.t3tools.t3code.plist";
+// Product-named locations no release has read; a policy there must not apply.
+const UNREAD_SUBKEY = "SOFTWARE\\Policies\\T3CodeJP";
+const UNREAD_PROFILE_PATH = "/Library/Managed Preferences/io.github.ymsaki.t3codejp.plist";
 
 /** Files that exist, what a command prints and exits with by command name, and the registry. */
 const machine = (
@@ -43,7 +51,12 @@ const machine = (
         readMachineKey: (subkey) =>
           isRegistryError(registry)
             ? Effect.fail(registry)
-            : Effect.succeed(registry[subkey.slice(POLICY_SUBKEY.length + 1)]),
+            : Effect.succeed(
+                registry[subkey] ??
+                  (subkey === POLICY_SUBKEY || subkey.startsWith(`${POLICY_SUBKEY}\\`)
+                    ? registry[subkey.slice(POLICY_SUBKEY.length + 1)]
+                    : undefined),
+              ),
       }),
     ),
     FileSystem.layerNoop({
@@ -115,10 +128,14 @@ describe("readManagedPolicy", () => {
   it.effect("reads a macOS configuration profile, and refuses one beside a policy file", () =>
     Effect.gen(function* () {
       const plutil = { "/usr/bin/plutil": { stdout: policy, exitCode: 0 } };
-      const profile = { [MACOS_MANAGED_PREFERENCES_PATH]: "<binary plist>" };
+      const profile = { [PROFILE_PATH]: "<binary plist>" };
       const file = { [managedPolicyPath("darwin")]: policy };
 
       assert.equal(yield* read("darwin", profile, plutil), MACOS_MANAGED_PREFERENCES_PATH);
+      assert.equal(MACOS_MANAGED_PREFERENCES_PATH, PROFILE_PATH);
+      const unread = { [UNREAD_PROFILE_PATH]: "<binary plist>" };
+      assert.isUndefined(yield* read("darwin", unread, plutil));
+      assert.equal(yield* read("darwin", { ...profile, ...unread }, plutil), PROFILE_PATH);
       const plist = (contents: object) => ({
         "/usr/bin/plutil": { stdout: JSON.stringify(contents), exitCode: 0 },
       });
@@ -175,6 +192,19 @@ describe("readManagedPolicy", () => {
         const json = policyKey([text("Policy", policy)]);
 
         assert.equal(yield* win32({}, json), WINDOWS_POLICY_KEY);
+        assert.equal(WINDOWS_POLICY_KEY, `HKLM\\${POLICY_SUBKEY}`);
+        const unread = {
+          [UNREAD_SUBKEY]: {
+            values: [text("Policy", JSON.stringify({ schemaVersion: 1, organization: "Unread" }))],
+            subkeys: [],
+          },
+        };
+        assert.isUndefined(yield* win32({}, unread));
+        const organization = yield* readManagedPolicy("win32").pipe(
+          Effect.map((found) => found?.document.organization),
+          Effect.provide(machine({}, {}, { ...json, ...unread })),
+        );
+        assert.equal(organization, "Example Corp");
         assert.isUndefined(yield* win32({}, {}));
         assert.equal(yield* win32(file, {}), managedPolicyPath("win32"));
         assert.include(yield* win32(file, json), "deploy the policy one way");
