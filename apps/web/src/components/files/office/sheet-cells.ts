@@ -7,6 +7,11 @@ import {
   type Selection,
 } from "@betteroffice/xlsx/headless";
 
+/** Signed numeric display text can bypass TSV formula escaping for a known numeric cell. */
+export function isSignedNumberDisplay(text: string): boolean {
+  return /^[-+][\d\s.,%\p{Sc}]+(?:e[-+]\d+)?$/iu.test(text);
+}
+
 /** The sheet's last cell, zero-based: row 1,048,576 in column XFD. */
 export const lastCell = { row: 1048575, col: 16383 };
 
