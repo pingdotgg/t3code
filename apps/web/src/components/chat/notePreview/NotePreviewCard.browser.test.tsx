@@ -347,9 +347,10 @@ it("opens the portalled preview only after the keyboard focus delay", async () =
   expect(title.elements()).toHaveLength(0);
   await act(() => vi.advanceTimersByTimeAsync(1));
 
-  const popup = title.element().closest('[data-slot="preview-card-popup"]');
+  const popup = title.element().closest<HTMLElement>('[data-slot="preview-card-popup"]');
+  expect(popup).not.toBeNull();
   expect(popup).toHaveClass("w-80", "max-w-[calc(100vw-2rem)]");
-  expect(screen.container).not.toContainElement(popup);
+  expect(screen.container).not.toContainElement(popup!);
 });
 
 const catalogs = import.meta.glob<Record<string, unknown>>("../../../i18n/translations/*.json", {
