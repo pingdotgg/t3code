@@ -175,7 +175,11 @@ export function makeNotchWindow(options: {
       }
     });
     window = created;
-    void created.loadURL(buildNotchPageDataUrl()).catch(() => undefined);
+    // A window whose page never loaded can never show; drop it so the next state builds a new one.
+    void created.loadURL(buildNotchPageDataUrl()).catch(() => {
+      if (window === created) window = null;
+      if (!created.isDestroyed()) created.destroy();
+    });
   };
 
   Electron.ipcMain.on(NOTCH_PAGE_ACTION_CHANNEL, onPageAction);

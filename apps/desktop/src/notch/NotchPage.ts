@@ -51,7 +51,8 @@ const NOTCH_PAGE_HTML = `<!doctype html>
         padding: 0 16px;
         white-space: nowrap;
       }
-      .status { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
+      .status { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-weight: 500; }
+      .status .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
       .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
       .count { color: var(--muted); font-variant-numeric: tabular-nums; }
       .tone-approval { color: var(--approval); }
@@ -93,6 +94,7 @@ const NOTCH_PAGE_HTML = `<!doctype html>
         border: 0;
         text-align: left;
       }
+      .open .status { flex: none; }
       .open .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
       .quiet .t { color: var(--muted); }
       .more { color: var(--muted); padding: 6px 0 0; }
@@ -104,6 +106,8 @@ const NOTCH_PAGE_HTML = `<!doctype html>
       const DISMISSIBLE = new Set(["done", "failed"]);
       const NOTCH_WIDTH = 200;
       const WING_WIDTH = 130;
+      // Tighter than the usual 16px so a status like "Pending Approval" fits in the left wing.
+      const NOTCHED_BAR_PADDING = 12;
       const root = document.getElementById("notch");
       let current = null;
       let metrics = { barHeight: 32, hasNotch: false };
@@ -118,7 +122,8 @@ const NOTCH_PAGE_HTML = `<!doctype html>
       };
       const status = (thread) => {
         const node = el("span", "status tone-" + thread.tone);
-        node.append(el("span", "dot"), el("span", "", thread.label));
+        node.title = thread.label;
+        node.append(el("span", "dot"), el("span", "label", thread.label));
         return node;
       };
       const act = (type, thread) => {
@@ -173,8 +178,14 @@ const NOTCH_PAGE_HTML = `<!doctype html>
         const single = current.threads.length === 1;
         const bar = el("div", "bar");
         bar.style.height = metrics.barHeight + "px";
+        if (metrics.hasNotch) bar.style.padding = "0 " + NOTCHED_BAR_PADDING + "px";
         // Expanded, each row carries its own status, so the bar would only repeat the first one.
-        if (!expanded || single) bar.append(status(top));
+        if (!expanded || single) {
+          const label = status(top);
+          // The camera housing covers the middle of the bar, so the status has to end inside the left wing.
+          if (metrics.hasNotch) label.style.maxWidth = WING_WIDTH - NOTCHED_BAR_PADDING + "px";
+          bar.append(label);
+        }
         if (!expanded && total > 1) bar.append(el("span", "count", "+" + (total - 1)));
         bar.addEventListener("click", () => setExpanded(!expanded));
         root.append(bar);
