@@ -225,6 +225,7 @@ describe("collectComposerInlineTokens", () => {
     "notes/[TODO].md",
     "notes/~~draft~~.md",
     "notes/&#91;TODO&#93;.md",
+    "src/a` b `.txt",
     `notes/${"[".repeat(120)}].md`,
   ])("keeps a file link whose name looks like TeX as one mention: %s", (path) => {
     const link = serializeComposerFileLink(path);
