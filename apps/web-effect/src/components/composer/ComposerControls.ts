@@ -1,0 +1,1230 @@
+import type { View } from "@effect/ui";
+import type { Html } from "@effect/ui/html";
+import { selectableProviderOptionChoices } from "@t3tools/client-runtime/model-traits";
+import type { ProviderSkillSourceKind } from "@t3tools/client-runtime/providerSkills";
+import type { ProviderInstanceId, ProviderOptionDescriptor } from "@t3tools/contracts";
+import { msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+import {
+  Blocks,
+  Check,
+  ChevronUp,
+  File,
+  Folder,
+  GitPullRequest,
+  Lock,
+  MessagesSquare,
+  Package,
+  PenLine,
+  Search,
+  Settings,
+  ShieldCheck,
+  ShieldOff,
+  Star,
+  UserRound,
+  Workflow,
+  Zap,
+} from "lucide";
+
+import type { ProviderModelOption } from "../../model.ts";
+import {
+  Badge,
+  Button,
+  fileTypeIconStyle,
+  Input,
+  LucideIcon,
+  type LucideIconNode,
+  Menu,
+  Popover,
+  Tooltip,
+} from "../../ui/index.ts";
+import {
+  isRuntimeModeValue,
+  modelKey,
+  RUNTIME_MODE_CONFIG,
+  type ComposerMenuItem,
+  type PromptToken,
+} from "./composerLogic.ts";
+import type {
+  ComposerCatalogProvider,
+  ModelFavorite,
+  PickerTab,
+  RuntimeModeValue,
+  StashEntry,
+} from "./composerSchemas.ts";
+import { Icons } from "../Icons.ts";
+import { ComposerMessage } from "./composerState.ts";
+import { ComposerIcons } from "./composerIcons.ts";
+import { describeEffort, splitDescriptors, visibleModelRows } from "./modelOptions.ts";
+import { ProviderIcon } from "./providerIcons.ts";
+
+type H = Html.H<ComposerMessage>;
+
+/** apps/web's ComposerControl: the footer's text and icon buttons. */
+export const COMPOSER_CONTROL =
+  "relative inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-(--control-radius) border border-transparent px-2 text-sm font-medium text-foreground/80 outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-accent data-popup-open:text-foreground disabled:pointer-events-none disabled:opacity-64 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:text-muted-foreground";
+
+/** apps/web's ghost icon button at the composer's `size-7`. */
+export const COMPOSER_ICON_BUTTON =
+  "relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-(--control-radius) border border-transparent text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64 sm:size-7 [&_svg]:pointer-events-none [&_svg]:text-muted-foreground";
+
+/** apps/web's SharedTooltipTrigger on a composer control: `element` becomes the trigger. */
+export const WithTooltip = (
+  h: H,
+  options: {
+    readonly id: string;
+    readonly label: string | View.Children<ComposerMessage, never>;
+    readonly element: Tooltip.TriggerTarget<ComposerMessage>;
+    readonly side?: "top" | "left";
+    readonly sideOffset?: number;
+  },
+) =>
+  Tooltip.Trigger(h, {
+    key: `tooltip-${options.id}`,
+    label: typeof options.label === "string" ? options.label : h.div.children(...options.label),
+    side: options.side,
+    sideOffset: options.sideOffset,
+    render: (trigger) => trigger(options.element),
+  });
+
+const COLUMN_ROW =
+  "flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-sm px-2 text-left text-sm text-foreground outline-none hover:bg-foreground/[0.09] focus-visible:bg-foreground/[0.09]";
+
+const MODE_ICONS = {
+  "approval-required": Lock,
+  "auto-accept-edits": PenLine,
+  auto: ShieldCheck,
+  "full-access": ShieldOff,
+} as const;
+
+export const RuntimeModeIcon = <M>(h: Html.H<M>, mode: RuntimeModeValue, size: number) =>
+  LucideIcon(h, MODE_ICONS[mode], { size });
+
+const menuItemIcon = (
+  h: H,
+  item: ComposerMenuItem,
+  providers: ReadonlyArray<ComposerCatalogProvider>,
+) => {
+  switch (item.kind) {
+    case "path": {
+      // apps/web's PierreEntryIcon: the file's type icon, folders and unknown types in lucide.
+      const style = item.pathKind === "directory" ? null : fileTypeIconStyle(item.path, 16);
+      return style !== null
+        ? h.span.attr("aria-hidden", "true").attr("style", style).class("inline-block shrink-0")
+        : LucideIcon(h, item.pathKind === "directory" ? Folder : File, { size: 16 }).attr(
+            "class",
+            "pointer-events-none size-4 shrink-0 text-muted-foreground",
+          );
+    }
+    case "thread":
+      return LucideIcon(h, MessagesSquare, { size: 16 }).attr(
+        "class",
+        "pointer-events-none size-4 shrink-0 text-secondary-label",
+      );
+    case "model": {
+      const provider = providers.find((entry) => entry.instanceId === item.provider);
+      return ProviderIcon(h, {
+        driver: provider?.driver ?? item.provider,
+        displayName: item.description,
+        size: 16,
+      });
+    }
+    case "pull-request":
+      return LucideIcon(h, GitPullRequest, { size: 16 }).attr(
+        "class",
+        "pointer-events-none size-4 shrink-0 text-[#828dfb]",
+      );
+    default:
+      return null;
+  }
+};
+
+/**
+ * The `@`, `/`, `$` and `#` suggestions: apps/web's command menu, a drawer attached to the top of
+ * the composer. The prompt keeps focus and drives the highlight, so it is a plain listbox.
+ */
+export const SuggestionDrawer = (
+  h: H,
+  options: {
+    readonly m: MFunctionType;
+    readonly label: string;
+    readonly items: ReadonlyArray<ComposerMenuItem>;
+    readonly index: number;
+    readonly empty: string;
+    readonly providers: ReadonlyArray<ComposerCatalogProvider>;
+  },
+) =>
+  h.div
+    .attr("data-slot", "composer-command-menu")
+    .class(
+      "absolute inset-x-[22px] bottom-[calc(100%-1rem-1px)] z-0 flex max-h-72 flex-col overflow-hidden rounded-t-2xl border border-border bg-surface-raised/65 pb-[calc(1rem+1px)] shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] backdrop-blur-xl",
+    )
+    .children(
+      h.div
+        .attr("role", "listbox")
+        .attr("aria-label", options.label)
+        .class("min-h-0 overflow-y-auto overscroll-contain p-2")
+        .children(
+          options.items.length === 0
+            ? h.p.class("px-3 pt-1.5 pb-5 text-xs text-secondary-label").children(options.empty)
+            : options.items.map((item, idx) =>
+                h.div
+                  .key(item.id)
+                  .attr("role", "option")
+                  .attr("aria-selected", idx === options.index ? "true" : "false")
+                  .attr("aria-label", `${item.label} ${item.description}`.trim())
+                  .attr("data-composer-item-id", item.id)
+                  .class(
+                    "flex min-h-7 cursor-pointer select-none items-center gap-2 rounded-lg px-2 py-1.5 text-sm outline-none",
+                    idx === options.index ? "bg-accent text-accent-foreground" : "",
+                  )
+                  .on("pointerenter", ComposerMessage.HoveredMenuItem({ index: idx }))
+                  .on("click", ComposerMessage.PickedMenuItem({ id: item.id }))
+                  .children(
+                    menuItemIcon(h, item, options.providers),
+                    h.span.class("flex min-w-0 flex-1 items-center gap-2").children(
+                      h.span
+                        .class(
+                          "min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium",
+                        )
+                        .children(item.label),
+                      h.span
+                        .attr("title", item.description || undefined)
+                        .class("min-w-0 flex-1 truncate text-left text-xs text-muted-foreground")
+                        .children(item.description),
+                      item.kind === "skill" &&
+                        SkillSourceBadge(h, options.m, item.source, item.sourceSuffix),
+                    ),
+                  ),
+              ),
+        ),
+    );
+
+const SKILL_SOURCE_ICON: Record<ProviderSkillSourceKind, LucideIconNode> = {
+  app: Blocks,
+  repo: Folder,
+  project: Folder,
+  personal: UserRound,
+  system: Settings,
+  other: Package,
+};
+
+const SKILL_SOURCE_LABEL: Record<
+  ProviderSkillSourceKind,
+  { readonly label: string; readonly skillLabel: string }
+> = {
+  app: { label: msg("App", { $context: "skill source badge" }), skillLabel: msg("App Skill") },
+  repo: { label: msg("Repo", { $context: "skill source badge" }), skillLabel: msg("Repo Skill") },
+  project: {
+    label: msg("Project", { $context: "skill source badge" }),
+    skillLabel: msg("Project Skill"),
+  },
+  personal: {
+    label: msg("Personal", { $context: "skill source badge" }),
+    skillLabel: msg("Personal Skill"),
+  },
+  system: {
+    label: msg("System", { $context: "skill source badge" }),
+    skillLabel: msg("System Skill"),
+  },
+  other: {
+    label: msg("Provider", { $context: "skill source badge" }),
+    skillLabel: msg("Provider Skill"),
+  },
+};
+
+/** apps/web's SkillSourceBadge. */
+const SkillSourceBadge = (
+  h: H,
+  m: MFunctionType,
+  kind: ProviderSkillSourceKind,
+  withSuffix: boolean,
+) =>
+  Badge(h, { variant: "secondary" })
+    .class("ms-auto")
+    .children(
+      LucideIcon(h, SKILL_SOURCE_ICON[kind], { size: 12 }).attr("class", "text-current"),
+      m(withSuffix ? SKILL_SOURCE_LABEL[kind].skillLabel : SKILL_SOURCE_LABEL[kind].label),
+    );
+
+const CHIP_TONE: Record<PromptToken["kind"], string> = {
+  link: "bg-[#24a0dd]/20",
+  skill: "bg-[#ca78d7]/20",
+  model: "bg-[#a29a26]/20",
+  command: "bg-accent",
+};
+
+/** Draws the prompt's chips behind the transparent-background textarea, glyph for glyph. */
+export const PromptOverlay = (h: H, text: string, tokens: ReadonlyArray<PromptToken>) => {
+  const segments: Array<{ readonly text: string; readonly kind: PromptToken["kind"] | null }> = [];
+  let at = 0;
+  for (const token of tokens) {
+    if (token.start > at) segments.push({ text: text.slice(at, token.start), kind: null });
+    segments.push({ text: text.slice(token.start, token.end), kind: token.kind });
+    at = token.end;
+  }
+  if (at < text.length) segments.push({ text: text.slice(at), kind: null });
+  return h.div
+    .attr("aria-hidden", "true")
+    .attr("data-slot", "prompt-overlay")
+    .class(
+      "pointer-events-none absolute -inset-1 overflow-hidden whitespace-pre-wrap break-words p-1 text-transparent",
+    )
+    .children(
+      segments.map((segment, index) =>
+        h.span
+          .key(`s${index}`)
+          .attr("data-chip", segment.kind ?? undefined)
+          .class(segment.kind === null ? "" : `rounded-sm ${CHIP_TONE[segment.kind]}`)
+          .children(segment.text),
+      ),
+      "​",
+    );
+};
+
+/** apps/web's ComposerPermissionsSection: the modes as one segmented row, the shown one named below. */
+export const PermissionsSection = <M>(
+  h: Html.H<M>,
+  menu: Menu.MenuParts,
+  options: {
+    readonly m: MFunctionType;
+    readonly mode: RuntimeModeValue;
+    readonly modes: ReadonlyArray<RuntimeModeValue>;
+  },
+) =>
+  h.div
+    .attr("data-composer-permissions", "true")
+    .class("grid w-72 gap-1.5 px-2 py-1.5")
+    .children(
+      h.div
+        .class("text-xs font-medium text-muted-foreground")
+        .children(options.m(msg("Permissions"))),
+      menu
+        .radioGroup(h.div)
+        .attr("aria-label", options.m(msg("Permissions")))
+        .class("flex rounded-lg bg-input/40 p-0.5")
+        .children(
+          options.modes.map((mode) =>
+            menu
+              .radioItem({
+                element: h.div
+                  .key(mode)
+                  .class(
+                    "flex h-6 flex-1 cursor-pointer items-center justify-center text-muted-foreground outline-none first:rounded-l-md last:rounded-r-md data-checked:bg-input/72 data-checked:text-foreground data-highlighted:text-foreground not-data-checked:data-highlighted:bg-accent",
+                  ),
+                value: mode,
+                closeOnClick: true,
+              })
+              .attr("aria-label", options.m(RUNTIME_MODE_CONFIG[mode].label))
+              .children(RuntimeModeIcon(h, mode, 14)),
+          ),
+        ),
+      h.div
+        .attr("aria-hidden", "true")
+        .class("grid gap-0.5")
+        .children(
+          h.span
+            .class("text-sm text-foreground")
+            .children(options.m(RUNTIME_MODE_CONFIG[options.mode].label)),
+          h.span
+            .class("min-h-8 text-xs leading-4 text-muted-foreground")
+            .children(options.m(RUNTIME_MODE_CONFIG[options.mode].description)),
+        ),
+    );
+
+export const permissionItems = (
+  m: MFunctionType,
+  modes: ReadonlyArray<RuntimeModeValue>,
+  current: RuntimeModeValue,
+) =>
+  modes.map((mode) => ({
+    value: mode,
+    label: m(RUNTIME_MODE_CONFIG[mode].label),
+    checked: mode === current,
+  }));
+
+const pickRuntimeMode = (value: string) =>
+  isRuntimeModeValue(value) ? ComposerMessage.PickedRuntimeMode({ runtimeMode: value }) : undefined;
+
+/** The permissions chip, shown in the footer only while the mode differs from the default. */
+export const PermissionsChip = (
+  h: H,
+  options: {
+    readonly m: MFunctionType;
+    readonly open: boolean;
+    readonly mode: RuntimeModeValue;
+    readonly modes: ReadonlyArray<RuntimeModeValue>;
+  },
+) =>
+  Menu.Root(h, {
+    key: "permissions",
+    props: {
+      open: options.open,
+      side: "top",
+      align: "start",
+      items: permissionItems(options.m, options.modes, options.mode),
+    },
+    onEmit: Menu.events(h, {
+      onOpen: () => ComposerMessage.RequestedOpenPanel({ panel: "runtime" }),
+      onClose: () => ComposerMessage.DismissedPanels(),
+      onPick: pickRuntimeMode,
+    }),
+    view: (menu) =>
+      h.div.class("contents").children(
+        WithTooltip(h, {
+          id: "permissions",
+          label: options.m(
+            msg("Permissions: {mode}. {description}", {
+              mode: options.m(RUNTIME_MODE_CONFIG[options.mode].label),
+              description: options.m(RUNTIME_MODE_CONFIG[options.mode].description),
+            }),
+          ),
+          element: menu
+            .trigger({ element: h.button.attr("type", "button") })
+            .attr(
+              "aria-label",
+              options.m(
+                msg("Permissions: {mode}", {
+                  mode: options.m(RUNTIME_MODE_CONFIG[options.mode].label),
+                }),
+              ),
+            )
+            .class(COMPOSER_CONTROL, "ps-1.5")
+            .children(
+              RuntimeModeIcon(h, options.mode, 16),
+              h.span.children(options.m(RUNTIME_MODE_CONFIG[options.mode].label)),
+            ),
+        }),
+        Menu.Popup(h, menu).children(PermissionsSection(h, menu, options)),
+      ),
+  });
+
+const ProviderRail = (
+  h: H,
+  options: {
+    readonly m: MFunctionType;
+    readonly providers: ReadonlyArray<ComposerCatalogProvider>;
+    /** Null while a search spans every provider. */
+    readonly selected: PickerTab | null;
+  },
+) => {
+  const entries: ReadonlyArray<{ readonly id: PickerTab; readonly label: string }> = [
+    { id: "favorites", label: options.m(msg("Favorites")) },
+    ...options.providers.map((provider) => ({
+      id: provider.instanceId,
+      label: provider.displayName,
+    })),
+  ];
+  const selectedIndex = Math.max(
+    0,
+    entries.findIndex((entry) => entry.id === options.selected),
+  );
+  // The favorites tile and its divider sit above the providers (44px tiles, 4px gaps, 5px rule).
+  const indicatorTop = 4 + 6 + selectedIndex * 40 + (selectedIndex > 0 ? 5 : 0);
+  return h.div
+    .attr("role", "toolbar")
+    .attr("aria-orientation", "vertical")
+    .attr("aria-label", options.m(msg("Providers")))
+    .attr("data-model-picker-sidebar", "true")
+    .class("w-11 shrink-0 overflow-y-auto bg-muted/30 [scrollbar-width:none]")
+    .children(
+      h.div.class("relative flex min-h-full flex-col gap-1 p-1").children(
+        h.div
+          .attr("data-model-picker-selected-indicator", "true")
+          .class(
+            "pointer-events-none absolute right-1 z-10 h-5 w-0.75 rounded-full bg-primary transition-[top] duration-200 ease-out",
+          )
+          .attr("style", `top:${indicatorTop}px`),
+        entries.flatMap((entry, index) => {
+          const provider = options.providers.find((p) => p.instanceId === entry.id);
+          const tile = h.div.key(entry.id).children(
+            WithTooltip(h, {
+              id: `rail:${entry.id}`,
+              label: entry.label,
+              side: "left",
+              sideOffset: 8,
+              element: h.button
+                .attr("type", "button")
+                .attr("aria-label", entry.label)
+                .attr("aria-pressed", entry.id === options.selected ? "true" : "false")
+                .class(
+                  "relative isolate flex aspect-square w-full cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-foreground/10 focus-visible:bg-foreground/10 focus-visible:outline-none",
+                )
+                .on("click", ComposerMessage.SelectedPickerProvider({ provider: entry.id }))
+                .children(
+                  provider
+                    ? ProviderIcon(h, {
+                        driver: provider.driver,
+                        displayName: provider.displayName,
+                        size: 20,
+                      })
+                    : LucideIcon(h, Star, { size: 20 }).attr(
+                        "class",
+                        "pointer-events-none size-5 shrink-0 fill-current",
+                      ),
+                ),
+            }),
+          );
+          return index === 0
+            ? [
+                tile,
+                h.div.key("divider").attr("aria-hidden", "true").class("border-b border-border/70"),
+              ]
+            : [tile];
+        }),
+      ),
+    );
+};
+
+type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
+
+const selectRows = (h: H, descriptor: SelectDescriptor, defaultLabel: string) => {
+  const current =
+    descriptor.currentValue ?? descriptor.options.find((option) => option.isDefault)?.id;
+  return h.div
+    .key(descriptor.id)
+    .attr("role", "radiogroup")
+    .attr("aria-label", descriptor.label)
+    .class("flex flex-col gap-0.5")
+    .children(
+      selectableProviderOptionChoices(descriptor).map((option) =>
+        h.button
+          .key(option.id)
+          .attr("type", "button")
+          .attr("role", "radio")
+          .attr("aria-checked", option.id === current ? "true" : "false")
+          .attr("data-effort-level", "true")
+          .class(COLUMN_ROW)
+          .on("click", ComposerMessage.SelectedModelOption({ id: descriptor.id, value: option.id }))
+          .children(
+            h.span.class("min-w-0 flex-1 truncate").children(option.label),
+            // The selected default says so to screen readers only; its check already shows it.
+            option.isDefault &&
+              h.span
+                .class(option.id === current ? "sr-only" : "text-xs text-muted-foreground/70")
+                .children(defaultLabel),
+            option.id === current &&
+              LucideIcon(h, Check, { size: 14 }).attr(
+                "class",
+                "pointer-events-none size-3.5 shrink-0",
+              ),
+          ),
+      ),
+    );
+};
+
+/** apps/web's ComposerEffortColumn: the reasoning levels, then the model's other options. */
+const EffortColumn = (
+  h: H,
+  options: {
+    readonly m: MFunctionType;
+    readonly descriptors: ReadonlyArray<ProviderOptionDescriptor>;
+    readonly modelLabel: string;
+  },
+) => {
+  const { effort, others } = splitDescriptors(options.descriptors);
+  const heading =
+    effort?.label ??
+    (others.length > 0
+      ? options.m(msg("Options", { $context: "heading for model options" }))
+      : options.m(msg("Effort", { $context: "heading for reasoning effort levels" })));
+  const defaultLabel = options.m(msg("Default", { $context: "marks the default option" }));
+  return h.div
+    .attr("data-model-picker-effort", "true")
+    .class("flex min-h-0 w-48 shrink-0 flex-col border-l border-border/70 bg-muted/40")
+    .children(
+      h.div
+        .class("shrink-0 px-3 pt-2.5")
+        .children(
+          h.div
+            .class(
+              "flex h-8.25 -translate-y-px items-center gap-2 border-b border-border/70 pb-1.5 text-sm",
+            )
+            .children(
+              h.span.class("text-muted-foreground").children(heading),
+              h.span
+                .class("ms-auto min-w-0 truncate text-xs text-muted-foreground")
+                .children(options.modelLabel),
+            ),
+        ),
+      h.div
+        .class(
+          "flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain px-2 pt-2.5 pb-1.5",
+        )
+        .children(
+          !effort && others.length === 0
+            ? h.div
+                .class("flex h-8 items-center px-2 text-sm text-muted-foreground")
+                .children(options.m(msg("No effort levels")))
+            : [
+                effort?.type === "select" ? selectRows(h, effort, defaultLabel) : null,
+                others.length > 0 &&
+                  h.div
+                    .key("others")
+                    .class(
+                      "flex flex-col gap-0.5",
+                      effort ? "mt-1 border-t border-border/70 pt-1" : "",
+                    )
+                    .children(
+                      others.map((descriptor) =>
+                        descriptor.type === "select"
+                          ? h.div
+                              .key(descriptor.id)
+                              .children(
+                                h.div
+                                  .class(
+                                    "px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground",
+                                  )
+                                  .children(descriptor.label),
+                                selectRows(h, descriptor, defaultLabel),
+                              )
+                          : h.button
+                              .key(descriptor.id)
+                              .attr("type", "button")
+                              .attr("role", "switch")
+                              .attr(
+                                "aria-checked",
+                                descriptor.currentValue === true ? "true" : "false",
+                              )
+                              .attr("aria-label", descriptor.label)
+                              .attr("data-effort-row", "true")
+                              .class(COLUMN_ROW, "h-auto py-1")
+                              .on(
+                                "click",
+                                ComposerMessage.SelectedModelOption({
+                                  id: descriptor.id,
+                                  value: descriptor.currentValue !== true,
+                                }),
+                              )
+                              .children(
+                                h.span
+                                  .class("flex min-w-0 flex-1 flex-col")
+                                  .children(
+                                    h.span
+                                      .class("truncate text-xs text-muted-foreground")
+                                      .children(descriptor.label),
+                                    h.span
+                                      .class("truncate")
+                                      .children(
+                                        descriptor.currentValue === true
+                                          ? options.m(msg("On", { $context: "option state" }))
+                                          : options.m(msg("Off", { $context: "option state" })),
+                                      ),
+                                  ),
+                              ),
+                      ),
+                    ),
+              ],
+        ),
+    );
+};
+
+const FOOTER_SEGMENT =
+  "flex h-6 cursor-pointer items-center justify-center gap-1 px-2 text-xs text-muted-foreground outline-none first:rounded-l-md last:rounded-r-md hover:text-foreground aria-checked:bg-input/72 aria-pressed:bg-input/72 aria-checked:text-foreground aria-pressed:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+
+/** apps/web's FastBolt: one bolt for Fast, two for Ultrafast. */
+const FastBolt = (h: H, ultra: boolean) =>
+  ultra
+    ? h.span
+        .attr("aria-hidden", "true")
+        .class("relative h-3 w-3.75 shrink-0")
+        .children(
+          LucideIcon(h, Zap, { size: 12 }).attr("class", "absolute top-0 left-0.75 size-3"),
+          LucideIcon(h, Zap, { size: 12, strokeWidth: 4 }).attr(
+            "class",
+            "absolute top-0 left-0 size-3 fill-current stroke-(--chat-composer-glass-surface) [paint-order:stroke]",
+          ),
+        )
+    : LucideIcon(h, Zap, { size: 12 }).attr("class", "size-3 shrink-0 fill-current");
+
+/** The picker footer's speed segments: a service tier select, or Claude's Fast toggle. */
+const SpeedControl = (
+  h: H,
+  m: MFunctionType,
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
+) => {
+  const { speedSelect, fastToggle } = splitDescriptors(descriptors);
+  if (speedSelect) {
+    const current =
+      speedSelect.currentValue ?? speedSelect.options.find((option) => option.isDefault)?.id;
+    return h.div
+      .attr("role", "radiogroup")
+      .attr("aria-label", speedSelect.label)
+      .class("flex rounded-lg bg-input/40 p-0.5")
+      .children(
+        selectableProviderOptionChoices(speedSelect).map((option) =>
+          h.button
+            .key(option.id)
+            .attr("type", "button")
+            .attr("role", "radio")
+            .attr("aria-checked", option.id === current ? "true" : "false")
+            .class(FOOTER_SEGMENT)
+            .on(
+              "click",
+              ComposerMessage.SelectedModelOption({ id: speedSelect.id, value: option.id }),
+            )
+            .children(
+              (option.label === "Fast" || option.label === "Ultrafast") &&
+                FastBolt(h, option.label === "Ultrafast"),
+              option.label,
+            ),
+        ),
+      );
+  }
+  if (!fastToggle) return null;
+  return h.div
+    .attr("role", "radiogroup")
+    .attr("aria-label", fastToggle.label)
+    .class("flex rounded-lg bg-input/40 p-0.5")
+    .children(
+      ([false, true] as const).map((value) =>
+        h.button
+          .key(String(value))
+          .attr("type", "button")
+          .attr("role", "radio")
+          .attr("aria-checked", (fastToggle.currentValue === true) === value ? "true" : "false")
+          .class(FOOTER_SEGMENT)
+          .on("click", ComposerMessage.SelectedModelOption({ id: fastToggle.id, value }))
+          .children(
+            value && FastBolt(h, false),
+            value
+              ? m(msg("Fast", { $context: "response speed" }))
+              : m(msg("Standard", { $context: "response speed" })),
+          ),
+      ),
+    );
+};
+
+const UltracodeControl = (h: H, descriptors: ReadonlyArray<ProviderOptionDescriptor>) => {
+  const { ultracodeToggle } = splitDescriptors(descriptors);
+  if (!ultracodeToggle) return null;
+  const on = ultracodeToggle.currentValue === true;
+  return h.div.class("flex rounded-lg bg-input/40 p-0.5").children(
+    h.button
+      .attr("type", "button")
+      .attr("aria-pressed", on ? "true" : "false")
+      .class(FOOTER_SEGMENT)
+      .on("click", ComposerMessage.SelectedModelOption({ id: ultracodeToggle.id, value: !on }))
+      .children(
+        LucideIcon(h, Workflow, { size: 12 }).attr("class", "size-3 shrink-0"),
+        ultracodeToggle.label,
+      ),
+  );
+};
+
+interface ModelPickerOptions {
+  readonly m: MFunctionType;
+  readonly open: boolean;
+  readonly query: string;
+  readonly current: string;
+  /** The model's full name, which screen readers hear. */
+  readonly currentLabel: string;
+  /** The trigger's short name, such as "Opus 5.5". */
+  readonly triggerLabel: string;
+  readonly currentDriver: string;
+  readonly effort: ReturnType<typeof describeEffort>;
+  readonly modelOptions: ReadonlyArray<ProviderModelOption>;
+  readonly providers: ReadonlyArray<ComposerCatalogProvider>;
+  readonly pickerProvider: PickerTab;
+  readonly favorites: ReadonlyArray<ModelFavorite>;
+  readonly highlight: number;
+  readonly descriptors: ReadonlyArray<ProviderOptionDescriptor>;
+  readonly runtimeMode: RuntimeModeValue | null;
+  readonly runtimeModes: ReadonlyArray<RuntimeModeValue>;
+  readonly permissionsOpen: boolean;
+  /** Providers whose older models show. */
+  readonly expandedLegacy: ReadonlyArray<ProviderInstanceId>;
+  /** With several models picked, each launches its own thread (new threads only). */
+  readonly multiSelect: boolean;
+  readonly selectedModels: ReadonlyArray<string>;
+}
+
+/** The trigger's label for several picked models: two names, then a count. */
+const multipleLabel = (
+  m: MFunctionType,
+  options: ReadonlyArray<ProviderModelOption>,
+  keys: ReadonlyArray<string>,
+) => {
+  const names = keys.map(
+    (key) =>
+      options.find((option) => modelKey(option.provider, option.model) === key)?.modelLabel ?? key,
+  );
+  return names.length > 2
+    ? m(
+        msg("{count, plural, one {{models}, {count} more} other {{models}, {count} more}}", {
+          models: names.slice(0, 2).join(", "),
+          count: names.length - 2,
+        }),
+      )
+    : names.join(", ");
+};
+
+export const ModelPicker = (h: H, options: ModelPickerOptions) => {
+  const multiple = options.selectedModels.length > 1;
+  const providerOf = (instanceId: string) =>
+    options.providers.find((provider) => provider.instanceId === instanceId);
+  return Popover.Root(h, {
+    key: "model",
+    props: { open: options.open, side: "top", align: "end", sideOffset: 4 },
+    onEmit: Popover.events(h, {
+      onOpen: () => ComposerMessage.RequestedOpenPanel({ panel: "model" }),
+      onClose: () => ComposerMessage.DismissedPanels(),
+    }),
+    view: (popover) =>
+      h.div.class("contents").children(
+        popover
+          .trigger({ element: h.button.attr("type", "button") })
+          .attr(
+            "aria-label",
+            multiple
+              ? multipleLabel(options.m, options.modelOptions, options.selectedModels)
+              : [options.currentLabel, options.effort?.detail].filter(Boolean).join(", "),
+          )
+          .attr("data-chat-provider-model-picker", "true")
+          .class(
+            COMPOSER_CONTROL,
+            "group/model-trigger min-w-13 shrink justify-between whitespace-nowrap",
+          )
+          .children(
+            h.span.class("flex min-w-0 flex-1 items-center gap-1.5").children(
+              multiple
+                ? h.span
+                    .attr("data-chat-provider-model-picker-icon", "true")
+                    .attr("aria-hidden", "true")
+                    .class("flex shrink-0 items-center -space-x-1")
+                    .children(
+                      options.selectedModels.slice(0, 3).map((key) => {
+                        const option = options.modelOptions.find(
+                          (entry) => modelKey(entry.provider, entry.model) === key,
+                        );
+                        const provider = option ? providerOf(option.provider) : undefined;
+                        return h.span
+                          .key(key)
+                          .class(
+                            "rounded-full bg-(--chat-composer-glass-surface,var(--background)) ring-2 ring-(--chat-composer-glass-surface,var(--background))",
+                          )
+                          .children(
+                            ProviderIcon(h, {
+                              driver: provider?.driver ?? option?.provider ?? "",
+                              displayName: option?.providerLabel ?? "",
+                              size: 16,
+                            }),
+                          );
+                      }),
+                      options.selectedModels.length > 3 &&
+                        h.span
+                          .class(
+                            "relative z-30 flex size-4 items-center justify-center rounded-full bg-(--chat-composer-glass-surface,var(--background)) text-3xs ring-2 ring-(--chat-composer-glass-surface,var(--background))",
+                          )
+                          .children(`+${options.selectedModels.length - 3}`),
+                    )
+                : ProviderIcon(h, {
+                    driver: options.currentDriver,
+                    displayName: options.currentLabel,
+                    size: 16,
+                  }),
+              h.span
+                .attr("data-chat-provider-model-picker-label", "true")
+                .class("min-w-0 max-w-56 flex-1 overflow-hidden truncate")
+                .children(
+                  multiple
+                    ? multipleLabel(options.m, options.modelOptions, options.selectedModels)
+                    : options.triggerLabel,
+                ),
+              !multiple &&
+                options.effort !== null &&
+                (options.effort.word !== null ||
+                  options.effort.speed !== null ||
+                  options.effort.ultracode) &&
+                h.span
+                  .class(
+                    "-ms-0.5 flex shrink-0 items-center gap-1.5 font-normal text-muted-foreground group-hover/model-trigger:text-foreground group-data-popup-open/model-trigger:text-foreground",
+                  )
+                  .children(
+                    options.effort.word !== null &&
+                      h.span.class("max-w-24 truncate").children(options.effort.word),
+                    options.effort.speed !== null &&
+                      FastBolt(h, options.effort.speed === "Ultrafast"),
+                    options.effort.ultracode &&
+                      LucideIcon(h, Workflow, { size: 12 }).attr("class", "size-3 shrink-0"),
+                  ),
+            ),
+          ),
+        // The closed picker is skipped entirely, so a keystroke never ranks or draws the model list.
+        popover.portal(h.div) !== undefined && ModelPickerContent(h, popover, options),
+      ),
+  });
+};
+
+const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelPickerOptions) => {
+  const { rows, legacy, legacyExpanded, searching, favoriteKeys } = visibleModelRows(
+    options.modelOptions,
+    {
+      query: options.query,
+      provider: options.pickerProvider,
+      favorites: options.favorites,
+      expandedLegacy: options.expandedLegacy,
+      current: options.current,
+    },
+  );
+  const legacyProvider = options.pickerProvider === "favorites" ? null : options.pickerProvider;
+  const highlighted =
+    rows.length === 0 || options.highlight < 0 ? -1 : Math.min(options.highlight, rows.length - 1);
+  const enterRow = rows[Math.max(highlighted, 0)];
+  const providerOf = (instanceId: string) =>
+    options.providers.find((provider) => provider.instanceId === instanceId);
+  const selectedKeys = new Set(
+    options.selectedModels.length > 0 ? options.selectedModels : [options.current],
+  );
+  const pick = (row: ProviderModelOption, additive: boolean) =>
+    additive && options.multiSelect
+      ? ComposerMessage.ToggledModelSelection({ provider: row.provider, model: row.model })
+      : ComposerMessage.PickedModel({ provider: row.provider, model: row.model });
+  return Popover.Content(h, popover, {
+    padding: "none",
+    popupClass: "max-w-[calc(100vw-2rem)]",
+    children: [
+      h.div.class("flex max-h-(--available-height) flex-col").children(
+        h.div.class("flex h-86.5 min-h-0").children(
+          h.div
+            .attr("data-model-picker-content", "true")
+            .class("relative flex w-screen max-w-90 flex-row overflow-hidden")
+            .children(
+              ProviderRail(h, {
+                m: options.m,
+                providers: options.providers,
+                selected: searching ? null : options.pickerProvider,
+              }),
+              h.div
+                .class(
+                  "flex min-h-0 flex-1 flex-col overflow-hidden border-l border-border/70 bg-muted/40",
+                )
+                .children(
+                  h.label.class("block min-w-0 shrink-0 cursor-text px-3 pt-2.5").children(
+                    h.div
+                      .class(
+                        "relative -translate-y-px border-b border-border/70 pb-1.5 transition-colors focus-within:border-ring",
+                      )
+                      .children(
+                        LucideIcon(h, Search, { size: 16 }).attr(
+                          "class",
+                          "pointer-events-none absolute top-1.5 left-0 size-4 shrink-0 text-muted-foreground/55",
+                        ),
+                        Input(h, {
+                          value: options.query,
+                          size: "sm",
+                          onUpdate: (query) => ComposerMessage.UpdatedModelQuery({ query }),
+                        })
+                          .attr("type", "text")
+                          .attr("role", "combobox")
+                          .attr("aria-expanded", "true")
+                          .attr("placeholder", options.m(msg("Search models...")))
+                          .attr("aria-label", options.m(msg("Search models")))
+                          .attr("autofocus", "")
+                          .class(
+                            "h-6.5 rounded-none border-0 bg-transparent! ps-5 shadow-none focus-visible:ring-0",
+                          )
+                          .on(
+                            "keydown",
+                            ({ key, shift }) =>
+                              key === "ArrowDown" || key === "ArrowUp"
+                                ? ComposerMessage.MovedModelHighlight({
+                                    delta: key === "ArrowDown" ? 1 : -1,
+                                  })
+                                : key === "Enter" && enterRow
+                                  ? pick(enterRow, shift)
+                                  : key === "Escape"
+                                    ? ComposerMessage.PressedModelSearchEscape()
+                                    : undefined,
+                            { preventDefault: true },
+                          ),
+                      ),
+                  ),
+                  h.div
+                    .attr("role", "listbox")
+                    .attr("aria-label", options.m(msg("Models")))
+                    .attr("aria-multiselectable", options.multiSelect ? "true" : undefined)
+                    .class("min-h-0 flex-1 overflow-y-auto overscroll-y-contain py-1.5 pr-px pl-3")
+                    .children(
+                      rows.length === 0
+                        ? h.div
+                            .class("px-2 py-1.5 text-sm text-muted-foreground")
+                            .children(
+                              options.pickerProvider === "favorites" && !searching
+                                ? options.m(msg("No favorite models yet"))
+                                : options.m(msg("No models found")),
+                            )
+                        : [
+                            ...rows.map((row, index) => {
+                              const key = modelKey(row.provider, row.model);
+                              const selected = selectedKeys.has(key);
+                              const favorite = favoriteKeys.has(key);
+                              const provider = providerOf(row.provider);
+                              return h.div
+                                .key(key)
+                                .attr("role", "option")
+                                .attr("aria-selected", selected ? "true" : "false")
+                                .attr("aria-label", `${row.modelLabel}, ${row.providerLabel}`)
+                                .attr("data-highlighted", index === highlighted ? "" : undefined)
+                                .class(
+                                  "group relative mb-0.5 flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-sm outline-none hover:bg-foreground/[0.09] data-highlighted:bg-foreground/[0.09]",
+                                )
+                                .on("pointerenter", ComposerMessage.HoveredModelRow({ index }))
+                                .on("click", ({ shift }) => pick(row, shift))
+                                .children(
+                                  ProviderIcon(h, {
+                                    driver: provider?.driver ?? row.provider,
+                                    displayName: row.providerLabel,
+                                    size: 16,
+                                  }),
+                                  h.div
+                                    .class("flex min-w-0 flex-1 items-center gap-2 text-left")
+                                    .children(
+                                      h.div
+                                        .class("min-w-0 truncate text-sm font-normal leading-snug")
+                                        .children(row.modelLabel),
+                                      selected &&
+                                        LucideIcon(h, Check, { size: 14 }).attr(
+                                          "class",
+                                          "pointer-events-none size-3.5 shrink-0 text-muted-foreground",
+                                        ),
+                                    ),
+                                  h.button
+                                    .attr("type", "button")
+                                    .attr(
+                                      "aria-label",
+                                      favorite
+                                        ? options.m(msg("Remove from favorites"))
+                                        : options.m(msg("Add to favorites")),
+                                    )
+                                    .attr("aria-pressed", favorite ? "true" : "false")
+                                    .class(
+                                      "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--control-radius) text-muted-foreground hover:bg-accent hover:text-foreground",
+                                      favorite
+                                        ? ""
+                                        : "opacity-0 group-hover:opacity-100 group-data-highlighted:opacity-100 focus-visible:opacity-100",
+                                    )
+                                    .on(
+                                      "click",
+                                      ComposerMessage.ToggledFavorite({
+                                        provider: row.provider,
+                                        model: row.model,
+                                      }),
+                                    )
+                                    .children(
+                                      LucideIcon(h, Star, { size: 12 }).attr(
+                                        "class",
+                                        favorite
+                                          ? "pointer-events-none size-3 fill-current"
+                                          : "pointer-events-none size-3",
+                                      ),
+                                    ),
+                                );
+                            }),
+                            legacy.length > 0 &&
+                              legacyProvider !== null &&
+                              h.button
+                                .key("legacy")
+                                .attr("type", "button")
+                                .attr("aria-expanded", legacyExpanded ? "true" : "false")
+                                .class(
+                                  "group mb-0.5 flex min-h-7 w-full cursor-pointer items-center rounded-sm px-2 py-1 text-left text-sm text-muted-foreground outline-none hover:bg-foreground/[0.09] hover:text-foreground focus-visible:bg-foreground/[0.09]",
+                                )
+                                .on(
+                                  "click",
+                                  ComposerMessage.ToggledLegacyModels({
+                                    provider: legacyProvider,
+                                  }),
+                                )
+                                .children(
+                                  legacyExpanded
+                                    ? options.m(
+                                        msg("Show less", {
+                                          $context: "collapses the list of older models",
+                                        }),
+                                      )
+                                    : options.m(
+                                        msg("Show more", {
+                                          $context: "expands the list of older models",
+                                        }),
+                                      ),
+                                ),
+                          ],
+                    ),
+                ),
+            ),
+          EffortColumn(h, {
+            m: options.m,
+            descriptors: options.descriptors,
+            modelLabel: options.triggerLabel,
+          }),
+        ),
+        h.div
+          .class(
+            "flex flex-wrap items-center gap-2 border-t border-border/70 bg-muted/40 px-3 py-2",
+          )
+          .children(
+            SpeedControl(h, options.m, options.descriptors),
+            UltracodeControl(h, options.descriptors),
+            options.runtimeMode !== null &&
+              PickerPermissionsMenu(h, {
+                m: options.m,
+                open: options.permissionsOpen,
+                mode: options.runtimeMode,
+                modes: options.runtimeModes,
+              }),
+          ),
+      ),
+    ],
+  });
+};
+
+/** apps/web's picker-footer PermissionsMenu: names the mode and nests the choice one menu deeper. */
+const PickerPermissionsMenu = (
+  h: H,
+  options: {
+    readonly m: MFunctionType;
+    readonly open: boolean;
+    readonly mode: RuntimeModeValue;
+    readonly modes: ReadonlyArray<RuntimeModeValue>;
+  },
+) =>
+  Menu.Root(h, {
+    key: "picker-permissions",
+    props: {
+      open: options.open,
+      side: "top",
+      align: "end",
+      modal: false,
+      items: permissionItems(options.m, options.modes, options.mode),
+    },
+    onEmit: Menu.events(h, {
+      onOpen: () => ComposerMessage.ToggledPickerPermissions({ open: true }),
+      onClose: () => ComposerMessage.ToggledPickerPermissions({ open: false }),
+      onPick: pickRuntimeMode,
+    }),
+    view: (menu) =>
+      h.div.class("contents").children(
+        menu
+          .trigger({ element: h.button.attr("type", "button") })
+          .attr("data-composer-permissions-trigger", "true")
+          .attr(
+            "aria-label",
+            options.m(
+              msg("Permissions: {mode}", {
+                mode: options.m(RUNTIME_MODE_CONFIG[options.mode].label),
+              }),
+            ),
+          )
+          .class(
+            "ms-auto flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground outline-none hover:bg-foreground/[0.09] hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-foreground/[0.09] data-popup-open:text-foreground",
+          )
+          .children(
+            RuntimeModeIcon(h, options.mode, 14),
+            options.m(RUNTIME_MODE_CONFIG[options.mode].label),
+            LucideIcon(h, ChevronUp, { size: 12 }),
+          ),
+        Menu.Popup(h, menu).children(PermissionsSection(h, menu, options)),
+      ),
+  });
+
+export const StashPopover = (
+  h: H,
+  options: {
+    readonly m: MFunctionType;
+    readonly open: boolean;
+    readonly entries: ReadonlyArray<StashEntry>;
+    readonly mod: string;
+  },
+) =>
+  Popover.Root(h, {
+    key: "stash",
+    props: { open: options.open, side: "top", align: "start", sideOffset: 4 },
+    onEmit: Popover.events(h, {
+      onOpen: () => ComposerMessage.RequestedOpenPanel({ panel: "stash" }),
+      onClose: () => ComposerMessage.DismissedPanels(),
+    }),
+    view: (popover) =>
+      h.div.class("contents").children(
+        popover
+          .trigger({ element: h.button.attr("type", "button") })
+          .attr(
+            "aria-label",
+            options.m(
+              msg("Stashed prompts: {count}. Open stash.", { count: options.entries.length }),
+            ),
+          )
+          .class(COMPOSER_CONTROL)
+          .children(
+            ComposerIcons.listPlus(h, 14),
+            h.span.children(
+              options.m(msg("Stash", { $context: "noun, saved prompts set aside for later" })),
+            ),
+            h.span.class("tabular-nums").children(String(options.entries.length)),
+          ),
+        Popover.Content(h, popover, {
+          padding: "none",
+          popupClass: "w-80",
+          children: [
+            h.div
+              .class("px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground")
+              .children(
+                options.m(msg("Stash", { $context: "noun, saved prompts set aside for later" })),
+              ),
+            h.ul
+              .attr("aria-label", options.m(msg("Stashed prompts")))
+              .class("flex max-h-56 flex-col gap-0.5 overflow-y-auto p-1")
+              .children(
+                options.entries.length === 0
+                  ? h.li.class("px-2 py-1.5 text-xs text-muted-foreground").children(
+                      options.m(
+                        msg("Nothing stashed. {shortcut} sets the current prompt aside.", {
+                          shortcut: `${options.mod}+S`,
+                        }),
+                      ),
+                    )
+                  : options.entries.map((entry) => {
+                      const snippet =
+                        entry.text.trim().split("\n")[0]?.slice(0, 80) || options.m(msg("(empty)"));
+                      return h.li
+                        .key(entry.id)
+                        .class("flex items-center gap-1")
+                        .children(
+                          Button(h, {
+                            variant: "ghost",
+                            size: "sm",
+                            onPress: ComposerMessage.RestoredStash({ id: entry.id }),
+                          })
+                            .attr(
+                              "aria-label",
+                              options.m(msg("Restore stashed prompt: {snippet}", { snippet })),
+                            )
+                            .class("min-w-0 flex-1 justify-start font-normal")
+                            .children(
+                              h.span.class("truncate").children(snippet),
+                              entry.attachments.length > 0 &&
+                                h.span
+                                  .class("shrink-0 text-xs text-muted-foreground")
+                                  .children(
+                                    options.m(
+                                      msg(
+                                        "{count, plural, one {({count} attachment)} other {({count} attachments)}}",
+                                        { count: entry.attachments.length },
+                                      ),
+                                    ),
+                                  ),
+                            ),
+                          Button(h, {
+                            variant: "ghost-destructive",
+                            size: "icon-micro",
+                            onPress: ComposerMessage.DeletedStash({ id: entry.id }),
+                          })
+                            .attr("aria-label", options.m(msg("Delete stashed prompt")))
+                            .children(Icons.trash(h, 11)),
+                        );
+                    }),
+              ),
+          ],
+        }),
+      ),
+  });

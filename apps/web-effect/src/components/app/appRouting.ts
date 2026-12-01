@@ -1,0 +1,100 @@
+import { EnvironmentThreads } from "@t3tools/client-runtime/state/threads";
+import { EnvironmentId, ProjectId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import { approveAgentRouteEnabled, connectCliAuthRoutesEnabled } from "../../cloud/hostedApp.ts";
+import { AppRoute } from "../../routes.ts";
+import type { EnvironmentEntry } from "../../services/Environments.ts";
+
+/** Where a route that only exists to forward goes, as apps/web's `beforeLoad` redirects. */
+export function redirectOf(route: AppRoute): AppRoute | null {
+  switch (route._tag) {
+    // T3 Connect routes only exist on the hosted app; elsewhere apps/web sends them home.
+    case "ConnectCli":
+      return connectCliAuthRoutesEnabled() ? null : AppRoute.Home();
+    case "ApproveAgent":
+      return approveAgentRouteEnabled() ? null : AppRoute.Home();
+    case "ProjectLanding":
+      return AppRoute.SettingsSection({
+        params: { section: "projects" },
+        search: { project: route.params.projectKey },
+      });
+    default:
+      return null;
+  }
+}
+
+/**
+ * apps/web's unreachable thread route: once the registry has reported, a thread on an
+ * environment this app has no enabled connection to.
+ */
+export const environmentUnreachable = (
+  environments: ReadonlyArray<EnvironmentEntry>,
+  thread: ScopedThreadRef,
+) => {
+  if (environments.length === 0) return false;
+  const env = environments.find((entry) => entry.environmentId === thread.environmentId);
+  return env === undefined || env.enabled === false;
+};
+
+/** A thread the shells do not list (paged out, or not there at all), read from its own load. */
+export const UnlistedThread = Schema.Struct({
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  status: Schema.Literals(["loading", "ready", "missing"]),
+  projectId: Schema.NullOr(ProjectId),
+  title: Schema.NullOr(Schema.String),
+});
+export type UnlistedThread = typeof UnlistedThread.Type;
+
+/**
+ * apps/web's resolveThreadRouteRenderState for an unlisted thread. EnvironmentThreads is the
+ * app root's; play tests run without it and so never resolve.
+ */
+export const unlistedThreadStates = (ref: ScopedThreadRef): Stream.Stream<UnlistedThread> =>
+  Stream.unwrap(
+    Effect.map(Effect.serviceOption(EnvironmentThreads.EnvironmentThreads), (threads) =>
+      Option.match(threads, {
+        onNone: () => Stream.empty,
+        onSome: (service) =>
+          service.changes(ref).pipe(
+            Stream.map((state): UnlistedThread => {
+              const thread = Option.getOrNull(Option.map(state.data, (data) => data.thread));
+              const status =
+                state.status === "deleted"
+                  ? "missing"
+                  : thread === null
+                    ? "loading"
+                    : thread.deletedAt !== null || thread.archivedAt !== null
+                      ? "missing"
+                      : "ready";
+              return {
+                environmentId: ref.environmentId,
+                threadId: ref.threadId,
+                status,
+                projectId: thread?.projectId ?? null,
+                title: thread?.title ?? null,
+              };
+            }),
+            Stream.changesWith(
+              (a, b) => a.status === b.status && a.projectId === b.projectId && a.title === b.title,
+            ),
+          ),
+      }),
+    ),
+  );
+
+/** apps/web's resolveWindowTitle, without the screen-reader status. */
+export function windowTitle(input: {
+  readonly appName: string;
+  readonly projectTitle: string | null;
+  readonly threadTitle: string | null;
+}): string {
+  const thread = input.threadTitle?.trim() ?? "";
+  if (thread === "") return input.appName;
+  const project = input.projectTitle?.trim() ?? "";
+  return `${project === "" ? thread : `${project} / ${thread}`} - ${input.appName}`;
+}

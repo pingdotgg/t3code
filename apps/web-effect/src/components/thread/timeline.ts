@@ -1,0 +1,2037 @@
+import { UiSchema } from "@effect/ui";
+import {
+  deriveLatestContextWindowSnapshot,
+  latestProviderTurnTokenUsage,
+} from "@t3tools/client-runtime/state/context-window";
+import {
+  deriveThreadActivityRun,
+  notificationChildThreadId,
+  deriveProviderSubagentStatus,
+} from "@t3tools/client-runtime/state/thread-execution";
+import { turnItemIsWorkspacePreparation } from "@t3tools/client-runtime/state/turn-item-presentation";
+import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
+import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
+import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
+import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import {
+  getQuestionAnswerPreview,
+  getQuestionAnswerText,
+  getQuestionTextPreview,
+} from "@t3tools/client-runtime/work-log/user-input";
+import {
+  contextCompactionLabel,
+  contextCompactionTokenCounts,
+  resolveWorkEntryToolPresentation,
+  summarizeToolGroup,
+  toolGroupAction,
+  toolGroupSummaryKind,
+  workEntryDisplayIndicatesToolFailure,
+  type WorkLogPresentationEntry,
+} from "@t3tools/client-runtime/work-log/presentation";
+import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
+import {
+  idleCompactionOf,
+  isCompactionCommandMessage,
+  type OrchestrationV2IdleCompaction,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+  type UserInputAttachmentAnswerPayload,
+  parseGoalCommand,
+  OrchestrationV2ExecutionNode,
+  CheckpointId,
+  ThreadId,
+  CheckpointScopeId,
+  RunId,
+  RuntimeRequestId,
+  TurnItemId,
+  ProviderThreadId,
+  ThreadGuestShare,
+} from "@t3tools/contracts";
+import {
+  IDLE_COMPACTION_TITLES,
+  resolveUserMessagePresentation,
+} from "@t3tools/client-runtime/user-message";
+import {
+  feedbackConversationHint,
+  feedbackPreviewFields,
+  feedbackRequestDisplay,
+  feedbackTraceSummary,
+} from "@t3tools/client-runtime/feedback-request";
+import { linkRequestDisplay } from "@t3tools/client-runtime/link-request";
+import {
+  secretRequestDisplay,
+  secretRequestInputs,
+  secretRequestLink,
+  secretRequestPrivacyNote,
+} from "@t3tools/client-runtime/secret-request";
+import {
+  turnItemDetailRevision,
+  turnItemNeedsDetailFetch,
+} from "@t3tools/client-runtime/work-log/item-detail";
+import { HTML_RENDER_COLUMN_WIDTH, htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
+import {
+  htmlRenderFromToolItem,
+  mcpAppFromToolItem,
+  sentMessageFromToolItem,
+} from "@t3tools/shared/toolOutput";
+import { collectToolFilePaths } from "@t3tools/shared/toolActivity";
+import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";
+import { decodeOptions, mFallback, msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
+
+import {
+  isThreadActiveStatus,
+  projectThreadDetail,
+  ThreadDetail,
+  TimelineItem,
+  UserInputQuestion,
+} from "../../model.ts";
+import { countDiffLines } from "../../lib/diffStats.ts";
+
+export const WorkEntry = Schema.Struct({
+  id: Schema.String,
+  itemType: Schema.String,
+  label: Schema.String,
+  detail: Schema.String,
+  command: Schema.String,
+  status: Schema.String,
+  failed: Schema.Boolean,
+  action: Schema.String,
+  output: Schema.String,
+  fileName: Schema.String,
+  diffStr: Schema.String,
+  oldStr: Schema.String,
+  newStr: Schema.String,
+  additions: Schema.Number,
+  deletions: Schema.Number,
+  steps: Schema.Array(Schema.Struct({ text: Schema.String, status: Schema.String })),
+  /** An answered question's answers, shown after its question. */
+  answer: Schema.String,
+  /** The answered questions in full, which the row expands to. */
+  qa: Schema.Array(Schema.Struct({ question: Schema.String, answer: Schema.String })),
+  /** A web search's results, linked in its expanded row. */
+  links: Schema.Array(
+    Schema.Struct({ title: Schema.String, url: Schema.String, snippet: Schema.String }),
+  ),
+  /** Where the full item loads from when the wire left its output out. */
+  fetch: Schema.NullOr(
+    Schema.Struct({ threadId: ThreadId, itemId: TurnItemId, revision: Schema.String }),
+  ),
+});
+export type WorkEntry = typeof WorkEntry.Type;
+
+const FoldId = Schema.NullOr(Schema.String);
+
+export const RewindTarget = Schema.Struct({
+  checkpointId: CheckpointId,
+  scopeId: CheckpointScopeId,
+  canRestoreFiles: Schema.Boolean,
+});
+export type RewindTarget = typeof RewindTarget.Type;
+
+export const ImageRef = Schema.Struct({ attachmentId: Schema.String, name: Schema.String });
+export type ImageRef = typeof ImageRef.Type;
+
+/** A context record riding on a user message, as the chip under it shows it. */
+export const ContextChip = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.String,
+  label: Schema.String,
+  detail: Schema.String,
+  threadId: Schema.NullOr(ThreadId),
+});
+export type ContextChip = typeof ContextChip.Type;
+
+/** A request card's answer state: `pending` cards can be answered here. */
+const RequestState = {
+  pending: Schema.Boolean,
+  statusLabel: Schema.String,
+} as const;
+
+export const ThreadRow = UiSchema.TaggedEnum({
+  TurnFold: {
+    id: Schema.String,
+    /** How long the turn worked, formatted where it renders so it follows the language. */
+    durationMs: Schema.NullOr(Schema.Number),
+    /** When the turn started, the fold row's hover timestamp. */
+    createdAt: Schema.String,
+    /** `continued` folds the work after a steer; `stopped` is the latest turn, interrupted. */
+    variant: Schema.Literals(["worked", "stopped", "continued"]),
+    /** Items the server left out of the fold, one anchor per run of work; opening loads them. */
+    deferredWork: Schema.Array(TurnItemId),
+    /** Loading the deferred work failed; pressing the fold row retries. */
+    workFailed: Schema.Boolean,
+  },
+  UserMessage: {
+    id: Schema.String,
+    runId: Schema.NullOr(RunId),
+    text: Schema.String,
+    createdAt: Schema.String,
+    attachments: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String })),
+    images: Schema.Array(ImageRef),
+    context: Schema.Array(ContextChip),
+    guest: Schema.NullOr(Schema.String),
+    /** Who sent it when not the user: another agent's message folds to one line. */
+    attribution: Schema.NullOr(Schema.Literals(["automation", "agent", "t3code", "guest"])),
+    sender: Schema.NullOr(Schema.String),
+    intent: Schema.String,
+    rewind: Schema.NullOr(RewindTarget),
+  },
+  AssistantMessage: {
+    id: Schema.String,
+    foldId: FoldId,
+    runId: Schema.NullOr(RunId),
+    text: Schema.String,
+    streaming: Schema.Boolean,
+    createdAt: Schema.String,
+    canFork: Schema.Boolean,
+  },
+  WorkGroup: {
+    id: Schema.String,
+    foldId: FoldId,
+    summary: Schema.String,
+    hasFailure: Schema.Boolean,
+    live: Schema.Boolean,
+    /** What the entries have in common, for the header's icon: a `ToolGroupSummaryKind`. */
+    kind: Schema.String,
+    entries: Schema.Array(WorkEntry),
+  },
+  ProposedPlan: {
+    id: Schema.String,
+    foldId: FoldId,
+    markdown: Schema.String,
+    streaming: Schema.Boolean,
+    status: Schema.String,
+  },
+  ApprovalRequest: {
+    id: Schema.String,
+    requestId: RuntimeRequestId,
+    requestKind: Schema.String,
+    prompt: Schema.String,
+    reason: Schema.String,
+    status: Schema.String,
+  },
+  UserInputRequest: {
+    id: Schema.String,
+    requestId: RuntimeRequestId,
+    questions: Schema.Array(UserInputQuestion),
+    status: Schema.String,
+  },
+  Subagent: {
+    id: Schema.String,
+    foldId: FoldId,
+    title: Schema.String,
+    driver: Schema.String,
+    status: Schema.String,
+    prompt: Schema.String,
+    result: Schema.String,
+    childThreadId: Schema.NullOr(ThreadId),
+  },
+  /** apps/web notification work rows: a monitor, subagent or task reporting back. */
+  Notification: {
+    id: Schema.String,
+    summary: Schema.String,
+    icon: Schema.Literals(["eye", "bot", "terminal", "zap", "t3", "alert"]),
+    childThreadId: Schema.NullOr(ThreadId),
+    createdAt: Schema.String,
+  },
+  /** apps/web ContextCompactionTimelineRow; `title` and `label` are stored copy. */
+  Compaction: {
+    id: Schema.String,
+    foldId: FoldId,
+    title: Schema.String,
+    label: Schema.String,
+    before: Schema.NullOr(Schema.String),
+    after: Schema.NullOr(Schema.String),
+    failure: Schema.NullOr(Schema.String),
+  },
+  /** apps/web TimelineSystemDivider: a ruled, centered lifecycle label. */
+  Divider: {
+    id: Schema.String,
+    foldId: FoldId,
+    label: Schema.String,
+    detail: Schema.String,
+    icon: Schema.Literals(["stop", "fork", "sideChat", "bot"]),
+    /** The thread its action opens; the divider is plain when null. */
+    threadId: Schema.NullOr(ThreadId),
+    actionLabel: Schema.String,
+  },
+  Notice: {
+    id: Schema.String,
+    foldId: FoldId,
+    tone: Schema.Literals(["info", "warning", "error"]),
+    message: Schema.String,
+    detail: Schema.String,
+    /** A system notice reads as one work-log line, not a callout. */
+    inline: Schema.Boolean,
+    /** The MCP server this notice asks the user to sign in to. */
+    mcpSignIn: Schema.NullOr(
+      Schema.Struct({
+        server: Schema.String,
+        providerThreadId: ProviderThreadId,
+        threadId: ThreadId,
+      }),
+    ),
+  },
+  HtmlRender: {
+    id: Schema.String,
+    foldId: FoldId,
+    attachmentId: Schema.String,
+    title: Schema.String,
+    height: Schema.Number,
+  },
+  McpApp: {
+    id: Schema.String,
+    foldId: FoldId,
+    threadId: ThreadId,
+    itemId: TurnItemId,
+    revision: Schema.String,
+    server: Schema.String,
+    /** The `McpAppReference`, as JSON, since its CSP and permission records are open-ended. */
+    appJson: Schema.String,
+  },
+  SentMessage: { id: Schema.String, foldId: FoldId, text: Schema.String },
+  SecretRequest: {
+    id: TurnItemId,
+    threadId: ThreadId,
+    label: Schema.String,
+    reason: Schema.String,
+    link: Schema.NullOr(Schema.Struct({ href: Schema.String, host: Schema.String })),
+    inputs: Schema.Array(
+      Schema.Struct({
+        key: Schema.String,
+        label: Schema.String,
+        placeholder: Schema.String,
+        secret: Schema.Boolean,
+      }),
+    ),
+    privacyNote: Schema.String,
+    ...RequestState,
+  },
+  FeedbackRequest: {
+    id: TurnItemId,
+    threadId: ThreadId,
+    fields: Schema.Array(Schema.Struct({ label: Schema.String, value: Schema.String })),
+    traceSummary: Schema.String,
+    conversationHint: Schema.NullOr(Schema.String),
+    ...RequestState,
+  },
+  LinkRequest: {
+    id: TurnItemId,
+    threadId: ThreadId,
+    reason: Schema.String,
+    url: Schema.String,
+    requestedAccess: Schema.String,
+    /** The item's own answer fields; its label resolves where it renders. */
+    linkStatus: Schema.String,
+    linkedLabel: Schema.NullOr(Schema.String),
+    linkedAccess: Schema.NullOr(Schema.String),
+    failure: Schema.NullOr(Schema.String),
+    local: Schema.Boolean,
+    ...RequestState,
+  },
+  Working: { id: Schema.String, startedAt: Schema.String },
+  /** apps/web ThreadStatusLine: a settled or snoozed thread says so at its end. */
+  Status: {
+    id: Schema.String,
+    settledAt: Schema.NullOr(Schema.String),
+    snoozedUntil: Schema.NullOr(Schema.String),
+  },
+});
+export type ThreadRow = typeof ThreadRow.Type;
+
+export const QueuedMessage = Schema.Struct({
+  runId: RunId,
+  text: Schema.String,
+  attachmentCount: Schema.Number,
+  /** Who sent it, as its sent form will show: an automation's or another agent's message folds. */
+  attribution: Schema.NullOr(Schema.Literals(["automation", "agent", "t3code", "guest"])),
+  sender: Schema.String,
+  images: Schema.Array(ImageRef),
+  files: Schema.Array(Schema.String),
+  /** A guest's message keeps the guest's words: the owner can remove it, not rewrite it. */
+  editable: Schema.Boolean,
+  /**
+   * What "Send now" does, as apps/web QueuedRunsControl words it; null while it cannot send.
+   * Every kind but `start` steers it into `targetRunId`, the active turn.
+   */
+  send: Schema.NullOr(Schema.Literals(["start", "skip-compaction", "move-command", "steer"])),
+  targetRunId: Schema.NullOr(RunId),
+});
+export type QueuedMessage = typeof QueuedMessage.Type;
+
+export const ContextUsage = Schema.Struct({
+  usedTokens: Schema.Number,
+  maxTokens: Schema.NullOr(Schema.Number),
+  usedPercentage: Schema.NullOr(Schema.Number),
+  /** For the idle-compaction check: when the provider last reported, and its prompt cache life. */
+  updatedAt: Schema.String,
+  promptCacheTtlMs: Schema.NullOr(Schema.Number),
+  driver: Schema.String,
+});
+export type ContextUsage = typeof ContextUsage.Type;
+
+export const ThreadMeta = Schema.Struct({
+  queued: Schema.Array(QueuedMessage),
+  /** The thread's guest link, with the guest's messages; null while the thread is not shared. */
+  guestShare: Schema.NullOr(ThreadGuestShare),
+  queueHeld: Schema.Boolean,
+  contextUsage: Schema.NullOr(ContextUsage),
+  rollbackFailure: Schema.NullOr(Schema.String),
+  parentThreadId: Schema.NullOr(ThreadId),
+  /** The thread's own checkout; its git state is what the details card shows. */
+  worktreePath: Schema.NullOr(Schema.String),
+  /** A thread that can branch side chats: not one itself, not a subagent, not delegated. */
+  startsSideChats: Schema.Boolean,
+  /** How the thread hangs off its parent, for the "Context from" / "Subagent of" divider. */
+  parentLink: Schema.NullOr(Schema.Literals(["sideChat", "subagent"])),
+  /**
+   * A provider's own subagent, which takes no messages: its read-only bar shows this status in
+   * place of the composer (`status` null while it starts).
+   */
+  providerSubagent: Schema.NullOr(
+    Schema.Struct({
+      status: Schema.NullOr(
+        Schema.Struct({
+          status: OrchestrationV2ExecutionNode.fields.status,
+          startedAt: Schema.NullOr(Schema.String),
+          completedAt: Schema.NullOr(Schema.String),
+        }),
+      ),
+    }),
+  ),
+  /** Older turns the server left out of the snapshot; "Load earlier" fetches them. */
+  hasEarlier: Schema.Boolean,
+  loadingEarlier: Schema.Boolean,
+  earlierError: Schema.NullOr(Schema.String),
+});
+export type ThreadMeta = typeof ThreadMeta.Type;
+
+export const ThreadSnapshot = Schema.Struct({
+  detail: ThreadDetail,
+  rows: Schema.Array(ThreadRow),
+  meta: ThreadMeta,
+});
+export type ThreadSnapshot = typeof ThreadSnapshot.Type;
+
+export const emptyThreadMeta: ThreadMeta = {
+  queued: [],
+  guestShare: null,
+  queueHeld: false,
+  contextUsage: null,
+  rollbackFailure: null,
+  parentThreadId: null,
+  worktreePath: null,
+  startsSideChats: false,
+  parentLink: null,
+  providerSubagent: null,
+  hasEarlier: false,
+  loadingEarlier: false,
+  earlierError: null,
+};
+
+const iso = (value: DateTime.Utc | null | undefined): string =>
+  value ? DateTime.formatIso(value) : "";
+
+const stringify = (value: unknown): string =>
+  value == null ? "" : typeof value === "string" ? value : JSON.stringify(value, null, 2);
+
+function lifecycleStatus(status: OrchestrationV2TurnItem["status"]) {
+  switch (status) {
+    case "pending":
+    case "running":
+    case "waiting":
+      return "inProgress" as const;
+    case "completed":
+      return "completed" as const;
+    case "idle":
+      return "idle" as const;
+    case "failed":
+      return "failed" as const;
+    default:
+      return "stopped" as const;
+  }
+}
+
+function entryTone(item: OrchestrationV2TurnItem): WorkLogPresentationEntry["tone"] {
+  switch (item.type) {
+    case "reasoning":
+      return "thinking";
+    case "command_execution":
+    case "file_change":
+    case "file_search":
+    case "web_search":
+    case "dynamic_tool":
+    case "subagent":
+    case "thread_created":
+    case "user_input_request":
+    case "approval_request":
+      return "tool";
+    default:
+      return "info";
+  }
+}
+
+/**
+ * Keeps copy as `msg()` data instead of resolving it: rows are projected once, outside any
+ * language, and store this; a view resolves it with `messagesFor(locale)`, so a language switch
+ * re-renders it. Helpers that take `resolve` get this to return their copy unresolved.
+ */
+// Not `msg` itself: the catalog scanner reads `msg` calls as source strings, and these are
+// strings already in the catalog through their own `msg` call.
+const encodeMessage: typeof msg = msg;
+
+const encode = ((message: string, variables?: Record<string, unknown>) => {
+  if (variables === undefined) return message;
+  const decoded = decodeOptions(message);
+  if (decoded === null || typeof decoded.$_source !== "string")
+    return encodeMessage(message, variables);
+  const { $_source: source, ...options } = decoded;
+  return encodeMessage(source as string, { ...options, ...variables });
+}) as MFunctionType;
+
+/** As apps/web session-logic providerErrorPresentation; `message` and `detail` are stored data. */
+function providerErrorPresentation(
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "error" }>,
+): { readonly message: string; readonly detail: string } {
+  if (item.retry === undefined) {
+    return {
+      message:
+        item.failure.class === "usage_limit"
+          ? msg("Usage limit reached")
+          : item.title?.trim() || msg("Provider error"),
+      detail: item.failure.message,
+    };
+  }
+  const progress =
+    item.retry.maxAttempts === null
+      ? `${item.retry.attempt}`
+      : `${item.retry.attempt}/${item.retry.maxAttempts}`;
+  const counts = { progress, attempt: item.retry.attempt };
+  const message =
+    item.status === "running"
+      ? msg("Retrying provider ({progress})", { progress })
+      : item.status === "completed"
+        ? msg(
+            "{attempt, plural, one {Provider recovered ({progress} retries)} other {Provider recovered ({progress} retries)}}",
+            counts,
+          )
+        : item.status === "failed"
+          ? item.failure.class === "usage_limit"
+            ? msg(
+                "{attempt, plural, one {Usage limit reached after {progress} retries} other {Usage limit reached after {progress} retries}}",
+                counts,
+              )
+            : msg(
+                "{attempt, plural, one {Provider error after {progress} retries} other {Provider error after {progress} retries}}",
+                counts,
+              )
+          : msg("Provider retry stopped ({progress})", { progress });
+  return { message, detail: item.failure.message };
+}
+
+// Copy matches apps/web session-logic projectedWorkEntry, so its translations apply.
+function presentationEntry(
+  item: OrchestrationV2TurnItem,
+  resolve: MFunctionType = mFallback,
+): WorkLogPresentationEntry {
+  const title = item.title?.trim() || null;
+  const common = {
+    id: item.id,
+    createdAt: iso(item.startedAt ?? item.updatedAt),
+    tone: entryTone(item),
+    itemType: item.type,
+    toolLifecycleStatus: lifecycleStatus(item.status),
+    structuredPayload: item,
+    ...extractToolActivityPresentation(item),
+  } as const;
+  switch (item.type) {
+    case "reasoning":
+      return {
+        ...common,
+        label: title ?? resolve(msg("Thinking", { $context: "status of an agent reasoning" })),
+        ...(item.text ? { detail: item.text } : {}),
+      };
+    case "command_execution":
+      return {
+        ...common,
+        label: title ?? resolve(msg("Ran command")),
+        command: item.input,
+        rawCommand: item.input,
+        toolTitle: title ?? resolve(msg("Command", { $context: "noun, a shell command tool" })),
+        toolData: item,
+      };
+    case "file_change":
+      return {
+        ...common,
+        label:
+          title ??
+          (item.changes !== undefined && item.changes.length > 1
+            ? resolve(
+                msg("{count, plural, one {Changed {count} file} other {Changed {count} files}}"),
+                { count: item.changes.length },
+              )
+            : resolve(msg("Changed {fileName}", { fileName: item.fileName }))),
+        changedFiles: item.changes?.length ? item.changes.map((c) => c.path) : [item.fileName],
+        toolTitle: title ?? resolve(msg("File change", { $context: "noun, a tool title" })),
+        toolData: item,
+      };
+    case "file_search":
+      return {
+        ...common,
+        label:
+          title ?? formatSearchToolLabel(item as never, resolve) ?? resolve(msg("Searched files")),
+        ...(item.pattern ? { detail: item.pattern } : {}),
+        toolTitle: title ?? resolve(msg("File search", { $context: "noun, a tool title" })),
+        toolData: item,
+      };
+    case "web_search":
+      return {
+        ...common,
+        label: title ?? resolve(msg("Searched the web")),
+        ...(item.patterns?.length ? { detail: item.patterns.join(", ") } : {}),
+        toolTitle: title ?? resolve(msg("Web search", { $context: "noun, a tool title" })),
+        toolData: item,
+      };
+    case "dynamic_tool":
+      return {
+        ...common,
+        label: title ?? item.toolName ?? resolve(msg("Tool call", { $context: "noun" })),
+        toolTitle:
+          title ?? item.toolName ?? resolve(msg("Tool", { $context: "noun, a tool title" })),
+        toolData: { input: item.input, output: item.output },
+      };
+    case "todo_list": {
+      const done = item.steps.filter((step) => step.status === "completed").length;
+      const current =
+        item.steps.find((step) => step.status === "running") ??
+        item.steps.find((step) => step.status === "pending");
+      return {
+        ...common,
+        label: current
+          ? resolve(msg("Tasks {done}/{total} · {current}"), {
+              done,
+              total: item.steps.length,
+              current: current.text,
+            })
+          : resolve(msg("Tasks {done}/{total}"), { done, total: item.steps.length }),
+      };
+    }
+    case "approval_request":
+      return {
+        ...common,
+        label: title ?? resolve(msg("Approval requested")),
+        detail: item.prompt ?? item.requestKind,
+        toolData: item,
+      };
+    case "user_input_request":
+      return {
+        ...common,
+        label:
+          title ??
+          (item.questionAnswer
+            ? resolve(msg("Answered questions"))
+            : resolve(msg("Input requested"))),
+        toolData: item,
+      };
+    case "thread_created":
+      return { ...common, label: resolve(msg("Created thread")) };
+    case "compaction":
+      return {
+        ...common,
+        label: contextCompactionLabel(item, resolve),
+        ...(item.summary ? { detail: item.summary } : {}),
+      };
+    default:
+      return { ...common, label: title ?? item.type.replaceAll("_", " "), toolData: item };
+  }
+}
+
+function displayLabel(entry: WorkLogPresentationEntry, resolve: MFunctionType = mFallback): string {
+  if (entry.itemType === "reasoning") {
+    // split/join, not a global replace: V8 returns the replace result as a rope with a node per
+    // word, and a long reasoning label held in its row costs ~10x its text.
+    return entry.detail?.trim().split(/\s+/).join(" ") || entry.label;
+  }
+  const presentation = resolveWorkEntryToolPresentation(entry, undefined, resolve);
+  if (presentation) return presentation.displayName;
+  if (entry.command?.trim()) return commandDisplayText(entry.command);
+  const action = toolGroupAction(entry);
+  if (action === "read") {
+    const [path] = collectToolFilePaths(
+      entry.toolData && typeof entry.toolData === "object"
+        ? (entry.toolData as Record<string, unknown>).input
+        : undefined,
+    );
+    if (path) return formatReadToolLabel(path, 0, resolve);
+  }
+  const [firstPath] = entry.changedFiles ?? [];
+  if (firstPath && entry.itemType === "file_change") {
+    return entry.changedFiles!.length === 1
+      ? firstPath
+      : resolve(
+          msg("{count, plural, one {{path} +{count} more} other {{path} +{count} more}}", {
+            path: firstPath,
+            count: entry.changedFiles!.length - 1,
+          }),
+        );
+  }
+  return entry.label;
+}
+
+// The item each projected work entry came from, so labels resolve in the language a row
+// renders in rather than the one it was projected in.
+const itemByEntry = new WeakMap<WorkEntry, OrchestrationV2TurnItem>();
+
+/** A work entry's label in `resolve`'s language; English for an entry with no item behind it. */
+export function workEntryLabel(entry: WorkEntry, resolve: MFunctionType): string {
+  const item = itemByEntry.get(entry);
+  if (item === undefined || entry.answer.length > 0) return entry.label;
+  if (item.type === "web_search" && item.patterns?.length) return entry.label;
+  return displayLabel(presentationEntry(item, resolve), resolve);
+}
+
+/** A work group's summary ("Ran 2 commands, read a file") in `resolve`'s language. */
+export function workGroupSummary(
+  row: Extract<ThreadRow, { _tag: "WorkGroup" }>,
+  resolve: MFunctionType,
+): string {
+  const items = row.entries.map((entry) => itemByEntry.get(entry));
+  if (items.some((item) => item === undefined)) return row.summary;
+  return summarizeToolGroup(
+    items.map((item) => presentationEntry(item!, resolve)),
+    resolve,
+  ).summary;
+}
+
+/** apps/web QuestionAnswerHistory: each question with its answer, in question order. */
+function questionAnswerHistory(answer: UserInputAttachmentAnswerPayload) {
+  const ids = new Set([
+    ...Object.keys(answer.questionTextById ?? {}),
+    ...Object.keys(answer.answers),
+    ...Object.keys(answer.attachmentsByQuestionId),
+  ]);
+  return [...ids].map((id) => ({
+    question: answer.questionTextById?.[id] ?? "",
+    answer: [
+      getQuestionAnswerText(answer.answers[id]),
+      ...(answer.attachmentsByQuestionId[id] ?? []).map((attachment) => attachment.name),
+    ]
+      .filter(Boolean)
+      .join(", "),
+  }));
+}
+
+function workEntryFor(
+  item: OrchestrationV2TurnItem,
+  presentation: WorkLogPresentationEntry,
+  source: { readonly threadId: ThreadId; readonly itemId: TurnItemId },
+) {
+  const base: WorkEntry = {
+    id: item.id,
+    itemType: item.type,
+    label: displayLabel(presentation),
+    detail: item.type === "reasoning" ? "" : (presentation.detail ?? ""),
+    command: presentation.command ?? "",
+    status: item.status,
+    failed: workEntryDisplayIndicatesToolFailure(presentation),
+    action: toolGroupAction(presentation),
+    output: "",
+    fileName: "",
+    diffStr: "",
+    oldStr: "",
+    newStr: "",
+    additions: 0,
+    deletions: 0,
+    steps: [],
+    answer: "",
+    qa: [],
+    links: [],
+    fetch: turnItemNeedsDetailFetch(item)
+      ? { ...source, revision: turnItemDetailRevision(item) }
+      : null,
+  };
+  switch (item.type) {
+    case "reasoning":
+      return { ...base, output: item.text };
+    case "command_execution":
+      return { ...base, output: item.output ?? "" };
+    case "dynamic_tool":
+      return {
+        ...base,
+        output: [stringify(item.input), stringify(item.output)].filter(Boolean).join("\n\n"),
+      };
+    case "file_search":
+      return { ...base, output: (item.results ?? []).map((r) => r.fileName).join("\n") };
+    case "web_search":
+      return {
+        ...base,
+        // apps/web previews a search by what it searched for.
+        label: item.patterns?.length ? item.patterns.join(", ") : base.label,
+        output: (item.patterns ?? []).join("\n"),
+        links: (item.results ?? []).map((r) => ({
+          title: r.title ?? r.url ?? "",
+          url: r.url ?? "",
+          snippet: r.snippet ?? "",
+        })),
+      };
+    case "file_change": {
+      const diffStr = item.diffStr ?? "";
+      const oldStr = item.oldStr ?? "";
+      const newStr = item.newStr ?? "";
+      const counts =
+        item.additions !== undefined || item.deletions !== undefined
+          ? { additions: item.additions ?? 0, deletions: item.deletions ?? 0 }
+          : countDiffLines({ diffStr, oldStr, newStr });
+      return { ...base, fileName: item.fileName, diffStr, oldStr, newStr, ...counts };
+    }
+    case "todo_list":
+      return { ...base, steps: item.steps.map((s) => ({ text: s.text, status: s.status })) };
+    case "user_input_request":
+      return item.questionAnswer
+        ? {
+            ...base,
+            label: getQuestionTextPreview(item.questionAnswer) || base.label,
+            answer: getQuestionAnswerPreview(item.questionAnswer),
+            qa: questionAnswerHistory(item.questionAnswer),
+          }
+        : base;
+    default:
+      return base;
+  }
+}
+
+/** `at` and `end` bound the item in time, for turn durations. */
+type Entry = { readonly runId: RunId | null; readonly at: string; readonly end: string } & (
+  | { readonly kind: "user"; readonly row: ThreadRow; readonly steer: boolean }
+  | { readonly kind: "notification"; readonly row: ThreadRow }
+  | { readonly kind: "assistant"; readonly row: ThreadRow }
+  | {
+      readonly kind: "work";
+      readonly entry: WorkEntry;
+      readonly presentation: WorkLogPresentationEntry;
+      /** The item's id when it stands in for work the server deferred. */
+      readonly deferred: TurnItemId | null;
+    }
+  | { readonly kind: "card"; readonly row: ThreadRow }
+  | { readonly kind: "standalone"; readonly row: ThreadRow }
+);
+
+// Row identity is what keeps a streamed token from re-rendering the whole timeline: each row is
+// a child component skipped while its props are the same objects. Stream updates keep unchanged
+// items by identity, so rows built from them are cached by item and reused while their inputs
+// hold.
+const workCache = new WeakMap<
+  object,
+  { readonly presentation: WorkLogPresentationEntry; readonly entry: WorkEntry }
+>();
+const rowCache = new WeakMap<object, { readonly sig: string; readonly row: ThreadRow }>();
+const extraRowCache = new WeakMap<object, { readonly sig: string; readonly row: ThreadRow }>();
+const foldedRowCache = new WeakMap<
+  ThreadRow,
+  { readonly foldId: string; readonly row: ThreadRow }
+>();
+const groupCache = new WeakMap<
+  WorkEntry,
+  {
+    readonly entries: ReadonlyArray<WorkEntry>;
+    readonly foldId: string | null;
+    readonly live: boolean;
+    readonly row: ThreadRow;
+  }
+>();
+
+function cached(
+  cache: WeakMap<object, { readonly sig: string; readonly row: ThreadRow }>,
+  key: object,
+  sig: string,
+  build: () => ThreadRow,
+): ThreadRow {
+  const hit = cache.get(key);
+  if (hit !== undefined && hit.sig === sig) return hit.row;
+  const row = build();
+  cache.set(key, { sig, row });
+  return row;
+}
+
+function withFold(row: ThreadRow, foldId: string | null): ThreadRow {
+  if (!("foldId" in row) || foldId === null) return row;
+  const hit = foldedRowCache.get(row);
+  if (hit !== undefined && hit.foldId === foldId) return hit.row;
+  const folded = { ...row, foldId } as ThreadRow;
+  foldedRowCache.set(row, { foldId, row: folded });
+  return folded;
+}
+
+function workGroupRow(
+  pending: ReadonlyArray<Extract<Entry, { kind: "work" }>>,
+  foldId: string | null,
+  live: boolean,
+): ThreadRow {
+  const entries = pending.map((p) => p.entry);
+  const first = entries[0]!;
+  const hit = groupCache.get(first);
+  if (
+    hit !== undefined &&
+    hit.foldId === foldId &&
+    hit.live === live &&
+    hit.entries.length === entries.length &&
+    hit.entries.every((entry, index) => entry === entries[index])
+  ) {
+    return hit.row;
+  }
+  const presentations = pending.map((p) => p.presentation);
+  const { summary, hasFailure } = summarizeToolGroup(presentations);
+  const row = ThreadRow.WorkGroup({
+    id: `group:${first.id}`,
+    foldId,
+    summary,
+    hasFailure,
+    live,
+    kind: toolGroupSummaryKind(presentations),
+    entries,
+  });
+  groupCache.set(first, { entries, foldId, live, row });
+  return row;
+}
+
+function standsAlone({ entry, presentation }: Extract<Entry, { kind: "work" }>): boolean {
+  return (
+    entry.itemType === "todo_list" ||
+    entry.itemType === "system_notice" ||
+    entry.itemType === "notification" ||
+    entry.answer.length > 0 ||
+    presentation.tone === "error"
+  );
+}
+
+/**
+ * apps/web keeps these in view when their turn folds: cards still to act on, answers, and system
+ * notices, which belong to no turn (MessagesTimeline.logic timelineEntryFoldRunId).
+ */
+function staysInFold(entry: Entry): boolean {
+  if (isSystemNotice(entry)) return true;
+  if (entry.kind === "work") return entry.entry.answer.length > 0;
+  if (!("row" in entry)) return false;
+  switch (entry.row._tag) {
+    case "SecretRequest":
+    case "FeedbackRequest":
+    case "LinkRequest":
+    case "Divider":
+    case "Compaction":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** Appends a fold's rows in order: the ones a fold hides under `foldId`, the rest in view. */
+function appendFolded(out: Array<ThreadRow>, entries: ReadonlyArray<Entry>, foldId: string | null) {
+  let run: Array<Entry> = [];
+  let kept = false;
+  const flush = () => {
+    if (run.length > 0) appendSegment(out, run, kept ? null : foldId, false);
+    run = [];
+  };
+  for (const entry of entries) {
+    const keep = foldId !== null && staysInFold(entry);
+    if (keep !== kept) flush();
+    kept = keep;
+    run.push(entry);
+  }
+  flush();
+}
+
+/** Folds consecutive work into groups; `foldId` marks rows a turn fold hides. */
+function appendSegment(
+  out: Array<ThreadRow>,
+  entries: ReadonlyArray<Entry>,
+  foldId: string | null,
+  liveRun: boolean,
+) {
+  let pending: Array<Extract<Entry, { kind: "work" }>> = [];
+  const flush = (isLast: boolean) => {
+    if (pending.length === 0) return;
+    const last = pending.at(-1)!;
+    out.push(
+      workGroupRow(pending, foldId, liveRun && isLast && isThreadActiveStatus(last.entry.status)),
+    );
+    pending = [];
+  };
+  entries.forEach((entry, index) => {
+    if (entry.kind === "work") {
+      // As apps/web: notices, task lists and errors stand alone, and a group stays in one run.
+      const alone = standsAlone(entry);
+      if (alone || (pending.length > 0 && pending[0]!.runId !== entry.runId)) flush(false);
+      pending.push(entry);
+      if (alone || index === entries.length - 1) flush(index === entries.length - 1);
+      return;
+    }
+    flush(false);
+    out.push(withFold(entry.row, foldId));
+  });
+}
+
+function rewindTargets(projection: OrchestrationV2ThreadProjection) {
+  const repositoryScopes = new Set(
+    projection.checkpointScopes.filter((scope) => scope.repositoryPath).map((scope) => scope.id),
+  );
+  const threadCheckpoints = projection.checkpoints.filter(
+    (checkpoint) => !repositoryScopes.has(checkpoint.scopeId) && checkpoint.status !== "stale",
+  );
+  const byOrdinal = (ordinal: number) =>
+    threadCheckpoints.findLast((checkpoint) =>
+      ordinal === 0
+        ? checkpoint.ordinalWithinScope === 0 && checkpoint.appRunOrdinal === null
+        : checkpoint.appRunOrdinal === ordinal,
+    );
+  const ordinalByRun = new Map<string, number>();
+  for (const checkpoint of threadCheckpoints) {
+    if (checkpoint.runId !== null && checkpoint.appRunOrdinal !== null) {
+      ordinalByRun.set(checkpoint.runId, checkpoint.appRunOrdinal);
+    }
+  }
+  return { byOrdinal, ordinalByRun, hasStart: byOrdinal(0) !== undefined };
+}
+
+function contextChips(
+  item: Extract<OrchestrationV2TurnItem, { type: "user_message" }>,
+): ReadonlyArray<ContextChip> {
+  const records = item.context?.records ?? [];
+  return records.flatMap((record): ReadonlyArray<ContextChip> => {
+    const base = { id: record.contextId, kind: record.kind, label: record.label };
+    if ("payload" in record) return [{ ...base, detail: "", threadId: null }];
+    switch (record.kind) {
+      case "image":
+      case "file":
+        return [];
+      case "terminal":
+        return [{ ...base, detail: record.text, threadId: null }];
+      case "review-comment":
+        return [
+          {
+            ...base,
+            detail: `${record.filePath} ${record.rangeLabel}\n${record.text}`,
+            threadId: null,
+          },
+        ];
+      case "element":
+        return [{ ...base, detail: `${record.tagName} on ${record.pageUrl}`, threadId: null }];
+      case "preview-annotation":
+        return [{ ...base, detail: record.comment, threadId: null }];
+      case "mention":
+        return [{ ...base, detail: record.path, threadId: null }];
+      case "thread":
+        return [{ ...base, detail: record.title, threadId: record.threadId }];
+      case "response":
+        return [{ ...base, detail: record.citation.text, threadId: null }];
+      default:
+        return [{ ...base, detail: "", threadId: null }];
+    }
+  });
+}
+
+function contextImages(
+  item: Extract<OrchestrationV2TurnItem, { type: "user_message" }>,
+): ReadonlyArray<ImageRef> {
+  const attached = item.attachments.flatMap((attachment) =>
+    attachment.type === "image" ? [{ attachmentId: attachment.id, name: attachment.name }] : [],
+  );
+  const fromContext = (item.context?.records ?? []).flatMap((record) =>
+    !("payload" in record) && record.kind === "image"
+      ? [{ attachmentId: record.attachmentId, name: record.name }]
+      : [],
+  );
+  const seen = new Set<string>();
+  return [...attached, ...fromContext].filter((image) => {
+    if (seen.has(image.attachmentId)) return false;
+    seen.add(image.attachmentId);
+    return true;
+  });
+}
+
+/** Work a fold is worth drawing for; a compaction alone stays in view and needs none. */
+/** A system notice belongs to no turn: it never folds one, stays in view and adds no time. */
+const isSystemNotice = (entry: Entry) =>
+  entry.kind === "work"
+    ? entry.entry.itemType === "system_notice"
+    : "row" in entry && entry.row._tag === "Notice" && entry.row.inline;
+
+const foldsWork = (entry: Entry) =>
+  !isSystemNotice(entry) &&
+  (entry.kind === "work" || (entry.kind === "card" && entry.row._tag !== "Compaction"));
+
+const isSubagentCard = (entry: Entry) => "row" in entry && entry.row._tag === "Subagent";
+
+function latestIso(values: ReadonlyArray<string>): string | null {
+  let latest: string | null = null;
+  for (const value of values) if (value && (latest === null || value > latest)) latest = value;
+  return latest;
+}
+
+function elapsedMs(from: string, to: string): number | null {
+  const ms = Date.parse(to) - Date.parse(from);
+  return Number.isFinite(ms) && ms >= 0 ? ms : null;
+}
+
+/** As apps/web TimelineWorkEntryRow.logic workEntryIconName for notifications. */
+function notificationIcon(
+  item: Extract<OrchestrationV2TurnItem, { type: "notification" }>,
+): Extract<ThreadRow, { _tag: "Notification" }>["icon"] {
+  if (item.outcome === "failed") return "alert";
+  switch (item.source.kind) {
+    case "subagent":
+    case "delegated_task":
+      return "bot";
+    case "command":
+      return "terminal";
+    case "monitor":
+      return "eye";
+    case "system":
+      return "t3";
+    default:
+      return "zap";
+  }
+}
+
+const statusCache = new Map<string, ThreadRow>();
+
+/** The status row keeps its identity while it says the same, so the list skips it. */
+function statusRow(threadId: ThreadId, settledAt: string | null, snoozedUntil: string | null) {
+  const id = `status:${threadId}`;
+  const hit = statusCache.get(id);
+  if (hit?._tag === "Status" && hit.settledAt === settledAt && hit.snoozedUntil === snoozedUntil)
+    return hit;
+  const row = ThreadRow.Status({ id, settledAt, snoozedUntil });
+  statusCache.set(id, row);
+  return row;
+}
+
+export interface ThreadHistoryState {
+  readonly hasEarlier: boolean;
+  readonly loadingEarlier: boolean;
+  readonly earlierError: string | null;
+  /** Deferred-work anchors whose last load failed. */
+  readonly failedWork?: ReadonlySet<string>;
+}
+
+const NO_HISTORY: ThreadHistoryState = {
+  hasEarlier: false,
+  loadingEarlier: false,
+  earlierError: null,
+};
+
+const deferredAnchors = (entries: ReadonlyArray<Entry>) =>
+  entries.flatMap((entry) =>
+    entry.kind === "work" && entry.deferred !== null ? [entry.deferred] : [],
+  );
+
+// The rows already carry every item; the detail keeps only what ThreadView's derivedOf reads
+// (prompt history, turn count, diff files), so a snapshot doesn't hold the thread twice.
+const readByThreadView = (item: OrchestrationV2TurnItem) =>
+  item.type === "user_message" || item.type === "checkpoint" || item.type === "file_change";
+
+export function projectThreadSnapshot(
+  projection: OrchestrationV2ThreadProjection,
+  { failedWork, ...history }: ThreadHistoryState = NO_HISTORY,
+): ThreadSnapshot {
+  const foldWork = (hidden: ReadonlyArray<Entry>) => {
+    const deferredWork = deferredAnchors(hidden);
+    return {
+      deferredWork,
+      workFailed: deferredWork.some((anchor) => failedWork?.has(anchor) === true),
+    };
+  };
+  const detail = projectThreadDetail(projection, readByThreadView);
+  const messageText = new Map(projection.messages.map((m) => [m.id as string, m.text]));
+  const pendingRequests = new Set(
+    projection.runtimeRequests.filter((r) => r.status === "pending").map((r) => r.id as string),
+  );
+  const planStatus = new Map(
+    projection.plans.map((plan) => [
+      plan.id as string,
+      "status" in plan ? String(plan.status) : "",
+    ]),
+  );
+  const runById = new Map(projection.runs.map((run) => [run.id as string, run]));
+  const rewind = rewindTargets(projection);
+
+  const entries: Array<Entry> = [];
+  const interruptedRuns = new Set<string | null>();
+  const compactionRuns = new Map<string, OrchestrationV2IdleCompaction | null>();
+  const compactedRuns = new Set<string>();
+  const failedRuns = new Set<string>();
+  const usageLimitedRuns = new Set<string>();
+  let previousRunId: string | null = null;
+  for (const visible of projection.visibleTurnItems) {
+    const item = visible.item as OrchestrationV2TurnItem;
+    const runId = item.runId;
+    if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
+    if (item.type === "checkpoint") continue;
+    if (
+      item.type === "user_message" &&
+      item.inputIntent === "queued_turn" &&
+      item.status === "pending"
+    )
+      continue;
+    const createdAt = iso(item.startedAt ?? item.updatedAt);
+    const time = { runId, at: createdAt, end: createdAt };
+    const local = visible.visibility === "local";
+    const card = (kind: "card" | "standalone", sig: string, build: () => ThreadRow) =>
+      entries.push({ kind, ...time, row: cached(rowCache, item, sig, build) });
+    switch (item.type) {
+      case "user_message": {
+        // A /compact turn shows as its compaction, or as a bare divider until one lands.
+        const command = { role: "user", ...item };
+        if (runId !== null && isCompactionCommandMessage(command)) {
+          compactionRuns.set(runId, idleCompactionOf(command) ?? null);
+          entries.push({
+            kind: "user",
+            ...time,
+            steer: false,
+            row: cached(rowCache, item, "compaction", () =>
+              ThreadRow.Compaction({
+                id: `compaction:${runId}`,
+                foldId: null,
+                title: "",
+                label: msg("Context compaction"),
+                before: null,
+                after: null,
+                failure: null,
+              }),
+            ),
+          });
+          continue;
+        }
+        const run = runId ? runById.get(runId) : undefined;
+        let target: RewindTarget | null = null;
+        if (
+          local &&
+          runId !== null &&
+          run !== undefined &&
+          !isThreadActiveStatus(run.status) &&
+          (item.inputIntent === "turn_start" || item.inputIntent === "queued_turn")
+        ) {
+          const ordinal =
+            previousRunId === null
+              ? rewind.hasStart
+                ? 0
+                : undefined
+              : rewind.ordinalByRun.get(previousRunId);
+          const checkpoint = ordinal === undefined ? undefined : rewind.byOrdinal(ordinal);
+          if (checkpoint) {
+            target = {
+              checkpointId: checkpoint.id,
+              scopeId: checkpoint.scopeId,
+              canRestoreFiles: checkpoint.status === "ready",
+            };
+          }
+        }
+        if (runId !== null && local) previousRunId = runId;
+        const text = item.text || messageText.get(item.messageId) || "";
+        const presentation = resolveUserMessagePresentation({
+          id: item.messageId,
+          role: "user",
+          text,
+          createdBy: item.createdBy,
+          creationSource: item.creationSource,
+          scheduledTaskId: item.scheduledTaskId,
+          context: item.context,
+        });
+        const sig = `${text.length}:${target?.checkpointId ?? ""}:${target?.canRestoreFiles ?? ""}`;
+        entries.push({
+          kind: "user",
+          ...time,
+          steer: item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer",
+          row: cached(rowCache, item, sig, () =>
+            ThreadRow.UserMessage({
+              id: item.id,
+              runId,
+              text: presentation.text,
+              createdAt,
+              attachments: item.attachments.flatMap((a) =>
+                a.type === "image" ? [] : [{ name: a.name, type: a.type }],
+              ),
+              images: contextImages(item),
+              context: contextChips(item),
+              guest: item.context?.guest?.name ?? null,
+              attribution: presentation.attribution,
+              sender: item.linkedSender?.title?.trim() || null,
+              intent: item.inputIntent,
+              rewind: target,
+            }),
+          ),
+        });
+        continue;
+      }
+      case "assistant_message": {
+        const text = item.text || messageText.get(item.messageId) || "";
+        entries.push({
+          kind: "assistant",
+          ...time,
+          end: iso(item.updatedAt),
+          row: cached(rowCache, item, String(text.length), () =>
+            ThreadRow.AssistantMessage({
+              id: item.id,
+              foldId: null,
+              runId,
+              text,
+              streaming: item.streaming,
+              createdAt,
+              canFork: local && runId !== null && !item.streaming,
+            }),
+          ),
+        });
+        continue;
+      }
+      case "proposed_plan":
+        card("card", planStatus.get(item.planId) ?? "active", () =>
+          ThreadRow.ProposedPlan({
+            id: item.id,
+            foldId: null,
+            markdown: item.markdown,
+            streaming: item.streaming,
+            status: planStatus.get(item.planId) ?? "active",
+          }),
+        );
+        continue;
+      case "approval_request":
+        if (pendingRequests.has(item.requestId)) {
+          card("standalone", "pending", () =>
+            ThreadRow.ApprovalRequest({
+              id: item.id,
+              requestId: item.requestId,
+              requestKind: item.requestKind,
+              prompt: item.prompt ?? "",
+              reason: item.reason ?? "",
+              status: "pending",
+            }),
+          );
+          continue;
+        }
+        break;
+      case "user_input_request":
+        if (pendingRequests.has(item.requestId)) {
+          card("standalone", "pending", () =>
+            ThreadRow.UserInputRequest({
+              id: item.id,
+              requestId: item.requestId,
+              status: "pending",
+              questions: item.questions.map((q) => ({
+                id: q.id,
+                header: q.header,
+                question: q.question,
+                options: q.options.map((o) => ({
+                  label: o.label,
+                  description: o.description,
+                  value: o.value ?? o.label,
+                })),
+                multiSelect: q.multiSelect ?? false,
+                allowCustomAnswer: q.allowCustomAnswer ?? true,
+              })),
+            }),
+          );
+          continue;
+        }
+        break;
+      case "subagent":
+        card("card", "", () =>
+          ThreadRow.Subagent({
+            id: item.id,
+            foldId: null,
+            title:
+              item.title?.trim() || item.prompt.split("\n")[0]?.slice(0, 120) || msg("Subagent"),
+            driver: item.driver,
+            status: item.status,
+            prompt: item.prompt,
+            result: item.result ?? item.progress ?? "",
+            childThreadId: item.childThreadId,
+          }),
+        );
+        continue;
+      case "error":
+        if (runId !== null && item.status === "failed" && item.parentItemId === null) {
+          (item.failure.class === "usage_limit" ? usageLimitedRuns : failedRuns).add(runId);
+        }
+        card("card", "", () =>
+          ThreadRow.Notice({
+            inline: false,
+            mcpSignIn: null,
+            id: item.id,
+            foldId: null,
+            tone: item.status === "completed" ? "info" : "error",
+            ...providerErrorPresentation(item),
+          }),
+        );
+        continue;
+      case "system_notice":
+        card("card", "", () =>
+          ThreadRow.Notice({
+            id: item.id,
+            foldId: null,
+            tone: item.level === "info" ? "info" : "warning",
+            message: item.message,
+            detail: "",
+            inline: true,
+            mcpSignIn:
+              item.mcpSignIn !== undefined && item.providerThreadId !== null
+                ? {
+                    server: item.mcpSignIn.server,
+                    providerThreadId: item.providerThreadId,
+                    threadId: item.threadId,
+                  }
+                : null,
+          }),
+        );
+        continue;
+      case "fork": {
+        const fromRun = item.source.type === "run";
+        card("standalone", "", () =>
+          ThreadRow.Divider({
+            id: item.id,
+            foldId: null,
+            label: fromRun ? msg("Forked from conversation") : msg("Conversation fork"),
+            detail: "",
+            icon: "fork",
+            threadId: fromRun ? item.source.threadId : item.targetThreadId,
+            actionLabel: fromRun ? msg("Open source conversation") : msg("Open fork"),
+          }),
+        );
+        continue;
+      }
+      case "handoff":
+        card("standalone", "", () =>
+          ThreadRow.Notice({
+            inline: false,
+            mcpSignIn: null,
+            id: item.id,
+            foldId: null,
+            tone: "info",
+            message: msg("Context handed off ({strategy})", { strategy: item.strategy }),
+            detail: item.summary ?? "",
+          }),
+        );
+        continue;
+      case "run_interrupt_request":
+        interruptedRuns.add(runId);
+        continue;
+      case "run_interrupt_result":
+        interruptedRuns.add(runId);
+        card("standalone", "", () =>
+          ThreadRow.Divider({
+            id: item.id,
+            foldId: null,
+            label: msg("Run interrupted"),
+            detail: item.message,
+            icon: "stop",
+            threadId: null,
+            actionLabel: "",
+          }),
+        );
+        continue;
+      case "compaction": {
+        if (runId !== null) compactedRuns.add(runId);
+        const reason = runId === null ? undefined : compactionRuns.get(runId);
+        const tokens = contextCompactionTokenCounts(item);
+        const failed = item.status === "failed";
+        const compacted =
+          !failed &&
+          item.status !== "cancelled" &&
+          item.status !== "interrupted" &&
+          !isThreadActiveStatus(item.status);
+        card("card", `${item.status}:${tokens?.after ?? ""}`, () =>
+          ThreadRow.Compaction({
+            id: item.id,
+            foldId: null,
+            title: compacted && reason ? IDLE_COMPACTION_TITLES[reason] : "",
+            label: contextCompactionLabel(item, encode),
+            before: tokens?.before ?? null,
+            after: tokens?.after ?? null,
+            failure: failed ? item.summary?.trim() || null : null,
+          }),
+        );
+        continue;
+      }
+      case "notification":
+        entries.push({
+          kind: "notification",
+          ...time,
+          row: cached(rowCache, item, item.summary, () =>
+            ThreadRow.Notification({
+              id: item.id,
+              summary: item.summary,
+              icon: notificationIcon(item),
+              childThreadId: notificationChildThreadId(item.source) ?? null,
+              createdAt,
+            }),
+          ),
+        });
+        continue;
+      case "secret_request": {
+        const display = secretRequestDisplay(item, visible.visibility, encode);
+        card("standalone", display.kind, () =>
+          ThreadRow.SecretRequest({
+            id: item.id,
+            threadId: item.threadId,
+            label: item.label,
+            reason: item.reason,
+            link: secretRequestLink(item),
+            inputs: secretRequestInputs(item, encode),
+            privacyNote: secretRequestPrivacyNote(item, encode),
+            pending: display.kind === "pending",
+            statusLabel: display.kind === "pending" ? "" : display.label,
+          }),
+        );
+        continue;
+      }
+      case "feedback_request": {
+        const display = feedbackRequestDisplay(item, visible.visibility, encode);
+        card("standalone", display.kind, () =>
+          ThreadRow.FeedbackRequest({
+            id: item.id,
+            threadId: item.threadId,
+            fields: feedbackPreviewFields(item.preview, encode),
+            traceSummary: item.preview.trace
+              ? feedbackTraceSummary(item.preview.trace, encode)
+              : "",
+            conversationHint:
+              item.conversationTrace === undefined
+                ? null
+                : feedbackConversationHint(item.conversationTrace, encode),
+            pending: display.kind === "pending",
+            statusLabel: display.kind === "pending" ? "" : display.label,
+          }),
+        );
+        continue;
+      }
+      case "link_request": {
+        const display = linkRequestDisplay(item, visible.visibility, (access) => access);
+        card("standalone", display.kind, () =>
+          ThreadRow.LinkRequest({
+            id: item.id,
+            threadId: item.threadId,
+            reason: item.reason,
+            url: item.url ?? "",
+            requestedAccess: item.requestedAccess ?? "approval-required",
+            linkStatus: item.linkStatus,
+            linkedLabel: item.linkedLabel ?? null,
+            linkedAccess: item.linkedAccess ?? null,
+            failure: item.failure ?? null,
+            local: visible.visibility === "local",
+            pending: display.kind === "pending",
+            statusLabel: display.kind === "pending" ? "" : display.label,
+          }),
+        );
+        continue;
+      }
+      case "dynamic_tool": {
+        if (item.status !== "completed") break;
+        const htmlRender = htmlRenderFromToolItem(item);
+        if (htmlRender !== undefined) {
+          card("card", "", () =>
+            ThreadRow.HtmlRender({
+              id: item.id,
+              foldId: null,
+              attachmentId: htmlRender.attachmentId,
+              title: htmlRender.title,
+              height: htmlRenderFrameHeight(htmlRender, HTML_RENDER_COLUMN_WIDTH),
+            }),
+          );
+          continue;
+        }
+        const sent = sentMessageFromToolItem(item);
+        if (sent !== undefined) {
+          card("card", "", () => ThreadRow.SentMessage({ id: item.id, foldId: null, text: sent }));
+          continue;
+        }
+        break;
+      }
+      default:
+        break;
+    }
+    let work = workCache.get(item);
+    if (work === undefined) {
+      const presentation = presentationEntry(item);
+      work = {
+        presentation,
+        entry: workEntryFor(item, presentation, {
+          threadId: visible.sourceThreadId,
+          itemId: visible.sourceItemId,
+        }),
+      };
+      workCache.set(item, work);
+      itemByEntry.set(work.entry, item);
+    }
+    entries.push({
+      kind: "work",
+      ...time,
+      ...work,
+      deferred: item.deferredWork ? visible.sourceItemId : null,
+    });
+    const app = item.type === "dynamic_tool" ? mcpAppFromToolItem(item) : undefined;
+    if (app !== undefined) {
+      const revision = turnItemDetailRevision(item);
+      entries.push({
+        kind: "card",
+        ...time,
+        row: cached(extraRowCache, item, revision, () =>
+          ThreadRow.McpApp({
+            id: `mcp-app:${item.id}`,
+            foldId: null,
+            threadId: visible.sourceThreadId,
+            itemId: visible.sourceItemId,
+            revision,
+            server: app.server,
+            appJson: JSON.stringify(app),
+          }),
+        ),
+      });
+    }
+  }
+
+  // A /compact turn whose compaction landed shows only that compaction.
+  const shown = entries.filter(
+    (entry) =>
+      !(
+        entry.kind === "user" &&
+        entry.row._tag === "Compaction" &&
+        entry.runId !== null &&
+        compactedRuns.has(entry.runId)
+      ),
+  );
+  entries.length = 0;
+  entries.push(...shown);
+
+  // Split into run segments and fold settled turns behind "Worked for", as apps/web
+  // MessagesTimeline.logic deriveTurnFolds.
+  const latestRun = deriveThreadActivityRun(projection);
+  // Usage-limit pauses keep their folds; any other failure itemizes the run's work.
+  const itemized = new Set(failedRuns);
+  if (latestRun?.status === "failed" && !usageLimitedRuns.has(latestRun.runId)) {
+    itemized.add(latestRun.runId);
+  }
+  const rows: Array<ThreadRow> = [];
+  let index = 0;
+  while (index < entries.length) {
+    const runId = entries[index]!.runId;
+    let end = index;
+    while (end < entries.length && entries[end]!.runId === runId) end += 1;
+    const segment = entries.slice(index, end);
+    index = end;
+    const run = runId ? runById.get(runId) : undefined;
+    const active = run !== undefined && isThreadActiveStatus(run.status);
+    const leading = segment.findIndex(
+      (entry) => entry.kind !== "user" && entry.kind !== "notification",
+    );
+    const start = leading === -1 ? segment.length : leading;
+    for (const entry of segment.slice(0, start)) if (entry.kind !== "work") rows.push(entry.row);
+    const body = segment.slice(start);
+    const terminal = body.findLastIndex((entry) => entry.kind === "assistant");
+    const hiddenEnd = terminal === -1 ? body.length : terminal;
+    const hides = body.slice(0, hiddenEnd).some(foldsWork);
+    // Paged-in history has no run records; its turns fold all the same, as apps/web's do.
+    if (runId === null || active || interruptedRuns.has(runId) || itemized.has(runId) || !hides) {
+      appendSegment(rows, body, null, active);
+      continue;
+    }
+    // A subagent card after the answer was spawned once the turn settled; it adds no turn time.
+    const turnEntries = body.filter(
+      (entry, at) =>
+        entry.kind !== "user" &&
+        entry.kind !== "notification" &&
+        !isSystemNotice(entry) &&
+        !(at > terminal && isSubagentCard(entry)),
+    );
+    const lastEnd = latestIso(turnEntries.map((entry) => entry.end));
+    const boundary = segment[start - 1]?.at ?? turnEntries[0]?.at ?? null;
+    const latest = latestRun?.runId === runId ? latestRun : null;
+    const durationMs =
+      latest?.startedAt && latest.completedAt
+        ? elapsedMs(latest.startedAt, latest.completedAt)
+        : boundary !== null && lastEnd !== null
+          ? elapsedMs(boundary, lastEnd)
+          : null;
+
+    // A steer after the turn has output splits it: the steer stays visible and the work after
+    // it folds under its own "Continued for" row.
+    type Break = Extract<Entry, { kind: "user" | "notification" }>;
+    const parts: Array<{ breaks: Array<Break>; entries: Array<[Entry, number]> }> = [
+      { breaks: [], entries: [] },
+    ];
+    body.forEach((entry, at) => {
+      const part = parts.at(-1)!;
+      if (entry.kind === "user" || entry.kind === "notification") {
+        if (part.entries.length > 0) parts.push({ breaks: [entry], entries: [] });
+        else part.breaks.push(entry);
+      } else {
+        part.entries.push([entry, at]);
+      }
+    });
+    parts.forEach((part, partIndex) => {
+      for (const entry of part.breaks) rows.push(entry.row);
+      const hidden = part.entries.filter(([, at]) => at < hiddenEnd).map(([entry]) => entry);
+      const shown = part.entries.filter(([, at]) => at >= hiddenEnd).map(([entry]) => entry);
+      const lead = part.breaks.at(-1);
+      let foldId: string | null = null;
+      if (partIndex === 0) {
+        foldId = `fold:${runId}`;
+        rows.push(
+          ThreadRow.TurnFold({
+            id: foldId,
+            durationMs,
+            createdAt: boundary ?? "",
+            variant: latest?.status === "interrupted" ? "stopped" : "worked",
+            ...foldWork(hidden),
+          }),
+        );
+      } else if (lead !== undefined && hidden.some(foldsWork)) {
+        foldId = `fold:${runId}:steer:${lead.row.id}`;
+        const partEnd = latestIso(
+          part.entries
+            .filter(([entry, at]) => !(at > terminal && isSubagentCard(entry)))
+            .map(([entry]) => entry.end),
+        );
+        rows.push(
+          ThreadRow.TurnFold({
+            id: foldId,
+            durationMs: elapsedMs(lead.at, partEnd ?? lead.at),
+            createdAt: lead.at,
+            variant: "continued",
+            ...foldWork(hidden),
+          }),
+        );
+      }
+      appendFolded(rows, hidden, foldId);
+      appendSegment(rows, shown, null, false);
+    });
+  }
+
+  const activeRun = projection.runs.find(
+    (run) => isThreadActiveStatus(run.status) && run.status !== "queued",
+  );
+  if (activeRun) {
+    rows.push(
+      ThreadRow.Working({
+        id: `working:${activeRun.id}`,
+        startedAt: iso(activeRun.workStartedAt ?? activeRun.startedAt ?? activeRun.requestedAt),
+      }),
+    );
+  }
+
+  const settledAt =
+    projection.thread.settledOverride === "settled" ? iso(projection.thread.settledAt) : null;
+  const snoozedUntil = iso(projection.thread.snoozedUntil) || null;
+  if (settledAt !== null || snoozedUntil !== null) {
+    rows.push(statusRow(projection.thread.id, settledAt, snoozedUntil));
+  }
+
+  const activeProviderThread = projection.providerThreads.find(
+    (thread) => thread.id === projection.thread.activeProviderThreadId,
+  );
+  const liveUsage = latestProviderTurnTokenUsage(
+    projection.providerTurns,
+    projection as never,
+    activeProviderThread,
+  );
+  const context = deriveLatestContextWindowSnapshot(
+    projection.visibleTurnItems as never,
+    liveUsage,
+    activeProviderThread,
+  );
+  const driver =
+    projection.providerSessions.find(
+      (session) => session.providerInstanceId === projection.thread.providerInstanceId,
+    )?.driver ?? projection.thread.providerInstanceId;
+
+  const queuedRuns = projection.runs
+    .filter((run) => run.status === "queued")
+    .toSorted((a, b) => (a.queuePosition ?? a.ordinal) - (b.queuePosition ?? b.ordinal));
+
+  return {
+    detail,
+    rows,
+    meta: {
+      queued: queuedMessages(projection),
+      guestShare: projection.thread.guestShare ?? null,
+      queueHeld: queuedRuns.some((run) => run.queueHeld === true),
+      contextUsage: context
+        ? {
+            usedTokens: context.usedTokens,
+            maxTokens: context.maxTokens ?? null,
+            usedPercentage: context.usedPercentage,
+            updatedAt: context.updatedAt,
+            promptCacheTtlMs: liveUsage?.promptCacheTtlMs ?? null,
+            driver,
+          }
+        : null,
+      rollbackFailure: projection.thread.rollbackFailure?.message ?? null,
+      parentThreadId: projection.thread.lineage.parentThreadId ?? null,
+      worktreePath: projection.thread.worktreePath,
+      startsSideChats:
+        projection.thread.lineage.sideChat !== true &&
+        projection.thread.lineage.relationshipToParent !== "subagent" &&
+        projection.thread.delegatedFrom == null,
+      parentLink:
+        projection.thread.lineage.parentThreadId === null
+          ? null
+          : projection.thread.lineage.sideChat === true
+            ? "sideChat"
+            : projection.thread.lineage.relationshipToParent === "subagent"
+              ? "subagent"
+              : null,
+      providerSubagent: providerSubagentOf(projection),
+      ...history,
+    },
+  };
+}
+
+function queuedMessages(projection: OrchestrationV2ThreadProjection): Array<QueuedMessage> {
+  const workflow = deriveThreadQueueWorkflowState(projection);
+  const activeRunId = workflow.activeRun?.id ?? null;
+  return workflow.queuedRuns.map(({ run, text, attachments, context, message }) => {
+    const presentation = message ? resolveUserMessagePresentation(message) : null;
+    const fresh = run.freshContext === true;
+    const canSend =
+      workflow.canSendNow ||
+      (workflow.canPromoteToSteer && (!fresh || workflow.promoteSkipsCompaction));
+    const sent = { text: message?.text ?? text, attachments };
+    return {
+      runId: run.id,
+      text: presentation?.text ?? text,
+      attachmentCount: attachments.length,
+      attribution: presentation?.attribution ?? null,
+      sender:
+        presentation?.attribution === "guest"
+          ? (presentation.guestName ?? "")
+          : (message?.linkedSender?.title.trim() ?? ""),
+      images: attachments.flatMap((attachment) =>
+        attachment.type === "image" ? [{ attachmentId: attachment.id, name: attachment.name }] : [],
+      ),
+      files: attachments.flatMap((attachment) =>
+        attachment.type === "image" ? [] : [attachment.name],
+      ),
+      editable: context?.guest === undefined,
+      send: !canSend
+        ? null
+        : workflow.canSendNow
+          ? "start"
+          : workflow.promoteSkipsCompaction
+            ? "skip-compaction"
+            : isSlashCommand(sent) && parseGoalCommand(sent) === null
+              ? "move-command"
+              : "steer",
+      targetRunId: workflow.canSendNow ? null : activeRunId,
+    };
+  });
+}
+
+function providerSubagentOf(
+  projection: OrchestrationV2ThreadProjection,
+): ThreadMeta["providerSubagent"] {
+  const kind = sideThreadKindOf(projection.thread);
+  if (kind === null || sideThreadComposer(kind) !== "read-only") return null;
+  return { status: deriveProviderSubagentStatus(projection) };
+}
+
+/** Rows for a detail that came without its projection (memory server, App cache). */
+export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
+  const rows: Array<ThreadRow> = [];
+  const work: Array<WorkEntry> = [];
+  const flush = () => {
+    if (work.length === 0) return;
+    rows.push(
+      ThreadRow.WorkGroup({
+        id: `group:${work[0]!.id}`,
+        foldId: null,
+        summary: work.length === 1 ? work[0]!.label : `${work.length} steps`,
+        hasFailure: work.some((entry) => entry.failed),
+        live: isThreadActiveStatus(detail.status) && isThreadActiveStatus(work.at(-1)!.status),
+        kind: "mixed",
+        entries: [...work],
+      }),
+    );
+    work.length = 0;
+  };
+  const blank = {
+    detail: "",
+    command: "",
+    failed: false,
+    output: "",
+    fileName: "",
+    diffStr: "",
+    oldStr: "",
+    newStr: "",
+    additions: 0,
+    deletions: 0,
+    steps: [],
+    answer: "",
+    qa: [],
+    links: [],
+    fetch: null,
+  };
+  for (const item of detail.items) {
+    const pushRow = (row: ThreadRow) => {
+      flush();
+      rows.push(row);
+    };
+    TimelineItem.match(item, {
+      UserMessage: ({ id, text, createdAt }) =>
+        pushRow(
+          ThreadRow.UserMessage({
+            id,
+            runId: null,
+            text,
+            createdAt,
+            attachments: [],
+            images: [],
+            context: [],
+            guest: null,
+            attribution: null,
+            sender: null,
+            intent: "turn_start",
+            rewind: null,
+          }),
+        ),
+      AssistantMessage: ({ id, text, streaming, createdAt }) =>
+        pushRow(
+          ThreadRow.AssistantMessage({
+            id,
+            foldId: null,
+            runId: null,
+            text,
+            streaming,
+            createdAt,
+            canFork: false,
+          }),
+        ),
+      Reasoning: ({ id, text, streaming }) =>
+        work.push({
+          ...blank,
+          id,
+          itemType: "reasoning",
+          label:
+            text.trim().split(/\s+/).join(" ") ||
+            (streaming
+              ? msg("Thinking", { $context: "status of an agent reasoning" })
+              : msg("Thought", { $context: "noun, a reasoning step" })),
+          status: streaming ? "running" : "completed",
+          action: "other",
+          output: text,
+        }),
+      ProposedPlan: ({ id, markdown, streaming }) =>
+        pushRow(
+          ThreadRow.ProposedPlan({ id, foldId: null, markdown, streaming, status: "active" }),
+        ),
+      CommandExecution: ({ id, input, output, exitCode, status }) =>
+        work.push({
+          ...blank,
+          id,
+          itemType: "command_execution",
+          label: commandDisplayText(input),
+          command: input,
+          status,
+          failed: exitCode !== null && exitCode !== 0,
+          action: "command",
+          output,
+        }),
+      FileChange: ({ id, fileName, additions, deletions, diffStr, oldStr, newStr, status }) =>
+        work.push({
+          ...blank,
+          id,
+          itemType: "file_change",
+          label: fileName,
+          status,
+          action: "edit",
+          fileName,
+          diffStr,
+          oldStr,
+          newStr,
+          additions,
+          deletions,
+        }),
+      // Without a projection the card keeps its resolved status in place.
+      ApprovalRequest: (approval) => pushRow(ThreadRow.ApprovalRequest(approval)),
+      UserInputRequest: (request) => pushRow(ThreadRow.UserInputRequest(request)),
+      TodoList: ({ id, steps }) =>
+        work.push({
+          ...blank,
+          id,
+          itemType: "todo_list",
+          label: msg("Tasks {done}/{total}", {
+            done: steps.filter((s) => s.status === "completed").length,
+            total: steps.length,
+          }),
+          status: "completed",
+          action: "update",
+          steps: steps.map((s) => ({ text: s.step, status: s.status })),
+        }),
+      Checkpoint: () => undefined,
+      ErrorItem: ({ id, message }) =>
+        pushRow(
+          ThreadRow.Notice({
+            inline: false,
+            mcpSignIn: null,
+            id,
+            foldId: null,
+            tone: "error",
+            message: msg("Provider error"),
+            detail: message,
+          }),
+        ),
+      SystemNotice: ({ id, message }) =>
+        pushRow(
+          ThreadRow.Notice({
+            inline: false,
+            mcpSignIn: null,
+            id,
+            foldId: null,
+            tone: "info",
+            message,
+            detail: "",
+          }),
+        ),
+    });
+  }
+  flush();
+  if (isThreadActiveStatus(detail.status)) {
+    rows.push(ThreadRow.Working({ id: `working:${detail.threadId}`, startedAt: "" }));
+  }
+  return { detail, rows, meta: emptyThreadMeta };
+}
+
+/** Text a find query searches, per row. */
+export function rowSearchText(row: ThreadRow): string {
+  switch (row._tag) {
+    case "UserMessage":
+    case "AssistantMessage":
+      return row.text;
+    case "ProposedPlan":
+      return row.markdown;
+    case "WorkGroup":
+      return [row.summary, ...row.entries.map((e) => `${e.label}\n${e.detail}\n${e.output}`)].join(
+        "\n",
+      );
+    case "Notice":
+      return `${row.message}\n${row.detail}`;
+    case "Notification":
+      return row.summary;
+    case "Subagent":
+      return `${row.title}\n${row.result}`;
+    case "ApprovalRequest":
+      return `${row.prompt}\n${row.reason}`;
+    case "UserInputRequest":
+      return row.questions.map((q) => q.question).join("\n");
+    case "SentMessage":
+      return row.text;
+    case "SecretRequest":
+      return `${row.label}\n${row.reason}`;
+    case "FeedbackRequest":
+      return row.fields.map((field) => field.value).join("\n");
+    case "LinkRequest":
+      return row.reason;
+    default:
+      return "";
+  }
+}

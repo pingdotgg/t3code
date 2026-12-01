@@ -1,0 +1,209 @@
+import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { Router } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "@effect/ui/html/testing";
+import { Locator, TestHost } from "@effect/ui/testing";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
+
+import { App } from "./components/App.ts";
+import type { ShellState, ThreadItem } from "./model.ts";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
+
+import { AppRoute } from "./routes.ts";
+import * as Layers from "./services/layers.ts";
+import * as T3Server from "./services/T3Server.ts";
+
+const thread = (id: string, title: string, updatedAt: string): ThreadItem => ({
+  id: ThreadId.make(id),
+  environmentId: memoryEnvironmentId,
+  projectId: ProjectId.make("proj-1"),
+  title,
+  status: "idle",
+  provider: ProviderInstanceId.make("devReplay"),
+  model: "showcase",
+  interactionMode: "default",
+  runtimeMode: "full-access",
+  branch: "main",
+  updatedAt,
+  latestMessagePreview: null,
+  hasPendingApproval: false,
+  lastError: null,
+});
+
+const shell: ShellState = {
+  projects: [
+    {
+      id: ProjectId.make("proj-1"),
+      environmentId: memoryEnvironmentId,
+      title: "codething-mvp",
+      workspaceRoot: "/workspace/codething-mvp",
+      defaultProvider: ProviderInstanceId.make("devReplay"),
+      defaultModel: "showcase",
+    },
+  ],
+  threads: [
+    thread("thread-1", "Try Effect UI", "2026-11-26T03:00:00.000Z"),
+    thread("thread-2", "Port the sidebar", "2026-11-26T02:00:00.000Z"),
+    thread("thread-3", "Wire keybindings", "2026-11-26T01:00:00.000Z"),
+  ],
+};
+
+const testLayer = Layer.mergeAll(
+  T3Server.makeMemory({ shell }),
+  Layers.layerMemory,
+  Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
+  TestHost.layer(),
+  TestGlobalEvents.layer,
+  Layer.succeed(Html.Host, {
+    focus: () => undefined,
+    blur: () => undefined,
+    scrollIntoView: () => undefined,
+    measure: () => ({ x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 }),
+    select: () => undefined,
+    requestSubmit: () => false,
+    showPicker: () => false,
+  }),
+);
+
+const row = (title: string) => HtmlLocator.role("button", { name: new RegExp(`^${title}`) });
+const pointer = { button: 2, x: 40, y: 40, shift: false, ctrl: false, alt: false, meta: false };
+
+it.effect("renames from the context menu, settles with undo, and bulk-settles a selection", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const router = yield* Router.Router;
+
+    yield* play.fire(row("Port the sidebar"), "contextmenu", pointer);
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Rename thread" }));
+    yield* play.type(HtmlLocator.label("Thread title"), "Port the Effect sidebar");
+    yield* play.keydown(HtmlLocator.label("Thread title"), "Enter");
+    yield* play.expect(row("Port the Effect sidebar")).toExist();
+
+    // Settling the open thread advances to the next row, and Undo brings it back.
+    yield* play.click(
+      Locator.inside(row("Try Effect UI"), HtmlLocator.role("button", { name: "Settle thread" })),
+    );
+    yield* play.expect(row("Try Effect UI")).toBeAbsent();
+    assert.strictEqual(router.location().url, "/local/thread-2");
+    yield* play.click(HtmlLocator.role("button", { name: "Undo" }));
+    yield* play.expect(row("Try Effect UI")).toExist();
+
+    // Cmd/Ctrl-click builds a selection; its context menu acts on every row.
+    yield* play.fire(row("Port the Effect sidebar"), "click", {
+      ...pointer,
+      button: 0,
+      ctrl: true,
+    });
+    yield* play.fire(row("Wire keybindings"), "click", { ...pointer, button: 0, ctrl: true });
+    yield* play.fire(row("Wire keybindings"), "contextmenu", pointer);
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Settle (2)" }));
+    yield* play.expect(row("Wire keybindings")).toBeAbsent();
+    yield* play.expect(row("Port the Effect sidebar")).toBeAbsent();
+    yield* play.expect(Locator.text("Settled 2,")).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("filters threads by search and project, and moves between threads by keyboard", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const router = yield* Router.Router;
+
+    yield* play.type(HtmlLocator.label("Search threads"), "keybind");
+    yield* play.expect(row("Wire keybindings")).toExist();
+    yield* play.expect(row("Try Effect UI")).toBeAbsent();
+    yield* play.keydown(HtmlLocator.label("Search threads"), "Enter");
+    assert.strictEqual(router.location().url, "/local/thread-3");
+    yield* play.keydown(HtmlLocator.label("Search threads"), "Escape");
+    yield* play.expect(row("Try Effect UI")).toExist();
+
+    // The default keymap's thread.previous: Mod+Shift+[ (Ctrl off macOS).
+    const mod = isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true };
+    yield* play.keydown("document", "{", { ...mod, shift: true });
+    assert.strictEqual(router.location().url, "/local/thread-2");
+
+    yield* play.click(HtmlLocator.role("button", { name: "Filter by project" }));
+    yield* play.type(HtmlLocator.label("Search projects"), "nothing-like-this");
+    yield* play.expect(Locator.text("No matching projects.")).toExist();
+    yield* play.type(HtmlLocator.label("Search projects"), "codething");
+    yield* play.click(HtmlLocator.label("codething-mvp"));
+    yield* play.expect(row("Try Effect UI")).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("runs current-thread actions, submenus and fuzzy thread search from the palette", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    const search = HtmlLocator.label("Command palette search");
+    const mod = isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true };
+    // The kit Dialog keeps its popup inert on TestHost, so rows are found by label, not role.
+    const option = (name: string) =>
+      Locator.inside(Locator.attr("id", "command-palette-results"), HtmlLocator.label(name));
+
+    yield* play.keydown("document", "k", mod);
+    yield* play.expect(Locator.text("Recent Threads")).toExist();
+    yield* play.click(option("Settle thread"));
+    yield* play.expect(row("Try Effect UI")).toBeAbsent();
+
+    // A submenu replaces the list; Escape goes back to the root before closing.
+    yield* play.keydown("document", "k", mod);
+    yield* play.type(search, ">appearance");
+    yield* play.click(option("Change appearance"));
+    yield* play.expect(option("Light")).toExist();
+    yield* play.keydown(search, "Escape");
+    yield* play.expect(option("Change appearance")).toExist();
+
+    // Typo-tolerant thread search across the shell.
+    yield* play.type(search, "keybindngs");
+    yield* play.keydown(search, "Enter");
+    assert.strictEqual(router.location().url, "/local/thread-3");
+
+    // "Go to file" switches the palette into file search over the open thread's checkout.
+    yield* play.keydown("document", "k", mod);
+    yield* play.type(search, "go to file");
+    yield* play.keydown(search, "Enter");
+    yield* play.expect(Locator.text("No files found.")).toExist();
+    yield* play.type(search, "App.ts");
+    yield* play.expect(Locator.text("No matching files.")).toExist();
+    yield* play.keydown(search, "Escape");
+    yield* play.expect(option("Go to file")).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("snoozes from the clock menu, shares with a guest, and drops files into a draft", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const router = yield* Router.Router;
+
+    yield* play.click(
+      Locator.inside(
+        row("Port the sidebar"),
+        HtmlLocator.role("button", { name: "Snooze thread" }),
+      ),
+    );
+    yield* play.click(HtmlLocator.role("menuitem", { name: "In 1 hour" }));
+    yield* play.expect(row("Port the sidebar")).toBeAbsent();
+    yield* play.expect(HtmlLocator.role("button", { name: /^Snoozed\s*1/ })).toExist();
+
+    yield* play.fire(row("Wire keybindings"), "contextmenu", pointer);
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Share with guest" }));
+    // Opening the dialog makes no link: a new one would end a guest's current link.
+    yield* play.expect(HtmlLocator.label("Guest link")).toBeAbsent();
+    yield* play.click(HtmlLocator.role("button", { name: "Create link" }));
+    yield* play
+      .expect(HtmlLocator.label("Guest link"))
+      .toHaveValue("https://guest.example/share/thread-3");
+    yield* play.click("Stop sharing");
+    yield* play.expect(HtmlLocator.label("Guest link")).toBeAbsent();
+
+    // A file dropped on another row joins that thread's draft and opens it.
+    const file = new File(["hello"], "notes.txt", { type: "text/plain" });
+    yield* play.drop(row("Wire keybindings"), { files: [file] });
+    assert.strictEqual(router.location().url, "/local/thread-3");
+    yield* play.click(row("Try Effect UI"));
+    yield* play.expect(HtmlLocator.label("Unsent draft")).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);

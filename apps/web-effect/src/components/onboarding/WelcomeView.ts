@@ -1,0 +1,1064 @@
+import { Command, Component, Subscription, UiSchema, type View } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import {
+  AgentSessionScanResult,
+  ServerProvider,
+  ProviderInstanceId,
+  ProjectId,
+} from "@t3tools/contracts";
+import { msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import { I18n } from "../../i18n/I18n.ts";
+import { messagesFor } from "../../i18n/messages.ts";
+import * as OnboardingApi from "../../services/OnboardingApi.ts";
+import * as SidebarApi from "../../services/SidebarApi.ts";
+import { Alert, Button, Checkbox, LinkButton, PlainButton } from "../../ui/index.ts";
+import { Icons } from "../Icons.ts";
+import { TerminalDrawer } from "../TerminalDrawer.ts";
+import { WelcomePhone } from "./WelcomePhone.ts";
+import { ProviderIcon } from "../composer/providerIcons.ts";
+import { interleave, part } from "../workflows/workflowUi.ts";
+import {
+  agentName,
+  defaultProjectPaths,
+  groupWelcomeAgents,
+  isInstallableDriver,
+  setupCommand,
+  type WelcomeAgentState,
+} from "./welcomeLogic.ts";
+
+const SignIn = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  phase: Schema.String,
+  url: Schema.NullOr(Schema.String),
+  message: Schema.NullOr(Schema.String),
+});
+
+const ImportProject = Schema.Struct({
+  path: Schema.String,
+  title: Schema.String,
+  projectId: Schema.NullOr(ProjectId),
+});
+
+const pickedFrom = (
+  candidates: ReadonlyArray<{ readonly path: string }>,
+  paths: ReadonlyArray<string>,
+) =>
+  Object.fromEntries(
+    candidates.map((candidate) => [candidate.path, paths.includes(candidate.path)]),
+  );
+
+const SCAN_LIMIT_MESSAGE = msg(
+  "Scan limit reached. Some projects or conversations may be missing.",
+);
+
+const PRIVACY_POLICY_URL = "https://t3.codes/privacy-policy";
+
+export const WelcomeModel = Schema.Struct({
+  label: Schema.NullOr(Schema.String),
+  os: Schema.String,
+  cwd: Schema.String,
+  providers: Schema.NullOr(Schema.Array(ServerProvider)),
+  binaryPaths: Schema.Record(Schema.String, Schema.String),
+  codexModes: Schema.Record(Schema.String, Schema.String),
+  loadError: Schema.NullOr(Schema.String),
+  actionError: Schema.NullOr(Schema.String),
+  moreOpen: Schema.NullOr(Schema.Boolean),
+  /** The agent whose install or sign-in command runs in the setup terminal. */
+  terminalFor: Schema.NullOr(Schema.String),
+  /** The Codex instance whose setup card is open. */
+  codexSetupFor: Schema.NullOr(Schema.String),
+  signIn: Schema.NullOr(SignIn),
+  scan: Schema.NullOr(AgentSessionScanResult),
+  scanError: Schema.NullOr(Schema.String),
+  /** Which found projects to import, by path. */
+  picked: Schema.Record(Schema.String, Schema.Boolean),
+  reviewingProjects: Schema.Boolean,
+});
+export type WelcomeModel = typeof WelcomeModel.Type;
+
+export const WelcomeMessage = UiSchema.TaggedEnum({
+  SucceededLoadWelcome: {
+    label: Schema.String,
+    os: Schema.String,
+    cwd: Schema.String,
+    providers: Schema.Array(ServerProvider),
+    binaryPaths: Schema.Record(Schema.String, Schema.String),
+    codexModes: Schema.Record(Schema.String, Schema.String),
+  },
+  FailedLoadWelcome: { message: Schema.String },
+  SucceededScanProjects: { scan: AgentSessionScanResult },
+  FailedScanProjects: { message: Schema.String },
+  ToggledMoreAgents: {},
+  PressedRunSetup: { instanceId: ProviderInstanceId, command: Schema.String },
+  SucceededRunSetup: { instanceId: ProviderInstanceId },
+  RequestedCloseTerminal: {},
+  PressedTurnOn: { instanceId: ProviderInstanceId },
+  PressedCodexSetup: { instanceId: ProviderInstanceId },
+  PressedChatGptSignIn: { instanceId: ProviderInstanceId },
+  PressedUseExistingCli: { instanceId: ProviderInstanceId, command: Schema.NullOr(Schema.String) },
+  ReceivedSignIn: { signIn: SignIn },
+  FailedAction: { message: Schema.String },
+  PressedOpenSettings: {},
+  PressedRecheck: {},
+  PressedRetryScan: {},
+  ToggledProject: { path: Schema.String, checked: Schema.Boolean },
+  PressedSelectAllProjects: {},
+  ToggledAllProjects: { checked: Schema.Boolean },
+  ToggledReviewProjects: {},
+  PressedSelectNoProjects: {},
+  PressedStart: {},
+  CompletedOnboarding: {},
+});
+export type WelcomeMessage = typeof WelcomeMessage.Type;
+
+export const WelcomeEvents = UiSchema.TaggedEnum({
+  /** Setup is done; the app moves on to its home. */
+  Finished: {},
+  RequestedOpenProviderSettings: {},
+});
+export type WelcomeEvents = typeof WelcomeEvents.Type;
+
+const loadWelcome = (api: typeof OnboardingApi.OnboardingApi.Service) =>
+  api.welcome.pipe(
+    Effect.match({
+      onSuccess: (environment) =>
+        WelcomeMessage.SucceededLoadWelcome({
+          label: environment.label,
+          os: environment.os,
+          cwd: environment.cwd,
+          providers: [...environment.providers],
+          binaryPaths: { ...environment.binaryPaths },
+          codexModes: { ...environment.codexModes },
+        }),
+      onFailure: (error) =>
+        WelcomeMessage.FailedLoadWelcome({ message: OnboardingApi.onboardingErrorText(error) }),
+    }),
+  );
+
+const failed = (error: { readonly _tag: string; readonly message: string }) =>
+  WelcomeMessage.FailedAction({ message: OnboardingApi.onboardingErrorText(error) });
+
+class LoadWelcome extends Command.Service<LoadWelcome>()("onboarding/LoadWelcome", {
+  args: { refresh: Schema.Boolean },
+  success: WelcomeMessage,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      OnboardingApi.OnboardingApi,
+      (api) =>
+        ({ refresh }) =>
+          (refresh ? api.refreshProviders.pipe(Effect.ignore) : Effect.void).pipe(
+            Effect.andThen(loadWelcome(api)),
+          ),
+    ),
+  );
+}
+
+class ScanProjects extends Command.Service<ScanProjects>()("onboarding/ScanProjects", {
+  args: {},
+  success: WelcomeMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      OnboardingApi.OnboardingApi,
+      (api) => () =>
+        api.scanProjects.pipe(
+          Effect.match({
+            onSuccess: (scan) => WelcomeMessage.SucceededScanProjects({ scan }),
+            onFailure: (error) =>
+              WelcomeMessage.FailedScanProjects({
+                message: OnboardingApi.onboardingErrorText(error),
+              }),
+          }),
+        ),
+    ),
+  );
+}
+
+class RunSetupCommand extends Command.Service<RunSetupCommand>()("onboarding/RunSetupCommand", {
+  args: { instanceId: ProviderInstanceId, cwd: Schema.String, command: Schema.String },
+  success: WelcomeMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      OnboardingApi.OnboardingApi,
+      (api) =>
+        ({ instanceId, cwd, command }) =>
+          api.runSetupCommand({ cwd, command }).pipe(
+            Effect.match({
+              onSuccess: () => WelcomeMessage.SucceededRunSetup({ instanceId }),
+              onFailure: failed,
+            }),
+          ),
+    ),
+  );
+}
+
+class TurnOnProvider extends Command.Service<TurnOnProvider>()("onboarding/TurnOnProvider", {
+  args: { instanceId: ProviderInstanceId },
+  success: WelcomeMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      OnboardingApi.OnboardingApi,
+      (api) =>
+        ({ instanceId }) =>
+          api.turnOnProvider(instanceId).pipe(
+            Effect.andThen(loadWelcome(api)),
+            Effect.catch((error) => Effect.succeed(failed(error))),
+          ),
+    ),
+  );
+}
+
+class StartChatGptSignIn extends Command.Service<StartChatGptSignIn>()(
+  "onboarding/StartChatGptSignIn",
+  { args: { instanceId: ProviderInstanceId }, success: WelcomeMessage },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      OnboardingApi.OnboardingApi,
+      (api) =>
+        ({ instanceId }) =>
+          api.setCodexMode(instanceId, "managed").pipe(
+            Effect.andThen(api.startSignIn(instanceId)),
+            Effect.match({
+              onSuccess: (signIn) =>
+                WelcomeMessage.ReceivedSignIn({ signIn: { instanceId, ...signIn } }),
+              onFailure: failed,
+            }),
+          ),
+    ),
+  );
+}
+
+class UseExistingCli extends Command.Service<UseExistingCli>()("onboarding/UseExistingCli", {
+  args: {
+    instanceId: ProviderInstanceId,
+    cwd: Schema.String,
+    command: Schema.NullOr(Schema.String),
+  },
+  success: WelcomeMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      OnboardingApi.OnboardingApi,
+      (api) =>
+        ({ instanceId, cwd, command }) =>
+          api.setCodexMode(instanceId, "existing").pipe(
+            Effect.andThen(command === null ? Effect.void : api.runSetupCommand({ cwd, command })),
+            Effect.match({
+              onSuccess: () =>
+                command === null
+                  ? WelcomeMessage.PressedRecheck()
+                  : WelcomeMessage.SucceededRunSetup({ instanceId }),
+              onFailure: failed,
+            }),
+          ),
+    ),
+  );
+}
+
+/** Adds the picked projects, imports their threads, and marks setup done. */
+class ImportAndStart extends Command.Service<ImportAndStart>()("onboarding/ImportAndStart", {
+  args: { projects: Schema.Array(ImportProject) },
+  success: WelcomeMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* OnboardingApi.OnboardingApi;
+      const sidebar = yield* SidebarApi.SidebarApi;
+      return ({ projects }) =>
+        Effect.gen(function* () {
+          for (const project of projects) {
+            const projectId =
+              project.projectId ??
+              (yield* sidebar.addProject({ workspaceRoot: project.path, title: project.title }));
+            yield* api.importThreads({ projectId, workspaceRoot: project.path });
+          }
+          yield* api.completeOnboarding;
+          return WelcomeMessage.CompletedOnboarding();
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.succeed(
+              error._tag === "SidebarRequestError"
+                ? WelcomeMessage.FailedAction({ message: SidebarApi.sidebarErrorText(error) })
+                : failed(error),
+            ),
+          ),
+        );
+    }),
+  );
+}
+
+const Section = <M, C extends View.Children<M>>(h: Html.H<M>, title: string, body: C) =>
+  h.section
+    .attr("aria-label", title)
+    .class("grid gap-x-10 border-b border-border/60 py-4 sm:grid-cols-[6rem_minmax(0,1fr)]")
+    .children(
+      h.h2.class("text-sm leading-10 text-muted-foreground").children(title),
+      h.div.class("min-w-0").children(body),
+    );
+
+const StateLabel = <M>(h: Html.H<M>, state: WelcomeAgentState, m: MFunctionType) =>
+  state === "ready"
+    ? h.span
+        .class("inline-flex items-center gap-1.5 text-xs font-medium text-success-foreground")
+        .children(Icons.check(h, 13), m(msg("Ready", { $context: "agent status" })))
+    : state === "checking"
+      ? h.span.class("text-xs text-muted-foreground").children(m(msg("Checking…")))
+      : null;
+
+/** Codex can sign in with ChatGPT through T3 Code, or use a CLI already on the computer. */
+const codexNeedsSetup = (provider: ServerProvider, state: WelcomeAgentState) =>
+  provider.driver === "codex" &&
+  provider.auth.status !== "authenticated" &&
+  (state === "install" || state === "signIn" || state === "attention");
+
+export const WelcomeView = Html.component({
+  name: "WelcomeView",
+  model: WelcomeModel,
+  message: WelcomeMessage,
+  events: WelcomeEvents,
+  reads: { i18n: { owner: I18n, optional: true } },
+})
+  .make({
+    init: ($) =>
+      $.set({
+        label: null,
+        os: "darwin",
+        cwd: "",
+        providers: null,
+        binaryPaths: {},
+        codexModes: {},
+        loadError: null,
+        actionError: null,
+        moreOpen: null,
+        terminalFor: null,
+        codexSetupFor: null,
+        signIn: null,
+        scan: null,
+        scanError: null,
+        picked: {},
+        reviewingProjects: false,
+      })
+        .run(LoadWelcome.make({ refresh: true }))
+        .run(ScanProjects.make({})),
+    update: {
+      SucceededLoadWelcome: ($, { label, os, cwd, providers, binaryPaths, codexModes }) => {
+        const groups = groupWelcomeAgents(providers);
+        // Opened once the finished checks find nothing, since adding an agent is then the task.
+        const openMore =
+          $.model.moreOpen === null && !groups.checking && groups.found.length === 0
+            ? true
+            : $.model.moreOpen;
+        return $.evolve({
+          label,
+          os,
+          cwd,
+          providers,
+          binaryPaths,
+          codexModes,
+          loadError: null,
+          moreOpen: openMore,
+        });
+      },
+      FailedLoadWelcome: ($, { message }) => $.evolve({ loadError: message }),
+      SucceededScanProjects: ($, { scan }) =>
+        $.evolve({
+          scan,
+          scanError: null,
+          picked: pickedFrom(
+            scan.candidates,
+            defaultProjectPaths(scan.candidates, Date.now(), { fallback: false }),
+          ),
+        }),
+      FailedScanProjects: ($, { message }) => $.evolve({ scanError: message }),
+      ToggledMoreAgents: ($) => $.evolve({ moreOpen: (open) => !(open ?? false) }),
+      PressedRunSetup: ($, { instanceId, command }) =>
+        $.evolve({ actionError: null }).run(
+          RunSetupCommand.make({ instanceId, cwd: $.model.cwd, command }),
+        ),
+      SucceededRunSetup: ($, { instanceId }) => $.evolve({ terminalFor: instanceId }),
+      RequestedCloseTerminal: ($) =>
+        $.evolve({ terminalFor: null }).run(LoadWelcome.make({ refresh: true })),
+      PressedTurnOn: ($, { instanceId }) =>
+        $.evolve({ actionError: null }).run(TurnOnProvider.make({ instanceId })),
+      PressedCodexSetup: ($, { instanceId }) =>
+        $.evolve({ codexSetupFor: (open) => (open === instanceId ? null : instanceId) }),
+      PressedChatGptSignIn: ($, { instanceId }) =>
+        $.evolve({ actionError: null, signIn: null }).run(StartChatGptSignIn.make({ instanceId })),
+      PressedUseExistingCli: ($, { instanceId, command }) =>
+        $.evolve({ actionError: null, signIn: null }).run(
+          UseExistingCli.make({ instanceId, cwd: $.model.cwd, command }),
+        ),
+      ReceivedSignIn: ($, { signIn }) => {
+        const step = $.evolve({ signIn });
+        return signIn.phase === "succeeded"
+          ? step.evolve({ codexSetupFor: null }).run(LoadWelcome.make({ refresh: true }))
+          : step;
+      },
+      FailedAction: ($, { message }) => $.evolve({ actionError: message }),
+      PressedOpenSettings: ($) => $.emit(WelcomeEvents.RequestedOpenProviderSettings()),
+      PressedRecheck: ($) => $.run(LoadWelcome.make({ refresh: true })),
+      PressedRetryScan: ($) => $.evolve({ scanError: null }).run(ScanProjects.make({})),
+      ToggledProject: ($, { path, checked }) =>
+        $.evolve({ picked: (picked) => ({ ...picked, [path]: checked }) }),
+      ToggledAllProjects: ($, { checked }) =>
+        $.evolve({
+          picked: pickedFrom(
+            $.model.scan?.candidates ?? [],
+            checked
+              ? defaultProjectPaths($.model.scan?.candidates ?? [], Date.now(), { fallback: true })
+              : [],
+          ),
+        }),
+      ToggledReviewProjects: ($) => $.evolve({ reviewingProjects: (open) => !open }),
+      PressedSelectAllProjects: ($) =>
+        $.evolve({
+          picked: Object.fromEntries(
+            ($.model.scan?.candidates ?? []).map((candidate) => [candidate.path, true]),
+          ),
+        }),
+      PressedSelectNoProjects: ($) =>
+        $.evolve({
+          picked: Object.fromEntries(
+            ($.model.scan?.candidates ?? []).map((candidate) => [candidate.path, false]),
+          ),
+        }),
+      PressedStart: ($) => {
+        const projects = ($.model.scan?.candidates ?? [])
+          .filter((candidate) => $.model.picked[candidate.path] === true)
+          .map((candidate) => ({
+            path: candidate.path,
+            title: candidate.title,
+            projectId: candidate.projectId ?? null,
+          }));
+        return $.evolve({ actionError: null }).run(ImportAndStart.make({ projects }));
+      },
+      CompletedOnboarding: ($) => $.emit(WelcomeEvents.Finished()),
+    },
+    subscriptions: ({ model }) => [
+      model.signIn !== null &&
+        model.signIn.phase !== "succeeded" &&
+        Subscription.make("chatgpt-sign-in", model.signIn.instanceId, (instanceId) =>
+          Stream.unwrap(
+            Effect.map(OnboardingApi.OnboardingApi, (api) =>
+              api.signInUpdates(instanceId).pipe(
+                Stream.map((signIn) =>
+                  WelcomeMessage.ReceivedSignIn({ signIn: { instanceId, ...signIn } }),
+                ),
+                Stream.catch((error) => Stream.make(failed(error))),
+              ),
+            ),
+          ),
+        ),
+    ],
+    view: (h, model) => {
+      const m = messagesFor(h.reads.i18n?.locale);
+      const label = model.label ?? m(msg("this computer"));
+      const groups = groupWelcomeAgents(model.providers);
+      const agentReady = groups.readyCount > 0;
+      const starting = h.isRunning(ImportAndStart);
+      const rechecking = h.isRunning(LoadWelcome);
+      const busy =
+        h.isRunning(RunSetupCommand) ||
+        h.isRunning(TurnOnProvider) ||
+        h.isRunning(StartChatGptSignIn) ||
+        h.isRunning(UseExistingCli);
+
+      const CodexSetup = (provider: ServerProvider) => {
+        const signIn =
+          model.signIn !== null && model.signIn.instanceId === provider.instanceId
+            ? model.signIn
+            : null;
+        const mode = model.codexModes[provider.instanceId];
+        const command = setupCommand(provider, model.os, model.binaryPaths);
+        return h.div
+          .attr("role", "group")
+          .attr("aria-label", m(msg("Set up: {agent}", { agent: agentName(provider) })))
+          .class(
+            "mb-2 ml-9 flex flex-col gap-3 rounded-lg border border-border bg-card p-3 text-sm",
+          )
+          .children(
+            h.p
+              .class("text-xs text-muted-foreground")
+              .children(m(msg("Code with your ChatGPT subscription."))),
+            h.div.class("flex flex-wrap gap-2").children(
+              Button(h, {
+                variant: mode === "existing" ? "outline" : "default",
+                size: "compact",
+                disabled: busy,
+                onPress: WelcomeMessage.PressedChatGptSignIn({ instanceId: provider.instanceId }),
+              }).children(m(msg("Continue with ChatGPT"))),
+              Button(h, {
+                variant: mode === "existing" ? "default" : "outline",
+                size: "compact",
+                disabled: busy,
+                onPress: WelcomeMessage.PressedUseExistingCli({
+                  instanceId: provider.instanceId,
+                  command,
+                }),
+              }).children(m(msg("Use existing CLI"))),
+            ),
+            signIn === null
+              ? null
+              : h.div.class("flex flex-wrap items-center gap-2 text-xs").children(
+                  h.span
+                    .attr("role", "status")
+                    .class("text-muted-foreground")
+                    .children(
+                      signIn.phase === "failed" || signIn.phase === "cancelled"
+                        ? (signIn.message ?? m(msg("ChatGPT sign-in could not finish. Try again.")))
+                        : signIn.phase === "succeeded"
+                          ? m(msg("Signed in with ChatGPT."))
+                          : (signIn.message ?? m(msg("Finish signing in in your browser."))),
+                    ),
+                  signIn.url === null || signIn.phase === "succeeded"
+                    ? null
+                    : LinkButton(h, {
+                        href: signIn.url,
+                        variant: "outline",
+                        size: "compact",
+                      }).children(m(msg("Open sign-in page")), Icons.externalLink(h, 11)),
+                ),
+          );
+      };
+
+      const AgentRow = (
+        entry: { readonly provider: ServerProvider; readonly state: WelcomeAgentState },
+        compact: boolean,
+      ) => {
+        const { provider, state } = entry;
+        const name = agentName(provider);
+        const command = setupCommand(provider, model.os, model.binaryPaths);
+        const detail =
+          state === "install"
+            ? isInstallableDriver(provider.driver)
+              ? null
+              : m(msg("Not installed"))
+            : compact || state === "ready" || state === "checking"
+              ? null
+              : (provider.unavailableReason ??
+                provider.compatibilityAdvisory?.message ??
+                provider.message ??
+                null);
+        const codex = codexNeedsSetup(provider, state);
+        const action =
+          state === "ready" || state === "checking"
+            ? StateLabel(h, state, m)
+            : state === "disabled"
+              ? Button(h, {
+                  variant: "outline",
+                  size: "compact",
+                  disabled: busy,
+                  onPress: WelcomeMessage.PressedTurnOn({ instanceId: provider.instanceId }),
+                })
+                  .attr("aria-label", m(msg("Turn on: {agent}", { agent: name })))
+                  .children(m(msg("Turn on")))
+              : codex
+                ? Button(h, {
+                    variant: "outline",
+                    size: "compact",
+                    onPress: WelcomeMessage.PressedCodexSetup({ instanceId: provider.instanceId }),
+                  })
+                    .attr("aria-label", m(msg("Set up: {agent}", { agent: name })))
+                    .attr(
+                      "aria-expanded",
+                      model.codexSetupFor === provider.instanceId ? "true" : "false",
+                    )
+                    .children(m(msg("Set up")))
+                : (state === "install" || state === "signIn") && command !== null
+                  ? Button(h, {
+                      variant: "outline",
+                      size: "compact",
+                      disabled: busy || model.terminalFor === provider.instanceId,
+                      onPress: WelcomeMessage.PressedRunSetup({
+                        instanceId: provider.instanceId,
+                        command,
+                      }),
+                    })
+                      .attr(
+                        "aria-label",
+                        m(
+                          msg("{action}: {agent}", {
+                            action: state === "signIn" ? m(msg("Sign in")) : m(msg("Install")),
+                            agent: name,
+                          }),
+                        ),
+                      )
+                      .children(
+                        Icons.terminal(h, 12),
+                        state === "signIn" ? m(msg("Sign in")) : m(msg("Install")),
+                      )
+                  : Button(h, {
+                      variant: "outline",
+                      size: "compact",
+                      onPress: WelcomeMessage.PressedOpenSettings(),
+                    })
+                      .attr(
+                        "aria-label",
+                        m(
+                          msg("{action}: {agent}", {
+                            action: state === "attention" ? m(msg("Details")) : m(msg("Set up")),
+                            agent: name,
+                          }),
+                        ),
+                      )
+                      .children(state === "attention" ? m(msg("Details")) : m(msg("Set up")));
+        return h.div.key(provider.instanceId).children(
+          h.div.class("flex items-center gap-3", compact ? "min-h-9" : "min-h-10 py-1").children(
+            h.span
+              .class("flex size-5 shrink-0 items-center justify-center text-muted-foreground")
+              .children(
+                ProviderIcon(h, {
+                  driver: provider.driver,
+                  displayName: name,
+                  size: compact ? 16 : 18,
+                }),
+              ),
+            h.div
+              .class("min-w-0 flex-1")
+              .children(
+                h.span
+                  .class("block truncate text-sm text-foreground", compact ? "" : "font-medium")
+                  .children(name),
+                detail
+                  ? h.p
+                      .class(
+                        "line-clamp-2 text-xs leading-relaxed break-words text-muted-foreground",
+                      )
+                      .children(detail)
+                  : null,
+              ),
+            h.div.class("shrink-0").children(action),
+          ),
+          codex && model.codexSetupFor === provider.instanceId ? CodexSetup(provider) : null,
+        );
+      };
+
+      const acpMark = (size: number) =>
+        ProviderIcon(h, { driver: "acpRegistry", displayName: "ACP Registry", size });
+      const candidates = model.scan?.candidates ?? [];
+      const picked = candidates.filter((candidate) => model.picked[candidate.path] === true);
+      const newCount = picked.filter((candidate) => candidate.projectId === undefined).length;
+      const showMore = model.moreOpen ?? false;
+      const importSources = new Intl.ListFormat(h.reads.i18n?.locale ?? "en", {
+        type: "conjunction",
+      }).format(["Claude Code", "Codex", "Pi"]);
+
+      return (
+        h.main
+          .attr("aria-label", m(msg("Welcome")))
+          // apps/web's SidebarInset is a full-height page, so the telemetry notice sits at the bottom.
+          .class("flex h-dvh min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground")
+          .children(
+            h.div.class("min-h-0 flex-1 overflow-y-auto").children(
+              h.div
+                .class("mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 pt-12 pb-8 sm:pt-20")
+                .children(
+                  h.h1
+                    .class("text-2xl font-semibold tracking-tight")
+                    .children(m(msg("Welcome to T3 Code"))),
+                  h.p.class("mt-1.5 text-sm text-muted-foreground").children(
+                    interleave(m(msg("Setting up {label}.", { label: part("label") })), {
+                      label: h.span.class("text-foreground").children(label),
+                    }),
+                  ),
+                  model.loadError === null
+                    ? null
+                    : Alert(h, { variant: "error", size: "sm" })
+                        .class("mt-4")
+                        .children(m(model.loadError)),
+                  model.actionError === null
+                    ? null
+                    : Alert(h, { variant: "error", size: "sm" })
+                        .class("mt-4")
+                        .children(m(model.actionError)),
+                  h.div.class("mt-10 border-t border-border/60").children(
+                    Section(h, m(msg("Agents")), [
+                      ...groups.found.map((entry) => AgentRow(entry, false)),
+                      groups.checking && groups.found.length === 0
+                        ? h.p
+                            .class("text-sm leading-10 text-muted-foreground")
+                            .children(m(msg("Checking {label}…", { label })))
+                        : null,
+                      PlainButton(h, { onPress: WelcomeMessage.ToggledMoreAgents() })
+                        .attr("aria-expanded", showMore ? "true" : "false")
+                        .class("group flex min-h-10 w-full items-center gap-3 rounded-md text-left")
+                        .children(
+                          h.span
+                            .class(
+                              "flex size-5 shrink-0 items-center justify-center text-muted-foreground",
+                            )
+                            .children(Icons.plus(h, 16)),
+                          h.span
+                            .class(
+                              "text-sm group-hover:text-foreground",
+                              groups.found.length > 0 ? "text-muted-foreground" : "text-foreground",
+                            )
+                            .children(
+                              groups.found.length > 0
+                                ? m(msg("Add more agents"))
+                                : m(msg("Set up an agent")),
+                            ),
+                          // apps/web's AgentLogoStack ends with the ACP Registry mark.
+                          showMore
+                            ? null
+                            : h.span
+                                .attr("aria-hidden", "true")
+                                .class("flex items-center gap-2 opacity-60 grayscale")
+                                .children(
+                                  groups.available.slice(0, 6).map((entry) =>
+                                    h.span.key(entry.provider.instanceId).children(
+                                      ProviderIcon(h, {
+                                        driver: entry.provider.driver,
+                                        displayName: agentName(entry.provider),
+                                        size: 14,
+                                      }),
+                                    ),
+                                  ),
+                                  h.span.key("acp-registry").children(acpMark(14)),
+                                ),
+                          h.span
+                            .class("ml-auto text-muted-foreground", showMore ? "rotate-180" : "")
+                            .children(Icons.chevronDown(h, 16)),
+                        ),
+                      showMore
+                        ? h.div
+                            .class("grid grid-cols-1 gap-x-8 sm:grid-cols-2")
+                            .children(groups.available.map((entry) => AgentRow(entry, true)))
+                        : null,
+                      showMore
+                        ? h.div.class("flex min-h-9 items-center gap-3").children(
+                            h.span
+                              .class("grid size-6 place-items-center text-muted-foreground")
+                              .children(acpMark(16)),
+                            h.span
+                              .class("min-w-0 flex-1 text-sm text-muted-foreground")
+                              .children(m(msg("More agents in the ACP Registry"))),
+                            Button(h, {
+                              variant: "outline",
+                              size: "compact",
+                              onPress: WelcomeMessage.PressedOpenSettings(),
+                            }).children(m(msg("Browse"))),
+                          )
+                        : null,
+                      model.terminalFor === null || model.cwd === ""
+                        ? null
+                        : h.div
+                            .attr("aria-label", m(msg("Setup terminal")))
+                            .class(
+                              "mt-3 flex h-72 min-h-0 flex-col overflow-hidden rounded-lg border border-border",
+                            )
+                            .children(
+                              TerminalDrawer(h, {
+                                key: `setup:${model.terminalFor}`,
+                                props: {
+                                  threadId: OnboardingApi.WELCOME_TERMINAL_THREAD_ID,
+                                  cwd: model.cwd,
+                                },
+                                onEmit: (event) =>
+                                  event._tag === "RequestedClose"
+                                    ? WelcomeMessage.RequestedCloseTerminal()
+                                    : undefined,
+                              }),
+                            ),
+                      model.terminalFor === null
+                        ? null
+                        : h.div
+                            .class("mt-2 flex items-center gap-2 text-xs text-muted-foreground")
+                            .children(
+                              h.span
+                                .class("min-w-0 flex-1")
+                                .children(m(msg("When the command finishes, check again."))),
+                              Button(h, {
+                                variant: "outline",
+                                size: "compact",
+                                onPress: WelcomeMessage.PressedRecheck(),
+                                disabled: rechecking,
+                              }).children(rechecking ? m(msg("Checking…")) : m(msg("Check again"))),
+                              Button(h, {
+                                variant: "ghost-muted",
+                                size: "compact",
+                                onPress: WelcomeMessage.RequestedCloseTerminal(),
+                              }).children(m(msg("Close"))),
+                            ),
+                    ]),
+                    Section(h, m(msg("Projects")), [
+                      model.scanError
+                        ? h.div
+                            .class("flex items-center gap-3 text-sm text-muted-foreground")
+                            .children(
+                              h.span.class("min-w-0 flex-1").children(m(model.scanError)),
+                              Button(h, {
+                                variant: "outline",
+                                size: "compact",
+                                onPress: WelcomeMessage.PressedRetryScan(),
+                              }).children(m(msg("Retry"))),
+                            )
+                        : model.scan === null
+                          ? h.p.class("text-sm leading-10 text-muted-foreground").children(
+                              m(
+                                msg("Looking for projects in your {sources} history…", {
+                                  sources: importSources,
+                                }),
+                              ),
+                            )
+                          : candidates.length === 0
+                            ? h.p
+                                .class("text-sm text-muted-foreground")
+                                .children(
+                                  m(
+                                    msg(
+                                      "No projects found yet. Add one from the sidebar once you start.",
+                                    ),
+                                  ),
+                                )
+                            : h.div.children(
+                                h.div.class("flex min-h-10 items-center gap-3 py-1").children(
+                                  h.div.class("flex min-w-0 flex-1 items-center gap-3").children(
+                                    h.span
+                                      .class("flex size-5 shrink-0 items-center justify-center")
+                                      .children(
+                                        Checkbox(h, {
+                                          key: "projects:all",
+                                          checked: picked.length > 0,
+                                          label: m(msg("Import projects and their threads")),
+                                          disabled: starting,
+                                          onCheckedChange: (checked) =>
+                                            WelcomeMessage.ToggledAllProjects({ checked }),
+                                        }),
+                                      ),
+                                    h.span.class("min-w-0 flex-1").children(
+                                      h.span
+                                        .class("block text-sm font-medium text-foreground")
+                                        .children(
+                                          picked.length > 0
+                                            ? m(
+                                                msg(
+                                                  "{count, plural, one {Import {count} project and their threads} other {Import {count} projects and their threads}}",
+                                                  { count: picked.length },
+                                                ),
+                                              )
+                                            : m(msg("Import projects and their threads")),
+                                        ),
+                                      h.span.class("block text-xs text-muted-foreground").children(
+                                        m(
+                                          msg("From your {sources} history", {
+                                            sources: importSources,
+                                          }),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  Button(h, {
+                                    variant: "ghost-muted",
+                                    size: "xs",
+                                    onPress: WelcomeMessage.ToggledReviewProjects(),
+                                  })
+                                    .attr(
+                                      "aria-expanded",
+                                      model.reviewingProjects ? "true" : "false",
+                                    )
+                                    .children(
+                                      model.reviewingProjects
+                                        ? m(msg("Hide"))
+                                        : m(
+                                            msg(
+                                              "{count, plural, one {Review all {count}} other {Review all {count}}}",
+                                              { count: candidates.length },
+                                            ),
+                                          ),
+                                      h.span
+                                        .class(model.reviewingProjects ? "rotate-180" : "")
+                                        .children(Icons.chevronDown(h, 14)),
+                                    ),
+                                ),
+                                model.reviewingProjects
+                                  ? h.div.class("-mx-1.5 mt-1 min-w-0").children(
+                                      h.div
+                                        .class(
+                                          "flex items-center justify-between gap-3 px-2 text-xs text-muted-foreground",
+                                        )
+                                        .children(
+                                          h.span.attr("role", "status").children(
+                                            m(
+                                              msg(
+                                                "{selected, plural, one {{selected} of {total} selected} other {{selected} of {total} selected}}",
+                                                {
+                                                  selected: picked.length,
+                                                  total: candidates.length,
+                                                },
+                                              ),
+                                            ),
+                                          ),
+                                          h.div.class("flex items-center gap-1").children(
+                                            Button(h, {
+                                              variant: "ghost",
+                                              size: "xs",
+                                              disabled: picked.length === candidates.length,
+                                              onPress: WelcomeMessage.PressedSelectAllProjects(),
+                                            }).children(m(msg("Select all"))),
+                                            Button(h, {
+                                              variant: "ghost",
+                                              size: "xs",
+                                              disabled: picked.length === 0,
+                                              onPress: WelcomeMessage.PressedSelectNoProjects(),
+                                            }).children(m(msg("Select none"))),
+                                          ),
+                                        ),
+                                      h.ul
+                                        .class("mt-1 max-h-80 space-y-0.5 overflow-y-auto pr-3")
+                                        .children(
+                                          candidates.map((candidate) =>
+                                            h.li
+                                              .key(candidate.path)
+                                              .class("flex min-h-10 items-center gap-3 py-1")
+                                              .children(
+                                                h.span
+                                                  .class("grid size-6 place-items-center")
+                                                  .children(
+                                                    Checkbox(h, {
+                                                      key: `project:${candidate.path}`,
+                                                      checked:
+                                                        model.picked[candidate.path] === true,
+                                                      label: m(
+                                                        msg("Import {project}", {
+                                                          project: candidate.title,
+                                                        }),
+                                                      ),
+                                                      disabled: starting,
+                                                      onCheckedChange: (checked) =>
+                                                        WelcomeMessage.ToggledProject({
+                                                          path: candidate.path,
+                                                          checked,
+                                                        }),
+                                                    }),
+                                                  ),
+                                                h.div
+                                                  .class("min-w-0 flex-1")
+                                                  .children(
+                                                    h.span
+                                                      .class("block truncate text-sm font-medium")
+                                                      .children(candidate.title),
+                                                    h.span
+                                                      .class(
+                                                        "block truncate font-mono text-xs text-muted-foreground",
+                                                      )
+                                                      .children(candidate.path),
+                                                  ),
+                                                h.span
+                                                  .class(
+                                                    "shrink-0 text-xs text-muted-foreground tabular-nums",
+                                                  )
+                                                  .children(
+                                                    candidate.alreadyImported
+                                                      ? m(
+                                                          msg("Added", {
+                                                            $context: "project already in T3 Code",
+                                                          }),
+                                                        )
+                                                      : m(
+                                                          msg(
+                                                            "{count, plural, one {{count} thread} other {{count} threads}}",
+                                                            { count: candidate.threadCount },
+                                                          ),
+                                                        ),
+                                                  ),
+                                              ),
+                                          ),
+                                        ),
+                                    )
+                                  : null,
+                                model.scan?.truncated
+                                  ? h.p
+                                      .attr("role", "status")
+                                      .class("pl-8 text-xs text-muted-foreground")
+                                      .children(m(SCAN_LIMIT_MESSAGE))
+                                  : null,
+                              ),
+                    ]),
+                    WelcomePhone(h, {}),
+                  ),
+                  h.div.class("mt-6 flex flex-wrap items-center justify-between gap-3").children(
+                    agentReady
+                      ? h.span
+                      : Button(h, {
+                          variant: "ghost-muted",
+                          onPress: WelcomeMessage.PressedStart(),
+                          disabled: starting,
+                        }).children(m(msg("Start without an agent"))),
+                    h.div.class("flex items-center gap-3").children(
+                      agentReady
+                        ? null
+                        : h.span
+                            .class("text-xs text-muted-foreground")
+                            .children(m(msg("Set up one agent to start."))),
+                      Button(h, {
+                        variant: "default",
+                        onPress: WelcomeMessage.PressedStart(),
+                        disabled: !agentReady || starting,
+                      }).children(
+                        starting
+                          ? picked.length > 0
+                            ? m(msg("Importing…"))
+                            : m(msg("Starting…"))
+                          : newCount > 0
+                            ? m(
+                                msg(
+                                  "{count, plural, one {Import {count} project and start} other {Import {count} projects and start}}",
+                                  { count: newCount },
+                                ),
+                              )
+                            : picked.length > 0
+                              ? m(msg("Import threads and start"))
+                              : m(msg("Start", { $context: "verb, finishes setup" })),
+                      ),
+                    ),
+                  ),
+                  h.p
+                    .class(
+                      "mt-auto pt-12 text-[0.6875rem] leading-relaxed text-muted-foreground/70",
+                    )
+                    .children(
+                      interleave(
+                        m(
+                          msg(
+                            "T3 Code collects anonymous usage data to improve the app. To opt out, see the {link}.",
+                            { link: part("link") },
+                          ),
+                        ),
+                        {
+                          link: h.a
+                            .class(
+                              "underline decoration-current/40 underline-offset-2 hover:text-muted-foreground",
+                            )
+                            .attr("href", PRIVACY_POLICY_URL)
+                            .attr("target", "_blank")
+                            .attr("rel", "noreferrer noopener")
+                            .children(m(msg("privacy policy"))),
+                        },
+                      ),
+                    ),
+                ),
+            ),
+          )
+      );
+    },
+  })
+  .pipe(
+    Component.provide(LoadWelcome.layer),
+    Component.provide(ScanProjects.layer),
+    Component.provide(RunSetupCommand.layer),
+    Component.provide(TurnOnProvider.layer),
+    Component.provide(StartChatGptSignIn.layer),
+    Component.provide(UseExistingCli.layer),
+    Component.provide(ImportAndStart.layer),
+  );

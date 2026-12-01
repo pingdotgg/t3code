@@ -1,0 +1,693 @@
+import {
+  canSnooze,
+  effectiveSnoozed,
+  type ThreadSnoozeShell,
+  threadWokeAt,
+} from "@t3tools/client-runtime/state/thread-settled";
+import {
+  resolveSettledThreadTimestamp,
+  resolveThreadActivityTimestamp,
+  sortActiveThreadsByOrderKey,
+  sortPinnedThreadsByOrderKey,
+  sortSettledThreads,
+} from "@t3tools/client-runtime/state/thread-sort";
+import {
+  sortInboxThreadsByReturn,
+  sortWorkingThreadsBySend,
+} from "@t3tools/client-runtime/state/thread-inbox";
+import {
+  foldSearchQuery,
+  rankSearchItems,
+  scoreThreadSearch,
+  type ThreadSearchSubject,
+} from "@t3tools/shared/paletteSearch";
+import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
+import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
+import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import {
+  RunId,
+  ScopedProjectRef,
+  ScopedThreadRef,
+  ThreadIssueLink,
+  ThreadPullRequestLink,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { mFallback, msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+import { formatRelativeTime } from "../../lib/time.ts";
+
+import {
+  hasUnseenCompletion,
+  ProjectItem,
+  projectRefOf,
+  sameProjectRef,
+  sameThreadRef,
+  ThreadItem,
+  threadRefOf,
+} from "../../model.ts";
+import { PROJECT_ICON_BADGE_CLASSES } from "../../ui/index.ts";
+
+export const SidebarProjectIcon = Schema.Struct({
+  kind: Schema.Literals(["lucide", "emoji", "monogram"]),
+  value: Schema.String,
+  color: Schema.optional(Schema.String),
+});
+export type SidebarProjectIcon = typeof SidebarProjectIcon.Type;
+
+/**
+ * The shell row the sidebar reads. Every field past `ThreadItem` is optional,
+ * so today's shell projection fits and richer projections light up more state.
+ * `ref` and `groupProject` are built once per shell row (see `sidebarThreadOf`).
+ */
+export const SidebarThread = Schema.Struct({
+  ...ThreadItem.fields,
+  ref: ScopedThreadRef,
+  /** The project the row shows under: its own, or the group's when grouping folded it in. */
+  groupProject: ScopedProjectRef,
+  createdAt: Schema.optional(Schema.String),
+  pinOrderKey: Schema.optional(Schema.NullOr(Schema.String)),
+  activeOrderKey: Schema.optional(Schema.NullOr(Schema.String)),
+  unsettledAt: Schema.optional(Schema.NullOr(Schema.String)),
+  snoozedAt: Schema.optional(Schema.NullOr(Schema.String)),
+  autoSettleDisabled: Schema.optional(Schema.Boolean),
+  worktreePath: Schema.optional(Schema.NullOr(Schema.String)),
+  latestUserMessageAt: Schema.optional(Schema.NullOr(Schema.String)),
+  pendingRequestKind: Schema.optional(Schema.NullOr(Schema.String)),
+  pendingGuestMessageCount: Schema.optional(Schema.Number),
+  lastErrorClass: Schema.optional(Schema.NullOr(Schema.String)),
+  titleRegenerating: Schema.optional(Schema.Boolean),
+  goalActive: Schema.optional(Schema.Boolean),
+  pullRequest: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        number: Schema.Number,
+        url: Schema.String,
+        state: Schema.optional(Schema.String),
+      }),
+    ),
+  ),
+  pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
+  issues: Schema.optional(Schema.Array(ThreadIssueLink)),
+  diffInsertions: Schema.optional(Schema.Number),
+  diffDeletions: Schema.optional(Schema.Number),
+  environmentLabel: Schema.optional(Schema.NullOr(Schema.String)),
+  /**
+   * The thread's own project when grouping folded it under another row's project; its icon
+   * is drawn from this one, as apps/web's rows do.
+   */
+  memberProject: Schema.optional(
+    Schema.Struct({
+      ref: ScopedProjectRef,
+      title: Schema.String,
+      workspaceRoot: Schema.String,
+      icon: Schema.optional(Schema.NullOr(SidebarProjectIcon)),
+    }),
+  ),
+});
+export type SidebarThread = typeof SidebarThread.Type;
+
+type GroupedRow = ThreadItem & {
+  readonly groupProject?: ScopedProjectRef;
+  readonly memberProject?: ProjectItem;
+};
+
+// Unchanged shell rows keep their identity, so the sidebar's rows do too.
+const sidebarThreads = new WeakMap<GroupedRow, SidebarThread>();
+const sidebarProjects = new WeakMap<ProjectItem, SidebarProject>();
+
+/** A shell thread as the sidebar and palette key it; `groupProject` is the row it shows under. */
+export const sidebarThreadOf = (thread: GroupedRow): SidebarThread => {
+  let row = sidebarThreads.get(thread);
+  if (row === undefined) sidebarThreads.set(thread, (row = toSidebarThread(thread)));
+  return row;
+};
+
+/** A shell project as the sidebar and palette read it, with its `ref`. */
+export const sidebarProjectOf = (project: ProjectItem): SidebarProject => {
+  let row = sidebarProjects.get(project);
+  if (row === undefined) {
+    sidebarProjects.set(project, (row = { ...project, ref: projectRefOf(project) }));
+  }
+  return row;
+};
+
+const toSidebarThread = (thread: GroupedRow): SidebarThread => {
+  const { groupProject, memberProject, ...row } = thread;
+  return {
+    ...row,
+    ref: threadRefOf(thread),
+    groupProject: groupProject ?? {
+      environmentId: thread.environmentId,
+      projectId: thread.projectId,
+    },
+    ...(memberProject === undefined
+      ? {}
+      : {
+          memberProject: {
+            ref: projectRefOf(memberProject),
+            title: memberProject.title,
+            workspaceRoot: memberProject.workspaceRoot,
+            ...(memberProject.icon !== undefined ? { icon: memberProject.icon } : {}),
+          },
+        }),
+  };
+};
+
+export const SidebarProject = Schema.Struct({
+  ...ProjectItem.fields,
+  ref: ScopedProjectRef,
+  pinned: Schema.optional(Schema.Boolean),
+  archived: Schema.optional(Schema.Boolean),
+  icon: Schema.optional(Schema.NullOr(SidebarProjectIcon)),
+  faviconUrl: Schema.optional(Schema.NullOr(Schema.String)),
+  environmentLabel: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export type SidebarProject = typeof SidebarProject.Type;
+
+export type SidebarSection = "pinned" | "active" | "working" | "snoozed" | "settled";
+
+export type SidebarThreadStatus =
+  | "approval"
+  | "input"
+  | "request"
+  | "preparing"
+  | "working"
+  | "waiting"
+  | "failed"
+  | "limited"
+  | "ready";
+
+const RUN_ACTIVE = new Set(["queued", "starting", "running"]);
+
+/** A thread's state alone, without the ids that name it. */
+type ThreadState = Omit<
+  SidebarThread,
+  "id" | "ref" | "environmentId" | "projectId" | "groupProject" | "provider"
+>;
+
+function snoozeShellOf(thread: ThreadState): ThreadSnoozeShell {
+  const isUserInput = thread.pendingRequestKind === "user_input";
+  return {
+    snoozedUntil: thread.snoozedUntil ?? null,
+    snoozedAt: thread.snoozedAt ?? null,
+    hasPendingApprovals: thread.hasPendingApproval && !isUserInput,
+    hasPendingUserInput: thread.hasPendingApproval && isUserInput,
+    pendingGuestMessageCount: thread.pendingGuestMessageCount ?? 0,
+    latestUserMessageAt: thread.latestUserMessageAt ?? null,
+    runtime: { status: thread.status, updatedAt: thread.updatedAt },
+    latestRun:
+      thread.latestRunCompletedAt != null || thread.status !== "idle"
+        ? { status: thread.status, completedAt: thread.latestRunCompletedAt ?? null }
+        : null,
+  };
+}
+
+export function isSnoozedNow(thread: ThreadState, now: string): boolean {
+  if (thread.settled === true) return false;
+  return effectiveSnoozed(snoozeShellOf(thread), { now });
+}
+
+export function canSnoozeNow(thread: ThreadState, now: string): boolean {
+  return canSnooze(snoozeShellOf(thread), { now });
+}
+
+/** When a snoozed thread woke and the user has not opened it since. */
+export function wokeAtUnseen(thread: SidebarThread, now: string): string | null {
+  const wokeAt = threadWokeAt(snoozeShellOf(thread), { now });
+  if (wokeAt === null || thread.settled === true) return null;
+  const visited = thread.lastVisitedAt ? Date.parse(thread.lastVisitedAt) : Number.NaN;
+  return Number.isNaN(visited) || visited < Date.parse(wokeAt) ? wokeAt : null;
+}
+
+export function resolveThreadStatus(thread: SidebarThread): SidebarThreadStatus {
+  if (thread.hasPendingApproval) {
+    return thread.pendingRequestKind === "user_input" ? "input" : "approval";
+  }
+  if ((thread.pendingGuestMessageCount ?? 0) > 0) return "request";
+  if (thread.status === "preparing") return "preparing";
+  if (RUN_ACTIVE.has(thread.status)) return "working";
+  if (thread.status === "waiting") return "waiting";
+  if (thread.status === "failed" || thread.lastError) {
+    const completed = thread.latestRunCompletedAt ? Date.parse(thread.latestRunCompletedAt) : NaN;
+    const visited = thread.lastVisitedAt ? Date.parse(thread.lastVisitedAt) : NaN;
+    // A failure the user already opened settles to ready, like Done.
+    if (!Number.isNaN(completed) && !Number.isNaN(visited) && visited >= completed) return "ready";
+    return thread.lastErrorClass === "usage_limit" ? "limited" : "failed";
+  }
+  return "ready";
+}
+
+export type TopStatusIcon =
+  | "working"
+  | "waiting"
+  | "input"
+  | "request"
+  | "approval"
+  | "failed"
+  | "done"
+  | "woke";
+
+export interface TopStatus {
+  readonly label: string;
+  readonly icon: TopStatusIcon;
+  readonly className: string;
+}
+
+export function resolveTopStatus(input: {
+  readonly thread: SidebarThread;
+  readonly status: SidebarThreadStatus;
+  readonly isUnread: boolean;
+  readonly isWoke: boolean;
+  readonly resolve?: MFunctionType;
+}): TopStatus | null {
+  const m = input.resolve ?? mFallback;
+  switch (input.status) {
+    case "preparing":
+      return {
+        label: m(msg("Setting up")),
+        icon: "working",
+        className: "text-info-foreground",
+      };
+    case "working":
+      return {
+        label:
+          input.thread.goalActive === true
+            ? m(msg("Goal", { $context: "thread status: working on a goal" }))
+            : m(msg("Working", { $context: "thread status" })),
+        icon: "working",
+        className: "text-info-foreground",
+      };
+    case "waiting":
+      return {
+        label: m(msg("Waiting", { $context: "thread status" })),
+        icon: "waiting",
+        className: "text-muted-foreground",
+      };
+    case "approval":
+      return {
+        label: m(msg("Approval", { $context: "thread status: needs approval" })),
+        icon: "approval",
+        className: "text-warning-foreground",
+      };
+    case "input":
+      return {
+        label: m(msg("Input", { $context: "thread status: needs user input" })),
+        icon: "input",
+        className: "text-info-foreground",
+      };
+    case "request":
+      return {
+        label: m(msg("Request", { $context: "thread status: guest request" })),
+        icon: "request",
+        className: "text-info-foreground",
+      };
+    case "limited":
+      return {
+        label: m(msg("Limited", { $context: "thread status: usage limited" })),
+        icon: "failed",
+        className: "text-warning-foreground",
+      };
+    case "failed":
+      return {
+        label: m(msg("Failed", { $context: "thread status" })),
+        icon: "failed",
+        className: "text-error",
+      };
+    case "ready":
+      break;
+  }
+  if (input.isWoke)
+    return {
+      label: m(msg("Woke", { $context: "thread status: woke from snooze" })),
+      icon: "woke",
+      className: "text-warning-foreground",
+    };
+  if (input.isUnread)
+    return {
+      label: m(msg("Done", { $context: "thread status" })),
+      icon: "done",
+      className: "text-success-foreground",
+    };
+  return null;
+}
+
+export function shouldRecede(input: {
+  readonly status: SidebarThreadStatus;
+  readonly isUnread: boolean;
+  readonly isWoke: boolean;
+  readonly isActive: boolean;
+  readonly isSelected: boolean;
+}): boolean {
+  if (input.isActive || input.isSelected) return false;
+  if (input.status === "input" || input.status === "request") return false;
+  if (input.status === "preparing" || input.status === "working" || input.status === "waiting") {
+    return true;
+  }
+  if (input.status === "ready" || input.status === "approval") {
+    return !input.isUnread && !input.isWoke;
+  }
+  return false;
+}
+
+export function isUnreadThread(thread: SidebarThread): boolean {
+  return hasUnseenCompletion(thread);
+}
+
+function isWorking(thread: SidebarThread): boolean {
+  if (thread.hasPendingApproval) return false;
+  return (
+    thread.status === "preparing" || RUN_ACTIVE.has(thread.status) || thread.status === "waiting"
+  );
+}
+
+/** Fills the sort helpers' required fields from what the projection carries. */
+function withSortFields(thread: SidebarThread) {
+  return {
+    ...thread,
+    createdAt: thread.createdAt ?? thread.updatedAt,
+    settledAt: thread.settledAt ?? null,
+    unsettledAt: thread.unsettledAt ?? null,
+    latestUserMessageAt: thread.latestUserMessageAt ?? null,
+    latestRun:
+      thread.latestRunCompletedAt != null || thread.latestRunRequestedAt != null
+        ? {
+            // A stand-in run: the shell names no run, only when the latest one ran.
+            runId: RunId.make(`${threadKey(thread.ref)}:latest`),
+            status: "completed" as const,
+            requestedAt: thread.latestRunRequestedAt ?? null,
+            startedAt: null,
+            completedAt: thread.latestRunCompletedAt ?? null,
+            assistantMessageId: null,
+          }
+        : null,
+  };
+}
+
+export function threadActivityTimestamp(thread: SidebarThread): string | null {
+  return resolveThreadActivityTimestamp(withSortFields(thread));
+}
+
+export function settledTimestamp(thread: SidebarThread): string | null {
+  return resolveSettledThreadTimestamp(withSortFields(thread));
+}
+
+export interface SidebarPartition {
+  readonly pinned: ReadonlyArray<SidebarThread>;
+  readonly active: ReadonlyArray<SidebarThread>;
+  readonly working: ReadonlyArray<SidebarThread>;
+  readonly snoozed: ReadonlyArray<SidebarThread>;
+  readonly settled: ReadonlyArray<SidebarThread>;
+}
+
+/** Whether `thread` shows under one of `scope`'s projects; an empty scope holds every project. */
+export const inProjectScope = (
+  scope: ReadonlyArray<ScopedProjectRef>,
+  project: ScopedProjectRef,
+): boolean => scope.length === 0 || scope.some((ref) => sameProjectRef(ref, project));
+
+export const includesThread = (
+  refs: ReadonlyArray<ScopedThreadRef>,
+  thread: ScopedThreadRef,
+): boolean => refs.some((ref) => sameThreadRef(ref, thread));
+
+export const includesProject = (
+  refs: ReadonlyArray<ScopedProjectRef>,
+  project: ScopedProjectRef,
+): boolean => refs.some((ref) => sameProjectRef(ref, project));
+
+export function partitionThreads(input: {
+  readonly threads: ReadonlyArray<SidebarThread>;
+  readonly projectScope: ReadonlyArray<ScopedProjectRef>;
+  readonly workingShelf: boolean;
+  /** apps/web's sortActiveBySend: project folders order threads by their latest send. */
+  readonly projectFolders?: boolean;
+  readonly now: string;
+}): SidebarPartition {
+  const pinned: SidebarThread[] = [];
+  const active: SidebarThread[] = [];
+  const working: SidebarThread[] = [];
+  const snoozed: SidebarThread[] = [];
+  const settled: SidebarThread[] = [];
+  for (const thread of input.threads) {
+    if (!inProjectScope(input.projectScope, thread.groupProject)) continue;
+    if (isSnoozedNow(thread, input.now)) snoozed.push(thread);
+    else if (thread.settled === true) settled.push(thread);
+    else if (thread.pinned === true) pinned.push(thread);
+    else if (input.workingShelf && isWorking(thread)) working.push(thread);
+    else active.push(thread);
+  }
+  // The sort helpers copy each row; its `ref` is the row's own, so it maps the copy back.
+  const unwrap = <T extends { readonly ref: ScopedThreadRef }>(sorted: ReadonlyArray<T>) => {
+    const byRef = new Map(input.threads.map((thread) => [thread.ref, thread]));
+    return sorted.map((thread) => byRef.get(thread.ref)!);
+  };
+  return {
+    pinned: unwrap(sortPinnedThreadsByOrderKey(pinned.map(withSortFields))),
+    // apps/web: by latest send in folders, newest return while the Working shelf is on,
+    // else the manual order.
+    active: unwrap(
+      input.projectFolders === true
+        ? sortWorkingThreadsBySend(active.map(withSortFields))
+        : input.workingShelf
+          ? sortInboxThreadsByReturn(active.map(withSortFields))
+          : sortActiveThreadsByOrderKey(active.map(withSortFields)),
+    ),
+    working: working.toSorted((a, b) =>
+      (b.latestUserMessageAt ?? b.updatedAt).localeCompare(a.latestUserMessageAt ?? a.updatedAt),
+    ),
+    snoozed: snoozed.toSorted((a, b) => (a.snoozedUntil ?? "").localeCompare(b.snoozedUntil ?? "")),
+    settled: unwrap(sortSettledThreads(settled.map(withSortFields))),
+  };
+}
+
+/**
+ * The pull request ⇧⌘C and "Copy PR link" copy: apps/web's current one among the thread's links,
+ * else the shell's linked or branch pull request.
+ */
+export function currentPullRequestUrl(thread: SidebarThread): string | null {
+  return (
+    resolveThreadCurrentPullRequestLink(thread.pullRequests ?? [])?.url ??
+    thread.pullRequest?.url ??
+    null
+  );
+}
+
+/**
+ * What a thread is ranked by in the sidebar filter and palette, as client-runtime's
+ * `threadSearchSubject`: title, branch, project, every linked pull request and recent activity.
+ */
+export function threadSearchSubjectOf(
+  thread: SidebarThread,
+  projectTitle: string | null,
+): ThreadSearchSubject {
+  const activity = threadActivityTimestamp(thread);
+  const linked = threadSearchPullRequests({ pullRequests: thread.pullRequests });
+  return {
+    id: threadKey(thread.ref),
+    title: thread.title,
+    branch: thread.branch,
+    projectTitle,
+    pullRequests:
+      linked.length > 0 || !thread.pullRequest
+        ? linked
+        : [{ number: thread.pullRequest.number, references: [thread.pullRequest.url] }],
+    activityAt: activity === null ? null : Date.parse(activity),
+  };
+}
+
+/** Ranks threads for the sidebar filter with the palette's thread matcher. */
+export function searchThreads(input: {
+  readonly threads: ReadonlyArray<SidebarThread>;
+  readonly projects: ReadonlyArray<SidebarProject>;
+  readonly query: string;
+  readonly projectScope: ReadonlyArray<ScopedProjectRef>;
+}): ReadonlyArray<SidebarThread> {
+  const query = foldSearchQuery(input.query.trim());
+  if (query.length === 0) return [];
+  const projectByKey = new Map(input.projects.map((project) => [projectKey(project.ref), project]));
+  const candidates = input.threads.filter((thread) =>
+    inProjectScope(input.projectScope, thread.groupProject),
+  );
+  const now = Date.now();
+  return rankSearchItems(candidates, (thread, options) =>
+    scoreThreadSearch(
+      query,
+      threadSearchSubjectOf(
+        thread,
+        projectByKey.get(projectKey(thread.groupProject))?.title ?? null,
+      ),
+      now,
+      // A list filter, as on web: a pick would move rows unexplained.
+      { ...options, picks: false },
+    ),
+  ).map(({ item }) => item);
+}
+
+export function resolveAdjacentThread(
+  refs: ReadonlyArray<ScopedThreadRef>,
+  current: ScopedThreadRef | null,
+  direction: "previous" | "next",
+): ScopedThreadRef | null {
+  if (refs.length === 0) return null;
+  if (current === null) {
+    return direction === "previous" ? (refs.at(-1) ?? null) : (refs[0] ?? null);
+  }
+  const index = refs.findIndex((ref) => sameThreadRef(ref, current));
+  if (index === -1) return null;
+  return direction === "previous" ? (refs[index - 1] ?? null) : (refs[index + 1] ?? null);
+}
+
+/** The thread to open after settling `thread`: the next row, else the one above. */
+export function resolveSettleAdvanceTarget(
+  refs: ReadonlyArray<ScopedThreadRef>,
+  thread: ScopedThreadRef,
+): ScopedThreadRef | null {
+  const index = refs.findIndex((ref) => sameThreadRef(ref, thread));
+  if (index === -1) return null;
+  return refs[index + 1] ?? refs[index - 1] ?? null;
+}
+
+export function moveId(
+  ids: ReadonlyArray<string>,
+  movedId: string,
+  targetId: string,
+  position: "before" | "after",
+): ReadonlyArray<string> {
+  const without = ids.filter((id) => id !== movedId);
+  const targetIndex = without.indexOf(targetId);
+  if (targetIndex === -1) return ids;
+  const insertAt = position === "before" ? targetIndex : targetIndex + 1;
+  return [...without.slice(0, insertAt), movedId, ...without.slice(insertAt)];
+}
+
+export function projectMonogram(title: string): string {
+  const clean = title.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  if (clean.length === 0) return "T3";
+  const parts = clean.split(/\s+/);
+  if (parts.length >= 2) return `${parts[0]![0] ?? ""}${parts[1]![0] ?? ""}`.toUpperCase();
+  return clean.slice(0, 2).toUpperCase();
+}
+
+const ICON_COLOR_CLASS: Readonly<Record<string, string>> = PROJECT_ICON_BADGE_CLASSES;
+
+const HASHED_COLORS = ["amber", "blue", "emerald", "purple", "rose", "cyan", "orange", "indigo"];
+
+export function projectIconColorClass(project: Pick<SidebarProject, "title" | "icon">): string {
+  const named = project.icon?.color ? ICON_COLOR_CLASS[project.icon.color] : undefined;
+  if (named) return named;
+  let hash = 0;
+  for (let i = 0; i < project.title.length; i += 1) {
+    hash = (hash * 31 + project.title.charCodeAt(i)) | 0;
+  }
+  return ICON_COLOR_CLASS[HASHED_COLORS[Math.abs(hash) % HASHED_COLORS.length]!]!;
+}
+
+export function projectIconText(project: Pick<SidebarProject, "title" | "icon">): string {
+  if (project.icon?.kind === "emoji" || project.icon?.kind === "monogram") {
+    return project.icon.value;
+  }
+  return projectMonogram(project.title);
+}
+
+/** apps/web's compactSidebarTimeLabel: "now", then "5m", "3h", "12d". */
+export function shortAge(
+  iso: string | null,
+  nowMs: number,
+  resolve: MFunctionType = mFallback,
+): string {
+  const parts = iso === null ? null : formatRelativeTime(iso, nowMs, resolve);
+  if (parts === null) return "";
+  return parts.suffix === null ? resolve(msg("now", { $context: "relative time" })) : parts.value;
+}
+
+export interface ProjectFolder {
+  readonly project: SidebarProject;
+  readonly threads: ReadonlyArray<SidebarThread>;
+}
+
+/** Active threads grouped under their projects, pinned projects first, empty ones kept. */
+/**
+ * Project folders in apps/web's boring sidebar: one per project with active threads, in project
+ * order; empty ones stay only for pinned projects or a scope the user picked.
+ */
+export function groupThreadsByProject(
+  projects: ReadonlyArray<SidebarProject>,
+  threads: ReadonlyArray<SidebarThread>,
+  projectScope: ReadonlyArray<ScopedProjectRef>,
+): ReadonlyArray<ProjectFolder> {
+  const byProject = new Map<string, SidebarThread[]>();
+  for (const thread of threads) {
+    const key = projectKey(thread.groupProject);
+    const list = byProject.get(key) ?? [];
+    list.push(thread);
+    byProject.set(key, list);
+  }
+  const scoped = projectScope.length > 0;
+  return (
+    projects
+      .filter((project) => inProjectScope(projectScope, project.ref))
+      .map((project) => ({ project, threads: byProject.get(projectKey(project.ref)) ?? [] }))
+      .filter(
+        ({ project, threads: own }) =>
+          own.length > 0 || scoped || (project.pinned === true && project.archived !== true),
+      )
+      // An archived project keeps a folder for its active threads, below the rest.
+      .toSorted((a, b) => Number(a.project.archived === true) - Number(b.project.archived === true))
+  );
+}
+
+/**
+ * apps/web's default project order (`sidebarProjectSortOrder: "updated_at"`): the project whose
+ * threads saw activity last comes first.
+ */
+export function sortProjectsByActivity(
+  projects: ReadonlyArray<SidebarProject>,
+  threads: ReadonlyArray<SidebarThread>,
+): SidebarProject[] {
+  const latest = new Map<string, number>();
+  for (const thread of threads) {
+    const at = threadActivityTimestamp(thread);
+    const ms = at === null ? Number.NEGATIVE_INFINITY : Date.parse(at);
+    const key = projectKey(thread.groupProject);
+    latest.set(key, Math.max(latest.get(key) ?? Number.NEGATIVE_INFINITY, ms));
+  }
+  return projects
+    .map((project) => ({
+      project,
+      at: latest.get(projectKey(project.ref)) ?? Number.NEGATIVE_INFINITY,
+    }))
+    .toSorted(
+      (a, b) =>
+        (b.at === a.at ? 0 : b.at > a.at ? 1 : -1) ||
+        a.project.title.localeCompare(b.project.title),
+    )
+    .map(({ project }) => project);
+}
+
+export function sortProjects(projects: ReadonlyArray<SidebarProject>): SidebarProject[] {
+  return projects.toSorted(
+    (a, b) =>
+      Number(b.pinned === true) - Number(a.pinned === true) || a.title.localeCompare(b.title),
+  );
+}
+
+export function filterProjectsByQuery(
+  projects: ReadonlyArray<SidebarProject>,
+  query: string,
+): SidebarProject[] {
+  const q = query.trim().toLowerCase();
+  const visible = projects.filter((project) => project.archived !== true);
+  if (q.length === 0) return visible;
+  return visible.filter(
+    (project) =>
+      project.title.toLowerCase().includes(q) ||
+      (project.repoName?.toLowerCase().includes(q) ?? false) ||
+      project.workspaceRoot.toLowerCase().includes(q),
+  );
+}
+
+export function inferProjectTitleFromPath(path: string): string {
+  const trimmed = path.trim().replace(/[\\/]+$/, "");
+  const segments = trimmed.split(/[\\/]/).filter((segment) => segment.length > 0);
+  return segments.at(-1) ?? trimmed;
+}

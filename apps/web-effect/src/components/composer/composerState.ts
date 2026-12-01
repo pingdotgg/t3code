@@ -1,0 +1,289 @@
+import {
+  ChatAttachmentId,
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
+import { UiSchema } from "@effect/ui";
+import * as Schema from "effect/Schema";
+
+import { ProjectFileEntry, ProviderModelOption, UploadedAttachment } from "../../model.ts";
+import {
+  ComposerCatalog,
+  ComposerEnvironmentNotices,
+  ComposerSettings,
+  DispatchModeValue,
+  LimitRecoveryNotice,
+  ProjectCloneNotice,
+  ProviderStatusNotice,
+  ModelFavorite,
+  ModelOptionSelection,
+  PickerTab,
+  RuntimeModeValue,
+  StashEntry,
+  StoredDraft,
+  ThreadMention,
+} from "./composerSchemas.ts";
+
+export const ComposerProps = Schema.Struct({
+  threadId: Schema.optional(ThreadId),
+  /** The thread's environment; side chats open there. */
+  environmentId: EnvironmentId,
+  cwd: Schema.String,
+  isRunning: Schema.Boolean,
+  isSending: Schema.Boolean,
+  provider: ProviderInstanceId,
+  model: Schema.String,
+  /** The thread's saved options for `model`, such as its reasoning effort, until the user picks others. */
+  modelSelectionOptions: Schema.optional(Schema.Array(ModelOptionSelection)),
+  interactionMode: Schema.String,
+  modelOptions: Schema.Array(ProviderModelOption),
+  /** Shows the permissions control; with a `threadId` the composer applies changes itself. */
+  runtimeMode: Schema.optional(Schema.String),
+  /** Draft storage key when there is no `threadId`, such as a new-thread draft. */
+  draftKey: Schema.optional(Schema.String),
+  placeholder: Schema.optional(Schema.String),
+  autoFocus: Schema.optional(Schema.Boolean),
+  /** Why sending is blocked, shown in place of the send action. */
+  sendDisabledReason: Schema.optional(Schema.String),
+  /**
+   * With a `threadId`, the composer dispatches sends itself (provider options, queue or steer,
+   * fresh sessions, side chats, compaction) instead of emitting `SubmittedPrompt`.
+   */
+  sendsDirectly: Schema.optional(Schema.Boolean),
+  /** Earlier user prompts in this thread, oldest first, recalled with ArrowUp in an empty prompt. */
+  promptHistory: Schema.optional(Schema.Array(Schema.String)),
+  /**
+   * Appends `text` to the draft each time `nonce` changes (rewind, diff review comments). With
+   * `thread`, it links that thread as a picked `@` mention does, so its context record is sent.
+   */
+  insertRequest: Schema.optional(
+    Schema.Struct({
+      text: Schema.String,
+      nonce: Schema.Number,
+      thread: Schema.optional(ThreadMention),
+    }),
+  ),
+  /** Why `/side` cannot start a side chat here, such as inside one; shown in its menu row. */
+  sideChatDisabledReason: Schema.optional(Schema.String),
+  /** Narrows `#` pull request mentions to this project. */
+  projectId: Schema.optional(ProjectId),
+  /** The new-thread strip names permissions, so the footer chip stays hidden. */
+  permissionsInStrip: Schema.optional(Schema.Boolean),
+  /**
+   * Several picked models (new threads only): shift-click adds one, and the trigger names them.
+   * Keys are `modelKey(provider, model)`, the primary first.
+   */
+  selectedModels: Schema.optional(Schema.Array(Schema.String)),
+  /**
+   * Loads `text` into the prompt to replace something, such as a queued message, each time
+   * `nonce` changes. Sending emits `SubmittedReplacement` instead of a prompt.
+   */
+  replaceRequest: Schema.optional(
+    Schema.Struct({ id: Schema.String, text: Schema.String, nonce: Schema.Number }),
+  ),
+  /** The thread has queued messages, so Alt+ArrowUp and Mod+Shift+Enter act on them. */
+  hasQueuedMessages: Schema.optional(Schema.Boolean),
+  /** History the next send would summarize first; offers the Compact / Keep toggle. */
+  compactBeforeSendTokens: Schema.optional(Schema.Number),
+});
+export type ComposerProps = typeof ComposerProps.Type;
+
+export const ComposerPanel = Schema.Literals(["none", "model", "runtime", "stash"]);
+export type ComposerPanel = typeof ComposerPanel.Type;
+
+export const VoiceState = Schema.Literals(["unavailable", "idle", "recording", "transcribing"]);
+
+export const ComposerModel = Schema.Struct({
+  draft: Schema.String,
+  cursor: Schema.NullOr(Schema.Number),
+  attachments: Schema.Array(UploadedAttachment),
+  previews: Schema.Record(Schema.String, Schema.String),
+  uploading: Schema.Number,
+  uploadError: Schema.NullOr(Schema.String),
+  dismissedTrigger: Schema.NullOr(Schema.String),
+  menuIndex: Schema.Number,
+  fileQuery: Schema.NullOr(Schema.String),
+  fileResults: Schema.Array(ProjectFileEntry),
+  threadQuery: Schema.NullOr(Schema.String),
+  threadResults: Schema.Array(ThreadMention),
+  threadMentions: Schema.Array(ThreadMention),
+  panel: ComposerPanel,
+  modelQuery: Schema.String,
+  /** The model picker's tab: "favorites" or a provider instance. */
+  pickerProvider: Schema.NullOr(PickerTab),
+  modelIndex: Schema.Number,
+  pickerPermissionsOpen: Schema.Boolean,
+  /** Providers whose older models the picker shows. */
+  expandedLegacy: Schema.Array(ProviderInstanceId),
+  favorites: Schema.Array(ModelFavorite),
+  defaultRuntimeMode: RuntimeModeValue,
+  optionsByModel: Schema.Record(Schema.String, Schema.Array(ModelOptionSelection)),
+  runtimeModeOverride: Schema.NullOr(RuntimeModeValue),
+  runtimeError: Schema.NullOr(Schema.String),
+  freshSession: Schema.Boolean,
+  keepFullHistory: Schema.Boolean,
+  suggestion: Schema.NullOr(Schema.String),
+  voice: VoiceState,
+  catalog: Schema.NullOr(ComposerCatalog),
+  settings: ComposerSettings,
+  stash: Schema.Array(StashEntry),
+  dragActive: Schema.Boolean,
+  historyIndex: Schema.NullOr(Schema.Number),
+  notices: ComposerEnvironmentNotices,
+  /** The environment whose reconnect outlasted apps/web's 2 s grace, so its banner shows. */
+  reconnectGraceFor: Schema.NullOr(EnvironmentId),
+  /** The failed server update the user dismissed, as `serverUpdateKey` names it. */
+  dismissedServerUpdate: Schema.NullOr(Schema.String),
+  /** The unreachable environment that has stayed so long enough to offer "Disconnect server". */
+  disconnectOfferedFor: Schema.NullOr(EnvironmentId),
+  limitRecovery: Schema.NullOr(LimitRecoveryNotice),
+  /** Recovery deadlines (ISO) that have passed, so the banner reads "Reset" / "Resume now". */
+  passedRecoveryDeadlines: Schema.Array(Schema.String),
+  recoveryPending: Schema.Boolean,
+  providerStatus: Schema.NullOr(ProviderStatusNotice),
+  providerRefreshing: Schema.Boolean,
+  /** Provider status keys dismissed this session, as apps/web keeps them. */
+  dismissedProviderStatus: Schema.Array(Schema.String),
+  projectClone: Schema.NullOr(ProjectCloneNotice),
+  /** A replacement being edited, with the draft it set aside. */
+  replacing: Schema.NullOr(Schema.Struct({ id: Schema.String, previousDraft: Schema.String })),
+});
+export type ComposerModel = typeof ComposerModel.Type;
+
+export const ComposerMessage = UiSchema.TaggedEnum({
+  UpdatedDraft: { value: Schema.String },
+  ReceivedInsert: { text: Schema.String, thread: Schema.optional(ThreadMention) },
+  MovedCaret: { cursor: Schema.Number },
+  PressedEditKey: { text: Schema.String, cursor: Schema.Number },
+  CompletedApplyPromptEdit: { text: Schema.String, cursor: Schema.Number },
+  PressedSendKey: {
+    alternate: Schema.Boolean,
+    /** `composer.sendBackground` (draft) or `composer.sendAndNewThread` (thread). */
+    variant: Schema.optional(Schema.Literals(["background", "newThread"])),
+  },
+  /** A document keybinding the composer handles, resolved against the user's keymap. */
+  PressedShortcut: { command: Schema.String },
+  PressedSend: { alternate: Schema.Boolean },
+  PressedStop: {},
+  PressedAttach: {},
+  MovedMenuHighlight: { delta: Schema.Number },
+  PickedMenuItem: { id: Schema.String },
+  DismissedMenu: {},
+  DismissedPanels: {},
+  PressedModelSearchEscape: {},
+  ChoseFiles: { files: Schema.Array(Schema.instanceOf(File)) },
+  PastedLongText: { text: Schema.String },
+  SucceededUploadFile: { attachment: UploadedAttachment, previewUrl: Schema.NullOr(Schema.String) },
+  FailedUploadFile: { message: Schema.String },
+  RemovedAttachment: { id: ChatAttachmentId },
+  EnteredDropZone: {},
+  LeftDropZone: {},
+  ToggledInteractionMode: {},
+  RequestedOpenPanel: { panel: ComposerPanel },
+  HoveredMenuItem: { index: Schema.Number },
+  SucceededSearchFiles: { query: Schema.String, entries: Schema.Array(ProjectFileEntry) },
+  SucceededSearchThreads: { query: Schema.String, threads: Schema.Array(ThreadMention) },
+  ToggledModelPicker: {},
+  UpdatedModelQuery: { query: Schema.String },
+  SelectedPickerProvider: { provider: PickerTab },
+  MovedModelHighlight: { delta: Schema.Number },
+  HoveredModelRow: { index: Schema.Number },
+  ToggledFavorite: { provider: ProviderInstanceId, model: Schema.String },
+  ToggledPickerPermissions: { open: Schema.Boolean },
+  ReceivedClientSettings: { settings: ComposerSettings, favorites: Schema.Array(ModelFavorite) },
+  ReceivedDefaultRuntimeMode: { runtimeMode: RuntimeModeValue },
+  PickedModel: { provider: ProviderInstanceId, model: Schema.String },
+  ToggledModelSelection: { provider: ProviderInstanceId, model: Schema.String },
+  ToggledLegacyModels: { provider: ProviderInstanceId },
+  SelectedModelOption: { id: Schema.String, value: Schema.Union([Schema.String, Schema.Boolean]) },
+  PressedHistoryKey: { direction: Schema.Literals(["back", "forward"]) },
+  ToggledRuntimeMenu: {},
+  PickedRuntimeMode: { runtimeMode: RuntimeModeValue },
+  FailedSetThreadRuntimeMode: { message: Schema.String },
+  FailedSend: {
+    message: Schema.String,
+    text: Schema.String,
+    attachments: Schema.Array(UploadedAttachment),
+  },
+  SucceededStartSideChat: { threadId: ThreadId },
+  CancelledFreshSession: {},
+  ToggledKeepFullHistory: {},
+  ReceivedPromptSuggestion: { text: Schema.NullOr(Schema.String) },
+  AcceptedPromptSuggestion: {},
+  ToggledStash: {},
+  PressedStashShortcut: {},
+  RestoredStash: { id: Schema.String },
+  DeletedStash: { id: Schema.String },
+  StoredStash: { entries: Schema.Array(StashEntry) },
+  CompletedLoadComposerState: {
+    draft: Schema.NullOr(StoredDraft),
+    stash: Schema.Array(StashEntry),
+    voiceAvailable: Schema.Boolean,
+  },
+  ReceivedCatalog: { catalog: ComposerCatalog },
+  PressedVoice: {},
+  SucceededStopVoice: { text: Schema.String },
+  FailedVoice: { message: Schema.String },
+  ReceivedNotices: { notices: ComposerEnvironmentNotices },
+  ElapsedReconnectGrace: { environmentId: EnvironmentId },
+  PressedRetryConnection: { environmentId: EnvironmentId },
+  DismissedServerUpdate: { key: Schema.String },
+  ElapsedDisconnectDelay: { environmentId: EnvironmentId },
+  PressedDisconnectServer: { environmentId: EnvironmentId },
+  ReceivedReplaceRequest: { id: Schema.String, text: Schema.String },
+  CancelledReplacement: {},
+  ReceivedLimitRecovery: { notice: Schema.NullOr(LimitRecoveryNotice) },
+  PassedRecoveryDeadline: { at: Schema.String },
+  PressedRecoveryAction: { action: Schema.Literals(["resume", "snooze"]) },
+  CompletedRecoveryAction: {},
+  FailedRecoveryAction: { action: Schema.Literals(["resume", "snooze"]), message: Schema.String },
+  ReceivedProviderStatus: { notice: Schema.NullOr(ProviderStatusNotice) },
+  PressedRefreshProviderStatus: {},
+  CompletedRefreshProviderStatus: {},
+  DismissedProviderStatus: { key: Schema.String },
+  PressedOpenProviderSetup: {},
+  ReceivedProjectClone: { clone: Schema.NullOr(ProjectCloneNotice) },
+  PressedProjectCloneAction: { action: Schema.Literals(["cancel", "retry"]) },
+  FailedProjectCloneAction: {
+    action: Schema.Literals(["cancel", "retry"]),
+    message: Schema.String,
+  },
+  SucceededDisconnectServer: {},
+  FailedDisconnectServer: { message: Schema.String },
+});
+export type ComposerMessage = typeof ComposerMessage.Type;
+
+export const ComposerEvents = UiSchema.TaggedEnum({
+  SubmittedPrompt: {
+    text: Schema.String,
+    attachments: Schema.optional(Schema.Array(UploadedAttachment)),
+    /** Explicit provider options for the selected model, such as reasoning effort. */
+    modelOptions: Schema.optional(Schema.Array(ModelOptionSelection)),
+    /** How a send while a turn runs is delivered: queued after it, or steering it. */
+    dispatchMode: Schema.optional(DispatchModeValue),
+    /** Start a new provider session without earlier context (armed with /clear). */
+    freshContext: Schema.optional(Schema.Boolean),
+    /** Threads the prompt links to, sent as context records. */
+    threadMentions: Schema.optional(Schema.Array(ThreadMention)),
+    /** `composer.sendBackground`: start the thread but stay on the draft page. */
+    background: Schema.optional(Schema.Boolean),
+  },
+  /**
+   * A composer keybinding the parent owns: `composer.host`, `composer.cycleHost`,
+   * `composer.workspace`, `composer.branch`, `composer.previousWorktree`,
+   * `thread.editQueuedMessage`, `thread.steerQueuedMessage`.
+   */
+  PressedCommand: { command: Schema.String },
+  /** The prompt edited after a `replaceRequest`, sent in its place. */
+  SubmittedReplacement: { id: Schema.String, text: Schema.String },
+  CancelledReplacement: { id: Schema.String },
+  RequestedStop: {},
+  SelectedModel: { provider: ProviderInstanceId, model: Schema.String },
+  /** Shift-picked models to also start the prompt on, each in its own thread. */
+  ToggledModelSelection: { provider: ProviderInstanceId, model: Schema.String },
+  SelectedInteractionMode: { interactionMode: Schema.Literals(["default", "plan"]) },
+  SelectedRuntimeMode: { runtimeMode: RuntimeModeValue },
+});
+export type ComposerEvents = typeof ComposerEvents.Type;

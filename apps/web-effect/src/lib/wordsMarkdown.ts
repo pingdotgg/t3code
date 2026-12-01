@@ -1,0 +1,1608 @@
+import { Command, Component, Mount, UiSchema } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
+import {
+  sourceControlClients,
+  type ReferenceAutolink,
+  type SourceControlIcon,
+} from "@t3tools/client-runtime/source-control-clients";
+import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
+import type { DiffsHighlighter, SupportedLanguages } from "@pierre/diffs";
+import { init as initWords, renderToHtml as wordsRenderToHtml } from "@pierre/words/core";
+import DOMPurify from "dompurify";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { msg } from "gt-i18n";
+import {
+  Check,
+  Code,
+  Copy,
+  createElement,
+  Globe,
+  MessagesSquare,
+  Play,
+  Workflow,
+  WrapText,
+  type IconNode,
+} from "lucide";
+import type { MFunctionType } from "gt-i18n/types";
+
+import { FileManagerRevealKind, ThreadId } from "@t3tools/contracts";
+import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLinks";
+
+import { LINK_HERE } from "../model.ts";
+import { I18n } from "../i18n/I18n.ts";
+import { messagesFor } from "../i18n/messages.ts";
+import * as ThreadApi from "../services/ThreadApi.ts";
+import { Menu } from "../ui/index.ts";
+import { fileTypeIconStyle } from "../ui/fileTypeIcon.ts";
+import {
+  fileChipCopyText,
+  fileChipElement,
+  fileChipGesture,
+  fileChipLabels,
+  fileChipMenuItems,
+  opensInFilesTab,
+  fileChipTarget,
+  FileChipTarget,
+  findFileChips,
+  isFileChipMenuAction,
+  type FileChipGesture,
+} from "./markdown/fileLinks.ts";
+import { applyImages, imageGallery, prepareImages, type ImageRequest } from "./markdown/images.ts";
+import type { LightboxItem } from "./markdown/lightbox.ts";
+import "./chatMarkdown.css";
+
+export * from "./markdown/fileLinks.ts";
+
+const decoder = new TextDecoder();
+// The binary module, fetched and compiled off the main thread, instead of the package's base64
+// `words.wasm.mjs`, which is a third larger and is parsed and decoded as script before it
+// compiles. A thread's first paint needs it, so the module waits for it.
+const wordsModule: WebAssembly.Module | null = await fetch(
+  new URL("../../node_modules/@pierre/words/dist/words.wasm", import.meta.url),
+)
+  .then((response) => response.arrayBuffer())
+  .then((bytes) => WebAssembly.compile(bytes))
+  .catch(() => null);
+let wordsInitialized = false;
+
+const HIGHLIGHT_THEMES = {
+  dark: "pierre-dark",
+  light: "pierre-light",
+} as const;
+
+const highlightedHtmlCache = new Map<string, string>();
+const MAX_HIGHLIGHT_CACHE = 400;
+
+function ensureWordsInitialized(): boolean {
+  if (wordsInitialized) return true;
+  if (!wordsModule) return false;
+  try {
+    initWords(wordsModule);
+    wordsInitialized = true;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// A virtualized row remounts as it scrolls back in; its markdown is parsed and sanitized once.
+const renderedHtmlCache = new Map<string, string>();
+const MAX_RENDERED_CACHE = 300;
+
+export function renderWordsHtml(markdown: string): string {
+  const cached = renderedHtmlCache.get(markdown);
+  if (cached !== undefined) {
+    renderedHtmlCache.delete(markdown);
+    renderedHtmlCache.set(markdown, cached);
+    return cached;
+  }
+  const html = renderUncachedWordsHtml(markdown);
+  if (renderedHtmlCache.size >= MAX_RENDERED_CACHE) {
+    const oldest = renderedHtmlCache.keys().next().value;
+    if (oldest !== undefined) renderedHtmlCache.delete(oldest);
+  }
+  renderedHtmlCache.set(markdown, html);
+  return html;
+}
+
+function renderUncachedWordsHtml(markdown: string): string {
+  if (!ensureWordsInitialized()) {
+    return `<p>${markdown
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll("\n", "<br>")}</p>`;
+  }
+  try {
+    const bytes = wordsRenderToHtml(markdown, {
+      math: true,
+      incomplete: true,
+    });
+    const rawHtml = decoder.decode(bytes);
+    return DOMPurify.sanitize(rawHtml, {
+      USE_PROFILES: { html: true, svg: true, svgFilters: true },
+      ADD_ATTR: ["target", "rel", "class"],
+      // DOMPurify's own list plus `t3-thread:`, the links agents write to other threads.
+      ALLOWED_URI_REGEXP:
+        /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|t3-thread):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
+    });
+  } catch {
+    return `<p>${markdown
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll("\n", "<br>")}</p>`;
+  }
+}
+
+// Pierre loads with the first code block, so a thread paints without it.
+const sharedHighlighter = (lang: string) =>
+  Effect.tryPromise({
+    try: () =>
+      import("@pierre/diffs").then(({ getSharedHighlighter }) =>
+        getSharedHighlighter({
+          themes: [HIGHLIGHT_THEMES.dark, HIGHLIGHT_THEMES.light],
+          langs: [lang as SupportedLanguages],
+          preferredHighlighter: "highlights",
+        }),
+      ),
+    catch: (error) => String(error),
+  }).pipe(Effect.map((highlighter) => ({ highlighter, lang })));
+
+function getPierreHighlighter(
+  language: string,
+): Effect.Effect<{ readonly highlighter: DiffsHighlighter; readonly lang: string }, string> {
+  return sharedHighlighter(language).pipe(
+    Effect.catch(() =>
+      language === "text" ? Effect.fail("text highlighter unavailable") : sharedHighlighter("text"),
+    ),
+  );
+}
+
+function extractCodeLanguage(codeEl: Element): string {
+  for (const cls of codeEl.classList) {
+    if (cls.startsWith("language-")) {
+      const lang = cls.slice("language-".length).trim().toLowerCase();
+      if (lang.length > 0) return lang;
+    }
+  }
+  return "text";
+}
+
+type RunCommand = ((command: string) => void) | null;
+
+function highlightCodeElement(
+  pre: HTMLPreElement,
+  codeEl: Element,
+  theme: "dark" | "light",
+  isStale: () => boolean,
+  resolve: MFunctionType,
+  onRun: RunCommand,
+): Effect.Effect<void> {
+  const code = codeEl.textContent ?? "";
+  if (code.length === 0) return Effect.void;
+  const lang = extractCodeLanguage(codeEl);
+  const cacheKey = `${theme}:${lang}:${code}`;
+  const cached = highlightedHtmlCache.get(cacheKey);
+  const frame = { lang, code, resolve, onRun, isStale };
+  if (cached !== undefined) {
+    return Effect.sync(() => {
+      if (isStale()) return;
+      applyHighlightedHtml(pre, cached, frame);
+    });
+  }
+
+  return getPierreHighlighter(lang).pipe(
+    Effect.map(({ highlighter, lang: resolvedLang }) => {
+      const themeName = HIGHLIGHT_THEMES[theme];
+      return highlighter.codeToHtml(code, {
+        lang: resolvedLang,
+        theme: themeName,
+      });
+    }),
+    Effect.tap((html) =>
+      Effect.sync(() => {
+        if (highlightedHtmlCache.size >= MAX_HIGHLIGHT_CACHE) {
+          const oldest = highlightedHtmlCache.keys().next().value;
+          if (oldest !== undefined) highlightedHtmlCache.delete(oldest);
+        }
+        highlightedHtmlCache.set(cacheKey, html);
+        if (isStale()) return;
+        applyHighlightedHtml(pre, html, frame);
+      }),
+    ),
+    Effect.asVoid,
+    Effect.ignore,
+  );
+}
+
+interface CodeFrameInput {
+  readonly lang: string;
+  /** The fence's text as written, which copy and run use. */
+  readonly code: string;
+  readonly resolve: MFunctionType;
+  readonly onRun: RunCommand;
+  /** The markdown was drawn again since: a pending diagram stays undrawn. */
+  readonly isStale: () => boolean;
+}
+
+function applyHighlightedHtml(pre: HTMLPreElement, shikiHtml: string, frame: CodeFrameInput): void {
+  const sanitized = DOMPurify.sanitize(shikiHtml, {
+    USE_PROFILES: { html: true },
+    ADD_ATTR: ["style", "class", "tabindex"],
+  });
+  const template = document.createElement("template");
+  template.innerHTML = sanitized;
+  const highlightedPre = template.content.querySelector("pre");
+  if (!highlightedPre) return;
+  highlightedPre.classList.add("t3-highlights-pre");
+  pre.replaceWith(codeBlockFrame(highlightedPre, frame));
+}
+
+const SHELL_LANGUAGE = /^(?:sh|bash|zsh|fish|shell|powershell|pwsh)$/;
+
+/** apps/web MarkdownCodeBlock's `canRun`: a closed shell fence the terminal receives as shown. */
+export function runnableShellCommand(lang: string, code: string): string | null {
+  const command = code.trim();
+  return SHELL_LANGUAGE.test(lang) &&
+    code.endsWith("\n") &&
+    command.length > 0 &&
+    !command.endsWith("\\") &&
+    // Control and invisible format characters (bidi overrides, zero-width) can make the
+    // rendered command differ from what the terminal would receive.
+    !/[\p{Cc}\p{Cf}]/u.test(code.slice(0, -1))
+    ? command
+    : null;
+}
+
+function iconSvg(node: IconNode): SVGElement {
+  const svg = createElement(node, { width: 12, height: 12, "aria-hidden": "true" });
+  return svg;
+}
+
+function iconButton(label: string, node: IconNode): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "t3-chat-codeblock-button";
+  button.setAttribute("aria-label", label);
+  button.title = label;
+  button.append(iconSvg(node));
+  return button;
+}
+
+// apps/web pierre-icons syntheticFileNameForLanguageId: a file name whose icon is the language's.
+const LANGUAGE_EXTENSIONS: Readonly<Record<string, string>> = {
+  bash: "sh",
+  csharp: "cs",
+  elixir: "ex",
+  haskell: "hs",
+  javascript: "js",
+  kotlin: "kt",
+  markdown: "md",
+  plaintext: "txt",
+  powershell: "ps1",
+  python: "py",
+  ruby: "rb",
+  rust: "rs",
+  shell: "sh",
+  shellscript: "sh",
+  typescript: "ts",
+  yaml: "yml",
+};
+const GENERIC_ICON_STYLE = fileTypeIconStyle("file.t3-no-such-language");
+
+/** The language's Pierre icon, or null where Pierre only has the generic file icon. */
+function languageIconStyle(lang: string): string | null {
+  const name = lang === "dockerfile" ? "Dockerfile" : `file.${LANGUAGE_EXTENSIONS[lang] ?? lang}`;
+  const style = fileTypeIconStyle(name);
+  return style === GENERIC_ICON_STYLE ? null : style;
+}
+
+/** apps/web MarkdownCodeBlockFrame: a language header with icon actions above the code. */
+function codeBlockFrame(highlightedPre: HTMLPreElement, input: CodeFrameInput): HTMLDivElement {
+  const { lang, resolve } = input;
+  const frame = document.createElement("div");
+  frame.className = "t3-chat-codeblock";
+  frame.dir = "ltr";
+  frame.dataset.language = lang;
+  frame.dataset.wrap = "true";
+
+  const header = document.createElement("div");
+  header.className = "t3-chat-codeblock-header";
+  header.setAttribute("data-thread-find-ignore", "");
+  const language = document.createElement("span");
+  language.className = "t3-chat-codeblock-language";
+  const iconStyle = languageIconStyle(lang);
+  if (iconStyle === null) {
+    const languageName = document.createElement("span");
+    languageName.className = "truncate";
+    languageName.textContent = lang;
+    language.append(languageName);
+  } else {
+    const icon = document.createElement("span");
+    icon.className = "inline-block shrink-0";
+    icon.setAttribute("style", iconStyle);
+    language.setAttribute("aria-label", resolve(msg("Language: {language}", { language: lang })));
+    language.title = lang;
+    language.append(icon);
+  }
+
+  const toolbar = document.createElement("div");
+  toolbar.className = "t3-chat-codeblock-toolbar";
+  toolbar.setAttribute("role", "toolbar");
+  toolbar.setAttribute("aria-label", resolve(msg("Code block actions")));
+
+  const wrapLabel = (wrapped: boolean) =>
+    wrapped ? resolve(msg("Disable line wrap")) : resolve(msg("Wrap lines"));
+  const wrapButton = iconButton(wrapLabel(true), WrapText);
+  wrapButton.setAttribute("aria-pressed", "true");
+  wrapButton.addEventListener("click", () => {
+    const wrapped = frame.dataset.wrap !== "true";
+    frame.dataset.wrap = wrapped ? "true" : "false";
+    wrapButton.setAttribute("aria-pressed", wrapped ? "true" : "false");
+    wrapButton.setAttribute("aria-label", wrapLabel(wrapped));
+    wrapButton.title = wrapLabel(wrapped);
+  });
+
+  const rawCode = highlightedPre.querySelector("code")?.textContent ?? "";
+  const copyLabel = resolve(msg("Copy code"));
+  const copyButton = iconButton(copyLabel, Copy);
+  copyButton.addEventListener("click", () => {
+    if (typeof navigator === "undefined" || !navigator.clipboard) return;
+    void navigator.clipboard.writeText(rawCode.endsWith("\n") ? rawCode.slice(0, -1) : rawCode);
+    const copied = resolve(msg("Copied"));
+    copyButton.setAttribute("aria-label", copied);
+    copyButton.title = copied;
+    copyButton.replaceChildren(iconSvg(Check));
+    window.setTimeout(() => {
+      copyButton.setAttribute("aria-label", copyLabel);
+      copyButton.title = copyLabel;
+      copyButton.replaceChildren(iconSvg(Copy));
+    }, 1200);
+  });
+
+  toolbar.append(wrapButton);
+  const command = input.onRun === null ? null : runnableShellCommand(lang, input.code);
+  if (command !== null && input.onRun !== null) {
+    const run = input.onRun;
+    const runButton = iconButton(resolve(msg("Run in terminal")), Play);
+    runButton.addEventListener("click", () => run(command));
+    toolbar.append(runButton);
+  }
+  toolbar.append(copyButton);
+  header.append(language, toolbar);
+  frame.append(header, highlightedPre);
+  if (lang === "mermaid" && input.code.trim().length > 0) {
+    mermaidView(frame, toolbar, wrapButton, highlightedPre, input);
+  }
+  return frame;
+}
+
+// The markdown redraws on each streamed token; a diagram waits for the text to settle.
+const MERMAID_SETTLE_MS = 250;
+
+/**
+ * apps/web MarkdownMermaidCodeBlock: a mermaid fence shows its diagram, with a Show code /
+ * Show diagram toggle. Pele loads on its own chunk only when a diagram first draws, and a
+ * diagram that cannot load or draw falls back to the code with the reason above it.
+ */
+function mermaidView(
+  frame: HTMLDivElement,
+  toolbar: HTMLDivElement,
+  wrapButton: HTMLButtonElement,
+  pre: HTMLPreElement,
+  input: CodeFrameInput,
+) {
+  const { resolve } = input;
+  const diagram = document.createElement("div");
+  diagram.className = "t3-chat-mermaid flex w-full justify-center overflow-x-auto p-3";
+  diagram.dataset.markdownMermaid = "";
+  diagram.setAttribute("role", "img");
+  diagram.setAttribute("aria-label", resolve(msg("Mermaid diagram")));
+  const error = document.createElement("p");
+  error.className = "m-0 px-3 pt-2 text-xs text-destructive";
+  error.hidden = true;
+  const toggle = iconButton("", Code);
+  toolbar.prepend(toggle);
+  frame.insertBefore(error, pre);
+  frame.append(diagram);
+
+  let showCode = false;
+  let state: "idle" | "loading" | "drawn" = "idle";
+  const apply = () => {
+    pre.hidden = !showCode;
+    diagram.hidden = showCode;
+    wrapButton.hidden = !showCode;
+    const label = showCode ? resolve(msg("Show diagram")) : resolve(msg("Show code"));
+    toggle.setAttribute("aria-label", label);
+    toggle.title = label;
+    toggle.replaceChildren(iconSvg(showCode ? Workflow : Code));
+  };
+  const fail = (message: string) => {
+    state = "idle";
+    showCode = true;
+    error.textContent = resolve(msg("Unable to render diagram: {message}", { message }));
+    error.hidden = false;
+    apply();
+  };
+  const draw = () => {
+    if (state !== "idle") return;
+    state = "loading";
+    window.setTimeout(() => {
+      if (input.isStale() || !frame.isConnected) {
+        state = "idle";
+        return;
+      }
+      import("./markdown/mermaid.ts")
+        .then(({ mountMermaid }) => mountMermaid(diagram, input.code.trim()))
+        .then(
+          (result) => {
+            if (result._tag === "Drawn") {
+              state = "drawn";
+              error.hidden = true;
+            } else if (result._tag === "Unloaded") {
+              fail(resolve(msg("The diagram renderer failed to load.")));
+            } else {
+              fail(result.message ?? resolve(msg("The diagram could not be rendered.")));
+            }
+          },
+          () => fail(resolve(msg("The diagram renderer failed to load."))),
+        );
+    }, MERMAID_SETTLE_MS);
+  };
+  toggle.addEventListener("click", () => {
+    showCode = !showCode;
+    apply();
+    if (!showCode) draw();
+  });
+  apply();
+  draw();
+}
+
+const TABLE_ROWS = ":scope > thead > tr, :scope > tbody > tr, :scope > tr";
+
+function tableCells(row: Element): ReadonlyArray<Element> {
+  return [...row.children].filter((cell) => cell.tagName === "TH" || cell.tagName === "TD");
+}
+
+/** A cell's inline Markdown: code, emphasis and links kept, link favicons left out. */
+function inlineMarkdown(node: Node): string {
+  let out = "";
+  for (const child of node.childNodes) {
+    if (child.nodeType === Node.TEXT_NODE) {
+      out += (child.textContent ?? "").replace(/([\\`*_[\]])/g, "\\$1");
+      continue;
+    }
+    if (!(child instanceof Element) || child.getAttribute("aria-hidden") === "true") continue;
+    const inner = inlineMarkdown(child);
+    switch (child.tagName) {
+      case "CODE":
+        out += `\`${child.textContent ?? ""}\``;
+        break;
+      case "STRONG":
+      case "B":
+        out += `**${inner}**`;
+        break;
+      case "EM":
+      case "I":
+        out += `*${inner}*`;
+        break;
+      case "DEL":
+      case "S":
+        out += `~~${inner}~~`;
+        break;
+      case "A":
+        out += `[${inner}](${child.getAttribute("href") ?? ""})`;
+        break;
+      case "BR":
+        out += " ";
+        break;
+      default:
+        out += inner;
+    }
+  }
+  return out;
+}
+
+/** apps/web serializeTableElementToMarkdown, for the cells chat tables hold. */
+export function tableToMarkdown(table: Element): string {
+  const lines: Array<string> = [];
+  for (const row of table.querySelectorAll(TABLE_ROWS)) {
+    const cells = tableCells(row);
+    if (cells.length === 0) continue;
+    const text = cells.map((cell) =>
+      inlineMarkdown(cell).replace(/\s+/g, " ").trim().replaceAll("|", "\\|"),
+    );
+    lines.push(`| ${text.join(" | ")} |`);
+    if (lines.length === 1) {
+      const markers = cells.map((cell) => {
+        const align = (cell as HTMLElement).style.textAlign || cell.getAttribute("align") || "";
+        return align === "center" ? ":---:" : align === "right" ? "---:" : "---";
+      });
+      lines.push(`| ${markers.join(" | ")} |`);
+    }
+  }
+  return lines.join("\n");
+}
+
+const visibleText = (cell: Element): string => {
+  const copy = cell.cloneNode(true) as Element;
+  for (const hidden of copy.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
+  return copy.textContent ?? "";
+};
+
+/** apps/web serializeTableElementToCsv. */
+export function tableToCsv(table: Element): string {
+  const csvCell = (value: string) => {
+    const normalized = value.replace(/\s+/g, " ").trim();
+    return /[",\n]/.test(normalized) ? `"${normalized.replaceAll('"', '""')}"` : normalized;
+  };
+  return [...table.querySelectorAll(TABLE_ROWS)]
+    .map((row) => tableCells(row).map((cell) => csvCell(visibleText(cell))))
+    .filter((cells) => cells.length > 0)
+    .map((cells) => cells.join(","))
+    .join("\n");
+}
+
+// apps/web serializeTableElementToHtml: inline, theme-independent styles a paste target keeps.
+const HTML_CELL_STYLE = "border:1px solid #d0d7de;padding:6px 12px;vertical-align:top";
+const HTML_HEADER_CELL_STYLE = `${HTML_CELL_STYLE};background-color:#f6f8fa;color:#1f2328;font-weight:600`;
+
+const escapeHtml = (value: string) =>
+  value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+
+/** apps/web serializeTableElementToHtml, with cell text only, as it copies. */
+export function tableToHtml(table: Element): string {
+  const rtl = getComputedStyle(table).direction === "rtl";
+  const section = (tag: string, rows: ReadonlyArray<Element>) => {
+    const lines = rows.flatMap((row) => {
+      const cells = tableCells(row);
+      if (cells.length === 0) return [];
+      const html = cells
+        .map((cell) => {
+          const name = cell.tagName === "TH" ? "th" : "td";
+          const align =
+            (cell as HTMLElement).style.textAlign ||
+            cell.getAttribute("align") ||
+            (name === "th" ? "start" : "");
+          const physical =
+            align === "start"
+              ? rtl
+                ? "right"
+                : "left"
+              : align === "end"
+                ? rtl
+                  ? "left"
+                  : "right"
+                : align;
+          const style = `${name === "th" ? HTML_HEADER_CELL_STYLE : HTML_CELL_STYLE}${physical ? `;text-align:${physical}` : ""}`;
+          const text = escapeHtml(
+            visibleText(cell)
+              .replace(/[ \t\n\r\f]+/g, " ")
+              .trim(),
+          );
+          return `<${name} style="${style}">${text}</${name}>`;
+        })
+        .join("");
+      return [`    <tr>${html}</tr>`];
+    });
+    return lines.length > 0 ? [`  <${tag}>`, ...lines, `  </${tag}>`] : [];
+  };
+  const head = [...table.querySelectorAll(":scope > thead > tr")];
+  const body = [...table.querySelectorAll(":scope > tbody > tr, :scope > tr")];
+  const lines = [...section("thead", head), ...section("tbody", body)];
+  return lines.length > 0
+    ? [
+        `<table dir="${rtl ? "rtl" : "ltr"}" style="border-collapse:collapse">`,
+        ...lines,
+        "</table>",
+      ].join("\n")
+    : "";
+}
+
+export const TableCopy = Schema.Struct({
+  /** The copy button's id, which the format menu anchors to. */
+  anchorId: Schema.String,
+  markdown: Schema.String,
+  csv: Schema.String,
+  html: Schema.String,
+});
+export type TableCopy = typeof TableCopy.Type;
+
+let tableButtonCount = 0;
+
+/**
+ * apps/web MarkdownTable: the table in a container with a copy button under it. The button asks
+ * the host for the Markdown/CSV/HTML menu; without a host it copies the Markdown.
+ */
+function tableFrame(
+  table: HTMLTableElement,
+  resolve: MFunctionType,
+  onCopy: ((copy: TableCopy) => void) | null,
+): HTMLDivElement {
+  const frame = document.createElement("div");
+  frame.className = "t3-chat-table";
+  table.replaceWith(frame);
+  const scroller = document.createElement("div");
+  scroller.className = "t3-chat-table-scroll";
+  scroller.append(table);
+  const footer = document.createElement("div");
+  footer.className = "t3-chat-table-footer";
+  footer.setAttribute("data-thread-find-ignore", "");
+  const button = iconButton(resolve(msg("Copy table")), Copy);
+  tableButtonCount += 1;
+  button.id = `t3-chat-table-copy-${tableButtonCount}`;
+  button.setAttribute("data-table-copy", "");
+  button.setAttribute("aria-haspopup", onCopy === null ? "false" : "menu");
+  button.addEventListener("click", () => {
+    const markdown = tableToMarkdown(table);
+    if (onCopy !== null) {
+      onCopy({ anchorId: button.id, markdown, csv: tableToCsv(table), html: tableToHtml(table) });
+      return;
+    }
+    if (typeof navigator === "undefined" || !navigator.clipboard) return;
+    void navigator.clipboard.writeText(markdown);
+    showTableCopied(button, resolve, true);
+    window.setTimeout(() => showTableCopied(button, resolve, false), 1200);
+  });
+  footer.append(button);
+  frame.append(scroller, footer);
+  return frame;
+}
+
+function showTableCopied(button: Element, resolve: MFunctionType, copied: boolean) {
+  const label = copied ? resolve(msg("Copied")) : resolve(msg("Copy table"));
+  if (button.getAttribute("aria-label") === label) return;
+  button.setAttribute("aria-label", label);
+  button.setAttribute("title", label);
+  button.replaceChildren(iconSvg(copied ? Check : Copy));
+}
+
+// apps/web MarkdownExternalLink: inline-level, so triple-click selection runs through the chip.
+const SVG_NS = "http://www.w3.org/2000/svg";
+let gradientCount = 0;
+
+function sourceControlSvg(icon: SourceControlIcon): SVGSVGElement {
+  // Gradient ids are document-wide, and one page can show the same mark many times.
+  gradientCount += 1;
+  const prefix = `t3-md-mark-${gradientCount}`;
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", icon.viewBox);
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", "t3-chat-link-favicon");
+  if (icon.gradients && icon.gradients.length > 0) {
+    const defs = document.createElementNS(SVG_NS, "defs");
+    for (const gradient of icon.gradients) {
+      const element = document.createElementNS(SVG_NS, "linearGradient");
+      element.id = `${prefix}-${gradient.id}`;
+      for (const key of ["x1", "y1", "x2", "y2"] as const) {
+        element.setAttribute(key, String(gradient[key]));
+      }
+      if (gradient.transform) element.setAttribute("gradientTransform", gradient.transform);
+      element.setAttribute("gradientUnits", "userSpaceOnUse");
+      for (const stop of gradient.stops) {
+        const node = document.createElementNS(SVG_NS, "stop");
+        node.setAttribute("offset", String(stop.offset));
+        node.setAttribute("stop-color", stop.color);
+        if (stop.opacity !== undefined) node.setAttribute("stop-opacity", String(stop.opacity));
+        element.append(node);
+      }
+      defs.append(element);
+    }
+    svg.append(defs);
+  }
+  for (const path of icon.paths) {
+    const node = document.createElementNS(SVG_NS, "path");
+    node.setAttribute("d", path.d);
+    node.setAttribute(
+      "fill",
+      path.fill === undefined
+        ? "none"
+        : typeof path.fill === "string"
+          ? path.fill
+          : `url(#${prefix}-${path.fill.gradient})`,
+    );
+    if (path.fillRule) node.setAttribute("fill-rule", path.fillRule);
+    if (path.fillOpacity !== undefined) node.setAttribute("fill-opacity", String(path.fillOpacity));
+    if (path.stroke) node.setAttribute("stroke", path.stroke);
+    if (path.strokeWidth !== undefined) {
+      node.setAttribute("stroke-width", String(path.strokeWidth));
+    }
+    svg.append(node);
+  }
+  return svg;
+}
+
+const failedFaviconHosts = new Set<string>();
+
+function globeIcon(): SVGElement {
+  const svg = createElement(Globe, { "aria-hidden": "true" });
+  svg.setAttribute("class", "t3-chat-link-favicon");
+  return svg;
+}
+
+/** apps/web MarkdownLinkFavicon: the host's mark, its favicon, or a globe. */
+function linkFavicon(host: string): HTMLSpanElement {
+  const span = document.createElement("span");
+  span.className = "t3-chat-link-icon";
+  span.setAttribute("aria-hidden", "true");
+  const definition = sourceControlClients.findByPublicDomain(host);
+  if (definition !== undefined && definition.icon !== null) {
+    span.append(sourceControlSvg(definition.icon));
+    return span;
+  }
+  const faviconUrl =
+    definition === undefined && !failedFaviconHosts.has(host)
+      ? faviconUrlForOrigin(`https://${host}`)
+      : null;
+  if (faviconUrl === null) {
+    span.append(globeIcon());
+    return span;
+  }
+  const img = document.createElement("img");
+  img.src = faviconUrl;
+  img.alt = "";
+  img.loading = "lazy";
+  img.draggable = false;
+  img.className = "t3-chat-link-favicon t3-chat-link-favicon-image";
+  img.addEventListener("error", () => {
+    failedFaviconHosts.add(host);
+    img.replaceWith(globeIcon());
+  });
+  span.append(img);
+  return span;
+}
+
+function externalLinkHost(href: string): string | null {
+  try {
+    const url = new URL(href.startsWith("//") ? `https:${href}` : href);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.hostname || null : null;
+  } catch {
+    return null;
+  }
+}
+
+/** apps/web MarkdownExternalLinkContent: the favicon rides on the label's first characters. */
+function decorateExternalLink(anchor: HTMLAnchorElement, host: string) {
+  const onlyText = [...anchor.childNodes].every((child) => child.nodeType === Node.TEXT_NODE);
+  const lead = document.createElement("span");
+  lead.className = "t3-chat-link-lead";
+  lead.append(linkFavicon(host));
+  if (!onlyText) {
+    lead.classList.add("t3-chat-link-lead-wrap");
+    const first = anchor.firstChild;
+    if (first !== null) lead.append(first);
+    anchor.prepend(lead);
+    return;
+  }
+  const text = anchor.textContent ?? "";
+  const protocol = /^https?:\/\//i.exec(text)?.[0];
+  const leading = protocol ? protocol.length : (Array.from(text.slice(0, 2))[0]?.length ?? 0);
+  lead.append(text.slice(0, leading));
+  const rest = [...text.slice(leading).matchAll(/\s+|\S+/g)].map(({ 0: word }) => {
+    // Keep short labels such as PR numbers intact in narrow table columns.
+    if (word.length <= 16) return document.createTextNode(word);
+    const span = document.createElement("span");
+    span.className = "t3-chat-link-break";
+    span.textContent = word;
+    return span;
+  });
+  anchor.replaceChildren(lead, ...rest);
+}
+
+function autolink(node: HTMLElement, find: (text: string) => ReadonlyArray<ReferenceAutolink>) {
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, {
+    acceptNode: (text) =>
+      text.parentElement?.closest("a, code, pre")
+        ? NodeFilter.FILTER_REJECT
+        : NodeFilter.FILTER_ACCEPT,
+  });
+  const texts: Array<Text> = [];
+  for (let next = walker.nextNode(); next !== null; next = walker.nextNode()) {
+    texts.push(next as Text);
+  }
+  for (const text of texts) {
+    const value = text.data;
+    const found = find(value);
+    if (found.length === 0) continue;
+    const parts: Array<Node> = [];
+    let start = 0;
+    for (const reference of found) {
+      if (start < reference.index) {
+        parts.push(document.createTextNode(value.slice(start, reference.index)));
+      }
+      const anchor = document.createElement("a");
+      anchor.href = reference.url;
+      anchor.textContent = reference.label;
+      anchor.dataset.pullRequestAutolink = reference.kind;
+      parts.push(anchor);
+      start = reference.index + reference.text.length;
+    }
+    if (start < value.length) parts.push(document.createTextNode(value.slice(start)));
+    text.replaceWith(...parts);
+  }
+}
+
+/**
+ * A thread link's place in the app. Links go through the linked-thread route with the message's
+ * environment as `here`, which App resolves: a thread this client reaches opens directly, one
+ * only the message's environment links to is read through it, as apps/web's MarkdownThreadLink.
+ */
+function threadLinkPath(link: ThreadLink): string {
+  return `/linked/${LINK_HERE}/${encodeURIComponent(link.environmentId ?? LINK_HERE)}/${encodeURIComponent(link.threadId)}`;
+}
+
+const ChangeRequest = Schema.NullOr(Schema.Struct({ provider: Schema.String, url: Schema.String }));
+
+/** Environment id to its saved label, so a link to another machine's thread can name it. */
+const EnvironmentLabels = Schema.Record(Schema.String, Schema.String);
+
+const MarkdownArgs = {
+  markdown: Schema.String,
+  theme: Schema.Literals(["dark", "light"]),
+  /** The view's `h.reads.i18n.locale`; code block buttons render English without it. */
+  locale: Schema.optional(Schema.String),
+  /** A pull request or issue body's change request: its host's `#12` and SHA references link. */
+  changeRequest: Schema.optional(ChangeRequest),
+  /** The thread's checkout: workspace-relative file paths resolve against it. */
+  cwd: Schema.optional(Schema.String),
+  environmentLabels: Schema.optional(EnvironmentLabels),
+};
+
+interface MarkdownInput {
+  readonly markdown: string;
+  readonly theme: "dark" | "light";
+  readonly locale?: string | undefined;
+  readonly changeRequest?: { readonly provider: string; readonly url: string } | null | undefined;
+  readonly cwd?: string | undefined;
+  readonly environmentLabels?: Readonly<Record<string, string>> | undefined;
+}
+
+function openThreadLink(event: Event, threadPath: string) {
+  if (
+    !(event instanceof MouseEvent) ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.button !== 0
+  ) {
+    return;
+  }
+  event.preventDefault();
+  window.history.pushState(null, "", threadPath);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+}
+
+/**
+ * apps/web MarkdownThreadLink's copy for a thread on another machine: "Thread on {label}" when the
+ * link has no text of its own, and "Read the thread on {label}" as its tooltip.
+ */
+function decorateThreadLink(
+  anchor: HTMLAnchorElement,
+  link: ThreadLink,
+  href: string,
+  resolve: MFunctionType,
+  labels: Readonly<Record<string, string>> | undefined,
+) {
+  const machine = link.environmentId === null ? undefined : labels?.[link.environmentId];
+  const written = (anchor.textContent ?? "").trim();
+  const ownText = written.length > 0 && written !== href;
+  const title = ownText
+    ? written
+    : machine !== undefined
+      ? resolve(msg("Thread on {label}", { label: machine }))
+      : resolve(msg("Thread"));
+  anchor.classList.add("t3-chat-thread-link");
+  anchor.setAttribute("aria-label", resolve(msg("Thread, {title}", { title })));
+  if (machine !== undefined) {
+    anchor.title = resolve(msg("Read the thread on {label}", { label: machine }));
+  }
+  const icon = createElement(MessagesSquare, {
+    width: "1em",
+    height: "1em",
+    "aria-hidden": "true",
+  });
+  icon.setAttribute("class", "t3-chat-file-link-icon");
+  if (ownText) anchor.prepend(icon);
+  else anchor.replaceChildren(icon, title);
+}
+
+function decorateLinks(node: HTMLElement, input: MarkdownInput, resolve: MFunctionType) {
+  for (const anchor of node.querySelectorAll<HTMLAnchorElement>("a[href]")) {
+    if (anchor.dataset.fileChip !== undefined) continue;
+    const href = anchor.getAttribute("href") ?? "";
+    const threadLink = parseThreadLinkHref(href);
+    if (threadLink !== null) {
+      const threadPath = threadLinkPath(threadLink);
+      decorateThreadLink(anchor, threadLink, href, resolve, input.environmentLabels);
+      anchor.setAttribute("href", threadPath);
+      anchor.addEventListener("click", (event) => openThreadLink(event, threadPath));
+      continue;
+    }
+    const host = externalLinkHost(href);
+    if (host === null) continue;
+    anchor.setAttribute("target", "_blank");
+    anchor.setAttribute("rel", "noopener noreferrer");
+    const autolinked = anchor.dataset.pullRequestAutolink;
+    if (autolinked === "commit") anchor.classList.add("font-mono");
+    if ((anchor.textContent ?? "").length === 0) {
+      anchor.setAttribute("data-markdown-image-link", "");
+      continue;
+    }
+    if (autolinked === undefined) decorateExternalLink(anchor, host);
+  }
+}
+
+/** What a chip's click asks of its host; without a host chips stay inert, as before. */
+type ChipMode = "link" | "menu" | "inert";
+
+const chipTargets = new WeakMap<Element, FileChipTarget>();
+
+/** File links and file-path code spans become file chips, as apps/web's ChatMarkdown draws them. */
+function fileChips(
+  node: HTMLElement,
+  cwd: string | undefined,
+  mode: ChipMode,
+  resolve: MFunctionType,
+) {
+  const found = findFileChips(node, cwd);
+  if (found.length === 0) return;
+  const labels = fileChipLabels(found.map(({ chip }) => chip));
+  found.forEach(({ element, chip, copy }, index) => {
+    const chipElement = fileChipElement(chip, labels[index] ?? chip.filePath, copy, {
+      interactive: mode === "link",
+      resolve,
+    });
+    if (mode === "inert") {
+      const span = document.createElement("span");
+      span.className = chipElement.className;
+      span.dir = "ltr";
+      span.title = chip.targetPath;
+      span.dataset.markdownCopy = copy;
+      span.append(...chipElement.childNodes);
+      element.replaceWith(span);
+      return;
+    }
+    chipTargets.set(chipElement, fileChipTarget(chip, chipElement.id, cwd));
+    element.replaceWith(chipElement);
+  });
+}
+
+/**
+ * apps/web wordsHast's task lists: an item opening with a checkbox (tight items hold it in the
+ * `<li>`, loose ones in its first `<p>`) drops its bullet for the checkbox, which stays read-only.
+ */
+function taskLists(node: HTMLElement) {
+  for (const input of node.querySelectorAll<HTMLInputElement>(
+    "li > input, li > p:first-child > input",
+  )) {
+    if (input.type !== "checkbox" || input.previousSibling !== null) continue;
+    const item =
+      input.parentElement?.tagName === "P"
+        ? input.parentElement.parentElement
+        : input.parentElement;
+    if (item === null || item.tagName !== "LI") continue;
+    item.classList.add("task-list-item");
+    item.parentElement?.classList.add("contains-task-list");
+    input.disabled = true;
+  }
+}
+
+interface RenderHandlers {
+  readonly onTableCopy: ((copy: TableCopy) => void) | null;
+  readonly onRun: RunCommand;
+  readonly chips: ChipMode;
+  /** Host images load through asset URLs only with a resolver; otherwise they show as unavailable. */
+  readonly images: Readonly<Record<string, string | null>> | null;
+  readonly onImages: ((requests: ReadonlyArray<ImageRequest>) => void) | null;
+}
+
+/** Renders the markdown into `node`; the highlighted code blocks follow. */
+function renderMarkdown(
+  node: HTMLElement,
+  input: MarkdownInput,
+  isStale: () => boolean,
+  handlers: RenderHandlers,
+): Effect.Effect<void> {
+  const resolve = messagesFor(input.locale);
+  const codeBlocks = Effect.sync(() => {
+    // Parsed inert first, so a host path in an image never loads from the app's origin.
+    const template = document.createElement("template");
+    template.innerHTML = renderWordsHtml(input.markdown);
+    prepareImages(template.content, input.cwd, handlers.images !== null, resolve);
+    node.replaceChildren(template.content);
+    const find = changeRequestReferenceAutolinker(input.changeRequest);
+    if (find !== null) autolink(node, find);
+    fileChips(node, input.cwd, handlers.chips, resolve);
+    decorateLinks(node, input, resolve);
+    taskLists(node);
+    for (const table of node.querySelectorAll("table")) {
+      tableFrame(table, resolve, handlers.onTableCopy);
+    }
+    if (handlers.images !== null) {
+      const pending = applyImages(node, handlers.images, resolve);
+      if (pending.length > 0) handlers.onImages?.(pending);
+    }
+    const blocks: Array<{ readonly pre: HTMLPreElement; readonly code: Element }> = [];
+    for (const pre of node.querySelectorAll("pre")) {
+      const code = pre.querySelector("code");
+      if (code) blocks.push({ pre, code });
+    }
+    return blocks;
+  });
+  return codeBlocks.pipe(
+    Effect.flatMap((blocks) =>
+      Effect.forEach(
+        blocks,
+        ({ pre, code }) =>
+          highlightCodeElement(pre, code, input.theme, isStale, resolve, handlers.onRun),
+        { concurrency: "unbounded", discard: true },
+      ),
+    ),
+  );
+}
+
+const sameLabels = (
+  a: Readonly<Record<string, string>> | undefined,
+  b: Readonly<Record<string, string>> | undefined,
+) => {
+  if (a === b) return true;
+  const aKeys = Object.keys(a ?? {});
+  return (
+    aKeys.length === Object.keys(b ?? {}).length && aKeys.every((key) => a?.[key] === b?.[key])
+  );
+};
+
+const sameInput = (a: MarkdownInput, b: MarkdownInput) =>
+  a.markdown === b.markdown &&
+  a.theme === b.theme &&
+  a.locale === b.locale &&
+  a.changeRequest?.provider === b.changeRequest?.provider &&
+  a.changeRequest?.url === b.changeRequest?.url &&
+  a.cwd === b.cwd &&
+  sameLabels(a.environmentLabels, b.environmentLabels);
+
+const loadLightbox = () => import("./markdown/lightbox.ts");
+
+function openLightboxItems(items: ReadonlyArray<LightboxItem>, index: number, locale?: string) {
+  void loadLightbox().then(({ openLightbox }) => openLightbox(items, index, messagesFor(locale)));
+}
+
+/** A press on a previewable image opens the message's gallery at it. */
+function listenForImagePreview(node: HTMLElement, locale: () => string | undefined) {
+  const open = (event: Event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLImageElement) || target.dataset.t3Image === undefined) return;
+    if (event instanceof KeyboardEvent && event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    event.stopPropagation();
+    const gallery = imageGallery(node, target);
+    openLightboxItems(gallery.items, gallery.index, locale());
+  };
+  node.addEventListener("click", open);
+  node.addEventListener("keydown", open);
+}
+
+/**
+ * Markdown drawn into its element. A table's copy button copies its Markdown; `ChatMarkdown`
+ * offers apps/web's Markdown/CSV/HTML menu, file chip actions and host images instead.
+ */
+export const MountWordsMarkdown = Mount.make(
+  "WordsMarkdown",
+  { args: MarkdownArgs },
+  (node: HTMLDivElement, initial, changes) => {
+    let generation = 0;
+    let locale = initial.locale;
+    if (typeof window !== "undefined" && "addEventListener" in node) {
+      listenForImagePreview(node, () => locale);
+    }
+    return Stream.runForEach(changes, (input) => {
+      if (typeof window === "undefined" || !("innerHTML" in node)) return Effect.void;
+      locale = input.locale;
+      const current = ++generation;
+      return renderMarkdown(node, input, () => generation !== current || !node.isConnected, {
+        onTableCopy: null,
+        onRun: null,
+        chips: "inert",
+        images: null,
+        onImages: null,
+      });
+    }).pipe(Effect.as(Component.noop));
+  },
+);
+
+const ImageRequestSchema = Schema.Struct({ path: Schema.String, hostOnly: Schema.Boolean });
+const ImageUrls = Schema.Record(Schema.String, Schema.NullOr(Schema.String));
+const ChipGesture = Schema.Literals(["open", "open-in-editor", "menu"]);
+
+type DrawEvent =
+  | { readonly _tag: "table"; readonly copy: TableCopy }
+  | { readonly _tag: "chip"; readonly target: FileChipTarget; readonly gesture: FileChipGesture }
+  | { readonly _tag: "run"; readonly command: string }
+  | { readonly _tag: "images"; readonly requests: ReadonlyArray<ImageRequest> };
+
+/** `MountWordsMarkdown` that reports presses to `ChatMarkdown`, and shows which table copied. */
+const DrawChatMarkdown = Mount.makeStream(
+  "DrawChatMarkdown",
+  {
+    args: {
+      ...MarkdownArgs,
+      copiedTable: Schema.NullOr(Schema.String),
+      actions: Schema.Boolean,
+      /** Null when nothing can mint asset URLs: host images show as unavailable. */
+      images: Schema.NullOr(ImageUrls),
+    },
+  },
+  (node: HTMLDivElement, initial, changes) =>
+    Stream.callback<DrawEvent>((queue) => {
+      let generation = 0;
+      let drawn: MarkdownInput | null = null;
+      let drawnActions: boolean | null = null;
+      let drawnResolves = false;
+      let locale = initial.locale;
+      let actions = initial.actions;
+      const requested = new Set<string>();
+      const offer = (event: DrawEvent) => Queue.offerUnsafe(queue, event);
+      const onImages = (requests: ReadonlyArray<ImageRequest>) => {
+        const fresh = requests.filter((request) => !requested.has(request.path));
+        for (const request of fresh) requested.add(request.path);
+        if (fresh.length > 0) offer({ _tag: "images", requests: fresh });
+      };
+      if (typeof window !== "undefined" && "addEventListener" in node) {
+        listenForImagePreview(node, () => locale);
+        const chipFor = (event: Event) => {
+          const element =
+            event.target instanceof Element ? event.target.closest("[data-file-chip]") : null;
+          return element === null ? undefined : chipTargets.get(element);
+        };
+        node.addEventListener("click", (event) => {
+          const target = chipFor(event);
+          if (target === undefined) return;
+          event.preventDefault();
+          event.stopPropagation();
+          offer({ _tag: "chip", target, gesture: fileChipGesture(event, actions) });
+        });
+        node.addEventListener("contextmenu", (event) => {
+          const target = chipFor(event);
+          if (target === undefined) return;
+          event.preventDefault();
+          event.stopPropagation();
+          offer({ _tag: "chip", target, gesture: "menu" });
+        });
+      }
+      return Stream.runForEach(changes, (input) => {
+        if (typeof window === "undefined") return Effect.void;
+        locale = input.locale;
+        actions = input.actions;
+        const resolve = messagesFor(input.locale);
+        const showCopied = Effect.sync(() => {
+          for (const button of node.querySelectorAll("[data-table-copy]")) {
+            showTableCopied(button, resolve, button.id === input.copiedTable);
+          }
+          if (input.images !== null) onImages(applyImages(node, input.images, resolve));
+        });
+        if (
+          drawn !== null &&
+          sameInput(drawn, input) &&
+          drawnActions === input.actions &&
+          drawnResolves === (input.images !== null)
+        ) {
+          return showCopied;
+        }
+        drawn = input;
+        drawnActions = input.actions;
+        drawnResolves = input.images !== null;
+        const current = ++generation;
+        return renderMarkdown(node, input, () => generation !== current || !node.isConnected, {
+          onTableCopy: (copy) => offer({ _tag: "table", copy }),
+          onRun: input.actions ? (command) => offer({ _tag: "run", command }) : null,
+          chips: input.actions ? "link" : "menu",
+          images: input.images,
+          onImages,
+        }).pipe(Effect.andThen(showCopied));
+      }).pipe(Effect.forkScoped, Effect.asVoid);
+    }),
+);
+
+const TableFormat = Schema.Literals(["markdown", "csv", "html"]);
+
+/**
+ * What `ChatMarkdown` leaves to its owner. `path` is the absolute path without its position, with
+ * no trailing separator for a folder.
+ */
+export const ChatMarkdownEvents = UiSchema.TaggedEnum({
+  RequestedOpenFile: {
+    path: Schema.String,
+    line: Schema.NullOr(Schema.Number),
+    column: Schema.NullOr(Schema.Number),
+    isDirectory: Schema.Boolean,
+  },
+  RequestedOpenInEditor: {
+    path: Schema.String,
+    line: Schema.NullOr(Schema.Number),
+    column: Schema.NullOr(Schema.Number),
+  },
+  RequestedRevealFile: { path: Schema.String },
+  RequestedRunInTerminal: { command: Schema.String },
+});
+export type ChatMarkdownEvents = typeof ChatMarkdownEvents.Type;
+
+const ChatMarkdownMessage = UiSchema.TaggedEnum({
+  PressedTableCopy: { copy: TableCopy },
+  ClosedTableMenu: {},
+  PickedTableFormat: { format: TableFormat },
+  CompletedCopyTable: { anchorId: Schema.String },
+  ElapsedCopyFeedback: { anchorId: Schema.String },
+  PressedFileChip: { target: FileChipTarget, gesture: ChipGesture },
+  ClosedFileMenu: {},
+  PickedFileAction: { value: Schema.String },
+  PressedRunCommand: { command: Schema.String },
+  RequestedImages: { requests: Schema.Array(ImageRequestSchema) },
+  ResolvedImages: { images: ImageUrls },
+});
+
+const CopyTable = Command.make(
+  "t3/markdown/CopyTable",
+  { args: { anchorId: Schema.String, text: Schema.String, html: Schema.Boolean } },
+  ({ anchorId, text, html }) =>
+    Effect.tryPromise({
+      try: () =>
+        html && typeof ClipboardItem !== "undefined"
+          ? navigator.clipboard.write([
+              new ClipboardItem({
+                "text/plain": new Blob([text], { type: "text/plain" }),
+                // Rich targets (mail, docs, wikis) paste a real table.
+                "text/html": new Blob([`<meta charset="utf-8">${text}`], { type: "text/html" }),
+              }),
+            ])
+          : navigator.clipboard.writeText(text),
+      catch: () => "clipboard unavailable",
+    }).pipe(
+      Effect.match({
+        onSuccess: () => ChatMarkdownMessage.CompletedCopyTable({ anchorId }),
+        onFailure: () => Component.noop,
+      }),
+    ),
+);
+
+const CopyPath = Command.make(
+  "t3/markdown/CopyPath",
+  { args: { text: Schema.String } },
+  ({ text }) =>
+    Effect.tryPromise({
+      try: () => navigator.clipboard.writeText(text),
+      catch: () => "clipboard unavailable",
+    }).pipe(Effect.ignore, Effect.as(Component.noop)),
+);
+
+const WaitBeforeCopyReset = Command.make(
+  "t3/markdown/WaitBeforeCopyReset",
+  { args: { anchorId: Schema.String } },
+  ({ anchorId }) =>
+    Effect.sleep("1200 millis").pipe(
+      Effect.as(ChatMarkdownMessage.ElapsedCopyFeedback({ anchorId })),
+    ),
+);
+
+const mediaFileUrl = (
+  api: ThreadApi.ThreadApi["Service"],
+  threadId: ThreadId,
+  path: string,
+  hostOnly: boolean,
+) =>
+  api
+    .assetUrl({ _tag: "media-file", threadId, path, ...(hostOnly ? { hostOnly: true } : {}) })
+    .pipe(
+      Effect.map((url): string | null => url),
+      Effect.orElseSucceed(() => null),
+    );
+
+/** apps/web ChatMarkdownAssetImage: each host image through a short-lived asset URL. */
+class ResolveMarkdownImages extends Command.Service<ResolveMarkdownImages>()(
+  "t3/markdown/ResolveImages",
+  {
+    args: { threadId: ThreadId, requests: Schema.Array(ImageRequestSchema) },
+    success: ChatMarkdownMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ threadId, requests }) =>
+        Effect.forEach(
+          requests,
+          ({ path, hostOnly }) =>
+            mediaFileUrl(api, threadId, path, hostOnly).pipe(
+              Effect.map((url) => [path, url] as const),
+            ),
+          { concurrency: 4 },
+        ).pipe(
+          Effect.map((entries) =>
+            ChatMarkdownMessage.ResolvedImages({ images: Object.fromEntries(entries) }),
+          ),
+        );
+    }),
+  );
+}
+
+/** apps/web MarkdownFileLink's "Preview media": the file in the lightbox. */
+class PreviewMedia extends Command.Service<PreviewMedia>()("t3/markdown/PreviewMedia", {
+  args: {
+    threadId: ThreadId,
+    path: Schema.String,
+    kind: Schema.Literals(["image", "video"]),
+    locale: Schema.NullOr(Schema.String),
+  },
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ threadId, path, kind, locale }) =>
+        mediaFileUrl(api, threadId, path, false).pipe(
+          Effect.tap((src) =>
+            Effect.sync(() =>
+              openLightboxItems(
+                [{ src, name: path.split(/[\\/]/).at(-1) ?? path, kind, remote: false }],
+                0,
+                locale ?? undefined,
+              ),
+            ),
+          ),
+          Effect.as(Component.noop),
+        );
+    }),
+  );
+}
+
+const withoutTrailingSeparator = (path: string) =>
+  path.length > 1 ? path.replace(/[\\/]+$/, "") : path;
+
+const openFileEvent = (target: FileChipTarget) =>
+  ChatMarkdownEvents.RequestedOpenFile({
+    path: withoutTrailingSeparator(target.path),
+    line: target.line,
+    column: target.column,
+    isDirectory: target.isDirectory,
+  });
+
+const openInEditorEvent = (target: FileChipTarget) =>
+  ChatMarkdownEvents.RequestedOpenInEditor({
+    path: withoutTrailingSeparator(target.path),
+    line: target.line,
+    column: target.column,
+  });
+
+const defaultRevealKind = (): FileManagerRevealKind => {
+  const platform = typeof navigator === "undefined" ? "" : navigator.platform.toLowerCase();
+  return platform.includes("mac") ? "finder" : platform.includes("win") ? "file-explorer" : "files";
+};
+
+/**
+ * apps/web ChatMarkdown's prose: markdown drawn into one element, whose tables' copy buttons
+ * open the Markdown/CSV/HTML menu and whose file chips open apps/web's file menu. Opening files,
+ * revealing them and running commands are `ChatMarkdownEvents` for the owner, shown only with
+ * `actions`; copying paths and previewing media work everywhere.
+ */
+export const ChatMarkdown = Html.component({
+  name: "ChatMarkdown",
+  props: Schema.Struct({
+    markdown: Schema.String,
+    theme: Schema.Literals(["dark", "light"]),
+    /** The element's classes; `t3-words-markdown t3-chat-markdown` and any extras. */
+    className: Schema.String,
+    /** Thread find searches this element's text. */
+    findText: Schema.Boolean,
+    changeRequest: Schema.optional(ChangeRequest),
+    cwd: Schema.optional(Schema.String),
+    /** The owner handles `ChatMarkdownEvents`: chips open on click, shell blocks offer Run. */
+    actions: Schema.optional(Schema.Boolean),
+    /** The message's thread: host images and media previews load through its asset URLs. */
+    threadId: Schema.optional(ThreadId),
+    /** The host's file manager, which names the Reveal item; the browser's platform otherwise. */
+    revealKind: Schema.optional(FileManagerRevealKind),
+    environmentLabels: Schema.optional(EnvironmentLabels),
+  }),
+  model: Schema.Struct({
+    menu: Schema.NullOr(TableCopy),
+    copied: Schema.NullOr(Schema.String),
+    fileMenu: Schema.NullOr(FileChipTarget),
+    images: ImageUrls,
+  }),
+  message: ChatMarkdownMessage,
+  events: ChatMarkdownEvents,
+  reads: { i18n: { owner: I18n, optional: true } },
+})
+  .make({
+    init: () => ({ menu: null, copied: null, fileMenu: null, images: {} }),
+    update: {
+      PressedTableCopy: ($, { copy }) => $.evolve({ menu: () => copy }),
+      ClosedTableMenu: ($) => $.evolve({ menu: () => null }),
+      PickedTableFormat: ($, { format }) => {
+        const menu = $.model.menu;
+        if (menu === null) return $;
+        return $.evolve({ menu: () => null }).run(
+          CopyTable.make({ anchorId: menu.anchorId, text: menu[format], html: format === "html" }),
+        );
+      },
+      CompletedCopyTable: ($, { anchorId }) =>
+        $.evolve({ copied: () => anchorId }).run(WaitBeforeCopyReset.make({ anchorId })),
+      ElapsedCopyFeedback: ($, { anchorId }) =>
+        $.model.copied === anchorId ? $.evolve({ copied: () => null }) : $,
+      PressedFileChip: ($, { target, gesture }) => {
+        if (gesture === "menu" || $.props.actions !== true) {
+          return $.evolve({ fileMenu: () => target });
+        }
+        return $.emit(
+          gesture === "open-in-editor" || !opensInFilesTab(target)
+            ? openInEditorEvent(target)
+            : openFileEvent(target),
+        );
+      },
+      ClosedFileMenu: ($) => $.evolve({ fileMenu: () => null }),
+      PickedFileAction: ($, { value }) => {
+        const target = $.model.fileMenu;
+        if (target === null || !isFileChipMenuAction(value)) return $;
+        const closed = $.evolve({ fileMenu: () => null });
+        switch (value) {
+          case "files":
+            return closed.emit(openFileEvent(target));
+          case "editor":
+            return closed.emit(openInEditorEvent(target));
+          case "reveal":
+            return closed.emit(
+              ChatMarkdownEvents.RequestedRevealFile({
+                path: withoutTrailingSeparator(target.path),
+              }),
+            );
+          case "preview": {
+            const threadId = $.props.threadId;
+            return threadId === undefined || target.media === null
+              ? closed
+              : closed.run(
+                  PreviewMedia.make({
+                    threadId,
+                    path: target.path,
+                    kind: target.media,
+                    locale: $.reads.i18n?.locale ?? null,
+                  }),
+                );
+          }
+          case "copy-relative":
+          case "copy-full":
+            return closed.run(
+              CopyPath.make({
+                text: fileChipCopyText(target, value === "copy-relative" ? "relative" : "full"),
+              }),
+            );
+        }
+      },
+      PressedRunCommand: ($, { command }) =>
+        $.props.actions === true
+          ? $.emit(ChatMarkdownEvents.RequestedRunInTerminal({ command }))
+          : $,
+      RequestedImages: ($, { requests }) => {
+        const threadId = $.props.threadId;
+        return threadId === undefined
+          ? $
+          : $.run(ResolveMarkdownImages.make({ threadId, requests }));
+      },
+      ResolvedImages: ($, { images }) => $.evolve({ images: (prev) => ({ ...prev, ...images }) }),
+    },
+    view: (h, model) => {
+      const props = h.props;
+      const locale = h.reads.i18n?.locale;
+      const m = messagesFor(locale);
+      const actions = props.actions === true;
+      const menu = model.menu;
+      const fileMenu = model.fileMenu;
+      const body = h.div
+        .class(props.className)
+        .attr("data-thread-find-text", props.findText ? "true" : undefined)
+        .onMount(
+          DrawChatMarkdown({
+            markdown: props.markdown,
+            theme: props.theme,
+            copiedTable: model.copied,
+            actions,
+            images: props.threadId === undefined ? null : model.images,
+            ...(locale ? { locale } : {}),
+            ...(props.changeRequest ? { changeRequest: props.changeRequest } : {}),
+            ...(props.cwd ? { cwd: props.cwd } : {}),
+            ...(props.environmentLabels ? { environmentLabels: props.environmentLabels } : {}),
+          }).pipe(
+            Mount.map((event) => {
+              switch (event._tag) {
+                case "table":
+                  return ChatMarkdownMessage.PressedTableCopy({ copy: event.copy });
+                case "chip":
+                  return ChatMarkdownMessage.PressedFileChip({
+                    target: event.target,
+                    gesture: event.gesture,
+                  });
+                case "run":
+                  return ChatMarkdownMessage.PressedRunCommand({ command: event.command });
+                case "images":
+                  return ChatMarkdownMessage.RequestedImages({ requests: event.requests });
+              }
+            }),
+          ),
+        )
+        .children(props.markdown);
+      const tableItems =
+        menu === null
+          ? []
+          : [
+              { value: "markdown", label: m(msg("Copy as Markdown")) },
+              { value: "csv", label: m(msg("Copy as CSV")) },
+              { value: "html", label: m(msg("Copy as HTML")) },
+            ];
+      const fileItems =
+        fileMenu === null
+          ? []
+          : fileChipMenuItems(fileMenu, {
+              actions,
+              canPreview: props.threadId !== undefined,
+              revealKind: props.revealKind ?? defaultRevealKind(),
+              resolve: m,
+            });
+      // One wrapper whether or not a menu shows, so opening it never remounts the markdown.
+      return h.div.class("contents").children(
+        body,
+        menu !== null &&
+          Menu.Root(h, {
+            key: menu.anchorId,
+            props: {
+              open: true,
+              items: tableItems,
+              anchor: menu.anchorId,
+              side: "bottom",
+              align: "end",
+            },
+            onEmit: Menu.events(h, {
+              onClose: () => ChatMarkdownMessage.ClosedTableMenu(),
+              onPick: (value) =>
+                ChatMarkdownMessage.PickedTableFormat({
+                  format: value === "csv" ? "csv" : value === "html" ? "html" : "markdown",
+                }),
+            }),
+            view: (parts) =>
+              Menu.Popup(h, parts).children(
+                tableItems.map((item) =>
+                  Menu.Item(h, parts, { value: item.value }).key(item.value).children(item.label),
+                ),
+              ),
+          }),
+        fileMenu !== null &&
+          Menu.Root(h, {
+            key: fileMenu.anchorId,
+            props: {
+              open: true,
+              items: fileItems,
+              anchor: fileMenu.anchorId,
+              side: "bottom",
+              align: "start",
+            },
+            onEmit: Menu.events(h, {
+              onClose: () => ChatMarkdownMessage.ClosedFileMenu(),
+              onPick: (value) => ChatMarkdownMessage.PickedFileAction({ value }),
+            }),
+            view: (parts) =>
+              Menu.Popup(h, parts, { width: "context" }).children(
+                fileItems.map((item) =>
+                  Menu.Item(h, parts, { value: item.value }).key(item.value).children(item.label),
+                ),
+              ),
+          }),
+      );
+    },
+  })
+  .pipe(Component.provide([ResolveMarkdownImages.layer, PreviewMedia.layer]));

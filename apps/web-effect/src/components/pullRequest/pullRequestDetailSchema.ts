@@ -1,0 +1,230 @@
+import { UiSchema } from "@effect/ui";
+import type { Html } from "@effect/ui/html";
+import {
+  PullRequestAction,
+  PullRequestLabelCandidate,
+  PullRequestListEntry,
+  PullRequestMergeMethod,
+  PullRequestReactionContent,
+  PullRequestReviewCommentDraft,
+  PullRequestReviewerCandidate,
+  PullRequestReviewVerdict,
+  PullRequestThreadComment,
+  ScopedProjectRef,
+  ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+
+import { PullRequestRefArgs } from "./pullRequestRef.ts";
+import { PullRequestDataCases, PullRequestLoaded, ReviewThreadId } from "./pullRequestWrites.ts";
+
+export const DetailTab = Schema.Literals(["summary", "guide", "timeline", "code"]);
+export type DetailTab = typeof DetailTab.Type;
+
+export const PullRequestDetailPanelProps = Schema.Struct({
+  reference: PullRequestRefArgs,
+  theme: Schema.Literals(["dark", "light"]),
+  /** The list row, which the panel shows while its detail loads. */
+  seed: Schema.optional(Schema.NullOr(PullRequestListEntry)),
+});
+export type PullRequestDetailPanelProps = typeof PullRequestDetailPanelProps.Type;
+
+/** A line comment waiting to go out with the next review, with the line it shows. */
+export const PendingReviewComment = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  draft: PullRequestReviewCommentDraft,
+});
+export type PendingReviewComment = typeof PendingReviewComment.Type;
+
+const ThreadReplies = Schema.Struct({
+  comments: Schema.Array(PullRequestThreadComment),
+  nextCursor: Schema.NullOr(Schema.String),
+  loading: Schema.Boolean,
+  error: Schema.NullOr(Schema.String),
+});
+
+/** A thread the "Link to thread" picker offers, and the pull requests it already links. */
+export const PullRequestThreadCandidate = Schema.Struct({
+  id: ThreadId,
+  title: Schema.String,
+  projectTitle: Schema.String,
+  linked: Schema.Boolean,
+});
+export type PullRequestThreadCandidate = typeof PullRequestThreadCandidate.Type;
+
+export const PullRequestThreadPicker = Schema.Struct({
+  query: Schema.String,
+  candidates: Schema.NullOr(Schema.Array(PullRequestThreadCandidate)),
+  linking: Schema.Boolean,
+  error: Schema.NullOr(Schema.String),
+});
+
+export const PullRequestDetailPanelModel = Schema.Struct({
+  /** apps/web's "Link to thread" picker, while it is open. */
+  threadPicker: Schema.NullOr(PullRequestThreadPicker),
+  loading: Schema.Boolean,
+  refreshing: Schema.Boolean,
+  error: Schema.NullOr(Schema.String),
+  loaded: Schema.NullOr(PullRequestLoaded),
+  /** A head the server reported that the shown detail predates. */
+  unseenHeadSha: Schema.NullOr(Schema.String),
+  tab: DetailTab,
+  notice: Schema.NullOr(Schema.String),
+  writeError: Schema.NullOr(Schema.String),
+  pending: Schema.NullOr(Schema.String),
+  /** A Check out picked while the detail loads, which runs once it arrives. */
+  queuedCheckout: Schema.NullOr(Schema.Literals(["worktree", "local"])),
+  armed: Schema.NullOr(Schema.String),
+  mergeMethod: Schema.NullOr(PullRequestMergeMethod),
+  stackOpen: Schema.Boolean,
+  headerMenu: Schema.NullOr(Schema.Literals(["actions", "checkout", "freshness"])),
+  composerOpen: Schema.Boolean,
+  composerMode: Schema.Literals(["comment", "review"]),
+  commentDraft: Schema.String,
+  reviewVerdict: PullRequestReviewVerdict,
+  pendingComments: Schema.Array(PendingReviewComment),
+  questionOpen: Schema.Boolean,
+  questionDraft: Schema.String,
+  editingTitle: Schema.NullOr(Schema.String),
+  editingBody: Schema.NullOr(Schema.String),
+  editingCommentId: Schema.NullOr(Schema.String),
+  editingCommentBody: Schema.String,
+  replyThreadId: Schema.NullOr(ReviewThreadId),
+  replyDraft: Schema.String,
+  replies: Schema.Record(Schema.String, ThreadReplies),
+  reactionPickerFor: Schema.NullOr(Schema.String),
+  collapsedSections: Schema.Array(Schema.String),
+  commentFilterOpen: Schema.Boolean,
+  hideBots: Schema.Boolean,
+  hideResolved: Schema.Boolean,
+  commentOrder: Schema.Literals(["newest", "oldest"]),
+  timelineOrder: Schema.Literals(["newest", "oldest"]),
+  picker: Schema.NullOr(Schema.Literals(["labels", "reviewers"])),
+  pickerQuery: Schema.String,
+  pickerError: Schema.NullOr(Schema.String),
+  labelCandidates: Schema.NullOr(Schema.Array(PullRequestLabelCandidate)),
+  reviewerCandidates: Schema.NullOr(Schema.Array(PullRequestReviewerCandidate)),
+});
+export type PullRequestDetailPanelModel = typeof PullRequestDetailPanelModel.Type;
+
+/** The body of the pull request itself reacts under this id. */
+export const BODY_REACTION_SUBJECT = "__body__";
+
+export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
+  ...PullRequestDataCases,
+  SucceededCopy: { label: Schema.String, copied: Schema.Boolean },
+  ReceivedRefreshSignal: {},
+  SelectedTab: { tab: DetailTab },
+  PressedRefresh: {},
+  PressedRetry: {},
+  PressedLoadNewCommits: {},
+  DismissedNotice: {},
+  SelectedMergeMethod: { method: PullRequestMergeMethod },
+  PressedAction: { action: PullRequestAction },
+  PressedCancelConfirm: {},
+  PressedUpdateBranch: { method: Schema.Literals(["merge", "rebase"]) },
+  RequestedOpenHeaderMenu: { menu: Schema.Literals(["actions", "checkout", "freshness"]) },
+  RequestedCloseHeaderMenu: {},
+  PressedOpenExternal: { url: Schema.String },
+  RequestedOpenStack: {},
+  RequestedCloseStack: {},
+  PressedStackLayer: { number: Schema.Number },
+  PressedStackAction: { action: Schema.Literals(["merge", "update-branch"]) },
+  PressedCopy: { text: Schema.String, label: Schema.String },
+  PressedCheckout: { mode: Schema.Literals(["worktree", "local"]) },
+  PressedLaunchReviewThread: {},
+  PressedExplainPullRequest: {},
+  PressedFixChecks: {},
+  ToggledQuestion: {},
+  UpdatedQuestionDraft: { value: Schema.String },
+  PressedSendQuestion: {},
+  PressedOpenLinkedThread: { threadId: ThreadId },
+  RequestedOpenComposer: {},
+  RequestedCloseComposer: {},
+  SelectedComposerMode: { mode: Schema.Literals(["comment", "review"]) },
+  UpdatedCommentDraft: { value: Schema.String },
+  SelectedReviewVerdict: { verdict: PullRequestReviewVerdict },
+  PressedSubmitComment: {},
+  PressedCommentAndAction: { action: Schema.Literals(["close", "reopen"]) },
+  PressedSubmitReview: {},
+  PressedEditTitle: {},
+  UpdatedTitleDraft: { value: Schema.String },
+  PressedSaveTitle: {},
+  PressedCancelTitle: {},
+  PressedEditBody: {},
+  UpdatedBodyDraft: { value: Schema.String },
+  PressedSaveBody: {},
+  PressedCancelBody: {},
+  PressedEditComment: { commentId: Schema.String, body: Schema.String },
+  UpdatedEditCommentBody: { value: Schema.String },
+  PressedSaveComment: { kind: Schema.Literals(["issue-comment", "review-comment"]) },
+  PressedCancelEditComment: {},
+  PressedReply: { threadId: ReviewThreadId },
+  UpdatedReplyDraft: { value: Schema.String },
+  PressedSendReply: {},
+  PressedCancelReply: {},
+  PressedLoadMoreReplies: { threadId: ReviewThreadId, cursor: Schema.String },
+  PressedResolveThread: { threadId: ReviewThreadId, resolved: Schema.Boolean },
+  ToggledReactionPicker: { subject: Schema.String },
+  PressedToggleReaction: {
+    subject: Schema.String,
+    content: PullRequestReactionContent,
+    reacted: Schema.Boolean,
+  },
+  ToggledSection: { id: Schema.String },
+  RequestedOpenCommentFilter: {},
+  PressedResolveConflicts: {},
+  RequestedCloseCommentFilter: {},
+  ToggledHideBots: {},
+  ToggledHideResolved: {},
+  ToggledCommentOrder: {},
+  ToggledTimelineOrder: {},
+  PressedOpenPicker: { picker: Schema.Literals(["labels", "reviewers"]) },
+  ClosedPicker: {},
+  UpdatedPickerQuery: { value: Schema.String },
+  PressedToggleLabel: { name: Schema.String, applied: Schema.Boolean },
+  PressedToggleReviewer: {
+    id: Schema.String,
+    kind: Schema.Literals(["user", "team"]),
+    requested: Schema.Boolean,
+  },
+  PostedCodeLineComment: {},
+  AddedPendingComment: { comment: PendingReviewComment },
+  RemovedPendingComment: { id: Schema.String },
+  PressedDiscardPending: {},
+  RequestedLaunchThreadFromGuide: { prompt: Schema.String },
+  PressedLinkToThread: {},
+  SucceededLoadThreadCandidates: { candidates: Schema.Array(PullRequestThreadCandidate) },
+  UpdatedThreadQuery: { value: Schema.String },
+  PickedThread: { threadId: ThreadId },
+  SucceededLinkThread: {},
+  FailedLinkThread: { message: Schema.String },
+  ClosedThreadPicker: {},
+  PressedCopyNumberShortcut: {},
+  PressedFixReviewThread: { threadId: ReviewThreadId },
+});
+export type PullRequestDetailPanelMessage = typeof PullRequestDetailPanelMessage.Type;
+
+export const PullRequestDetailPanelEvents = UiSchema.TaggedEnum({
+  RequestedLaunchThread: { project: ScopedProjectRef, prompt: Schema.String },
+  RequestedOpenThread: { thread: ScopedThreadRef },
+  /** A layer of this pull request's stack, in the same repository. */
+  RequestedSelectPullRequest: { number: Schema.Number },
+  /** The pull request is checked out; a thread should open on that branch and worktree. */
+  RequestedCheckoutThread: {
+    project: ScopedProjectRef,
+    branch: Schema.String,
+    worktreePath: Schema.NullOr(Schema.String),
+    prompt: Schema.String,
+  },
+  Changed: {
+    state: Schema.Literals(["open", "closed", "merged"]),
+    isDraft: Schema.Boolean,
+    title: Schema.String,
+  },
+});
+export type PullRequestDetailPanelEvents = typeof PullRequestDetailPanelEvents.Type;
+
+export type DetailH = Html.H<PullRequestDetailPanelMessage>;

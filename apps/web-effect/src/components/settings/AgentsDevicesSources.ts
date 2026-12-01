@@ -1,0 +1,1313 @@
+import { Command, Component, UiSchema } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import {
+  EasDeviceHostConfig,
+  SimlockDeviceHostConfig,
+  SshDeviceHostConfig,
+  isSecretReference,
+  type SettingsSecretValue,
+  EnvironmentId,
+} from "@t3tools/contracts";
+import { msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { AsyncResult } from "effect/reactivity";
+
+import { I18n } from "../../i18n/I18n.ts";
+import { messagesFor } from "../../i18n/messages.ts";
+import {
+  CheckEasAccount,
+  CheckSimlockIdentity,
+  GetAgentsDeviceHosts,
+  RetryDeviceHost,
+  SaveDeviceHosts,
+  TestSshDeviceHost,
+} from "./AgentsDevicesCommands.ts";
+import {
+  AgentsEasAccount,
+  type AgentsDeviceHosts,
+  type AgentsDeviceHostsPatch,
+} from "./AgentsDevicesModel.ts";
+import type { AgentsDeviceState } from "./AgentsModel.ts";
+import { GetAgentsDevices } from "./AgentsQueries.ts";
+import { AgentsBanner } from "./AgentsSettingsUi.ts";
+import { ChevronDown, EllipsisVertical, Plus } from "lucide";
+
+import {
+  Button,
+  Dialog,
+  Input,
+  inlineButtonClass,
+  LucideIcon,
+  Menu,
+  Settings,
+  Spinner,
+} from "../../ui/index.ts";
+import { SettingsSelect } from "./DataSelect.ts";
+
+const HostKind = Schema.Literals(["ssh", "eas", "simlock"]);
+type HostKind = typeof HostKind.Type;
+
+const Draft = Schema.Struct({
+  kind: HostKind,
+  /** The saved id when editing; null for a new host. */
+  originalId: Schema.NullOr(Schema.String),
+  label: Schema.String,
+  target: Schema.String,
+  identityFile: Schema.String,
+  port: Schema.String,
+  appId: Schema.String,
+  token: Schema.String,
+  clearToken: Schema.Boolean,
+  gatewayUrl: Schema.String,
+  maxConcurrentSessions: Schema.String,
+  maxSessionMinutes: Schema.String,
+  idleMinutes: Schema.String,
+  maxLeases: Schema.String,
+  maxLeaseMinutes: Schema.String,
+  attempted: Schema.Boolean,
+});
+type Draft = typeof Draft.Type;
+
+const DraftField = Schema.Literals([
+  "label",
+  "target",
+  "identityFile",
+  "port",
+  "appId",
+  "token",
+  "gatewayUrl",
+  "maxConcurrentSessions",
+  "maxSessionMinutes",
+  "idleMinutes",
+  "maxLeases",
+  "maxLeaseMinutes",
+]);
+type DraftField = typeof DraftField.Type;
+
+/** `message` is a `msg()` string resolved at render; `detail` is text the server wrote. */
+const Check = Schema.Struct({
+  ok: Schema.Boolean,
+  pending: Schema.Boolean,
+  message: Schema.String,
+  detail: Schema.NullOr(Schema.String),
+});
+type Check = typeof Check.Type;
+
+const DeviceSourcesMessage = UiSchema.TaggedEnum({
+  PressedAddHost: { kind: HostKind },
+  PressedEditHost: { kind: HostKind, id: Schema.String },
+  ChangedDraftField: { field: DraftField, value: Schema.String },
+  PressedClearToken: {},
+  PressedCancelDraft: {},
+  PressedSaveDraft: {},
+  CompletedSaveHosts: { error: Schema.NullOr(Schema.String) },
+  PressedRemoveHost: { kind: HostKind, id: Schema.String },
+  PressedCancelRemove: {},
+  PressedConfirmRemove: {},
+  PressedTestDraft: {},
+  PressedTestHost: { id: Schema.String },
+  CompletedTest: {
+    key: Schema.String,
+    ok: Schema.Boolean,
+    hubInstalled: Schema.Boolean,
+    detail: Schema.NullOr(Schema.String),
+  },
+  PressedCheckEasAccount: {},
+  CompletedCheckEasAccount: {
+    account: Schema.NullOr(AgentsEasAccount),
+    error: Schema.NullOr(Schema.String),
+  },
+  PressedCheckSimlockToken: {},
+  CompletedCheckSimlockToken: {
+    ok: Schema.Boolean,
+    message: Schema.String,
+    detail: Schema.NullOr(Schema.String),
+  },
+  RequestedOpenMenu: { menu: Schema.String },
+  RequestedCloseMenu: {},
+  PickedMenuItem: { menu: Schema.String, value: Schema.String },
+  PressedRetryHost: { id: Schema.String },
+  CompletedRetryHost: { error: Schema.NullOr(Schema.String) },
+  DismissedError: {},
+});
+type Msg = typeof DeviceSourcesMessage.Type;
+type H = Html.H<Msg>;
+
+const DeviceSourcesModel = Schema.Struct({
+  /** The open menu: "add", or a source row's key. */
+  menu: Schema.NullOr(Schema.String),
+  draft: Schema.NullOr(Draft),
+  removing: Schema.NullOr(Schema.Struct({ kind: HostKind, id: Schema.String })),
+  checks: Schema.Record(Schema.String, Check),
+  easApps: Schema.NullOr(AgentsEasAccount),
+  busy: Schema.Boolean,
+  error: Schema.NullOr(Schema.String),
+});
+type DeviceSourcesModel = typeof DeviceSourcesModel.Type;
+
+const EMPTY_DRAFT: Omit<Draft, "kind"> = {
+  originalId: null,
+  label: "",
+  target: "",
+  identityFile: "",
+  port: "",
+  appId: "",
+  token: "",
+  clearToken: false,
+  gatewayUrl: "",
+  maxConcurrentSessions: "2",
+  maxSessionMinutes: "30",
+  idleMinutes: "10",
+  maxLeases: "2",
+  maxLeaseMinutes: "60",
+  attempted: false,
+};
+
+const decodeSsh = Schema.decodeUnknownOption(SshDeviceHostConfig);
+const decodeEas = Schema.decodeUnknownOption(EasDeviceHostConfig);
+const decodeSimlock = Schema.decodeUnknownOption(SimlockDeviceHostConfig);
+
+const allIds = (hosts: AgentsDeviceHosts) =>
+  new Set([...hosts.ssh, ...hosts.eas, ...hosts.simlock].map((host) => host.id));
+
+/** A readable id from the label, unique among every saved host. */
+function newHostId(kind: HostKind, label: string, existing: ReadonlySet<string>): string {
+  const slug =
+    label
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^[-_]+|[-_]+$/g, "")
+      .slice(0, 100) || kind;
+  const base = slug === "local" ? `${kind}-local` : slug;
+  if (!existing.has(base)) return base;
+  for (let suffix = 2; ; suffix += 1) {
+    if (!existing.has(`${base}-${suffix}`)) return `${base}-${suffix}`;
+  }
+}
+
+const int = (value: string) => (/^\d+$/.test(value.trim()) ? Number(value.trim()) : Number.NaN);
+
+/** The token to save: a new literal, a cleared one, or the value the host already holds. */
+function nextToken(draft: Draft, existing: SettingsSecretValue | undefined): SettingsSecretValue {
+  if (draft.token.trim().length > 0) return draft.token.trim();
+  if (draft.clearToken) return "";
+  return existing ?? "";
+}
+
+function buildSsh(draft: Draft, id: string) {
+  return decodeSsh({
+    kind: "ssh",
+    id,
+    label: draft.label,
+    target: draft.target,
+    ...(draft.identityFile.trim() ? { identityFile: draft.identityFile } : {}),
+    ...(draft.port.trim() ? { port: int(draft.port) } : {}),
+  });
+}
+
+function buildEas(draft: Draft, id: string, existing: EasDeviceHostConfig | undefined) {
+  return decodeEas({
+    kind: "eas",
+    id,
+    label: draft.label,
+    ...(draft.appId.trim() ? { appId: draft.appId } : {}),
+    accessToken: nextToken(draft, existing?.accessToken),
+    maxSessionMinutes: int(draft.maxSessionMinutes),
+    idleMinutes: int(draft.idleMinutes),
+    maxConcurrentSessions: int(draft.maxConcurrentSessions),
+  });
+}
+
+function buildSimlock(draft: Draft, id: string, existing: SimlockDeviceHostConfig | undefined) {
+  return decodeSimlock({
+    kind: "simlock",
+    id,
+    label: draft.label,
+    gatewayUrl: draft.gatewayUrl,
+    agentToken: nextToken(draft, existing?.agentToken),
+    maxLeases: int(draft.maxLeases),
+    maxLeaseMinutes: int(draft.maxLeaseMinutes),
+  });
+}
+
+const DRAFT_PROBLEM: Record<HostKind, string> = {
+  ssh: msg("Give the host a name and an SSH target such as user@host or an SSH alias."),
+  eas: msg(
+    "Give the host a label and limits within the ranges shown. Idle minutes must be smaller than session minutes.",
+  ),
+  simlock: msg(
+    "Give the host a name, an http or https gateway URL and limits within the ranges shown.",
+  ),
+};
+
+/** Builds the settings patch that saves the draft, or null when the draft does not decode. */
+function draftPatch(draft: Draft, hosts: AgentsDeviceHosts): Option.Option<AgentsDeviceHostsPatch> {
+  const id = draft.originalId ?? newHostId(draft.kind, draft.label, allIds(hosts));
+  const replace = <T extends { readonly id: string }>(list: ReadonlyArray<T>, next: T) =>
+    list.some((host) => host.id === id)
+      ? list.map((host) => (host.id === id ? next : host))
+      : [...list, next];
+  switch (draft.kind) {
+    case "ssh":
+      return Option.map(buildSsh(draft, id), (host) => ({
+        deviceHosts: replace(hosts.ssh, host),
+      }));
+    case "eas":
+      return Option.map(
+        buildEas(
+          draft,
+          id,
+          hosts.eas.find((host) => host.id === id),
+        ),
+        (host) => ({ easDeviceHosts: replace(hosts.eas, host) }),
+      );
+    case "simlock":
+      return Option.map(
+        buildSimlock(
+          draft,
+          id,
+          hosts.simlock.find((host) => host.id === id),
+        ),
+        (host) => ({ simlockDeviceHosts: replace(hosts.simlock, host) }),
+      );
+  }
+}
+
+function draftFromHost(kind: HostKind, id: string, hosts: AgentsDeviceHosts): Draft | null {
+  if (kind === "ssh") {
+    const host = hosts.ssh.find((entry) => entry.id === id);
+    return host
+      ? {
+          ...EMPTY_DRAFT,
+          kind,
+          originalId: id,
+          label: host.label,
+          target: host.target,
+          identityFile: host.identityFile ?? "",
+          port: host.port === undefined ? "" : String(host.port),
+        }
+      : null;
+  }
+  if (kind === "eas") {
+    const host = hosts.eas.find((entry) => entry.id === id);
+    return host
+      ? {
+          ...EMPTY_DRAFT,
+          kind,
+          originalId: id,
+          label: host.label,
+          appId: host.appId ?? "",
+          maxConcurrentSessions: String(host.maxConcurrentSessions),
+          maxSessionMinutes: String(host.maxSessionMinutes),
+          idleMinutes: String(host.idleMinutes),
+        }
+      : null;
+  }
+  const host = hosts.simlock.find((entry) => entry.id === id);
+  return host
+    ? {
+        ...EMPTY_DRAFT,
+        kind,
+        originalId: id,
+        label: host.label,
+        gatewayUrl: host.gatewayUrl,
+        maxLeases: String(host.maxLeases),
+        maxLeaseMinutes: String(host.maxLeaseMinutes),
+      }
+    : null;
+}
+
+const hostsOf = (model: { readonly hosts: AsyncResult.AsyncResult<AgentsDeviceHosts, string> }) =>
+  AsyncResult.isSuccess(model.hosts) ? model.hosts.value : null;
+
+function tokenDescription(value: SettingsSecretValue | undefined, m: MFunctionType): string {
+  if (value === undefined || value === "") return m(msg("No token saved."));
+  if (isSecretReference(value)) {
+    return m(msg("Reads from secret provider {provider}.", { provider: value.provider }));
+  }
+  return m(msg("A token is saved. Leave this blank to keep it."));
+}
+
+const Field = (
+  h: H,
+  options: {
+    readonly field: DraftField;
+    readonly label: string;
+    readonly value: string;
+    readonly placeholder?: string;
+    readonly type?: string;
+  },
+) =>
+  h.label.class("block space-y-1.5 text-sm").children(
+    h.span.children(options.label),
+    Input(h, {
+      value: options.value,
+      onUpdate: (value) => DeviceSourcesMessage.ChangedDraftField({ field: options.field, value }),
+    })
+      .attr("type", options.type ?? "text")
+      .attr("spellcheck", "false")
+      .attr("placeholder", options.placeholder ?? ""),
+  );
+
+const CheckLine = (h: H, check: Check | undefined, m: MFunctionType) =>
+  check === undefined
+    ? null
+    : h.p
+        .attr("role", check.ok || check.pending ? "status" : "alert")
+        .class(
+          "text-xs [overflow-wrap:anywhere]",
+          check.pending
+            ? "text-muted-foreground"
+            : check.ok
+              ? "text-success-foreground"
+              : "text-destructive",
+        )
+        .children(
+          [check.message === "" ? null : m(check.message), check.detail]
+            .filter((part) => part !== null && part !== "")
+            .join(" · "),
+        );
+
+const DraftEditor = (
+  h: H,
+  draft: Draft,
+  hosts: AgentsDeviceHosts,
+  model: DeviceSourcesModel,
+  m: MFunctionType,
+) => {
+  const isNew = draft.originalId === null;
+  const title = m(
+    draft.kind === "ssh"
+      ? isNew
+        ? msg("Add device host")
+        : msg("Edit device host")
+      : draft.kind === "eas"
+        ? isNew
+          ? msg("Add Expo host")
+          : msg("Edit Expo host")
+        : isNew
+          ? msg("Add Simlock host")
+          : msg("Edit Simlock host"),
+  );
+  const valid = Option.isSome(draftPatch(draft, hosts));
+  const savedEas =
+    draft.kind === "eas" ? hosts.eas.find((host) => host.id === draft.originalId) : undefined;
+  const savedSimlock =
+    draft.kind === "simlock"
+      ? hosts.simlock.find((host) => host.id === draft.originalId)
+      : undefined;
+  const fields =
+    draft.kind === "ssh"
+      ? [
+          h.p
+            .class("text-xs text-muted-foreground")
+            .children(
+              m(msg("Connect from this environment. Hosts on the same machine are skipped.")),
+            ),
+          Field(h, { field: "label", label: m(msg("Name")), value: draft.label }),
+          Field(h, {
+            field: "target",
+            label: m(msg("SSH target")),
+            value: draft.target,
+            placeholder: m(msg("user@host or SSH alias")),
+          }),
+          h.div.class("grid grid-cols-2 gap-3").children(
+            Field(h, {
+              field: "identityFile",
+              label: m(msg("Identity file")),
+              value: draft.identityFile,
+              placeholder: m(msg("SSH config default")),
+            }),
+            Field(h, {
+              field: "port",
+              label: m(msg("Port")),
+              value: draft.port,
+              placeholder: m(msg("Default", { $context: "uses the default SSH port" })),
+              type: "number",
+            }),
+          ),
+          h.div.class("flex items-center gap-2").children(
+            Button(h, {
+              variant: "outline",
+              size: "compact",
+              disabled: model.checks["draft"]?.pending === true || !valid,
+              onPress: DeviceSourcesMessage.PressedTestDraft(),
+            }).children(m(msg("Test connection"))),
+          ),
+          CheckLine(h, model.checks["draft"], m),
+        ]
+      : draft.kind === "eas"
+        ? [
+            h.p
+              .class("text-xs text-muted-foreground")
+              .children(
+                m(
+                  msg(
+                    "The environment's server signs in to Expo and starts the sessions. Without a token here it uses EXPO_TOKEN, then its eas login.",
+                  ),
+                ),
+              ),
+            Field(h, { field: "label", label: m(msg("Name")), value: draft.label }),
+            Field(h, {
+              field: "token",
+              label: m(msg("Expo access token")),
+              value: draft.token,
+              placeholder: m(msg("Optional")),
+              type: "password",
+            }),
+            h.div.class("flex flex-wrap items-center gap-2 text-xs text-muted-foreground").children(
+              h.span.children(
+                draft.clearToken
+                  ? m(msg("The saved token will be cleared."))
+                  : tokenDescription(savedEas?.accessToken, m),
+              ),
+              savedEas && savedEas.accessToken !== "" && !draft.clearToken
+                ? Button(h, {
+                    variant: "ghost-muted",
+                    size: "micro",
+                    onPress: DeviceSourcesMessage.PressedClearToken(),
+                  }).children(m(msg("Clear access token")))
+                : null,
+            ),
+            h.div.class("flex items-center gap-2").children(
+              Button(h, {
+                variant: "outline",
+                size: "compact",
+                disabled: model.checks["draft"]?.pending === true,
+                onPress: DeviceSourcesMessage.PressedCheckEasAccount(),
+              }).children(m(msg("Check account"))),
+            ),
+            CheckLine(h, model.checks["draft"], m),
+            h.div.class("block space-y-1.5 text-sm").children(
+              h.span.children(m(msg("Expo project"))),
+              SettingsSelect(h, {
+                key: "eas-app",
+                label: m(msg("Expo project")),
+                width: "w-full",
+                value: draft.appId,
+                options: [
+                  { value: "", label: m(msg("From the thread's project")) },
+                  ...(model.easApps?.apps ?? []).map((app) => ({
+                    value: app.id,
+                    label: app.fullName,
+                  })),
+                  ...(draft.appId !== "" &&
+                  !model.easApps?.apps.some((app) => app.id === draft.appId)
+                    ? [{ value: draft.appId, label: draft.appId }]
+                    : []),
+                ],
+                onChange: (value) =>
+                  DeviceSourcesMessage.ChangedDraftField({ field: "appId", value }),
+              }),
+              h.span
+                .class("block text-xs text-muted-foreground")
+                .children(
+                  model.easApps === null
+                    ? m(msg("Check the Expo account before choosing a project."))
+                    : m(
+                        msg(
+                          "Sessions bill the project's Expo account. \"From the thread's project\" reads extra.eas.projectId from the project's app config.",
+                        ),
+                      ),
+                ),
+            ),
+            h.div.class("grid grid-cols-3 gap-3").children(
+              Field(h, {
+                field: "maxConcurrentSessions",
+                label: m(msg("Sessions at once")),
+                value: draft.maxConcurrentSessions,
+                type: "number",
+              }),
+              Field(h, {
+                field: "maxSessionMinutes",
+                label: m(msg("Session minutes")),
+                value: draft.maxSessionMinutes,
+                type: "number",
+              }),
+              Field(h, {
+                field: "idleMinutes",
+                label: m(msg("Idle minutes")),
+                value: draft.idleMinutes,
+                type: "number",
+              }),
+            ),
+            h.p
+              .class("text-xs text-muted-foreground")
+              .children(
+                m(
+                  msg(
+                    "Expo Simulators needs a paid Expo account. A session runs for up to 115 minutes and stops early when it is idle for the idle minutes, so idle minutes must be less than session minutes.",
+                  ),
+                ),
+                isNew
+                  ? ""
+                  : ` ${m(msg("Saving restarts this host and stops its running sessions."))}`,
+              ),
+          ]
+        : [
+            Field(h, { field: "label", label: m(msg("Name")), value: draft.label }),
+            Field(h, {
+              field: "gatewayUrl",
+              label: m(msg("Gateway URL")),
+              value: draft.gatewayUrl,
+              placeholder: "https://gateway.example.ts.net:4700",
+            }),
+            Field(h, {
+              field: "token",
+              label: m(msg("Agent token")),
+              value: draft.token,
+              placeholder: m(msg("Optional")),
+              type: "password",
+            }),
+            h.div.class("flex flex-wrap items-center gap-2 text-xs text-muted-foreground").children(
+              h.span.children(
+                draft.clearToken
+                  ? m(msg("The saved token will be cleared."))
+                  : tokenDescription(savedSimlock?.agentToken, m),
+              ),
+              savedSimlock && savedSimlock.agentToken !== "" && !draft.clearToken
+                ? Button(h, {
+                    variant: "ghost-muted",
+                    size: "micro",
+                    onPress: DeviceSourcesMessage.PressedClearToken(),
+                  }).children(m(msg("Clear agent token")))
+                : null,
+              Button(h, {
+                variant: "outline",
+                size: "compact",
+                disabled: model.checks["draft"]?.pending === true || draft.gatewayUrl.trim() === "",
+                onPress: DeviceSourcesMessage.PressedCheckSimlockToken(),
+              }).children(m(msg("Check token"))),
+            ),
+            CheckLine(h, model.checks["draft"], m),
+            h.p
+              .class("text-xs text-muted-foreground")
+              .children(
+                m(
+                  msg(
+                    "Leases, drives, and streams devices. Create one with simlock --gateway token create --role agent, or leave it blank to add it later. A blank token uses the machine's AGENT_DEVICE_DAEMON_AUTH_TOKEN when its AGENT_DEVICE_DAEMON_BASE_URL is this gateway.",
+                  ),
+                ),
+              ),
+            h.div.class("grid grid-cols-2 gap-3").children(
+              Field(h, {
+                field: "maxLeases",
+                label: m(msg("Devices at once")),
+                value: draft.maxLeases,
+                type: "number",
+              }),
+              Field(h, {
+                field: "maxLeaseMinutes",
+                label: m(msg("Lease minutes")),
+                value: draft.maxLeaseMinutes,
+                type: "number",
+              }),
+            ),
+            h.p
+              .class("text-xs text-muted-foreground")
+              .children(
+                isNew
+                  ? m(msg("A lease ends after the lease minutes even while in use."))
+                  : m(
+                      msg(
+                        "A lease ends after the lease minutes even while in use. Saving restarts this host, which releases its devices.",
+                      ),
+                    ),
+              ),
+          ];
+  return Dialog.Root(h, {
+    key: "device-host-editor",
+    props: { open: true },
+    onEmit: Dialog.events(h, {
+      onClose: () => (model.busy ? undefined : DeviceSourcesMessage.PressedCancelDraft()),
+    }),
+    view: (dialog) =>
+      Dialog.Content(h, dialog, {
+        showClose: !model.busy,
+        resolve: m,
+        children: [
+          Dialog.Header(h).children(Dialog.Title(h, dialog).children(title)),
+          Dialog.Panel(h).children(
+            ...fields,
+            draft.attempted && !valid
+              ? h.p
+                  .attr("role", "alert")
+                  .class("text-xs text-destructive")
+                  .children(m(DRAFT_PROBLEM[draft.kind]))
+              : null,
+          ),
+          Dialog.Footer(h).children(
+            Button(h, {
+              variant: "outline",
+              disabled: model.busy,
+              onPress: DeviceSourcesMessage.PressedCancelDraft(),
+            }).children(m(msg("Cancel"))),
+            Button(h, {
+              disabled: model.busy,
+              onPress: DeviceSourcesMessage.PressedSaveDraft(),
+            }).children(model.busy ? m(msg("Saving…")) : m(msg("Save host"))),
+          ),
+        ],
+      }),
+  });
+};
+
+interface SourceRow {
+  readonly key: string;
+  readonly kind: HostKind | "local";
+  /** The small uppercase tag after the title, as apps/web's rows. */
+  readonly tag: string | null;
+  readonly id: string;
+  readonly title: string;
+  readonly description: string;
+}
+
+function sourceRows(
+  hosts: AgentsDeviceHosts,
+  state: AgentsDeviceState | null,
+  m: MFunctionType,
+): ReadonlyArray<SourceRow> {
+  const local = state?.hosts.find((host) => host.kind === "local");
+  return [
+    {
+      key: "local",
+      kind: "local",
+      tag: null,
+      id: local?.id ?? "local",
+      title: m(msg("Local simulators")),
+      description: m(msg("Simulators and emulators installed on this environment's machine.")),
+    },
+    ...hosts.ssh.map((host) => ({
+      key: `ssh:${host.id}`,
+      kind: "ssh" as const,
+      tag: "SSH",
+      id: host.id,
+      title: host.label,
+      description: host.target,
+    })),
+    ...hosts.eas.map((host) => ({
+      key: `eas:${host.id}`,
+      kind: "eas" as const,
+      tag: "Expo",
+      id: host.id,
+      title: host.label,
+      description: m(
+        msg(
+          "Up to {sessions, plural, one {{sessions} session} other {{sessions} sessions}} at once, each stopped after {maxMinutes} min or {idleMinutes} idle min",
+          {
+            sessions: host.maxConcurrentSessions,
+            maxMinutes: host.maxSessionMinutes,
+            idleMinutes: host.idleMinutes,
+          },
+        ),
+      ),
+    })),
+    ...hosts.simlock.map((host) => ({
+      key: `simlock:${host.id}`,
+      kind: "simlock" as const,
+      tag: "Simlock",
+      id: host.id,
+      title: host.label,
+      description: `${host.gatewayUrl.replace(/^https?:\/\//, "")} · ${m(
+        msg(
+          "{count, plural, one {Up to {count} device at once, each released after {minutes} min} other {Up to {count} devices at once, each released after {minutes} min}}",
+          { count: host.maxLeases, minutes: host.maxLeaseMinutes },
+        ),
+      )}`,
+    })),
+  ];
+}
+
+// apps/web's AppleIcon and AndroidIcon (components/Icons.tsx), filled glyphs lucide lacks.
+const PLATFORM_ICONS: Record<
+  string,
+  { readonly label: string; readonly paths: ReadonlyArray<string> }
+> = {
+  ios: {
+    label: "iOS",
+    paths: [
+      "M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701",
+    ],
+  },
+  android: {
+    label: "Android",
+    paths: [
+      "M5 10a7 7 0 0 1 14 0H5Zm4-4a.8.8 0 1 0 0 1.6A.8.8 0 0 0 9 6Zm6 0a.8.8 0 1 0 0 1.6A.8.8 0 0 0 15 6Z",
+      "M5 11h14v7a2 2 0 0 1-2 2v2a1.5 1.5 0 0 1-3 0v-2h-4v2a1.5 1.5 0 0 1-3 0v-2a2 2 0 0 1-2-2v-7Z",
+      "M1 12.5a1.5 1.5 0 0 1 3 0v5a1.5 1.5 0 0 1-3 0Z",
+      "M20 12.5a1.5 1.5 0 0 1 3 0v5a1.5 1.5 0 0 1-3 0Z",
+    ],
+  },
+};
+
+const PlatformIcon = (h: H, platform: string, source: string, m: MFunctionType) => {
+  const icon = PLATFORM_ICONS[platform];
+  if (icon === undefined) return null;
+  return h.span
+    .key(platform)
+    .attr("role", "img")
+    .attr("aria-label", m(msg("{source}: {platform} available", { source, platform: icon.label })))
+    .class("relative grid size-6 shrink-0 place-items-center rounded-md text-foreground")
+    .children(
+      h
+        .el("svg")
+        .attrs({ viewBox: "0 0 24 24", fill: "currentColor", "aria-hidden": "true" })
+        .attr("class", platform === "ios" ? "size-3.5 -translate-y-px" : "size-3.5")
+        .children(icon.paths.map((d, index) => h.el("path").key(String(index)).attrs({ d }))),
+    );
+};
+
+/** apps/web's hostStatus: nothing while ready, a spinner while starting, the failure otherwise. */
+function rowStatus(
+  status: AgentsDeviceState["hosts"][number] | undefined,
+  state: AgentsDeviceState | null,
+  m: MFunctionType,
+): {
+  readonly tone: "pending" | "error";
+  readonly label: string;
+  readonly detail: string | null;
+} | null {
+  if (state === null) return { tone: "pending", label: m(msg("Loading")), detail: null };
+  switch (status?.status) {
+    case "installing":
+    case "starting":
+      return { tone: "pending", label: m(msg("Starting")), detail: status.detail };
+    case "failed":
+      return {
+        tone: "error",
+        label: m(msg("Failed", { $context: "device host status" })),
+        detail: status.detail,
+      };
+    default:
+      return null;
+  }
+}
+
+const RowActions = (h: H, row: SourceRow, model: DeviceSourcesModel, m: MFunctionType) => {
+  const disabled = model.busy || model.draft !== null;
+  const items = [
+    ...(row.kind === "ssh" ? [{ value: "test", label: m(msg("Test connection")) }] : []),
+    { value: "remove", label: m(msg("Remove", { $context: "verb, removes a device source" })) },
+  ];
+  return h.div.class("flex shrink-0 items-center gap-1").children(
+    Button(h, {
+      variant: "outline",
+      size: "sm",
+      disabled,
+      onPress: DeviceSourcesMessage.PressedEditHost({ kind: row.kind as HostKind, id: row.id }),
+    })
+      .attr("aria-label", m(msg("Edit {name}", { name: row.title })))
+      .children(m(msg("Edit"))),
+    Menu.Root(h, {
+      key: `row-menu-${row.key}`,
+      props: { open: model.menu === row.key, items, side: "bottom", align: "end" },
+      onEmit: Menu.events(h, {
+        onOpen: () => DeviceSourcesMessage.RequestedOpenMenu({ menu: row.key }),
+        onClose: () => DeviceSourcesMessage.RequestedCloseMenu(),
+        onPick: (value) => DeviceSourcesMessage.PickedMenuItem({ menu: row.key, value }),
+      }),
+      view: (menu) =>
+        h.div.class("contents").children(
+          Button(h, {
+            variant: "ghost-muted",
+            size: "icon-sm",
+            disabled,
+            element: menu.trigger({ element: h.button }),
+          })
+            .attr("aria-label", m(msg("More")))
+            .children(LucideIcon(h, EllipsisVertical)),
+          Menu.Popup(h, menu).children(
+            items.map((item) =>
+              Menu.Item(h, menu, {
+                value: item.value,
+                variant: item.value === "remove" ? "destructive" : "default",
+              })
+                .key(item.value)
+                .children(item.label),
+            ),
+          ),
+        ),
+    }),
+  );
+};
+
+/** apps/web's DeviceSourceRow. */
+const HostRow = (
+  h: H,
+  row: SourceRow,
+  state: AgentsDeviceState | null,
+  model: DeviceSourcesModel,
+  devicesEnabled: boolean,
+  m: MFunctionType,
+) => {
+  const host = state?.hosts.find((entry) => entry.id === row.id);
+  const status = devicesEnabled ? rowStatus(host, state, m) : null;
+  const check = model.checks[row.id];
+  return h.div
+    .key(row.key)
+    .class("flex items-center gap-3 border-t border-border/60 px-3 py-3 first:border-t-0 sm:px-4")
+    .children(
+      h.div.class("min-w-0 flex-1").children(
+        h.div
+          .class("flex min-w-0 items-center gap-1.5")
+          .children(
+            h.p.class("truncate text-sm font-medium").children(row.title),
+            row.tag
+              ? h.span
+                  .class(
+                    "shrink-0 rounded border border-border px-1 text-3xs uppercase tracking-wide text-muted-foreground",
+                  )
+                  .children(row.tag)
+              : null,
+          ),
+        h.p.class("truncate text-xs text-muted-foreground").children(row.description),
+        status?.tone === "error"
+          ? h.p
+              .attr("role", "status")
+              .class("mt-1 flex flex-wrap items-center gap-1.5 text-xs text-destructive")
+              .children(
+                h.span.class("min-w-0 break-words").children(status.detail ?? status.label),
+                row.kind === "local"
+                  ? h.button
+                      .attr("type", "button")
+                      .class(inlineButtonClass())
+                      .on("click", DeviceSourcesMessage.PressedRetryHost({ id: row.id }))
+                      .children(m(msg("Refresh")))
+                  : h.button
+                      .attr("type", "button")
+                      .class(inlineButtonClass())
+                      .on("click", DeviceSourcesMessage.PressedRetryHost({ id: row.id }))
+                      .children(m(msg("Retry"))),
+              )
+          : null,
+        check === undefined
+          ? null
+          : h.p
+              .attr("role", check.ok || check.pending ? "status" : "alert")
+              .class(
+                "mt-1 text-xs [overflow-wrap:anywhere]",
+                check.pending
+                  ? "text-muted-foreground"
+                  : check.ok
+                    ? "text-success-foreground"
+                    : "text-destructive",
+              )
+              .children(
+                [check.message === "" ? null : m(check.message), check.detail]
+                  .filter((part) => part !== null && part !== "")
+                  .join(" · "),
+              ),
+      ),
+      status?.tone === "pending"
+        ? h.span
+            .attr("role", "status")
+            .class("flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground")
+            .children(Spinner(h, { size: 12, resolve: m }), status.label)
+        : h.div
+            .class("flex shrink-0 items-center gap-0.5")
+            .children(
+              devicesEnabled && host
+                ? host.platforms.map((platform) => PlatformIcon(h, platform, row.title, m))
+                : [],
+            ),
+      row.kind === "local" ? null : RowActions(h, row, model, m),
+    );
+};
+
+const save = (patch: Parameters<typeof SaveDeviceHosts.make>[0]["patch"]) =>
+  SaveDeviceHosts.make({ patch }).pipe(
+    Command.map((error) => DeviceSourcesMessage.CompletedSaveHosts({ error })),
+  );
+
+const withoutDraftCheck = (checks: { readonly [key: string]: Check }) =>
+  Object.fromEntries(Object.entries(checks).filter(([key]) => key !== "draft"));
+
+const evolveDraft = (draft: Draft | null, update: Partial<Draft>) =>
+  draft === null ? null : { ...draft, ...update };
+
+/** The SSH, Expo and Simlock host lists from apps/web's DeviceSourcesSettings. */
+export const AgentsDeviceSources = Html.component({
+  name: "AgentsDeviceSources",
+  props: Schema.Struct({
+    environmentId: Schema.NullOr(EnvironmentId),
+    devicesEnabled: Schema.Boolean,
+  }),
+  model: DeviceSourcesModel,
+  message: DeviceSourcesMessage,
+  reads: { i18n: I18n },
+  queries: {
+    hosts: {
+      query: GetAgentsDeviceHosts,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+    },
+    devices: {
+      query: GetAgentsDevices,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+    },
+  },
+})
+  .make({
+    init: () => ({
+      menu: null,
+      draft: null,
+      removing: null,
+      checks: {},
+      easApps: null,
+      busy: false,
+      error: null,
+    }),
+    update: {
+      RequestedOpenMenu: ($, { menu }) => $.evolve({ menu }),
+      RequestedCloseMenu: ($) => $.evolve({ menu: null }),
+      PickedMenuItem: ($, { menu, value }) => {
+        const closed = $.evolve({ menu: null });
+        if (menu === "add") {
+          const kind = HostKind.literals.find((candidate) => candidate === value);
+          return kind === undefined
+            ? closed
+            : closed.evolve({
+                // oxlint-disable-next-line t3code/no-untranslated-copy -- the product name seeds the host name
+                draft: { ...EMPTY_DRAFT, kind, label: kind === "eas" ? "Expo Simulators" : "" },
+                removing: null,
+                easApps: null,
+                checks: withoutDraftCheck,
+              });
+        }
+        const hosts = hostsOf($.queries);
+        const [kindText, ...idParts] = menu.split(":");
+        const kind = HostKind.literals.find((candidate) => candidate === kindText);
+        const id = idParts.join(":");
+        if (hosts === null || kind === undefined) return closed;
+        if (value === "test") {
+          const host = hosts.ssh.find((entry) => entry.id === id);
+          return host
+            ? closed
+                .evolve({
+                  checks: (checks) => ({
+                    ...checks,
+                    [id]: {
+                      ok: false,
+                      pending: true,
+                      message: msg("Testing connection"),
+                      detail: null,
+                    },
+                  }),
+                })
+                .run(
+                  TestSshDeviceHost.make({ host }).pipe(
+                    Command.map((outcome) =>
+                      DeviceSourcesMessage.CompletedTest({ key: id, ...outcome }),
+                    ),
+                  ),
+                )
+            : closed;
+        }
+        const keep = <T extends { readonly id: string }>(list: ReadonlyArray<T>) =>
+          list.filter((host) => host.id !== id);
+        return closed
+          .evolve({ busy: true, error: null })
+          .run(
+            save(
+              kind === "ssh"
+                ? { deviceHosts: keep(hosts.ssh) }
+                : kind === "eas"
+                  ? { easDeviceHosts: keep(hosts.eas) }
+                  : { simlockDeviceHosts: keep(hosts.simlock) },
+            ),
+          );
+      },
+      PressedAddHost: ($, { kind }) =>
+        $.evolve({
+          // oxlint-disable-next-line t3code/no-untranslated-copy -- the product name seeds the host name
+          draft: { ...EMPTY_DRAFT, kind, label: kind === "eas" ? "Expo Simulators" : "" },
+          removing: null,
+          easApps: null,
+          checks: withoutDraftCheck,
+        }),
+      PressedEditHost: ($, { kind, id }) => {
+        const hosts = hostsOf($.queries);
+        const draft = hosts ? draftFromHost(kind, id, hosts) : null;
+        return draft
+          ? $.evolve({ draft, removing: null, easApps: null, checks: withoutDraftCheck })
+          : $.model;
+      },
+      ChangedDraftField: ($, { field, value }) =>
+        $.evolve({ draft: (draft) => evolveDraft(draft, { [field]: value }) }),
+      PressedClearToken: ($) =>
+        $.evolve({ draft: (draft) => evolveDraft(draft, { clearToken: true, token: "" }) }),
+      PressedCancelDraft: ($) => $.evolve({ draft: null }),
+      PressedSaveDraft: ($) => {
+        const draft = $.model.draft;
+        const hosts = hostsOf($.queries);
+        if (draft === null || hosts === null || $.model.busy) return $.model;
+        const patch = draftPatch(draft, hosts);
+        return Option.isNone(patch)
+          ? $.evolve({ draft: { ...draft, attempted: true } })
+          : $.evolve({ busy: true, error: null }).run(save(patch.value));
+      },
+      CompletedSaveHosts: ($, { error }) =>
+        error === null
+          ? $.evolve({ busy: false, draft: null, removing: null })
+          : $.evolve({ busy: false, error }),
+      PressedRemoveHost: ($, { kind, id }) => $.evolve({ removing: { kind, id } }),
+      PressedCancelRemove: ($) => $.evolve({ removing: null }),
+      PressedConfirmRemove: ($) => {
+        const removing = $.model.removing;
+        const hosts = hostsOf($.queries);
+        if (removing === null || hosts === null) return $.model;
+        const keep = <T extends { readonly id: string }>(list: ReadonlyArray<T>) =>
+          list.filter((host) => host.id !== removing.id);
+        return $.evolve({ busy: true, error: null }).run(
+          save(
+            removing.kind === "ssh"
+              ? { deviceHosts: keep(hosts.ssh) }
+              : removing.kind === "eas"
+                ? { easDeviceHosts: keep(hosts.eas) }
+                : { simlockDeviceHosts: keep(hosts.simlock) },
+          ),
+        );
+      },
+      PressedTestDraft: ($) => {
+        const draft = $.model.draft;
+        if (draft === null) return $.model;
+        const host = buildSsh(draft, draft.originalId ?? "draft");
+        return Option.isNone(host)
+          ? $.evolve({ draft: { ...draft, attempted: true } })
+          : $.evolve({
+              checks: (checks) => ({
+                ...checks,
+                draft: { ok: false, pending: true, message: msg("Checking…"), detail: null },
+              }),
+            }).run(
+              TestSshDeviceHost.make({ host: host.value }).pipe(
+                Command.map((outcome) =>
+                  DeviceSourcesMessage.CompletedTest({ key: "draft", ...outcome }),
+                ),
+              ),
+            );
+      },
+      PressedTestHost: ($, { id }) => {
+        const host = hostsOf($.queries)?.ssh.find((entry) => entry.id === id);
+        return host
+          ? $.evolve({
+              checks: (checks) => ({
+                ...checks,
+                [id]: {
+                  ok: false,
+                  pending: true,
+                  message: msg("Testing connection"),
+                  detail: null,
+                },
+              }),
+            }).run(
+              TestSshDeviceHost.make({ host }).pipe(
+                Command.map((outcome) =>
+                  DeviceSourcesMessage.CompletedTest({ key: id, ...outcome }),
+                ),
+              ),
+            )
+          : $.model;
+      },
+      CompletedTest: ($, { key, ok, hubInstalled, detail }) =>
+        $.evolve({
+          checks: (checks) => ({
+            ...checks,
+            [key]: {
+              ok,
+              pending: false,
+              message: !ok
+                ? detail === null
+                  ? msg("Can't connect")
+                  : ""
+                : hubInstalled || detail !== null
+                  ? msg("Connected")
+                  : msg("Connected · the device hub installs on first use"),
+              detail,
+            },
+          }),
+        }),
+      PressedCheckEasAccount: ($) => {
+        const draft = $.model.draft;
+        if (draft === null) return $.model;
+        const token = draft.token.trim();
+        return $.evolve({
+          checks: (checks) => ({
+            ...checks,
+            draft: {
+              ok: false,
+              pending: true,
+              message: msg("Checking the Expo account…"),
+              detail: null,
+            },
+          }),
+        }).run(
+          CheckEasAccount.make({
+            hostId: token.length === 0 && !draft.clearToken ? draft.originalId : null,
+            accessToken: token.length > 0 ? token : null,
+          }).pipe(
+            Command.map(({ account, error }) =>
+              DeviceSourcesMessage.CompletedCheckEasAccount({ account, error }),
+            ),
+          ),
+        );
+      },
+      CompletedCheckEasAccount: ($, { account, error }) =>
+        $.evolve({
+          easApps: account,
+          checks: (checks) => ({
+            ...checks,
+            draft:
+              account === null
+                ? error === null
+                  ? {
+                      ok: false,
+                      pending: false,
+                      message: msg("Could not check the Expo account"),
+                      detail: null,
+                    }
+                  : { ok: false, pending: false, message: "", detail: error }
+                : {
+                    ok: true,
+                    pending: false,
+                    message: msg("Signed in as {account}.", { account: account.signedInAs }),
+                    detail: null,
+                  },
+          }),
+        }),
+      PressedCheckSimlockToken: ($) => {
+        const draft = $.model.draft;
+        if (draft === null) return $.model;
+        const token = draft.token.trim();
+        return $.evolve({
+          checks: (checks) => ({
+            ...checks,
+            draft: { ok: false, pending: true, message: msg("Checking…"), detail: null },
+          }),
+        }).run(
+          CheckSimlockIdentity.make({
+            gatewayUrl: draft.gatewayUrl.trim(),
+            hostId: token.length === 0 && !draft.clearToken ? draft.originalId : null,
+            agentToken: token.length > 0 ? token : null,
+          }).pipe(
+            Command.map(({ identity, error }) =>
+              DeviceSourcesMessage.CompletedCheckSimlockToken(
+                identity === null
+                  ? error === null
+                    ? { ok: false, message: msg("Could not check the agent token"), detail: null }
+                    : { ok: false, message: "", detail: error }
+                  : {
+                      ok: true,
+                      detail: null,
+                      message:
+                        identity.tokenSource === "env"
+                          ? msg("Using this machine's agent-device token ({signedInAs}).", {
+                              signedInAs: identity.signedInAs,
+                            })
+                          : msg("Accepted as {signedInAs}.", { signedInAs: identity.signedInAs }),
+                    },
+              ),
+            ),
+          ),
+        );
+      },
+      CompletedCheckSimlockToken: ($, { ok, message, detail }) =>
+        $.evolve({
+          checks: (checks) => ({ ...checks, draft: { ok, pending: false, message, detail } }),
+        }),
+      PressedRetryHost: ($, { id }) =>
+        $.run(
+          RetryDeviceHost.make({ hostId: id }).pipe(
+            Command.map((error) => DeviceSourcesMessage.CompletedRetryHost({ error })),
+          ),
+        ),
+      CompletedRetryHost: ($, { error }) => $.evolve({ error }),
+      DismissedError: ($) => $.evolve({ error: null }),
+    },
+    view: (h, model) => {
+      const m = messagesFor(h.reads.i18n.locale);
+      return AsyncResult.match(h.queries.hosts, {
+        onInitial: () =>
+          Settings.Section(h, {
+            id: "device-sources",
+            title: m(msg("Device sources")),
+            children: [Settings.Note(h).children(m(msg("Loading device sources…")))],
+          }),
+        onFailure: () =>
+          Settings.Section(h, {
+            id: "device-sources",
+            title: m(msg("Device sources")),
+            children: [
+              Settings.Note(h).children(m(msg("Connect an environment to manage device sources."))),
+            ],
+          }),
+        onSuccess: ({ value: hosts }) => {
+          const state = AsyncResult.isSuccess(h.queries.devices) ? h.queries.devices.value : null;
+          const addItems = [
+            { value: "ssh", label: m(msg("Machine over SSH")) },
+            ...(hosts.supportsEas ? [{ value: "eas", label: m(msg("Expo Simulators")) }] : []),
+            ...(hosts.supportsSimlock && hosts.simlockEnabled
+              ? [{ value: "simlock", label: m(msg("Simlock pool (alpha)")) }]
+              : []),
+          ];
+          const addMenu = Menu.Root(h, {
+            key: "add-source",
+            props: { open: model.menu === "add", items: addItems, side: "bottom", align: "end" },
+            onEmit: Menu.events(h, {
+              onOpen: () => DeviceSourcesMessage.RequestedOpenMenu({ menu: "add" }),
+              onClose: () => DeviceSourcesMessage.RequestedCloseMenu(),
+              onPick: (value) => DeviceSourcesMessage.PickedMenuItem({ menu: "add", value }),
+            }),
+            view: (menu) =>
+              h.div.class("contents").children(
+                Button(h, {
+                  variant: "outline",
+                  size: "sm",
+                  disabled: model.busy || model.draft !== null,
+                  element: menu.trigger({ element: h.button }),
+                }).children(
+                  LucideIcon(h, Plus, { size: 14 }),
+                  m(msg("Add source")),
+                  LucideIcon(h, ChevronDown, { size: 14 }),
+                ),
+                Menu.Popup(h, menu).children(
+                  addItems.map((item) =>
+                    Menu.Item(h, menu, { value: item.value }).key(item.value).children(item.label),
+                  ),
+                ),
+              ),
+          });
+          return h.div.class("space-y-2").children(
+            Settings.Section(h, {
+              id: "device-sources",
+              title: m(msg("Device sources")),
+              headerAction: addMenu,
+              children: sourceRows(hosts, state, m).map((row) =>
+                HostRow(h, row, state, model, h.props.devicesEnabled, m),
+              ),
+            }),
+            model.draft === null ? null : DraftEditor(h, model.draft, hosts, model, m),
+            model.error === null
+              ? null
+              : AgentsBanner(h, {
+                  tone: "error",
+                  text: model.error,
+                  onDismiss: DeviceSourcesMessage.DismissedError(),
+                }),
+          );
+        },
+      });
+    },
+  })
+  .pipe(
+    Component.provide([
+      GetAgentsDeviceHosts.layer,
+      GetAgentsDevices.layer,
+      SaveDeviceHosts.layer,
+      TestSshDeviceHost.layer,
+      CheckEasAccount.layer,
+      CheckSimlockIdentity.layer,
+      RetryDeviceHost.layer,
+    ]),
+  );

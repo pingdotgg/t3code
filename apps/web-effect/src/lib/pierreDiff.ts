@@ -1,0 +1,630 @@
+import { Component, Mount } from "@effect/ui";
+import type { DiffsTheme, File, FileDiff, FileDiffMetadata } from "@pierre/diffs";
+import * as Effect from "effect/Effect";
+import * as FiberSet from "effect/FiberSet";
+import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import { msg } from "gt-i18n";
+
+import { messagesFor } from "../i18n/messages.ts";
+import * as FilesApi from "../services/FilesApi.ts";
+
+// apps/web's t3-light: pierre-light with each syntax colour darkened until it reads on the
+// darkest light code surface (a changed word on a deleted line).
+const READABLE_LIGHT_THEME = "t3-light";
+export const DIFF_THEMES = { dark: "pierre-dark", light: READABLE_LIGHT_THEME } as const;
+// apps/web's PREFERRED_HIGHLIGHTER: one highlighter type per page, and t3-light is a Highlights
+// (Zed) theme that Shiki can't load.
+export const PREFERRED_HIGHLIGHTER = "highlights" as const;
+const DARKEST_SURFACE_LUMINANCE = 0.69;
+// Pairs that differ only in lightness would merge at one floor, so the darker one goes further.
+const FURTHER_COLORS = new Set(["#1ca1c7", "#636363", "#1a85d4"]);
+
+const channelLuminance = (channel: number) => {
+  const value = channel / 255;
+  return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+};
+
+const contrastOnLightCode = ([r, g, b]: ReadonlyArray<number>) =>
+  (DARKEST_SURFACE_LUMINANCE + 0.05) /
+  (0.2126 * channelLuminance(r!) +
+    0.7152 * channelLuminance(g!) +
+    0.0722 * channelLuminance(b!) +
+    0.05);
+
+const readableSyntaxColor = (color: string) => {
+  const match = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(color);
+  if (!match) return color;
+  const minContrast = FURTHER_COLORS.has(color.toLowerCase()) ? 6 : 4.5;
+  let rgb = [0, 2, 4].map((start) => Number.parseInt(match[1]!.slice(start, start + 2), 16));
+  if (contrastOnLightCode(rgb) >= minContrast) return color;
+  while (contrastOnLightCode(rgb) < minContrast) {
+    rgb = rgb.map((channel) => Math.floor(channel * 0.96));
+  }
+  return `#${rgb.map((channel) => channel.toString(16).padStart(2, "0")).join("")}${match[2] ?? ""}`;
+};
+
+type ZedTheme = NonNullable<DiffsTheme["zed"]>;
+
+const withReadableSyntax = (theme: ZedTheme): ZedTheme => ({
+  ...theme,
+  name: READABLE_LIGHT_THEME,
+  style: {
+    ...theme.style,
+    syntax: Object.fromEntries(
+      Object.entries(theme.style.syntax ?? {}).map(([scope, style]) => [
+        scope,
+        typeof style === "string"
+          ? readableSyntaxColor(style)
+          : style.color
+            ? { ...style, color: readableSyntaxColor(style.color) }
+            : style,
+      ]),
+    ),
+  },
+});
+
+type Diffs = typeof import("@pierre/diffs");
+let diffsModule: Promise<Diffs> | undefined;
+
+// Pierre is a third of the startup bundle and a thread paints without it, so each view loads it
+// on mount.
+const loadDiffs = Effect.promise(
+  () =>
+    (diffsModule ??= import("@pierre/diffs").then((diffs) => {
+      diffs.registerCustomTheme(
+        READABLE_LIGHT_THEME,
+        (): Promise<ZedTheme> =>
+          Promise.resolve(diffs.getResolvedOrResolveTheme("pierre-light", "highlights")).then(
+            (base) => {
+              if (!base.zed) throw new Error("pierre-light has no Highlights palette");
+              return withReadableSyntax(base.zed);
+            },
+          ),
+        "zed",
+      );
+      return diffs;
+    })),
+);
+
+function normalizePatch(fileName: string, rawDiff: string): string {
+  const trimmed = rawDiff.trim();
+  if (trimmed.length === 0) return "";
+  if (trimmed.startsWith("diff --git ") || trimmed.startsWith("--- ")) {
+    return rawDiff;
+  }
+  if (trimmed.startsWith("@@ ")) {
+    const quotedOld = JSON.stringify(`a/${fileName}`);
+    const quotedNew = JSON.stringify(`b/${fileName}`);
+    return `diff --git ${quotedOld} ${quotedNew}\n--- ${quotedOld}\n+++ ${quotedNew}\n${trimmed}\n`;
+  }
+  return rawDiff;
+}
+
+function buildFileDiffMetadata(
+  { parsePatchFiles, parseDiffFromFile }: Diffs,
+  input: {
+    readonly fileName: string;
+    readonly diffStr: string;
+    readonly oldStr: string;
+    readonly newStr: string;
+  },
+): FileDiffMetadata | null {
+  const normalized = normalizePatch(input.fileName, input.diffStr);
+  if (normalized.trim().length > 0) {
+    try {
+      const patches = parsePatchFiles(normalized);
+      const first = patches[0]?.files[0];
+      if (first) return first;
+    } catch {
+      // Fall through to oldStr/newStr diffing if patch parsing fails.
+    }
+  }
+  if (input.oldStr.length > 0 || input.newStr.length > 0) {
+    try {
+      return parseDiffFromFile(
+        { name: input.fileName, contents: input.oldStr },
+        { name: input.fileName, contents: input.newStr },
+      );
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export const MountPierreDiff = Mount.make(
+  "PierreDiff",
+  {
+    args: {
+      fileName: Schema.String,
+      diffStr: Schema.String,
+      oldStr: Schema.String,
+      newStr: Schema.String,
+      theme: Schema.Literals(["dark", "light"]),
+      diffStyle: Schema.Literals(["unified", "split"]),
+      /** The translated empty-state text; English when the caller has no locale. */
+      emptyLabel: Schema.optionalKey(Schema.String),
+    },
+  },
+  (node: HTMLDivElement, _initial, changes) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const diffs = yield* loadDiffs;
+        let activeInstance: FileDiff<undefined> | null = null;
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            activeInstance?.cleanUp();
+            activeInstance = null;
+          }),
+        );
+
+        yield* Stream.runForEach(changes, (args) =>
+          Effect.sync(() => {
+            if (typeof window === "undefined" || !("innerHTML" in node)) return;
+            activeInstance?.cleanUp();
+            activeInstance = null;
+            node.innerHTML = "";
+
+            const fileDiff = buildFileDiffMetadata(diffs, args);
+            if (!fileDiff) {
+              const empty = document.createElement("div");
+              empty.className = "p-3 font-mono text-xs opacity-60";
+              empty.textContent =
+                args.emptyLabel ??
+                messagesFor(undefined)(msg("No diff content available for this file."));
+              node.appendChild(empty);
+              return;
+            }
+
+            const instance = new diffs.FileDiff({
+              theme: DIFF_THEMES,
+              themeType: args.theme,
+              diffStyle: args.diffStyle,
+              disableFileHeader: true,
+              overflow: "scroll",
+              preferredHighlighter: PREFERRED_HIGHLIGHTER,
+              unsafeCSS: DIFF_SURFACE_CSS,
+            });
+            activeInstance = instance;
+            instance.render({
+              fileDiff,
+              containerWrapper: node,
+            });
+          }),
+        );
+
+        return Component.noop;
+      }),
+    ),
+);
+
+export const DiffContentsSource = Schema.Struct({
+  cwd: Schema.String,
+  source: Schema.Literals(["working-tree", "branch-range", "commit"]),
+  changeType: Schema.String,
+  baseRef: Schema.NullOr(Schema.String),
+  headRef: Schema.NullOr(Schema.String),
+  oldPath: Schema.String,
+  newPath: Schema.String,
+});
+export type DiffContentsSource = typeof DiffContentsSource.Type;
+
+export const PierreLineRange = Schema.Struct({
+  start: Schema.Number,
+  end: Schema.Number,
+  side: Schema.Literals(["additions", "deletions"]),
+});
+export type PierreLineRange = typeof PierreLineRange.Type;
+
+// apps/web's DIFF_SURFACE_THEME_UNSAFE_CSS and the review view's separator rules: Pierre renders
+// in a shadow root, so the app's code surface and diff colours reach it only through unsafeCSS.
+// Every Pierre view (panel, file, the thread's inline diffs) takes it, as apps/web's do.
+export const DIFF_SURFACE_CSS = `
+[data-diffs-header],
+[data-diff],
+[data-file],
+[data-error-wrapper],
+[data-virtualizer-buffer] {
+  --diffs-header-font-family: var(--font-sans) !important;
+  --diffs-font-family: var(--font-mono) !important;
+  --diffs-bg: var(--code-background) !important;
+  --diffs-light-bg: var(--code-background) !important;
+  --diffs-dark-bg: var(--code-background) !important;
+  --diffs-token-light-bg: transparent;
+  --diffs-token-dark-bg: transparent;
+  --diffs-bg-context-override: color-mix(in srgb, var(--code-background) 97%, var(--code-foreground));
+  --diffs-bg-hover-override: color-mix(in srgb, var(--code-background) 94%, var(--code-foreground));
+  --diffs-bg-separator-override: color-mix(in srgb, var(--code-background) 95%, var(--code-foreground));
+  --diffs-bg-buffer-override: color-mix(in srgb, var(--code-background) 90%, var(--code-foreground));
+  --diffs-bg-addition-override: light-dark(
+    color-mix(in srgb, var(--code-background) calc(50% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-addition)),
+    color-mix(in srgb, var(--code-background) calc(70% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-addition))
+  );
+  --diffs-bg-addition-number-override: light-dark(
+    color-mix(in srgb, var(--code-background) calc(35% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-addition)),
+    color-mix(in srgb, var(--code-background) calc(60% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-addition))
+  );
+  --diffs-bg-addition-hover-override: color-mix(in srgb, var(--code-background) 85%, var(--diff-addition));
+  --diffs-bg-addition-emphasis: light-dark(
+    rgb(from var(--diffs-addition-base) r g b / 15%),
+    rgb(from var(--diffs-addition-base) r g b / calc(20% + var(--appearance-contrast-boost, 0%) / 4))
+  );
+  --diffs-bg-deletion-override: light-dark(
+    color-mix(in srgb, var(--code-background) calc(50% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-deletion)),
+    color-mix(in srgb, var(--code-background) calc(70% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-deletion))
+  );
+  --diffs-bg-deletion-number-override: light-dark(
+    color-mix(in srgb, var(--code-background) calc(35% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-deletion)),
+    color-mix(in srgb, var(--code-background) calc(60% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-deletion))
+  );
+  --diffs-bg-deletion-hover-override: color-mix(in srgb, var(--code-background) 85%, var(--diff-deletion));
+  --diffs-bg-deletion-emphasis: light-dark(
+    rgb(from var(--diffs-deletion-base) r g b / 15%),
+    rgb(from var(--diffs-deletion-base) r g b / calc(20% + var(--appearance-contrast-boost, 0%) / 4))
+  );
+  background-color: var(--diffs-bg) !important;
+  color: var(--code-foreground) !important;
+}
+
+/* The file header sits outside the diff, so the code starts flush below it, as apps/web's. */
+[data-diff] [data-code] {
+  padding-top: 0 !important;
+}
+
+[data-file-info] {
+  background-color: var(--code-background) !important;
+  border-block-color: transparent !important;
+  color: var(--code-foreground) !important;
+}
+
+:is([data-separator="line-info"], [data-separator="line-info-basic"]) {
+  height: 24px !important;
+  margin-block: 0 !important;
+  --diffs-bg-separator: color-mix(in srgb, var(--code-background) 97%, var(--code-foreground));
+}
+
+:is([data-separator="line-info"], [data-separator="line-info-basic"]) [data-separator-content] {
+  color: color-mix(in srgb, var(--code-foreground) 50%, var(--code-background)) !important;
+  font-family: var(--font-sans) !important;
+  font-size: 11px !important;
+  text-decoration: none !important;
+}
+
+:is([data-separator="line-info"], [data-separator="line-info-basic"]) [data-expand-button] {
+  color: color-mix(in srgb, var(--code-foreground) 50%, var(--code-background)) !important;
+}
+
+:is([data-separator="line-info"], [data-separator="line-info-basic"])[data-expand-index]
+  :is([data-separator-content], [data-expand-button]):hover {
+  color: var(--code-foreground) !important;
+  background-color: color-mix(in srgb, var(--code-background) 92%, var(--code-foreground)) !important;
+}
+
+[data-diff],
+[data-file] {
+  transition: opacity 200ms ease-out;
+}
+
+@starting-style {
+  [data-diff],
+  [data-file] {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-diff],
+  [data-file] {
+    transition: none;
+  }
+}
+`;
+
+const FIND_CSS = `
+  ::highlight(t3-find) { background-color: color-mix(in srgb, #facc15 35%, transparent); }
+  ::highlight(t3-find-active) { background-color: color-mix(in srgb, #f97316 60%, transparent); }
+`;
+
+const toLineRange = (range: {
+  readonly start: number;
+  readonly end: number;
+  readonly side?: "additions" | "deletions" | undefined;
+}): PierreLineRange => ({
+  start: Math.min(range.start, range.end),
+  end: Math.max(range.start, range.end),
+  side: range.side ?? "additions",
+});
+
+/** Estimated height so unrendered diffs keep the scrollbar stable. */
+const estimateHeight = (text: string) => {
+  let lines = 1;
+  for (let index = 0; index < text.length; index += 1) {
+    if (text.charCodeAt(index) === 10) lines += 1;
+  }
+  return Math.min(lines, 4000) * 20;
+};
+
+interface ReviewDiffArgs {
+  readonly fileName: string;
+  readonly diffStr: string;
+  readonly theme: "dark" | "light";
+  readonly diffStyle: "unified" | "split";
+  readonly wrap: boolean;
+  readonly commentable: boolean;
+  readonly emptyLabel?: string;
+  readonly expand?: DiffContentsSource | null;
+}
+
+type LoadContents = (
+  source: DiffContentsSource,
+) => Effect.Effect<
+  { readonly oldContents: string; readonly newContents: string },
+  FilesApi.FilesRequestError
+>;
+
+const REVIEW_DIFF_ARGS = {
+  fileName: Schema.String,
+  diffStr: Schema.String,
+  theme: Schema.Literals(["dark", "light"]),
+  diffStyle: Schema.Literals(["unified", "split"]),
+  wrap: Schema.Boolean,
+  commentable: Schema.Boolean,
+  /** The translated empty-state text; English when the caller has no locale. */
+  emptyLabel: Schema.optionalKey(Schema.String),
+};
+
+function reviewDiffStream<A extends ReviewDiffArgs>(
+  node: HTMLDivElement,
+  initial: A,
+  changes: Stream.Stream<A>,
+  loadContents: LoadContents | null,
+): Stream.Stream<PierreLineRange> {
+  return Stream.callback<PierreLineRange>((queue) =>
+    Effect.gen(function* () {
+      if (typeof window === "undefined" || !("innerHTML" in node)) return;
+      const diffs = yield* loadDiffs;
+      let args = initial;
+      let instance: FileDiff<undefined> | null = null;
+      let visible = false;
+      // Pierre asks for both file sides with a Promise; reads still running end with the mount.
+      const runPromise = yield* FiberSet.makeRuntimePromise();
+
+      const loadDiffFiles = (fileDiff: FileDiffMetadata) => {
+        const source = args.expand;
+        if (!source || !loadContents) return Promise.reject(new Error("No contents source"));
+        return runPromise(
+          loadContents(source).pipe(
+            Effect.map(({ oldContents, newContents }) => ({
+              oldFile: { name: fileDiff.prevName ?? fileDiff.name, contents: oldContents },
+              newFile: { name: fileDiff.name, contents: newContents },
+            })),
+          ),
+        );
+      };
+
+      const draw = () => {
+        instance?.cleanUp();
+        instance = null;
+        node.innerHTML = "";
+        node.style.minHeight = "";
+        const fileDiff = buildFileDiffMetadata(diffs, { ...args, oldStr: "", newStr: "" });
+        if (!fileDiff) {
+          const empty = document.createElement("div");
+          empty.className = "px-3 py-2 font-mono text-xs opacity-60";
+          empty.textContent =
+            args.emptyLabel ?? messagesFor(undefined)(msg("No patch available for this file."));
+          node.appendChild(empty);
+          return;
+        }
+        const expandable = Boolean(args.expand) && loadContents !== null;
+        instance = new diffs.FileDiff({
+          theme: DIFF_THEMES,
+          themeType: args.theme,
+          diffStyle: args.diffStyle,
+          disableFileHeader: true,
+          overflow: args.wrap ? "wrap" : "scroll",
+          lineDiffType: "word",
+          preferredHighlighter: PREFERRED_HIGHLIGHTER,
+          unsafeCSS: DIFF_SURFACE_CSS,
+          enableGutterUtility: args.commentable,
+          onGutterUtilityClick: (range) => Queue.offerUnsafe(queue, toLineRange(range)),
+          ...(expandable ? { hunkSeparators: "line-info" as const, loadDiffFiles } : {}),
+        });
+        instance.render({ fileDiff, containerWrapper: node });
+      };
+
+      node.style.minHeight = `${estimateHeight(args.diffStr)}px`;
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const observer = new IntersectionObserver(
+            (entries) => {
+              if (visible || !entries.some((entry) => entry.isIntersecting)) return;
+              visible = true;
+              observer.disconnect();
+              draw();
+            },
+            // The review list scrolls inside its own container, which clips the viewport root.
+            { root: node.closest("[data-diff-scroll]"), rootMargin: "800px 0px" },
+          );
+          observer.observe(node);
+          return observer;
+        }),
+        (observer) =>
+          Effect.sync(() => {
+            observer.disconnect();
+            instance?.cleanUp();
+            instance = null;
+          }),
+      );
+      yield* Stream.runForEach(changes, (next) =>
+        Effect.sync(() => {
+          args = next;
+          if (visible) draw();
+        }),
+      ).pipe(Effect.forkScoped);
+    }),
+  );
+}
+
+/**
+ * Renders one file's patch once it scrolls near the viewport, so a long
+ * stacked review only highlights what the user can see. Emits the line range
+ * of each gutter "comment" press.
+ */
+export const RenderReviewDiff = Mount.makeStream(
+  "RenderReviewDiff",
+  { args: REVIEW_DIFF_ARGS },
+  (node: HTMLDivElement, initial, changes) => reviewDiffStream(node, initial, changes, null),
+);
+
+/** `RenderReviewDiff` whose hunk separators expand unchanged lines from both file sides. */
+export const RenderExpandableReviewDiff = Mount.makeStream(
+  "RenderExpandableReviewDiff",
+  { args: { ...REVIEW_DIFF_ARGS, expand: Schema.NullOr(DiffContentsSource) } },
+  (node: HTMLDivElement, initial, changes) =>
+    Stream.unwrap(
+      Effect.map(FilesApi.FilesApi, (files) =>
+        reviewDiffStream(node, initial, changes, (source) => files.getDiffFileContents(source)),
+      ),
+    ),
+);
+
+function collectLineMatches(
+  root: ParentNode,
+  query: string,
+): ReadonlyArray<{ readonly range: Range; readonly line: Element }> {
+  const needle = query.toLowerCase();
+  if (needle.length === 0) return [];
+  const matches: Array<{ readonly range: Range; readonly line: Element }> = [];
+  for (const line of root.querySelectorAll("[data-content] [data-line]")) {
+    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    const nodes: Array<{ readonly node: Text; readonly start: number }> = [];
+    let text = "";
+    for (let current = walker.nextNode(); current; current = walker.nextNode()) {
+      nodes.push({ node: current as Text, start: text.length });
+      text += current.nodeValue ?? "";
+    }
+    const haystack = text.toLowerCase();
+    let from = haystack.indexOf(needle);
+    while (from !== -1) {
+      const to = from + needle.length;
+      const startNode = nodes.findLast((entry) => entry.start <= from);
+      const endNode = nodes.findLast((entry) => entry.start < to);
+      if (startNode && endNode) {
+        const range = document.createRange();
+        range.setStart(startNode.node, from - startNode.start);
+        range.setEnd(endNode.node, to - endNode.start);
+        matches.push({ range, line });
+      }
+      from = haystack.indexOf(needle, to);
+    }
+  }
+  return matches;
+}
+
+/**
+ * Renders a workspace file with syntax highlighting, marks find matches and
+ * scrolls to the active match or a revealed line. Emits gutter comment ranges.
+ */
+export const RenderPierreFile = Mount.makeStream(
+  "RenderPierreFile",
+  {
+    args: {
+      fileName: Schema.String,
+      contents: Schema.String,
+      theme: Schema.Literals(["dark", "light"]),
+      wrap: Schema.Boolean,
+      query: Schema.String,
+      activeMatch: Schema.Number,
+      revealLine: Schema.Number,
+      commentable: Schema.Boolean,
+    },
+  },
+  (node: HTMLDivElement, initial, changes) =>
+    Stream.callback<PierreLineRange>((queue) =>
+      Effect.gen(function* () {
+        if (typeof window === "undefined" || !("innerHTML" in node)) return;
+        const diffs = yield* loadDiffs;
+        let instance: File<undefined> | null = null;
+        let rendered: typeof initial | null = null;
+        const highlights =
+          typeof CSS !== "undefined" && "highlights" in CSS ? CSS.highlights : null;
+
+        const shadowRoot = (): ParentNode =>
+          node.querySelector(diffs.DIFFS_TAG_NAME)?.shadowRoot ?? node;
+
+        let current = initial;
+        let lastScrollKey = "";
+        const mark = (args: typeof initial) => {
+          if (highlights) {
+            highlights.delete("t3-find");
+            highlights.delete("t3-find-active");
+          }
+          const matches = collectLineMatches(shadowRoot(), args.query);
+          const active = matches[args.activeMatch];
+          if (highlights && matches.length > 0) {
+            highlights.set("t3-find", new Highlight(...matches.map((match) => match.range)));
+            if (active) highlights.set("t3-find-active", new Highlight(active.range));
+          }
+          const target =
+            active?.line ??
+            (args.revealLine > 0
+              ? shadowRoot().querySelector(`[data-content] [data-line="${args.revealLine}"]`)
+              : null);
+          const scrollKey = `${args.query}:${args.activeMatch}:${args.revealLine}`;
+          if (scrollKey !== lastScrollKey) {
+            if (target) lastScrollKey = scrollKey;
+            target?.scrollIntoView({ block: "center" });
+          }
+        };
+
+        const draw = (args: typeof initial) => {
+          current = args;
+          const needsRender =
+            rendered === null ||
+            rendered.contents !== args.contents ||
+            rendered.fileName !== args.fileName ||
+            rendered.theme !== args.theme ||
+            rendered.wrap !== args.wrap ||
+            rendered.commentable !== args.commentable;
+          if (needsRender) {
+            instance?.cleanUp();
+            node.innerHTML = "";
+            instance = new diffs.File({
+              theme: DIFF_THEMES,
+              themeType: args.theme,
+              disableFileHeader: true,
+              overflow: args.wrap ? "wrap" : "scroll",
+              tokenizeMaxLength: 400_000,
+              preferredHighlighter: PREFERRED_HIGHLIGHTER,
+              unsafeCSS: `${DIFF_SURFACE_CSS}\n${FIND_CSS}`,
+              enableGutterUtility: args.commentable,
+              onGutterUtilityClick: (range) => Queue.offerUnsafe(queue, toLineRange(range)),
+              onPostRender: () => mark(current),
+            });
+            instance.render({
+              file: { name: args.fileName, contents: args.contents },
+              containerWrapper: node,
+            });
+          }
+          rendered = args;
+          mark(args);
+        };
+
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            highlights?.delete("t3-find");
+            highlights?.delete("t3-find-active");
+            instance?.cleanUp();
+            instance = null;
+          }),
+        );
+        yield* Stream.runForEach(changes, (args) => Effect.sync(() => draw(args))).pipe(
+          Effect.forkScoped,
+        );
+      }),
+    ),
+);

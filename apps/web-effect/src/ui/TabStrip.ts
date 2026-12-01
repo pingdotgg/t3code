@@ -1,0 +1,210 @@
+import type { View } from "@effect/ui";
+import type { Html } from "@effect/ui/html";
+import { mFallback, msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+import { Tabs as KitTabs } from "@effect/ui-kit";
+
+import { Icons } from "../components/Icons.ts";
+import { withBaseClass } from "./internal.ts";
+
+// Panel and terminal tabs on ui-kit's `Tabs` (roving focus, arrow keys, ARIA). Each tab can close
+// and reorder: drag it (the dragged id travels in the drag data, so no drag state lives in the
+// caller's Model) or press Alt/Ctrl/Cmd+Shift+ArrowLeft/Right on it. Tabs carry no panels; draw
+// the active surface beside the strip.
+
+export interface TabStripTab<M> {
+  readonly id: string;
+  readonly title: string;
+  readonly icon?: View.Input<M> | undefined;
+  readonly closable?: boolean | undefined;
+  /** Shows a dot in the close slot that becomes the close button on hover. */
+  readonly dirty?: boolean | undefined;
+  readonly disabled?: boolean | undefined;
+  /** The close button's name; "Close {title}" by default. */
+  readonly closeLabel?: string | undefined;
+  /** A tooltip, such as a full path or cwd; the title by default. */
+  readonly hint?: string | undefined;
+}
+
+export type TabStripSize = "sm" | "default";
+
+const DEFAULT_DRAG_TYPE = "application/x-t3-tab";
+
+const TAB_SIZES: Record<TabStripSize, string> = {
+  sm: "h-6 max-w-56 text-[11px]",
+  default: "h-7 max-w-64 text-xs",
+};
+
+/** Where `fromId` ends up when inserted before `beforeIndex` of the current order. */
+const finalIndex = (ids: ReadonlyArray<string>, fromId: string, beforeIndex: number) => {
+  const from = ids.indexOf(fromId);
+  return from < beforeIndex ? beforeIndex - 1 : beforeIndex;
+};
+
+export const TabStrip = <M>(
+  h: Html.H<M>,
+  options: {
+    readonly key?: string | undefined;
+    /** The tablist's accessible name. */
+    readonly label: string;
+    readonly tabs: ReadonlyArray<TabStripTab<M>>;
+    readonly activeId: string | null;
+    readonly onSelect: (id: string) => M | undefined;
+    readonly onClose?: ((id: string) => M | undefined) | undefined;
+    /** `toIndex` is the tab's index in the new order. */
+    readonly onReorder?: ((fromId: string, toIndex: number) => M | undefined) | undefined;
+    /** Give each strip its own type so tabs can't be dropped into another strip. */
+    readonly dragType?: string | undefined;
+    readonly size?: TabStripSize | undefined;
+    /**
+     * `panel` is apps/web's right-panel tab (RightPanelTabs + PanelTabCloseButton): the icon sits
+     * in front and turns into the close button while the tab is hovered.
+     */
+    readonly variant?: "default" | "panel" | undefined;
+    readonly resolve?: MFunctionType | undefined;
+  },
+) => {
+  const panel = options.variant === "panel";
+  const resolve = options.resolve ?? mFallback;
+  const dragType = options.dragType ?? DEFAULT_DRAG_TYPE;
+  const ids = options.tabs.map((tab) => tab.id);
+  const { onClose, onReorder } = options;
+  return KitTabs(h, {
+    key: options.key,
+    props: {
+      value: options.activeId,
+      tabs: options.tabs.map((tab) => ({ value: tab.id, disabled: tab.disabled })),
+    },
+    onEmit: (event) => options.onSelect(event.value),
+    view: (tabs) =>
+      tabs.root(h.div.class("contents")).children(
+        tabs
+          .list(
+            withBaseClass(
+              h.div.attr("data-slot", "tab-strip").attr("aria-label", options.label),
+              "flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]",
+            ),
+          )
+          .children(
+            options.tabs.map((tab, index) => {
+              const wrapper = h.div
+                .key(tab.id)
+                .attr("data-slot", "tab-strip-tab")
+                .attr("data-active", tab.id === options.activeId ? "" : undefined)
+                .class(
+                  panel
+                    ? "group/tab flex h-6 max-w-36 shrink-0 cursor-pointer items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs text-muted-foreground hover:bg-accent/60 hover:text-foreground data-active:bg-accent data-active:text-foreground data-active:hover:bg-accent"
+                    : "group/tab inline-flex shrink-0 items-center gap-1 rounded-md pr-1 pl-2 text-muted-foreground transition-colors hover:text-foreground data-active:bg-accent data-active:font-medium data-active:text-foreground",
+                  panel ? "" : TAB_SIZES[options.size ?? "sm"],
+                );
+              const draggable =
+                onReorder === undefined
+                  ? wrapper
+                  : wrapper
+                      .draggable({ [dragType]: tab.id }, { effectAllowed: "move" })
+                      .dropTarget({ accepts: [dragType], dropEffect: "move" })
+                      .on("drop", ({ data, x, width }) => {
+                        const fromId = data[dragType];
+                        if (fromId === undefined || fromId === tab.id || !ids.includes(fromId)) {
+                          return undefined;
+                        }
+                        return onReorder(
+                          fromId,
+                          finalIndex(ids, fromId, x < width / 2 ? index : index + 1),
+                        );
+                      });
+              const closeLabel =
+                tab.closeLabel ?? resolve(msg("Close {title}", { title: tab.title }));
+              const icon =
+                tab.icon === undefined || tab.icon === null
+                  ? null
+                  : h.span.class("inline-flex shrink-0 items-center").children(tab.icon);
+              const panelLead = !panel
+                ? null
+                : tab.closable === true && onClose !== undefined
+                  ? h.button
+                      .attr("type", "button")
+                      .attr("aria-label", closeLabel)
+                      .class(
+                        "group/close relative flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm hover:bg-muted",
+                      )
+                      .on("click", () => onClose(tab.id))
+                      .children(
+                        h.span
+                          .class(
+                            "relative flex size-3 items-center justify-center group-hover/tab:hidden group-focus-visible/close:hidden",
+                          )
+                          .children(
+                            icon,
+                            tab.dirty === true
+                              ? h.span
+                                  .attr("aria-hidden", "true")
+                                  .class(
+                                    "absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-current",
+                                  )
+                              : null,
+                          ),
+                        h.span
+                          .class(
+                            "hidden size-3 group-hover/tab:flex group-focus-visible/close:flex",
+                          )
+                          .children(Icons.x(h, 12)),
+                      )
+                  : h.span.class("flex size-4 shrink-0 items-center justify-center").children(icon);
+              const close =
+                !panel && tab.closable === true && onClose !== undefined
+                  ? h.button
+                      .attr("type", "button")
+                      .attr("aria-label", closeLabel)
+                      .class(
+                        "group/close relative flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm opacity-70 outline-none hover:bg-muted hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring",
+                      )
+                      .on("click", () => onClose(tab.id))
+                      .children(
+                        tab.dirty === true
+                          ? h.span
+                              .attr("aria-hidden", "true")
+                              .class(
+                                "size-1.5 rounded-full bg-current group-hover/tab:hidden group-focus-visible/close:hidden",
+                              )
+                          : null,
+                        h.span
+                          .class(
+                            tab.dirty === true
+                              ? "hidden group-hover/tab:flex group-focus-visible/close:flex"
+                              : "flex",
+                          )
+                          .children(Icons.x(h, 10)),
+                      )
+                  : null;
+              return draggable.children(
+                panelLead,
+                tabs
+                  .tab({
+                    element: h.button
+                      .attr("title", tab.hint ?? tab.title)
+                      .class(
+                        "flex min-w-0 cursor-pointer items-center gap-1 outline-none focus-visible:underline disabled:cursor-default disabled:opacity-64",
+                      )
+                      .on(
+                        "keydown",
+                        ({ key, shift, alt, ctrl, meta }) => {
+                          if (onReorder === undefined || !shift || !(alt || ctrl || meta)) {
+                            return undefined;
+                          }
+                          const to =
+                            key === "ArrowLeft" ? index - 1 : key === "ArrowRight" ? index + 1 : -1;
+                          return to < 0 || to >= ids.length ? undefined : onReorder(tab.id, to);
+                        },
+                        { preventDefault: true },
+                      ),
+                    value: tab.id,
+                  })
+                  .children(panel ? null : icon, h.span.class("truncate").children(tab.title)),
+                close,
+              );
+            }),
+          ),
+      ),
+  });
+};

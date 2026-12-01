@@ -1,0 +1,327 @@
+import {
+  BUILT_IN_THEMES,
+  RESERVED_THEME_IDS,
+  T3_CODE_DARK_THEME_COLORS,
+  T3_CODE_LIGHT_THEME_COLORS,
+  THEME_COLOR_ROLES,
+  type ThemeAppearance,
+  type ThemeColorRole,
+  type ThemeColors,
+} from "@t3tools/shared/themePalettes";
+import * as Schema from "effect/Schema";
+import { msg } from "gt-i18n";
+
+import { ThemePaletteId } from "../../lib/theme.ts";
+
+// The theme library apps/web keeps in localStorage (themePalette.ts and useTheme.ts): the chosen
+// theme, the appearance mode, light/dark halves and installed custom themes. Both apps read and
+// write the same keys, so a choice made in either shows in both.
+
+export const THEME_STORAGE_KEY = "t3code:theme";
+export const THEME_APPEARANCE_MODE_STORAGE_KEY = "t3code:theme-appearance-mode";
+export const THEME_HALVES_STORAGE_KEY = "t3code:theme-halves:v1";
+export const CUSTOM_THEMES_STORAGE_KEY = "t3code:themes:v1";
+export const THEME_FILE_VERSION = 1;
+
+export const CoreAppearanceMode = Schema.Literals(["system", "light", "dark"]);
+export type CoreAppearanceMode = typeof CoreAppearanceMode.Type;
+
+const ThemeColorRecord = Schema.Record(Schema.String, Schema.String);
+
+export const CoreThemeDefinition = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  appearance: Schema.Literals(["light", "dark"]),
+  colors: ThemeColorRecord,
+  variants: Schema.optionalKey(
+    Schema.Struct({
+      light: Schema.optionalKey(ThemeColorRecord),
+      dark: Schema.optionalKey(ThemeColorRecord),
+    }),
+  ),
+  collection: Schema.optionalKey(Schema.Struct({ id: Schema.String, label: Schema.String })),
+  css: Schema.optionalKey(Schema.String),
+});
+export type CoreThemeDefinition = typeof CoreThemeDefinition.Type;
+
+export const CoreThemeHalves = Schema.Struct({
+  light: Schema.NullOr(Schema.String),
+  dark: Schema.NullOr(Schema.String),
+});
+export type CoreThemeHalves = typeof CoreThemeHalves.Type;
+
+export const CoreThemeState = Schema.Struct({
+  /** "system", "light" or "dark" for the standard T3 Code palette, otherwise a theme id. */
+  preference: Schema.String,
+  appearanceMode: CoreAppearanceMode,
+  halves: CoreThemeHalves,
+  customThemes: Schema.Array(CoreThemeDefinition),
+});
+export type CoreThemeState = typeof CoreThemeState.Type;
+
+export const CoreThemeStatePatch = Schema.Struct({
+  preference: Schema.optionalKey(Schema.String),
+  appearanceMode: Schema.optionalKey(CoreAppearanceMode),
+  halves: Schema.optionalKey(CoreThemeHalves),
+  customThemes: Schema.optionalKey(Schema.Array(CoreThemeDefinition)),
+});
+export type CoreThemeStatePatch = typeof CoreThemeStatePatch.Type;
+
+export const DEFAULT_CORE_THEME_STATE: CoreThemeState = {
+  preference: "system",
+  appearanceMode: "system",
+  halves: { light: null, dark: null },
+  customThemes: [],
+};
+
+export const STANDARD_THEME_ID = "t3-code";
+const STANDARD_PREFERENCES = new Set(["system", "light", "dark", STANDARD_THEME_ID]);
+const ROLE_SET: ReadonlySet<string> = new Set(THEME_COLOR_ROLES);
+
+export function standardColors(appearance: ThemeAppearance): ThemeColors {
+  return appearance === "dark" ? T3_CODE_DARK_THEME_COLORS : T3_CODE_LIGHT_THEME_COLORS;
+}
+
+function fillColors(appearance: ThemeAppearance, colors: Readonly<Record<string, string>>) {
+  const filled: Record<ThemeColorRole, string> = { ...standardColors(appearance) };
+  for (const [role, value] of Object.entries(colors)) {
+    if (ROLE_SET.has(role)) filled[role as ThemeColorRole] = value;
+  }
+  return filled;
+}
+
+/** Built-in and installed themes, as cards and selection see them. */
+export function themeDefinitions(state: CoreThemeState): ReadonlyArray<CoreThemeDefinition> {
+  return [
+    ...BUILT_IN_THEMES.map((theme) => ({
+      id: theme.id,
+      label: theme.label,
+      appearance: theme.appearance,
+      colors: theme.colors,
+      ...(theme.variants ? { variants: theme.variants } : {}),
+    })),
+    ...state.customThemes,
+  ];
+}
+
+export function findTheme(
+  state: CoreThemeState,
+  themeId: string | null,
+): CoreThemeDefinition | null {
+  if (themeId === null || STANDARD_PREFERENCES.has(themeId)) return null;
+  return themeDefinitions(state).find((theme) => theme.id === themeId) ?? null;
+}
+
+export function themeModes(theme: CoreThemeDefinition | null): ReadonlyArray<ThemeAppearance> {
+  if (theme === null) return ["light", "dark"];
+  return (["light", "dark"] as const).filter(
+    (mode) => mode === theme.appearance || theme.variants?.[mode] !== undefined,
+  );
+}
+
+/** A theme's colors for one appearance, or null when it has none for it. */
+export function themeColorsFor(
+  theme: CoreThemeDefinition | null,
+  appearance: ThemeAppearance,
+): ThemeColors | null {
+  if (theme === null) return standardColors(appearance);
+  if (appearance === theme.appearance) return fillColors(appearance, theme.colors);
+  const variant = theme.variants?.[appearance];
+  return variant ? fillColors(appearance, variant) : null;
+}
+
+export interface ResolvedCoreTheme {
+  readonly appearance: ThemeAppearance;
+  /** Null for the standard T3 Code palette. */
+  readonly themeId: string | null;
+  readonly colors: ThemeColors;
+  /** The App palette that matches, when the theme is built in. */
+  readonly paletteId: ThemePaletteId;
+}
+
+const isPaletteId = Schema.is(ThemePaletteId);
+
+/** The appearance and colors on screen, as apps/web's resolveThemeAppearance picks them. */
+export function resolveCoreTheme(state: CoreThemeState, systemDark: boolean): ResolvedCoreTheme {
+  const wanted: ThemeAppearance =
+    state.appearanceMode === "system" ? (systemDark ? "dark" : "light") : state.appearanceMode;
+  const halfId = state.halves[wanted];
+  const preferred = findTheme(state, state.preference);
+  const half = halfId === null ? null : findTheme(state, halfId);
+  const theme = half && themeColorsFor(half, wanted) ? half : preferred;
+  const appearance = themeColorsFor(theme, wanted) ? wanted : (theme?.appearance ?? wanted);
+  const colors = themeColorsFor(theme, appearance) ?? standardColors(appearance);
+  const themeId = theme?.id ?? null;
+  return {
+    appearance,
+    themeId,
+    colors,
+    paletteId: themeId === null ? "default" : isPaletteId(themeId) ? themeId : "default",
+  };
+}
+
+export function themeIdFromName(name: string): string {
+  const label = name.trim().toLowerCase();
+  const normalized = label
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  if (normalized || !label) return normalized || "custom-theme";
+  let hash = 2_166_136_261;
+  for (let index = 0; index < label.length; index += 1) {
+    hash ^= label.charCodeAt(index);
+    hash = Math.imul(hash, 16_777_619);
+  }
+  return `theme-${(hash >>> 0).toString(36)}`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// Hex, rgb(), hsl(), oklch() and friends; the browser rejects anything else when it paints.
+const COLOR_PATTERN =
+  /^(#[0-9a-f]{3,8}|(rgb|rgba|hsl|hsla|oklch|oklab|lab|lch|color)\([^()]{1,120}\))$/i;
+
+function parseColors(value: unknown, label: string): Record<string, string> {
+  if (!isRecord(value))
+    throw new Error(msg("Theme {label} must be an object of colors.", { label }));
+  const colors: Record<string, string> = {};
+  for (const [role, color] of Object.entries(value)) {
+    if (!ROLE_SET.has(role)) continue;
+    if (typeof color !== "string" || !COLOR_PATTERN.test(color.trim())) {
+      throw new Error(msg("The {role} color is not a valid CSS color.", { role }));
+    }
+    colors[role] = color.trim();
+  }
+  return colors;
+}
+
+/**
+ * Reads a theme file (version 1), as apps/web's parseThemeFile does. A file that only seeds
+ * `canvas` and `accent` keeps those two roles over the standard palette.
+ */
+export function parseThemeFile(value: unknown): CoreThemeDefinition {
+  if (!isRecord(value)) throw new Error(msg("Theme files must contain a JSON object."));
+  if (value.version !== THEME_FILE_VERSION) {
+    throw new Error(
+      msg("This theme file uses an unsupported version. Expected {version}.", {
+        version: THEME_FILE_VERSION,
+      }),
+    );
+  }
+  const name = typeof value.name === "string" ? value.name.trim() : "";
+  if (name.length === 0 || name.length > 48) {
+    throw new Error(msg("Theme files need a name (48 characters or fewer)."));
+  }
+  const appearance = value.appearance;
+  if (appearance !== "light" && appearance !== "dark") {
+    throw new Error(msg('Theme files need an appearance of "light" or "dark".'));
+  }
+  const id = value.id === undefined ? themeIdFromName(name) : value.id;
+  if (typeof id !== "string" || !/^[a-z0-9](?:[a-z0-9-]{0,47})$/.test(id)) {
+    throw new Error(msg("Theme ids may only contain lowercase letters, numbers, and hyphens."));
+  }
+  if (RESERVED_THEME_IDS.has(id) || STANDARD_PREFERENCES.has(id)) {
+    throw new Error(msg('The theme id "{id}" is reserved.', { id }));
+  }
+  const seeds = {
+    ...(typeof value.canvas === "string" ? { canvas: value.canvas } : {}),
+    ...(typeof value.accent === "string" ? { accent: value.accent } : {}),
+  };
+  const colors =
+    value.colors === undefined
+      ? parseColors(seeds, "canvas and accent")
+      : { ...parseColors(seeds, "canvas and accent"), ...parseColors(value.colors, "colors") };
+  const variants: { light?: Record<string, string>; dark?: Record<string, string> } = {};
+  if (value.variants !== undefined) {
+    if (!isRecord(value.variants)) throw new Error(msg("Theme variants must be an object."));
+    for (const [mode, variantColors] of Object.entries(value.variants)) {
+      if (mode !== "light" && mode !== "dark") {
+        throw new Error(msg('Theme variants may only be named "light" or "dark".'));
+      }
+      if (mode === appearance) {
+        throw new Error(
+          msg('Theme variants must not repeat the base appearance "{appearance}".', { appearance }),
+        );
+      }
+      variants[mode] = parseColors(variantColors, `${mode} variant`);
+    }
+  }
+  const collection =
+    isRecord(value.collection) &&
+    typeof value.collection.id === "string" &&
+    typeof value.collection.label === "string"
+      ? { id: value.collection.id, label: value.collection.label.trim() }
+      : undefined;
+  if (value.css !== undefined && (typeof value.css !== "string" || value.css.length > 20_000)) {
+    throw new Error(msg("Theme CSS must be text of 20000 characters or fewer."));
+  }
+  return {
+    id,
+    label: name,
+    appearance,
+    colors,
+    ...(Object.keys(variants).length > 0 ? { variants } : {}),
+    ...(collection ? { collection } : {}),
+    ...(typeof value.css === "string" && value.css ? { css: value.css } : {}),
+  };
+}
+
+export function serializeThemeFile(theme: CoreThemeDefinition): string {
+  return `${JSON.stringify(
+    {
+      version: THEME_FILE_VERSION,
+      id: theme.id,
+      name: theme.label,
+      appearance: theme.appearance,
+      colors: theme.colors,
+      ...(theme.variants ? { variants: theme.variants } : {}),
+      ...(theme.collection ? { collection: theme.collection } : {}),
+      ...(theme.css ? { css: theme.css } : {}),
+    },
+    null,
+    2,
+  )}\n`;
+}
+
+/** Stored entries apps/web wrote, kept when they parse as themes this app can draw. */
+export function parseStoredThemes(raw: unknown): ReadonlyArray<CoreThemeDefinition> {
+  if (!Array.isArray(raw)) return [];
+  const themes: CoreThemeDefinition[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue;
+    try {
+      const theme = parseThemeFile({ ...entry, version: THEME_FILE_VERSION, name: entry.label });
+      if (!themes.some((existing) => existing.id === theme.id)) themes.push(theme);
+    } catch {
+      // An entry apps/web can read but this parser can't stays in storage untouched.
+    }
+  }
+  return themes;
+}
+
+/** The roles the theme editor offers; the rest follow the standard palette. */
+export const EDITABLE_THEME_ROLES: ReadonlyArray<readonly [ThemeColorRole, string]> = [
+  ["canvas", msg("Background", { $context: "theme color role" })],
+  ["surface", msg("Surface", { $context: "theme color role" })],
+  ["text", msg("Text", { $context: "theme color role" })],
+  ["textMuted", msg("Muted text", { $context: "theme color role" })],
+  ["border", msg("Border", { $context: "theme color role" })],
+  ["accent", msg("Accent", { $context: "theme color role" })],
+  ["accentForeground", msg("Accent text", { $context: "theme color role" })],
+  ["sidebar", msg("Sidebar", { $context: "theme color role" })],
+  ["sidebarForeground", msg("Sidebar text", { $context: "theme color role" })],
+  ["codeBackground", msg("Code background", { $context: "theme color role" })],
+];
+
+/** `#rrggbb` for a color input; non-hex colors fall back to black so the picker still opens. */
+export function hexForColorInput(color: string): string {
+  const value = color.trim();
+  if (/^#[0-9a-f]{6}$/i.test(value)) return value.toLowerCase();
+  if (/^#[0-9a-f]{3}$/i.test(value)) {
+    return `#${value.slice(1).replace(/./g, (digit) => digit + digit)}`.toLowerCase();
+  }
+  if (/^#[0-9a-f]{8}$/i.test(value)) return value.slice(0, 7).toLowerCase();
+  return "#000000";
+}

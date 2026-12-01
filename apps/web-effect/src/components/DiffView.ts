@@ -1,0 +1,1670 @@
+import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui";
+import { Html, HtmlSubscription } from "@effect/ui/html";
+import {
+  DEFAULT_TERMINAL_ID,
+  EditorId,
+  PreviewEvent,
+  PreviewSessionSnapshot,
+  resolveBrowserProfiles,
+  ThreadId,
+  EnvironmentId,
+  ScopedProjectRef,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
+import { msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+
+import { I18n } from "../i18n/I18n.ts";
+import { messagesFor } from "../i18n/messages.ts";
+import { resolveHandledCommand, shortcutLabelForCommand } from "../lib/keybindings.ts";
+import * as PreviewApi from "../services/PreviewApi.ts";
+import * as ComposerApi from "../services/ComposerApi.ts";
+import * as T3Rpc from "../services/T3Rpc.ts";
+import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
+import * as ThreadApi from "../services/ThreadApi.ts";
+import {
+  ArrowLeft,
+  GitPullRequestArrow,
+  Link2,
+  Maximize2,
+  Minimize2,
+  PanelBottom,
+  PanelRight,
+  Plus,
+} from "lucide";
+
+import { Button, Empty, LucideIcon, Menu, Spinner, TabStrip } from "../ui/index.ts";
+import { FileBrowser } from "./files/FileBrowser.ts";
+import { fileBaseName } from "./files/fileActions.ts";
+import { FilePreview } from "./files/FilePreview.ts";
+import { devicePanelAvailable, LazyDevicePanel } from "./panel/deviceSlot.ts";
+import { DiffPanel, DiffRevealRequest, TimelineDiffFile } from "./panel/DiffPanel.ts";
+import { LinkPullRequestDialog } from "./palette/LinkPullRequestDialog.ts";
+import { ThreadRelations } from "./thread/detailsData.ts";
+import { closedTooltip, IconToggle, OpenTooltip, type Tips } from "./panel/chrome.ts";
+import { FileTypeIcon } from "./panel/panelIcons.ts";
+import { ResizeHandle } from "./panel/resize.ts";
+import { storedJson } from "../lib/storage.ts";
+import { focusPanelDefault } from "../lib/workspaceFocus.ts";
+import {
+  FileDiff,
+  Files,
+  Globe2,
+  MessagesSquare,
+  Smartphone,
+  SurfaceKind,
+  SurfaceLauncher,
+  surfaceActions,
+  TerminalSquare,
+  isSurfaceKind,
+} from "./panel/SurfaceLauncher.ts";
+import { PreviewStart } from "./preview/PreviewStart.ts";
+import { PreviewSurface } from "./preview/PreviewSurface.ts";
+import { previewTabTitle } from "./preview/previewUrl.ts";
+import { discardUnusedSideChat, sideChatsSupported } from "./sideChat/sideChatApi.ts";
+import { SideChatPane, SideChatTabState } from "./sideChat/SideChatPane.ts";
+
+// The linked items tab loads on first use.
+const LinkedItemsPanel = Component.lazy("LinkedItemsPanel", () =>
+  import("./panel/LinkedItemsPanel.ts").then((module) => module.LinkedItemsPanel),
+);
+
+/** Asks the panel to open a file tab; a new `requestId` opens it again. */
+export const OpenFileRequest = Schema.Struct({
+  path: Schema.String,
+  line: Schema.Number,
+  requestId: Schema.String,
+  /** A folder: the Files tab opens on it instead of a file tab. A trailing slash says so too. */
+  directory: Schema.optional(Schema.Boolean),
+});
+export type OpenFileRequest = typeof OpenFileRequest.Type;
+
+/** A timeline file edit; kept as the original name so ThreadView's import stays valid. */
+export const DiffFileEntry = TimelineDiffFile;
+export type DiffFileEntry = TimelineDiffFile;
+
+export const DiffViewProps = Schema.Struct({
+  cwd: Schema.String,
+  files: Schema.Array(DiffFileEntry),
+  theme: Schema.Literals(["dark", "light"]),
+  /** Enables checkpoint turn diffs, review comments, browser previews and the device surface. */
+  threadId: ThreadId,
+  /** Completed turns with checkpoints, newest last, for the Turn scopes. */
+  turnCount: Schema.optional(Schema.Number),
+  editor: Schema.optional(EditorId),
+  projectName: Schema.optional(Schema.String),
+  /** Opens a file tab, e.g. from a path clicked in terminal output. */
+  openFileRequest: Schema.optional(Schema.NullOr(OpenFileRequest)),
+  /** Opens the Diff tab on a file, e.g. from a file chip in the timeline. */
+  diffRevealRequest: Schema.optional(Schema.NullOr(DiffRevealRequest)),
+  /** Given, the panel draws apps/web's terminal drawer toggle beside its own controls. */
+  terminalOpen: Schema.optional(Schema.Boolean),
+  /** The thread's environment; its side chats live there. */
+  environmentId: EnvironmentId,
+  /**
+   * Given, the thread offers side chats (it is neither one nor a subagent); `hasMessages` is
+   * whether one can start yet.
+   */
+  sideChats: Schema.optional(Schema.Struct({ hasMessages: Schema.Boolean })),
+  /**
+   * Set by the app's `view.reopenClosed`, which opens the panel first when it is closed: the
+   * panel reopens its last closed tab and emits `HandledReopenClosed` so the app clears it.
+   */
+  reopenClosedRequest: Schema.optional(Schema.Boolean),
+  /** Opens a side chat's tab, e.g. from the details card; a new `requestId` opens it again. */
+  openSideChatRequest: Schema.optional(
+    Schema.NullOr(Schema.Struct({ threadId: ThreadId, requestId: Schema.String })),
+  ),
+  /** apps/web's details-card Changes row: each new nonce shows the Diff tab. */
+  openChangesRequest: Schema.optional(Schema.Number),
+  /** Opens a surface as the "+" menu would, e.g. the panel opened on Linked items; a new `requestId` opens it again. */
+  openSurfaceRequest: Schema.optional(
+    Schema.NullOr(Schema.Struct({ kind: SurfaceKind, requestId: Schema.String })),
+  ),
+});
+export type DiffViewProps = typeof DiffViewProps.Type;
+
+const Surface = Schema.Union([
+  Schema.Struct({
+    id: Schema.String,
+    kind: Schema.Literals([
+      "diff",
+      "files",
+      "file",
+      "terminal",
+      "preview",
+      "browser-new",
+      "device",
+      "linked-items",
+      "pull-request",
+    ]),
+    /**
+     * A file's path, a preview's server tab id, or a pull request tab's `host\nrepository\nnumber`
+     * (empty for the branch's own pull request).
+     */
+    path: Schema.String,
+    revealLine: Schema.Number,
+  }),
+  Schema.Struct({
+    id: Schema.String,
+    kind: Schema.Literal("thread"),
+    /** The side chat's thread id, persisted with the panel's tabs. */
+    path: ThreadId,
+    revealLine: Schema.Number,
+  }),
+]);
+type Surface = typeof Surface.Type;
+
+const storedPanel = (props: DiffViewProps) =>
+  storedJson(
+    `t3code.effect.rightPanel.${props.threadId ?? (props.cwd || "default")}`,
+    Schema.Struct({
+      surfaces: Schema.Array(Surface),
+      activeId: Schema.String,
+      closed: Schema.optional(Schema.Array(Surface)),
+    }),
+  );
+// apps/web keeps one explorer choice for every file tab, shown until the user hides it.
+const storedExplorerOpen = storedJson("t3code.fileExplorerOpen", Schema.Boolean);
+
+export const DiffViewModel = Schema.Struct({
+  surfaces: Schema.Array(Surface),
+  activeId: Schema.String,
+  width: Schema.Number,
+  explorerOpen: Schema.Boolean,
+  addMenuOpen: Schema.Boolean,
+  maximized: Schema.Boolean,
+  /** The server hosts browser tabs it streams here; web has no local browser runtime. */
+  serverBrowser: Schema.Boolean,
+  /** This thread's preview tabs on the server, by tab id. */
+  sessions: Schema.Record(Schema.String, PreviewSessionSnapshot),
+  panelError: Schema.NullOr(Schema.String),
+  /** The launcher row arrow keys or the pointer last picked out, or -1. */
+  launcherHighlight: Schema.Number,
+  browserProfiles: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+  profileMenuOpen: Schema.Boolean,
+  browserSubmenuOpen: Schema.Boolean,
+  tooltip: OpenTooltip,
+  /** Whether the server can fork side chats. */
+  sideChatsSupported: Schema.Boolean,
+  sideChatStarting: Schema.Boolean,
+  /** What each side chat tab shows, as its pane last reported. */
+  sideChatTabs: Schema.Record(
+    Schema.String,
+    Schema.Struct({ title: Schema.String, state: SideChatTabState, used: Schema.Boolean }),
+  ),
+  /** Closed tabs, most recent last, for `view.reopenClosed`. */
+  closed: Schema.Array(Surface),
+  /** The thread's pull request and issue links, for the Pull request and Linked items tabs. */
+  relations: Schema.NullOr(ThreadRelations),
+  linkDialogOpen: Schema.Boolean,
+  /** The folder the Files tab reveals, from a folder link; empty reveals nothing. */
+  filesReveal: Schema.String,
+  /** Whether the folder is a git repository; apps/web offers Diff only there. True until known. */
+  gitRepository: Schema.Boolean,
+});
+export type DiffViewModel = typeof DiffViewModel.Type;
+
+export const DiffViewMessage = UiSchema.TaggedEnum({
+  PressedTab: { id: Schema.String },
+  PressedCloseTab: { id: Schema.String },
+  ReorderedTab: { id: Schema.String, toIndex: Schema.Number },
+  OpenedAddMenu: {},
+  DismissedAddMenu: {},
+  PickedAddSurface: { kind: SurfaceKind },
+  HighlightedLauncherRow: { index: Schema.Number },
+  LeftLauncherRow: { index: Schema.Number },
+  ChangedBrowserProfiles: {
+    profiles: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+  },
+  OpenedProfileMenu: {},
+  DismissedProfileMenu: {},
+  PickedBrowserProfile: { profileId: Schema.String },
+  OpenedBrowserSubmenu: {},
+  DismissedBrowserSubmenu: {},
+  RequestedOpenTooltip: { id: Schema.String },
+  RequestedCloseTooltip: { id: Schema.String },
+  ToggledMaximize: {},
+  ResizedPanel: { width: Schema.Number },
+  PressedClose: {},
+  PressedToggleTerminal: {},
+  RequestedOpenFileFromPanel: { path: Schema.String, line: Schema.Number },
+  RequestedRevealDiffFile: {},
+  ReceivedOpenChanges: {},
+  RequestedMentionFromPanel: { path: Schema.String },
+  RequestedToggleExplorerFilePreview: {},
+  SubmittedReviewCommentFromPanel: { text: Schema.String },
+  ChangedServerBrowser: { available: Schema.Boolean },
+  ListedPreviews: { sessions: Schema.Array(PreviewSessionSnapshot) },
+  ReceivedPreviewEvent: { event: PreviewEvent },
+  OpenedPreviewStart: { surfaceId: Schema.String, snapshot: PreviewSessionSnapshot },
+  RequestedShowPreviewTab: { tabId: Schema.String },
+  RequestedFloatPreviewTab: { tabId: Schema.String },
+  RequestedCloseDevicePanel: { id: Schema.String },
+  FailedPreviewCommand: { message: Schema.String },
+  SucceededClosePreview: { lastTab: Schema.Boolean },
+  ChangedSideChatsSupported: { supported: Schema.Boolean },
+  SucceededStartSideChat: { threadId: ThreadId },
+  FailedStartSideChat: { message: Schema.String },
+  ChangedSideChatTab: {
+    id: Schema.String,
+    title: Schema.String,
+    state: SideChatTabState,
+    used: Schema.Boolean,
+  },
+  DeletedSideChat: { id: Schema.String },
+  RequestedAddSideChatToChat: { threadId: ThreadId, title: Schema.String },
+  PressedShortcut: { command: Schema.String },
+  RequestedOpenSideChat: { threadId: ThreadId },
+  FinishedTabClose: {},
+  ReceivedReopenClosed: {},
+  ReceivedRelations: { relations: ThreadRelations },
+  RequestedRevealFolder: { path: Schema.String },
+  ChangedGitRepository: { isRepository: Schema.Boolean },
+  RequestedOpenPullRequest: {
+    host: Schema.String,
+    repository: Schema.String,
+    number: Schema.Number,
+  },
+  PressedBackToLinkedItems: { id: Schema.String },
+  RequestedLinkPullRequest: {},
+  ClosedLinkDialog: {},
+  RequestedLaunchThreadFromPullRequest: { project: ScopedProjectRef, prompt: Schema.String },
+  RequestedOpenThreadFromPullRequest: { thread: ScopedThreadRef },
+  RequestedCheckoutThreadFromPullRequest: {
+    project: ScopedProjectRef,
+    branch: Schema.String,
+    worktreePath: Schema.NullOr(Schema.String),
+    prompt: Schema.String,
+  },
+});
+export type DiffViewMessage = typeof DiffViewMessage.Type;
+
+export const DiffViewEvents = UiSchema.TaggedEnum({
+  RequestedClose: {},
+  /** A review comment on diff or file lines, formatted for the composer. */
+  SubmittedReviewComment: { text: Schema.String },
+  RequestedOpenTerminal: {},
+  RequestedToggleTerminal: {},
+  /** Adds a file mention to the composer, like dropping a tree row on it. */
+  RequestedComposerMention: { path: Schema.String },
+  /** Floats a browser tab over the chat; the thread view hosts the mini player. */
+  RequestedFloatPreview: { tabId: Schema.String },
+  /** Adds a side chat to the main thread's next message as a thread chip. */
+  RequestedAddThreadToChat: { threadId: ThreadId, title: Schema.String },
+  /** The panel acted on `reopenClosedRequest`. */
+  HandledReopenClosed: {},
+  /** The panel showed the Diff tab for `openChangesRequest`. */
+  HandledOpenChanges: {},
+  /** The Pull request tab's thread actions, which the app routes as the pull request page's. */
+  RequestedLaunchThread: { project: ScopedProjectRef, prompt: Schema.String },
+  RequestedOpenThread: { thread: ScopedThreadRef },
+  RequestedCheckoutThread: {
+    project: ScopedProjectRef,
+    branch: Schema.String,
+    worktreePath: Schema.NullOr(Schema.String),
+    prompt: Schema.String,
+  },
+});
+export type DiffViewEvents = typeof DiffViewEvents.Type;
+
+// Ghostty is heavy; the terminal tab loads it on first use, as the thread's drawer does.
+const LazyTerminalDrawer = Component.lazy("TerminalDrawer", () =>
+  import("./TerminalDrawer.ts").then((module) => module.TerminalDrawer),
+);
+
+// The pull request detail is the pull request page's; the tab loads it on first use.
+const LazyPullRequestDetailPanel = Component.lazy("PullRequestDetailPanel", () =>
+  import("./pullRequest/PullRequestDetailPanel.ts").then((module) => module.PullRequestDetailPanel),
+);
+
+const DIFF_SURFACE: Surface = { id: "diff", kind: "diff", path: "", revealLine: 0 };
+const FILES_SURFACE: Surface = { id: "files", kind: "files", path: "", revealLine: 0 };
+const DEVICE_SURFACE: Surface = { id: "device", kind: "device", path: "", revealLine: 0 };
+const TERMINAL_SURFACE: Surface = { id: "terminal", kind: "terminal", path: "", revealLine: 0 };
+const LINKED_ITEMS_SURFACE: Surface = {
+  id: "linked-items",
+  kind: "linked-items",
+  path: "",
+  revealLine: 0,
+};
+/** The branch's own pull request; one opened from Linked items replaces it in this tab. */
+const PULL_REQUEST_SURFACE: Surface = {
+  id: "pull-request",
+  kind: "pull-request",
+  path: "",
+  revealLine: 0,
+};
+const pullRequestPath = (link: {
+  readonly host: string;
+  readonly repository: string;
+  readonly number: number;
+}) => `${link.host}\n${link.repository}\n${link.number}`;
+
+/** The pull request a Pull request tab shows: the one it names, else the branch's own. */
+const pullRequestOf = (surface: Surface, relations: ThreadRelations | null) => {
+  if (relations === null) return null;
+  if (surface.path.length > 0) {
+    const [host = "", repository = "", number = ""] = surface.path.split("\n");
+    return { host, repository, number: Number(number) };
+  }
+  return relations.current;
+};
+
+/** apps/web's visible links: the branch's pull request first, then the rest. */
+const linkedPullRequests = (relations: ThreadRelations | null) =>
+  relations === null
+    ? []
+    : [...(relations.current ? [relations.current] : []), ...relations.others];
+const BROWSER_NEW_ID = "browser:new";
+/** A new-tab page; its path is the browser profile the tab opens in, empty for the default. */
+const browserNewSurface = (profileId: string): Surface => ({
+  id: BROWSER_NEW_ID,
+  kind: "browser-new",
+  path: profileId,
+  revealLine: 0,
+});
+const TAB_DRAG_TYPE = "application/x-t3code-panel-tab";
+const storedWidth = storedJson("t3code.effect.rightPanel.width", Schema.Number);
+const DEFAULT_WIDTH = 540;
+// apps/web's preview panel: 360px to 70% of the window, leaving the chat column 360px.
+const MIN_WIDTH = 360;
+const MAX_WIDTH = 3840;
+const MAX_WIDTH_FRACTION = 0.7;
+const CHAT_MIN_WIDTH = 360;
+
+const previewSurfaceId = (tabId: string) => `browser:${tabId}`;
+const previewSurface = (tabId: string): Surface => ({
+  id: previewSurfaceId(tabId),
+  kind: "preview",
+  path: tabId,
+  revealLine: 0,
+});
+
+const surfaceTitle = (
+  surface: Surface,
+  sessions: DiffViewModel["sessions"],
+  m: MFunctionType,
+  relations: ThreadRelations | null = null,
+): string => {
+  switch (surface.kind) {
+    case "diff":
+      return m(msg("Diff"));
+    case "files":
+      return m(msg("Files"));
+    case "file":
+      return fileBaseName(surface.path);
+    case "device":
+      return m(msg("Device"));
+    case "terminal":
+      // apps/web names the tab after its terminal; a panel terminal starts with the first.
+      return getTerminalLabel(DEFAULT_TERMINAL_ID, m);
+    case "browser-new":
+      return m(msg("Browser"));
+    case "preview": {
+      const session = sessions[surface.path];
+      return (session ? previewTabTitle(session) : "") || m(msg("Browser"));
+    }
+    case "thread":
+      return m(msg("Side chat"));
+    case "linked-items":
+      return m(msg("Linked items"));
+    case "pull-request": {
+      const pullRequest = pullRequestOf(surface, relations);
+      return pullRequest === null ? m(msg("Pull request")) : `#${pullRequest.number}`;
+    }
+  }
+};
+
+const persistPanel = (
+  props: DiffViewProps,
+  model: Pick<DiffViewModel, "surfaces" | "activeId" | "closed">,
+) =>
+  storedPanel(props).save({
+    // A new-browser page has no server tab to come back to.
+    surfaces: model.surfaces.filter((surface) => surface.kind !== "browser-new"),
+    activeId: model.activeId,
+    closed: model.closed,
+  });
+
+class ClosePreview extends Command.Service<ClosePreview>()("t3/panel/ClosePreview", {
+  args: { threadId: ThreadId, tabId: Schema.String, lastTab: Schema.Boolean },
+  success: DiffViewMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const preview = yield* PreviewApi.PreviewApi;
+      return ({ lastTab, ...input }) =>
+        preview.close(input).pipe(
+          Effect.match({
+            onSuccess: () => DiffViewMessage.SucceededClosePreview({ lastTab }),
+            onFailure: (error) =>
+              DiffViewMessage.FailedPreviewCommand({ message: PreviewApi.previewErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+class StartSideChat extends Command.Service<StartSideChat>()("t3/panel/StartSideChat", {
+  args: { threadId: ThreadId },
+  success: DiffViewMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const composer = yield* ComposerApi.ComposerApi;
+      return ({ threadId }) =>
+        composer.forkSideChat(threadId, null).pipe(
+          Effect.match({
+            onSuccess: (sideChatId) =>
+              DiffViewMessage.SucceededStartSideChat({ threadId: sideChatId }),
+            onFailure: (error) =>
+              DiffViewMessage.FailedStartSideChat({
+                message: ComposerApi.composerErrorText(error),
+              }),
+          }),
+        );
+    }),
+  );
+}
+
+/**
+ * Lands a tab close before the panel may unmount, which would cancel the close's Commands: the
+ * storage write ahead of it, and deleting a side chat that never ran (the server keeps one that
+ * did), detached so it outlives the panel.
+ */
+class FinishTabClose extends Command.Service<FinishTabClose>()("t3/panel/FinishTabClose", {
+  args: { discardSideChat: Schema.NullOr(ThreadId) },
+  success: DiffViewMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const context = yield* Effect.context<T3Rpc.T3Rpc>();
+      return ({ discardSideChat }) =>
+        (discardSideChat === null
+          ? Effect.void
+          : discardUnusedSideChat(discardSideChat).pipe(
+              Effect.ignore,
+              Effect.provideContext(context),
+              Effect.forkDetach,
+            )
+        ).pipe(Effect.as(DiffViewMessage.FinishedTabClose()));
+    }),
+  );
+}
+
+const CLOSED_LIMIT = 20;
+// `rightPanel.toggle` and `view.reopenClosed` also work while the panel is closed, so App owns
+// them; `reopenClosedRequest` brings the latter here.
+const PANEL_SHORTCUTS: ReadonlySet<string> = new Set(["rightPanel.new", "rightPanel.close"]);
+
+/** Adds a tab for every session the server shows and drops tabs whose session ended. */
+function reconcilePreviewTabs(
+  surfaces: ReadonlyArray<Surface>,
+  sessions: DiffViewModel["sessions"],
+): ReadonlyArray<Surface> {
+  const kept = surfaces.filter(
+    (surface) => surface.kind !== "preview" || sessions[surface.path] !== undefined,
+  );
+  const present = new Set(kept.map((surface) => surface.id));
+  const added = Object.values(sessions)
+    // apps/web leaves a server tab hidden until something reveals it.
+    .filter((session) => session.reveal !== false && !present.has(previewSurfaceId(session.tabId)))
+    .map((session) => previewSurface(session.tabId));
+  return added.length === 0 && kept.length === surfaces.length ? surfaces : [...kept, ...added];
+}
+
+const activeAfter = (surfaces: ReadonlyArray<Surface>, activeId: string, fallbackIndex = 0) =>
+  surfaces.some((surface) => surface.id === activeId)
+    ? activeId
+    : (surfaces[Math.min(fallbackIndex, surfaces.length - 1)]?.id ?? "");
+
+type Update = Component.Update<DiffViewModel, DiffViewMessage, DiffViewEvents, DiffViewProps>;
+
+/** Closes a tab; a side chat that never ran is deleted with it, unless its pane already did. */
+function closeSurface($: Update, id: string, deleted = false) {
+  const index = $.model.surfaces.findIndex((surface) => surface.id === id);
+  const closing = $.model.surfaces[index];
+  if (closing === undefined) return $.evolve({});
+  const surfaces = $.model.surfaces.filter((surface) => surface.id !== id);
+  const activeId = $.model.activeId === id ? activeAfter(surfaces, "", index) : $.model.activeId;
+  // A browser tab's server tab closes with it, and an unused side chat is deleted with its tab:
+  // neither reopens.
+  const discardSideChat =
+    closing.kind === "thread" && !deleted && $.model.sideChatTabs[id]?.used !== true
+      ? closing.path
+      : null;
+  const reopenable =
+    closing.kind !== "preview" &&
+    closing.kind !== "browser-new" &&
+    !deleted &&
+    discardSideChat === null;
+  const closed = reopenable
+    ? [...$.model.closed.filter((surface) => surface.id !== id), closing].slice(-CLOSED_LIMIT)
+    : $.model.closed.filter((surface) => surface.id !== id);
+  const persisted = $.evolve({ surfaces, activeId, closed }).run(
+    persistPanel($.props, { surfaces, activeId, closed }),
+  );
+  // Closing a browser tab closes the server's tab, as in apps/web. The panel stays mounted
+  // until that close lands, since unmounting would cancel it.
+  if (closing.kind === "preview" && $.props.threadId) {
+    return persisted.run(
+      ClosePreview.make({
+        threadId: $.props.threadId,
+        tabId: closing.path,
+        lastTab: surfaces.length === 0,
+      }),
+    );
+  }
+  // Closing the last tab closes the panel, as in apps/web, once FinishTabClose answers.
+  return discardSideChat === null && surfaces.length > 0
+    ? persisted
+    : persisted.run(FinishTabClose.make({ discardSideChat }));
+}
+
+function openSurface($: Update, surface: Surface) {
+  const surfaces = $.model.surfaces.some((entry) => entry.id === surface.id)
+    ? $.model.surfaces
+    : [...$.model.surfaces, surface];
+  const closed = $.model.closed.filter((entry) => entry.id !== surface.id);
+  return $.evolve({ surfaces, activeId: surface.id, addMenuOpen: false, closed }).run(
+    persistPanel($.props, { surfaces, activeId: surface.id, closed }),
+  );
+}
+
+const sideChatSurface = (threadId: ThreadId): Surface => ({
+  id: `thread:${threadId}`,
+  kind: "thread",
+  path: threadId,
+  revealLine: 0,
+});
+
+/**
+ * apps/web focuses a surface's default control when the user opens the panel or a surface.
+ * Opening is a user gesture; a panel restored on load or by a thread switch keeps focus put.
+ */
+const FocusOpenedSurface = Mount.makeStream(
+  "FocusOpenedSurface",
+  { args: { activeId: Schema.String } },
+  (node: HTMLElement, _args, changes) => {
+    let opening = true;
+    return changes.pipe(
+      Stream.changes,
+      Stream.filter(() => {
+        if (!opening) return true;
+        opening = false;
+        return (
+          navigator.userActivation?.isActive === true &&
+          !document.activeElement?.closest("a[href], [data-sidebar-row]")
+        );
+      }),
+      Stream.mapEffect(() =>
+        Effect.callback<void>((resume) => {
+          if (focusPanelDefault(node)) return resume(Effect.void);
+          const observer = new MutationObserver(() => {
+            if (!focusPanelDefault(node)) return;
+            observer.disconnect();
+            resume(Effect.void);
+          });
+          observer.observe(node, { childList: true, subtree: true, attributes: true });
+          return Effect.sync(() => observer.disconnect());
+        }).pipe(Effect.timeoutOption("2 seconds")),
+      ),
+      Stream.drain,
+      Stream.map(() => Component.noop),
+    );
+  },
+);
+
+export const DiffViewNoDeps = Html.component({
+  name: "DiffView",
+  props: DiffViewProps,
+  model: DiffViewModel,
+  message: DiffViewMessage,
+  events: DiffViewEvents,
+  reads: { i18n: I18n },
+  restore: false,
+}).make({
+  init: ($) => {
+    // A thread's first open shows the launcher, as apps/web does; later opens restore its tabs.
+    const stored = Option.getOrNull(storedPanel($.props).read());
+    const surfaces = stored?.surfaces ?? [];
+    return {
+      surfaces,
+      activeId: activeAfter(surfaces, stored?.activeId ?? ""),
+      width: storedWidth.readOr(DEFAULT_WIDTH),
+      explorerOpen: storedExplorerOpen.readOr(true),
+      addMenuOpen: false,
+      maximized: false,
+      serverBrowser: false,
+      sessions: {},
+      panelError: null,
+      launcherHighlight: -1,
+      browserProfiles: [],
+      profileMenuOpen: false,
+      browserSubmenuOpen: false,
+      tooltip: null,
+      sideChatsSupported: false,
+      sideChatStarting: false,
+      sideChatTabs: {},
+      closed: stored?.closed ?? [],
+      relations: null,
+      linkDialogOpen: false,
+      filesReveal: "",
+      gitRepository: true,
+    };
+  },
+  update: {
+    PressedTab: ($, { id }) => {
+      const next = { ...$.model, activeId: id };
+      return $.evolve({ activeId: id }).run(persistPanel($.props, next));
+    },
+    PressedCloseTab: ($, { id }) => closeSurface($, id),
+    ReorderedTab: ($, { id, toIndex }) => {
+      const moving = $.model.surfaces.find((surface) => surface.id === id);
+      if (!moving) return $;
+      const rest = $.model.surfaces.filter((surface) => surface.id !== id);
+      const surfaces = [...rest.slice(0, toIndex), moving, ...rest.slice(toIndex)];
+      return $.evolve({ surfaces }).run(persistPanel($.props, { ...$.model, surfaces }));
+    },
+    OpenedAddMenu: ($) => $.evolve({ addMenuOpen: true }),
+    DismissedAddMenu: ($) => $.evolve({ addMenuOpen: false }),
+    ToggledMaximize: ($) => $.evolve({ maximized: (value) => !value }),
+    HighlightedLauncherRow: ($, { index }) => $.evolve({ launcherHighlight: index }),
+    LeftLauncherRow: ($, { index }) =>
+      $.model.launcherHighlight === index ? $.evolve({ launcherHighlight: -1 }) : $,
+    ChangedBrowserProfiles: ($, { profiles }) => $.evolve({ browserProfiles: profiles }),
+    OpenedProfileMenu: ($) => $.evolve({ profileMenuOpen: true }),
+    DismissedProfileMenu: ($) => $.evolve({ profileMenuOpen: false }),
+    OpenedBrowserSubmenu: ($) => $.evolve({ browserSubmenuOpen: true }),
+    DismissedBrowserSubmenu: ($) => $.evolve({ browserSubmenuOpen: false }),
+    PickedBrowserProfile: ($, { profileId }) => {
+      const surface = browserNewSurface(profileId);
+      const surfaces = [
+        ...$.model.surfaces.filter((entry) => entry.kind !== "browser-new"),
+        surface,
+      ];
+      return $.evolve({
+        surfaces,
+        activeId: surface.id,
+        addMenuOpen: false,
+        profileMenuOpen: false,
+        browserSubmenuOpen: false,
+      }).run(persistPanel($.props, { ...$.model, surfaces, activeId: surface.id }));
+    },
+    RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
+    RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
+    PickedAddSurface: ($, { kind }) => {
+      const surface: Surface | null =
+        kind === "diff"
+          ? DIFF_SURFACE
+          : kind === "files"
+            ? FILES_SURFACE
+            : kind === "device"
+              ? DEVICE_SURFACE
+              : kind === "terminal"
+                ? TERMINAL_SURFACE
+                : kind === "browser"
+                  ? browserNewSurface("")
+                  : kind === "pullRequest"
+                    ? PULL_REQUEST_SURFACE
+                    : kind === "pullRequests"
+                      ? LINKED_ITEMS_SURFACE
+                      : null;
+      if (surface !== null) return openSurface($, surface);
+      if (kind !== "sideChat" || !$.props.threadId || $.model.sideChatStarting) {
+        return $.evolve({ addMenuOpen: false });
+      }
+      return $.evolve({ addMenuOpen: false, sideChatStarting: true, panelError: null }).run(
+        StartSideChat.make({ threadId: $.props.threadId }),
+      );
+    },
+    ChangedSideChatsSupported: ($, { supported }) => $.evolve({ sideChatsSupported: supported }),
+    SucceededStartSideChat: ($, { threadId }) =>
+      openSurface($, sideChatSurface(threadId)).evolve({ sideChatStarting: false }),
+    FailedStartSideChat: ($, { message }) =>
+      $.evolve({ sideChatStarting: false, panelError: message }),
+    ChangedSideChatTab: ($, { id, title, state, used }) =>
+      $.evolve({ sideChatTabs: (tabs) => ({ ...tabs, [id]: { title, state, used } }) }),
+    DeletedSideChat: ($, { id }) => closeSurface($, id, true),
+    ReceivedRelations: ($, { relations }) => $.evolve({ relations }),
+    ChangedGitRepository: ($, { isRepository }) => $.evolve({ gitRepository: isRepository }),
+    RequestedRevealFolder: ($, { path }) =>
+      openSurface($, FILES_SURFACE).evolve({ filesReveal: path.endsWith("/") ? path : `${path}/` }),
+    // apps/web opens a linked pull request in the list's own tab, with a Back to the list.
+    RequestedOpenPullRequest: ($, link) => {
+      const next: Surface = { ...PULL_REQUEST_SURFACE, path: pullRequestPath(link) };
+      const withoutPullRequest = $.model.surfaces.filter(
+        (surface) => surface.id !== PULL_REQUEST_SURFACE.id,
+      );
+      const listIndex = withoutPullRequest.findIndex(
+        (surface) => surface.id === LINKED_ITEMS_SURFACE.id,
+      );
+      const surfaces =
+        listIndex === -1
+          ? [...withoutPullRequest, next]
+          : withoutPullRequest.map((surface, index) => (index === listIndex ? next : surface));
+      const activeId = next.id;
+      return $.evolve({ surfaces, activeId, addMenuOpen: false }).run(
+        persistPanel($.props, { ...$.model, surfaces, activeId }),
+      );
+    },
+    // apps/web's Back swaps the pull request for the list in the same tab.
+    PressedBackToLinkedItems: ($, { id }) => {
+      const hasList = $.model.surfaces.some((surface) => surface.id === LINKED_ITEMS_SURFACE.id);
+      const surfaces = $.model.surfaces.flatMap((surface) =>
+        surface.id !== id ? [surface] : hasList ? [] : [LINKED_ITEMS_SURFACE],
+      );
+      const activeId = LINKED_ITEMS_SURFACE.id;
+      return $.evolve({ surfaces, activeId }).run(
+        persistPanel($.props, { ...$.model, surfaces, activeId }),
+      );
+    },
+    RequestedLinkPullRequest: ($) => $.evolve({ linkDialogOpen: true }),
+    ClosedLinkDialog: ($) => $.evolve({ linkDialogOpen: false }),
+    RequestedLaunchThreadFromPullRequest: ($, event) =>
+      $.emit(DiffViewEvents.RequestedLaunchThread(event)),
+    RequestedOpenThreadFromPullRequest: ($, event) =>
+      $.emit(DiffViewEvents.RequestedOpenThread(event)),
+    RequestedCheckoutThreadFromPullRequest: ($, event) =>
+      $.emit(DiffViewEvents.RequestedCheckoutThread(event)),
+    ReceivedReopenClosed: ($) => {
+      const last = $.model.closed.at(-1);
+      const handled = $.emit(DiffViewEvents.HandledReopenClosed());
+      return last === undefined
+        ? handled
+        : openSurface($, last).emit(DiffViewEvents.HandledReopenClosed());
+    },
+    FinishedTabClose: ($) =>
+      $.model.surfaces.length === 0 ? $.emit(DiffViewEvents.RequestedClose()) : $,
+    RequestedOpenSideChat: ($, { threadId }) => openSurface($, sideChatSurface(threadId)),
+    RequestedAddSideChatToChat: ($, { threadId, title }) =>
+      $.emit(DiffViewEvents.RequestedAddThreadToChat({ threadId, title })),
+    PressedShortcut: ($, { command }) => {
+      switch (command) {
+        case "rightPanel.new":
+          return $.evolve({ addMenuOpen: true });
+        case "rightPanel.close":
+          return $.model.activeId === "" ? $ : closeSurface($, $.model.activeId);
+        default:
+          return $;
+      }
+    },
+    ResizedPanel: ($, { width }) => $.evolve({ width }).run(storedWidth.save(width)),
+    PressedClose: ($) => $.emit(DiffViewEvents.RequestedClose()),
+    PressedToggleTerminal: ($) => $.emit(DiffViewEvents.RequestedToggleTerminal()),
+    RequestedOpenFileFromPanel: ($, { path, line }) => {
+      const id = `file:${path}`;
+      // A file tab carries its own explorer, so it takes the place of the Files tab, as in apps/web.
+      const kept = $.model.surfaces.flatMap((surface) =>
+        surface.kind === "files"
+          ? []
+          : surface.id === id && line > 0
+            ? [{ ...surface, revealLine: line }]
+            : [surface],
+      );
+      const surfaces = kept.some((surface) => surface.id === id)
+        ? kept
+        : [...kept, { id, kind: "file" as const, path, revealLine: line }];
+      const next = { ...$.model, surfaces, activeId: id };
+      return $.evolve({ surfaces, activeId: id }).run(persistPanel($.props, next));
+    },
+    RequestedRevealDiffFile: ($) => openSurface($, DIFF_SURFACE),
+    ReceivedOpenChanges: ($) =>
+      openSurface($, DIFF_SURFACE).emit(DiffViewEvents.HandledOpenChanges()),
+    RequestedToggleExplorerFilePreview: ($) =>
+      $.evolve({ explorerOpen: !$.model.explorerOpen }).run(
+        storedExplorerOpen.save(!$.model.explorerOpen),
+      ),
+    SubmittedReviewCommentFromPanel: ($, { text }) =>
+      $.emit(DiffViewEvents.SubmittedReviewComment({ text })),
+    RequestedMentionFromPanel: ($, { path }) =>
+      $.emit(DiffViewEvents.RequestedComposerMention({ path })),
+    ChangedServerBrowser: ($, { available }) => $.evolve({ serverBrowser: available }),
+    ListedPreviews: ($, { sessions }) => {
+      const byTab = Object.fromEntries(sessions.map((session) => [session.tabId, session]));
+      const surfaces = reconcilePreviewTabs($.model.surfaces, byTab);
+      return $.evolve({
+        sessions: byTab,
+        surfaces,
+        activeId: activeAfter(surfaces, $.model.activeId),
+      });
+    },
+    ReceivedPreviewEvent: ($, { event }) => {
+      if (event.threadId !== $.props.threadId) return $;
+      if (event.type === "closed") {
+        const { [event.tabId]: _closed, ...sessions } = $.model.sessions;
+        const surfaces = reconcilePreviewTabs($.model.surfaces, sessions);
+        return $.evolve({ sessions, surfaces, activeId: activeAfter(surfaces, $.model.activeId) });
+      }
+      if (event.type === "failed") {
+        const session = $.model.sessions[event.tabId];
+        if (!session) return $;
+        return $.evolve({
+          sessions: (prev) => ({
+            ...prev,
+            [event.tabId]: {
+              ...session,
+              navStatus: {
+                _tag: "LoadFailed",
+                url: event.url,
+                title: event.title,
+                code: event.code,
+                description: event.description,
+              },
+            },
+          }),
+        });
+      }
+      const sessions = { ...$.model.sessions, [event.tabId]: event.snapshot };
+      const surfaces = reconcilePreviewTabs($.model.surfaces, sessions);
+      // A forced reveal (an agent asking to show the page) focuses its tab.
+      const reveal = event.snapshot.revealRequest?.force === true;
+      return $.evolve({
+        sessions,
+        surfaces,
+        activeId: reveal ? previewSurfaceId(event.tabId) : activeAfter(surfaces, $.model.activeId),
+      });
+    },
+    OpenedPreviewStart: ($, { surfaceId, snapshot }) => {
+      const id = previewSurfaceId(snapshot.tabId);
+      const sessions = { ...$.model.sessions, [snapshot.tabId]: snapshot };
+      const replaced = $.model.surfaces.map((surface) =>
+        surface.id === surfaceId ? previewSurface(snapshot.tabId) : surface,
+      );
+      const surfaces = replaced.some((surface) => surface.id === id)
+        ? replaced
+        : [...replaced, previewSurface(snapshot.tabId)];
+      const next = { ...$.model, surfaces, activeId: id };
+      return $.evolve({ sessions, surfaces, activeId: id }).run(persistPanel($.props, next));
+    },
+    RequestedShowPreviewTab: ($, { tabId }) => {
+      const id = previewSurfaceId(tabId);
+      const surfaces = $.model.surfaces.some((surface) => surface.id === id)
+        ? $.model.surfaces
+        : [...$.model.surfaces, previewSurface(tabId)];
+      return $.evolve({ surfaces, activeId: id });
+    },
+    RequestedFloatPreviewTab: ($, { tabId }) =>
+      $.emit(DiffViewEvents.RequestedFloatPreview({ tabId })),
+    RequestedCloseDevicePanel: ($, { id }) => {
+      const surfaces = $.model.surfaces.filter((surface) => surface.id !== id);
+      return $.evolve({ surfaces, activeId: activeAfter(surfaces, $.model.activeId) });
+    },
+    FailedPreviewCommand: ($, { message }) => $.evolve({ panelError: message }),
+    SucceededClosePreview: ($, { lastTab }) =>
+      lastTab && $.model.surfaces.length === 0 ? $.emit(DiffViewEvents.RequestedClose()) : $,
+  },
+  subscriptions: ({ props }) => {
+    const threadId = props.threadId;
+    return [
+      props.cwd.length > 0 &&
+        Subscription.make(
+          `git-repository-${props.cwd}`,
+          Stream.unwrap(
+            Effect.map(Effect.serviceOption(ThreadApi.ThreadApi), (api) =>
+              Option.match(api, {
+                onNone: () => Stream.empty,
+                onSome: (service) =>
+                  service.vcsStatus(props.cwd).pipe(
+                    Stream.map((status) => status.isRepo),
+                    Stream.changes,
+                    Stream.map((isRepository) =>
+                      DiffViewMessage.ChangedGitRepository({ isRepository }),
+                    ),
+                    Stream.catch(() => Stream.empty),
+                  ),
+              }),
+            ),
+          ),
+        ),
+      threadId.length > 0 &&
+        Subscription.make(
+          `relations-${threadId}`,
+          Stream.unwrap(
+            Effect.map(Effect.serviceOption(ThreadApi.ThreadApi), (api) =>
+              Option.match(api, {
+                onNone: () => Stream.empty,
+                onSome: (service) =>
+                  service.threadRelations(threadId).pipe(
+                    Stream.map((relations) => DiffViewMessage.ReceivedRelations({ relations })),
+                    Stream.catch(() => Stream.empty),
+                  ),
+              }),
+            ),
+          ),
+        ),
+      props.sideChats !== undefined &&
+        Subscription.make(
+          "side-chats-supported",
+          sideChatsSupported.pipe(
+            Stream.map((supported) => DiffViewMessage.ChangedSideChatsSupported({ supported })),
+            Stream.catch(() => Stream.empty),
+          ),
+        ),
+      HtmlSubscription.onDocument(
+        "keydown",
+        (press) => {
+          if (press.defaultPrevented || press.composing || press.repeat) return undefined;
+          const command = resolveHandledCommand(press, PANEL_SHORTCUTS, {
+            context: { rightPanelOpen: true },
+          });
+          return command === null ? undefined : DiffViewMessage.PressedShortcut({ command });
+        },
+        { preventDefault: true },
+      ),
+      ...(props.openFileRequest
+        ? [
+            Subscription.make(
+              `open-file-${props.openFileRequest.requestId}`,
+              Stream.make(
+                props.openFileRequest.directory === true || props.openFileRequest.path.endsWith("/")
+                  ? DiffViewMessage.RequestedRevealFolder({ path: props.openFileRequest.path })
+                  : DiffViewMessage.RequestedOpenFileFromPanel({
+                      path: props.openFileRequest.path,
+                      line: props.openFileRequest.line,
+                    }),
+              ),
+            ),
+          ]
+        : []),
+      props.openSurfaceRequest &&
+        Subscription.make(
+          `open-surface-${props.openSurfaceRequest.requestId}`,
+          Stream.make(DiffViewMessage.PickedAddSurface({ kind: props.openSurfaceRequest.kind })),
+        ),
+      props.reopenClosedRequest === true &&
+        Subscription.make("reopen-closed", Stream.make(DiffViewMessage.ReceivedReopenClosed())),
+      props.openSideChatRequest &&
+        Subscription.make(
+          `open-side-chat-${props.openSideChatRequest.requestId}`,
+          Stream.make(
+            DiffViewMessage.RequestedOpenSideChat({ threadId: props.openSideChatRequest.threadId }),
+          ),
+        ),
+      (props.openChangesRequest ?? 0) > 0 &&
+        Subscription.make(
+          `open-changes-${props.openChangesRequest}`,
+          Stream.make(DiffViewMessage.ReceivedOpenChanges()),
+        ),
+      ...(props.diffRevealRequest
+        ? [
+            Subscription.make(
+              `reveal-diff-${props.diffRevealRequest.requestId}`,
+              Stream.make(DiffViewMessage.RequestedRevealDiffFile()),
+            ),
+          ]
+        : []),
+      Subscription.make(
+        "browser-profiles",
+        Stream.unwrap(
+          Effect.map(SettingsCoreApi.SettingsCoreApi, (settings) =>
+            settings.clientSettings.pipe(
+              Stream.map((client) =>
+                resolveBrowserProfiles(client.browserProfiles).map(({ id, name }) => ({
+                  id,
+                  name,
+                })),
+              ),
+              Stream.changesWith(
+                (left, right) =>
+                  left.length === right.length &&
+                  left.every(
+                    (profile, index) =>
+                      profile.id === right[index]?.id && profile.name === right[index]?.name,
+                  ),
+              ),
+              Stream.map((profiles) => DiffViewMessage.ChangedBrowserProfiles({ profiles })),
+            ),
+          ),
+        ),
+      ),
+      Subscription.make(
+        "server-browser",
+        Stream.unwrap(
+          Effect.map(PreviewApi.PreviewApi, (preview) =>
+            preview.serverBrowser.pipe(
+              Stream.map((available) => DiffViewMessage.ChangedServerBrowser({ available })),
+              Stream.catch(() => Stream.empty),
+            ),
+          ),
+        ),
+      ),
+      ...(threadId.length > 0
+        ? [
+            Subscription.make(
+              `previews-${threadId}`,
+              Stream.unwrap(
+                Effect.map(PreviewApi.PreviewApi, (preview) =>
+                  Stream.concat(
+                    Stream.fromEffect(preview.list(threadId)).pipe(
+                      Stream.map((sessions) =>
+                        DiffViewMessage.ListedPreviews({ sessions: [...sessions] }),
+                      ),
+                    ),
+                    preview.events.pipe(
+                      Stream.filter((event) => event.threadId === threadId),
+                      Stream.map((event) => DiffViewMessage.ReceivedPreviewEvent({ event })),
+                    ),
+                  ).pipe(Stream.catch(() => Stream.empty)),
+                ),
+              ),
+            ),
+          ]
+        : []),
+    ];
+  },
+  view: (h, model) => {
+    const props = h.props;
+    const m = messagesFor(h.reads.i18n.locale);
+    const threadId = props.threadId;
+    const editor = props.editor ?? "vscode";
+    const projectName =
+      props.projectName ??
+      (props.cwd.split("/").at(-1) || m(msg("Project", { $context: "a code project" })));
+    const browserAvailable = model.serverBrowser && threadId.length > 0;
+    // apps/web offers devices from any thread; the device hub answers what it has.
+    const deviceAvailable = devicePanelAvailable && threadId.length > 0;
+    const shown = model.surfaces.filter(
+      (surface) =>
+        (surface.kind !== "preview" && surface.kind !== "browser-new") || browserAvailable,
+    );
+    const active = shown.find((surface) => surface.id === model.activeId) ?? shown[0] ?? null;
+
+    const tips: Tips<DiffViewMessage> = {
+      openId: model.tooltip,
+      onOpen: (id) => DiffViewMessage.RequestedOpenTooltip({ id }),
+      onClose: (id) => DiffViewMessage.RequestedCloseTooltip({ id }),
+    };
+    const icon = (node: Parameters<typeof LucideIcon>[1]) =>
+      LucideIcon(h, node, { size: 12 }).attr("class", "pointer-events-none size-3 shrink-0");
+    const surfaceIcon = (surface: Surface) => {
+      switch (surface.kind) {
+        case "diff":
+          return icon(FileDiff);
+        case "files":
+          return icon(Files);
+        case "file":
+          return FileTypeIcon(h, surface.path, 12);
+        case "terminal":
+          return icon(TerminalSquare);
+        case "device":
+          return icon(Smartphone);
+        case "linked-items":
+          return icon(Link2);
+        case "pull-request":
+          return icon(GitPullRequestArrow);
+        case "preview":
+        case "browser-new":
+          return icon(Globe2);
+        case "thread": {
+          const state = model.sideChatTabs[surface.id]?.state ?? null;
+          return h.span
+            .class("relative inline-flex shrink-0")
+            .children(
+              icon(MessagesSquare),
+              state !== null &&
+                h.span
+                  .attr("aria-hidden", "true")
+                  .class(
+                    "absolute -top-0.5 -right-0.5 size-1.5 rounded-full",
+                    state === "running" ? "bg-muted-foreground" : "bg-info",
+                  ),
+            );
+        }
+      }
+    };
+    const tabTitle = (surface: Surface) =>
+      surface.kind === "thread"
+        ? (model.sideChatTabs[surface.id]?.title ?? m(msg("Side chat")))
+        : surfaceTitle(surface, model.sessions, m, model.relations);
+
+    const sideChatOffer =
+      props.sideChats !== undefined && model.sideChatsSupported && threadId.length > 0
+        ? {
+            disabledReason: model.sideChatStarting
+              ? m(msg("Side chats are not ready yet. Try again in a moment."))
+              : props.sideChats.hasMessages
+                ? null
+                : m(msg("Side chats start after the first message.")),
+          }
+        : undefined;
+    const actions = surfaceActions(
+      m,
+      {
+        browser: browserAvailable,
+        terminal: threadId.length > 0 && props.cwd.length > 0,
+        files: props.cwd.length > 0,
+        diff: props.cwd.length > 0 && model.gitRepository,
+        pullRequest: model.relations?.current != null,
+        pullRequests:
+          linkedPullRequests(model.relations).length > 0 ||
+          (model.relations?.issues.length ?? 0) > 0,
+        device: deviceAvailable,
+      },
+      sideChatOffer,
+    );
+
+    const addMenu = Menu.Root(h, {
+      props: {
+        open: model.addMenuOpen,
+        items: actions.map((action) => ({
+          value: action.kind,
+          label: action.label,
+          disabled: !action.available,
+        })),
+        side: "bottom",
+        align: "start",
+      },
+      onEmit: Menu.events(h, {
+        onOpen: () => DiffViewMessage.OpenedAddMenu(),
+        onClose: () => DiffViewMessage.DismissedAddMenu(),
+        onPick: (value) =>
+          isSurfaceKind(value) ? DiffViewMessage.PickedAddSurface({ kind: value }) : undefined,
+      }),
+      view: (menu) =>
+        h.div.class("contents").children(
+          Button(h, {
+            variant: "ghost-muted",
+            size: "icon-xs",
+            element: menu.trigger({ element: h.button }),
+          })
+            .attr("aria-label", m(msg("Add panel surface")))
+            .class("shrink-0")
+            .children(
+              LucideIcon(h, Plus, { size: 14 }).attr("class", "pointer-events-none size-3.5"),
+            ),
+          Menu.Popup(h, menu).children(
+            actions.map((action) => {
+              const actionIcon = LucideIcon(h, action.icon, { size: 16 }).attr(
+                "class",
+                "pointer-events-none size-4 shrink-0 opacity-80",
+              );
+              // apps/web's Browser item opens a submenu of profiles on hover; a click opens the
+              // default profile.
+              if (action.kind === "browser" && action.available) {
+                return Menu.Root(h, {
+                  key: "browser-profiles-submenu",
+                  props: {
+                    open: model.browserSubmenuOpen,
+                    items: model.browserProfiles.map((profile) => ({
+                      value: profile.id,
+                      label: profile.name,
+                    })),
+                    parentItem: "browser",
+                  },
+                  onEmit: Menu.events(h, {
+                    onOpen: () => DiffViewMessage.OpenedBrowserSubmenu(),
+                    onClose: () => DiffViewMessage.DismissedBrowserSubmenu(),
+                    onPick: (profileId) => DiffViewMessage.PickedBrowserProfile({ profileId }),
+                  }),
+                  view: (submenu) =>
+                    h.div.class("contents").children(
+                      Menu.SubmenuTrigger(h, menu, submenu, { value: "browser" })
+                        .attr("aria-keyshortcuts", action.shortcut)
+                        .on("click", () => DiffViewMessage.PickedAddSurface({ kind: "browser" }))
+                        .children(
+                          actionIcon,
+                          action.label,
+                          Menu.Shortcut(h).children(action.shortcut),
+                        ),
+                      Menu.Popup(h, submenu)
+                        .class("max-w-56")
+                        .children(
+                          model.browserProfiles.map((profile) =>
+                            Menu.Item(h, submenu, { value: profile.id })
+                              .key(profile.id)
+                              .children(h.span.class("min-w-0 truncate").children(profile.name)),
+                          ),
+                        ),
+                    ),
+                });
+              }
+              return Menu.Item(h, menu, { value: action.kind })
+                .key(action.kind)
+                .attr("aria-keyshortcuts", action.shortcut)
+                .attr("title", action.available ? undefined : action.reason)
+                .children(actionIcon, action.label, Menu.Shortcut(h).children(action.shortcut));
+            }),
+          ),
+        ),
+    });
+
+    // apps/web's PanelLayoutControls toggles, drawn at the panel's top right.
+    const layoutToggle = (options: {
+      readonly id: string;
+      readonly label: string;
+      readonly tooltip: string;
+      readonly pressed: boolean;
+      readonly onToggle: DiffViewMessage;
+      readonly node: Parameters<typeof LucideIcon>[1];
+    }) =>
+      IconToggle(h, tips, {
+        id: options.id,
+        label: options.label,
+        tooltip: options.tooltip,
+        side: "bottom",
+        pressed: options.pressed,
+        onToggle: options.onToggle,
+        children: LucideIcon(h, options.node, { size: 16 }).attr(
+          "class",
+          "pointer-events-none size-4",
+        ),
+      });
+    const maximizeLabel = model.maximized ? m(msg("Restore panel size")) : m(msg("Maximize panel"));
+    const tabBar = h.div
+      .attr("data-right-panel-tabbar", "")
+      .class("flex h-[52px] min-h-[52px] shrink-0 items-center gap-1 pr-3 pl-2")
+      .children(
+        h.div.class("min-w-0 flex-1 overflow-x-auto [scrollbar-width:none]").children(
+          h.div.class("flex h-full w-max min-w-full items-center gap-1").children(
+            TabStrip(h, {
+              label: m(msg("Workspace panel")),
+              tabs: shown.map((surface) => ({
+                id: surface.id,
+                title: tabTitle(surface),
+                icon: surfaceIcon(surface),
+                closable: true,
+                hint: surface.kind === "file" ? surface.path : undefined,
+              })),
+              activeId: active?.id ?? null,
+              onSelect: (id) => DiffViewMessage.PressedTab({ id }),
+              onClose: (id) => DiffViewMessage.PressedCloseTab({ id }),
+              onReorder: (id, toIndex) => DiffViewMessage.ReorderedTab({ id, toIndex }),
+              dragType: TAB_DRAG_TYPE,
+              variant: "panel",
+              resolve: m,
+            }),
+            addMenu,
+          ),
+        ),
+        h.div.class("flex shrink-0 items-center gap-1").children(
+          layoutToggle({
+            id: "maximize",
+            label: maximizeLabel,
+            tooltip: maximizeLabel,
+            pressed: model.maximized,
+            onToggle: DiffViewMessage.ToggledMaximize(),
+            node: model.maximized ? Minimize2 : Maximize2,
+          }),
+          props.terminalOpen === undefined
+            ? null
+            : layoutToggle({
+                id: "terminal",
+                label: m(msg("Toggle terminal drawer")),
+                tooltip: shortcutLabelForCommand("terminal.toggle")
+                  ? m(
+                      msg("Toggle terminal drawer ({shortcut})", {
+                        shortcut: shortcutLabelForCommand("terminal.toggle") ?? "",
+                      }),
+                    )
+                  : m(msg("Toggle terminal drawer")),
+                pressed: props.terminalOpen,
+                onToggle: DiffViewMessage.PressedToggleTerminal(),
+                node: PanelBottom,
+              }),
+          layoutToggle({
+            id: "right-panel",
+            label: m(msg("Toggle right panel")),
+            tooltip: shortcutLabelForCommand("rightPanel.toggle")
+              ? m(
+                  msg("Toggle right panel ({shortcut})", {
+                    shortcut: shortcutLabelForCommand("rightPanel.toggle") ?? "",
+                  }),
+                )
+              : m(msg("Toggle right panel")),
+            pressed: true,
+            onToggle: DiffViewMessage.PressedClose(),
+            node: PanelRight,
+          }),
+        ),
+      );
+
+    const content = h.keepAlive(
+      ({ key, model: current }) => current.surfaces.some((surface) => surface.id === key),
+      (s) => {
+        const body = (surface: Surface) => {
+          switch (surface.kind) {
+            case "diff":
+              if (!model.gitRepository) {
+                return Empty(h, {
+                  size: "compact",
+                  title: m(msg("Diff")),
+                  description: m(
+                    msg("Diff is only available for server threads in Git repositories."),
+                  ),
+                });
+              }
+              return DiffPanel(s, {
+                key: surface.id,
+                props: {
+                  cwd: props.cwd,
+                  threadId,
+                  turnCount: props.turnCount ?? 0,
+                  environmentId: props.environmentId,
+                  timelineFiles: props.files,
+                  theme: props.theme,
+                  revealRequest: props.diffRevealRequest ?? null,
+                },
+                onEmit: (event) =>
+                  event._tag === "RequestedOpenFile"
+                    ? DiffViewMessage.RequestedOpenFileFromPanel({ path: event.path, line: 0 })
+                    : DiffViewMessage.SubmittedReviewCommentFromPanel({ text: event.text }),
+              });
+            case "files":
+              return FileBrowser(s, {
+                key: surface.id,
+                props: { cwd: props.cwd, projectName, selectedPath: model.filesReveal, editor },
+                onEmit: (event) =>
+                  event._tag === "RequestedOpenFile"
+                    ? DiffViewMessage.RequestedOpenFileFromPanel({ path: event.path, line: 0 })
+                    : DiffViewMessage.RequestedMentionFromPanel({ path: event.path }),
+              });
+            case "file":
+              return FilePreview(s, {
+                key: surface.id,
+                props: {
+                  cwd: props.cwd,
+                  projectName,
+                  relativePath: surface.path,
+                  theme: props.theme,
+                  editor,
+                  revealLine: surface.revealLine,
+                  // Only the shown tab draws the explorer, so hidden tabs keep no tree.
+                  explorerOpen: model.explorerOpen && surface.id === active?.id,
+                  commentable: threadId.length > 0,
+                  threadId,
+                },
+                onEmit: (event) => {
+                  switch (event._tag) {
+                    case "RequestedToggleExplorer":
+                      return DiffViewMessage.RequestedToggleExplorerFilePreview();
+                    case "RequestedOpenFile":
+                      return DiffViewMessage.RequestedOpenFileFromPanel({
+                        path: event.path,
+                        line: 0,
+                      });
+                    case "RequestedMention":
+                      return DiffViewMessage.RequestedMentionFromPanel({ path: event.path });
+                    case "SubmittedReviewComment":
+                      return DiffViewMessage.SubmittedReviewCommentFromPanel({ text: event.text });
+                  }
+                },
+              });
+            case "terminal":
+              return LazyTerminalDrawer(s, {
+                key: surface.id,
+                fallback: () => Spinner(h, { size: 14 }),
+                props: {
+                  threadId,
+                  cwd: props.cwd || ".",
+                  theme: props.theme,
+                  placement: "panel",
+                },
+                onEmit: (event) =>
+                  event._tag === "RequestedClose"
+                    ? DiffViewMessage.PressedCloseTab({ id: surface.id })
+                    : DiffViewMessage.RequestedOpenFileFromPanel({
+                        path: event.path,
+                        line: event.line,
+                      }),
+              });
+            case "browser-new":
+              return PreviewStart(s, {
+                key: surface.id,
+                props: { threadId, profileId: surface.path },
+                onEmit: (event) =>
+                  DiffViewMessage.OpenedPreviewStart({
+                    surfaceId: surface.id,
+                    snapshot: event.snapshot,
+                  }),
+              });
+            case "preview": {
+              const session = model.sessions[surface.path];
+              return session
+                ? PreviewSurface(s, {
+                    key: surface.id,
+                    props: { threadId, snapshot: session },
+                    onEmit: (event) =>
+                      event._tag === "RequestedShowTab"
+                        ? DiffViewMessage.RequestedShowPreviewTab({ tabId: event.tabId })
+                        : DiffViewMessage.RequestedFloatPreviewTab({ tabId: event.tabId }),
+                  })
+                : Empty(h, {
+                    size: "compact",
+                    title: m(msg("Browser")),
+                    description: m(msg("Connecting...")),
+                  });
+            }
+            case "thread":
+              return SideChatPane(s, {
+                key: surface.id,
+                props: {
+                  threadId: surface.path,
+                  environmentId: props.environmentId,
+                  cwd: props.cwd,
+                  theme: props.theme,
+                },
+                onEmit: (event) => {
+                  switch (event._tag) {
+                    case "ChangedTab":
+                      return DiffViewMessage.ChangedSideChatTab({
+                        id: surface.id,
+                        title: event.title,
+                        state: event.state,
+                        used: event.used,
+                      });
+                    case "RequestedClose":
+                      return DiffViewMessage.PressedCloseTab({ id: surface.id });
+                    case "Deleted":
+                      return DiffViewMessage.DeletedSideChat({ id: surface.id });
+                    case "RequestedAddToChat":
+                      return DiffViewMessage.RequestedAddSideChatToChat({
+                        threadId: event.threadId,
+                        title: event.title,
+                      });
+                  }
+                },
+              });
+            case "device":
+              return deviceAvailable
+                ? LazyDevicePanel(h, {
+                    key: surface.id,
+                    props: { threadId, theme: props.theme },
+                    onEmit: () => DiffViewMessage.RequestedCloseDevicePanel({ id: surface.id }),
+                    fallback: () =>
+                      Empty(h, {
+                        size: "compact",
+                        title: m(msg("Device")),
+                      }),
+                  })
+                : Empty(h, {
+                    size: "compact",
+                    title: m(msg("Device")),
+                    description: m(msg("Devices are only available from a thread.")),
+                  });
+            case "linked-items":
+              return LinkedItemsPanel(s, {
+                key: surface.id,
+                props: {
+                  environmentId: props.environmentId,
+                  threadId,
+                  links: linkedPullRequests(model.relations),
+                  issues: model.relations?.issues ?? [],
+                },
+                onEmit: (event) =>
+                  event._tag === "RequestedOpenPullRequest"
+                    ? DiffViewMessage.RequestedOpenPullRequest({
+                        host: event.host,
+                        repository: event.repository,
+                        number: event.number,
+                      })
+                    : DiffViewMessage.RequestedLinkPullRequest(),
+              });
+            case "pull-request": {
+              const pullRequest = pullRequestOf(surface, model.relations);
+              const projectId = model.relations?.projectId ?? null;
+              if (pullRequest === null || projectId === null) {
+                return Empty(h, {
+                  size: "compact",
+                  title: m(msg("Pull request")),
+                  description: m(msg("This thread's branch has no pull request yet.")),
+                });
+              }
+              const reference = {
+                environmentId: props.environmentId,
+                projectId,
+                host: pullRequest.host,
+                repository: pullRequest.repository,
+                number: pullRequest.number,
+              };
+              // Mounted with `h`: a component nested under an element of the keep-alive
+              // helper `s` never renders.
+              return h.div.class("flex min-h-0 min-w-0 flex-1 flex-col").children(
+                surface.path.length > 0 &&
+                  h.div.class("flex shrink-0 items-center px-2 pt-1").children(
+                    Button(h, {
+                      variant: "ghost",
+                      size: "xs",
+                      onPress: DiffViewMessage.PressedBackToLinkedItems({ id: surface.id }),
+                    })
+                      .attr("aria-label", m(msg("Back to this thread's pull requests")))
+                      .children(
+                        LucideIcon(h, ArrowLeft, { size: 14 }).attr("class", "size-3.5"),
+                        m(msg("Linked items")),
+                      ),
+                  ),
+                LazyPullRequestDetailPanel(h, {
+                  key: `${surface.id}:${pullRequestPath(pullRequest)}`,
+                  props: { reference, theme: props.theme },
+                  onEmit: (event) => {
+                    switch (event._tag) {
+                      case "RequestedLaunchThread":
+                        return DiffViewMessage.RequestedLaunchThreadFromPullRequest({
+                          project: event.project,
+                          prompt: event.prompt,
+                        });
+                      case "RequestedOpenThread":
+                        return DiffViewMessage.RequestedOpenThreadFromPullRequest({
+                          thread: event.thread,
+                        });
+                      case "RequestedCheckoutThread":
+                        return DiffViewMessage.RequestedCheckoutThreadFromPullRequest({
+                          project: event.project,
+                          branch: event.branch,
+                          worktreePath: event.worktreePath,
+                          prompt: event.prompt,
+                        });
+                      case "RequestedSelectPullRequest":
+                        return DiffViewMessage.RequestedOpenPullRequest({
+                          host: pullRequest.host,
+                          repository: pullRequest.repository,
+                          number: event.number,
+                        });
+                      default:
+                        return undefined;
+                    }
+                  },
+                  fallback: () =>
+                    h.div
+                      .class("flex flex-1 items-center justify-center")
+                      .children(Spinner(h, { size: 14 })),
+                }),
+              );
+            }
+          }
+        };
+        return shown.map((surface) => {
+          const visible = surface.id === active?.id;
+          return h.div
+            .key(surface.id)
+            .attr("role", "tabpanel")
+            .attr("aria-label", tabTitle(surface))
+            .attr("hidden", visible ? undefined : "")
+            .class("min-h-0 min-w-0 flex-1", visible ? "flex" : "")
+            .children(body(surface));
+        });
+      },
+    );
+
+    return (
+      h.aside
+        .onMount(FocusOpenedSurface({ activeId: model.activeId }))
+        .attr("aria-label", m(msg("Workspace panel")))
+        .attr("data-maximized", model.maximized ? "" : undefined)
+        .class(
+          "relative flex h-full min-h-0 min-w-0 shrink-0 flex-col self-stretch border-l border-border bg-background text-foreground",
+          model.maximized ? "" : "max-w-[70vw]",
+        )
+        // Maximized, the panel takes the whole row and the chat column shrinks to nothing.
+        .style({ width: model.maximized ? "100%" : `${model.width}px` })
+        .children(
+          model.maximized
+            ? null
+            : ResizeHandle(h, {
+                edge: "left",
+                label: m(msg("Resize workspace panel")),
+                value: model.width,
+                min: MIN_WIDTH,
+                max: MAX_WIDTH,
+                siblingMin: CHAT_MIN_WIDTH,
+                maxFraction: MAX_WIDTH_FRACTION,
+                onResize: (width) => DiffViewMessage.ResizedPanel({ width }),
+              }),
+          tabBar,
+          model.panelError !== null
+            ? h.div
+                .attr("role", "alert")
+                .class("bg-error-surface px-3 py-1.5 text-[11px] text-error")
+                .children(model.panelError)
+            : null,
+          model.linkDialogOpen && threadId.length > 0
+            ? LinkPullRequestDialog(h, {
+                key: "link-pull-request",
+                props: {
+                  thread: { environmentId: props.environmentId, threadId },
+                  repositoryIdentity: null,
+                },
+                onEmit: () => DiffViewMessage.ClosedLinkDialog(),
+              })
+            : null,
+          h.div.class("flex min-h-0 flex-1").children(
+            shown.length === 0
+              ? SurfaceLauncher(h, {
+                  label: m(msg("Open a surface")),
+                  actions,
+                  highlight: model.launcherHighlight,
+                  onPick: (kind) => DiffViewMessage.PickedAddSurface({ kind }),
+                  onHighlight: (index) => DiffViewMessage.HighlightedLauncherRow({ index }),
+                  onLeave: (index) => DiffViewMessage.LeftLauncherRow({ index }),
+                  tips,
+                  profileMenu:
+                    model.browserProfiles.length > 1
+                      ? {
+                          profiles: model.browserProfiles,
+                          open: model.profileMenuOpen,
+                          label: m(msg("Open browser in a profile")),
+                          onOpen: () => DiffViewMessage.OpenedProfileMenu(),
+                          onClose: () => DiffViewMessage.DismissedProfileMenu(),
+                          onPick: (profileId) =>
+                            DiffViewMessage.PickedBrowserProfile({ profileId }),
+                        }
+                      : null,
+                })
+              : content,
+          ),
+        )
+    );
+  },
+});
+
+export const DiffView = DiffViewNoDeps.pipe(
+  Component.provide(ClosePreview.layer),
+  Component.provide(StartSideChat.layer),
+  Component.provide(FinishTabClose.layer),
+);

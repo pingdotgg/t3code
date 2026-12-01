@@ -1,0 +1,421 @@
+import { UiSchema } from "@effect/ui";
+import {
+  EnvironmentId,
+  EnvironmentIdentificationMode,
+  ProviderInstanceId,
+  ScopedProjectRef,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+
+import { OlderSettledCut } from "../../model.ts";
+import { SidebarProject, SidebarThread } from "./sidebarLogic.ts";
+
+export const NavigateTarget = Schema.Literals([
+  "new",
+  "pull-requests",
+  "issues",
+  "workflows",
+  "usage",
+]);
+
+export const SidebarProps = Schema.Struct({
+  projects: Schema.Array(SidebarProject),
+  threads: Schema.Array(SidebarThread),
+  archivedThreads: Schema.optional(Schema.Array(SidebarThread)),
+  environmentLabel: Schema.optional(Schema.String),
+  selectedThread: Schema.NullOr(ScopedThreadRef),
+  activeRouteTag: Schema.String,
+  connectionStatus: Schema.String,
+  theme: Schema.Literals(["dark", "light"]),
+  /** Moves running threads into a collapsible Working shelf. */
+  workingShelf: Schema.optional(Schema.Boolean),
+  /** Groups active threads under collapsible project folders. */
+  projectFolders: Schema.optional(Schema.Boolean),
+  /** Asks before deleting threads; on unless set to false. */
+  confirmThreadDelete: Schema.optional(Schema.Boolean),
+  /** Asks before archiving threads; follows client settings when absent. */
+  confirmThreadArchive: Schema.optional(Schema.Boolean),
+  /** Turns off the sidebar's own thread shortcuts, such as while a dialog owns the keyboard. */
+  shortcutsDisabled: Schema.optional(Schema.Boolean),
+  /**
+   * Older settled threads the shell left out (`omitOlderSettled`): the cut and how many there are.
+   * The sidebar pages them in with `getOlderSettledThreads` as the Settled shelf grows.
+   */
+  olderSettled: Schema.optional(Schema.NullOr(OlderSettledCut)),
+});
+export type SidebarProps = typeof SidebarProps.Type;
+
+export const UndoStep = Schema.Struct({
+  action: Schema.Literals(["unsettle", "unsnooze", "pin", "reorderActive", "snooze"]),
+  orderKey: Schema.optional(Schema.String),
+  snoozedUntil: Schema.optional(Schema.String),
+  restoreUnsettledAt: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export type UndoStep = typeof UndoStep.Type;
+
+const MenuAnchor = {
+  x: Schema.Number,
+  y: Schema.Number,
+  submenu: Schema.NullOr(Schema.String),
+};
+
+/** A `bulk` menu acts on the selection; `thread` is the row it was opened on. */
+export const SidebarMenu = Schema.Union([
+  Schema.Struct({
+    target: Schema.Literals(["thread", "bulk"]),
+    thread: ScopedThreadRef,
+    ...MenuAnchor,
+  }),
+  Schema.Struct({ target: Schema.Literal("project"), project: ScopedProjectRef, ...MenuAnchor }),
+]);
+export type SidebarMenu = typeof SidebarMenu.Type;
+
+/** The client settings the sidebar follows, read from SettingsCoreApi.clientSettings. */
+export const SidebarSettings = Schema.Struct({
+  workingShelf: Schema.Boolean,
+  projectFolders: Schema.Boolean,
+  confirmThreadDelete: Schema.Boolean,
+  confirmThreadArchive: Schema.Boolean,
+  identificationMode: EnvironmentIdentificationMode,
+});
+export type SidebarSettings = typeof SidebarSettings.Type;
+
+export const SidebarEnvironment = Schema.Struct({
+  scratchWorkspaceRoot: Schema.NullOr(Schema.String),
+  canTurnIntoProject: Schema.Boolean,
+  guestSharing: Schema.Boolean,
+  autoSettleOptOut: Schema.Boolean,
+  serverVersion: Schema.NullOr(Schema.String),
+  providers: Schema.Array(
+    Schema.Struct({
+      instanceId: ProviderInstanceId,
+      driver: Schema.String,
+      /** The provider's models by slug, for their display names. */
+      models: Schema.Array(Schema.Struct({ slug: Schema.String, name: Schema.String })),
+    }),
+  ),
+});
+export type SidebarEnvironment = typeof SidebarEnvironment.Type;
+
+/** An unsent composer draft by its storage key: a `threadKey`, or `new:<projectKey>` for a thread not started yet. */
+export const UnsentDraft = Schema.Struct({
+  /** The composer draft's storage key: a `threadKey`, `new:<projectKey>` or `draft:<draftId>`. */
+  key: Schema.String,
+  preview: Schema.String,
+  attachments: Schema.Number,
+  /** A draft session's project (`projectKey`), when it has picked one. */
+  projectKey: Schema.optional(Schema.String),
+});
+export type UnsentDraft = typeof UnsentDraft.Type;
+
+/** A thread whose messages matched the search, with the matching text. */
+export const ThreadMessageMatch = Schema.Struct({
+  thread: ScopedThreadRef,
+  snippet: Schema.String,
+  /** Who wrote the matching message, shown as "You:" or "Agent:". */
+  source: Schema.optional(Schema.Literals(["user", "assistant"])),
+});
+export type ThreadMessageMatch = typeof ThreadMessageMatch.Type;
+
+/** The threads that link a palette query, e.g. an issue URL; they replace its thread results. */
+export const PaletteLinkedThreads = Schema.Array(
+  Schema.Struct({ thread: ScopedThreadRef, title: Schema.String, archived: Schema.Boolean }),
+);
+
+export const SidebarModel = Schema.Struct({
+  search: Schema.String,
+  searchHighlight: Schema.Number,
+  messageMatches: Schema.Array(ThreadMessageMatch),
+  /** Older settled threads the shell left out that the server matched for `messageMatchQuery`. */
+  searchedOlderThreads: Schema.Array(SidebarThread),
+  messageMatchQuery: Schema.String,
+  snoozedExpanded: Schema.Boolean,
+  settledExpanded: Schema.Boolean,
+  workingExpanded: Schema.Boolean,
+  settledVisibleCount: Schema.Number,
+  projectFilterOpen: Schema.Boolean,
+  projectQuery: Schema.String,
+  projectScope: Schema.Array(ScopedProjectRef),
+  addProjectPath: Schema.NullOr(Schema.String),
+  collapsedFolders: Schema.Array(ScopedProjectRef),
+  menu: Schema.NullOr(SidebarMenu),
+  renaming: Schema.NullOr(
+    Schema.Union([
+      Schema.Struct({
+        target: Schema.Literal("thread"),
+        thread: ScopedThreadRef,
+        title: Schema.String,
+      }),
+      Schema.Struct({
+        target: Schema.Literal("project"),
+        project: ScopedProjectRef,
+        title: Schema.String,
+      }),
+    ]),
+  ),
+  selection: Schema.Array(ScopedThreadRef),
+  selectionAnchor: Schema.NullOr(ScopedThreadRef),
+  confirm: Schema.NullOr(
+    Schema.Union([
+      Schema.Struct({
+        kind: Schema.Literals(["delete-threads", "archive-thread"]),
+        threads: Schema.Array(ScopedThreadRef),
+        title: Schema.String,
+      }),
+      Schema.Struct({
+        kind: Schema.Literal("remove-project"),
+        projects: Schema.Array(ScopedProjectRef),
+        title: Schema.String,
+      }),
+    ]),
+  ),
+  customSnooze: Schema.NullOr(
+    Schema.Struct({
+      threads: Schema.Array(ScopedThreadRef),
+      amount: Schema.String,
+      unit: Schema.Literals(["minutes", "hours", "days"]),
+    }),
+  ),
+  undo: Schema.NullOr(
+    Schema.Struct({
+      token: Schema.Number,
+      action: Schema.Literals(["Settled", "Snoozed", "Unpinned"]),
+      count: Schema.Number,
+      entries: Schema.Array(
+        Schema.Struct({ thread: ScopedThreadRef, steps: Schema.Array(UndoStep) }),
+      ),
+    }),
+  ),
+  dragging: Schema.NullOr(Schema.Struct({ thread: ScopedThreadRef, section: Schema.String })),
+  jumpHints: Schema.Boolean,
+  width: Schema.Number,
+  error: Schema.NullOr(Schema.String),
+  settings: SidebarSettings,
+  environment: SidebarEnvironment,
+  /** Environments whose guest links are on; "Share with guest" follows the thread's own. */
+  guestSharingEnvironments: Schema.Array(Schema.String),
+  drafts: Schema.Array(UnsentDraft),
+  /** The row whose hover card shows. */
+  previewThread: Schema.NullOr(ScopedThreadRef),
+  /** The row the mouse last rested on, whose thread is prefetched. */
+  intentThread: Schema.NullOr(ScopedThreadRef),
+  /** The control whose tooltip shows, by id. */
+  tooltip: Schema.NullOr(Schema.String),
+  /** The row whose snooze preset menu is open. */
+  snoozeMenuThread: Schema.NullOr(ScopedThreadRef),
+  /** Threads with files on their way into the composer draft. */
+  attaching: Schema.Array(ScopedThreadRef),
+  guestShare: Schema.NullOr(
+    Schema.Struct({
+      thread: ScopedThreadRef,
+      url: Schema.NullOr(Schema.String),
+      expiresAt: Schema.NullOr(Schema.String),
+      error: Schema.NullOr(Schema.String),
+      /** False until the owner presses Create link: opening the dialog makes nothing. */
+      creating: Schema.Boolean,
+    }),
+  ),
+  /** Project icon files the server found, by `projectKey`; null when a project has none. */
+  favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
+  olderSettled: Schema.Struct({
+    threads: Schema.Array(SidebarThread),
+    remaining: Schema.NullOr(Schema.Number),
+    loading: Schema.Boolean,
+    failed: Schema.Boolean,
+  }),
+});
+export type SidebarModel = typeof SidebarModel.Type;
+
+export const SidebarMessage = UiSchema.TaggedEnum({
+  UpdatedSearch: { value: Schema.String },
+  PressedClearSearch: {},
+  PressedSearchKey: { key: Schema.String },
+  FoundThreadMessages: {
+    query: Schema.String,
+    matches: Schema.Array(ThreadMessageMatch),
+    threads: Schema.Array(SidebarThread),
+  },
+  ToggledSnoozed: {},
+  ToggledSettled: {},
+  ToggledWorking: {},
+  PressedShowMoreSettled: {},
+  ToggledProjectFilter: {},
+  UpdatedProjectQuery: { value: Schema.String },
+  SelectedProjectFilter: { project: Schema.NullOr(ScopedProjectRef) },
+  ToggledProjectInFilter: { project: ScopedProjectRef },
+  ClosedProjectFilter: {},
+  /** A project-menu action (pin, unpin, project-settings) from a project filter row. */
+  PressedProjectRowAction: { project: ScopedProjectRef, menuItemId: Schema.String },
+  PressedProjectQueryKey: { key: Schema.String, shift: Schema.Boolean },
+  PressedAddProject: {},
+  UpdatedAddProjectPath: { value: Schema.String },
+  SubmittedAddProject: {},
+  CancelledAddProject: {},
+  ToggledProjectFolder: { project: ScopedProjectRef },
+  ClickedThread: {
+    thread: ScopedThreadRef,
+    meta: Schema.Boolean,
+    ctrl: Schema.Boolean,
+    shift: Schema.Boolean,
+  },
+  PressedThreadKey: { thread: ScopedThreadRef, key: Schema.String, shift: Schema.Boolean },
+  DoubleClickedThread: { thread: ScopedThreadRef },
+  RestedOnThread: { thread: ScopedThreadRef },
+  RightClickedThread: { thread: ScopedThreadRef, x: Schema.Number, y: Schema.Number },
+  RightClickedProject: { project: ScopedProjectRef, x: Schema.Number, y: Schema.Number },
+  PressedMenuItem: { menuItemId: Schema.String },
+  DismissedMenu: {},
+  OpenedSubmenu: { menuItemId: Schema.String },
+  PickedSubmenuItem: { menuItemId: Schema.String, menu: SidebarMenu },
+  ClosedSubmenu: {},
+  UpdatedRenameTitle: { value: Schema.String },
+  PressedRenameKey: { key: Schema.String },
+  BlurredRenameInput: {},
+  PressedNewThread: { project: ScopedProjectRef },
+  PressedTogglePinThread: { thread: ScopedThreadRef, pinned: Schema.Boolean },
+  PressedSettleThread: { thread: ScopedThreadRef },
+  PressedUnsettleThread: { thread: ScopedThreadRef },
+  PressedArchiveThread: { thread: ScopedThreadRef },
+  PressedUnarchiveThread: { thread: ScopedThreadRef },
+  PressedSnoozeThread: { thread: ScopedThreadRef },
+  PressedUnsnoozeThread: { thread: ScopedThreadRef },
+  PressedDeleteThread: { thread: ScopedThreadRef },
+  PressedUndo: {},
+  ExpiredUndo: { token: Schema.Number },
+  ConfirmedDialog: {},
+  CancelledDialog: {},
+  UpdatedCustomSnoozeAmount: { value: Schema.String },
+  SelectedCustomSnoozeUnit: { value: Schema.String },
+  SubmittedCustomSnooze: {},
+  PressedShortcut: { command: Schema.String },
+  PressedEscape: {},
+  HeldJumpModifier: {},
+  ReleasedJumpModifier: {},
+  StartedThreadDrag: { thread: ScopedThreadRef, section: Schema.String },
+  EndedThreadDrag: {},
+  DroppedOnThread: {
+    thread: ScopedThreadRef,
+    dragged: ScopedThreadRef,
+    y: Schema.Number,
+    height: Schema.Number,
+  },
+  DroppedOnSection: { section: Schema.String, dragged: ScopedThreadRef },
+  ResizedSidebar: { width: Schema.Number },
+  PressedResizeKey: { key: Schema.String },
+  FailedSidebarOperation: { message: Schema.String },
+  DismissedError: {},
+  PressedToggleTheme: {},
+  PressedToggleSidebar: {},
+  PressedOpenCommandPalette: {},
+  PressedOpenSettings: {},
+  PressedHome: {},
+  PressedNavigate: { target: NavigateTarget },
+  ChangedClientSettings: { settings: SidebarSettings },
+  ChangedEnvironment: { environment: SidebarEnvironment },
+  ChangedGuestSharingEnvironments: { environmentIds: Schema.Array(Schema.String) },
+  FoundUnsentDrafts: { drafts: Schema.Array(UnsentDraft) },
+  PressedDiscardDraft: { key: Schema.String },
+  PressedOpenDraft: { key: Schema.String },
+  RequestedOpenThreadPreview: { thread: ScopedThreadRef },
+  RequestedCloseThreadPreview: {},
+  RequestedTooltip: { id: Schema.String },
+  DismissedTooltip: { id: Schema.String },
+  PressedSnoozeMenu: { thread: ScopedThreadRef },
+  ClosedSnoozeMenu: {},
+  PickedSnoozePreset: { thread: ScopedThreadRef, presetId: Schema.String },
+  DroppedFilesOnThread: { thread: ScopedThreadRef, files: Schema.Array(Schema.instanceOf(File)) },
+  SucceededAttachFiles: { thread: ScopedThreadRef },
+  FailedAttachFiles: { thread: ScopedThreadRef, message: Schema.String },
+  SucceededCreateGuestShare: {
+    thread: ScopedThreadRef,
+    url: Schema.String,
+    expiresAt: Schema.String,
+  },
+  FailedCreateGuestShare: { thread: ScopedThreadRef, message: Schema.String },
+  PressedCreateGuestShare: {},
+  PressedCopyGuestLink: {},
+  PressedStopGuestShare: {},
+  SucceededLoadOlderSettled: {
+    threads: Schema.Array(SidebarThread),
+    remaining: Schema.Number,
+  },
+  FailedLoadOlderSettled: { message: Schema.String },
+  FoundProjectFavicons: {
+    favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
+  },
+});
+export type SidebarMessage = typeof SidebarMessage.Type;
+
+export const SidebarEvents = UiSchema.TaggedEnum({
+  SelectedThread: { thread: ScopedThreadRef },
+  RequestedCreateThread: { project: ScopedProjectRef },
+  /** `nextThread` is the row to open when the settled thread was the open one. */
+  RequestedSettleThread: {
+    thread: ScopedThreadRef,
+    nextThread: Schema.optional(Schema.NullOr(ScopedThreadRef)),
+  },
+  RequestedUnsettleThread: { thread: ScopedThreadRef },
+  RequestedArchiveThread: { thread: ScopedThreadRef },
+  RequestedUnarchiveThread: { thread: ScopedThreadRef },
+  RequestedSnoozeThread: { thread: ScopedThreadRef },
+  RequestedUnsnoozeThread: { thread: ScopedThreadRef },
+  RequestedDeleteThread: { thread: ScopedThreadRef },
+  RequestedTogglePinThread: { thread: ScopedThreadRef, pinned: Schema.Boolean },
+  RequestedMarkThreadUnread: { thread: ScopedThreadRef },
+  RequestedForkThread: { thread: ScopedThreadRef },
+  RequestedCreateThreadOnBranch: { project: ScopedProjectRef, branch: Schema.String },
+  RequestedOpenProjectSettings: { project: ScopedProjectRef },
+  RequestedToggleTheme: {},
+  RequestedToggleSidebar: {},
+  RequestedOpenCommandPalette: {},
+  /** Opens the command palette's add-project flow (`mode: "add-project"`). */
+  RequestedAddProject: {},
+  RequestedOpenSettings: {},
+  RequestedGoHome: {},
+  RequestedNavigate: { target: NavigateTarget },
+});
+export type SidebarEvents = typeof SidebarEvents.Type;
+
+export const SidebarOperation = UiSchema.TaggedEnum({
+  RenameThread: { thread: ScopedThreadRef, title: Schema.String },
+  SnoozeUntil: { thread: ScopedThreadRef, snoozedUntil: Schema.String },
+  PinAt: { thread: ScopedThreadRef, orderKey: Schema.optional(Schema.String) },
+  ReorderPinned: { thread: ScopedThreadRef, orderKey: Schema.String },
+  ReorderActive: { thread: ScopedThreadRef, orderKey: Schema.String },
+  RestoreUnsettled: { thread: ScopedThreadRef, restoreUnsettledAt: Schema.NullOr(Schema.String) },
+  SetAutoSettle: { thread: ScopedThreadRef, enabled: Schema.Boolean },
+  RegenerateTitle: { thread: ScopedThreadRef },
+  CopyText: { text: Schema.String },
+  CopyThreadLink: { thread: ScopedThreadRef },
+  /** apps/web's thread chip: a hosted link that pastes back into a composer as the thread. */
+  CopyThreadChip: { thread: ScopedThreadRef, title: Schema.String },
+  AddProject: {
+    workspaceRoot: Schema.String,
+    title: Schema.String,
+    environmentId: Schema.optional(EnvironmentId),
+  },
+  CreateNewProject: { name: Schema.String, environmentId: Schema.optional(EnvironmentId) },
+  CloneProject: {
+    title: Schema.String,
+    destinationPath: Schema.String,
+    remoteUrl: Schema.optional(Schema.String),
+    provider: Schema.optional(Schema.Literal("github")),
+    repository: Schema.optional(Schema.String),
+    environmentId: Schema.optional(EnvironmentId),
+  },
+  RenameProject: { project: ScopedProjectRef, title: Schema.String },
+  PinProject: { project: ScopedProjectRef, pinned: Schema.Boolean },
+  ArchiveProject: { project: ScopedProjectRef },
+  RemoveProject: { project: ScopedProjectRef },
+  TurnIntoProject: { thread: ScopedThreadRef },
+  CloseGuestShare: { thread: ScopedThreadRef },
+  DiscardDraft: { key: Schema.String },
+});
+export type SidebarOperation = typeof SidebarOperation.Type;
+
+export const SETTLED_INITIAL_COUNT = 10;
+export const SETTLED_PAGE_COUNT = 25;
+export const SIDEBAR_DEFAULT_WIDTH = 256;
+export const SIDEBAR_MIN_WIDTH = 220;
+export const SIDEBAR_MAX_WIDTH = 480;

@@ -1,0 +1,265 @@
+import {
+  type KeybindingCommand,
+  type KeybindingShortcut,
+  type KeybindingWhenNode,
+  type ResolvedKeybindingsConfig,
+  THREAD_JUMP_KEYBINDING_COMMANDS,
+} from "@t3tools/contracts";
+import {
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  isMacPlatform,
+  matchesKeybindingShortcut,
+  US_SHIFTED_TO_UNSHIFTED_KEYS,
+} from "@t3tools/shared/keybindings";
+
+export { DEFAULT_KEYBINDINGS, DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+export type { KeybindingCommand } from "@t3tools/contracts";
+
+/** The key fields of an Effect UI `keydown` payload. */
+export interface KeyPressLike {
+  readonly key: string;
+  readonly meta: boolean;
+  readonly ctrl: boolean;
+  readonly shift: boolean;
+  readonly alt: boolean;
+  readonly editable?: boolean;
+}
+
+/** Identifiers a `when` clause can read; unknown names read as false. */
+export interface ShortcutContext {
+  readonly terminalFocus?: boolean;
+  readonly terminalOpen?: boolean;
+  readonly previewFocus?: boolean;
+  readonly previewOpen?: boolean;
+  readonly rightPanelOpen?: boolean;
+  readonly composerFocus?: boolean;
+  readonly modelPickerOpen?: boolean;
+  readonly usagePageOpen?: boolean;
+  readonly editableFocus?: boolean;
+  readonly isWeb?: boolean;
+  readonly isDesktop?: boolean;
+  readonly isMac?: boolean;
+  readonly [name: string]: boolean | undefined;
+}
+
+export interface ShortcutOptions {
+  readonly platform?: string;
+  readonly context?: ShortcutContext;
+  readonly keybindings?: ResolvedKeybindingsConfig;
+}
+
+export function currentPlatform(): string {
+  return typeof navigator === "undefined" ? "" : navigator.platform;
+}
+
+/** The Electron shell exposes a desktop bridge; everywhere else is the web app. */
+export function isDesktopShell(): boolean {
+  return typeof window !== "undefined" && "desktopBridge" in window;
+}
+
+function resolveContext(options: ShortcutOptions | undefined): ShortcutContext {
+  const platform = options?.platform ?? currentPlatform();
+  const desktop = isDesktopShell();
+  return {
+    isWeb: !desktop,
+    isDesktop: desktop,
+    isMac: isMacPlatform(platform),
+    ...options?.context,
+  };
+}
+
+export function evaluateWhen(node: KeybindingWhenNode | undefined, context: ShortcutContext) {
+  if (!node) return true;
+  const evaluate = (current: KeybindingWhenNode): boolean => {
+    switch (current.type) {
+      case "identifier":
+        if (current.name === "true") return true;
+        if (current.name === "false") return false;
+        return context[current.name] === true;
+      case "not":
+        return !evaluate(current.node);
+      case "and":
+        return evaluate(current.left) && evaluate(current.right);
+      case "or":
+        return evaluate(current.left) || evaluate(current.right);
+    }
+  };
+  return evaluate(node);
+}
+
+function toShortcutEvent(press: KeyPressLike, key: string) {
+  return {
+    key,
+    metaKey: press.meta,
+    ctrlKey: press.ctrl,
+    shiftKey: press.shift,
+    altKey: press.alt,
+  };
+}
+
+function matchesPress(press: KeyPressLike, shortcut: KeybindingShortcut, platform: string) {
+  if (matchesKeybindingShortcut(toShortcutEvent(press, press.key), shortcut, platform)) return true;
+  // Effect UI's key payload has no `code`, so Shift+[ arrives as "{": retry with the US base key.
+  const unshifted = press.shift ? US_SHIFTED_TO_UNSHIFTED_KEYS.get(press.key) : undefined;
+  return (
+    unshifted !== undefined &&
+    matchesKeybindingShortcut(toShortcutEvent(press, unshifted), shortcut, platform)
+  );
+}
+
+/** The command a key press runs: the last matching rule wins, as on the server. */
+export function resolveShortcutCommand(
+  press: KeyPressLike,
+  options?: ShortcutOptions,
+): KeybindingCommand | null {
+  const keybindings = options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS;
+  const platform = options?.platform ?? currentPlatform();
+  const base = resolveContext(options);
+  const context: ShortcutContext =
+    base.editableFocus === undefined ? { ...base, editableFocus: press.editable === true } : base;
+  for (let index = keybindings.length - 1; index >= 0; index -= 1) {
+    const binding = keybindings[index];
+    if (!binding) continue;
+    if (!evaluateWhen(binding.whenAst, context)) continue;
+    if (!matchesPress(press, binding.shortcut, platform)) continue;
+    return binding.command;
+  }
+  return null;
+}
+
+/** Like `resolveShortcutCommand`, but only for commands the caller handles. */
+export function resolveHandledCommand(
+  press: KeyPressLike,
+  handled: ReadonlySet<string>,
+  options?: ShortcutOptions,
+): KeybindingCommand | null {
+  const command = resolveShortcutCommand(press, options);
+  return command !== null && handled.has(command) ? command : null;
+}
+
+function conflictKey(shortcut: KeybindingShortcut, platform: string): string {
+  const mac = isMacPlatform(platform);
+  return [
+    shortcut.key,
+    shortcut.metaKey || (shortcut.modKey && mac) ? "meta" : "",
+    shortcut.ctrlKey || (shortcut.modKey && !mac) ? "ctrl" : "",
+    shortcut.shiftKey ? "shift" : "",
+    shortcut.altKey ? "alt" : "",
+  ].join("|");
+}
+
+/** The shortcut that runs `command` now, skipping ones a later rule took over. */
+export function shortcutForCommand(
+  command: KeybindingCommand,
+  options?: ShortcutOptions,
+): KeybindingShortcut | null {
+  const keybindings = options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS;
+  const platform = options?.platform ?? currentPlatform();
+  const context = resolveContext(options);
+  const claimed = new Set<string>();
+  for (let index = keybindings.length - 1; index >= 0; index -= 1) {
+    const binding = keybindings[index];
+    if (!binding || !evaluateWhen(binding.whenAst, context)) continue;
+    const key = conflictKey(binding.shortcut, platform);
+    if (claimed.has(key)) continue;
+    claimed.add(key);
+    if (binding.command === command) return binding.shortcut;
+  }
+  return null;
+}
+
+export function formatShortcutKeyLabel(key: string): string {
+  if (key === " ") return "Space";
+  if (key === "escape") return "Esc";
+  if (key === "arrowup") return "↑";
+  if (key === "arrowdown") return "↓";
+  if (key === "arrowleft") return "←";
+  if (key === "arrowright") return "→";
+  if (key === "enter") return "↵";
+  if (key === "backspace") return "⌫";
+  if (key === "tab") return "Tab";
+  return key.length === 1 ? key.toUpperCase() : key.charAt(0).toUpperCase() + key.slice(1);
+}
+
+export function formatShortcutLabel(shortcut: KeybindingShortcut, platform = currentPlatform()) {
+  const mac = isMacPlatform(platform);
+  const meta = shortcut.metaKey || (shortcut.modKey && mac);
+  const ctrl = shortcut.ctrlKey || (shortcut.modKey && !mac);
+  const key = formatShortcutKeyLabel(shortcut.key);
+  if (mac) {
+    return `${ctrl ? "⌃" : ""}${shortcut.altKey ? "⌥" : ""}${shortcut.shiftKey ? "⇧" : ""}${meta ? "⌘" : ""}${key}`;
+  }
+  return [
+    ctrl ? "Ctrl" : null,
+    meta ? "Meta" : null,
+    shortcut.altKey ? "Alt" : null,
+    shortcut.shiftKey ? "Shift" : null,
+    key,
+  ]
+    .filter((part) => part !== null)
+    .join("+");
+}
+
+export function shortcutLabelForCommand(
+  command: KeybindingCommand,
+  options?: ShortcutOptions,
+): string | null {
+  const shortcut = shortcutForCommand(command, options);
+  return shortcut ? formatShortcutLabel(shortcut, options?.platform) : null;
+}
+
+export function threadJumpIndexFromCommand(command: string): number | null {
+  const index = (THREAD_JUMP_KEYBINDING_COMMANDS as ReadonlyArray<string>).indexOf(command);
+  return index === -1 ? null : index;
+}
+
+export function threadJumpCommandForIndex(index: number): KeybindingCommand | null {
+  return THREAD_JUMP_KEYBINDING_COMMANDS[index] ?? null;
+}
+
+/** Whether holding these modifiers alone should reveal the thread jump hints. */
+export function isThreadJumpModifierHeld(
+  press: Pick<KeyPressLike, "meta" | "ctrl" | "shift" | "alt">,
+  options?: ShortcutOptions,
+): boolean {
+  const shortcut = shortcutForCommand("thread.jump.1" as KeybindingCommand, options);
+  if (!shortcut) return false;
+  const mac = isMacPlatform(options?.platform ?? currentPlatform());
+  return (
+    press.meta === (shortcut.metaKey || (shortcut.modKey && mac)) &&
+    press.ctrl === (shortcut.ctrlKey || (shortcut.modKey && !mac)) &&
+    press.shift === shortcut.shiftKey &&
+    press.alt === shortcut.altKey
+  );
+}
+
+/** Commands the global listener reports; the sidebar handles the thread ones itself. */
+export const APP_SHORTCUT_COMMANDS: ReadonlySet<string> = new Set<string>([
+  "sidebar.toggle",
+  "commandPalette.toggle",
+  "terminal.toggle",
+  "diff.toggle",
+  "chat.new",
+  "chat.newLocal",
+  "usage.open",
+  "navigation.back",
+  "navigation.forward",
+  "theme.select",
+  "appearance.cycle",
+  "chat.find",
+  "filePicker.toggle",
+  "projectSearch.toggle",
+  "rightPanel.toggle",
+  "view.reopenClosed",
+]);
+
+export const SIDEBAR_SHORTCUT_COMMANDS: ReadonlySet<string> = new Set<string>([
+  "chat.newWithoutProject",
+  "thread.previous",
+  "thread.next",
+  "thread.settle",
+  "thread.pin",
+  "thread.undo",
+  "thread.copyReference",
+  ...THREAD_JUMP_KEYBINDING_COMMANDS,
+]);

@@ -1,0 +1,467 @@
+import type { View } from "@effect/ui";
+import type { Html } from "@effect/ui/html";
+import { msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+
+import {
+  deriveLogicalProjectKeyFromSettings,
+  deriveProjectGroupLabel,
+} from "@t3tools/client-runtime/state/project-grouping";
+import { projectKey } from "@t3tools/client-runtime/state/entities";
+import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+
+import { DEFAULT_PROJECT_GROUPING } from "../../lib/projectGroups.ts";
+import { type ProjectItem, projectRefOf } from "../../model.ts";
+import { Button, Menu } from "../../ui/index.ts";
+import { Icons } from "../Icons.ts";
+import { ProjectAvatar } from "../sidebar/sidebarVisuals.ts";
+import { MachineIcon } from "./AgentsMachineIcon.ts";
+
+// apps/web's SettingsScopeSentence: "Applying settings for <project> across <environment>", each
+// a menu. Device-only pages leave it out, and one-environment pages say "on" with no "All".
+
+export type ScopeMenuId = "project" | "environment" | "checkout";
+
+export interface ScopeEnvironment {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly machine: EnvironmentMachineKind;
+  /** The host it is reached at, as apps/web's settingsScopeEnvironmentAddress shows it. */
+  readonly address: string;
+}
+
+const ALL = "";
+
+/** apps/web's scope menus become a searchable list past this many choices. */
+const SEARCH_THRESHOLD = 6;
+
+interface ScopeChoice<Msg> {
+  readonly value: string;
+  readonly label: string;
+  readonly secondary?: string | undefined;
+  readonly icon?: View.Input<Msg> | undefined;
+}
+
+const folderName = (path: string) =>
+  path
+    .replace(/[\\/]+$/, "")
+    .split(/[\\/]/)
+    .pop() || path;
+
+/**
+ * apps/web's settingsScopeCheckoutChoices: a project's checkouts in one environment, offered when
+ * there are several. With no environment picked, every checkout must share one.
+ */
+export function scopeCheckoutChoices(
+  projects: ReadonlyArray<ProjectItem>,
+  project: string | null,
+  environment: string | null,
+): ReadonlyArray<ProjectItem> {
+  if (project === null) return [];
+  const group = projects.filter((candidate) => scopeProjectKey(candidate) === project);
+  const environmentOf = (candidate: ProjectItem) => candidate.environmentId;
+  const members =
+    environment === null
+      ? group
+      : group.filter((candidate) => environmentOf(candidate) === environment);
+  const first = members[0];
+  return members.length > 1 &&
+    first !== undefined &&
+    members.every((candidate) => environmentOf(candidate) === environmentOf(first))
+    ? members
+    : [];
+}
+
+/** apps/web's project grouping key, the value of `?project=`: clones of one repository share it. */
+export function scopeProjectKey(project: ProjectItem): string {
+  return deriveLogicalProjectKeyFromSettings(
+    {
+      environmentId: project.environmentId,
+      id: project.id,
+      workspaceRoot: project.workspaceRoot,
+      repositoryIdentity: project.repositoryIdentity ?? null,
+    },
+    DEFAULT_PROJECT_GROUPING,
+  );
+}
+
+function scopeProjectChoices(
+  projects: ReadonlyArray<ProjectItem>,
+  primaryEnvironmentId: EnvironmentId | null,
+) {
+  const groups = new Map<string, Array<ProjectItem>>();
+  for (const project of projects) {
+    const key = scopeProjectKey(project);
+    groups.set(key, [...(groups.get(key) ?? []), project]);
+  }
+  return [...groups]
+    .map(([value, members]) => {
+      const representative =
+        members.find((member) => member.environmentId === primaryEnvironmentId) ?? members[0]!;
+      return {
+        value,
+        representative,
+        members,
+        // A lone project keeps its own title, as client-runtime's buildProjectGroups names it.
+        label:
+          members.length > 1
+            ? deriveProjectGroupLabel({
+                groupKey: value,
+                representative,
+                members: members.map((member) => ({
+                  title: member.title,
+                  workspaceRoot: member.workspaceRoot,
+                  hasCustomTitle: member.hasCustomTitle ?? false,
+                  repositoryIdentity: member.repositoryIdentity ?? null,
+                })),
+              })
+            : representative.title,
+      };
+    })
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** The name the scope sentence shows for a project group, as apps/web's scope label. */
+export function scopeProjectLabel(
+  projects: ReadonlyArray<ProjectItem>,
+  project: string,
+  primaryEnvironmentId: EnvironmentId | null,
+): string | null {
+  return (
+    scopeProjectChoices(projects, primaryEnvironmentId).find((choice) => choice.value === project)
+      ?.label ?? null
+  );
+}
+
+const avatar = <Msg>(
+  h: Html.H<Msg>,
+  project: ProjectItem,
+  favicons: Readonly<Record<string, string | null>>,
+  size: number,
+) =>
+  ProjectAvatar(
+    h,
+    {
+      title: project.title,
+      icon: project.icon ?? null,
+      faviconUrl: favicons[projectKey(projectRefOf(project))] ?? null,
+    },
+    size,
+  );
+
+const ChoiceLabel = <Msg>(h: Html.H<Msg>, choice: ScopeChoice<Msg>) => [
+  choice.icon ?? null,
+  h.span
+    .class("min-w-0 flex-1")
+    .children(
+      h.span.class("block truncate").children(choice.label),
+      choice.secondary
+        ? h.span.class("block truncate text-xs text-muted-foreground").children(choice.secondary)
+        : null,
+    ),
+];
+
+function ScopeMenu<Msg>(
+  h: Html.H<Msg>,
+  m: MFunctionType,
+  options: {
+    readonly id: ScopeMenuId;
+    readonly ariaLabel: string;
+    readonly icon: View.Input<Msg> | null;
+    readonly label: string;
+    readonly value: string;
+    readonly all: ScopeChoice<Msg> | null;
+    readonly choices: ReadonlyArray<ScopeChoice<Msg>>;
+    readonly searchLabel: string;
+    readonly open: boolean;
+    readonly query: string;
+    readonly onOpen: () => Msg;
+    readonly onClose: () => Msg;
+    readonly onQuery: (query: string) => Msg;
+    readonly onPick: (value: string) => Msg | undefined;
+  },
+) {
+  const items = [...(options.all ? [options.all] : []), ...options.choices];
+  const searchable = options.choices.length > SEARCH_THRESHOLD;
+  return Menu.Root(h, {
+    key: options.id,
+    props: {
+      open: options.open,
+      items: items.map(({ value, label, secondary }) => ({
+        value,
+        label: secondary ? `${label} ${secondary}` : label,
+      })),
+      side: "bottom",
+      align: "start",
+      ...(searchable ? { query: options.query, autoHighlight: true } : {}),
+    },
+    onEmit: (event) =>
+      event._tag === "RequestedQuery"
+        ? options.onQuery(event.query)
+        : Menu.events(h, {
+            onOpen: options.onOpen,
+            onClose: options.onClose,
+            onPick: (value) => options.onPick(value),
+          })(event),
+    view: (menu) =>
+      h.div.class("contents").children(
+        Button(h, {
+          variant: "outline",
+          size: "sm",
+          element: menu.trigger({ element: h.button }),
+        })
+          .attr("aria-label", `${options.ariaLabel}: ${options.label}`)
+          .class("max-w-72 min-w-0")
+          .children(
+            options.icon,
+            h.span.class("min-w-0 truncate").children(options.label),
+            h.span
+              .class("-mx-0.5 flex shrink-0 text-muted-foreground opacity-70")
+              .children(Icons.chevronDown(h, 14)),
+          ),
+        Menu.Popup(h, menu)
+          .attr("aria-label", options.ariaLabel)
+          .children(
+            h.div.class(searchable ? "w-80 max-w-full" : "w-72 max-w-full").children(
+              searchable
+                ? h.div
+                    .class("flex items-center gap-2 border-b border-border px-2 pb-1")
+                    .children(
+                      h.span
+                        .class("flex shrink-0 text-muted-foreground")
+                        .children(Icons.search(h, 14)),
+                      menu
+                        .input(
+                          h.input
+                            .attr("aria-label", options.searchLabel)
+                            .attr("placeholder", options.searchLabel)
+                            .class(
+                              "h-8 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground",
+                            )
+                            .onMount(Menu.KeepEscapeInMenu({})),
+                        )
+                        .value(options.query),
+                    )
+                : null,
+              searchable
+                ? (menu
+                    .empty(h.div.class("px-2 py-1.5 text-sm text-muted-foreground"))
+                    ?.children(m(msg("No matches found."))) ?? null)
+                : null,
+              (searchable ? menu.list(h.div.class("pt-1")) : h.div).children(
+                items.flatMap((item, index) => [
+                  Menu.Item(h, menu, { value: item.value })
+                    .key(`item-${item.value}`)
+                    .children(
+                      ...ChoiceLabel(h, item),
+                      item.value === options.value ? Icons.check(h, 14) : null,
+                    ),
+                  index === 0 && options.all && !searchable
+                    ? Menu.Separator(h, menu).key("separator")
+                    : null,
+                ]),
+              ),
+            ),
+          ),
+      ),
+  });
+}
+
+export function CoreScopeSentence<Msg>(
+  h: Html.H<Msg>,
+  m: MFunctionType,
+  options: {
+    readonly projects: ReadonlyArray<ProjectItem>;
+    readonly project: string | null;
+    /** The checkout of the project in scope (its `projectKey`); null is all of them. */
+    readonly checkout: string | null;
+    /** Each project's icon file URL by `projectKey`, as apps/web's ProjectFavicon shows. */
+    readonly favicons: Readonly<Record<string, string | null>>;
+    readonly environments: ReadonlyArray<ScopeEnvironment>;
+    /** The primary's checkout represents a group spanning machines. */
+    readonly primaryEnvironmentId: EnvironmentId | null;
+    /** The environment the page reads; null is all of them. */
+    readonly environment: EnvironmentId | null;
+    /** The page acts on one environment, so there is no "All environments". */
+    readonly singleEnvironment: boolean;
+    readonly openMenu: ScopeMenuId | null;
+    readonly query: string;
+    readonly onOpen: (menu: ScopeMenuId) => Msg;
+    readonly onClose: () => Msg;
+    readonly onQuery: (query: string) => Msg;
+    readonly onPickProject: (project: string | null) => Msg;
+    readonly onPickEnvironment: (environmentId: EnvironmentId | null) => Msg;
+    readonly onPickCheckout: (checkout: string | null) => Msg;
+  },
+) {
+  const primaryEnvironmentId = options.primaryEnvironmentId;
+  const multipleEnvironments = options.environments.length > 1;
+  const projectChoices = scopeProjectChoices(options.projects, primaryEnvironmentId);
+  const machinesOf = (choice: (typeof projectChoices)[number]) =>
+    [
+      ...new Set(
+        choice.members.map((member) => {
+          const environment = options.environments.find(
+            (entry) => entry.environmentId === member.environmentId,
+          );
+          return environment
+            ? `${environment.label} · ${environment.address}`
+            : member.environmentId;
+        }),
+      ),
+    ].join(", ");
+  const selectedProject = projectChoices.find((choice) => choice.value === options.project);
+  const memberEnvironments =
+    options.project === null
+      ? null
+      : new Set(
+          options.projects
+            .filter((project) => scopeProjectKey(project) === options.project)
+            .map((project) => project.environmentId),
+        );
+  // Two machines with the same name are told apart by host, as apps/web does.
+  const nameOf = (environment: (typeof options.environments)[number]) =>
+    options.environments.some(
+      (other) =>
+        other.environmentId !== environment.environmentId && other.label === environment.label,
+    )
+      ? `${environment.label} · ${environment.address}`
+      : environment.label;
+  const environmentChoices = options.environments
+    .filter(
+      (environment) =>
+        memberEnvironments === null || memberEnvironments.has(environment.environmentId),
+    )
+    .map((environment) => ({
+      value: environment.environmentId,
+      label: nameOf(environment),
+      icon: MachineIcon(h, environment.machine, 14),
+    }));
+  const selectedEnvironment = options.environments.find(
+    (environment) => environment.environmentId === options.environment,
+  );
+  const environmentLabel = selectedEnvironment
+    ? nameOf(selectedEnvironment)
+    : options.environment !== null
+      ? m(msg("Unavailable environment"))
+      : options.singleEnvironment
+        ? m(msg("No environments"))
+        : m(msg("All environments"));
+  const checkouts = scopeCheckoutChoices(options.projects, options.project, options.environment);
+  const keyOf = (project: ProjectItem) => projectKey(projectRefOf(project));
+  const selectedCheckout = checkouts.find((project) => keyOf(project) === options.checkout);
+  const checkoutLabel = (project: ProjectItem) => {
+    const name = folderName(project.workspaceRoot);
+    return checkouts.filter((other) => folderName(other.workspaceRoot) === name).length > 1
+      ? project.workspaceRoot
+      : name;
+  };
+  const shared = (id: ScopeMenuId) => ({
+    id,
+    open: options.openMenu === id,
+    query: options.query,
+    onOpen: () => options.onOpen(id),
+    onClose: options.onClose,
+    onQuery: options.onQuery,
+  });
+  const phrase = (word: string, menu: ReturnType<typeof ScopeMenu<Msg>>) =>
+    h.span
+      .class("flex min-w-0 items-center gap-1.5")
+      .children(h.span.class("shrink-0").children(word), menu);
+  return h.p
+    .attr("data-settings-scope", "")
+    .class(
+      "flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 px-3 text-sm text-muted-foreground sm:px-4",
+    )
+    .children(
+      phrase(
+        m(msg("Applying settings for", { $context: "settings scope sentence" })),
+        ScopeMenu(h, m, {
+          ...shared("project"),
+          ariaLabel: m(msg("Project scope")),
+          icon: selectedProject
+            ? avatar(h, selectedProject.representative, options.favicons, 14)
+            : null,
+          label:
+            selectedProject?.label ??
+            (options.project === null ? m(msg("All projects")) : m(msg("Unavailable project"))),
+          value: options.project ?? ALL,
+          all: { value: ALL, label: m(msg("All projects")) },
+          searchLabel: m(msg("Search projects")),
+          choices: projectChoices.map((choice) => {
+            // apps/web's ProjectScopeMenu: same-named projects say which machine they live on.
+            const sameName = projectChoices.filter(
+              (other) => other.value !== choice.value && other.label === choice.label,
+            );
+            const machines = machinesOf(choice);
+            const location =
+              sameName.length === 0
+                ? multipleEnvironments
+                  ? choice.representative.workspaceRoot
+                  : ""
+                : sameName.some((other) => machinesOf(other) === machines)
+                  ? `${machines} · ${choice.representative.workspaceRoot}`
+                  : machines;
+            const archived = choice.members.every((member) => member.archived === true);
+            return {
+              value: choice.value,
+              label: choice.label,
+              secondary: archived
+                ? [m(msg("Archived", { $context: "project state" })), location]
+                    .filter(Boolean)
+                    .join(" · ")
+                : location,
+              icon: avatar(h, choice.representative, options.favicons, 14),
+            };
+          }),
+          onPick: (value) => options.onPickProject(value === ALL ? null : value),
+        }),
+      ),
+      phrase(
+        options.environment !== null || options.singleEnvironment
+          ? m(msg("on", { $context: "settings scope sentence" }))
+          : m(msg("across", { $context: "settings scope sentence" })),
+        ScopeMenu(h, m, {
+          ...shared("environment"),
+          ariaLabel: m(msg("Environment scope")),
+          icon: selectedEnvironment ? MachineIcon(h, selectedEnvironment.machine, 14) : null,
+          label: environmentLabel,
+          value: options.environment ?? ALL,
+          all: options.singleEnvironment
+            ? null
+            : { value: ALL, label: m(msg("All environments")), icon: Icons.layers(h, 14) },
+          searchLabel: m(msg("Search environments")),
+          choices: environmentChoices,
+          onPick: (value) =>
+            options.onPickEnvironment(
+              options.environments.find((environment) => environment.environmentId === value)
+                ?.environmentId ?? null,
+            ),
+        }),
+      ),
+      checkouts.length === 0
+        ? null
+        : phrase(
+            m(msg("in", { $context: "settings scope sentence" })),
+            ScopeMenu(h, m, {
+              ...shared("checkout"),
+              ariaLabel: m(msg("Checkout scope")),
+              icon: Icons.folder(h, 14),
+              label: selectedCheckout
+                ? checkoutLabel(selectedCheckout)
+                : options.checkout !== null
+                  ? m(msg("Unavailable checkout"))
+                  : m(msg("All checkouts")),
+              value: options.checkout ?? ALL,
+              all: { value: ALL, label: m(msg("All checkouts")) },
+              searchLabel: m(msg("Search checkouts")),
+              choices: checkouts.map((project) => ({
+                value: keyOf(project),
+                label: folderName(project.workspaceRoot),
+                secondary: project.workspaceRoot,
+              })),
+              onPick: (value) => options.onPickCheckout(value === ALL ? null : value),
+            }),
+          ),
+    );
+}

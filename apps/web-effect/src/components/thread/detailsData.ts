@@ -1,0 +1,377 @@
+import {
+  deriveLatestContextWindowSnapshot,
+  latestProviderTurnTokenUsage,
+} from "@t3tools/client-runtime/state/context-window";
+import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
+import {
+  deriveWorkflowGroups,
+  projectedSubagentsToRuntime,
+  type RuntimeSubagent,
+} from "@t3tools/client-runtime/state/subagentRuntime";
+import {
+  canDetachThreadProviderSession,
+  resolveLatestMergeBackRun,
+} from "@t3tools/client-runtime/state/thread-workflows";
+import { threadChangedRepositories } from "@t3tools/client-runtime/state/thread-repositories";
+import {
+  deriveThreadRelationshipGraph,
+  immediateThreadRelationships,
+  isParentThreadRelationship,
+  orderWebThreadLineageRows,
+  resolveMergeBackTargetThreadId,
+  threadRelationshipRowStatus,
+} from "@t3tools/client-runtime/state/thread-relationships";
+import {
+  pullRequestListLines,
+  resolveThreadCurrentPullRequestLink,
+  resolveThreadPullRequestChains,
+  threadPullRequestKeyOf,
+  visibleThreadPullRequests,
+} from "@t3tools/client-runtime/thread-pull-requests";
+import {
+  NodeId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  ThreadIssueLink,
+  ThreadPullRequestLink,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts";
+import { pipe } from "effect/Function";
+import * as Schema from "effect/Schema";
+
+// What the details card reads from the open thread's projection: its linked pull requests and
+// its lineage. apps/web reads the same from its thread shell and projection atoms.
+
+export const LineageGroup = Schema.Literals(["related", "active", "previous", "sideChats"]);
+
+const WorkflowMember = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  status: Schema.String,
+  childThreadId: Schema.NullOr(ThreadId),
+});
+export type WorkflowMember = typeof WorkflowMember.Type;
+
+export const WorkflowPhase = Schema.Struct({
+  index: Schema.Number,
+  title: Schema.String,
+  state: Schema.Literals(["pending", "running", "done"]),
+  settledCount: Schema.Number,
+  members: Schema.Array(WorkflowMember),
+});
+export type WorkflowPhase = typeof WorkflowPhase.Type;
+
+/** The subagent a row's Stop interrupts, from the parent that runs it. */
+const SubagentStop = Schema.Struct({ threadId: ThreadId, subagentId: NodeId });
+
+/** apps/web ThreadLineageWorkflowRow's group: the workflow a subagent row coordinates. */
+const LineageWorkflow = Schema.Struct({
+  label: Schema.String,
+  /** Only a running Claude provider-native workflow can be stopped as a whole. */
+  stop: Schema.NullOr(SubagentStop),
+  phases: Schema.Array(WorkflowPhase),
+  unphased: Schema.Array(WorkflowMember),
+});
+
+export const LineageRow = Schema.Struct({
+  threadId: ThreadId,
+  /** Null until a title lookup answers for a thread the projection does not name. */
+  title: Schema.NullOr(Schema.String),
+  status: Schema.NullOr(Schema.String),
+  kind: Schema.Literals(["parent", "fork", "subagent", "transfer"]),
+  group: LineageGroup,
+  stop: Schema.NullOr(SubagentStop),
+  workflow: Schema.NullOr(LineageWorkflow),
+});
+export type LineageRow = typeof LineageRow.Type;
+
+export const ThreadRelations = Schema.Struct({
+  projectId: ProjectId,
+  /** The thread's current pull request link, then the rest of its visible links. */
+  current: Schema.NullOr(ThreadPullRequestLink),
+  others: Schema.Array(ThreadPullRequestLink),
+  lineage: Schema.Array(LineageRow),
+  runningCount: Schema.Number,
+  issues: Schema.Array(ThreadIssueLink),
+});
+export type ThreadRelations = typeof ThreadRelations.Type;
+
+/** apps/web ThreadRelationshipsControl's stop rule for a subagent row. */
+const ACTIVE_AGENT = new Set(["pending", "running", "waiting"]);
+function stopOf(agent: OrchestrationV2Subagent | undefined) {
+  if (agent === undefined || agent.startedAt === null || !ACTIVE_AGENT.has(agent.status)) {
+    return null;
+  }
+  const stoppable =
+    agent.origin === "app_owned" ||
+    (agent.driver === "claudeAgent" &&
+      agent.runId !== null &&
+      agent.nativeTaskRef?.strength === "strong" &&
+      agent.nativeTaskRef.nativeId !== null);
+  return stoppable ? { threadId: agent.threadId, subagentId: agent.id } : null;
+}
+
+const workflowMember = (member: RuntimeSubagent): WorkflowMember => ({
+  id: member.id,
+  title: member.title,
+  status: member.status,
+  childThreadId: member.childThreadId === null ? null : ThreadId.make(member.childThreadId),
+});
+
+/** apps/web ThreadRelationshipsControl `isFinishedAgentStatus`. */
+const isFinishedAgentStatus = (status: string | null) =>
+  ["completed", "failed", "error", "cancelled", "interrupted", "idle"].includes(status ?? "");
+
+type ShellLineage = Pick<OrchestrationV2ThreadShell, "forkedFrom" | "lineage">;
+const parentOf = (thread: ShellLineage) =>
+  thread.forkedFrom?.type === "run" ? thread.forkedFrom.threadId : thread.lineage.parentThreadId;
+
+/**
+ * apps/web selectThreadRelationshipShells: the shells the graph reads besides the projection,
+ * the ones it names and every child whose parent is this thread (idle subagents among them).
+ */
+function relationshipShells(
+  projection: OrchestrationV2ThreadProjection,
+  threads: ReadonlyArray<OrchestrationV2ThreadShell>,
+): ReadonlyArray<OrchestrationV2ThreadShell> {
+  const threadId = projection.thread.id;
+  const named = new Set<string>([threadId]);
+  const parent = parentOf(projection.thread);
+  if (parent !== null) named.add(parent);
+  for (const subagent of projection.subagents) {
+    if (subagent.childThreadId !== null) named.add(subagent.childThreadId);
+    for (const agent of subagent.workflow?.agents ?? []) {
+      if (agent.childThreadId !== undefined) named.add(agent.childThreadId);
+    }
+  }
+  for (const transfer of projection.contextTransfers) {
+    named.add(transfer.sourceThreadId);
+    named.add(transfer.targetThreadId);
+  }
+  return threads.filter((thread) => named.has(thread.id) || parentOf(thread) === threadId);
+}
+
+export function deriveThreadRelations(
+  projection: OrchestrationV2ThreadProjection,
+  shells: ReadonlyArray<OrchestrationV2ThreadShell> = [],
+): ThreadRelations {
+  const links = projection.thread.pullRequests ?? [];
+  const current = resolveThreadCurrentPullRequestLink(links);
+  const others =
+    current === null
+      ? []
+      : pipe(visibleThreadPullRequests(links), resolveThreadPullRequestChains, pullRequestListLines)
+          .map((line) => line.link)
+          .filter((link) => threadPullRequestKeyOf(link) !== threadPullRequestKeyOf(current));
+
+  const threadId = projection.thread.id;
+  const threads = relationshipShells(projection, shells);
+  const graph = deriveThreadRelationshipGraph({ threads, projection });
+  const shellTitles = new Map(threads.map((thread) => [thread.id, thread.title]));
+  const subagentTitles = new Map(
+    projection.subagents.flatMap((agent) =>
+      agent.childThreadId !== null && agent.title ? [[agent.childThreadId, agent.title]] : [],
+    ),
+  );
+  const subagentsByChild = new Map(
+    projection.subagents.flatMap((agent) =>
+      agent.childThreadId === null ? [] : [[agent.childThreadId, agent] as const],
+    ),
+  );
+  const workflowGroups = new Map(
+    deriveWorkflowGroups(projectedSubagentsToRuntime(projection.subagents)).map((group) => [
+      group.workflow.id,
+      group,
+    ]),
+  );
+  const rows = orderWebThreadLineageRows({
+    graph,
+    rows: immediateThreadRelationships(graph, threadId),
+    currentThreadId: threadId,
+    mergeTargetThreadId: resolveMergeBackTargetThreadId(projection),
+  });
+  const lineage = rows.map((row): LineageRow => {
+    const isParent = isParentThreadRelationship(row.edge, threadId);
+    const agent =
+      row.edge.kind === "subagent" && !isParent ? subagentsByChild.get(row.threadId) : undefined;
+    const group = agent === undefined ? undefined : workflowGroups.get(agent.id);
+    const status = group?.workflow.status ?? threadRelationshipRowStatus(graph, row);
+    const title = subagentTitles.get(row.threadId) ?? shellTitles.get(row.threadId) ?? null;
+    return {
+      threadId: row.threadId,
+      title:
+        group?.workflow.workflowName ??
+        (title === null
+          ? null
+          : row.edge.kind === "subagent"
+            ? formatSubagentDisplayTitle(title)
+            : title),
+      status,
+      kind: isParent ? "parent" : row.edge.kind,
+      group:
+        !isParent && graph.nodes.get(row.threadId)?.thread?.lineage.sideChat === true
+          ? "sideChats"
+          : row.edge.kind !== "subagent" || isParent
+            ? "related"
+            : isFinishedAgentStatus(group?.workflow.status ?? row.edge.status)
+              ? "previous"
+              : "active",
+      stop: group === undefined ? stopOf(agent) : null,
+      workflow:
+        group === undefined || agent === undefined
+          ? null
+          : {
+              label: group.workflow.workflowName ?? group.workflow.title,
+              stop:
+                group.workflow.status === "running" &&
+                agent.origin === "provider_native" &&
+                agent.driver === "claudeAgent"
+                  ? { threadId: agent.threadId, subagentId: agent.id }
+                  : null,
+              phases: group.phases
+                .filter((phase) => phase.members.length > 0)
+                .map((phase) => ({
+                  index: phase.index,
+                  title: phase.title,
+                  state: phase.state,
+                  settledCount: phase.settledCount,
+                  members: phase.members.map(workflowMember),
+                })),
+              unphased: group.unphasedMembers.map(workflowMember),
+            },
+    };
+  });
+  const runningCount =
+    projection.subagents.filter(
+      (agent) => agent.childThreadId === null && agent.status === "running",
+    ).length + lineage.filter((row) => row.group === "active" && row.status === "running").length;
+  return {
+    projectId: projection.thread.projectId,
+    current,
+    others,
+    lineage,
+    runningCount,
+    issues: projection.thread.issues ?? [],
+  };
+}
+
+/** Rows whose titles the projection lacks, for one `getThreadTitles` lookup. */
+export const untitledLineage = (relations: ThreadRelations) =>
+  relations.lineage.flatMap((row) => (row.title === null ? [row.threadId] : []));
+
+export const ContextWindow = Schema.Struct({
+  usedTokens: Schema.Number,
+  maxTokens: Schema.NullOr(Schema.Number),
+  usedPercentage: Schema.NullOr(Schema.Number),
+  autoCompactThreshold: Schema.NullOr(Schema.Number),
+});
+export type ContextWindow = typeof ContextWindow.Type;
+
+export const ThreadRepository = Schema.Struct({
+  key: Schema.String,
+  name: Schema.String,
+  cwd: Schema.String,
+});
+export type ThreadRepository = typeof ThreadRepository.Type;
+
+/**
+ * What the details card reads from the thread's runs, sessions and checkpoints besides its
+ * relations: the usage inputs, the fork's merge back, the session to disconnect and the
+ * repositories it changed.
+ */
+export const ThreadFacts = Schema.Struct({
+  providerInstanceId: ProviderInstanceId,
+  model: Schema.String,
+  context: Schema.NullOr(ContextWindow),
+  /** A fork's parent; `runId` is null until a run in the fork completes. */
+  mergeBack: Schema.NullOr(
+    Schema.Struct({ targetThreadId: ThreadId, runId: Schema.NullOr(RunId) }),
+  ),
+  canDetach: Schema.Boolean,
+  repositories: Schema.Array(ThreadRepository),
+});
+export type ThreadFacts = typeof ThreadFacts.Type;
+
+export function deriveThreadFacts(projection: OrchestrationV2ThreadProjection): ThreadFacts {
+  const providerThread = projection.providerThreads.find(
+    (thread) => thread.id === projection.thread.activeProviderThreadId,
+  );
+  const context = deriveLatestContextWindowSnapshot(
+    projection.visibleTurnItems as never,
+    latestProviderTurnTokenUsage(projection.providerTurns, projection as never, providerThread),
+    providerThread,
+  );
+  const target = resolveMergeBackTargetThreadId(projection);
+  return {
+    providerInstanceId: projection.thread.modelSelection.instanceId,
+    model: projection.thread.modelSelection.model,
+    context:
+      context === null
+        ? null
+        : {
+            usedTokens: context.usedTokens,
+            maxTokens: context.maxTokens ?? null,
+            usedPercentage: context.usedPercentage,
+            autoCompactThreshold: context.autoCompactThreshold ?? null,
+          },
+    mergeBack:
+      target === null
+        ? null
+        : { targetThreadId: target, runId: resolveLatestMergeBackRun(projection)?.id ?? null },
+    canDetach: canDetachThreadProviderSession(projection),
+    repositories: threadChangedRepositories(projection).map((scope) => ({
+      key: scope.repositoryPath,
+      name: scope.name,
+      cwd: scope.cwd,
+    })),
+  };
+}
+
+/** Facts are derived again on every projection tick, so readers compare them by value. */
+export const sameThreadFacts = (a: ThreadFacts, b: ThreadFacts) =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+/** What the card asks the thread's environment to do from its lineage section. */
+export type LineageAction =
+  | {
+      readonly _tag: "mergeBack";
+      readonly threadId: ThreadId;
+      readonly targetThreadId: ThreadId;
+      readonly runId: RunId;
+    }
+  | { readonly _tag: "stopSession"; readonly threadId: ThreadId }
+  | { readonly _tag: "stopSubagent"; readonly threadId: ThreadId; readonly subagentId: NodeId }
+  | { readonly _tag: "stopWorkflow"; readonly threadId: ThreadId; readonly subagentId: NodeId };
+
+const DETAILS_ACTION_FAILURES = {
+  mergeBack: "Could not merge back",
+  stopSession: "Could not disconnect agent session",
+  stopSubagent: "Could not stop subagent",
+  stopWorkflow: "Could not stop workflow",
+  listRefs: "Could not load refs.",
+  openInEditor: "Open in editor failed",
+} as const;
+
+/** A details card request the server refused; the card words it per action. */
+export class DetailsActionError extends Schema.TaggedError<DetailsActionError>()(
+  "DetailsActionError",
+  {
+    action: Schema.Literals([
+      "mergeBack",
+      "stopSession",
+      "stopSubagent",
+      "stopWorkflow",
+      "listRefs",
+      "openInEditor",
+    ]),
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return DETAILS_ACTION_FAILURES[this.action];
+  }
+}

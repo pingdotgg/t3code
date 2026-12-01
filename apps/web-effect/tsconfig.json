@@ -1,0 +1,34 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "module": "Preserve",
+    "moduleResolution": "Bundler",
+    "erasableSyntaxOnly": false,
+    "verbatimModuleSyntax": false,
+    "lib": ["ES2023", "ES2024.Promise", "ESNext.Disposable", "DOM", "DOM.Iterable"],
+    "paths": {
+      "~/*": ["./src/*"],
+      "@pierre/words/core": ["./node_modules/@pierre/words/dist/core"],
+      "@pierre/words/wasm": ["./node_modules/@pierre/words/dist/words.wasm.mjs"]
+    },
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "diagnosticSeverity": {
+          "globalDate": "off",
+          "globalConsole": "off",
+          "globalRandom": "off",
+          "globalTimers": "off",
+          "globalFetch": "off"
+        }
+      }
+    ]
+  },
+  "include": [
+    "src",
+    "vite.config.ts",
+    "../../scripts/lib/third-party-licenses.ts",
+    "../../scripts/lib/public-config.ts"
+  ]
+}

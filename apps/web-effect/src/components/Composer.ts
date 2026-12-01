@@ -1,0 +1,2565 @@
+import { Command, Component, Mount, Renderer, Router, Subscription } from "@effect/ui";
+import { Html, HtmlFiles, HtmlSubscription } from "@effect/ui/html";
+import { mFallback, msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { nextPastedTextFileName, pastedTextDisposition } from "@t3tools/client-runtime/text-paste";
+import {
+  EnvironmentId,
+  MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
+  OrchestrationV2LimitRecoveryUpdate,
+  ProjectId,
+  ProviderInstanceId,
+  type PullRequestListEntry,
+  RuntimeMode,
+  ThreadId,
+  VoiceMicrophoneEntry,
+} from "@t3tools/contracts";
+import {
+  formatComposerContextReference,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
+import { parseSideChatCommand, serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import { AsyncResult } from "effect/reactivity";
+import {
+  CornerUpRight,
+  File as FileIcon,
+  Image as ImageIcon,
+  ListPlus,
+  Mic,
+  Minimize2,
+  Paperclip,
+  X,
+} from "lucide";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import { I18n } from "../i18n/I18n.ts";
+import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
+import {
+  type KeyPressLike,
+  resolveShortcutCommand,
+  shortcutLabelForCommand,
+} from "../lib/keybindings.ts";
+import { messagesFor } from "../i18n/messages.ts";
+import type { UploadedAttachment } from "../model.ts";
+import { AppRoute, threadRoute } from "../routes.ts";
+import * as ComposerApi from "../services/ComposerApi.ts";
+import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
+import * as SourceControlApi from "../services/SourceControlApi.ts";
+import * as T3Server from "../services/T3Server.ts";
+import { resolveStageLabel, resolveStageVariant, StageBackdrop } from "./sidebar/StageBackdrop.ts";
+import {
+  ListMentionablePullRequests,
+  mentionQueryArgs,
+} from "./pullRequest/pullRequestListQueries.ts";
+import { Alert, LucideIcon, Spinner, Toast, Tooltip } from "../ui/index.ts";
+import {
+  awaitingReconnectGrace,
+  ComposerBannerStack,
+  composerBannerItems,
+  limitRecoveryView,
+  projectCloneSendBlockReason,
+  recoveryDeadlines,
+} from "./composer/ComposerBanner.ts";
+import {
+  COMPOSER_CONTROL,
+  COMPOSER_ICON_BUTTON,
+  ModelPicker,
+  PermissionsChip,
+  PromptOverlay,
+  StashPopover,
+  SuggestionDrawer,
+  WithTooltip,
+} from "./composer/ComposerControls.ts";
+import {
+  activeTrigger,
+  buildMenuItems,
+  compatibleRuntimeModes,
+  DEFAULT_COMPOSER_PLACEHOLDER,
+  dispatchModeFor,
+  editForEnter,
+  editForTab,
+  isRuntimeModeValue,
+  menuEmptyState,
+  modelKey,
+  insertAttachmentReferences,
+  promptTokens,
+  pullRequestLink,
+  removeAttachmentReference,
+  replaceRange,
+  sendIntentForKey,
+  triggerKey,
+  type ComposerMenuItem,
+} from "./composer/composerLogic.ts";
+import {
+  DEFAULT_COMPOSER_SETTINGS,
+  ModelFavorite,
+  type PullRequestMention,
+  RuntimeModeValue,
+  SendPromptInput,
+  StoredDraft,
+  type ThreadMention,
+} from "./composer/composerSchemas.ts";
+import {
+  ComposerEvents,
+  ComposerMessage,
+  ComposerModel,
+  ComposerProps,
+} from "./composer/composerState.ts";
+import { microphoneOrder } from "./composer/microphones.ts";
+import {
+  adjacentPickerTab,
+  currentDescriptors,
+  explicitSelections,
+  findCatalogModel,
+  findCatalogProvider,
+  describeEffort,
+  providerForCwd,
+  stepReasoningEffort,
+  triggerModelName,
+  visibleModelRows,
+  withSelection,
+} from "./composer/modelOptions.ts";
+
+export { ComposerEvents, ComposerMessage, ComposerModel, ComposerProps };
+
+const PromptRef = Html.ref("ComposerPrompt", "textarea");
+const FileInputRef = Html.ref("ComposerFileInput", "input");
+
+class SearchFiles extends Command.Service<SearchFiles>()("t3/ComposerSearchFiles", {
+  args: { cwd: Schema.String, query: Schema.String },
+  success: Schema.Union([ComposerMessage, Component.Noop]),
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const server = yield* T3Server.T3Server;
+      return ({ cwd, query }) =>
+        server.searchProjectEntries({ cwd, query }).pipe(
+          Effect.match({
+            onSuccess: (entries) =>
+              ComposerMessage.SucceededSearchFiles({ query, entries: [...entries] }),
+            onFailure: () => Component.noop,
+          }),
+        );
+    }),
+  );
+}
+
+class SearchThreads extends Command.Service<SearchThreads>()("t3/ComposerSearchThreads", {
+  args: { query: Schema.String, excludeThreadId: Schema.optional(ThreadId) },
+  success: Schema.Union([ComposerMessage, Component.Noop]),
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      return ({ query, excludeThreadId }) =>
+        api.searchThreads(query, excludeThreadId).pipe(
+          Effect.match({
+            onSuccess: (threads) =>
+              ComposerMessage.SucceededSearchThreads({ query, threads: [...threads] }),
+            onFailure: () => Component.noop,
+          }),
+        );
+    }),
+  );
+}
+
+class UploadFile extends Command.Service<UploadFile>()("t3/ComposerUploadFile", {
+  args: { file: Schema.instanceOf(File) },
+  success: ComposerMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const server = yield* T3Server.T3Server;
+      return ({ file }) =>
+        HtmlFiles.readAsBytes(file).pipe(
+          Effect.mapError(() =>
+            file.name
+              ? msg("Could not read {name}.", { name: file.name })
+              : msg("Could not read the file."),
+          ),
+          Effect.flatMap((bytes) =>
+            server.uploadAttachment({
+              name: file.name || "pasted-image.png",
+              mimeType: file.type || "application/octet-stream",
+              bytes,
+            }),
+          ),
+          Effect.flatMap((attachment) =>
+            Effect.sync(() =>
+              ComposerMessage.SucceededUploadFile({
+                attachment,
+                previewUrl:
+                  attachment.type === "image" && typeof URL.createObjectURL === "function"
+                    ? URL.createObjectURL(file)
+                    : null,
+              }),
+            ),
+          ),
+          Effect.catch((error) =>
+            Effect.succeed(
+              ComposerMessage.FailedUploadFile({
+                message: typeof error === "string" ? error : T3Server.t3ServerErrorText(error),
+              }),
+            ),
+          ),
+        );
+    }),
+  );
+}
+
+class LoadComposerState extends Command.Service<LoadComposerState>()("t3/ComposerLoadState", {
+  args: { draftKey: Schema.NullOr(Schema.String) },
+  success: ComposerMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      return ({ draftKey }) =>
+        Effect.gen(function* () {
+          const draft = draftKey === null ? Option.none() : yield* api.loadDraft(draftKey);
+          const stash = yield* api.listStash;
+          const voiceAvailable = yield* api.voice.available;
+          return ComposerMessage.CompletedLoadComposerState({
+            draft: Option.getOrNull(draft),
+            stash: [...stash],
+            voiceAvailable,
+          });
+        });
+    }),
+  );
+}
+
+class PersistDraft extends Command.Service<PersistDraft>()("t3/ComposerPersistDraft", {
+  args: { key: Schema.String, draft: StoredDraft },
+  success: Component.Noop,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      return ({ key, draft }) => api.saveDraft(key, draft).pipe(Effect.as(Component.noop));
+    }),
+  );
+}
+
+class SaveStash extends Command.Service<SaveStash>()("t3/ComposerSaveStash", {
+  args: { draft: StoredDraft },
+  success: ComposerMessage,
+  mode: "queue",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      return ({ draft }) =>
+        api
+          .saveStash(draft)
+          .pipe(Effect.map((entries) => ComposerMessage.StoredStash({ entries: [...entries] })));
+    }),
+  );
+}
+
+class RemoveStash extends Command.Service<RemoveStash>()("t3/ComposerRemoveStash", {
+  args: { id: Schema.String },
+  success: ComposerMessage,
+  mode: "queue",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      return ({ id }) =>
+        api
+          .removeStash(id)
+          .pipe(Effect.map((entries) => ComposerMessage.StoredStash({ entries: [...entries] })));
+    }),
+  );
+}
+
+class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPrompt", {
+  args: { input: SendPromptInput },
+  success: Schema.Union([ComposerMessage, Component.Noop]),
+  mode: "queue",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      return ({ input }) =>
+        api.sendPrompt(input).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              ComposerMessage.FailedSend({
+                message: ComposerApi.composerErrorText(error),
+                text: input.text,
+                attachments: [...input.attachments],
+              }),
+          }),
+        );
+    }),
+  );
+}
+
+/** `/side`: forks a side chat, sends the question there when there is one, and opens it. */
+class StartSideChat extends Command.Service<StartSideChat>()("t3/ComposerStartSideChat", {
+  args: { input: SendPromptInput, runtimeMode: Schema.NullOr(RuntimeModeValue) },
+  success: ComposerMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      // The side chat takes this composer's permission mode, and its message this model.
+      return ({ input, runtimeMode }) =>
+        api.forkSideChat(input.threadId, runtimeMode).pipe(
+          Effect.tap((threadId) =>
+            input.text.length > 0 || input.attachments.length > 0
+              ? api.sendPrompt({ ...input, threadId })
+              : Effect.void,
+          ),
+          Effect.match({
+            onSuccess: (threadId) => ComposerMessage.SucceededStartSideChat({ threadId }),
+            onFailure: (error) =>
+              ComposerMessage.FailedSend({
+                message: ComposerApi.composerErrorText(error),
+                text: `/side ${input.text}`.trim(),
+                attachments: [...input.attachments],
+              }),
+          }),
+        );
+    }),
+  );
+}
+
+class SetThreadRuntimeMode extends Command.Service<SetThreadRuntimeMode>()(
+  "t3/ComposerSetRuntimeMode",
+  {
+    args: { threadId: ThreadId, runtimeMode: RuntimeModeValue },
+    success: Schema.Union([ComposerMessage, Component.Noop]),
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      return (input) =>
+        api.setRuntimeMode(input).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              ComposerMessage.FailedSetThreadRuntimeMode({
+                message: ComposerApi.composerErrorText(error),
+              }),
+          }),
+        );
+    }),
+  );
+}
+
+class SaveFavorites extends Command.Service<SaveFavorites>()("t3/ComposerSaveFavorites", {
+  args: { favorites: Schema.Array(ModelFavorite) },
+  success: Component.Noop,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const settings = yield* SettingsCoreApi.SettingsCoreApi;
+      return ({ favorites }) =>
+        settings
+          .updateClientSettings({
+            favorites: favorites.map((fav) => ({ provider: fav.provider, model: fav.model })),
+          })
+          .pipe(Effect.as(Component.noop));
+    }),
+  );
+}
+
+class StartVoice extends Command.Service<StartVoice>()("t3/ComposerStartVoice", {
+  args: { microphones: Schema.Array(VoiceMicrophoneEntry) },
+  success: Schema.Union([ComposerMessage, Component.Noop]),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      return ({ microphones }) =>
+        api.voice.start(microphones).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) => ComposerMessage.FailedVoice({ message: error.message }),
+          }),
+        );
+    }),
+  );
+}
+
+class StopVoice extends Command.Service<StopVoice>()("t3/ComposerStopVoice", {
+  args: {},
+  success: ComposerMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      return () =>
+        api.voice.stop.pipe(
+          Effect.match({
+            onSuccess: (text) => ComposerMessage.SucceededStopVoice({ text }),
+            onFailure: (error) => ComposerMessage.FailedVoice({ message: error.message }),
+          }),
+        );
+    }),
+  );
+}
+
+class RetryConnection extends Command.Service<RetryConnection>()("t3/ComposerRetryConnection", {
+  args: { environmentId: EnvironmentId },
+  success: Component.Noop,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      return ({ environmentId }) =>
+        api.retryConnection(environmentId).pipe(Effect.as(Component.noop));
+    }),
+  );
+}
+
+const RecoveryAction = Schema.Literals(["resume", "snooze"]);
+
+class UpdateLimitRecovery extends Command.Service<UpdateLimitRecovery>()(
+  "t3/ComposerUpdateLimitRecovery",
+  {
+    args: {
+      threadId: ThreadId,
+      action: RecoveryAction,
+      limitRecovery: OrchestrationV2LimitRecoveryUpdate,
+    },
+    success: ComposerMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      return ({ threadId, action, limitRecovery }) =>
+        api.updateLimitRecovery({ threadId, limitRecovery }).pipe(
+          Effect.match({
+            onSuccess: () => ComposerMessage.CompletedRecoveryAction(),
+            onFailure: (error) =>
+              ComposerMessage.FailedRecoveryAction({
+                action,
+                message: ComposerApi.composerErrorText(error),
+              }),
+          }),
+        );
+    }),
+  );
+}
+
+class RefreshProviderStatus extends Command.Service<RefreshProviderStatus>()(
+  "t3/ComposerRefreshProviderStatus",
+  { args: { instanceId: ProviderInstanceId }, success: ComposerMessage },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      return ({ instanceId }) =>
+        api
+          .refreshProviderStatus(instanceId)
+          .pipe(Effect.as(ComposerMessage.CompletedRefreshProviderStatus()));
+    }),
+  );
+}
+
+class RunProjectCloneAction extends Command.Service<RunProjectCloneAction>()(
+  "t3/ComposerProjectCloneAction",
+  {
+    args: { projectId: ProjectId, action: Schema.Literals(["cancel", "retry"]) },
+    success: Schema.Union([ComposerMessage, Component.Noop]),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      return (input) =>
+        api.projectCloneAction(input).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              ComposerMessage.FailedProjectCloneAction({
+                action: input.action,
+                message: ComposerApi.composerErrorText(error),
+              }),
+          }),
+        );
+    }),
+  );
+}
+
+// apps/web keeps a provider status dismissal for the session, so another thread cannot bring it back.
+const dismissedProviderStatusKeys = new Set<string>();
+
+class DisconnectServer extends Command.Service<DisconnectServer>()("t3/ComposerDisconnectServer", {
+  args: { environmentId: EnvironmentId },
+  success: ComposerMessage,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      return ({ environmentId }) =>
+        api.disconnect(environmentId).pipe(
+          Effect.match({
+            onSuccess: () => ComposerMessage.SucceededDisconnectServer(),
+            onFailure: (error) =>
+              ComposerMessage.FailedDisconnectServer({ message: error.message }),
+          }),
+        );
+    }),
+  );
+}
+
+const PlaceCaret = Command.make(
+  "t3/ComposerPlaceCaret",
+  { args: { cursor: Schema.Number } },
+  ({ cursor }) =>
+    Effect.gen(function* () {
+      const refs = yield* Renderer.Refs;
+      const node = yield* refs.lookup(PromptRef);
+      // TestHost nodes are not DOM elements.
+      if (Option.isSome(node) && typeof node.value.setSelectionRange === "function") {
+        node.value.focus();
+        node.value.setSelectionRange(cursor, cursor);
+      }
+      return Component.noop;
+    }),
+);
+
+/**
+ * Applies an edit through the browser's own text insertion, so native undo keeps each edit as a
+ * step, and reports the resulting value as typing would. Hosts without it get the edit back.
+ */
+const ApplyPromptEdit = Command.make(
+  "t3/ComposerApplyPromptEdit",
+  {
+    args: {
+      start: Schema.Number,
+      end: Schema.Number,
+      replacement: Schema.String,
+      text: Schema.String,
+      cursor: Schema.Number,
+    },
+  },
+  ({ start, end, replacement, text, cursor }) =>
+    Effect.gen(function* () {
+      const refs = yield* Renderer.Refs;
+      const node = yield* refs.lookup(PromptRef);
+      const fallback = ComposerMessage.CompletedApplyPromptEdit({ text, cursor });
+      if (Option.isNone(node) || typeof node.value.setSelectionRange !== "function") {
+        return fallback;
+      }
+      const textarea = node.value;
+      textarea.focus();
+      textarea.setSelectionRange(start, end);
+      const inserted =
+        replacement.length === 0
+          ? document.execCommand("delete", false)
+          : document.execCommand("insertText", false, replacement);
+      if (!inserted || textarea.value !== text) return fallback;
+      textarea.setSelectionRange(cursor, cursor);
+      return Component.noop;
+    }),
+);
+
+const OpenFilePicker = Command.make("t3/ComposerOpenFilePicker", { args: {} }, () =>
+  Effect.gen(function* () {
+    const refs = yield* Renderer.Refs;
+    const node = yield* refs.lookup(FileInputRef);
+    if (Option.isSome(node) && typeof node.value.click === "function") node.value.click();
+    return Component.noop;
+  }),
+);
+
+const RevokePreview = Command.make(
+  "t3/ComposerRevokePreview",
+  { args: { url: Schema.String } },
+  ({ url }) =>
+    Effect.sync(() => {
+      if (typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(url);
+      return Component.noop;
+    }),
+);
+
+/** Reports caret moves and pasted files, and keeps the chip overlay scrolled with the text. */
+const TrackPrompt = Mount.makeStream(
+  "TrackPrompt",
+  { args: { autoFocus: Schema.Boolean, draftKey: Schema.NullOr(Schema.String) } },
+  (textarea: HTMLTextAreaElement, { autoFocus, draftKey }) =>
+    Stream.callback<ComposerMessage>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const onSelection = () => {
+            if (document.activeElement !== textarea) return;
+            Queue.offerUnsafe(
+              queue,
+              ComposerMessage.MovedCaret({ cursor: textarea.selectionStart ?? 0 }),
+            );
+          };
+          const onScroll = () => {
+            const overlay = textarea.previousElementSibling;
+            if (overlay instanceof HTMLElement) overlay.scrollTop = textarea.scrollTop;
+          };
+          const onPaste = (event: ClipboardEvent) => {
+            const files: Array<File> = [];
+            for (const item of event.clipboardData?.items ?? []) {
+              const file = item.kind === "file" ? item.getAsFile() : null;
+              if (file) files.push(file);
+            }
+            if (files.length > 0) {
+              event.preventDefault();
+              Queue.offerUnsafe(queue, ComposerMessage.ChoseFiles({ files }));
+              return;
+            }
+            const text = event.clipboardData?.getData("text/plain") ?? "";
+            if (pastedTextDisposition({ text, canAttach: true }) === "attachment") {
+              event.preventDefault();
+              Queue.offerUnsafe(queue, ComposerMessage.PastedLongText({ text }));
+            }
+          };
+          // Keys typed within a frame of leaving have not reached `update` yet; the textarea has them.
+          const saveTyped = () => {
+            if (draftKey !== null) ComposerApi.writeDraftTextNow(draftKey, textarea.value);
+          };
+          document.addEventListener("selectionchange", onSelection);
+          textarea.addEventListener("paste", onPaste);
+          textarea.addEventListener("scroll", onScroll);
+          window.addEventListener("pagehide", saveTyped);
+          if (autoFocus) textarea.focus();
+          return () => {
+            document.removeEventListener("selectionchange", onSelection);
+            textarea.removeEventListener("paste", onPaste);
+            textarea.removeEventListener("scroll", onScroll);
+            window.removeEventListener("pagehide", saveTyped);
+            saveTyped();
+          };
+        }),
+        (cleanup) => Effect.sync(cleanup),
+      ),
+    ),
+);
+
+// A thread's draft is keyed like the sidebar's row, so equal ids on two machines stay apart.
+const storageKeyOf = (props: ComposerProps): string | null =>
+  props.threadId !== undefined
+    ? threadKey({ environmentId: props.environmentId, threadId: props.threadId })
+    : (props.draftKey ?? null);
+
+const canSendDirectly = (props: ComposerProps): props is ComposerProps & { threadId: ThreadId } =>
+  props.sendsDirectly === true && props.threadId !== undefined;
+
+type MentionablePullRequests = AsyncResult.AsyncResult<
+  ReadonlyArray<PullRequestListEntry>,
+  SourceControlApi.SourceControlError
+>;
+
+const PULL_REQUEST_RESULT_LIMIT = 12;
+
+/** apps/web's `#` matches: digits filter the project's list, newest first and exact number on top. */
+function pullRequestMatches(
+  result: MentionablePullRequests,
+  query: string,
+): ReadonlyArray<PullRequestMention> {
+  const entries = Option.getOrElse(AsyncResult.value(result), () => []);
+  const typed = query.trim();
+  const matches = /^\d*$/.test(typed)
+    ? entries
+        .filter((entry) => String(entry.number).includes(typed))
+        .toSorted(
+          (left, right) =>
+            Number(String(right.number) === typed) - Number(String(left.number) === typed) ||
+            (Date.parse(right.updatedAt) || 0) - (Date.parse(left.updatedAt) || 0),
+        )
+    : entries;
+  return matches.slice(0, PULL_REQUEST_RESULT_LIMIT).map((entry) => ({
+    number: entry.number,
+    title: entry.title,
+    url: entry.url,
+    repository: entry.repository,
+    state: entry.state,
+    isDraft: entry.isDraft,
+  }));
+}
+
+function menuStateOf(
+  model: ComposerModel,
+  props: ComposerProps,
+  pullRequests: MentionablePullRequests,
+  resolve: MFunctionType = mFallback,
+) {
+  const trigger = activeTrigger(model.draft, model.cursor, model.dismissedTrigger);
+  const items =
+    trigger === null
+      ? []
+      : buildMenuItems(
+          trigger,
+          {
+            fileResults:
+              trigger.kind === "path" && model.fileQuery === trigger.query ? model.fileResults : [],
+            threadResults:
+              trigger.kind === "path" && model.threadQuery === trigger.query
+                ? model.threadResults
+                : [],
+            pullRequestResults:
+              trigger.kind === "pull-request"
+                ? pullRequestMatches(pullRequests, trigger.query)
+                : [],
+            modelOptions: props.modelOptions,
+            currentThreadId: props.threadId,
+            sideChatAvailable: canSendDirectly(props),
+            sideChatDisabledReason: props.sideChatDisabledReason ?? null,
+            provider: providerForCwd(findCatalogProvider(model.catalog, props.provider), props.cwd),
+            settings: model.settings,
+            freshContextAvailable: model.catalog?.freshContextSupported === true,
+            compactAvailable:
+              trigger.kind === "slash-command" &&
+              canSendDirectly(props) &&
+              !props.isRunning &&
+              model.attachments.length === 0 &&
+              model.draft.slice(0, trigger.rangeStart).trim() === "" &&
+              model.draft.slice(trigger.rangeEnd).trim() === "",
+          },
+          resolve,
+        );
+  const index =
+    items.length === 0 ? 0 : ((model.menuIndex % items.length) + items.length) % items.length;
+  const pending =
+    (trigger?.kind === "path" && model.fileQuery !== trigger.query) ||
+    (trigger?.kind === "pull-request" &&
+      (AsyncResult.isInitial(pullRequests) || AsyncResult.isWaiting(pullRequests)));
+  return { trigger, items, highlighted: items[index] ?? null, index, pending };
+}
+
+/** The permission mode the composer shows: a pick not yet saved, else the thread's. */
+const effectiveRuntimeMode = (
+  model: Pick<ComposerModel, "runtimeModeOverride">,
+  props: ComposerProps,
+) =>
+  model.runtimeModeOverride ??
+  (props.runtimeMode !== undefined && isRuntimeModeValue(props.runtimeMode)
+    ? props.runtimeMode
+    : null);
+
+const optionsFor = (model: Pick<ComposerModel, "optionsByModel">, props: ComposerProps) =>
+  model.optionsByModel[modelKey(props.provider, props.model)] ?? props.modelSelectionOptions ?? [];
+
+/** Why sending waits: the parent's reason, else the project's clone still running or failed. */
+const sendBlockReason = (model: Pick<ComposerModel, "projectClone">, props: ComposerProps) =>
+  props.sendDisabledReason ?? projectCloneSendBlockReason(model.projectClone);
+
+/** The picker tab: the user's pick, else the current model's provider, else the first. */
+const pickerTabOf = (
+  model: Pick<ComposerModel, "pickerProvider" | "catalog">,
+  props: ComposerProps,
+) => {
+  const providers = model.catalog?.providers ?? [];
+  return (
+    model.pickerProvider ??
+    (providers.some((provider) => provider.instanceId === props.provider)
+      ? props.provider
+      : (providers[0]?.instanceId ?? props.provider))
+  );
+};
+
+/** Bindings the prompt's own keydown resolves, so the document listener leaves them alone. */
+const PROMPT_COMMANDS: ReadonlySet<string> = new Set([
+  "composer.sendAlternate",
+  "composer.sendBackground",
+  "composer.sendAndNewThread",
+  "thread.editQueuedMessage",
+]);
+
+/** Bindings the new-thread view acts on; the composer only reports them. */
+const DRAFT_PARENT_COMMANDS: ReadonlySet<string> = new Set([
+  "composer.host",
+  "composer.cycleHost",
+  "composer.workspace",
+  "composer.branch",
+  "composer.previousWorktree",
+]);
+
+const MODEL_JUMP_COMMANDS: ReadonlyArray<string> = MODEL_PICKER_JUMP_KEYBINDING_COMMANDS;
+
+const DOCUMENT_COMMANDS: ReadonlySet<string> = new Set([
+  "modelPicker.toggle",
+  "modelPicker.previousProvider",
+  "modelPicker.nextProvider",
+  ...MODEL_JUMP_COMMANDS,
+  "composer.effort",
+  "composer.increaseEffort",
+  "composer.decreaseEffort",
+  "composer.mode",
+  "composer.dictation",
+  "composer.stash",
+  "thread.steerQueuedMessage",
+  ...DRAFT_PARENT_COMMANDS,
+]);
+
+const composerFocusKey = (props: ComposerProps) => storageKeyOf(props) ?? "composer";
+
+const activeElementMatches = (selector: string) =>
+  typeof document !== "undefined" && document.activeElement?.closest(selector) != null;
+
+/** The command a key press runs under the user's keymap, with the composer's `when` context. */
+const resolveComposerCommand = (
+  press: KeyPressLike,
+  model: Pick<ComposerModel, "catalog" | "panel">,
+  props: ComposerProps,
+  composerFocus: boolean,
+) =>
+  resolveShortcutCommand(press, {
+    ...(model.catalog?.keybindings === undefined ? {} : { keybindings: model.catalog.keybindings }),
+    context: {
+      composerFocus,
+      turnRunning: props.isRunning,
+      draftThreadRoute: props.threadId === undefined,
+      modelPickerOpen: model.panel === "model",
+      terminalFocus: activeElementMatches("[data-terminal-owner]"),
+    },
+  });
+
+/** Whether the composer acts on `command` now; others keep the browser's default. */
+const handlesDocumentCommand = (
+  command: string,
+  model: Pick<ComposerModel, "panel" | "voice">,
+  props: ComposerProps,
+) => {
+  if (!DOCUMENT_COMMANDS.has(command)) return false;
+  if (DRAFT_PARENT_COMMANDS.has(command)) return props.threadId === undefined;
+  if (command === "thread.steerQueuedMessage") return props.hasQueuedMessages === true;
+  if (command === "composer.dictation")
+    return model.voice === "idle" || model.voice === "recording";
+  if (command === "composer.mode") return props.runtimeMode !== undefined;
+  if (MODEL_JUMP_COMMANDS.includes(command)) return model.panel === "model";
+  return true;
+};
+
+const FOOTER_FIELDS = [
+  "catalog",
+  "settings",
+  "panel",
+  "modelQuery",
+  "favorites",
+  "modelIndex",
+  "pickerProvider",
+  "pickerPermissionsOpen",
+  "expandedLegacy",
+  "stash",
+  "voice",
+  "keepFullHistory",
+  "optionsByModel",
+  "runtimeModeOverride",
+  "defaultRuntimeMode",
+  "uploading",
+  "projectClone",
+] as const satisfies ReadonlyArray<keyof ComposerModel>;
+
+/** Everything in the Model the footer shows: the prompt text is not in it. */
+type FooterModel = Pick<ComposerModel, (typeof FOOTER_FIELDS)[number]>;
+
+// One entry per footer field, so `h.lazy` compares each with `===`.
+const footerInputs = (model: ComposerModel) => FOOTER_FIELDS.map((field) => model[field]);
+
+const footerModelFrom = (inputs: ReadonlyArray<unknown>) =>
+  Object.fromEntries(FOOTER_FIELDS.map((field, index) => [field, inputs[index]])) as FooterModel;
+
+/**
+ * The composer's footer: attach, pickers, voice and send. Built through `h.lazy` from everything
+ * but the prompt text, so a keystroke reuses it instead of rebuilding the pickers and tooltips.
+ */
+function ComposerFooter(
+  h: Html.H<ComposerMessage>,
+  props: ComposerProps,
+  m: MFunctionType,
+  hasContent: boolean,
+  ...inputs: ReadonlyArray<unknown>
+) {
+  const model = footerModelFrom(inputs);
+  const currentKey = modelKey(props.provider, props.model);
+  const currentOption = props.modelOptions.find(
+    (opt) => modelKey(opt.provider, opt.model) === currentKey,
+  );
+  const catalogModel = findCatalogModel(model.catalog, props.provider, props.model);
+  const modelName = catalogModel?.name ?? currentOption?.modelLabel ?? props.model;
+  const catalogProvider = findCatalogProvider(model.catalog, props.provider);
+  const descriptors = currentDescriptors(catalogModel, optionsFor(model, props));
+  const runtimeMode = effectiveRuntimeMode(model, props);
+  const sendBlock = sendBlockReason(model, props);
+  const canSend = hasContent && !props.isSending && model.uploading === 0 && sendBlock === null;
+  const runningAction = props.isRunning
+    ? dispatchModeFor({
+        running: true,
+        alternate: false,
+        followUpBehavior: model.settings.followUpBehavior,
+      })
+    : "auto";
+  const mod = MOD_LABEL;
+  const compactTokens =
+    props.compactBeforeSendTokens !== undefined && canSendDirectly(props)
+      ? formatContextWindowTokens(props.compactBeforeSendTokens)
+      : null;
+  const compactShown = compactTokens !== null && !props.isRunning;
+  const dictationShortcut =
+    model.catalog?.keybindings === undefined
+      ? DICTATION_SHORTCUT
+      : shortcutLabelForCommand("composer.dictation", { keybindings: model.catalog.keybindings });
+  const voiceLabel =
+    model.voice === "recording"
+      ? m(msg("Stop dictation"))
+      : model.voice === "transcribing"
+        ? m(msg("Transcribing"))
+        : m(msg("Start voice input"));
+  const compactsBeforeSend = compactTokens !== null && !model.keepFullHistory;
+  const sendBusy = props.isSending || model.uploading > 0;
+  // apps/web paints the send button with the stage's artwork when the sidebar shows one.
+  const stage =
+    model.catalog === null
+      ? null
+      : resolveStageVariant(
+          resolveStageLabel(model.catalog.serverVersion),
+          model.settings.identificationMode,
+        );
+  const sendLabel = compactsBeforeSend
+    ? m(msg("Compact and send"))
+    : props.isRunning
+      ? runningAction === "queue"
+        ? m(msg("Queue message"))
+        : m(msg("Steer message"))
+      : m(msg("Submit message"));
+  const sendStatus = sendBlock
+    ? m(sendBlock)
+    : model.uploading > 0
+      ? m(msg("Uploading attachments"))
+      : props.isSending
+        ? m(msg("Submitting message"))
+        : null;
+  const sendTitle =
+    sendStatus ??
+    (compactsBeforeSend
+      ? m(msg("Summarize {tokens} tokens of history, then send", { tokens: compactTokens }))
+      : props.isRunning
+        ? runningAction === "queue"
+          ? m(msg("Click to queue, {modifier}-click to steer", { modifier: mod }))
+          : m(msg("Click to steer, {modifier}-click to queue", { modifier: mod }))
+        : sendLabel);
+  const runtimeModes = compatibleRuntimeModes(catalogProvider?.supportedRuntimeModes);
+  const providers = model.catalog?.providers ?? [];
+  const pickerProvider = pickerTabOf(model, props);
+  return Tooltip.Provider(h, {
+    key: "footer-tips",
+    props: {},
+    view: () =>
+      h.div
+        .attr("data-chat-composer-footer", "true")
+        .class("flex min-w-0 flex-nowrap items-center px-2 pb-2")
+        .children(
+          h.div.class("me-2").children(
+            WithTooltip(h, {
+              id: "attach",
+              label: m(msg("Attach files")),
+              element: h.button
+                .attr("type", "button")
+                .attr("aria-label", m(msg("Attach files")))
+                .class(COMPOSER_ICON_BUTTON)
+                .on("click", ComposerMessage.PressedAttach())
+                .children(
+                  LucideIcon(h, Paperclip, { size: 16 }).attr(
+                    "class",
+                    "pointer-events-none size-4 shrink-0 translate-y-px",
+                  ),
+                ),
+            }),
+            h.input
+              .ref(FileInputRef)
+              .attr("type", "file")
+              .attr("multiple", "")
+              .attr("tabindex", "-1")
+              .attr("aria-hidden", "true")
+              .class("sr-only")
+              .value("")
+              .on("change", ({ files }) => ComposerMessage.ChoseFiles({ files: [...files] })),
+          ),
+          h.div
+            .attr("data-chat-composer-actions", "right")
+            .class("flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2")
+            .children(
+              h.div
+                .attr("data-chat-composer-controls", "footer")
+                .class("relative flex min-w-0 flex-1 items-center justify-end gap-0.5")
+                .children(
+                  model.stash.length > 0 &&
+                    StashPopover(h, {
+                      m,
+                      open: model.panel === "stash",
+                      entries: model.stash,
+                      mod,
+                    }),
+                  props.interactionMode === "plan" &&
+                    h.button
+                      .attr("type", "button")
+                      .attr("aria-pressed", "true")
+                      .attr("aria-label", m(msg("Toggle plan mode")))
+                      .class(COMPOSER_CONTROL, "bg-accent text-accent-foreground")
+                      .on("click", ComposerMessage.ToggledInteractionMode())
+                      .children(m(msg("Plan", { $context: "interaction mode" }))),
+                  ModelPicker(h, {
+                    m,
+                    open: model.panel === "model",
+                    query: model.modelQuery,
+                    current: currentKey,
+                    currentLabel: modelName,
+                    triggerLabel: catalogModel
+                      ? triggerModelName(catalogModel, catalogProvider?.driver ?? "")
+                      : modelName,
+                    currentDriver: catalogProvider?.driver ?? props.provider,
+                    effort: describeEffort(descriptors),
+                    modelOptions: props.modelOptions,
+                    providers,
+                    pickerProvider,
+                    favorites: model.favorites,
+                    highlight: model.modelIndex,
+                    descriptors,
+                    runtimeMode,
+                    runtimeModes,
+                    permissionsOpen: model.pickerPermissionsOpen,
+                    expandedLegacy: model.expandedLegacy,
+                    multiSelect: props.selectedModels !== undefined,
+                    selectedModels: props.selectedModels ?? [],
+                  }),
+                  runtimeMode !== null &&
+                    runtimeMode !== model.defaultRuntimeMode &&
+                    props.permissionsInStrip !== true &&
+                    PermissionsChip(h, {
+                      m,
+                      open: model.panel === "runtime",
+                      mode: runtimeMode,
+                      modes: runtimeModes,
+                    }),
+                ),
+              props.isRunning &&
+                WithTooltip(h, {
+                  id: "stop",
+                  label: m(msg("Interrupt", { $context: "verb, stops the running agent" })),
+                  element: h.button
+                    .attr("type", "button")
+                    .attr("aria-label", m(msg("Stop generation")))
+                    .class(
+                      "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-[0_1px_rgb(255_255_255/16%)] transition-colors duration-150 hover:bg-destructive active:inset-shadow-[0_1px_rgb(0_0_0/8%)] active:shadow-none [&_svg]:pointer-events-none",
+                    )
+                    .on("click", ComposerMessage.PressedStop())
+                    .children(
+                      h
+                        .el("svg")
+                        .attrs({
+                          width: "12",
+                          height: "12",
+                          viewBox: "0 0 12 12",
+                          fill: "currentColor",
+                          "aria-hidden": "true",
+                        })
+                        .children(
+                          h.el("rect").attrs({
+                            x: "2",
+                            y: "2",
+                            width: "8",
+                            height: "8",
+                            rx: "1.5",
+                          }),
+                        ),
+                    ),
+                }),
+              h.div
+                .attr("data-chat-composer-compact-send", compactShown ? "true" : undefined)
+                .class(compactShown ? "flex items-center gap-2" : "contents")
+                .children(
+                  compactShown &&
+                    WithTooltip(h, {
+                      id: "compact",
+                      label: [
+                        h.div.key("state").children(
+                          model.keepFullHistory
+                            ? m(
+                                msg("Next send keeps all {tokens} tokens.", {
+                                  tokens: compactTokens,
+                                }),
+                              )
+                            : m(
+                                msg("Next send compacts {tokens} tokens first.", {
+                                  tokens: compactTokens,
+                                }),
+                              ),
+                        ),
+                        h.div
+                          .key("hint")
+                          .children(
+                            model.keepFullHistory
+                              ? m(msg("Click to compact first"))
+                              : m(msg("Click to keep full history")),
+                          ),
+                      ],
+                      element: h.button
+                        .attr("type", "button")
+                        .attr(
+                          "aria-label",
+                          m(
+                            msg("Compact {tokens} tokens of history before sending", {
+                              tokens: compactTokens,
+                            }),
+                          ),
+                        )
+                        .attr("aria-pressed", model.keepFullHistory ? "false" : "true")
+                        .class(COMPACT_TOGGLE)
+                        .on("click", ComposerMessage.ToggledKeepFullHistory())
+                        .children(
+                          LucideIcon(h, Minimize2, { size: 16 }),
+                          h.span.children(
+                            model.keepFullHistory
+                              ? m(
+                                  msg("Keep", {
+                                    $context: "keep full history instead of compacting",
+                                  }),
+                                )
+                              : m(
+                                  msg("Compact", {
+                                    $context: "verb, compact history before sending",
+                                  }),
+                                ),
+                          ),
+                          h.span.class("text-muted-foreground").children(compactTokens),
+                        ),
+                    }),
+                  model.voice !== "unavailable" &&
+                    WithTooltip(h, {
+                      id: "voice",
+                      label: dictationShortcut
+                        ? `${voiceLabel} (${dictationShortcut})`
+                        : voiceLabel,
+                      element: h.button
+                        .attr("type", "button")
+                        .attr("aria-label", voiceLabel)
+                        .attr("aria-pressed", model.voice === "recording" ? "true" : "false")
+                        .attr("disabled", model.voice === "transcribing" ? "" : undefined)
+                        .class(
+                          COMPOSER_ICON_BUTTON,
+                          model.voice === "recording"
+                            ? "bg-destructive/12 [&_svg]:text-destructive"
+                            : "",
+                        )
+                        .on("click", ComposerMessage.PressedVoice())
+                        .children(
+                          LucideIcon(h, Mic, { size: 16 }).attr(
+                            "class",
+                            "pointer-events-none size-4 shrink-0",
+                          ),
+                        ),
+                    }),
+                  (!props.isRunning || hasContent) &&
+                    WithTooltip(h, {
+                      id: "send",
+                      label: sendTitle,
+                      element: h.button
+                        .attr("type", "button")
+                        .attr("data-slot", "button")
+                        .attr("aria-label", sendStatus ?? sendLabel)
+                        .attr("disabled", canSend ? undefined : "")
+                        .attr("aria-busy", sendBusy ? "true" : undefined)
+                        .class(
+                          "relative isolate flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-[0_1px_rgb(255_255_255/16%)] hover:scale-105 active:inset-shadow-[0_1px_rgb(0_0_0/8%)] active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
+                          stage !== null
+                            ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110 disabled:opacity-64"
+                            : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
+                        )
+                        .on("click", ({ meta, ctrl }) =>
+                          ComposerMessage.PressedSend({ alternate: meta || ctrl }),
+                        )
+                        .children(
+                          stage !== null &&
+                            h.span
+                              .attr("aria-hidden", "true")
+                              .class("pointer-events-none absolute inset-0 -z-10")
+                              .children(StageBackdrop(h, stage)),
+                          sendBusy
+                            ? Spinner(h, { size: 14, resolve: m }).attr("aria-hidden", "true")
+                            : props.isRunning
+                              ? LucideIcon(
+                                  h,
+                                  runningAction === "queue" ? ListPlus : CornerUpRight,
+                                  { size: 16 },
+                                )
+                              : SendArrow(h),
+                        ),
+                    }),
+                ),
+            ),
+        ),
+  });
+}
+
+// Marked once: `msg` encodes its message on every call, and the view runs on every keystroke.
+const PROMPT_LABEL = msg("Prompt", { $context: "composer text field" });
+
+const listboxLabelOf = (kind: string | undefined) =>
+  kind === "path"
+    ? msg("Files and folders")
+    : kind === "pull-request"
+      ? msg("Pull requests")
+      : kind === "skill"
+        ? msg("Skills")
+        : msg("Commands");
+
+// The composer's subscriptions run on every update; these streams take nothing from it.
+const catalogMessages = Stream.unwrap(
+  Effect.map(ComposerApi.ComposerApi, (api) =>
+    api.catalog.pipe(
+      Stream.map((catalog) => ComposerMessage.ReceivedCatalog({ catalog })),
+      Stream.catch(() => Stream.empty),
+    ),
+  ),
+);
+
+const clientSettingsMessages = Stream.unwrap(
+  Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
+    api.clientSettings.pipe(
+      Stream.map((settings) =>
+        ComposerMessage.ReceivedClientSettings({
+          settings: {
+            sendShortcut: settings.sendShortcut,
+            followUpBehavior: settings.followUpBehavior,
+            showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
+            identificationMode: settings.environmentIdentificationMode,
+            microphones: microphoneOrder(settings),
+            timestampFormat: settings.timestampFormat,
+          },
+          favorites: settings.favorites.map((fav) => ({
+            provider: fav.provider,
+            model: fav.model,
+          })),
+        }),
+      ),
+    ),
+  ),
+);
+
+const defaultRuntimeModeMessages = Stream.unwrap(
+  Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
+    api.serverState.pipe(
+      Stream.map((state) => state.settings.defaultRuntimeMode),
+      Stream.filter((mode): mode is RuntimeModeValue => RuntimeMode.literals.includes(mode)),
+      Stream.map((runtimeMode) => ComposerMessage.ReceivedDefaultRuntimeMode({ runtimeMode })),
+      Stream.catch(() => Stream.empty),
+    ),
+  ),
+);
+
+type ComposerStep = Component.Update<ComposerModel, ComposerMessage, ComposerEvents, ComposerProps>;
+
+const ComposerDef = Html.component({
+  name: "Composer",
+  props: ComposerProps,
+  model: ComposerModel,
+  message: ComposerMessage,
+  events: ComposerEvents,
+  reads: { i18n: { owner: I18n, optional: true } },
+  queries: {
+    pullRequests: {
+      query: ListMentionablePullRequests,
+      debounce: "180 millis",
+      args: ({ model, props }) => {
+        const trigger = activeTrigger(model.draft, model.cursor, model.dismissedTrigger);
+        return trigger?.kind === "pull-request" && props.projectId
+          ? mentionQueryArgs(
+              { environmentId: props.environmentId, projectId: props.projectId },
+              trigger.query,
+            )
+          : undefined;
+      },
+    },
+  },
+});
+
+type DraftCommand =
+  | ReturnType<typeof SearchFiles.make>
+  | ReturnType<typeof SearchThreads.make>
+  | ReturnType<typeof PersistDraft.make>
+  | ReturnType<typeof PlaceCaret.make>
+  | ReturnType<typeof RevokePreview.make>
+  | ReturnType<typeof SaveStash.make>;
+
+/** Edits the prompt as typing would: the textarea reports the new value back. */
+const editPrompt = ($: ComposerStep, text: string, cursor: number) => {
+  const before = $.model.draft;
+  let start = 0;
+  while (start < before.length && start < text.length && before[start] === text[start]) start += 1;
+  let suffix = 0;
+  while (
+    suffix < before.length - start &&
+    suffix < text.length - start &&
+    before[before.length - 1 - suffix] === text[text.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  return $.evolve({ menuIndex: 0, dismissedTrigger: null, historyIndex: null }).run(
+    ApplyPromptEdit.make({
+      start,
+      end: before.length - suffix,
+      replacement: text.slice(start, text.length - suffix),
+      text,
+      cursor,
+    }),
+  );
+};
+
+/** The searches a trigger at the caret needs that have not run for its query yet. */
+const triggerSearches = ($: ComposerStep, text: string, cursor: number | null) => {
+  const trigger = activeTrigger(text, cursor, null);
+  const commands: Array<DraftCommand> = [];
+  const fields: {
+    fileQuery?: string;
+    fileResults?: [];
+    threadQuery?: string;
+    threadResults?: [];
+  } = {};
+  if (trigger?.kind === "path") {
+    if ($.props.cwd.length > 0 && trigger.query !== $.model.fileQuery) {
+      commands.push(SearchFiles.make({ cwd: $.props.cwd, query: trigger.query }));
+      fields.fileQuery = trigger.query;
+      fields.fileResults = [];
+    }
+    if (trigger.query !== $.model.threadQuery) {
+      commands.push(
+        SearchThreads.make({
+          query: trigger.query,
+          ...($.props.threadId === undefined ? {} : { excludeThreadId: $.props.threadId }),
+        }),
+      );
+      fields.threadQuery = trigger.query;
+      fields.threadResults = [];
+    }
+  }
+  return { commands, fields };
+};
+
+/** Writes the prompt text, keeps the caret where the edit left it, and saves the draft. */
+const writeDraft = (
+  $: ComposerStep,
+  text: string,
+  cursor: number | null,
+  options?: { readonly placeCaret?: boolean },
+) => {
+  const key = storageKeyOf($.props);
+  const { commands, fields } = triggerSearches($, text, cursor);
+  if (key !== null) {
+    commands.push(
+      PersistDraft.make({ key, draft: { text, attachments: [...$.model.attachments] } }),
+    );
+  }
+  if (options?.placeCaret && cursor !== null) commands.push(PlaceCaret.make({ cursor }));
+  return $.evolve({
+    draft: text,
+    cursor,
+    menuIndex: 0,
+    dismissedTrigger: null,
+    historyIndex: null,
+    ...fields,
+  }).run(...commands);
+};
+
+const persistAttachments = (
+  $: ComposerStep,
+  attachments: ReadonlyArray<UploadedAttachment>,
+  text: string = $.model.draft,
+) => {
+  const key = storageKeyOf($.props);
+  return key === null
+    ? null
+    : PersistDraft.make({ key, draft: { text, attachments: [...attachments] } });
+};
+
+/** A thread's context reference as the prompt carries it, the way a picked `@` mention writes it. */
+const threadReference = (environmentId: EnvironmentId, mention: ThreadMention) =>
+  `${formatComposerContextReference(
+    threadContextRecord({ environmentId, threadId: mention.threadId }, mention.title),
+  )} `;
+
+const withMention = (mention: ThreadMention) => (list: ReadonlyArray<ThreadMention>) => [
+  ...list.filter((entry) => entry.threadId !== mention.threadId),
+  mention,
+];
+
+const openUsage = Router.push(AppRoute, AppRoute.Usage()).pipe(Command.asNoop);
+
+const applyMenuItem = (
+  $: ComposerStep,
+  item: ComposerMenuItem,
+  pullRequests: MentionablePullRequests,
+) => {
+  const { trigger } = menuStateOf($.model, $.props, pullRequests);
+  if (!trigger) return $.model;
+  const replace = (replacement: string) => {
+    const next = replaceRange($.model.draft, trigger.rangeStart, trigger.rangeEnd, replacement);
+    return editPrompt($, next.text, next.cursor);
+  };
+  switch (item.kind) {
+    case "path":
+      return replace(`${serializeComposerFileLink(item.path)} `);
+    case "skill":
+      return replace(`$${item.name} `);
+    case "model":
+      return replace(`${formatComposerModelMention(item.provider, item.model)} `);
+    case "pull-request":
+      return replace(`${pullRequestLink(item.pullRequest)} `);
+    case "thread": {
+      const mention = { threadId: item.threadId, title: item.label };
+      return replace(threadReference($.props.environmentId, mention)).evolve({
+        threadMentions: withMention(mention),
+      });
+    }
+    case "provider-command":
+      if (item.name === "usage-limits") {
+        const cleared = replaceRange($.model.draft, trigger.rangeStart, trigger.rangeEnd, "");
+        return editPrompt($, cleared.text, cleared.cursor).run(openUsage);
+      }
+      return replace(`/${item.name} `);
+    case "builtin": {
+      if (item.command === "side" || item.command === "btw") {
+        return $.props.sideChatDisabledReason ? $.model : replace(`/${item.command} `);
+      }
+      const cleared = replaceRange($.model.draft, trigger.rangeStart, trigger.rangeEnd, "");
+      const step = editPrompt($, cleared.text, cleared.cursor);
+      switch (item.command) {
+        case "model":
+          return step.evolve({ panel: "model", modelQuery: "" });
+        case "clear":
+          return step.evolve({ freshSession: true });
+      }
+    }
+  }
+};
+
+/** `/side` where side chats are unavailable: the text stays and a toast says why (apps/web). */
+const blockedSideChat = ($: ComposerStep) =>
+  $.props.sideChatDisabledReason !== undefined &&
+  canSendDirectly($.props) &&
+  parseSideChatCommand($.model.draft.trim()) !== null
+    ? $.props.sideChatDisabledReason
+    : null;
+
+type SendVariant = "background" | "newThread" | undefined;
+
+const sendOrWarn = (
+  $: ComposerStep,
+  alternate: boolean,
+  m: MFunctionType,
+  variant?: SendVariant,
+) => {
+  const reason = blockedSideChat($);
+  return reason === null
+    ? submit($, alternate, variant)
+    : $.send(
+        Toast.Owner,
+        Toast.add({
+          id: "composer-side-chat",
+          variant: "warning",
+          title: m(msg("Side chat not started")),
+          description: reason,
+        }),
+      );
+};
+
+const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
+  const replacing = $.model.replacing;
+  if (replacing !== null) {
+    const edited = $.model.draft.trim();
+    if (edited.length === 0) return $.model;
+    const text = replacing.previousDraft;
+    return writeDraft($, text, text.length)
+      .evolve({ replacing: null })
+      .emit(ComposerEvents.SubmittedReplacement({ id: replacing.id, text: edited }));
+  }
+  const text = $.model.draft.trim();
+  const attachments = $.model.attachments;
+  if ((text.length === 0 && attachments.length === 0) || $.props.isSending) return $.model;
+  if ($.model.uploading > 0 || sendBlockReason($.model, $.props) !== null) return $.model;
+  const textOnly = attachments.length === 0;
+  if (textOnly && /^\/clear\s*$/i.test(text) && $.model.catalog?.freshContextSupported) {
+    return writeDraft($, "", 0).evolve({ freshSession: true });
+  }
+  if (textOnly && isUsageLimitsCommand(text)) return writeDraft($, "", 0).run(openUsage);
+  const catalogModel = findCatalogModel($.model.catalog, $.props.provider, $.props.model);
+  const modelOptions = explicitSelections(catalogModel, optionsFor($.model, $.props));
+  const dispatchMode = $.props.isRunning
+    ? dispatchModeFor({
+        running: true,
+        alternate,
+        followUpBehavior: $.model.settings.followUpBehavior,
+      })
+    : "auto";
+  const cleared = writeDraft($, "", 0).evolve({
+    attachments: [],
+    previews: {},
+    uploadError: null,
+    panel: "none",
+    freshSession: false,
+    keepFullHistory: false,
+    threadMentions: [],
+  });
+  const key = storageKeyOf($.props);
+  const clearStored =
+    key === null ? [] : [PersistDraft.make({ key, draft: { text: "", attachments: [] } })];
+  const threadMentions = [...$.model.threadMentions];
+  if (canSendDirectly($.props)) {
+    const side = parseSideChatCommand(text);
+    const input = {
+      threadId: $.props.threadId,
+      text: side?.prompt ?? text,
+      provider: $.props.provider,
+      model: $.props.model,
+      modelOptions: [...modelOptions],
+      attachments: [...attachments],
+      dispatchMode: side ? ("auto" as const) : dispatchMode,
+      freshContext: side ? false : $.model.freshSession,
+      threadMentions,
+      compactFirst:
+        side === null && $.props.compactBeforeSendTokens !== undefined && !$.model.keepFullHistory,
+    };
+    const sent = cleared.run(
+      ...clearStored,
+      side
+        ? StartSideChat.make({ input, runtimeMode: effectiveRuntimeMode($.model, $.props) })
+        : SendPrompt.make({ input }),
+    );
+    return variant === "newThread" && side === null
+      ? sent.run(
+          Router.push(
+            AppRoute,
+            AppRoute.NewThread({
+              search: {
+                env: $.props.environmentId,
+                ...($.props.projectId === undefined ? {} : { project: $.props.projectId }),
+              },
+            }),
+          ).pipe(Command.asNoop),
+        )
+      : sent;
+  }
+  return cleared.run(...clearStored).emit(
+    ComposerEvents.SubmittedPrompt({
+      text,
+      ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
+      ...(modelOptions.length > 0 ? { modelOptions: [...modelOptions] } : {}),
+      ...($.props.isRunning ? { dispatchMode } : {}),
+      ...($.model.freshSession ? { freshContext: true } : {}),
+      ...(threadMentions.length > 0 ? { threadMentions } : {}),
+      ...(variant === "background" ? { background: true } : {}),
+    }),
+  );
+};
+
+// apps/web's ComposerSurface: theme-aware glass and outline tokens, then the card that paints them.
+const SURFACE_VARS = [
+  "[--chat-composer-drawer-inset:1.375rem] [--chat-composer-glass-surface:var(--card)] [--chat-composer-outline:rgb(0_0_0/8%)]",
+  "dark:[--chat-composer-glass-surface:var(--surface-raised)] dark:[--chat-composer-highlight:rgb(255_255_255/3%)] dark:[--chat-composer-outline:color-mix(in_srgb,var(--color-white)_5%,transparent)]",
+  "[html[data-theme-id]_&]:[--chat-composer-glass-surface:var(--app-theme-surface-raised)] [html[data-theme-id]_&]:[--chat-composer-outline:var(--app-theme-toolbar-border)]",
+  "dark:[html[data-theme-id]:not([data-theme-id=t3-chat])_&]:[--chat-composer-highlight:color-mix(in_srgb,var(--app-theme-input)_12%,transparent)] dark:[html[data-theme-id]:not([data-theme-id=t3-chat])_&]:[--chat-composer-outline:color-mix(in_srgb,var(--app-theme-input)_30%,var(--background))]",
+  "dark:[html[data-theme-id=t3-chat]_&]:[--chat-composer-highlight:color-mix(in_srgb,#432d48_12%,transparent)] dark:[html[data-theme-id=t3-chat]_&]:[--chat-composer-outline:#241e28]",
+].join(" ");
+
+const SURFACE =
+  "relative z-10 rounded-2xl p-px bg-(--chat-composer-glass-surface)/(--glass-opacity) shadow-composer backdrop-blur-(--glass-blur) backdrop-saturate-(--glass-saturation) after:pointer-events-none after:absolute after:inset-0 after:z-1 after:rounded-[inherit] after:border dark:shadow-none dark:after:inset-shadow-2xs dark:after:inset-shadow-(color:--chat-composer-highlight)";
+
+const SendArrow = <M>(h: Html.H<M>) =>
+  h
+    .el("svg")
+    .attrs({ width: "14", height: "14", viewBox: "0 0 14 14", fill: "none", "aria-hidden": "true" })
+    .children(
+      h.el("path").attrs({
+        d: "M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5",
+        stroke: "currentColor",
+        "stroke-width": "1.8",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+      }),
+    );
+
+/** apps/web's formatContextWindowTokens. */
+const formatContextWindowTokens = (value: number) =>
+  value < 1_000
+    ? `${Math.round(value)}`
+    : value < 10_000
+      ? `${(value / 1_000).toFixed(1).replace(/\.0$/, "")}k`
+      : value < 999_500
+        ? `${Math.round(value / 1_000)}k`
+        : `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`;
+
+// The default keybindings and platform are fixed for the page's life; resolve them once.
+const MOD_LABEL =
+  typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
+const DICTATION_SHORTCUT = shortcutLabelForCommand("composer.dictation");
+
+/** apps/web's DISCONNECT_DELAY_MS: a brief outage does not offer to switch the server off. */
+const DISCONNECT_DELAY = "20 seconds";
+
+/** apps/web's ENVIRONMENT_RECONNECT_WARNING_GRACE_MS: brief reconnects stay quiet. */
+const RECONNECT_WARNING_GRACE = "2 seconds";
+
+const COMPACT_TOGGLE =
+  "flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--control-radius) px-2 font-medium text-base text-foreground/80 tabular-nums outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64 sm:text-sm aria-pressed:bg-accent/60 aria-pressed:text-foreground [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:text-muted-foreground";
+
+const toggleModelPicker = ($: ComposerStep) =>
+  $.evolve({
+    panel: $.model.panel === "model" ? "none" : "model",
+    modelQuery: "",
+    modelIndex: -1,
+    pickerProvider: null,
+    pickerPermissionsOpen: false,
+  });
+
+const pickModel = ($: ComposerStep, provider: ProviderInstanceId, model: string) => {
+  const step = $.evolve({ panel: "none", modelQuery: "", modelIndex: -1 }).run(
+    PlaceCaret.make({ cursor: $.model.cursor ?? $.model.draft.length }),
+  );
+  return provider === $.props.provider && model === $.props.model
+    ? step
+    : step.emit(ComposerEvents.SelectedModel({ provider, model }));
+};
+
+const selectModelOption = ($: ComposerStep, id: string, value: string | boolean) => {
+  const key = modelKey($.props.provider, $.props.model);
+  const current = optionsFor($.model, $.props);
+  return $.evolve({
+    optionsByModel: (map) => ({ ...map, [key]: withSelection(current, id, value) }),
+  });
+};
+
+const stashDraft = ($: ComposerStep) => {
+  const text = $.model.draft;
+  if (text.trim().length === 0 && $.model.attachments.length === 0) {
+    return $.model.stash.length > 0 ? $.evolve({ panel: "stash" }) : $.model;
+  }
+  const draft = { text, attachments: [...$.model.attachments] };
+  return writeDraft($, "", 0)
+    .evolve({ attachments: [], previews: {} })
+    .run(SaveStash.make({ draft }));
+};
+
+const toggleVoice = ($: ComposerStep) =>
+  $.model.voice === "idle"
+    ? $.evolve({ voice: "recording", uploadError: null }).run(
+        StartVoice.make({ microphones: $.model.settings.microphones }),
+      )
+    : $.model.voice === "recording"
+      ? $.evolve({ voice: "transcribing" }).run(StopVoice.make({}))
+      : $.model;
+
+/** apps/web's composerShortcutCommands and model picker keys, against this composer's state. */
+const runShortcut = ($: ComposerStep, command: string) => {
+  switch (command) {
+    case "modelPicker.toggle":
+      return toggleModelPicker($);
+    case "modelPicker.previousProvider":
+    case "modelPicker.nextProvider":
+      return $.model.panel !== "model"
+        ? $.model
+        : $.evolve({
+            pickerProvider: adjacentPickerTab(
+              $.model.catalog?.providers ?? [],
+              pickerTabOf($.model, $.props),
+              command === "modelPicker.nextProvider" ? 1 : -1,
+            ),
+            modelQuery: "",
+            modelIndex: -1,
+          });
+    case "composer.effort":
+      return $.evolve({
+        panel: "model",
+        modelQuery: "",
+        modelIndex: -1,
+        pickerProvider: null,
+        pickerPermissionsOpen: false,
+      });
+    case "composer.mode":
+      return $.evolve({
+        panel: "model",
+        modelQuery: "",
+        modelIndex: -1,
+        pickerProvider: null,
+        pickerPermissionsOpen: true,
+      });
+    case "composer.increaseEffort":
+    case "composer.decreaseEffort": {
+      const catalogModel = findCatalogModel($.model.catalog, $.props.provider, $.props.model);
+      const step = stepReasoningEffort(
+        currentDescriptors(catalogModel, optionsFor($.model, $.props)),
+        command === "composer.increaseEffort" ? 1 : -1,
+      );
+      return step === null ? $.model : selectModelOption($, step.id, step.value);
+    }
+    case "composer.dictation":
+      return toggleVoice($);
+    case "composer.stash":
+      return stashDraft($);
+  }
+  const jump = MODEL_JUMP_COMMANDS.indexOf(command);
+  if (jump >= 0) {
+    const { rows } = visibleModelRows($.props.modelOptions, {
+      query: $.model.modelQuery,
+      provider: pickerTabOf($.model, $.props),
+      favorites: $.model.favorites,
+      expandedLegacy: $.model.expandedLegacy,
+      current: modelKey($.props.provider, $.props.model),
+    });
+    const row = rows[jump];
+    return row === undefined ? $.model : pickModel($, row.provider, row.model);
+  }
+  return $.emit(ComposerEvents.PressedCommand({ command }));
+};
+
+export const ComposerNoDeps = ComposerDef.make({
+  init: ($) => {
+    const key = storageKeyOf($.props);
+    return $.set({
+      draft: "",
+      cursor: null,
+      attachments: [],
+      previews: {},
+      uploading: 0,
+      uploadError: null,
+      dismissedTrigger: null,
+      menuIndex: 0,
+      fileQuery: null,
+      fileResults: [],
+      threadQuery: null,
+      threadResults: [],
+      threadMentions: [],
+      panel: "none",
+      modelQuery: "",
+      pickerProvider: null,
+      modelIndex: -1,
+      pickerPermissionsOpen: false,
+      expandedLegacy: [],
+      favorites: [],
+      defaultRuntimeMode: "full-access",
+      optionsByModel: {},
+      runtimeModeOverride: null,
+      runtimeError: null,
+      freshSession: false,
+      keepFullHistory: false,
+      suggestion: null,
+      voice: "unavailable",
+      catalog: null,
+      settings: DEFAULT_COMPOSER_SETTINGS,
+      stash: [],
+      dragActive: false,
+      historyIndex: null,
+      notices: { connection: null, serverUpdate: null },
+      reconnectGraceFor: null,
+      dismissedServerUpdate: null,
+      disconnectOfferedFor: null,
+      limitRecovery: null,
+      passedRecoveryDeadlines: [],
+      recoveryPending: false,
+      providerStatus: null,
+      providerRefreshing: false,
+      dismissedProviderStatus: [...dismissedProviderStatusKeys],
+      projectClone: null,
+      replacing: null,
+    }).run(LoadComposerState.make({ draftKey: key }));
+  },
+  update: {
+    ReceivedInsert: ($, { text, thread }) => {
+      const inserted = thread === undefined ? text : threadReference($.props.environmentId, thread);
+      const current = $.model.draft;
+      const next =
+        current.trim().length === 0
+          ? inserted
+          : thread === undefined
+            ? `${current.replace(/\s+$/, "")}\n\n${inserted}`
+            : `${current.replace(/\s+$/, "")} ${inserted}`;
+      const step = writeDraft($, next, next.length).evolve({ panel: "none" });
+      return thread === undefined ? step : step.evolve({ threadMentions: withMention(thread) });
+    },
+    UpdatedDraft: ($, { value }) => {
+      const previous = $.model.cursor;
+      const cursor =
+        previous === null
+          ? value.length
+          : Math.max(0, Math.min(value.length, previous + (value.length - $.model.draft.length)));
+      // Typing in the prompt returns focus from any open panel.
+      return writeDraft($, value, cursor).evolve({ panel: "none" });
+    },
+    CompletedLoadComposerState: ($, { draft, stash, voiceAvailable }) =>
+      $.evolve({
+        stash,
+        voice: voiceAvailable ? "idle" : "unavailable",
+        ...(draft !== null && $.model.draft.length === 0 && $.model.attachments.length === 0
+          ? { draft: draft.text, attachments: draft.attachments, cursor: draft.text.length }
+          : {}),
+      }),
+    ReceivedCatalog: ($, { catalog }) => $.evolve({ catalog }),
+    MovedCaret: ($, { cursor }) => {
+      if (cursor === $.model.cursor) return $.model;
+      const { commands, fields } = triggerSearches($, $.model.draft, cursor);
+      return $.evolve({ cursor, ...fields }).run(...commands);
+    },
+    PressedEditKey: ($, { text, cursor }) => editPrompt($, text, cursor),
+    CompletedApplyPromptEdit: ($, { text, cursor }) =>
+      writeDraft($, text, cursor, { placeCaret: true }),
+    PressedSendKey: ($, { alternate, variant }) =>
+      sendOrWarn($, alternate, messagesFor($.reads.i18n?.locale), variant),
+    PressedShortcut: ($, { command }) => runShortcut($, command),
+    PressedSend: ($, { alternate }) => sendOrWarn($, alternate, messagesFor($.reads.i18n?.locale)),
+    PressedStop: ($) => $.emit(ComposerEvents.RequestedStop()),
+    PressedAttach: ($) => $.run(OpenFilePicker.make({})),
+    MovedMenuHighlight: ($, { delta }) => $.evolve({ menuIndex: (i) => i + delta }),
+    PickedMenuItem: ($, { id }) => {
+      const item = menuStateOf($.model, $.props, $.queries.pullRequests).items.find(
+        (entry) => entry.id === id,
+      );
+      return item ? applyMenuItem($, item, $.queries.pullRequests) : $.model;
+    },
+    DismissedMenu: ($) => {
+      const { trigger } = menuStateOf($.model, $.props, $.queries.pullRequests);
+      return trigger ? $.evolve({ dismissedTrigger: triggerKey(trigger) }) : $.model;
+    },
+    PressedModelSearchEscape: ($) =>
+      $.evolve({ panel: "none", modelQuery: "", modelIndex: -1 }).run(
+        PlaceCaret.make({ cursor: $.model.cursor ?? $.model.draft.length }),
+      ),
+    DismissedPanels: ($) =>
+      $.evolve({ panel: "none", modelQuery: "", modelIndex: -1, pickerPermissionsOpen: false }),
+    HoveredMenuItem: ($, { index }) =>
+      index === $.model.menuIndex ? $.model : $.evolve({ menuIndex: index }),
+    RequestedOpenPanel: ($, { panel }) =>
+      panel === "runtime" && $.props.runtimeMode === undefined
+        ? $.model
+        : $.evolve({ panel, modelQuery: "", modelIndex: -1, pickerProvider: null }),
+    ChoseFiles: ($, { files }) => {
+      if (files.length === 0) return $.model;
+      return $.evolve({
+        uploading: (n) => n + files.length,
+        uploadError: null,
+        dragActive: false,
+      }).run(...files.map((file) => UploadFile.make({ file })));
+    },
+    PastedLongText: ($, { text }) => {
+      const name = nextPastedTextFileName($.model.attachments.map((a) => a.name));
+      const file = new File([text], name, { type: "text/plain" });
+      return $.evolve({ uploading: (n) => n + 1, uploadError: null }).run(
+        UploadFile.make({ file }),
+      );
+    },
+    SucceededUploadFile: ($, { attachment, previewUrl }) => {
+      const attachments = [...$.model.attachments, attachment];
+      const inserted = insertAttachmentReferences(
+        $.model.draft,
+        $.model.cursor ?? $.model.draft.length,
+        [attachment],
+      );
+      const step = writeDraft($, inserted.text, inserted.cursor, { placeCaret: true }).evolve({
+        attachments,
+        previews: (map) => (previewUrl === null ? map : { ...map, [attachment.id]: previewUrl }),
+        uploading: (n) => Math.max(0, n - 1),
+      });
+      const persist = persistAttachments($, attachments, inserted.text);
+      return persist ? step.run(persist) : step;
+    },
+    FailedUploadFile: ($, { message }) =>
+      $.evolve({ uploadError: message, uploading: (n) => Math.max(0, n - 1) }),
+    RemovedAttachment: ($, { id }) => {
+      const removed = $.model.attachments.find((a) => a.id === id);
+      const attachments = $.model.attachments.filter((a) => a.id !== id);
+      const text = removed ? removeAttachmentReference($.model.draft, removed) : $.model.draft;
+      const preview = $.model.previews[id];
+      const commands: Array<DraftCommand> = [];
+      if (preview) commands.push(RevokePreview.make({ url: preview }));
+      const persist = persistAttachments($, attachments, text);
+      if (persist) commands.push(persist);
+      const step =
+        text === $.model.draft
+          ? $
+          : writeDraft($, text, Math.min($.model.cursor ?? text.length, text.length));
+      return step
+        .evolve({
+          attachments,
+          previews: (map) => Object.fromEntries(Object.entries(map).filter(([key]) => key !== id)),
+        })
+        .run(...commands);
+    },
+    EnteredDropZone: ($) => $.evolve({ dragActive: true }),
+    LeftDropZone: ($) => $.evolve({ dragActive: false }),
+    ToggledInteractionMode: ($) =>
+      $.emit(
+        ComposerEvents.SelectedInteractionMode({
+          interactionMode: $.props.interactionMode === "plan" ? "default" : "plan",
+        }),
+      ),
+    SucceededSearchFiles: ($, { query, entries }) =>
+      query === $.model.fileQuery ? $.evolve({ fileResults: entries }) : $.model,
+    SucceededSearchThreads: ($, { query, threads }) =>
+      query === $.model.threadQuery ? $.evolve({ threadResults: threads }) : $.model,
+    ToggledModelPicker: ($) => toggleModelPicker($),
+    UpdatedModelQuery: ($, { query }) => $.evolve({ modelQuery: query, modelIndex: 0 }),
+    SelectedPickerProvider: ($, { provider }) =>
+      $.evolve({ pickerProvider: provider, modelQuery: "", modelIndex: -1 }),
+    MovedModelHighlight: ($, { delta }) =>
+      $.evolve({ modelIndex: (index) => Math.max(0, index + delta) }),
+    HoveredModelRow: ($, { index }) =>
+      index === $.model.modelIndex ? $.model : $.evolve({ modelIndex: index }),
+    ToggledFavorite: ($, { provider, model }) => {
+      const has = $.model.favorites.some((fav) => fav.provider === provider && fav.model === model);
+      const favorites = has
+        ? $.model.favorites.filter((fav) => fav.provider !== provider || fav.model !== model)
+        : [...$.model.favorites, { provider, model }];
+      return $.evolve({ favorites }).run(SaveFavorites.make({ favorites }));
+    },
+    ToggledPickerPermissions: ($, { open }) => $.evolve({ pickerPermissionsOpen: open }),
+    ReceivedClientSettings: ($, { settings, favorites }) => $.evolve({ settings, favorites }),
+    ReceivedDefaultRuntimeMode: ($, { runtimeMode }) =>
+      $.evolve({ defaultRuntimeMode: runtimeMode }),
+    ToggledLegacyModels: ($, { provider }) =>
+      $.evolve({
+        expandedLegacy: (list) =>
+          list.includes(provider) ? list.filter((id) => id !== provider) : [...list, provider],
+      }),
+    ToggledModelSelection: ($, { provider, model }) =>
+      $.emit(ComposerEvents.ToggledModelSelection({ provider, model })),
+    PickedModel: ($, { provider, model }) => pickModel($, provider, model),
+    SelectedModelOption: ($, { id, value }) => selectModelOption($, id, value),
+    PressedHistoryKey: ($, { direction }) => {
+      const history = $.props.promptHistory ?? [];
+      const index = $.model.historyIndex;
+      const next =
+        direction === "back"
+          ? index === null
+            ? history.length - 1
+            : index - 1
+          : index === null
+            ? null
+            : index + 1;
+      if (next === null || next < 0) return $.model;
+      if (next >= history.length) return writeDraft($, "", 0).evolve({ historyIndex: null });
+      const text = history[next] ?? "";
+      return writeDraft($, text, text.length, { placeCaret: true }).evolve({ historyIndex: next });
+    },
+    ToggledRuntimeMenu: ($) =>
+      $.props.runtimeMode === undefined
+        ? $.model
+        : $.evolve({ panel: $.model.panel === "runtime" ? "none" : "runtime" }),
+    PickedRuntimeMode: ($, { runtimeMode }) => {
+      const step = $.evolve({
+        runtimeModeOverride: runtimeMode,
+        runtimeError: null,
+        panel: "none",
+      }).emit(ComposerEvents.SelectedRuntimeMode({ runtimeMode }));
+      return $.props.threadId
+        ? step.run(SetThreadRuntimeMode.make({ threadId: $.props.threadId, runtimeMode }))
+        : step;
+    },
+    FailedSend: ($, { message, text, attachments }) =>
+      $.model.draft.length === 0 && $.model.attachments.length === 0
+        ? writeDraft($, text, text.length).evolve({ attachments, uploadError: message })
+        : $.evolve({ uploadError: message }),
+    SucceededStartSideChat: ($, { threadId }) =>
+      $.run(
+        Router.push(AppRoute, threadRoute({ environmentId: $.props.environmentId, threadId })).pipe(
+          Command.asNoop,
+        ),
+      ),
+    FailedSetThreadRuntimeMode: ($, { message }) =>
+      $.evolve({ runtimeError: message, runtimeModeOverride: null }),
+    CancelledFreshSession: ($) => $.evolve({ freshSession: false }),
+    ToggledKeepFullHistory: ($) => $.evolve({ keepFullHistory: (keep) => !keep }),
+    ReceivedPromptSuggestion: ($, { text }) => $.evolve({ suggestion: text }),
+    AcceptedPromptSuggestion: ($) => {
+      const text = $.model.suggestion;
+      return text === null || $.model.draft.length > 0 ? $.model : editPrompt($, text, text.length);
+    },
+    ToggledStash: ($) => $.evolve({ panel: $.model.panel === "stash" ? "none" : "stash" }),
+    PressedStashShortcut: ($) => stashDraft($),
+    RestoredStash: ($, { id }) => {
+      const entry = $.model.stash.find((e) => e.id === id);
+      if (!entry) return $.model;
+      const commands: Array<DraftCommand> = [];
+      if ($.model.draft.trim().length > 0 || $.model.attachments.length > 0) {
+        commands.push(
+          SaveStash.make({ draft: { text: $.model.draft, attachments: [...$.model.attachments] } }),
+        );
+      }
+      const key = storageKeyOf($.props);
+      if (key !== null) {
+        commands.push(
+          PersistDraft.make({
+            key,
+            draft: { text: entry.text, attachments: [...entry.attachments] },
+          }),
+        );
+      }
+      return writeDraft($, entry.text, entry.text.length, { placeCaret: true })
+        .evolve({ attachments: entry.attachments, previews: {}, panel: "none" })
+        .run(...commands, RemoveStash.make({ id }));
+    },
+    DeletedStash: ($, { id }) => $.run(RemoveStash.make({ id })),
+    StoredStash: ($, { entries }) => $.evolve({ stash: entries }),
+    PressedVoice: ($) => toggleVoice($),
+    SucceededStopVoice: ($, { text }) => {
+      const step = $.evolve({ voice: "idle" });
+      if (text.length === 0) return step;
+      const cursor = $.model.cursor ?? $.model.draft.length;
+      const before = $.model.draft.slice(0, cursor);
+      const spacer = before.length > 0 && !/\s$/.test(before) ? " " : "";
+      const next = replaceRange($.model.draft, cursor, cursor, `${spacer}${text}`);
+      return editPrompt($, next.text, next.cursor).evolve({ voice: "idle" });
+    },
+    FailedVoice: ($, { message }) => $.evolve({ voice: "idle", uploadError: message }),
+    ReceivedNotices: ($, { notices }) => {
+      const phase = notices.connection?.phase;
+      // Each reconnect gets its own grace period, including a later one to the same machine.
+      const reconnecting = phase === "connecting" || phase === "reconnecting";
+      return $.evolve({
+        notices,
+        ...(reconnecting ? {} : { reconnectGraceFor: null }),
+        ...(notices.connection === null ? { disconnectOfferedFor: null } : {}),
+      });
+    },
+    ElapsedReconnectGrace: ($, { environmentId }) => $.evolve({ reconnectGraceFor: environmentId }),
+    PressedRetryConnection: ($, { environmentId }) =>
+      $.run(RetryConnection.make({ environmentId })),
+    DismissedServerUpdate: ($, { key }) => $.evolve({ dismissedServerUpdate: key }),
+    ElapsedDisconnectDelay: ($, { environmentId }) =>
+      $.evolve({ disconnectOfferedFor: environmentId }),
+    PressedDisconnectServer: ($, { environmentId }) =>
+      $.run(DisconnectServer.make({ environmentId })),
+    SucceededDisconnectServer: ($) =>
+      $.run(Router.replace(AppRoute, AppRoute.Home()).pipe(Command.asNoop)),
+    ReceivedReplaceRequest: ($, { id, text }) =>
+      writeDraft($, text, text.length, { placeCaret: true }).evolve({
+        replacing: { id, previousDraft: $.model.replacing?.previousDraft ?? $.model.draft },
+      }),
+    CancelledReplacement: ($) => {
+      const replacing = $.model.replacing;
+      if (replacing === null) return $.model;
+      const text = replacing.previousDraft;
+      return writeDraft($, text, text.length)
+        .evolve({ replacing: null })
+        .emit(ComposerEvents.CancelledReplacement({ id: replacing.id }));
+    },
+    ReceivedLimitRecovery: ($, { notice }) => $.evolve({ limitRecovery: notice }),
+    PassedRecoveryDeadline: ($, { at }) =>
+      $.model.passedRecoveryDeadlines.includes(at)
+        ? $.model
+        : $.evolve({ passedRecoveryDeadlines: (list) => [...list, at] }),
+    PressedRecoveryAction: ($, { action }) => {
+      const notice = $.model.limitRecovery;
+      const threadId = $.props.threadId;
+      if (notice === null || notice.resetAt === null || threadId === undefined) return $.model;
+      const view = limitRecoveryView(notice, $.model.passedRecoveryDeadlines);
+      if (action === "snooze" && !view.snoozed && view.resetPassed) {
+        const m = messagesFor($.reads.i18n?.locale);
+        return $.send(
+          Toast.Owner,
+          Toast.add({
+            id: "composer-limit-recovery",
+            variant: "error",
+            title: m(msg("Could not snooze thread")),
+            description: m(msg("The reset time has passed. Retry the thread manually.")),
+          }),
+        );
+      }
+      return $.evolve({ recoveryPending: true }).run(
+        UpdateLimitRecovery.make({
+          threadId,
+          action,
+          limitRecovery: {
+            runId: notice.runId,
+            resetAt: notice.resetAt,
+            ...(action === "resume" ? { autoResume: !view.scheduled } : { snooze: !view.snoozed }),
+          },
+        }),
+      );
+    },
+    CompletedRecoveryAction: ($) => $.evolve({ recoveryPending: false }),
+    FailedRecoveryAction: ($, { action, message }) => {
+      const m = messagesFor($.reads.i18n?.locale);
+      return $.evolve({ recoveryPending: false }).send(
+        Toast.Owner,
+        Toast.add({
+          id: "composer-limit-recovery",
+          variant: "error",
+          title:
+            action === "resume"
+              ? m(msg("Could not change auto-resume"))
+              : m(msg("Could not snooze thread")),
+          description: m(message),
+        }),
+      );
+    },
+    ReceivedProviderStatus: ($, { notice }) => $.evolve({ providerStatus: notice }),
+    PressedRefreshProviderStatus: ($) => {
+      const notice = $.model.providerStatus;
+      return notice === null || $.model.providerRefreshing
+        ? $.model
+        : $.evolve({ providerRefreshing: true }).run(
+            RefreshProviderStatus.make({ instanceId: notice.instanceId }),
+          );
+    },
+    CompletedRefreshProviderStatus: ($) => $.evolve({ providerRefreshing: false }),
+    DismissedProviderStatus: ($, { key }) => {
+      dismissedProviderStatusKeys.add(key);
+      return $.evolve({ dismissedProviderStatus: (list) => [...list, key] });
+    },
+    PressedOpenProviderSetup: ($) =>
+      $.run(
+        Router.push(
+          AppRoute,
+          AppRoute.SettingsSection({ params: { section: "providers" }, search: {} }),
+        ).pipe(Command.asNoop),
+      ),
+    ReceivedProjectClone: ($, { clone }) => $.evolve({ projectClone: clone }),
+    PressedProjectCloneAction: ($, { action }) =>
+      $.props.projectId === undefined
+        ? $.model
+        : $.run(RunProjectCloneAction.make({ projectId: $.props.projectId, action })),
+    FailedProjectCloneAction: ($, { action, message }) => {
+      const m = messagesFor($.reads.i18n?.locale);
+      return $.send(
+        Toast.Owner,
+        Toast.add({
+          id: "composer-project-clone",
+          variant: "error",
+          title:
+            action === "cancel"
+              ? m(msg("Failed to cancel clone"))
+              : m(msg("Failed to retry clone")),
+          description: m(message),
+        }),
+      );
+    },
+    FailedDisconnectServer: ($, { message }) => {
+      const m = messagesFor($.reads.i18n?.locale);
+      return $.send(
+        Toast.Owner,
+        Toast.add({
+          id: "composer-disconnect-server",
+          variant: "error",
+          title: m(msg("Could not disconnect server")),
+          description: m(message),
+        }),
+      );
+    },
+  },
+  subscriptions: ({ props, model }) => [
+    model.notices.connection !== null &&
+      model.notices.connection.canDisconnect &&
+      model.disconnectOfferedFor !== model.notices.connection.environmentId &&
+      Subscription.make(
+        "disconnect-delay",
+        model.notices.connection.environmentId,
+        (environmentId) =>
+          Stream.fromEffect(
+            Effect.sleep(DISCONNECT_DELAY).pipe(
+              Effect.as(ComposerMessage.ElapsedDisconnectDelay({ environmentId })),
+            ),
+          ),
+      ),
+    Subscription.make("composer-notices", props.environmentId, (environmentId) =>
+      Stream.unwrap(
+        Effect.map(ComposerApi.ComposerApi, (api) =>
+          api
+            .notices(environmentId)
+            .pipe(Stream.map((notices) => ComposerMessage.ReceivedNotices({ notices }))),
+        ),
+      ),
+    ),
+    awaitingReconnectGrace(model) !== null &&
+      Subscription.make("reconnect-grace", awaitingReconnectGrace(model), (environmentId) =>
+        environmentId === null
+          ? Stream.empty
+          : Stream.fromEffect(
+              Effect.sleep(RECONNECT_WARNING_GRACE).pipe(
+                Effect.as(ComposerMessage.ElapsedReconnectGrace({ environmentId })),
+              ),
+            ),
+      ),
+    props.insertRequest !== undefined &&
+      props.insertRequest.nonce > 0 &&
+      Subscription.make("insert-request", props.insertRequest.nonce, () =>
+        Stream.succeed(
+          ComposerMessage.ReceivedInsert({
+            text: props.insertRequest?.text ?? "",
+            ...(props.insertRequest?.thread ? { thread: props.insertRequest.thread } : {}),
+          }),
+        ),
+      ),
+    Subscription.make("composer-catalog", catalogMessages),
+    props.replaceRequest !== undefined &&
+      props.replaceRequest.nonce > 0 &&
+      Subscription.make("replace-request", props.replaceRequest.nonce, () =>
+        Stream.succeed(
+          ComposerMessage.ReceivedReplaceRequest({
+            id: props.replaceRequest?.id ?? "",
+            text: props.replaceRequest?.text ?? "",
+          }),
+        ),
+      ),
+    props.threadId !== undefined &&
+      Subscription.make("composer-limit-recovery", props.threadId, (threadId) =>
+        Stream.unwrap(
+          Effect.map(ComposerApi.ComposerApi, (api) =>
+            api
+              .limitRecovery(threadId)
+              .pipe(Stream.map((notice) => ComposerMessage.ReceivedLimitRecovery({ notice }))),
+          ),
+        ),
+      ),
+    ...recoveryDeadlines(model).map((at) =>
+      Subscription.make("composer-recovery-deadline", at, (deadline) =>
+        Stream.fromEffect(
+          Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis;
+            yield* Effect.sleep(Math.max(0, Date.parse(deadline) - now));
+            return ComposerMessage.PassedRecoveryDeadline({ at: deadline });
+          }),
+        ),
+      ),
+    ),
+    Subscription.make("composer-provider-status", props.provider, (instanceId) =>
+      Stream.unwrap(
+        Effect.map(ComposerApi.ComposerApi, (api) =>
+          api
+            .providerStatus(instanceId)
+            .pipe(Stream.map((notice) => ComposerMessage.ReceivedProviderStatus({ notice }))),
+        ),
+      ),
+    ),
+    props.projectId !== undefined &&
+      Subscription.make("composer-project-clone", props.projectId, (projectId) =>
+        Stream.unwrap(
+          Effect.map(ComposerApi.ComposerApi, (api) =>
+            api
+              .projectClone(projectId)
+              .pipe(Stream.map((clone) => ComposerMessage.ReceivedProjectClone({ clone }))),
+          ),
+        ),
+      ),
+    props.cwd.length > 0 &&
+      model.catalog !== null &&
+      findCatalogProvider(model.catalog, props.provider)?.workspaces?.some(
+        (entry) => entry.cwd === props.cwd,
+      ) === false &&
+      Subscription.make("composer-workspace-catalog", `${props.provider}\u0000${props.cwd}`, () =>
+        Stream.unwrap(
+          Effect.map(ComposerApi.ComposerApi, (api) =>
+            Stream.fromEffect(
+              api.refreshWorkspace({ instanceId: props.provider, cwd: props.cwd }),
+            ).pipe(Stream.drain),
+          ),
+        ),
+      ),
+    Subscription.make("composer-client-settings", clientSettingsMessages),
+    props.runtimeMode !== undefined &&
+      Subscription.make("composer-default-runtime-mode", defaultRuntimeModeMessages),
+    props.threadId !== undefined &&
+      !props.isRunning &&
+      Subscription.make("prompt-suggestion", props.threadId, (threadId) =>
+        Stream.unwrap(
+          Effect.map(ComposerApi.ComposerApi, (api) =>
+            api.promptSuggestion(threadId).pipe(
+              Stream.map((text) => ComposerMessage.ReceivedPromptSuggestion({ text })),
+              Stream.catch(() => Stream.empty),
+            ),
+          ),
+        ),
+      ),
+    HtmlSubscription.onDocument(
+      "keydown",
+      (press) => {
+        if (press.defaultPrevented || press.composing || press.repeat) return undefined;
+        // Every composer binding outside the prompt takes a modifier; plain typing skips the keymap.
+        if (!press.meta && !press.ctrl && !press.alt) return undefined;
+        const focused =
+          typeof document !== "undefined" &&
+          document.activeElement?.getAttribute("data-composer-key") === composerFocusKey(props);
+        const command = resolveComposerCommand(press, model, props, focused);
+        return command === null ||
+          PROMPT_COMMANDS.has(command) ||
+          !handlesDocumentCommand(command, model, props)
+          ? undefined
+          : ComposerMessage.PressedShortcut({ command });
+      },
+      { preventDefault: true },
+    ),
+  ],
+  view: (h, model) => {
+    const props = h.props;
+    const m = messagesFor(h.reads.i18n?.locale);
+    const menu = menuStateOf(model, props, h.queries.pullRequests, m);
+    const menuOpen = menu.trigger !== null && model.panel === "none";
+    const catalogProvider = providerForCwd(
+      findCatalogProvider(model.catalog, props.provider),
+      props.cwd,
+    );
+    const hasContent = model.draft.trim().length > 0 || model.attachments.length > 0;
+    const suggestion =
+      model.suggestion !== null && model.draft.length === 0 && !props.isRunning
+        ? model.suggestion
+        : null;
+    const tokens = promptTokens(model.draft, catalogProvider?.skills ?? []);
+
+    const keydown = (p: Html.KeyPayload): ComposerMessage | undefined => {
+      if (p.composing) return undefined;
+      const modKey = p.meta || p.ctrl;
+      if (menuOpen && menu.items.length > 0) {
+        if (p.key === "ArrowDown" || p.key === "ArrowUp") {
+          return ComposerMessage.MovedMenuHighlight({ delta: p.key === "ArrowDown" ? 1 : -1 });
+        }
+        if ((p.key === "Enter" || p.key === "Tab") && !p.shift && menu.highlighted) {
+          return ComposerMessage.PickedMenuItem({ id: menu.highlighted.id });
+        }
+      }
+      if (p.key === "Escape") {
+        if (model.panel !== "none") return ComposerMessage.DismissedPanels();
+        if (menuOpen) return ComposerMessage.DismissedMenu();
+        return undefined;
+      }
+      if (p.key === "Tab" && !p.shift && !modKey && suggestion !== null) {
+        return ComposerMessage.AcceptedPromptSuggestion();
+      }
+      if (p.key === "Enter" || p.meta || p.ctrl || p.alt) {
+        const command = resolveComposerCommand(p, model, props, true);
+        switch (command) {
+          case "composer.sendAlternate":
+            return ComposerMessage.PressedSendKey({ alternate: true });
+          case "composer.sendBackground":
+            return ComposerMessage.PressedSendKey({ alternate: false, variant: "background" });
+          case "composer.sendAndNewThread":
+            return ComposerMessage.PressedSendKey({ alternate: false, variant: "newThread" });
+          case "thread.editQueuedMessage":
+            if (props.hasQueuedMessages === true) {
+              return ComposerMessage.PressedShortcut({ command });
+            }
+        }
+      }
+      const intent = sendIntentForKey({
+        key: p.key,
+        shift: p.shift,
+        alt: p.alt,
+        mod: modKey,
+        running: props.isRunning,
+        sendShortcut: model.settings.sendShortcut,
+        text: model.draft,
+      });
+      if (intent) return ComposerMessage.PressedSendKey({ alternate: intent === "alternate" });
+      const history = props.promptHistory ?? [];
+      const browsing =
+        model.historyIndex !== null && model.draft === (history[model.historyIndex] ?? "");
+      if (
+        (p.key === "ArrowUp" || p.key === "ArrowDown") &&
+        !p.shift &&
+        !modKey &&
+        !p.alt &&
+        history.length > 0 &&
+        (browsing || (p.key === "ArrowUp" && model.draft.length === 0))
+      ) {
+        return ComposerMessage.PressedHistoryKey({
+          direction: p.key === "ArrowUp" ? "back" : "forward",
+        });
+      }
+      if (p.selectionStart === null || p.selectionEnd === null || modKey || p.alt) return undefined;
+      const edit =
+        p.key === "Enter"
+          ? editForEnter(model.draft, p.selectionStart, p.selectionEnd)
+          : p.key === "Tab"
+            ? editForTab(model.draft, p.selectionStart, p.selectionEnd, p.shift)
+            : null;
+      return edit ? ComposerMessage.PressedEditKey(edit) : undefined;
+    };
+
+    const providers = model.catalog?.providers ?? [];
+    return h.div
+      .attrs(workspaceAreaAttrs("composer", 2))
+      .class("px-5 pb-5 pt-2")
+      .children(
+        h.div.class("relative mx-auto w-full max-w-[46rem]", SURFACE_VARS).children(
+          ComposerBannerStack(
+            h,
+            composerBannerItems(h, {
+              model,
+              onThread: props.threadId !== undefined,
+              disconnecting: h.isRunning(DisconnectServer),
+              m,
+            }),
+          )?.key("banners"),
+          h.div
+            .key("surface")
+            .attr("data-chat-composer-surface", "true")
+            .class(
+              SURFACE,
+              model.dragActive
+                ? "after:border-dashed after:border-ring"
+                : "after:border-(--chat-composer-outline)",
+            )
+            .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
+            .on("drop", ({ files }) => ComposerMessage.ChoseFiles({ files: [...files] }))
+            .on("dragenter", ComposerMessage.EnteredDropZone())
+            .on("dragleave", ComposerMessage.LeftDropZone())
+            .children(
+              h.div.class("relative px-4 pb-2 pt-3.5 sm:pt-4").children(
+                (model.uploadError || model.runtimeError) &&
+                  Alert(h, { variant: "error", size: "sm" })
+                    .class("mb-2")
+                    .children(m(model.uploadError ?? model.runtimeError ?? "")),
+                (model.attachments.length > 0 || model.uploading > 0) &&
+                  h.div
+                    .attr("aria-label", m(msg("Attachments")))
+                    .class("mb-3 flex flex-wrap gap-2")
+                    .children(
+                      model.attachments.map((att) => {
+                        const preview = model.previews[att.id];
+                        const remove = h.button
+                          .attr("type", "button")
+                          .attr("aria-label", m(msg("Remove {name}", { name: att.name })))
+                          .class(
+                            "inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground",
+                          )
+                          .on("click", ComposerMessage.RemovedAttachment({ id: att.id }))
+                          .children(LucideIcon(h, X, { size: 12 }));
+                        return preview
+                          ? h.div
+                              .key(att.id)
+                              .class(
+                                "group relative size-16 overflow-hidden rounded-lg border border-border bg-background",
+                              )
+                              .children(
+                                h.img
+                                  .attr("src", preview)
+                                  .attr("alt", att.name)
+                                  .class("size-full object-cover"),
+                                h.span
+                                  .class(
+                                    "absolute right-1 top-1 rounded-full bg-background/80 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100",
+                                  )
+                                  .children(remove),
+                              )
+                          : h.span
+                              .key(att.id)
+                              .class(
+                                "inline-flex h-8 max-w-60 items-center gap-1.5 rounded-lg border border-border bg-background ps-2 pe-1 text-xs text-foreground",
+                              )
+                              .children(
+                                LucideIcon(h, att.type === "image" ? ImageIcon : FileIcon, {
+                                  size: 14,
+                                }).attr(
+                                  "class",
+                                  "pointer-events-none size-3.5 shrink-0 text-[#24a0dd]",
+                                ),
+                                h.span.class("min-w-0 truncate").children(att.name),
+                                remove,
+                              );
+                      }),
+                      model.uploading > 0 &&
+                        h.span
+                          .key("uploading")
+                          .class(
+                            "inline-flex h-8 items-center rounded-lg border border-dashed border-border px-2 text-xs text-muted-foreground",
+                          )
+                          .children(
+                            m(
+                              msg(
+                                "{count, plural, one {Uploading {count} file...} other {Uploading {count} files...}}",
+                                { count: model.uploading },
+                              ),
+                            ),
+                          ),
+                    ),
+                h.div.class("relative grid text-sm leading-relaxed").children(
+                  tokens.length > 0 && PromptOverlay(h, model.draft, tokens).key("overlay"),
+                  h.textarea
+                    .key("prompt")
+                    .ref(PromptRef)
+                    .attr("rows", "2")
+                    .attr(
+                      "placeholder",
+                      suggestion !== null
+                        ? m(msg("{suggestion}  (Tab)", { suggestion }))
+                        : m(props.placeholder ?? DEFAULT_COMPOSER_PLACEHOLDER),
+                    )
+                    .attr("aria-label", m(PROMPT_LABEL))
+                    .attr("data-composer-key", composerFocusKey(props))
+                    .attr("aria-expanded", menuOpen ? "true" : "false")
+                    .attr("aria-autocomplete", "list")
+                    .class(
+                      "relative -m-1 block max-h-52 min-h-[calc(2lh+--spacing(2))] w-[calc(100%+--spacing(2))] resize-none overflow-y-auto bg-transparent p-1 text-sm leading-relaxed text-foreground outline-none [field-sizing:content] placeholder:text-placeholder",
+                    )
+                    .onMount(
+                      TrackPrompt({
+                        autoFocus: props.autoFocus === true,
+                        draftKey: storageKeyOf(props),
+                      }),
+                    )
+                    .value(model.draft)
+                    .on("input", ({ value }) => ComposerMessage.UpdatedDraft({ value }))
+                    .on("keydown", keydown, { preventDefault: true }),
+                ),
+              ),
+              // One tooltip group for the footer's controls, as apps/web's shared tooltip.
+              h.lazy(ComposerFooter, props, m, hasContent, ...footerInputs(model)),
+            ),
+          menuOpen &&
+            SuggestionDrawer(h, {
+              m,
+              label: m(listboxLabelOf(menu.trigger?.kind)),
+              items: menu.items,
+              index: menu.index,
+              empty: menu.pending
+                ? menu.trigger?.kind === "pull-request"
+                  ? m(msg("Finding pull request..."))
+                  : m(msg("Searching workspace files..."))
+                : menuEmptyState(menu.trigger, m),
+              providers,
+            }).key("menu"),
+        ),
+      );
+  },
+});
+
+export const Composer = ComposerNoDeps.pipe(
+  Component.provide(
+    Layer.mergeAll(
+      SearchFiles.layer,
+      SearchThreads.layer,
+      ListMentionablePullRequests.layer,
+      UploadFile.layer,
+      LoadComposerState.layer,
+      PersistDraft.layer,
+      SaveStash.layer,
+      RemoveStash.layer,
+      SetThreadRuntimeMode.layer,
+      UpdateLimitRecovery.layer,
+      RefreshProviderStatus.layer,
+      RunProjectCloneAction.layer,
+      SendPrompt.layer,
+      StartSideChat.layer,
+      StartVoice.layer,
+      StopVoice.layer,
+      SaveFavorites.layer,
+      RetryConnection.layer,
+      DisconnectServer.layer,
+    ),
+  ),
+);

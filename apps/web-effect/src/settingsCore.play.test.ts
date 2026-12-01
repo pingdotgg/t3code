@@ -1,0 +1,266 @@
+import { Router } from "@effect/ui";
+import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
+import { Locator, TestHost } from "@effect/ui/testing";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+
+import { Html } from "@effect/ui/html";
+import * as Schema from "effect/Schema";
+
+import { SettingsEvents, SettingsProps, SettingsView } from "./components/SettingsView.ts";
+import { App } from "./components/App.ts";
+import { resolveCoreTheme } from "./components/settings/CoreThemes.ts";
+import { EnvironmentId } from "@t3tools/contracts";
+
+import * as EnvironmentServices from "./services/EnvironmentServices.ts";
+import * as ServerSettingsApi from "./services/ServerSettingsApi.ts";
+import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
+import { I18n } from "./i18n/I18n.ts";
+import { loadLocale } from "./i18n/messages.ts";
+import { AppRoute } from "./routes.ts";
+import * as Layers from "./services/layers.ts";
+import * as T3Server from "./services/T3Server.ts";
+import * as Toast from "./ui/Toast.ts";
+
+// The kit Dialog keeps its popup inert on TestHost, so controls are found by label or text.
+const testLayer = Layer.mergeAll(
+  T3Server.makeMemory(),
+  Layers.layerMemory,
+  Router.memory({ routes: AppRoute, url: "/settings" }),
+  TestHost.layer(),
+);
+
+// App owns the UI language; the harness stands in for it and passes SettingsView's events up.
+const SettingsHarness = Html.component({
+  name: "SettingsHarness",
+  props: SettingsProps,
+  model: Schema.Null,
+  message: SettingsEvents,
+  events: SettingsEvents,
+}).make({
+  init: () => null,
+  update: ($, event) => $.emit(event),
+  view: (h) =>
+    I18n(h, {
+      props: {},
+      view: () =>
+        Toast.Provider(h, {
+          children: [SettingsView(h, { props: h.props, onEmit: (event) => event })],
+        }),
+    }),
+});
+
+const props = (section: string): SettingsProps => ({
+  section,
+  theme: "dark",
+  palette: "default",
+  inAppNotifications: false,
+  serverSummary: null,
+  projects: [],
+});
+
+it.effect("search finds a setting on another page; settings there save and reset", () =>
+  Effect.gen(function* () {
+    const search = yield* HtmlPlay.make(SettingsHarness, props("general"));
+    const field = HtmlLocator.label("Search settings");
+    yield* search.type(field, "send shortcut");
+    yield* search.expect(Locator.text("Send shortcut")).toExist();
+    yield* search.keydown(field, "Enter");
+    assert.deepStrictEqual(search.root.emitted.at(-1), {
+      _tag: "SelectedSection",
+      section: "chat",
+    });
+
+    const chat = yield* HtmlPlay.make(SettingsHarness, props("chat"));
+    yield* chat.click(HtmlLocator.label("Send shortcut"));
+    yield* chat.click(Locator.text("+ Enter always", { exact: false }));
+    const reset = HtmlLocator.label("Reset send shortcut to default");
+    yield* chat.expect(reset).toExist();
+    yield* chat.click(reset);
+    yield* chat.expect(reset).toBeAbsent();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("keybindings record a shortcut, build a when clause, and reset to default", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, props("keybindings"));
+
+    yield* play.type(HtmlLocator.label("Search keybindings"), "Terminal: Toggle");
+    yield* play.click(HtmlLocator.label("Edit shortcut for Terminal: Toggle", { exact: false }));
+    yield* play.keydown(HtmlLocator.label("Keybinding for Terminal: Toggle"), "k", { meta: true });
+    yield* play.expect(HtmlLocator.label("Conflicts with ", { exact: false })).toExist();
+
+    yield* play.click(HtmlLocator.label("Edit when clause for Terminal: Toggle"));
+    yield* play.type(HtmlLocator.label("When expression for Terminal: Toggle"), "terminalFocus");
+    yield* play.click(HtmlLocator.label("Negate terminalFocus"));
+    yield* play.expect(Locator.text("!terminalFocus")).toExist();
+
+    yield* play.click(Locator.text("Save"));
+    yield* play.expect(Locator.text("Custom")).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("labs writes server settings; the rail and search follow server capabilities", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, props("beta"));
+
+    const skippedRuns = HtmlLocator.label("Skipped runs kept");
+    yield* play.expect(skippedRuns).toBeAbsent();
+    yield* play.click(HtmlLocator.label("Workflows"));
+    yield* play.expect(skippedRuns).toExist();
+
+    // The memory server enables secret providers, so Secrets is in the rail and searchable.
+    yield* play.expect(Locator.text("Secrets")).toExist();
+    yield* play.type(HtmlLocator.label("Search settings"), "secret providers");
+    yield* play.expect(Locator.text("Secret providers")).toExist();
+    // T3 Connect rows need a cloud sign-in the browser build doesn't have.
+    yield* play.type(HtmlLocator.label("Search settings"), "managed tunnel");
+    yield* play.expect(Locator.text("No settings found")).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("appearance follows the system, imports a theme file and uses it for one mode", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, props("appearance"));
+    // App paints whatever the shared theme store resolves to; the memory OS asks for light.
+    const resolved = Effect.gen(function* () {
+      const api = yield* SettingsCoreApi.SettingsCoreApi;
+      const state = Option.getOrThrow(yield* Stream.runHead(api.themeState));
+      return resolveCoreTheme(state, false);
+    });
+    const lastTheme = () => resolved.pipe(Effect.map((theme) => theme.appearance));
+    const lastPalette = () => resolved.pipe(Effect.map((theme) => theme.paletteId));
+
+    yield* play.click(HtmlLocator.label("Use dark mode"));
+    assert.strictEqual(yield* lastTheme(), "dark");
+    yield* play.click(HtmlLocator.label("Follow the system appearance"));
+    assert.strictEqual(yield* lastTheme(), "light");
+
+    yield* play.click(Locator.text("Add theme"));
+    yield* play.type(
+      HtmlLocator.label("Theme JSON"),
+      JSON.stringify({
+        version: 1,
+        name: "Paper",
+        appearance: "light",
+        colors: { canvas: "#fafaf7" },
+      }),
+    );
+    yield* play.click(
+      Locator.inside(Locator.attr("data-slot", "dialog-panel"), Locator.text("Add theme")),
+    );
+    const paperActive = HtmlLocator.label("Use Paper theme, currently active");
+    yield* play.expect(paperActive).toExist();
+
+    // Halves: Grove for dark, Paper stays for light.
+    yield* play.click(HtmlLocator.label("Use Grove dark mode"));
+    yield* play.click(HtmlLocator.label("Use dark mode"));
+    assert.strictEqual(yield* lastPalette(), "grove");
+    yield* play.click(HtmlLocator.label("Use light mode"));
+    assert.strictEqual(yield* lastTheme(), "light");
+    assert.strictEqual(yield* lastPalette(), "default");
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("voice loads the environment's models and downloads one", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, props("voice"));
+
+    // A separate cleanup model starts from the text generation model and turns off again.
+    yield* play.click(HtmlLocator.label("Clean up transcripts"));
+    yield* play.click(HtmlLocator.label("Use a separate cleanup model"));
+    yield* play.expect(HtmlLocator.label("Cleanup model")).toExist();
+    yield* play.click(HtmlLocator.label("Use a separate cleanup model"));
+    yield* play.expect(HtmlLocator.label("Cleanup model")).toBeAbsent();
+
+    // A cloud provider asks for consent first; Grok's key is already saved on Memory.
+    yield* play.click(HtmlLocator.label("Transcribe with"));
+    yield* play.click(Locator.text("Grok Voice Transcribe", { exact: true }));
+    yield* play.click(Locator.text("Use Grok Voice Transcribe", { exact: true }));
+    yield* play.expect(Locator.text("The provider detects your language automatically.")).toExist();
+    yield* play.expect(HtmlLocator.label("Manage key")).toExist();
+
+    yield* play.click(HtmlLocator.label("Transcribe with"));
+    yield* play.click(
+      Locator.inside(
+        Locator.attr("data-slot", "select-popup"),
+        Locator.text("Memory", { exact: true }),
+      ),
+    );
+    yield* play.expect(HtmlLocator.label("Transcription language")).toExist();
+    yield* play.click(HtmlLocator.label("Download Large"));
+    yield* play.click(HtmlLocator.label("Use Large"));
+    yield* play.expect(HtmlLocator.label("Use Large")).toBeAbsent();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("General's Language row switches the app's language live", () =>
+  Effect.gen(function* () {
+    // The catalog is a lazy chunk; load it first so the switch settles inside the step.
+    assert.isTrue(yield* loadLocale("de"));
+    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+
+    yield* play.expect(Locator.text("Notifications")).toExist();
+    yield* play.click(HtmlLocator.label("Language"));
+    yield* play.click(Locator.text("Deutsch"));
+    yield* play.expect(Locator.text("Benachrichtigungen")).toExist();
+    // Search matches the German titles too.
+    yield* play.type(HtmlLocator.label("Einstellungen durchsuchen"), "Tastenkürzel zum Senden");
+    yield* play.expect(Locator.text("Chat")).toExist();
+    yield* play.expect(Locator.text("Tastenkürzel zum Senden")).toExist();
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        T3Server.makeMemory(),
+        Layers.layerMemory,
+        Router.memory({ routes: AppRoute, url: "/settings/general" }),
+        TestHost.layer(),
+      ),
+    ),
+  ),
+);
+
+it.effect("a server setting saves on the machine the scope picker chose", () => {
+  const other = EnvironmentId.make("env-other");
+  const environments = [
+    Layers.PRIMARY_MEMORY_ENVIRONMENT,
+    { ...Layers.PRIMARY_MEMORY_ENVIRONMENT, environmentId: other, label: "Other", primary: false },
+  ];
+  const workflowsOn = (
+    state: Option.Option<{ readonly settings: { readonly workflowsEnabled: boolean } }>,
+  ) => Option.getOrThrow(state).settings.workflowsEnabled;
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, {
+      ...props("beta"),
+      scope: other,
+      environments: environments.map(({ environmentId, label, primary }) => ({
+        environmentId,
+        label,
+        primary,
+      })),
+    });
+    yield* play.click(HtmlLocator.label("Workflows"));
+
+    const services = yield* EnvironmentServices.EnvironmentServices;
+    const onOther = yield* Effect.flatMap(ServerSettingsApi.ServerSettingsApi, (api) =>
+      Stream.runHead(api.serverState),
+    ).pipe(Effect.provide(services.get(other)));
+    const onPrimary = yield* Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (api) =>
+      Stream.runHead(api.serverState),
+    );
+    assert.isTrue(workflowsOn(onOther));
+    assert.isFalse(workflowsOn(onPrimary));
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        T3Server.makeMemory(),
+        Layers.makeMemory(environments),
+        Router.memory({ routes: AppRoute, url: "/settings" }),
+        TestHost.layer(),
+      ),
+    ),
+  );
+});

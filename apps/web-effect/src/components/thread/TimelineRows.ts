@@ -1,0 +1,162 @@
+import type { Html } from "@effect/ui/html";
+import { ChevronDown, ChevronUp } from "lucide";
+
+import { msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+
+import { ThreadViewMessage } from "./messages.ts";
+import type { ThreadRow } from "./timeline.ts";
+import { LucideIcon, PlainButton } from "../../ui/index.ts";
+import { ForwardMinimapWheel } from "./mounts.ts";
+
+type H = Html.H<ThreadViewMessage>;
+
+const MINIMAP_MIN_TURNS = 2;
+const MINIMAP_SPACING_PX = 8;
+
+interface MinimapTurn {
+  readonly id: string;
+  readonly userText: string;
+  readonly assistantText: string;
+}
+
+const turnsCache = new WeakMap<ReadonlyArray<ThreadRow>, ReadonlyArray<MinimapTurn>>();
+
+/** apps/web timelineMinimapItems: each user turn with the start of the reply that followed it. */
+function minimapTurns(rows: ReadonlyArray<ThreadRow>): ReadonlyArray<MinimapTurn> {
+  const cached = turnsCache.get(rows);
+  if (cached !== undefined) return cached;
+  const turns: Array<{ id: string; userText: string; assistantText: string }> = [];
+  for (const row of rows) {
+    if (row._tag === "UserMessage") {
+      turns.push({ id: row.id, userText: row.text.trim(), assistantText: "" });
+    } else if (row._tag === "AssistantMessage") {
+      const turn = turns.at(-1);
+      if (turn !== undefined && turn.assistantText === "") turn.assistantText = row.text.trim();
+    }
+  }
+  turnsCache.set(rows, turns);
+  return turns;
+}
+
+/** The turn holding `rowId`: the last user turn at or before it. */
+export function minimapTurnAt(rows: ReadonlyArray<ThreadRow>, rowId: string | null): string | null {
+  if (rowId === null) return null;
+  let turn: string | null = null;
+  for (const row of rows) {
+    if (row._tag === "UserMessage") turn = row.id;
+    if (row.id === rowId) return turn;
+  }
+  return null;
+}
+
+const fisheye = (distance: number | null) =>
+  distance === 0
+    ? "scale-x-100 bg-muted-foreground/60"
+    : distance === 1
+      ? "scale-x-[0.667] bg-muted-foreground/25"
+      : distance === 2
+        ? "scale-x-[0.417] bg-muted-foreground/25"
+        : "scale-x-[0.333] bg-muted-foreground/25";
+
+/**
+ * apps/web TimelineMinimap: a rail of strips, one per user turn, centred beside the timeline. A
+ * strip jumps to its turn, hovering one previews it, the turn on screen is marked, and the
+ * chevrons step between turns. Wheel over the rail scrolls the timeline. Hidden on touch.
+ */
+export function renderMinimap(
+  h: H,
+  rows: ReadonlyArray<ThreadRow>,
+  m: MFunctionType,
+  state: { readonly hoverRowId: string | null; readonly currentRowId: string | null },
+) {
+  const turns = minimapTurns(rows);
+  if (turns.length < MINIMAP_MIN_TURNS) return null;
+  const height = `min(${(turns.length - 1) * MINIMAP_SPACING_PX}px, max(4rem, calc(100% - 14.75rem)))`;
+  const topOf = (index: number) => (index / (turns.length - 1)) * 100;
+  const hover = state.hoverRowId === null ? -1 : turns.findIndex((t) => t.id === state.hoverRowId);
+  const current =
+    state.currentRowId === null ? -1 : turns.findIndex((t) => t.id === state.currentRowId);
+  const previous = current > 0 ? turns[current - 1] : undefined;
+  const next = current >= 0 ? turns[current + 1] : undefined;
+  const step = (direction: "previous" | "next", target: MinimapTurn | undefined) => {
+    const label = direction === "previous" ? m(msg("Previous turn")) : m(msg("Next turn"));
+    return PlainButton(h, {
+      onPress: target ? ThreadViewMessage.SelectedMinimapTurn({ rowId: target.id }) : undefined,
+    })
+      .attr("aria-label", label)
+      .attr("title", label)
+      .attr("disabled", target ? undefined : "")
+      .class(
+        "pointer-events-auto absolute left-0 flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover/minimap:opacity-100 focus-visible:opacity-100 hover:text-foreground disabled:cursor-default disabled:opacity-0",
+        direction === "previous" ? "-top-8" : "-bottom-8",
+      )
+      .children(LucideIcon(h, direction === "previous" ? ChevronUp : ChevronDown, { size: 14 }));
+  };
+  const preview = hover >= 0 ? turns[hover] : undefined;
+  return h.nav
+    .attr("aria-label", m(msg("Timeline")))
+    .attr("data-testid", "timeline-minimap")
+    .class(
+      "group/minimap pointer-events-none absolute inset-y-0 left-0 z-10 hidden w-18 [@media(pointer:fine)]:block",
+    )
+    .onMount(ForwardMinimapWheel())
+    .on("pointerleave", ThreadViewMessage.HoveredMinimapTurn({ rowId: null }))
+    .children(
+      h.div
+        .class("absolute top-1/2 left-8 w-6 -translate-y-1/2")
+        .attr("style", `height:${height}`)
+        .children(
+          step("previous", previous),
+          turns.map((turn, index) =>
+            PlainButton(h, { onPress: ThreadViewMessage.SelectedMinimapTurn({ rowId: turn.id }) })
+              .key(turn.id)
+              .attr(
+                "aria-label",
+                m(
+                  msg("Jump to message: {text}", {
+                    text: turn.userText.slice(0, 80) || m(msg("User message")),
+                  }),
+                ),
+              )
+              .attr("aria-current", index === current ? "true" : undefined)
+              .attr("style", `top:${topOf(index)}%`)
+              .on("pointerenter", ThreadViewMessage.HoveredMinimapTurn({ rowId: turn.id }))
+              .class(
+                "group/strip pointer-events-auto absolute left-0 h-2 w-6 -translate-y-1/2 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+              )
+              .children(
+                h.span
+                  .attr("aria-hidden", "true")
+                  .attr("data-minimap-strip", "")
+                  .attr("data-in-view", index === current ? "true" : "false")
+                  .class(
+                    "pointer-events-none absolute top-1/2 left-0 h-0.5 w-6 origin-left -translate-y-1/2 rounded-full transition-transform duration-150 after:absolute after:inset-0 after:rounded-full after:bg-foreground/55 after:opacity-0 after:transition-opacity after:duration-150 data-[in-view=true]:after:opacity-100",
+                    fisheye(hover < 0 ? null : Math.abs(index - hover)),
+                  ),
+              ),
+          ),
+          step("next", next),
+          preview !== undefined &&
+            h.span
+              .attr("aria-hidden", "true")
+              .class("pointer-events-none absolute left-8 z-20 w-80 -translate-y-1/2")
+              .attr("style", `top:${topOf(hover)}%`)
+              .children(
+                h.span
+                  .class(
+                    "block rounded-xl border border-border bg-popover p-3 text-left text-popover-foreground shadow-xl shadow-black/25",
+                  )
+                  .children(
+                    h.span
+                      .class("block truncate text-sm font-medium leading-5")
+                      .children(preview.userText || m(msg("User message"))),
+                    preview.assistantText &&
+                      h.span
+                        .class("mt-1 line-clamp-3 text-sm leading-5 text-muted-foreground")
+                        .children(preview.assistantText),
+                  ),
+              ),
+        ),
+    );
+}

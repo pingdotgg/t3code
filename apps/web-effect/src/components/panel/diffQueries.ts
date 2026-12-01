@@ -1,0 +1,274 @@
+import { ThreadId } from "@t3tools/contracts";
+import { Query } from "@effect/ui";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import * as FilesApi from "../../services/FilesApi.ts";
+import * as T3Server from "../../services/T3Server.ts";
+import { PatchFile } from "./patch.ts";
+
+// The Diff panel's reads, cached across panel reopens as apps/web's review atoms are: a preview
+// is served at once and revalidated after 5 seconds, a file patch is kept per preview revision.
+
+const GitSource = Schema.Literals(["working-tree", "branch-range", "commit"]);
+
+export const DiffRead = Schema.Struct({
+  files: Schema.Array(PatchFile),
+  truncated: Schema.Boolean,
+  patchesDeferred: Schema.Boolean,
+  fileStats: Schema.Boolean,
+  baseRef: Schema.NullOr(Schema.String),
+  headRef: Schema.NullOr(Schema.String),
+  mergeBase: Schema.NullOr(Schema.String),
+  completionToken: Schema.NullOr(Schema.String),
+  /** Which read this is; a file patch read under another revision is stale. */
+  revision: Schema.String,
+});
+export type DiffRead = typeof DiffRead.Type;
+
+const comparison = {
+  cwd: Schema.String,
+  source: GitSource,
+  ignoreWhitespace: Schema.Boolean,
+  baseRef: Schema.String,
+  commitSha: Schema.String,
+};
+
+const withRevision = <A extends object>(read: A) =>
+  Effect.map(Clock.currentTimeMillis, (now) => ({ ...read, revision: String(now) }));
+
+/** A git comparison's file list; `trackedOnly` leaves the untracked files to `GitDiffCompletion`. */
+export class GitDiffQuery extends Query.Service<GitDiffQuery>()("t3/panel/GitDiff", {
+  args: { ...comparison, trackedOnly: Schema.Boolean },
+  success: DiffRead,
+  error: FilesApi.FilesRequestError,
+  staleTime: "5 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const files = yield* FilesApi.FilesApi;
+      return ({ baseRef, commitSha, ...input }) =>
+        files
+          .getGitDiff({
+            ...input,
+            ...(baseRef ? { baseRef } : {}),
+            ...(commitSha ? { commitSha } : {}),
+          })
+          .pipe(Effect.flatMap(withRevision));
+    }),
+  );
+}
+
+/**
+ * The branch comparison the Diff panel opens on, summed: the details card's Changes totals read
+ * it through the panel's own cache entry, so opening the panel after it shows at once. Null when
+ * the read has no file stats.
+ */
+export const branchDiffTotals = (input: {
+  readonly cwd: string;
+  /** The panel's picked base; empty for the server's default. */
+  readonly baseRef: string;
+  readonly ignoreWhitespace: boolean;
+}) =>
+  GitDiffQuery.get({
+    ...input,
+    source: "branch-range",
+    commitSha: "",
+    trackedOnly: false,
+  }).pipe(
+    Effect.map((read) => {
+      if (!read.fileStats) return null;
+      let insertions = 0;
+      let deletions = 0;
+      for (const file of read.files) {
+        insertions += file.additions;
+        deletions += file.deletions;
+      }
+      return { insertions, deletions, baseRef: read.baseRef };
+    }),
+  );
+
+/** The untracked files joined to a tracked-only read; a token names one read, so it never ages. */
+export class GitDiffCompletion extends Query.Service<GitDiffCompletion>()(
+  "t3/panel/GitDiffCompletion",
+  {
+    args: { ...comparison, completionToken: Schema.String, revision: Schema.String },
+    success: DiffRead,
+    error: FilesApi.FilesRequestError,
+    staleTime: "Infinity",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const files = yield* FilesApi.FilesApi;
+      return ({ baseRef, commitSha, revision, ...input }) =>
+        files
+          .getGitDiff({
+            ...input,
+            ...(baseRef ? { baseRef } : {}),
+            ...(commitSha ? { commitSha } : {}),
+          })
+          .pipe(Effect.map((read) => ({ ...read, revision })));
+    }),
+  );
+}
+
+export class TurnDiffQuery extends Query.Service<TurnDiffQuery>()("t3/panel/TurnDiff", {
+  args: {
+    threadId: ThreadId,
+    fromTurnCount: Schema.Number,
+    toTurnCount: Schema.Number,
+    ignoreWhitespace: Schema.Boolean,
+  },
+  success: Schema.Array(PatchFile),
+  error: FilesApi.FilesRequestError,
+  staleTime: "1 minute",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const files = yield* FilesApi.FilesApi;
+      return (input) => files.getTurnDiff(input);
+    }),
+  );
+}
+
+export class FilePatchQuery extends Query.Service<FilePatchQuery>()("t3/panel/FilePatch", {
+  args: {
+    ...comparison,
+    mergeBase: Schema.String,
+    path: Schema.String,
+    previousPath: Schema.NullOr(Schema.String),
+    reviewChangeType: Schema.String,
+    revision: Schema.String,
+  },
+  success: Schema.Struct({ diffStr: Schema.String, truncated: Schema.Boolean }),
+  error: FilesApi.FilePatchError,
+  staleTime: "Infinity",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const files = yield* FilesApi.FilesApi;
+      return ({ path, previousPath, reviewChangeType, revision: _, ...input }) =>
+        files.getGitDiffFilePatch({
+          cwd: input.cwd,
+          source: input.source,
+          ignoreWhitespace: input.ignoreWhitespace,
+          ...(input.baseRef ? { baseRef: input.baseRef } : {}),
+          ...(input.commitSha ? { commitSha: input.commitSha } : {}),
+          ...(input.mergeBase ? { mergeBase: input.mergeBase } : {}),
+          file: { path, previousPath, ...(reviewChangeType ? { reviewChangeType } : {}) },
+        });
+    }),
+  );
+}
+
+export class BranchCommitsQuery extends Query.Service<BranchCommitsQuery>()(
+  "t3/panel/BranchCommits",
+  {
+    args: { cwd: Schema.String, baseRef: Schema.String },
+    success: Schema.Array(FilesApi.BranchCommit),
+    error: FilesApi.FilesRequestError,
+    staleTime: "5 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const files = yield* FilesApi.FilesApi;
+      return ({ cwd, baseRef }) =>
+        files
+          .listBranchCommits({ cwd, ...(baseRef.length > 0 ? { baseRef } : {}) })
+          .pipe(Effect.map(({ commits }) => commits));
+    }),
+  );
+}
+
+/** A comparison target: a local branch and its remote counterpart, or one of the two alone. */
+export const BaseRefChoice = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  local: Schema.NullOr(Schema.String),
+  remote: Schema.NullOr(Schema.String),
+});
+export type BaseRefChoice = typeof BaseRefChoice.Type;
+
+/** apps/web lib/baseRefChoices `buildBaseRefChoices`: origin's copy pairs first. */
+export function buildBaseRefChoices(
+  refs: ReadonlyArray<{ readonly name: string; readonly isRemote: boolean }>,
+): ReadonlyArray<BaseRefChoice> {
+  const remotes = refs.filter((ref) => ref.isRemote).map((ref) => ref.name);
+  const unused = new Set(remotes);
+  const branchOf = (remote: string) => remote.slice(remote.indexOf("/") + 1);
+  const paired = refs
+    .filter((ref) => !ref.isRemote)
+    .map(({ name }) => {
+      const matches = remotes.filter((remote) => unused.has(remote) && branchOf(remote) === name);
+      const remote =
+        matches.find((candidate) => candidate.startsWith("origin/")) ?? matches[0] ?? null;
+      if (remote !== null) unused.delete(remote);
+      return { id: `local:${name}`, label: name, local: name, remote };
+    });
+  const remoteOnly = remotes
+    .filter((remote) => unused.has(remote))
+    .map((remote) => ({ id: `remote:${remote}`, label: remote, local: null, remote }));
+  return [...paired, ...remoteOnly];
+}
+
+export class VcsRefsQuery extends Query.Service<VcsRefsQuery>()("t3/panel/VcsRefs", {
+  args: { cwd: Schema.String },
+  success: Schema.Array(BaseRefChoice),
+  error: Schema.String,
+  staleTime: "30 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const server = yield* T3Server.T3Server;
+      return ({ cwd }) =>
+        server
+          .listVcsRefs(cwd)
+          .pipe(Effect.map(buildBaseRefChoices), Effect.mapError(T3Server.t3ServerErrorText));
+    }),
+  );
+}
+
+export const layer = Layer.mergeAll(
+  GitDiffQuery.layer,
+  GitDiffCompletion.layer,
+  TurnDiffQuery.layer,
+  FilePatchQuery.layer,
+  BranchCommitsQuery.layer,
+  VcsRefsQuery.layer,
+);
+
+export type DiffQueries =
+  | GitDiffQuery
+  | GitDiffCompletion
+  | TurnDiffQuery
+  | FilePatchQuery
+  | BranchCommitsQuery
+  | VcsRefsQuery;
+
+/**
+ * The cached value first, when there is one, then the value `get` settles on if it differs: a
+ * stale entry refetches while its old value shows. A failure after a cached value is dropped.
+ */
+export const cachedThenFresh = <A, E, R>(
+  peek: Effect.Effect<AsyncResult.AsyncResult<A, E>, never, R>,
+  get: Effect.Effect<A, E, R>,
+): Stream.Stream<A, E, R> =>
+  Stream.unwrap(
+    Effect.map(peek, (cached) => {
+      if (!AsyncResult.isSuccess(cached)) return Stream.fromEffect(get);
+      const hit = cached.value;
+      return Stream.concat(
+        Stream.succeed(hit),
+        Stream.fromEffect(get).pipe(
+          Stream.filter((fresh) => fresh !== hit),
+          Stream.catch(() => Stream.empty),
+        ),
+      );
+    }),
+  );

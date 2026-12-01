@@ -1,0 +1,554 @@
+import { Command, Component, UiSchema } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import { feedbackRequestFailureMessage } from "@t3tools/client-runtime/feedback-request";
+import {
+  linkRequestAnswerInput,
+  linkRequestDisplay,
+  linkRequestFailureMessage,
+  linkRequestTargetName,
+  type LinkRequestItem,
+} from "@t3tools/client-runtime/link-request";
+import { secretRequestFailureMessage } from "@t3tools/client-runtime/secret-request";
+import {
+  ThreadId,
+  TurnItemId,
+  type AuthMcpClientAccess,
+  type SecretRequestAnswerInput,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+
+import { I18n } from "../../i18n/I18n.ts";
+import { messagesFor } from "../../i18n/messages.ts";
+
+import * as ThreadApi from "../../services/ThreadApi.ts";
+import { Check, Link as LinkIcon } from "lucide";
+
+import {
+  Alert,
+  Button,
+  Card,
+  Input,
+  LucideIcon,
+  type LucideIconNode,
+  NativeSelect,
+  Switch,
+} from "../../ui/index.ts";
+import { ThreadIcons } from "./threadIcons.ts";
+import { ThreadRow } from "./timeline.ts";
+
+const answerCases = {
+  SucceededAnswer: {},
+  FailedAnswer: { message: Schema.String },
+} as const;
+
+const SecretCardMessage = UiSchema.TaggedEnum({
+  UpdatedValue: { key: Schema.String, value: Schema.String },
+  ToggledReveal: {},
+  PressedSave: {},
+  PressedDecline: {},
+  ...answerCases,
+});
+
+const FeedbackCardMessage = UiSchema.TaggedEnum({
+  ToggledConversation: { checked: Schema.Boolean },
+  PressedAnswer: { answer: Schema.Literals(["send", "decline"]) },
+  ...answerCases,
+});
+
+const LinkCardMessage = UiSchema.TaggedEnum({
+  UpdatedAddress: { value: Schema.String },
+  UpdatedPairingCode: { value: Schema.String },
+  SelectedAccess: { value: Schema.String },
+  PressedLink: {},
+  PressedDecline: {},
+  ...answerCases,
+});
+
+class AnswerSecret extends Command.Service<AnswerSecret>()("t3/thread/AnswerSecret", {
+  args: { input: Schema.Unknown },
+  success: SecretCardMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ input }) =>
+        api.answerSecret(input as SecretRequestAnswerInput).pipe(
+          Effect.match({
+            onSuccess: () => SecretCardMessage.SucceededAnswer(),
+            onFailure: (error) =>
+              SecretCardMessage.FailedAnswer({
+                message:
+                  error._tag === "RequestAnswerError"
+                    ? secretRequestFailureMessage(error.cause)
+                    : error.message,
+              }),
+          }),
+        );
+    }),
+  );
+}
+
+class AnswerFeedback extends Command.Service<AnswerFeedback>()("t3/thread/AnswerFeedback", {
+  args: {
+    threadId: ThreadId,
+    itemId: TurnItemId,
+    answer: Schema.Literals(["send", "decline"]),
+    includeConversation: Schema.Boolean,
+  },
+  success: FeedbackCardMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ threadId, itemId, answer, includeConversation }) =>
+        api
+          .answerFeedback({
+            threadId: threadId,
+            turnItemId: itemId,
+            answer,
+            ...(answer === "send" ? { includeConversation } : {}),
+          })
+          .pipe(
+            Effect.match({
+              onSuccess: () => FeedbackCardMessage.SucceededAnswer(),
+              onFailure: (error) =>
+                FeedbackCardMessage.FailedAnswer({
+                  message:
+                    error._tag === "RequestAnswerError"
+                      ? feedbackRequestFailureMessage(error.cause)
+                      : error.message,
+                }),
+            }),
+          );
+    }),
+  );
+}
+
+class AnswerLink extends Command.Service<AnswerLink>()("t3/thread/AnswerLink", {
+  args: {
+    threadId: ThreadId,
+    itemId: TurnItemId,
+    decline: Schema.Boolean,
+    url: Schema.String,
+    access: Schema.String,
+    pairingCode: Schema.String,
+  },
+  success: LinkCardMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ threadId, itemId, decline, url, access, pairingCode }) => {
+        const item = { id: itemId, threadId: threadId };
+        const input = decline
+          ? linkRequestAnswerInput(item, { type: "decline" })
+          : linkRequestAnswerInput(item, {
+              type: "link",
+              target: { url },
+              access: access as AuthMcpClientAccess,
+              pairingCode,
+            });
+        return input === null
+          ? Effect.succeed(
+              LinkCardMessage.FailedAnswer({ message: msg("Enter the address and pairing code.") }),
+            )
+          : api.answerLink(input).pipe(
+              Effect.match({
+                onSuccess: () => LinkCardMessage.SucceededAnswer(),
+                onFailure: (error) =>
+                  LinkCardMessage.FailedAnswer({
+                    message:
+                      error._tag === "RequestAnswerError"
+                        ? linkRequestFailureMessage(error.cause)
+                        : error.message,
+                  }),
+              }),
+            );
+      };
+    }),
+  );
+}
+
+/** apps/web's settled request: one work-log line, "title · status". */
+function answered<M>(
+  h: Html.H<M>,
+  m: MFunctionType,
+  title: string,
+  statusLabel: string,
+  icon: LucideIconNode = Check,
+) {
+  return h.div
+    .attr("data-timeline-row", "request")
+    .class("group/timeline-row relative w-full min-w-0 rounded-md px-0.5 py-0.5 text-left")
+    .children(
+      h.div
+        .class("flex min-h-6 min-w-0 select-none items-center gap-1.5 text-sm leading-relaxed")
+        .children(
+          h.span
+            .class("flex size-6 shrink-0 items-center justify-center text-icon-muted")
+            .children(LucideIcon(h, icon, { size: 14 })),
+          h.div
+            .class("min-w-0 flex-1 truncate text-secondary-label")
+            .children(statusLabel ? `${title} · ${m(statusLabel)}` : title),
+        ),
+    );
+}
+
+/** An agent's request for a secret. The value goes to the server's secret store, never the chat. */
+export const SecretRequestCard = Html.component({
+  name: "SecretRequestCard",
+  props: ThreadRow.cases.SecretRequest,
+  model: Schema.Struct({
+    values: Schema.Record(Schema.String, Schema.String),
+    reveal: Schema.Boolean,
+    error: Schema.NullOr(Schema.String),
+  }),
+  message: SecretCardMessage,
+  reads: { i18n: { owner: I18n, optional: true } },
+})
+  .make({
+    init: () => ({ values: {}, reveal: false, error: null }),
+    update: {
+      UpdatedValue: ($, { key, value }) => $.evolve({ values: (v) => ({ ...v, [key]: value }) }),
+      ToggledReveal: ($) => $.evolve({ reveal: (r) => !r }),
+      PressedSave: ($) => {
+        const base = {
+          threadId: $.props.threadId,
+          turnItemId: $.props.id,
+        };
+        const entries = $.props.inputs.map(
+          (input) => [input.key, ($.model.values[input.key] ?? "").trim()] as const,
+        );
+        if (entries.some(([, value]) => value.length === 0)) {
+          return $.evolve({ error: msg("Fill in every field first.") });
+        }
+        const input: SecretRequestAnswerInput =
+          entries.length === 1 && entries[0]![0] === ""
+            ? { ...base, answer: { type: "save", secret: entries[0]![1] } }
+            : { ...base, answer: { type: "save", values: Object.fromEntries(entries) } };
+        return $.evolve({ error: null }).run(AnswerSecret.make({ input }));
+      },
+      PressedDecline: ($) =>
+        $.evolve({ error: null }).run(
+          AnswerSecret.make({
+            input: {
+              threadId: $.props.threadId,
+              turnItemId: $.props.id,
+              answer: { type: "decline" },
+            } satisfies SecretRequestAnswerInput,
+          }),
+        ),
+      SucceededAnswer: ($) => $.evolve({ values: {} }),
+      FailedAnswer: ($, { message }) => $.evolve({ error: message }),
+    },
+    view: (h, model) => {
+      const m = messagesFor(h.reads.i18n?.locale);
+      const row = h.props;
+      if (!row.pending) return answered(h, m, row.label, row.statusLabel || msg("Answered"));
+      const busy = h.isRunning(AnswerSecret);
+      return Card.Root(h)
+        .attr("aria-label", m(msg("Secret request: {label}", { label: row.label })))
+        .class("gap-3 p-4 text-xs")
+        .children(
+          h.div
+            .class("flex items-center gap-2 text-sm font-medium text-foreground")
+            .children(
+              h.span.class("text-muted-foreground").children(ThreadIcons.key(h, 13)),
+              h.span.children(row.label),
+            ),
+          row.reason.length > 0 && h.p.class("text-muted-foreground").children(row.reason),
+          row.link !== null &&
+            h.a
+              .attr("href", row.link.href)
+              .attr("target", "_blank")
+              .attr("rel", "noopener noreferrer")
+              .class(
+                "inline-flex w-fit items-center gap-1 text-foreground underline-offset-4 hover:underline",
+              )
+              .children(
+                ThreadIcons.externalLink(h, 11),
+                m(msg("Open {host}", { host: row.link.host })),
+              ),
+          h.div.class("flex flex-col gap-2").children(
+            row.inputs.map((input) =>
+              h.label
+                .key(input.key || "value")
+                .class("flex flex-col gap-1")
+                .children(
+                  row.inputs.length > 1 &&
+                    h.span.class("text-muted-foreground").children(input.label),
+                  Input(h, {
+                    value: model.values[input.key] ?? "",
+                    size: "sm",
+                    onUpdate: (value) => SecretCardMessage.UpdatedValue({ key: input.key, value }),
+                  })
+                    .attr("type", input.secret && !model.reveal ? "password" : "text")
+                    .attr("autocomplete", "off")
+                    .attr("placeholder", m(input.placeholder))
+                    .attr("aria-label", input.label),
+                ),
+            ),
+          ),
+          h.p.class("text-muted-foreground").children(m(row.privacyNote)),
+          model.error !== null &&
+            Alert(h, { variant: "error", size: "sm" }).children(m(model.error)),
+          h.div.class("flex items-center justify-between gap-2").children(
+            row.inputs.some((input) => input.secret) &&
+              Button(h, {
+                variant: "ghost-muted",
+                size: "xs",
+                onPress: SecretCardMessage.ToggledReveal(),
+              }).children(model.reveal ? m(msg("Hide")) : m(msg("Show"))),
+            h.div.class("ml-auto flex gap-1.5").children(
+              Button(h, {
+                variant: "ghost-muted",
+                size: "xs",
+                disabled: busy,
+                onPress: SecretCardMessage.PressedDecline(),
+              }).children(m(msg("Decline"))),
+              Button(h, {
+                variant: "default",
+                size: "xs",
+                disabled: busy,
+                onPress: SecretCardMessage.PressedSave(),
+              }).children(m(msg("Save securely"))),
+            ),
+          ),
+        );
+    },
+  })
+  .pipe(Component.provide(AnswerSecret.layer));
+
+/** A report the agent drafted for T3 Code's maintainers; nothing is sent until the user says so. */
+export const FeedbackRequestCard = Html.component({
+  name: "FeedbackRequestCard",
+  props: ThreadRow.cases.FeedbackRequest,
+  model: Schema.Struct({
+    includeConversation: Schema.Boolean,
+    error: Schema.NullOr(Schema.String),
+  }),
+  message: FeedbackCardMessage,
+  reads: { i18n: { owner: I18n, optional: true } },
+})
+  .make({
+    init: () => ({ includeConversation: false, error: null }),
+    update: {
+      ToggledConversation: ($, { checked }) => $.evolve({ includeConversation: checked }),
+      PressedAnswer: ($, { answer }) =>
+        $.evolve({ error: null }).run(
+          AnswerFeedback.make({
+            threadId: $.props.threadId,
+            itemId: $.props.id,
+            answer,
+            includeConversation: $.model.includeConversation,
+          }),
+        ),
+      SucceededAnswer: ($) => $,
+      FailedAnswer: ($, { message }) => $.evolve({ error: message }),
+    },
+    view: (h, model) => {
+      const m = messagesFor(h.reads.i18n?.locale);
+      const row = h.props;
+      if (!row.pending) return answered(h, m, m(msg("Feedback for the T3 team")), row.statusLabel);
+      const busy = h.isRunning(AnswerFeedback);
+      return Card.Root(h)
+        .attr("aria-label", m(msg("Feedback for the T3 team")))
+        .class("gap-3 p-4 text-xs")
+        .children(
+          h.div
+            .class("flex items-center gap-2 text-sm font-medium text-foreground")
+            .children(
+              h.span.class("text-muted-foreground").children(ThreadIcons.send(h, 13)),
+              h.span.children(m(msg("Feedback for the T3 team"))),
+            ),
+          h.dl
+            .class("grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5")
+            .children(
+              row.fields.flatMap((field) => [
+                h.dt
+                  .key(`${field.label}:t`)
+                  .class("text-muted-foreground")
+                  .children(m(field.label)),
+                h.dd
+                  .key(`${field.label}:d`)
+                  .class("whitespace-pre-wrap break-words text-foreground")
+                  .children(m(field.value)),
+              ]),
+            ),
+          row.traceSummary.length > 0 &&
+            h.p.class("text-muted-foreground").children(m(row.traceSummary)),
+          row.conversationHint !== null &&
+            h.label.class("flex items-start gap-2 text-muted-foreground").children(
+              Switch(h, {
+                checked: model.includeConversation,
+                size: "sm",
+                label: m(msg("Include the conversation")),
+                onCheckedChange: (checked) => FeedbackCardMessage.ToggledConversation({ checked }),
+              }),
+              h.span.children(m(row.conversationHint)),
+            ),
+          model.error !== null &&
+            Alert(h, { variant: "error", size: "sm" }).children(m(model.error)),
+          h.div.class("flex justify-end gap-1.5").children(
+            Button(h, {
+              variant: "ghost-muted",
+              size: "xs",
+              disabled: busy,
+              onPress: FeedbackCardMessage.PressedAnswer({ answer: "decline" }),
+            }).children(m(msg("Don't send"))),
+            Button(h, {
+              variant: "default",
+              size: "xs",
+              disabled: busy,
+              onPress: FeedbackCardMessage.PressedAnswer({ answer: "send" }),
+            }).children(m(msg("Send", { $context: "verb, sends the feedback report" }))),
+          ),
+        );
+    },
+  })
+  .pipe(Component.provide(AnswerFeedback.layer));
+
+const ACCESS_OPTIONS: ReadonlyArray<{
+  readonly value: AuthMcpClientAccess;
+  readonly label: string;
+}> = [
+  { value: "read-only", label: msg("Read only") },
+  { value: "approval-required", label: msg("Approval required") },
+  { value: "auto-accept-edits", label: msg("Auto-accept edits") },
+  { value: "auto", label: msg("Auto", { $context: "access level" }) },
+  { value: "full-access", label: msg("Full access") },
+];
+
+/**
+ * An agent's request to link another environment. This card links by address and pairing code;
+ * picking one of the user's known machines is the connection settings' job.
+ */
+export const LinkRequestCard = Html.component({
+  name: "LinkRequestCard",
+  props: ThreadRow.cases.LinkRequest,
+  model: Schema.Struct({
+    address: Schema.NullOr(Schema.String),
+    pairingCode: Schema.String,
+    access: Schema.NullOr(Schema.String),
+    error: Schema.NullOr(Schema.String),
+  }),
+  message: LinkCardMessage,
+  reads: { i18n: { owner: I18n, optional: true } },
+})
+  .make({
+    init: () => ({ address: null, pairingCode: "", access: null, error: null }),
+    update: {
+      UpdatedAddress: ($, { value }) => $.evolve({ address: value }),
+      UpdatedPairingCode: ($, { value }) => $.evolve({ pairingCode: value }),
+      SelectedAccess: ($, { value }) => $.evolve({ access: value }),
+      PressedLink: ($) =>
+        $.evolve({ error: null }).run(
+          AnswerLink.make({
+            threadId: $.props.threadId,
+            itemId: $.props.id,
+            decline: false,
+            url: $.model.address ?? $.props.url,
+            access: $.model.access ?? $.props.requestedAccess,
+            pairingCode: $.model.pairingCode,
+          }),
+        ),
+      PressedDecline: ($) =>
+        $.evolve({ error: null }).run(
+          AnswerLink.make({
+            threadId: $.props.threadId,
+            itemId: $.props.id,
+            decline: true,
+            url: "",
+            access: "",
+            pairingCode: "",
+          }),
+        ),
+      SucceededAnswer: ($) => $.evolve({ pairingCode: "" }),
+      FailedAnswer: ($, { message }) => $.evolve({ error: message }),
+    },
+    view: (h, model) => {
+      const m = messagesFor(h.reads.i18n?.locale);
+      const row = h.props;
+      const targetName = linkRequestTargetName(row.url === "" ? {} : { url: row.url }, m);
+      const display = linkRequestDisplay(
+        {
+          linkStatus: row.linkStatus as LinkRequestItem["linkStatus"],
+          ...(row.url === "" ? {} : { url: row.url }),
+          ...(row.linkedLabel === null ? {} : { linkedLabel: row.linkedLabel }),
+          ...(row.linkedAccess === null
+            ? {}
+            : { linkedAccess: row.linkedAccess as AuthMcpClientAccess }),
+          ...(row.failure === null ? {} : { failure: row.failure }),
+        },
+        row.local ? "local" : "inherited",
+        (access) => m(ACCESS_OPTIONS.find((option) => option.value === access)?.label ?? access),
+        m,
+      );
+      if (!row.pending || display.kind !== "pending") {
+        return answered(
+          h,
+          m,
+          m(msg("Link {targetName}", { targetName })),
+          row.pending ? (display.kind === "pending" ? "" : display.label) : row.statusLabel,
+          LinkIcon,
+        );
+      }
+      const busy = h.isRunning(AnswerLink);
+      return Card.Root(h)
+        .attr("aria-label", m(msg("Link {targetName}", { targetName })))
+        .class("gap-3 p-4 text-xs")
+        .children(
+          h.div
+            .class("flex items-center gap-2 text-sm font-medium text-foreground")
+            .children(
+              h.span.class("text-muted-foreground").children(ThreadIcons.externalLink(h, 13)),
+              h.span.children(m(msg("Link {targetName}", { targetName }))),
+            ),
+          row.reason.length > 0 && h.p.class("text-muted-foreground").children(row.reason),
+          h.div.class("grid gap-2 sm:grid-cols-2").children(
+            Input(h, {
+              value: model.address ?? row.url,
+              size: "sm",
+              onUpdate: (value) => LinkCardMessage.UpdatedAddress({ value }),
+            })
+              .attr("placeholder", "https://machine.example:3773")
+              .attr("aria-label", m(msg("Address"))),
+            Input(h, {
+              value: model.pairingCode,
+              size: "sm",
+              onUpdate: (value) => LinkCardMessage.UpdatedPairingCode({ value }),
+            })
+              .attr("autocomplete", "off")
+              .attr("placeholder", m(msg("Paste the code")))
+              .attr("aria-label", m(msg("Pairing code"))),
+          ),
+          NativeSelect(h, {
+            label: m(msg("Access")),
+            size: "sm",
+            value: model.access ?? row.requestedAccess,
+            options: ACCESS_OPTIONS.map((option) => ({ ...option, label: m(option.label) })),
+            onChange: (value) => LinkCardMessage.SelectedAccess({ value }),
+          }),
+          model.error !== null &&
+            Alert(h, { variant: "error", size: "sm" }).children(m(model.error)),
+          h.div.class("flex justify-end gap-1.5").children(
+            Button(h, {
+              variant: "ghost-muted",
+              size: "xs",
+              disabled: busy,
+              onPress: LinkCardMessage.PressedDecline(),
+            }).children(m(msg("Decline"))),
+            Button(h, {
+              variant: "default",
+              size: "xs",
+              disabled: busy || model.pairingCode.trim().length === 0,
+              onPress: LinkCardMessage.PressedLink(),
+            }).children(m(msg("Link", { $context: "verb, links the machine" }))),
+          ),
+        );
+    },
+  })
+  .pipe(Component.provide(AnswerLink.layer));

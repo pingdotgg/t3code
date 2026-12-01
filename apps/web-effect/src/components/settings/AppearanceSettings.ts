@@ -1,0 +1,1438 @@
+import type { View } from "@effect/ui";
+import { msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+import {
+  ChatWidth,
+  CodeFontSize,
+  DEFAULT_CLIENT_SETTINGS,
+  EffortDisplay,
+  EnvironmentIdentificationMode,
+  HtmlPreviewWidth,
+  InterfaceFontSize,
+  MAX_APPEARANCE_CONTRAST,
+  MAX_CODE_FONT_SIZE,
+  MAX_GLASS_OPACITY,
+  MAX_INTERFACE_FONT_SIZE,
+  MAX_PANEL_ANIMATION_DURATION_MS,
+  MAX_PROMPT_FONT_SIZE,
+  MAX_TERMINAL_FONT_SIZE,
+  MIN_APPEARANCE_CONTRAST,
+  MIN_CODE_FONT_SIZE,
+  MIN_GLASS_OPACITY,
+  MIN_INTERFACE_FONT_SIZE,
+  MIN_PANEL_ANIMATION_DURATION_MS,
+  MIN_PROMPT_FONT_SIZE,
+  MIN_TERMINAL_FONT_SIZE,
+  PromptFontSize,
+  TerminalFontSize,
+  type ClientSettings,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+
+import type { ThemeAppearance, ThemeColors } from "@t3tools/shared/themePalettes";
+import {
+  STANDARD_THEME_PREVIEW_COLORS,
+  THEME_PREVIEW_RENDER_SPECS,
+} from "@t3tools/shared/themePreview";
+
+import { Icons } from "../Icons.ts";
+import {
+  CoreFormMessage,
+  resolveCopy,
+  makeCoreSettingsForm,
+  setAppearanceMode,
+  setClient,
+  setDevice,
+  setTheme,
+  toggleFold,
+  type CoreFormContext,
+  type CoreFormH,
+  type CoreThemeDialog,
+  type FontFamilyKey,
+} from "./CoreSettingsForm.ts";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { fontDefaultFamilies } from "./CoreAppearance.ts";
+import { CodeFontPreview, PromptFontPreview, TerminalFontPreview } from "./CoreFontPreviews.ts";
+import { CoreIcon } from "./CoreSettingsIcons.ts";
+import { settingTitle } from "./CoreSettingsSearch.ts";
+import { SettingsRow, Slider, CoreSelect } from "./CoreSettingsUi.ts";
+import {
+  EDITABLE_THEME_ROLES,
+  findTheme,
+  hexForColorInput,
+  resolveCoreTheme,
+  serializeThemeFile,
+  standardColors,
+  themeColorsFor,
+  themeDefinitions,
+  themeModes,
+  type CoreAppearanceMode,
+  type CoreThemeDefinition,
+  type CoreThemeHalves,
+  type CoreThemeState,
+  type CoreThemeStatePatch,
+} from "./CoreThemes.ts";
+import {
+  Alert,
+  Button,
+  buttonClass,
+  Checkbox,
+  Dialog,
+  Input,
+  Settings,
+  Switch,
+  inputClass,
+} from "../../ui/index.ts";
+import { ThemeJsonEditor } from "./CoreThemeJsonEditor.ts";
+import { ThemeSearch } from "./CoreThemeSearch.ts";
+
+// Port of apps/web/src/components/settings/AppearanceSettingsPanel.tsx, the theme library's mode
+// tiles and theme cards (ThemeSettings.tsx), and TypographySettings.tsx.
+
+const DEFAULTS = DEFAULT_CLIENT_SETTINGS;
+
+const CHAT_WIDTH_LABELS: Record<ChatWidth, string> = {
+  comfortable: msg("Comfortable"),
+  wide: msg("Wide"),
+  full: msg("Full", { $context: "chat width" }),
+};
+const HTML_PREVIEW_WIDTH_LABELS: Record<HtmlPreviewWidth, string> = {
+  chat: msg("Match chat", { $context: "HTML preview width" }),
+  wide: CHAT_WIDTH_LABELS.wide,
+  full: CHAT_WIDTH_LABELS.full,
+};
+const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string> = {
+  label: msg("Word", { $context: "show effort as a word" }),
+  bars: msg("Bars", { $context: "show effort as bars" }),
+};
+// apps/web's lists name the default choice; their triggers show the plain label.
+const DEFAULT_MENU_LABELS: Partial<Record<string, string>> = {
+  comfortable: msg("Comfortable (default)"),
+  chat: msg("Match chat (default)"),
+  label: msg("Word (default)"),
+};
+const menuLabelOf = (m: MFunctionType, value: string) => {
+  const label = DEFAULT_MENU_LABELS[value];
+  return label === undefined ? undefined : m(label);
+};
+const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, string> = {
+  artwork: msg("Artwork"),
+  "nightly-artwork": msg("Nightly artwork"),
+  "dev-artwork": msg("Dev artwork"),
+  pill: msg("Version pill"),
+  none: msg("None"),
+};
+
+export const THREAD_DETAILS_ITEMS = [
+  { id: "environment", label: msg("Environment and worktree"), defaultVisible: true },
+  { id: "openIn", label: msg("Open in editor"), defaultVisible: true },
+  { id: "scripts", label: msg("Project scripts"), defaultVisible: true },
+  { id: "branch", label: msg("Branch and pull request"), defaultVisible: true },
+  { id: "gitActions", label: msg("Git actions"), defaultVisible: true },
+  {
+    id: "changes",
+    label: msg("Changes", { $context: "thread details item: version control changes" }),
+    defaultVisible: true,
+  },
+  {
+    id: "servers",
+    label: msg("Servers", { $context: "thread details item: running dev servers" }),
+    defaultVisible: true,
+  },
+  { id: "automations", label: msg("Automations"), defaultVisible: true },
+  {
+    id: "lineage",
+    label: msg("Lineage", { $context: "thread details item: parent and child agents" }),
+    defaultVisible: true,
+  },
+  { id: "sideChats", label: msg("Side chats"), defaultVisible: true },
+  { id: "usage", label: msg("Usage limits"), defaultVisible: false },
+  { id: "context", label: msg("Context window"), defaultVisible: false },
+] as const;
+
+type ThreadDetailsItem = (typeof THREAD_DETAILS_ITEMS)[number];
+
+function threadDetailsDefault(item: ThreadDetailsItem, settings: ClientSettings): boolean {
+  return item.id === "usage" || item.id === "context"
+    ? settings.threadDetailsUsageEnabled
+    : item.defaultVisible;
+}
+
+function threadDetailsVisible(item: ThreadDetailsItem, settings: ClientSettings): boolean {
+  return settings.threadDetailsItems[item.id] ?? threadDetailsDefault(item, settings);
+}
+
+/** Stores only choices that differ from the default, as apps/web does. */
+function setThreadDetailsItem(settings: ClientSettings, item: ThreadDetailsItem, visible: boolean) {
+  const { [item.id]: _previous, ...rest } = settings.threadDetailsItems;
+  return visible === threadDetailsDefault(item, settings) ? rest : { ...rest, [item.id]: visible };
+}
+
+const isChatWidth = Schema.is(ChatWidth);
+const isHtmlPreviewWidth = Schema.is(HtmlPreviewWidth);
+const isEffortDisplay = Schema.is(EffortDisplay);
+const isEnvironmentIdentificationMode = Schema.is(EnvironmentIdentificationMode);
+const isInterfaceFontSize = Schema.is(InterfaceFontSize);
+const isPromptFontSize = Schema.is(PromptFontSize);
+const isCodeFontSize = Schema.is(CodeFontSize);
+const isTerminalFontSize = Schema.is(TerminalFontSize);
+
+const WIREFRAME_LINE = "rgb(127 127 127 / 0.25)";
+const WIREFRAME_CLIP = {
+  left: "polygon(0 0, calc(50% - 1px) 0, calc(50% - 1px) 100%, 0 100%)",
+  right: "polygon(calc(50% + 1px) 0, 100% 0, 100% 100%, calc(50% + 1px) 100%)",
+} as const;
+const WIREFRAME_DOTS = ["#34d399", null, "#fbbf24"] as const;
+
+function ThemeWireframePane(h: CoreFormH, colors: ThemeColors, clip: "left" | "right" | undefined) {
+  const line = WIREFRAME_LINE;
+  const box = (className: string, style: Record<string, string>) =>
+    h.span.class("absolute", className).style(style);
+  return h.span
+    .key(clip ?? "pane")
+    .class("absolute inset-0")
+    .style(clip === undefined ? {} : { clipPath: WIREFRAME_CLIP[clip] })
+    .children(
+      box("inset-0", { backgroundColor: colors.canvas }),
+      box("inset-y-0 left-0 w-[22%]", {
+        backgroundColor: colors.sidebar,
+        boxShadow: `inset -1px 0 0 ${line}`,
+      }),
+      box("left-[3%] top-[8%] h-[8%] w-[16%] rounded-md", {
+        backgroundColor: colors.surface,
+        boxShadow: `inset 0 0 0 1px ${line}`,
+      }),
+      box("left-[3%] top-[22%] h-[7%] w-[16%] rounded-md", {
+        backgroundColor: colors.accentSurface,
+      }),
+      box("left-[3%] top-[32%] h-[7%] w-[16%] rounded-md", {
+        backgroundColor: colors.messageSurface,
+        opacity: "0.7",
+      }),
+      box("left-[3%] top-[42%] h-[7%] w-[16%] rounded-md", {
+        backgroundColor: colors.messageSurface,
+        opacity: "0.5",
+      }),
+      box("right-[28%] top-[11%] h-[9%] w-[24%] rounded-lg", {
+        backgroundColor: colors.messageSurface,
+      }),
+      box("left-[27%] top-[28%] h-[5%] w-[34%] rounded-sm", { backgroundColor: line }),
+      box("left-[27%] top-[38%] h-[5%] w-[26%] rounded-sm", { backgroundColor: line }),
+      box(
+        "bottom-[8%] left-[26%] right-[6%] flex h-[15%] items-center justify-between rounded-md px-1",
+        { backgroundColor: colors.surface, boxShadow: `inset 0 0 0 1px ${line}` },
+      ).children(
+        h.span
+          .class("block h-[26%] w-[34%] rounded-full")
+          .style({ backgroundColor: line, opacity: "0.7" }),
+        h.span
+          .class("block aspect-square h-[58%] rounded-full")
+          .style({ backgroundColor: colors.messageAction }),
+      ),
+      box("right-[5%] top-[8%] h-[46%] w-[20%] rounded-lg", {
+        backgroundColor: colors.surface,
+        boxShadow: `inset 0 0 0 1px ${line}, 0 2px 5px rgb(0 0 0 / 0.14)`,
+      }).children(
+        WIREFRAME_DOTS.map((dot, row) =>
+          h.span
+            .key(String(row))
+            .class("absolute left-[11%] right-[11%] flex items-center gap-1")
+            .style({ top: `${10 + row * 30}%`, height: "20%" })
+            .children(
+              h.span
+                .class("block aspect-square h-[26%] rounded-full")
+                .style({ backgroundColor: dot ?? colors.messageAction, opacity: "0.55" }),
+              h.span.class("block h-[30%] w-[52%] rounded-sm").style({ backgroundColor: line }),
+            ),
+        ),
+      ),
+    );
+}
+
+function ThemeWireframe(
+  h: CoreFormH,
+  panes: ReadonlyArray<{ readonly colors: ThemeColors; readonly clip?: "left" | "right" }>,
+) {
+  return h.span
+    .attr("aria-hidden", "true")
+    .class("relative block h-[8.75rem] w-full overflow-hidden rounded-lg border border-border/60")
+    .children(panes.map((pane) => ThemeWireframePane(h, pane.colors, pane.clip)));
+}
+
+/** The standard card's swatch colors, as apps/web's STANDARD_THEME_CARDS. */
+const STANDARD_PREVIEW_OVERRIDES: Record<ThemeAppearance, Partial<ThemeColors>> = {
+  light: {
+    sidebar: "#fafafa",
+    surface: "#ffffff",
+    accentSurface: "#f4f4f5",
+    messageSurface: "#e4e4e7",
+    ...STANDARD_THEME_PREVIEW_COLORS.light,
+  },
+  dark: {
+    sidebar: "#0f0f10",
+    surface: "#121212",
+    accentSurface: "#27272a",
+    messageSurface: "#27272a",
+    ...STANDARD_THEME_PREVIEW_COLORS.dark,
+  },
+};
+
+function previewColors(theme: CoreThemeDefinition | null, mode: ThemeAppearance): ThemeColors {
+  return theme === null
+    ? ({ ...standardColors(mode), ...STANDARD_PREVIEW_OVERRIDES[mode] } as ThemeColors)
+    : (themeColorsFor(theme, mode) ?? standardColors(mode));
+}
+
+function previewCircleStyle(colors: ThemeColors, mode: ThemeAppearance) {
+  const spec = THEME_PREVIEW_RENDER_SPECS[mode];
+  const pct = (value: number) => `${value * 100}%`;
+  const accentAt = `${pct(spec.accent.center[0])} ${pct(spec.accent.center[1])}`;
+  const actionAt = `${pct(spec.action.center[0])} ${pct(spec.action.center[1])}`;
+  return {
+    backgroundColor: `color-mix(in oklab, ${colors.canvas} ${pct(spec.baseWeight)}, ${spec.baseTarget})`,
+    backgroundImage: [
+      `radial-gradient(circle at ${accentAt} in oklab, ${colors.accent} 0%, color-mix(in oklab, ${colors.accent} ${pct(spec.accent.middleOpacity)}, transparent) ${pct(spec.accent.middleOffset)}, transparent ${pct(spec.accent.endOffset)})`,
+      `radial-gradient(circle at ${actionAt} in oklab, color-mix(in oklab, ${colors.messageAction} ${pct(spec.action.startOpacity)}, transparent) 0%, transparent ${pct(spec.action.endOffset)})`,
+    ].join(", "),
+    filter: `blur(${spec.blurAt56Px}px)`,
+    transform: `scale(${spec.scale})`,
+  };
+}
+
+function PreviewCircle(h: CoreFormH, colors: ThemeColors, mode: ThemeAppearance) {
+  return h.span
+    .attr("aria-hidden", "true")
+    .class(
+      "relative block size-14 shrink-0 overflow-hidden rounded-full border-2 border-background",
+    )
+    .style({
+      boxShadow:
+        mode === "dark"
+          ? "inset 0 0 0 1px rgb(255 255 255 / 0.14), 0 1px 2px rgb(0 0 0 / 0.18)"
+          : "inset 0 0 0 1px rgb(0 0 0 / 0.10), 0 1px 2px rgb(0 0 0 / 0.08)",
+    })
+    .children(
+      h.span.class("absolute inset-0 rounded-full").style(previewCircleStyle(colors, mode)),
+    );
+}
+
+const MODE_LABELS: Record<CoreAppearanceMode, string> = {
+  system: msg("System"),
+  light: msg("Light"),
+  dark: msg("Dark"),
+};
+const MODE_ARIA: Record<CoreAppearanceMode, string> = {
+  system: msg("Follow the system appearance"),
+  light: msg("Use light mode"),
+  dark: msg("Use dark mode"),
+};
+
+interface ThemeCard {
+  /** Null for the standard T3 Code palette. */
+  readonly id: string | null;
+  readonly label: string;
+  readonly theme: CoreThemeDefinition | null;
+  readonly custom: boolean;
+}
+
+/** The theme a mode shows: its half when one is set, otherwise the chosen theme. */
+function themeIdForMode(state: CoreThemeState, mode: ThemeAppearance): string | null {
+  const half = state.halves[mode];
+  if (half !== null && findTheme(state, half)) return half;
+  const preferred = findTheme(state, state.preference);
+  return preferred && themeColorsFor(preferred, mode) ? preferred.id : null;
+}
+
+/** Uses a theme for one appearance only, keeping what the other appearance shows. */
+function pickHalf(
+  state: CoreThemeState,
+  themeId: string | null,
+  mode: ThemeAppearance,
+): CoreThemeStatePatch {
+  const other: ThemeAppearance = mode === "light" ? "dark" : "light";
+  const otherId = themeIdForMode(state, other);
+  return {
+    preference: "system",
+    halves: { [mode]: themeId, [other]: otherId } as CoreThemeHalves,
+  };
+}
+
+/** Uses a theme for both appearances; a one-appearance theme also pins the mode to it. */
+function pickTheme(state: CoreThemeState, card: ThemeCard): CoreThemeStatePatch {
+  const modes = themeModes(card.theme);
+  const single = modes.length === 1 ? modes[0]! : null;
+  return {
+    preference: card.id ?? (state.appearanceMode === "system" ? "system" : state.appearanceMode),
+    halves: { light: null, dark: null },
+    ...(single && state.appearanceMode !== "system" ? { appearanceMode: single } : {}),
+  };
+}
+
+function ThemeCardView(h: CoreFormH, m: MFunctionType, state: CoreThemeState, card: ThemeCard) {
+  const lightId = themeIdForMode(state, "light");
+  const darkId = themeIdForMode(state, "dark");
+  const activeModes = (["light", "dark"] as const).filter(
+    (mode) => (mode === "light" ? lightId : darkId) === card.id,
+  );
+  const modes = themeModes(card.theme);
+  const label = card.label;
+  const action = (
+    key: string,
+    variant: "ghost" | "ghost-destructive",
+    onPress: CoreFormMessage,
+    ariaLabel: string,
+    tooltip: string,
+    icon: "copy" | "fileJson" | "pencil" | "trash",
+  ) =>
+    Button(h, { variant, size: "icon-xs", onPress })
+      .key(key)
+      .attr("aria-label", ariaLabel)
+      .attr("title", tooltip)
+      .children(
+        icon === "pencil"
+          ? Icons.pencil(h, 14)
+          : icon === "trash"
+            ? Icons.trash(h, 14)
+            : CoreIcon(h, icon, 14),
+      );
+  return h.div
+    .key(card.id ?? "standard")
+    .attr("data-theme-library-card", card.id ?? "default")
+    .attr(
+      "title",
+      m(
+        modes.length > 1
+          ? msg("Use for both light and dark")
+          : modes[0] === "light"
+            ? msg("Use for light mode only")
+            : msg("Use for dark mode only"),
+      ),
+    )
+    .class(
+      "cursor-pointer overflow-hidden rounded-xl border border-border/70 bg-card/60 transition-colors hover:bg-accent/10",
+    )
+    .on("click", setTheme(pickTheme(state, card)))
+    .children(
+      h.div.class("flex min-h-16 items-center justify-center gap-2.5 px-3 pt-3").children(
+        modes.map((mode) => {
+          const picked = activeModes.includes(mode);
+          return h.button
+            .key(mode)
+            .attr("type", "button")
+            .attr(
+              "aria-label",
+              mode === "light"
+                ? m(msg("Use {label} light mode", { label }))
+                : m(msg("Use {label} dark mode", { label })),
+            )
+            .attr("aria-pressed", picked ? "true" : "false")
+            .attr(
+              "title",
+              m(mode === "light" ? msg("Use for light mode only") : msg("Use for dark mode only")),
+            )
+            .class(
+              "relative flex size-[68px] shrink-0 transform-gpu cursor-pointer items-center justify-center rounded-full p-1.5 outline-none transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-5 focus-visible:outline-foreground/60",
+              picked ? "hover:scale-100" : "",
+            )
+            .on("click", setTheme(pickHalf(state, card.id, mode)))
+            .children(
+              PreviewCircle(h, previewColors(card.theme, mode), mode),
+              picked
+                ? [
+                    h.span
+                      .key("ring")
+                      .attr("aria-hidden", "true")
+                      .class("pointer-events-none absolute inset-0 rounded-full")
+                      .style({ boxShadow: "inset 0 0 0 2px var(--ring)" }),
+                    h.span
+                      .key("badge")
+                      .attr("aria-hidden", "true")
+                      .class(
+                        "pointer-events-none absolute bottom-0.5 right-0.5 flex size-5 items-center justify-center rounded-full border border-border/70 bg-background text-foreground shadow-sm",
+                      )
+                      .children(mode === "light" ? Icons.sun(h, 12) : Icons.moon(h, 12)),
+                  ]
+                : null,
+            );
+        }),
+      ),
+      h.div.class("flex items-center gap-2 px-3 pt-2 pb-3").children(
+        h.div.class("min-w-0 flex-1").children(
+          h.button
+            .attr("type", "button")
+            .attr(
+              "aria-label",
+              activeModes.length > 0
+                ? m(msg("Use {label} theme, currently active", { label }))
+                : m(msg("Use {label} theme", { label })),
+            )
+            .attr("aria-pressed", activeModes.length > 0 ? "true" : "false")
+            .class(
+              "block max-w-full min-w-0 cursor-pointer truncate rounded-sm text-left text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card focus-visible:ring-inset",
+            )
+            .on("click", setTheme(pickTheme(state, card)))
+            .children(card.theme?.collection?.label ?? label),
+        ),
+        h.div.class("flex shrink-0 items-center gap-1").children(
+          action(
+            "duplicate",
+            "ghost",
+            CoreFormMessage.PressedCreateTheme({ seedId: card.id }),
+            m(msg("Duplicate {label}", { label })),
+            m(msg("Duplicate theme")),
+            "copy",
+          ),
+          card.custom && card.theme
+            ? [
+                action(
+                  "edit",
+                  "ghost",
+                  CoreFormMessage.PressedEditTheme({ id: card.theme.id }),
+                  m(msg("Edit {label}", { label })),
+                  m(msg("Edit theme")),
+                  "pencil",
+                ),
+                action(
+                  "export",
+                  "ghost",
+                  CoreFormMessage.PressedCopy({
+                    text: serializeThemeFile(card.theme),
+                    label: msg("{label} as a theme file", { label }),
+                  }),
+                  m(msg("Export {label}", { label })),
+                  m(msg("Copy theme file")),
+                  "fileJson",
+                ),
+                action(
+                  "remove",
+                  "ghost-destructive",
+                  CoreFormMessage.PressedRemoveTheme({ id: card.theme.id }),
+                  m(msg("Remove {label}", { label })),
+                  m(msg("Remove theme")),
+                  "trash",
+                ),
+              ]
+            : null,
+        ),
+      ),
+    );
+}
+
+function ThemeImportDialog(
+  h: CoreFormH,
+  m: MFunctionType,
+  dialog: Extract<CoreThemeDialog, { _tag: "Import" }>,
+  installedCollections: ReadonlyArray<string>,
+) {
+  return Dialog.Root(h, {
+    key: "theme-import",
+    props: { open: true },
+    onEmit: Dialog.events(h, { onClose: () => CoreFormMessage.ClosedThemeDialog() }),
+    view: (parts) =>
+      Dialog.Content(h, parts, {
+        size: "3xl",
+        resolve: m,
+        children: [
+          Dialog.Header(h).children(Dialog.Title(h, parts).children(m(msg("Add a theme")))),
+          Dialog.Panel(h).children(
+            ThemeSearch(h, {
+              props: { installedCollections },
+              onEmit: {
+                InstalledCollection: ({ collectionId, themes }) =>
+                  CoreFormMessage.InstalledThemeCollection({ collectionId, themes }),
+              },
+            }),
+            h.div
+              .attr("aria-hidden", "true")
+              .class("flex items-center gap-3")
+              .children(
+                h.div.class("h-px flex-1 bg-border"),
+                h.span
+                  .class("text-2xs tracking-wider text-muted-foreground uppercase")
+                  .children(m(msg("or import a file"))),
+                h.div.class("h-px flex-1 bg-border"),
+              ),
+            h.div.class("space-y-4").children(
+              h.div
+                .class(
+                  "flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed px-3 py-3 transition-colors",
+                  dialog.dropActive ? "border-ring bg-accent/20" : "border-border/80 bg-muted/20",
+                )
+                .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
+                .on("drop", ({ files }) => {
+                  const file = files[0];
+                  return file
+                    ? CoreFormMessage.ChoseThemeFile({ file })
+                    : CoreFormMessage.ChangedThemeDrop({ active: false });
+                })
+                .on("dragenter", CoreFormMessage.ChangedThemeDrop({ active: true }))
+                .on("dragleave", CoreFormMessage.ChangedThemeDrop({ active: false }))
+                .children(
+                  h.div
+                    .class("min-w-0")
+                    .children(
+                      h.p.class("text-sm font-medium").children(m(msg("Theme file"))),
+                      h.p
+                        .class("truncate text-xs text-muted-foreground")
+                        .children(dialog.fileName ?? m(msg("Drop T3 Code or VS Code .json files"))),
+                    ),
+                  h.label
+                    .class(buttonClass({ variant: "outline", size: "sm" }), "cursor-pointer")
+                    .children(
+                      Icons.download(h, 14),
+                      m(msg("Choose files")),
+                      h.input
+                        .attr("type", "file")
+                        .attr("accept", ".json,application/json")
+                        .attr("aria-label", m(msg("Theme file")))
+                        .class("sr-only")
+                        .value("")
+                        .on("change", ({ files }) => {
+                          const file = files[0];
+                          return file ? CoreFormMessage.ChoseThemeFile({ file }) : undefined;
+                        }),
+                    ),
+                ),
+              h.div.class("space-y-2").children(
+                h.label
+                  .attr("for", "theme-json-editor")
+                  .class("text-sm font-medium")
+                  .children(m(msg("Theme JSON"))),
+                ThemeJsonEditor(h, {
+                  id: "theme-json-editor",
+                  label: m(msg("Theme JSON")),
+                  placeholder:
+                    // oxlint-disable-next-line t3code/no-untranslated-copy -- a JSON example
+                    '{\n  "version": 1,\n  "name": "Aurora",\n  "appearance": "light",\n  "colors": { ... }\n}',
+                  value: dialog.text,
+                  onInput: (value) => CoreFormMessage.UpdatedThemeImportText({ value }),
+                }),
+              ),
+              h.div.class("flex flex-col-reverse gap-2 sm:flex-row sm:justify-end").children(
+                Button(h, {
+                  variant: "ghost",
+                  onPress: CoreFormMessage.ClosedThemeDialog(),
+                }).children(m(msg("Cancel"))),
+                Button(h, {
+                  disabled: dialog.text.trim().length === 0,
+                  onPress: CoreFormMessage.PressedInstallThemes(),
+                }).children(Icons.plus(h, 14), m(msg("Add theme"))),
+              ),
+            ),
+            dialog.error
+              ? Alert(h, { variant: "error" })
+                  .attr("aria-live", "polite")
+                  .children(resolveCopy(m, dialog.error))
+              : null,
+          ),
+        ],
+      }),
+  });
+}
+
+function ThemeEditorDialog(
+  h: CoreFormH,
+  m: MFunctionType,
+  dialog: Extract<CoreThemeDialog, { _tag: "Editor" }>,
+) {
+  const colors = { ...standardColors(dialog.appearance), ...dialog.colors } as ThemeColors;
+  return Dialog.Root(h, {
+    key: "theme-editor",
+    props: { open: true },
+    onEmit: Dialog.events(h, { onClose: () => CoreFormMessage.ClosedThemeDialog() }),
+    view: (parts) =>
+      Dialog.Content(h, parts, {
+        size: "lg",
+        children: [
+          Dialog.Header(h).children(
+            Dialog.Title(h, parts).children(
+              dialog.editingId ? m(msg("Edit theme")) : m(msg("Create theme")),
+            ),
+            Dialog.Description(h, parts).children(
+              m(msg("Pick the main colors. Every other color follows the standard palette.")),
+            ),
+          ),
+          Dialog.Panel(h).children(
+            h.div.class("flex flex-col gap-4").children(
+              h.div.class("flex flex-wrap items-end gap-3").children(
+                h.label.class("flex min-w-48 flex-1 flex-col gap-1.5 text-xs font-medium").children(
+                  m(msg("Name", { $context: "theme name field" })),
+                  Input(h, {
+                    value: dialog.name,
+                    size: "sm",
+                    onUpdate: (value) => CoreFormMessage.UpdatedThemeEditorName({ value }),
+                  })
+                    .attr("aria-label", m(msg("Theme name")))
+                    .attr("maxlength", "48"),
+                ),
+                h.label.class("flex flex-col gap-1.5 text-xs font-medium").children(
+                  m(msg("Appearance", { $context: "theme appearance field" })),
+                  CoreSelect(h, {
+                    label: m(msg("Theme appearance")),
+                    value: dialog.appearance,
+                    options: [
+                      { value: "light", label: m(msg("Light")) },
+                      { value: "dark", label: m(msg("Dark")) },
+                    ],
+                    onChange: (appearance) =>
+                      CoreFormMessage.SelectedThemeEditorAppearance({ appearance }),
+                    width: "w-32",
+                  }),
+                ),
+              ),
+              ThemeWireframe(h, [{ colors }]),
+              h.div.class("grid gap-2 sm:grid-cols-2").children(
+                EDITABLE_THEME_ROLES.map(([role, label]) =>
+                  h.label
+                    .key(role)
+                    .class("flex items-center gap-2 text-xs text-foreground")
+                    .children(
+                      h.input
+                        .attr("type", "color")
+                        .attr("aria-label", m(msg("{label} color", { label: m(label) })))
+                        .class(
+                          "size-7 shrink-0 cursor-pointer rounded border border-input bg-transparent",
+                        )
+                        .value(hexForColorInput(colors[role]))
+                        .on("input", ({ value }) =>
+                          CoreFormMessage.UpdatedThemeEditorColor({ role, value }),
+                        ),
+                      h.span.class("min-w-0 flex-1 truncate").children(m(label)),
+                      h.code.class("text-[11px] text-muted-foreground").children(colors[role]),
+                    ),
+                ),
+              ),
+              dialog.error
+                ? Alert(h, { variant: "error", size: "sm" }).children(resolveCopy(m, dialog.error))
+                : null,
+            ),
+          ),
+          Dialog.Footer(h).children(
+            Button(h, {
+              variant: "outline",
+              size: "sm",
+              onPress: CoreFormMessage.ClosedThemeDialog(),
+            }).children(m(msg("Cancel"))),
+            Button(h, { size: "sm", onPress: CoreFormMessage.PressedSaveTheme() }).children(
+              m(msg("Save theme")),
+            ),
+          ),
+        ],
+      }),
+  });
+}
+
+function RemoveThemeDialog(h: CoreFormH, m: MFunctionType, label: string) {
+  return Dialog.AlertRoot(h, {
+    key: "theme-remove",
+    props: { open: true },
+    onEmit: Dialog.events(h, { onClose: () => CoreFormMessage.PressedCancelRemoveTheme() }),
+    view: (parts) =>
+      Dialog.Content(h, parts, {
+        size: "sm",
+        children: [
+          Dialog.Header(h).children(
+            Dialog.Title(h, parts).children(m(msg("Remove “{label}”?", { label }))),
+            Dialog.Description(h, parts).children(
+              m(msg("You can bring it back anytime by importing its JSON file.")),
+            ),
+          ),
+          Dialog.Footer(h).children(
+            Button(h, {
+              variant: "outline",
+              size: "sm",
+              onPress: CoreFormMessage.PressedCancelRemoveTheme(),
+            }).children(m(msg("Cancel"))),
+            Button(h, {
+              variant: "destructive",
+              size: "sm",
+              onPress: CoreFormMessage.PressedConfirmRemoveTheme(),
+            }).children(m(msg("Remove theme"))),
+          ),
+        ],
+      }),
+  });
+}
+
+function ThemeLibrary(h: CoreFormH, { m, model }: CoreFormContext) {
+  const state = model.theme;
+  if (state === null) {
+    return Settings.Note(h).children(m(msg("Loading themes…")));
+  }
+  const resolved = resolveCoreTheme(state, model.systemDark);
+  const lightColors = previewColors(findTheme(state, themeIdForMode(state, "light")), "light");
+  const darkColors = previewColors(findTheme(state, themeIdForMode(state, "dark")), "dark");
+  const cards: ReadonlyArray<ThemeCard> = [
+    { id: null, label: m(msg("T3 Code")), theme: null, custom: false },
+    ...themeDefinitions(state).map((theme) => ({
+      id: theme.id,
+      label: theme.label,
+      theme,
+      custom: state.customThemes.some((custom) => custom.id === theme.id),
+    })),
+  ];
+  const removing = state.customThemes.find((theme) => theme.id === model.removeThemeId);
+  return h.div
+    .attr("id", "theme")
+    .class("space-y-3")
+    .children(
+      h.h3
+        .attr("id", "color-scheme")
+        .class("flex min-h-7 items-center px-3 text-base font-semibold text-foreground sm:px-4")
+        .children(settingTitle("color-scheme", m)),
+      h.div
+        .attr("role", "group")
+        .attr("aria-label", m(msg("Appearance mode")))
+        .class("grid w-full grid-cols-3 gap-3")
+        .children(
+          (["system", "light", "dark"] as const).map((mode) => {
+            const active = state.appearanceMode === mode;
+            return h.button
+              .key(mode)
+              .attr("type", "button")
+              .attr("aria-pressed", active ? "true" : "false")
+              .attr("aria-label", m(MODE_ARIA[mode]))
+              .class(
+                "flex cursor-pointer flex-col items-stretch gap-1.5 rounded-xl border p-2 outline-none transition-colors focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-7 focus-visible:outline-foreground/60",
+                active
+                  ? "border-transparent bg-accent/30 ring-2 ring-ring ring-inset"
+                  : "border-border/70 bg-card/60 hover:bg-accent/10",
+              )
+              .on("click", setAppearanceMode(mode))
+              .children(
+                ThemeWireframe(
+                  h,
+                  mode === "system"
+                    ? [
+                        { colors: lightColors, clip: "left" },
+                        { colors: darkColors, clip: "right" },
+                      ]
+                    : [{ colors: mode === "light" ? lightColors : darkColors }],
+                ),
+                h.span
+                  .class(
+                    "flex items-center justify-center text-xs font-medium",
+                    active ? "text-foreground" : "text-muted-foreground",
+                  )
+                  .children(m(MODE_LABELS[mode])),
+              );
+          }),
+        ),
+      h.div
+        .class("flex min-h-8 flex-wrap items-center justify-between gap-3 px-3 pt-5 sm:px-4")
+        .children(
+          h.h3.class("text-base font-semibold text-foreground").children(settingTitle("theme", m)),
+          h.div.class("flex flex-wrap items-center justify-end gap-2").children(
+            Button(h, {
+              variant: "outline",
+              size: "xs",
+              onPress: CoreFormMessage.PressedCreateTheme({ seedId: resolved.themeId }),
+            }).children(CoreIcon(h, "paintbrush", 12), m(msg("Create theme"))),
+            Button(h, {
+              variant: "outline",
+              size: "xs",
+              onPress: CoreFormMessage.PressedImportTheme(),
+            }).children(Icons.plus(h, 12), m(msg("Add theme"))),
+          ),
+        ),
+      h.div
+        .class("grid w-full gap-2")
+        .style({ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 16rem), 1fr))" })
+        .children(cards.map((card) => ThemeCardView(h, m, state, card))),
+      model.themeDialog?._tag === "Import"
+        ? ThemeImportDialog(
+            h,
+            m,
+            model.themeDialog,
+            state.customThemes.flatMap((theme) => (theme.collection ? [theme.collection.id] : [])),
+          )
+        : null,
+      model.themeDialog?._tag === "Editor" ? ThemeEditorDialog(h, m, model.themeDialog) : null,
+      removing ? RemoveThemeDialog(h, m, removing.label) : null,
+    );
+}
+
+function sizeOptions(min: number, max: number) {
+  return Array.from({ length: max - min + 1 }, (_, index) => {
+    const value = String(min + index);
+    return { value, label: `${value} px` };
+  });
+}
+
+function FontRow<C extends View.Children<CoreFormMessage> = []>(
+  h: CoreFormH,
+  context: CoreFormContext,
+  options: {
+    readonly id: string;
+    readonly title?: string;
+    readonly description: string;
+    readonly resetLabel: string;
+    readonly family: FontFamilyKey;
+    /** Code, prompt and terminal rows refuse proportional fonts. */
+    readonly monospace: boolean;
+    readonly size: keyof Pick<
+      ClientSettings,
+      "fontSizeInterface" | "fontSizePrompt" | "fontSizeCode" | "fontSizeTerminal"
+    >;
+    readonly sizeLabel: string;
+    readonly min: number;
+    readonly max: number;
+    readonly isSize: (value: number) => boolean;
+    readonly placeholder: string;
+    readonly preview?: C;
+  },
+) {
+  const { m, client, model } = context;
+  const family = client[options.family];
+  const size = client[options.size];
+  const draftId = `font-${options.family}`;
+  const draft = model.drafts[draftId] ?? family;
+  const dirty = family !== DEFAULTS[options.family] || size !== DEFAULTS[options.size];
+  const problem = model.fontErrors[options.family];
+  return SettingsRow(h, {
+    m,
+    id: options.id,
+    ...(options.title ? { title: options.title } : {}),
+    children: options.preview ?? [],
+    description: problem
+      ? h.span.children(
+          options.description,
+          " ",
+          h.span.class("text-destructive").children(resolveCopy(m, problem)),
+        )
+      : options.description,
+    reset: dirty
+      ? {
+          label: options.resetLabel,
+          onPress: setClient({
+            [options.family]: DEFAULTS[options.family],
+            [options.size]: DEFAULTS[options.size],
+          }),
+        }
+      : null,
+    control: h.div.class("flex w-full items-center gap-2 sm:w-auto").children(
+      h.input
+        .attr("type", "text")
+        .attr(
+          "aria-label",
+          m(msg("{title} family", { title: options.title ?? settingTitle(options.id, m) })),
+        )
+        .attr("placeholder", options.placeholder)
+        .attr("spellcheck", "false")
+        .attr("aria-invalid", problem ? "true" : undefined)
+        .class(inputClass({ size: "sm" }), "min-w-0 flex-1 sm:w-44")
+        .style({ fontFamily: draft.trim() ? draft : "inherit" })
+        .value(draft)
+        .on("input", ({ value }) => CoreFormMessage.UpdatedDraft({ id: draftId, value }))
+        .on("change", ({ value }) =>
+          value.trim() !== family.trim() || problem
+            ? CoreFormMessage.CommittedFontFamily({
+                key: options.family,
+                value,
+                monospace: options.monospace,
+              })
+            : undefined,
+        ),
+      CoreSelect(h, {
+        value: String(size),
+        label: options.sizeLabel,
+        options: sizeOptions(options.min, options.max),
+        onChange: (value) => {
+          const next = Number(value);
+          return options.isSize(next) ? setClient({ [options.size]: next }) : undefined;
+        },
+        width: "w-24",
+      }),
+    ),
+  });
+}
+
+function TypographySection(h: CoreFormH, context: CoreFormContext) {
+  const { m } = context;
+  const { client, device, model } = context;
+  const advanced = device.typographyAdvanced;
+  const defaults = fontDefaultFamilies();
+  const theme = context.props.theme ?? "dark";
+  const terminal = (family: string, size: number) =>
+    TerminalFontPreview(h, m, { family, size, theme });
+  const sansLabel = defaults.sans ?? m(msg("System default"));
+  const monoLabel = defaults.code ?? m(msg("System monospace"));
+  const rows = advanced
+    ? [
+        FontRow(h, context, {
+          id: "interface-font",
+          description: m(msg("Everything outside code blocks and the terminal.")),
+          resetLabel: m(msg("Reset interface font to default")),
+          family: "fontFamilySans",
+          monospace: false,
+          size: "fontSizeInterface",
+          sizeLabel: m(msg("Interface font size")),
+          min: MIN_INTERFACE_FONT_SIZE,
+          max: MAX_INTERFACE_FONT_SIZE,
+          isSize: isInterfaceFontSize,
+          placeholder: sansLabel,
+        }),
+        FontRow(h, context, {
+          id: "prompt-font",
+          preview: [PromptFontPreview(h, m)],
+          description: m(msg("Only the box you write prompts in. Mono works well here.")),
+          resetLabel: m(msg("Reset prompt font to default")),
+          family: "fontFamilyComposer",
+          monospace: false,
+          size: "fontSizePrompt",
+          sizeLabel: m(msg("Prompt font size")),
+          min: MIN_PROMPT_FONT_SIZE,
+          max: MAX_PROMPT_FONT_SIZE,
+          isSize: isPromptFontSize,
+          placeholder: client.fontFamilySans.trim() || sansLabel,
+        }),
+        FontRow(h, context, {
+          id: "code-font",
+          preview: [CodeFontPreview(h, theme)],
+          description: m(msg("Code blocks, diffs, and file previews.")),
+          resetLabel: m(msg("Reset code font to default")),
+          family: "fontFamilyCode",
+          monospace: true,
+          size: "fontSizeCode",
+          sizeLabel: m(msg("Code font size")),
+          min: MIN_CODE_FONT_SIZE,
+          max: MAX_CODE_FONT_SIZE,
+          isSize: isCodeFontSize,
+          placeholder: monoLabel,
+        }),
+        FontRow(h, context, {
+          id: "terminal-font",
+          preview: [terminal(client.fontFamilyTerminal, client.fontSizeTerminal)],
+          description: m(msg("Terminal output, independent from code blocks and diffs.")),
+          resetLabel: m(msg("Reset terminal font to default")),
+          family: "fontFamilyTerminal",
+          monospace: true,
+          size: "fontSizeTerminal",
+          sizeLabel: m(msg("Terminal font size")),
+          min: MIN_TERMINAL_FONT_SIZE,
+          max: MAX_TERMINAL_FONT_SIZE,
+          isSize: isTerminalFontSize,
+          placeholder: monoLabel,
+        }),
+      ]
+    : [
+        FontRow(h, context, {
+          id: "interface-font",
+          preview: [PromptFontPreview(h, m)],
+          description: m(msg("Everything outside code blocks and the terminal.")),
+          resetLabel: m(msg("Reset interface font to default")),
+          family: "fontFamilySans",
+          monospace: false,
+          size: "fontSizeInterface",
+          sizeLabel: m(msg("Interface font size")),
+          min: MIN_INTERFACE_FONT_SIZE,
+          max: MAX_INTERFACE_FONT_SIZE,
+          isSize: isInterfaceFontSize,
+          placeholder: sansLabel,
+        }),
+        FontRow(h, context, {
+          id: "code-font",
+          preview: [
+            CodeFontPreview(h, theme),
+            terminal(client.fontFamilyCode, client.fontSizeCode),
+          ],
+          title: m(msg("Monospace font")),
+          description: m(msg("Code blocks, diffs, file previews, and the terminal.")),
+          resetLabel: m(msg("Reset monospace font to default")),
+          family: "fontFamilyCode",
+          monospace: true,
+          size: "fontSizeCode",
+          sizeLabel: m(msg("Code font size")),
+          min: MIN_CODE_FONT_SIZE,
+          max: MAX_CODE_FONT_SIZE,
+          isSize: isCodeFontSize,
+          placeholder: monoLabel,
+        }),
+      ];
+  return Settings.Section(h, {
+    id: "typography",
+    title: m(msg("Typography")),
+    children: [
+      ...rows,
+      SettingsRow(h, {
+        m,
+        id: "word-wrap",
+        description: m(msg("Wrap long lines in code blocks, diffs, and file previews by default.")),
+        reset:
+          client.wordWrap !== DEFAULTS.wordWrap
+            ? {
+                label: m(msg("Reset word wrapping to default")),
+                onPress: setClient({ wordWrap: DEFAULTS.wordWrap }),
+              }
+            : null,
+        control: Switch(h, {
+          checked: client.wordWrap,
+          label: m(msg("Wrap code, diffs, and file previews by default")),
+          onToggle: setClient({ wordWrap: !client.wordWrap }),
+        }),
+      }),
+      Settings.AdvancedFold(h, {
+        open: model.open["typography-advanced"] === true,
+        onToggle: toggleFold("typography-advanced"),
+        children: [
+          SettingsRow(h, {
+            m,
+            id: "separate-fonts",
+            description: m(
+              msg(
+                "Set the prompt, code, and terminal fonts separately instead of one monospace font.",
+              ),
+            ),
+            control: Switch(h, {
+              checked: advanced,
+              label: m(msg("Separate fonts")),
+              onToggle: setDevice({ typographyAdvanced: !advanced }),
+            }),
+          }),
+          isMacPlatform(navigator.platform)
+            ? SettingsRow(h, {
+                m,
+                id: "font-smoothing",
+                title: m(msg("Font smoothing")),
+                description: m(
+                  msg("Use thinner grayscale text smoothing instead of the macOS default."),
+                ),
+                reset:
+                  client.fontSmoothing !== DEFAULTS.fontSmoothing
+                    ? {
+                        label: m(msg("Reset font smoothing to default")),
+                        onPress: setClient({ fontSmoothing: DEFAULTS.fontSmoothing }),
+                      }
+                    : null,
+                control: Switch(h, {
+                  checked: client.fontSmoothing,
+                  label: m(msg("Font smoothing")),
+                  onToggle: setClient({ fontSmoothing: !client.fontSmoothing }),
+                }),
+              })
+            : null,
+        ],
+      }),
+    ],
+  });
+}
+
+function ThreadDetailsRow(h: CoreFormH, { m, client, model }: CoreFormContext) {
+  const enabled = THREAD_DETAILS_ITEMS.filter((item) => threadDetailsVisible(item, client)).length;
+  const isDefault = THREAD_DETAILS_ITEMS.every(
+    (item) => threadDetailsVisible(item, client) === item.defaultVisible,
+  );
+  const open = model.open["thread-details-items"] === true;
+  return SettingsRow(h, {
+    m,
+    id: "thread-details-items",
+    description: m(
+      msg("Choose what the thread details card shows. You can also right-click the card."),
+    ),
+    reset: isDefault
+      ? null
+      : {
+          label: m(msg("Reset thread details to default")),
+          onPress: setClient({ threadDetailsItems: {}, threadDetailsUsageEnabled: false }),
+        },
+    control: Button(h, {
+      variant: "outline",
+      size: "sm",
+      onPress: toggleFold("thread-details-items"),
+    })
+      .attr("aria-expanded", open ? "true" : "false")
+      .attr(
+        "aria-label",
+        m(
+          msg("Thread details: {enabled} of {total} on", {
+            enabled,
+            total: THREAD_DETAILS_ITEMS.length,
+          }),
+        ),
+      )
+      .class("w-full justify-between sm:w-40")
+      .children(
+        m(msg("{enabled} of {total} on", { enabled, total: THREAD_DETAILS_ITEMS.length })),
+        Icons.chevronDown(h, 12),
+      ),
+    children: open
+      ? [
+          h.div
+            .attr("role", "group")
+            .attr("aria-label", m(msg("Thread details items")))
+            .class("mb-2 grid gap-1 sm:grid-cols-2")
+            .children(
+              THREAD_DETAILS_ITEMS.map((item) => {
+                const visible = threadDetailsVisible(item, client);
+                return h.label
+                  .key(item.id)
+                  .class(
+                    "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs text-foreground hover:bg-accent",
+                  )
+                  .children(
+                    Checkbox(h, {
+                      key: item.id,
+                      checked: visible,
+                      label: m(item.label),
+                      onCheckedChange: (checked) =>
+                        setClient({
+                          threadDetailsItems: setThreadDetailsItem(client, item, checked),
+                        }),
+                    }),
+                    m(item.label),
+                  );
+              }),
+            ),
+        ]
+      : [],
+  });
+}
+
+function AppearanceSettingsView(h: CoreFormH, context: CoreFormContext) {
+  const { m } = context;
+  const { client, model } = context;
+  return [
+    Settings.Section(h, {
+      id: "appearance",
+      title: m(msg("Colors & themes")),
+      hideTitle: true,
+      plain: true,
+      children: [ThemeLibrary(h, context)],
+    }),
+    Settings.Section(h, {
+      id: "appearance-interface",
+      title: m(msg("Interface")),
+      children: [
+        SettingsRow(h, {
+          m,
+          id: "setting-appearance-contrast",
+          description: m(msg("Adjust the contrast of colors and borders across the interface.")),
+          reset:
+            client.appearanceContrast !== DEFAULTS.appearanceContrast
+              ? {
+                  label: m(msg("Reset contrast to default")),
+                  onPress: setClient({ appearanceContrast: DEFAULTS.appearanceContrast }),
+                }
+              : null,
+          control: Slider(h, {
+            id: "appearance-contrast",
+            label: m(msg("Contrast")),
+            value: client.appearanceContrast,
+            min: MIN_APPEARANCE_CONTRAST,
+            max: MAX_APPEARANCE_CONTRAST,
+            step: 5,
+            unit: "%",
+            onChange: (appearanceContrast) => setClient({ appearanceContrast }),
+          }),
+        }),
+        SettingsRow(h, {
+          m,
+          id: "setting-glass-opacity",
+          description: m(msg("Higher values make menus, dialogs, and the composer more solid.")),
+          reset:
+            client.glassOpacity !== DEFAULTS.glassOpacity
+              ? {
+                  label: m(msg("Reset glass opacity to default")),
+                  onPress: setClient({ glassOpacity: DEFAULTS.glassOpacity }),
+                }
+              : null,
+          control: Slider(h, {
+            id: "glass-opacity",
+            label: m(msg("Glass opacity")),
+            value: client.glassOpacity,
+            min: MIN_GLASS_OPACITY,
+            max: MAX_GLASS_OPACITY,
+            step: 5,
+            unit: "%",
+            onChange: (glassOpacity) => setClient({ glassOpacity }),
+          }),
+        }),
+        SettingsRow(h, {
+          m,
+          id: "chat-width",
+          description: m(msg("Set how wide messages and the composer can grow on large screens.")),
+          reset:
+            client.chatWidth !== DEFAULTS.chatWidth
+              ? {
+                  label: m(msg("Reset chat width to default")),
+                  onPress: setClient({ chatWidth: DEFAULTS.chatWidth }),
+                }
+              : null,
+          control: CoreSelect(h, {
+            value: client.chatWidth,
+            label: m(msg("Chat width")),
+            options: ChatWidth.literals.map((value) => ({
+              value,
+              label: m(CHAT_WIDTH_LABELS[value]),
+              menuLabel: menuLabelOf(m, value),
+            })),
+            onChange: (value) => (isChatWidth(value) ? setClient({ chatWidth: value }) : undefined),
+            width: "w-full sm:w-40",
+          }),
+        }),
+        SettingsRow(h, {
+          m,
+          id: "html-preview-width",
+          description: m(
+            msg("Let HTML previews in a chat grow wider than its messages, which stay centered."),
+          ),
+          reset:
+            client.htmlPreviewWidth !== DEFAULTS.htmlPreviewWidth
+              ? {
+                  label: m(msg("Reset HTML preview width to default")),
+                  onPress: setClient({ htmlPreviewWidth: DEFAULTS.htmlPreviewWidth }),
+                }
+              : null,
+          control: CoreSelect(h, {
+            value: client.htmlPreviewWidth,
+            label: m(msg("HTML preview width")),
+            options: HtmlPreviewWidth.literals.map((value) => ({
+              value,
+              label: m(HTML_PREVIEW_WIDTH_LABELS[value]),
+              menuLabel: menuLabelOf(m, value),
+            })),
+            onChange: (value) =>
+              isHtmlPreviewWidth(value) ? setClient({ htmlPreviewWidth: value }) : undefined,
+            width: "w-full sm:w-40",
+          }),
+        }),
+        ThreadDetailsRow(h, context),
+        SettingsRow(h, {
+          m,
+          id: "effort-display",
+          description: m(
+            msg("Show reasoning effort in the composer as its name, such as High, or as bars."),
+          ),
+          reset:
+            client.effortDisplay !== DEFAULTS.effortDisplay
+              ? {
+                  label: m(msg("Reset effort display to default")),
+                  onPress: setClient({ effortDisplay: DEFAULTS.effortDisplay }),
+                }
+              : null,
+          control: CoreSelect(h, {
+            value: client.effortDisplay,
+            label: m(msg("Effort display")),
+            options: EffortDisplay.literals.map((value) => ({
+              value,
+              label: m(EFFORT_DISPLAY_LABELS[value]),
+              menuLabel: menuLabelOf(m, value),
+            })),
+            onChange: (value) =>
+              isEffortDisplay(value) ? setClient({ effortDisplay: value }) : undefined,
+            width: "w-full sm:w-40",
+          }),
+        }),
+        SettingsRow(h, {
+          m,
+          id: "math-rendering",
+          description: m(
+            msg(
+              "Typeset LaTeX math, such as $x^2$ or \\[x^2\\], in messages and Markdown previews. The composer keeps TeX source editable.",
+            ),
+          ),
+          reset:
+            client.mathRenderingEnabled !== DEFAULTS.mathRenderingEnabled
+              ? {
+                  label: m(msg("Reset math rendering to default")),
+                  onPress: setClient({ mathRenderingEnabled: DEFAULTS.mathRenderingEnabled }),
+                }
+              : null,
+          control: Switch(h, {
+            checked: client.mathRenderingEnabled,
+            label: m(msg("Render math")),
+            onToggle: setClient({ mathRenderingEnabled: !client.mathRenderingEnabled }),
+          }),
+        }),
+        Settings.AdvancedFold(h, {
+          open: model.open["appearance-advanced"] === true,
+          onToggle: toggleFold("appearance-advanced"),
+          children: [
+            SettingsRow(h, {
+              m,
+              id: "panel-animations",
+              description: m(msg("Set how fast panels open and close.")),
+              reset:
+                client.panelAnimationDurationMs !== DEFAULTS.panelAnimationDurationMs
+                  ? {
+                      label: m(msg("Reset panel animations to default")),
+                      onPress: setClient({
+                        panelAnimationDurationMs: DEFAULTS.panelAnimationDurationMs,
+                      }),
+                    }
+                  : null,
+              control: Slider(h, {
+                id: "panel-animation-duration",
+                label: m(msg("Panel animation duration")),
+                value: client.panelAnimationDurationMs,
+                min: MIN_PANEL_ANIMATION_DURATION_MS,
+                max: MAX_PANEL_ANIMATION_DURATION_MS,
+                step: 25,
+                unit: " ms",
+                onChange: (panelAnimationDurationMs) => setClient({ panelAnimationDurationMs }),
+              }),
+            }),
+            SettingsRow(h, {
+              m,
+              id: "environment-identification",
+              description: m(msg("Show Dev or Nightly artwork in the sidebar header.")),
+              reset:
+                client.environmentIdentificationMode !== DEFAULTS.environmentIdentificationMode
+                  ? {
+                      label: m(msg("Reset environment identification to default")),
+                      onPress: setClient({
+                        environmentIdentificationMode: DEFAULTS.environmentIdentificationMode,
+                      }),
+                    }
+                  : null,
+              control: CoreSelect(h, {
+                value: client.environmentIdentificationMode,
+                label: m(msg("Environment identification")),
+                options: EnvironmentIdentificationMode.literals.map((value) => ({
+                  value,
+                  label: m(ENVIRONMENT_IDENTIFICATION_LABELS[value]),
+                })),
+                onChange: (value) =>
+                  isEnvironmentIdentificationMode(value)
+                    ? setClient({ environmentIdentificationMode: value })
+                    : undefined,
+                width: "w-full sm:w-40",
+              }),
+            }),
+            SettingsRow(h, {
+              m,
+              id: "composer-context",
+              description: m(
+                msg("Keep branch and worktree controls below the composer after a thread starts."),
+              ),
+              reset:
+                client.persistComposerContextStrip !== DEFAULTS.persistComposerContextStrip
+                  ? {
+                      label: m(msg("Reset composer context to default")),
+                      onPress: setClient({
+                        persistComposerContextStrip: DEFAULTS.persistComposerContextStrip,
+                      }),
+                    }
+                  : null,
+              control: Switch(h, {
+                checked: client.persistComposerContextStrip,
+                label: m(msg("Keep composer context visible in active threads")),
+                onToggle: setClient({
+                  persistComposerContextStrip: !client.persistComposerContextStrip,
+                }),
+              }),
+            }),
+          ],
+        }),
+      ],
+    }),
+    TypographySection(h, context),
+  ];
+}
+
+export const AppearanceSettings = makeCoreSettingsForm({
+  name: "AppearanceSettings",
+  server: false,
+  theme: true,
+  view: AppearanceSettingsView,
+});

@@ -1,0 +1,262 @@
+import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
+import { Locator, TestHost } from "@effect/ui/testing";
+import { Router } from "@effect/ui";
+import { assert, it } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import { IssuesView } from "./components/IssuesView.ts";
+import { ListIssues } from "./components/issue/issueList.ts";
+import {
+  ListPullRequestPartitions,
+  ListPullRequests,
+  RestoredPullRequestList,
+} from "./components/pullRequest/pullRequestListQueries.ts";
+import { PullRequestsView } from "./components/PullRequestsView.ts";
+import * as EnvironmentServices from "./services/EnvironmentServices.ts";
+import * as Layers from "./services/layers.ts";
+import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
+import * as SourceControlApi from "./services/SourceControlApi.ts";
+import * as T3Server from "./services/T3Server.ts";
+import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
+
+// Without a route the views keep their search locally, so the Router is never asked.
+// App provides the list queries app-wide, so a slow read outlives the page.
+const listQueries = Layer.mergeAll(
+  ListPullRequests.layer,
+  ListPullRequestPartitions.layer,
+  RestoredPullRequestList.layer,
+  ListIssues.layer,
+).pipe(Layer.provideMerge(SourceControlApi.layerMemory));
+
+const testLayer = Layer.mergeAll(
+  listQueries,
+  SettingsCoreApi.layerServerSettingsFromMemory.pipe(
+    Layer.provideMerge(SettingsCoreApi.layerMemory),
+  ),
+  TestHost.layer(),
+  Router.PatchSearch.toLayer(() => Effect.succeed("stale" as const)),
+);
+
+it.effect("pull requests: groups, filters, reviews, replies and merges", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(PullRequestsView, { theme: "dark" });
+
+    yield* play.expect(HtmlLocator.role("heading", { name: "Authored" })).toExist();
+    yield* play.expect(HtmlLocator.role("heading", { name: "Review requested" })).toExist();
+
+    // Nothing opens until a row is picked.
+    yield* play.expect(Locator.text("Looks super clean!")).toBeAbsent();
+    yield* play.click(HtmlLocator.role("button", { name: /^#142 / }));
+    yield* play.expect(Locator.text("Looks super clean!")).toExist();
+    yield* play.expect(Locator.text("Should this use the shared services layer?")).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Reply" }));
+    yield* play.type(HtmlLocator.label("Reply to conversation"), "Done, thanks");
+    yield* play.click(HtmlLocator.role("button", { name: "Reply" }));
+    yield* play.expect(Locator.text("Reply posted")).toExist();
+    yield* play.expect(Locator.text("Done, thanks")).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Resolve" }));
+    yield* play.expect(Locator.text("Conversation resolved")).toExist();
+
+    // The composer is a popover; its content sits in a dialog the test host never opens.
+    yield* play.click(HtmlLocator.role("button", { name: "Comment on pull request" }));
+    yield* play.click(
+      Locator.inside(Locator.attr("aria-label", "Composer mode"), Locator.text("Review")),
+    );
+    yield* play.change(Locator.attr("aria-label", "Review verdict"), "approve");
+    yield* play.click(Locator.text("Submit review"));
+    yield* play.expect(Locator.text("Pull request approved.")).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Squash and merge" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Confirm merge?" }));
+    yield* play.expect(Locator.text("Merge requested")).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Code" }));
+    yield* play.expect(Locator.text("apps/web-effect/src/routes.ts")).toExist();
+    // apps/web's single column: the file tree opens from the toolbar, beside the diff.
+    yield* play.click(HtmlLocator.role("button", { name: "Show file tree" }));
+    yield* play.expect(HtmlLocator.label("Pull request #142 files")).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Toggle right panel" }));
+    yield* play.expect(Locator.text("Merge requested")).toBeAbsent();
+
+    // Filters live in radio submenus, as in apps/web.
+    yield* play.click(HtmlLocator.role("button", { name: "Filters" }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Draft" }));
+    yield* play.click(HtmlLocator.role("menuitemradio", { name: "Drafts only" }));
+    yield* play.expect(Locator.text("fix(server): retry flaky provider handshakes")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: /^#142 / })).toBeAbsent();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("pull requests: reactions, replies, guide, checkout, keyboard and stacks", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(PullRequestsView, { theme: "dark" });
+    yield* play.click(HtmlLocator.role("button", { name: /^#142 / }));
+    yield* play.expect(Locator.text("Looks super clean!")).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Add reaction to theo's comment" }));
+    yield* play.click(HtmlLocator.role("button", { name: "React with heart" }));
+    yield* play.expect(Locator.text("Reaction added")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "heart, 1, you reacted" })).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Show 1 more reply" }));
+    yield* play.expect(Locator.text("It does, through AppServicesLive.")).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "More pull request actions" }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Ask a question" }));
+    yield* play.type(HtmlLocator.label("Question about this pull request"), "Why a layer?");
+    yield* play.click(HtmlLocator.role("button", { name: "Ask in a thread" }));
+    yield* play.expect(HtmlLocator.label("Question about this pull request")).toBeAbsent();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Check out" }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: "In a new worktree" }));
+    yield* play.expect(Locator.text("Checked out feat/effect-ui in its own worktree")).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Guide" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Write guide" }));
+    yield* play.expect(Locator.text("Wire the shared services layer")).toExist();
+
+    yield* play.fire(HtmlLocator.role("button", { name: /^#142 / }), "contextmenu", {
+      x: 10,
+      y: 10,
+    });
+    yield* play.expect(HtmlLocator.role("menuitem", { name: "Copy link" })).toExist();
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Copy link" }));
+
+    yield* play.keydown(HtmlLocator.role("listbox", { name: "Pull requests" }), "j");
+    yield* play.expect(Locator.text("pingdotgg/t3code#138")).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Stack 7, layer 2 of 2" }));
+    yield* play.expect(Locator.text("Stack #7")).toExist();
+    // The popup is a top-layer dialog the test host never opens, so roles inside it are hidden.
+    yield* play.click(Locator.attr("aria-label", "Open #142 from the stack"));
+    yield* play.expect(Locator.text("pingdotgg/t3code#142")).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("pull requests: the typed query filters the rows before the hosts answer", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(PullRequestsView, { theme: "dark" });
+    yield* play.expect(HtmlLocator.role("button", { name: /^#142 / })).toExist();
+    yield* play.type(HtmlLocator.label("Search pull requests"), "handshakes");
+    yield* play.expect(Locator.text("fix(server): retry flaky provider handshakes")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: /^#142 / })).toBeAbsent();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("issues: detail activity, state changes, labels and comments", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(IssuesView, { theme: "dark" });
+    yield* play.click(HtmlLocator.role("button", { name: /^#98 / }));
+
+    yield* play.expect(Locator.text("Wired up with `pierre-dark` and `pierre-light`!")).toExist();
+    yield* play.expect(Locator.text("added the markdown label")).toExist();
+    yield* play.expect(Locator.text("Closes this issue")).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Issue state, Open" }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Closed" }));
+    yield* play.expect(Locator.text("Moved to Closed")).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Change labels" }));
+    // The picker is a popover, so its rows are hidden from role queries in the test host.
+    yield* play.click(Locator.text("bug"));
+    yield* play.expect(Locator.text("Labels updated")).toExist();
+
+    yield* play.type(HtmlLocator.label("Add a comment"), "On it");
+    yield* play.click(HtmlLocator.role("button", { name: "Comment" }));
+    yield* play.expect(Locator.text("Comment posted")).toExist();
+    yield* play.expect(Locator.text("On it")).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Add reaction to the description" }));
+    yield* play.click(HtmlLocator.role("button", { name: "React with rocket" }));
+    yield* play.expect(Locator.text("Reaction added")).toExist();
+
+    // apps/web links the issue to a thread picked from the environment's threads.
+    yield* play.click(HtmlLocator.role("button", { name: "Link to thread" }));
+    yield* play.click(Locator.text("Document the markdown pipeline"));
+    yield* play.expect(Locator.text("Document the markdown pipeline")).toBeAbsent();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Toggle right panel" }));
+    yield* play.expect(Locator.text("Moved to Closed")).toBeAbsent();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+// Both memory hosts hold the same project id, with the same pull request and issue.
+const buildBox = EnvironmentId.make("build-box");
+const twoEnvironments = Layers.makeMemory([
+  Layers.PRIMARY_MEMORY_ENVIRONMENT,
+  {
+    environmentId: buildBox,
+    label: "Build box",
+    primary: false,
+    phase: "connected",
+    error: null,
+    address: "https://build-box.example",
+  },
+]).pipe(Layer.provideMerge(T3Server.makeMemory()));
+
+it.effect(
+  "a pull request or issue goes to the environment that listed it, not its project id's",
+  () =>
+    Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      // The build box's memory host lives as long as its services are held.
+      yield* Layer.build((yield* EnvironmentServices.EnvironmentServices).get(buildBox));
+      const remote = yield* api.listPullRequests({ state: "all", environmentId: buildBox });
+      const listed = remote.entries.find((entry) => entry.number === 142);
+      assert.strictEqual(listed?.environmentId, buildBox);
+      // The primary answers last for the shared project id, which a guess from it would follow.
+      yield* api.listPullRequests({ state: "all", environmentId: memoryEnvironmentId });
+      const ref = {
+        environmentId: buildBox,
+        projectId: listed!.projectId,
+        repository: listed!.repository,
+        number: 142,
+      };
+      yield* api.runPullRequestAction({ ...ref, action: "close" });
+      const states = (environmentId: EnvironmentId) =>
+        api
+          .listPullRequests({ state: "all", environmentId })
+          .pipe(
+            Effect.map((list) => list.entries.find((entry) => entry.number === 142)?.state ?? null),
+          );
+      assert.strictEqual(yield* states(buildBox), "closed");
+      assert.strictEqual(yield* states(memoryEnvironmentId), "open");
+
+      const issues = yield* api.listIssues({ state: "all", environmentId: buildBox });
+      const issue = issues.entries[0]!;
+      assert.strictEqual(issue.environmentId, buildBox);
+      yield* api.listIssues({ state: "all", environmentId: memoryEnvironmentId });
+      yield* api.setIssueState({ ...issue, state: "Closed" });
+      const issueState = (environmentId: EnvironmentId) =>
+        api
+          .listIssues({ state: "all", environmentId })
+          .pipe(Effect.map((list) => list.entries[0]?.state.category ?? null));
+      assert.strictEqual(yield* issueState(buildBox), "closed");
+      assert.strictEqual(yield* issueState(memoryEnvironmentId), "open");
+    }).pipe(Effect.scoped, Effect.provide(twoEnvironments)),
+);
+
+it.effect("pull requests: the author and label filters offer the loaded rows' values", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(PullRequestsView, { theme: "dark" });
+    yield* play.expect(HtmlLocator.role("button", { name: /^#142 / })).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Filters" }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Labels" }));
+    yield* play.click(HtmlLocator.role("menuitemcheckbox", { name: "bug" }));
+    yield* play.expect(Locator.text("fix(server): retry flaky provider handshakes")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: /^#142 / })).toBeAbsent();
+    yield* play.click(HtmlLocator.role("menuitemcheckbox", { name: "bug" }));
+    yield* play.expect(HtmlLocator.role("button", { name: /^#142 / })).toExist();
+
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Author" }));
+    yield* play.click(HtmlLocator.role("menuitemradio", { name: "theo" }));
+    yield* play.expect(Locator.text("fix(server): retry flaky provider handshakes")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: /^#142 / })).toBeAbsent();
+  }).pipe(Effect.provide(testLayer)),
+);

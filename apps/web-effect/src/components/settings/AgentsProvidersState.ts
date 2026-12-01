@@ -1,0 +1,199 @@
+import { UiSchema } from "@effect/ui";
+import { ProjectId, ProviderInstanceId, SecretProviderId } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+
+import { AgentsAuthState } from "./AgentsModel.ts";
+import { AgentsInstallState } from "./AgentsProvidersModel.ts";
+
+const Removal = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  kind: Schema.Literals(["delete", "reset"]),
+});
+
+const VariableDraft = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  name: Schema.String,
+  value: Schema.String,
+  sensitive: Schema.Boolean,
+});
+
+const CustomModelDraft = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  slug: Schema.String,
+  name: Schema.String,
+});
+
+export const SecretTarget = Schema.Literals(["config", "environment"]);
+export const ProjectOverrideValue = Schema.Literals(["inherit", "on", "off"]);
+
+export const ProvidersSettingsModel = Schema.Struct({
+  selectedInstanceId: Schema.NullOr(ProviderInstanceId),
+  refreshing: Schema.Boolean,
+  updating: Schema.Array(ProviderInstanceId),
+  error: Schema.NullOr(Schema.String),
+  notice: Schema.NullOr(Schema.String),
+  auth: Schema.Record(ProviderInstanceId, AgentsAuthState),
+  authPending: Schema.NullOr(ProviderInstanceId),
+  /** The instance whose sign-in updates stream in while a flow is open. */
+  authWatching: Schema.NullOr(ProviderInstanceId),
+  authMethod: Schema.Record(ProviderInstanceId, Schema.String),
+  /** Why the sign-in terminal of this instance stopped working. */
+  terminalError: Schema.Record(ProviderInstanceId, Schema.Literals(["load", "respond"])),
+  credentialValues: Schema.Record(ProviderInstanceId, Schema.Record(Schema.String, Schema.String)),
+  callbackUrl: Schema.Record(ProviderInstanceId, Schema.String),
+  install: Schema.Record(ProviderInstanceId, AgentsInstallState),
+  installWatching: Schema.NullOr(ProviderInstanceId),
+  adding: Schema.Boolean,
+  addDriver: Schema.String,
+  addLabel: Schema.String,
+  /** The add dialog's wizard step: provider, identity, config. */
+  addStep: Schema.Number,
+  addInstanceId: Schema.NullOr(Schema.String),
+  addShowMore: Schema.Boolean,
+  addAttempted: Schema.Boolean,
+  /** The new instance's accent color, "" for none. */
+  addAccentColor: Schema.String,
+  /** The new instance's Config step values, by settings field key. */
+  addConfig: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Boolean])),
+  /** An ACP Registry instance configured by hand instead of picked from search. */
+  addAcpMode: Schema.NullOr(Schema.Literals(["manual", "local"])),
+  /** The "Add ChatGPT account" step's name while it shows, else null. */
+  chatGptAccountName: Schema.NullOr(Schema.String),
+  /** The account's new Codex instance once created; the dialog then runs its sign-in. */
+  chatGptInstanceId: Schema.NullOr(ProviderInstanceId),
+  chatGptCreating: Schema.Boolean,
+  acpQuery: Schema.String,
+  acpPreparing: Schema.NullOr(Schema.String),
+  removal: Schema.NullOr(Removal),
+  /** Secret provider picked for a field before its reference is typed, keyed by field slot. */
+  secretSource: Schema.Record(Schema.String, Schema.NullOr(SecretProviderId)),
+  variableDraft: Schema.NullOr(VariableDraft),
+  customModelDraft: Schema.NullOr(CustomModelDraft),
+  modelFilter: Schema.String,
+  overrideProjectId: Schema.NullOr(ProjectId),
+  /** When the "Checked … ago" label was last brought up to date. */
+  nowMs: Schema.Number,
+});
+export type ProvidersSettingsModel = typeof ProvidersSettingsModel.Type;
+
+const Instance = { instanceId: ProviderInstanceId };
+const NullableError = { error: Schema.NullOr(Schema.String) };
+
+export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
+  PressedProvider: Instance,
+  ToggledProviderEnabled: { ...Instance, enabled: Schema.Boolean },
+  PressedRefresh: {},
+  CompletedRefresh: NullableError,
+  PressedUpdate: { ...Instance, driver: Schema.String },
+  CompletedUpdate: { ...Instance, ...NullableError },
+  ChangedDisplayName: { ...Instance, value: Schema.String },
+  ChangedAccentColor: { ...Instance, value: Schema.String },
+  PressedClearAccentColor: Instance,
+  ChangedRuntimeField: { ...Instance, key: Schema.String, value: Schema.String },
+  ToggledRuntimeField: { ...Instance, key: Schema.String, value: Schema.Boolean },
+  PressedClearRuntimeField: { ...Instance, key: Schema.String },
+  ChangedSecretSource: {
+    ...Instance,
+    target: SecretTarget,
+    key: Schema.String,
+    /** Null picks a typed value. */
+    providerId: Schema.NullOr(SecretProviderId),
+  },
+  ChangedSecretReference: {
+    ...Instance,
+    target: SecretTarget,
+    key: Schema.String,
+    value: Schema.String,
+  },
+  ChangedCommandArgument: { ...Instance, index: Schema.Number, value: Schema.String },
+  PressedAddCommandArgument: Instance,
+  PressedRemoveCommandArgument: { ...Instance, index: Schema.Number },
+  ChangedEnvironmentField: { ...Instance, name: Schema.String, value: Schema.String },
+  PressedClearEnvironmentField: { ...Instance, name: Schema.String },
+  ChangedVariableName: { ...Instance, index: Schema.Number, value: Schema.String },
+  ChangedVariableValue: { ...Instance, index: Schema.Number, value: Schema.String },
+  ToggledVariableSensitive: { ...Instance, index: Schema.Number },
+  PressedRemoveVariable: { ...Instance, index: Schema.Number },
+  PressedAddVariable: Instance,
+  ChangedNewVariableName: { value: Schema.String },
+  ChangedNewVariableValue: { value: Schema.String },
+  ToggledNewVariableSensitive: {},
+  PressedSaveNewVariable: {},
+  PressedCancelNewVariable: {},
+  CompletedMutation: NullableError,
+  PressedDelete: Instance,
+  PressedReset: Instance,
+  PressedConfirmRemoval: {},
+  PressedCancelRemoval: {},
+  CompletedUninstallAcp: NullableError,
+  ToggledModelHidden: { ...Instance, model: Schema.String, hidden: Schema.Boolean },
+  PressedSetAllModelsHidden: { ...Instance, hidden: Schema.Boolean },
+  ToggledModelFavorite: { ...Instance, model: Schema.String, favorite: Schema.Boolean },
+  PressedMoveModel: { ...Instance, model: Schema.String, direction: Schema.Literals([-1, 1]) },
+  ChangedModelFilter: { value: Schema.String },
+  PressedAddCustomModel: Instance,
+  ChangedCustomModelSlug: { value: Schema.String },
+  ChangedCustomModelName: { value: Schema.String },
+  PressedSaveCustomModel: {},
+  PressedCancelCustomModel: {},
+  PressedRemoveCustomModel: { ...Instance, slug: Schema.String },
+  CompletedSaveSettings: NullableError,
+  PressedSignIn: Instance,
+  PressedOpenSignIn: Instance,
+  PressedCancelSignIn: Instance,
+  PressedSignOut: Instance,
+  ChangedAuthMethod: { ...Instance, methodId: Schema.String },
+  PressedRemoveAuthMethod: { ...Instance, methodId: Schema.String },
+  FailedAuthTerminal: { ...Instance, reason: Schema.Literals(["load", "respond"]) },
+  ChangedCredentialValue: { ...Instance, name: Schema.String, value: Schema.String },
+  PressedSubmitCredentials: Instance,
+  ChangedCallbackUrl: { ...Instance, value: Schema.String },
+  PressedSubmitCallbackUrl: Instance,
+  CompletedProviderAuth: {
+    ...Instance,
+    state: Schema.NullOr(AgentsAuthState),
+    ...NullableError,
+  },
+  ReceivedAuthState: { state: AgentsAuthState },
+  PressedInstall: Instance,
+  PressedCancelInstall: Instance,
+  CompletedInstall: { ...Instance, state: Schema.NullOr(AgentsInstallState), ...NullableError },
+  ReceivedInstallState: { ...Instance, state: AgentsInstallState },
+  ChangedCodexSetupMode: { ...Instance, mode: Schema.String },
+  ChangedOverrideProject: { projectId: ProjectId },
+  ChangedProjectOverride: { ...Instance, value: ProjectOverrideValue },
+  PressedAddProvider: {},
+  PressedCancelAdd: {},
+  ChangedAddDriver: { driver: Schema.String },
+  ChangedAddLabel: { value: Schema.String },
+  ChangedAddInstanceId: { value: Schema.String },
+  ChangedAddStep: { step: Schema.Number },
+  ChangedAddAccentColor: { value: Schema.String },
+  PressedClearAddAccentColor: {},
+  ChangedAddConfigField: { key: Schema.String, value: Schema.String },
+  ToggledAddConfigField: { key: Schema.String, value: Schema.Boolean },
+  PressedAcpManual: {},
+  PressedAcpLocal: {},
+  PressedAcpSearchRegistry: {},
+  ToggledAddShowMore: {},
+  PressedContinueWithChatGpt: {},
+  ChangedChatGptAccountName: { value: Schema.String },
+  RequestedCreateChatGptAccount: {},
+  CreatedChatGptAccount: { instanceId: ProviderInstanceId, error: Schema.NullOr(Schema.String) },
+  PressedCreateProvider: {},
+  ChangedAcpQuery: { value: Schema.String },
+  PressedAddAcpAgent: {
+    agentId: Schema.String,
+    name: Schema.String,
+    icon: Schema.NullOr(Schema.String),
+  },
+  CompletedPrepareAcp: {
+    agentId: Schema.String,
+    name: Schema.String,
+    icon: Schema.NullOr(Schema.String),
+    ...NullableError,
+  },
+  DismissedBanner: {},
+  Ticked: { nowMs: Schema.Number },
+});
+export type ProvidersSettingsMessage = typeof ProvidersSettingsMessage.Type;

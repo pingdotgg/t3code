@@ -1,0 +1,149 @@
+import {
+  RuntimeRequestId,
+  CheckpointId,
+  CheckpointScopeId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
+import { UiSchema } from "@effect/ui";
+import { TimestampFormat } from "@t3tools/contracts/settings";
+import {
+  GuestMessageId,
+  ResolvedKeybindingsConfig,
+  ScopedProjectRef,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+
+import { UploadedAttachment } from "../../model.ts";
+import { ThreadSnapshot } from "./timeline.ts";
+
+const RuntimeMode = Schema.Literals(["full-access", "auto", "approval-required"]);
+
+export const ThreadViewMessage = UiSchema.TaggedEnum({
+  ReceivedSnapshot: { snapshot: ThreadSnapshot },
+  FailedStream: { message: Schema.String },
+  PressedRunScript: { command: Schema.String },
+  ToggledDetailsCard: {},
+  RequestedTitleMenu: { open: Schema.Boolean },
+  PickedThreadAction: { value: Schema.String },
+  OpenedTitleSubmenu: { menuItemId: Schema.NullOr(Schema.String) },
+  ConfirmedDeleteThread: {},
+  UpdatedCustomSnoozeAmount: { value: Schema.String },
+  SelectedCustomSnoozeUnit: { value: Schema.String },
+  SubmittedCustomSnooze: {},
+  CancelledCustomSnooze: {},
+  PressedNewThreadInProject: {},
+  PressedOpenProjectSettings: {},
+  ToggledFind: {},
+  RequestedFind: {},
+  UpdatedFindQuery: { value: Schema.String },
+  PressedFindNext: {},
+  PressedFindPrevious: {},
+  ScrolledTimeline: { firstRowId: Schema.NullOr(Schema.String) },
+  DismissedErrors: {},
+  SubmittedComposerPrompt: {
+    text: Schema.String,
+    attachments: Schema.optional(Schema.Array(UploadedAttachment)),
+  },
+  PressedImplementPlan: { markdown: Schema.String },
+  RequestedStopComposer: {},
+  SelectedComposerModel: { provider: ProviderInstanceId, model: Schema.String },
+  SelectedComposerInteractionMode: { interactionMode: Schema.Literals(["default", "plan"]) },
+  SelectedRuntimeMode: { runtimeMode: RuntimeMode },
+  PressedApprovalDecision: {
+    requestId: RuntimeRequestId,
+    decision: Schema.Literals(["accept", "acceptForSession", "decline"]),
+  },
+  SubmittedQuestionAnswers: {
+    requestId: RuntimeRequestId,
+    answers: Schema.Record(Schema.String, Schema.String),
+  },
+  DismissedQuestion: { requestId: RuntimeRequestId },
+  TickedClock: { now: Schema.Number },
+  ChangedTimestampFormat: { timestampFormat: TimestampFormat },
+  PressedForkFromRun: { runId: RunId },
+  SucceededForkFromRun: { threadId: ThreadId },
+  RequestedRewind: {
+    checkpointId: CheckpointId,
+    scopeId: CheckpointScopeId,
+    restoreFiles: Schema.Boolean,
+    text: Schema.String,
+  },
+  SucceededRewind: { text: Schema.String },
+  PressedLoadEarlier: {},
+  OpenedDeferredFold: { anchorIds: Schema.Array(TurnItemId) },
+  SelectedMinimapTurn: { rowId: Schema.String },
+  HoveredMinimapTurn: { rowId: Schema.NullOr(Schema.String) },
+  RequestedComposerInsert: { text: Schema.String },
+  RequestedComposerThreadMention: { threadId: ThreadId, title: Schema.String },
+  PressedSideChat: { threadId: ThreadId },
+  PressedOpenChanges: {},
+  HandledOpenChanges: {},
+  ForwardedPanelReopen: {},
+  ReceivedFavicon: { url: Schema.NullOr(Schema.String) },
+  ReceivedParentTitle: { title: Schema.String },
+  RequestedFloatPreview: { tabId: Schema.String },
+  ClosedFloatingPreview: {},
+  ExpandedFloatingPreview: {},
+  RequestedOpenFileInPanel: {
+    path: Schema.String,
+    line: Schema.Number,
+    requestId: Schema.String,
+    directory: Schema.optional(Schema.Boolean),
+  },
+  /** The right panel's pull request actions, which the app routes as the pull request page's. */
+  ForwardedLaunchThread: { project: ScopedProjectRef, prompt: Schema.String },
+  ForwardedOpenThread: { thread: ScopedThreadRef },
+  ForwardedCheckoutThread: {
+    project: ScopedProjectRef,
+    branch: Schema.String,
+    worktreePath: Schema.NullOr(Schema.String),
+    prompt: Schema.String,
+  },
+  /** The app asked for a right-panel surface (Linked items, Pull requests…). */
+  ReceivedSurfaceRequest: {},
+  PressedOpenThread: { threadId: ThreadId },
+  PressedCancelQueued: { runId: RunId },
+  PressedResolveGuestMessage: {
+    guestMessageId: GuestMessageId,
+    decision: Schema.Literals(["send", "dismiss"]),
+  },
+  PressedStopGuestShare: {},
+  PressedSendQueuedNow: { runId: RunId },
+  /** The composer's shortcuts: send the first queued message, edit the newest. */
+  PressedSendFirstQueued: {},
+  PressedEditNewestQueued: {},
+  ToggledShowAllQueued: {},
+  PressedEditQueued: { runId: RunId, text: Schema.String },
+  /** The composer's edit of a queued message (its `replaceRequest`) was sent or dropped. */
+  SubmittedQueuedEdit: { id: Schema.String, text: Schema.String },
+  CancelledQueuedEdit: {},
+  PressedResumeQueue: {},
+  ChangedScrollPosition: { atBottom: Schema.Boolean },
+  PressedScrollToBottom: {},
+  PressedStartRename: {},
+  UpdatedTitleDraft: { value: Schema.String },
+  SubmittedRename: {},
+  CancelledRename: {},
+  PressedToggleDiffPanel: {},
+  PressedToggleTerminal: {},
+  FailedAction: { message: Schema.String },
+  ReceivedKeybindings: { keybindings: ResolvedKeybindingsConfig },
+  /** `editor.openFavorite` (⌘O): the details card's Open-in button acts, as apps/web's does. */
+  PressedOpenFavoriteEditor: {},
+  /** The details card opened a server's preview: the right panel shows it. */
+  RequestedShowPreview: { tabId: Schema.String },
+  /** The server's match count for a find query, over history this client has not loaded. */
+  ReceivedFindTotal: { query: Schema.String, total: Schema.Number },
+  FailedFindSearch: { query: Schema.String },
+  /** A markdown link asked for its file in the editor, or selected in the file manager. */
+  RequestedOpenPath: {
+    path: Schema.String,
+    line: Schema.NullOr(Schema.Number),
+    reveal: Schema.Boolean,
+  },
+});
+export type ThreadViewMessage = typeof ThreadViewMessage.Type;

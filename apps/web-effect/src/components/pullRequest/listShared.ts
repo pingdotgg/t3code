@@ -1,0 +1,668 @@
+import { Command, Component, Mount } from "@effect/ui";
+import type { View } from "@effect/ui";
+import type { Html } from "@effect/ui/html";
+import * as Effect from "effect/Effect";
+import { msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import {
+  Bookmark,
+  Check,
+  ChevronDown,
+  ListFilter,
+  Maximize2,
+  Minimize2,
+  PanelRight,
+  Plus,
+} from "lucide";
+
+import {
+  Button,
+  Dialog,
+  Input,
+  LucideIcon,
+  Menu,
+  NativeSelect,
+  TabStrip,
+  Toggle,
+  Tooltip,
+  type LucideIconNode,
+  ContextMenu,
+} from "../../ui/index.ts";
+import { ResizeHandle } from "../panel/resize.ts";
+import { MUTED } from "./presentation.ts";
+
+/** A named set of list filters, kept in this browser like the web app's saved views. */
+export const savedViewSchema = <F extends Schema.Top>(filters: F) =>
+  Schema.Struct({ id: Schema.String, name: Schema.String, filters });
+
+export const SAVED_VIEW_NAME_MAX = 80;
+
+export const OpenExternal = Command.make(
+  "OpenExternal",
+  { args: { url: Schema.String } },
+  ({ url }) =>
+    Effect.sync(() => {
+      if (typeof window !== "undefined") window.open(url, "_blank", "noopener,noreferrer");
+      return Component.noop;
+    }),
+);
+
+/** The menu state a list keeps: which menu is open, and which filter submenu inside it. */
+export const ListMenuState = Schema.Struct({
+  open: Schema.NullOr(Schema.Literals(["filters", "views", "sort", "host"])),
+  submenu: Schema.NullOr(Schema.String),
+});
+export type ListMenuState = typeof ListMenuState.Type;
+
+export interface FilterOption {
+  readonly value: string;
+  readonly label: string;
+  readonly icon?: LucideIconNode | undefined;
+  /** An author's avatar in place of the icon; a null url shows the login's first letter. */
+  readonly avatar?: { readonly url: string | null } | undefined;
+  /** A label's color dot in place of the icon; null is the muted dot. */
+  readonly dot?: string | null | undefined;
+  /** Muted trailing text, such as a label's count. */
+  readonly detail?: string | undefined;
+}
+
+export interface FilterGroup {
+  readonly id: string;
+  readonly label: string;
+  readonly value: string;
+  readonly options: ReadonlyArray<FilterOption>;
+  readonly separatorBefore?: boolean | undefined;
+  /** Shown on the submenu trigger instead of the picked option. */
+  readonly icon?: LucideIconNode | undefined;
+  readonly summary?: string | undefined;
+  /** Options toggle on their own (checkbox items); `value` is ignored. */
+  readonly checked?: ReadonlyArray<string> | undefined;
+}
+
+const OptionIcon = <M>(h: Html.H<M>, icon: LucideIconNode | undefined) =>
+  icon === undefined
+    ? null
+    : h.span
+        .class("inline-flex shrink-0 text-muted-foreground")
+        .children(LucideIcon(h, icon, { size: 16 }));
+
+/** An option's leading mark (avatar, color dot or icon), its label and its trailing detail. */
+const OptionBody = <M>(h: Html.H<M>, option: FilterOption) => [
+  option.avatar !== undefined
+    ? option.avatar.url === null
+      ? h.span
+          .attr("aria-hidden", "true")
+          .class(
+            "flex size-4 shrink-0 items-center justify-center rounded-full bg-muted text-3xs font-medium text-muted-foreground",
+          )
+          .children([...option.label][0]?.toUpperCase() ?? "")
+      : h.img
+          .attr("aria-hidden", "true")
+          .attr("alt", "")
+          .attr("src", option.avatar.url)
+          .attr("loading", "lazy")
+          .class("size-4 shrink-0 rounded-full")
+    : option.dot !== undefined
+      ? h.span
+          .attr("aria-hidden", "true")
+          .class("size-2.5 shrink-0 rounded-full bg-muted-foreground")
+          .style(option.dot === null ? {} : { backgroundColor: option.dot })
+      : OptionIcon(h, option.icon),
+  h.span.class("min-w-0 flex-1 truncate").children(option.label),
+  option.detail === undefined
+    ? null
+    : h.span.class("shrink-0 text-xs text-muted-foreground tabular-nums").children(option.detail),
+];
+
+/**
+ * apps/web's Filters menu: an outline "Filters" button with the active count, and one radio
+ * submenu per filter showing its current value.
+ */
+export function FiltersMenu<M>(
+  h: Html.H<M>,
+  input: {
+    readonly key: string;
+    readonly state: ListMenuState;
+    readonly count: number;
+    readonly groups: ReadonlyArray<FilterGroup>;
+    readonly onOpen: M;
+    readonly onClose: M;
+    readonly onOpenSubmenu: (id: string) => M;
+    readonly onCloseSubmenu: M;
+    readonly onPick: (group: string, value: string) => M;
+    readonly m: MFunctionType;
+  },
+) {
+  const m = input.m;
+  return Menu.Root(h, {
+    key: input.key,
+    props: {
+      open: input.state.open === "filters",
+      items: input.groups.map((group) => ({ value: group.id, label: group.label })),
+      side: "bottom",
+      align: "end",
+    },
+    onEmit: Menu.events(h, { onOpen: () => input.onOpen, onClose: () => input.onClose }),
+    view: (menu) =>
+      h.div.class("contents").children(
+        Button(h, { variant: "outline", element: menu.trigger({ element: h.button }) }).children(
+          LucideIcon(h, ListFilter, { size: 16 }),
+          h.span.children(m(msg("Filters"))),
+          input.count > 0
+            ? h.span
+                .class("rounded-full bg-muted px-1.5 text-xs text-muted-foreground tabular-nums")
+                .children(String(input.count))
+            : null,
+        ),
+        Menu.Popup(h, menu).children(
+          input.groups.flatMap((group, index) => {
+            const current =
+              group.options.find((option) => option.value === group.value) ?? group.options[0];
+            return [
+              group.separatorBefore && index > 0
+                ? Menu.Separator(h, menu).key(`sep:${group.id}`)
+                : null,
+              Menu.Root(h, {
+                key: `${input.key}:${group.id}`,
+                props: {
+                  open: input.state.submenu === group.id,
+                  items: group.options.map((option) => ({
+                    value: option.value,
+                    label: option.label,
+                    checked:
+                      group.checked !== undefined
+                        ? group.checked.includes(option.value)
+                        : option.value === group.value,
+                  })),
+                  parentItem: group.id,
+                },
+                onEmit: Menu.events(h, {
+                  onOpen: () => input.onOpenSubmenu(group.id),
+                  onClose: () => input.onCloseSubmenu,
+                  onPick: (value) => input.onPick(group.id, value),
+                }),
+                view: (submenu) =>
+                  h.div.class("contents").children(
+                    Menu.SubmenuTrigger(h, menu, submenu, {
+                      value: group.id,
+                      onOpen: input.onOpenSubmenu(group.id),
+                    })
+                      .attr("aria-label", group.label)
+                      .children(
+                        OptionIcon(h, group.icon ?? current?.icon),
+                        h.span.class("flex-1").children(group.label),
+                        h.span
+                          .class("min-w-0 max-w-32 truncate text-xs text-muted-foreground")
+                          .children(group.summary ?? current?.label ?? ""),
+                        Menu.SubmenuChevron(h),
+                      ),
+                    Menu.Popup(h, submenu)
+                      .attr("aria-label", group.label)
+                      .children(
+                        group.checked !== undefined
+                          ? group.options.map((option) =>
+                              Menu.CheckboxItem(h, submenu, {
+                                value: option.value,
+                                closeOnClick: false,
+                              })
+                                .key(option.value)
+                                .attr("aria-label", option.label)
+                                .children(
+                                  h.span
+                                    .class("col-start-2 flex min-w-0 items-center gap-2")
+                                    .children(...OptionBody(h, option)),
+                                ),
+                            )
+                          : submenu.radioGroup(h.div).children(
+                              group.options.map((option) =>
+                                Menu.RadioItem(h, submenu, {
+                                  value: option.value,
+                                  closeOnClick: true,
+                                })
+                                  .key(option.value)
+                                  .attr("aria-label", option.label)
+                                  .children(
+                                    h.span
+                                      .class("flex min-w-0 items-center gap-2")
+                                      .children(...OptionBody(h, option)),
+                                  ),
+                              ),
+                            ),
+                      ),
+                  ),
+              }),
+            ];
+          }),
+        ),
+      ),
+  });
+}
+
+/** apps/web's PullRequestCompactFilterMenu (outlined): one radio list behind an outline button. */
+export function ChoiceMenu<M>(
+  h: Html.H<M>,
+  input: {
+    readonly key: string;
+    readonly open: boolean;
+    readonly label: string;
+    readonly triggerIcon?: LucideIconNode | undefined;
+    readonly triggerLabel?: string | undefined;
+    /** Show only the picked option's icon, as apps/web does once a host is chosen. */
+    readonly iconOnly?: boolean | undefined;
+    readonly value: string;
+    readonly options: ReadonlyArray<FilterOption>;
+    readonly onOpen: M;
+    readonly onClose: M;
+    readonly onPick: (value: string) => M;
+    readonly m: MFunctionType;
+  },
+) {
+  const current = input.options.find((option) => option.value === input.value) ?? input.options[0];
+  const value = current?.label ?? "";
+  return Menu.Root(h, {
+    key: input.key,
+    props: {
+      open: input.open,
+      items: input.options.map((option) => ({
+        value: option.value,
+        label: option.label,
+        checked: option.value === input.value,
+      })),
+      side: "bottom",
+      align: "start",
+    },
+    onEmit: Menu.events(h, {
+      onOpen: () => input.onOpen,
+      onClose: () => input.onClose,
+      onPick: input.onPick,
+    }),
+    view: (menu) =>
+      h.div.class("contents").children(
+        Tooltip.Trigger(h, {
+          key: `${input.key}:tip`,
+          label: input.m(msg("{label}: {value}", { label: input.label, value })),
+          disabled: input.iconOnly !== true,
+          render: (trigger) =>
+            Button(h, {
+              variant: "outline",
+              size: input.iconOnly === true ? "icon" : "default",
+              element: menu.trigger({ element: trigger(h.button) }),
+            })
+              .class("min-w-0")
+              .attr("aria-label", input.m(msg("{label}: {value}", { label: input.label, value })))
+              .children(
+                input.iconOnly === true
+                  ? LucideIcon(h, current?.icon ?? input.triggerIcon ?? ListFilter, { size: 16 })
+                  : input.triggerIcon !== undefined
+                    ? LucideIcon(h, input.triggerIcon, { size: 16 })
+                    : OptionIcon(h, current?.icon),
+                input.iconOnly === true
+                  ? null
+                  : h.span.class("truncate").children(input.triggerLabel ?? value),
+              ),
+        }),
+        Menu.Popup(h, menu)
+          .attr("aria-label", input.label)
+          .children(
+            menu.radioGroup(h.div).children(
+              input.options.map((option) =>
+                Menu.RadioItem(h, menu, { value: option.value, closeOnClick: true })
+                  .key(option.value)
+                  .attr("aria-label", option.label)
+                  .children(
+                    h.span
+                      .class("flex min-w-0 items-center gap-2")
+                      .children(
+                        OptionIcon(h, option.icon),
+                        h.span.class("min-w-0 flex-1 truncate").children(option.label),
+                      ),
+                  ),
+              ),
+            ),
+          ),
+      ),
+  });
+}
+
+const SAVE_VIEW = "__save__";
+const DELETE_VIEW = "__delete__";
+
+/** apps/web's saved-views menu: pick a view, save the current filters, or delete the picked one. */
+export function SavedViewsMenu<M>(
+  h: Html.H<M>,
+  input: {
+    readonly key: string;
+    readonly state: ListMenuState;
+    readonly views: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+    readonly activeId: string;
+    readonly onOpen: M;
+    readonly onClose: M;
+    readonly onPick: (id: string) => M;
+    readonly onStartNaming: M;
+    readonly onDelete: M;
+    readonly m: MFunctionType;
+  },
+) {
+  const m = input.m;
+  const active = input.views.find((view) => view.id === input.activeId);
+  const label = m(msg("Views", { $context: "saved filter views menu" }));
+  return Menu.Root(h, {
+    key: input.key,
+    props: {
+      open: input.state.open === "views",
+      items: [
+        ...input.views.map((view) => ({ value: view.id, label: view.name })),
+        { value: SAVE_VIEW, label: m(msg("Save current view…")) },
+        ...(active ? [{ value: DELETE_VIEW, label: m(msg("Delete view")) }] : []),
+      ],
+      side: "bottom",
+      align: "end",
+    },
+    onEmit: Menu.events(h, {
+      onOpen: () => input.onOpen,
+      onClose: () => input.onClose,
+      onPick: (value) =>
+        value === SAVE_VIEW
+          ? input.onStartNaming
+          : value === DELETE_VIEW
+            ? input.onDelete
+            : input.onPick(value),
+    }),
+    view: (menu) =>
+      h.div.class("contents").children(
+        Button(h, { variant: "outline", element: menu.trigger({ element: h.button }) })
+          .attr("aria-label", m(msg("Saved views")))
+          .children(
+            LucideIcon(h, Bookmark, { size: 16 }),
+            h.span.class("max-w-40 truncate").children(active?.name ?? label),
+            LucideIcon(h, ChevronDown, { size: 12 }),
+          ),
+        Menu.Popup(h, menu)
+          .attr("aria-label", m(msg("Saved views")))
+          .class("w-56")
+          .children(
+            input.views.map((view) =>
+              Menu.Item(h, menu, { value: view.id })
+                .key(view.id)
+                .attr("aria-label", view.name)
+                .children(
+                  LucideIcon(h, view.id === input.activeId ? Check : Bookmark, { size: 16 }),
+                  h.span.class("min-w-0 flex-1 truncate").children(view.name),
+                ),
+            ),
+            input.views.length > 0 ? Menu.Separator(h, menu) : null,
+            Menu.Item(h, menu, { value: SAVE_VIEW })
+              .attr("aria-label", m(msg("Save current view…")))
+              .children(LucideIcon(h, Plus, { size: 16 }), m(msg("Save current view…"))),
+            active
+              ? Menu.Item(h, menu, { value: DELETE_VIEW, variant: "destructive" })
+                  .attr("aria-label", m(msg("Delete view")))
+                  .children(m(msg("Delete view")))
+              : null,
+          ),
+      ),
+  });
+}
+
+/** The dialog that names the current filters as a saved view. */
+export function SaveViewDialog<M>(
+  h: Html.H<M>,
+  input: {
+    readonly list: "pullRequest" | "issue";
+    readonly name: string;
+    readonly onUpdateName: (value: string) => M;
+    readonly onSave: M;
+    readonly onCancel: M;
+    readonly m: MFunctionType;
+  },
+) {
+  const m = input.m;
+  return Dialog.Root(h, {
+    key: "save-view",
+    props: { open: true },
+    onEmit: Dialog.events(h, { onClose: () => input.onCancel }),
+    view: (dialog) =>
+      Dialog.Content(h, dialog, {
+        size: "sm",
+        children: [
+          Dialog.Header(h).children(
+            Dialog.Title(h, dialog).children(
+              m(
+                msg("{list, select, pullRequest {Save PR view} other {Save issue view}}", {
+                  list: input.list,
+                }),
+              ),
+            ),
+            Dialog.Description(h, dialog).children(
+              m(msg("Save your search, filters, and sort order on this device.")),
+            ),
+          ),
+          Dialog.Panel(h).children(
+            h.label.class("flex flex-col gap-1.5 text-sm font-medium").children(
+              m(msg("View name")),
+              Input(h, { value: input.name, onUpdate: input.onUpdateName })
+                .attr("aria-label", m(msg("Saved view name")))
+                .attr("maxlength", String(SAVED_VIEW_NAME_MAX))
+                .on("keydown", ({ key }) => (key === "Enter" ? input.onSave : undefined)),
+            ),
+          ),
+          Dialog.Footer(h).children(
+            Button(h, { variant: "ghost", onPress: input.onCancel }).children(m(msg("Cancel"))),
+            Button(h, {
+              variant: "default",
+              disabled: input.name.trim().length === 0,
+              onPress: input.onSave,
+            }).children(m(msg("Save"))),
+          ),
+        ],
+      }),
+  });
+}
+
+export interface RowMenuItem {
+  readonly value: string;
+  readonly label: string;
+  readonly separatorBefore?: boolean;
+}
+
+/** A context menu at the pointer for one list row. */
+export function RowContextMenu<M>(
+  h: Html.H<M>,
+  input: {
+    readonly key: string;
+    readonly label: string;
+    readonly x: number;
+    readonly y: number;
+    readonly items: ReadonlyArray<RowMenuItem>;
+    readonly onPick: (value: string) => M | undefined;
+    readonly onClose: () => M;
+  },
+) {
+  return Menu.Root(h, {
+    key: input.key,
+    props: {
+      open: true,
+      items: input.items.map((item) => ({ value: item.value, label: item.label })),
+      anchor: { x: input.x, y: input.y, width: 0, height: 0 },
+      sideOffset: 0,
+      side: "bottom",
+      align: "start",
+    },
+    onEmit: Menu.events(h, { onClose: input.onClose, onPick: (value) => input.onPick(value) }),
+    view: (menu) =>
+      ContextMenu.Popup(h, menu)
+        .attr("aria-label", input.label)
+        .class("w-52")
+        .children(
+          input.items.flatMap((item, index) => [
+            item.separatorBefore && index > 0
+              ? Menu.Separator(h, menu).key(`sep:${item.value}`)
+              : null,
+            Menu.Item(h, menu, { value: item.value })
+              .attr("aria-label", item.label)
+              .children(item.label),
+          ]),
+        ),
+  });
+}
+
+/** A labelled native select for a filter panel row. */
+export function FilterSelect<M, V extends string>(
+  h: Html.H<M>,
+  input: {
+    readonly label: string;
+    readonly value: V;
+    readonly options: ReadonlyArray<{ readonly value: V; readonly label: string }>;
+    readonly onChange: (value: V) => M;
+    readonly size?: "sm";
+  },
+) {
+  return h.div
+    .class(`flex items-center justify-between gap-2 text-[11px] ${MUTED}`)
+    .children(
+      h.span.attr("aria-hidden", "true").children(input.label),
+      NativeSelect(h, { ...input, size: "sm" }).class("w-44"),
+    );
+}
+
+/**
+ * apps/web's right-panel tab bar for a list page: the open item's tab, then Maximize and the
+ * panel toggle (which moves here from the list header while the panel is open).
+ */
+export function PanelTabStrip<M>(
+  h: Html.H<M>,
+  input: {
+    readonly id: string;
+    readonly title: string;
+    readonly icon: View.Input<M>;
+    readonly maximized: boolean;
+    readonly onClose: M;
+    readonly onToggleMaximized: M;
+    readonly onTogglePanel: M;
+    readonly m: MFunctionType;
+  },
+) {
+  const m = input.m;
+  const maximizeLabel = input.maximized ? m(msg("Restore panel size")) : m(msg("Maximize panel"));
+  return h.div.class("flex h-[52px] min-h-[52px] shrink-0 items-center gap-1 pr-3 pl-2").children(
+    h.div.class("min-w-0 flex-1").children(
+      TabStrip(h, {
+        label: m(msg("Panel tabs")),
+        tabs: [{ id: input.id, title: input.title, icon: input.icon, closable: true }],
+        activeId: input.id,
+        onSelect: () => undefined,
+        onClose: () => input.onClose,
+        variant: "panel",
+        resolve: m,
+      }),
+    ),
+    Toggle(h, {
+      pressed: input.maximized,
+      variant: "ghost",
+      size: "sm",
+      onPressedChange: () => input.onToggleMaximized,
+    })
+      .class("shrink-0")
+      .attr("aria-label", maximizeLabel)
+      .attr("title", maximizeLabel)
+      .children(LucideIcon(h, input.maximized ? Minimize2 : Maximize2, { size: 16 })),
+    PanelToggle(h, {
+      pressed: true,
+      disabled: false,
+      unavailableLabel: "",
+      onToggle: input.onTogglePanel,
+      m,
+    }),
+  );
+}
+
+/** apps/web's "Toggle right panel" control. */
+export function PanelToggle<M>(
+  h: Html.H<M>,
+  input: {
+    readonly pressed: boolean;
+    readonly disabled: boolean;
+    /** The hint while there is nothing to show, such as "Select a pull request first". */
+    readonly unavailableLabel: string;
+    readonly onToggle: M;
+    readonly m: MFunctionType;
+  },
+) {
+  const label = input.m(msg("Toggle right panel"));
+  return Toggle(h, {
+    pressed: input.pressed,
+    disabled: input.disabled,
+    variant: "ghost",
+    size: "sm",
+    onPressedChange: () => input.onToggle,
+  })
+    .class("shrink-0")
+    .attr("aria-label", label)
+    .attr("title", input.disabled ? input.unavailableLabel : label)
+    .children(LucideIcon(h, PanelRight, { size: 16 }));
+}
+
+const PANEL_MIN_WIDTH = 360;
+const PANEL_MAX_WIDTH = 2400;
+
+/**
+ * apps/web's inline right panel for a list page: half the window until the user drags its left
+ * edge, at most 70% of it, and the whole row while maximized.
+ */
+export function ListPanel<M, C extends View.Children<M>>(
+  h: Html.H<M>,
+  input: {
+    readonly label: string;
+    readonly width: number | null;
+    readonly maximized: boolean;
+    readonly onResize: (width: number) => M;
+    readonly m: MFunctionType;
+    readonly children: C;
+  },
+) {
+  return h.aside
+    .attr("aria-label", input.label)
+    .class(
+      "relative flex min-h-0 flex-col overflow-hidden bg-background",
+      input.maximized
+        ? "min-w-0 flex-1"
+        : "min-w-[360px] max-w-[70vw] shrink-0 border-l border-border",
+    )
+    .style({
+      width: input.maximized ? "auto" : input.width === null ? "50vw" : `${input.width}px`,
+    })
+    .children(
+      input.maximized
+        ? null
+        : ResizeHandle(h, {
+            edge: "left",
+            label: input.m(msg("Resize workspace panel")),
+            value: input.width ?? PANEL_MIN_WIDTH,
+            min: PANEL_MIN_WIDTH,
+            max: PANEL_MAX_WIDTH,
+            onResize: input.onResize,
+          }),
+      input.children,
+    );
+}
+
+/** Focuses the list's search field as it mounts (apps/web's autoFocus) and on each find shortcut. */
+export const FocusListSearch = Mount.makeStream(
+  "FocusListSearch",
+  { args: { request: Schema.Number } },
+  (node: HTMLElement, _args, changes) =>
+    changes.pipe(
+      Stream.mapEffect(() =>
+        Effect.sync(() => {
+          const input = node.querySelector("input");
+          input?.focus();
+          input?.select();
+        }),
+      ),
+      Stream.drain,
+      Stream.map(() => Component.noop),
+    ),
+);

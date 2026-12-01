@@ -1,0 +1,280 @@
+import { UiSchema } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import { openRouterIcon } from "@t3tools/client-runtime/provider-clients";
+import * as Schema from "effect/Schema";
+
+import { Mic, MicOff, Monitor } from "lucide";
+
+import { inputClass, LucideIcon, Select } from "../../ui/index.ts";
+import { RuntimeModeIcon } from "../composer/ComposerControls.ts";
+import { ProviderIcon } from "../composer/providerIcons.ts";
+import { isRuntimeModeValue } from "../composer/composerLogic.ts";
+import { Icons } from "../Icons.ts";
+
+// apps/web's settings selects: a Base UI Select whose popup aligns to the trigger's end and
+// does not cover it (`align="end" alignItemWithTrigger={false}`). The open state lives here so
+// each section only hears the picked value.
+
+const Choice = Schema.Struct({
+  value: Schema.String,
+  /** What the trigger shows once this choice is picked. */
+  label: Schema.String,
+  /** The list's own wording when it differs, as "Comfortable (default)" beside "Comfortable". */
+  menuLabel: Schema.optional(Schema.String),
+  description: Schema.optional(Schema.String),
+  /** The heading of the run of choices this one belongs to, as apps/web's `SelectGroupLabel`. */
+  group: Schema.optional(Schema.String),
+});
+type Choice = typeof Choice.Type;
+
+export const DataSelectProps = Schema.Struct({
+  label: Schema.String,
+  value: Schema.NullOr(Schema.String),
+  placeholder: Schema.optional(Schema.String),
+  choices: Schema.Array(Choice),
+  disabled: Schema.optional(Schema.Boolean),
+  width: Schema.optional(Schema.String),
+  /** Draws each choice's icon, as apps/web's permissions and transcription selects do. */
+  iconSet: Schema.optional(Schema.Literals(["runtime-mode", "voice-destination", "environment"])),
+});
+
+export const DataSelectMessage = UiSchema.TaggedEnum({
+  RequestedOpenSelect: {},
+  RequestedCloseSelect: {},
+  PickedSelectChoice: { value: Schema.String },
+});
+
+export const DataSelectEvents = UiSchema.TaggedEnum({ Picked: { value: Schema.String } });
+
+/** apps/web's "Transcribe with" icons: off, an environment, or a destination set elsewhere. */
+const choiceIcon = <M>(h: Html.H<M>, iconSet: "voice-destination" | "environment", value: string) =>
+  iconSet === "environment"
+    ? voiceDestinationIcon(h, "environment:")
+    : voiceDestinationIcon(h, value);
+
+const CLOUD_DRIVERS: Record<string, { driver: string; name: string }> = {
+  "cloud:openai": { driver: "codex", name: "OpenAI" },
+  "cloud:xai": { driver: "grok", name: "Grok" },
+};
+
+// apps/web's CloudSpeechLogo: OpenAI and Grok draw their provider marks, OpenRouter its own.
+const voiceDestinationIcon = <M>(h: Html.H<M>, value: string) => {
+  const cloud = CLOUD_DRIVERS[value];
+  if (cloud !== undefined) return ProviderIcon(h, { ...cloud, displayName: cloud.name, size: 16 });
+  if (value === "cloud:openrouter") {
+    return h
+      .el("svg")
+      .attrs({ viewBox: openRouterIcon.viewBox, width: "16", height: "16", "aria-hidden": "true" })
+      .attr("class", "size-4 shrink-0 fill-(--icon-light) dark:fill-(--icon-dark)")
+      .attr(
+        "style",
+        `--icon-light:${openRouterIcon.fill.light};--icon-dark:${openRouterIcon.fill.dark}`,
+      )
+      .children(
+        openRouterIcon.paths.map((path, index) =>
+          h.el("path").key(String(index)).attrs({ d: path.d }),
+        ),
+      );
+  }
+  return h.span.class("inline-flex shrink-0").children(
+    LucideIcon(h, value === "off" ? MicOff : value.startsWith("environment:") ? Monitor : Mic, {
+      size: 16,
+    }),
+  );
+};
+
+/** Consecutive choices that share a `group`, in order; ungrouped choices form their own runs. */
+function choiceRuns(choices: ReadonlyArray<Choice>) {
+  const runs: Array<{ group: string | undefined; choices: Array<Choice> }> = [];
+  for (const choice of choices) {
+    const last = runs.at(-1);
+    if (last !== undefined && last.group === choice.group) last.choices.push(choice);
+    else runs.push({ group: choice.group, choices: [choice] });
+  }
+  return runs;
+}
+
+export const DataSelectComponent = Html.component({
+  name: "DataSelect",
+  props: DataSelectProps,
+  model: Schema.Struct({ open: Schema.Boolean }),
+  message: DataSelectMessage,
+  events: DataSelectEvents,
+  restore: (model) => ({ ...model, open: false }),
+}).make({
+  init: () => ({ open: false }),
+  update: {
+    RequestedOpenSelect: ($) => $.evolve({ open: true }),
+    RequestedCloseSelect: ($) => $.evolve({ open: false }),
+    PickedSelectChoice: ($, { value }) =>
+      $.evolve({ open: false }).emit(DataSelectEvents.Picked({ value })),
+  },
+  view: (h, model) =>
+    Select.Root(h, {
+      props: {
+        open: model.open,
+        items: h.props.choices,
+        value: h.props.value,
+        disabled: h.props.disabled,
+        placeholder: h.props.placeholder,
+        align: "end",
+        alignItemWithTrigger: false,
+      },
+      onEmit: Select.events(h, {
+        onOpen: () => DataSelectMessage.RequestedOpenSelect(),
+        onClose: () => DataSelectMessage.RequestedCloseSelect(),
+        onPick: (value) => DataSelectMessage.PickedSelectChoice({ value }),
+      }),
+      view: (select) =>
+        h.div.class("contents").children(
+          h.props.iconSet !== "runtime-mode"
+            ? Select.Trigger(h, select, {
+                size: "sm",
+                width: h.props.width ?? "w-full sm:w-auto sm:min-w-40",
+                icon:
+                  h.props.iconSet !== undefined && h.props.value !== null
+                    ? choiceIcon(h, h.props.iconSet, h.props.value)
+                    : null,
+              }).attr("aria-label", h.props.label)
+            : select
+                .trigger(
+                  h.button.class(
+                    inputClass({ size: "sm" }),
+                    h.props.width ?? "w-full sm:w-auto sm:min-w-40",
+                    "inline-flex cursor-pointer items-center justify-between gap-2 text-left data-disabled:pointer-events-none data-popup-open:border-ring",
+                  ),
+                )
+                .attr("aria-label", h.props.label)
+                .children(
+                  h.props.value !== null && isRuntimeModeValue(h.props.value)
+                    ? h.span
+                        .class("inline-flex shrink-0 text-muted-foreground")
+                        .children(RuntimeModeIcon(h, h.props.value, 14))
+                    : null,
+                  select.value(h.span.class("min-w-0 flex-1 truncate")),
+                  select
+                    .icon(h.span.class("inline-flex shrink-0 opacity-70"))
+                    .children(Icons.chevronDown(h, 12)),
+                ),
+          Select.Content(h, select, {
+            children: choiceRuns(h.props.choices).map((run, runIndex) => {
+              const items = run.choices.map((choice) =>
+                h.props.iconSet === "voice-destination" || h.props.iconSet === "environment"
+                  ? select
+                      .item({
+                        element: h.div.class(
+                          "flex min-h-8 cursor-pointer select-none items-center gap-2 rounded-sm py-1 ps-2 pe-4 text-base text-foreground outline-none data-disabled:pointer-events-none data-disabled:opacity-64 data-highlighted:bg-accent data-highlighted:text-accent-foreground data-selected:bg-foreground/[0.08] sm:min-h-7 sm:text-sm",
+                        ),
+                        value: choice.value,
+                      })
+                      .key(choice.value)
+                      .children(
+                        choiceIcon(h, h.props.iconSet, choice.value),
+                        select
+                          .itemText(h.div.class("min-w-0 truncate"))
+                          .children(choice.menuLabel ?? choice.label),
+                      )
+                  : choice.description === undefined
+                    ? Select.Item(h, select, {
+                        value: choice.value,
+                        label: choice.menuLabel ?? choice.label,
+                      }).key(choice.value)
+                    : select
+                        .item({
+                          element: h.div.class(
+                            "flex min-h-8 min-w-64 cursor-pointer select-none items-center rounded-sm px-2 py-1 text-sm text-foreground outline-none data-disabled:pointer-events-none data-disabled:opacity-64 data-highlighted:bg-accent data-highlighted:text-accent-foreground data-selected:bg-foreground/[0.08]",
+                          ),
+                          value: choice.value,
+                        })
+                        .key(choice.value)
+                        .children(
+                          h.div
+                            .class("grid gap-0.5")
+                            .children(
+                              h.span
+                                .class("inline-flex items-center gap-1.5 font-medium")
+                                .children(
+                                  h.props.iconSet === "runtime-mode" &&
+                                    isRuntimeModeValue(choice.value)
+                                    ? h.span
+                                        .class("inline-flex shrink-0 text-muted-foreground")
+                                        .children(RuntimeModeIcon(h, choice.value, 14))
+                                    : null,
+                                  select
+                                    .itemText(h.div.class("min-w-0 truncate"))
+                                    .children(choice.menuLabel ?? choice.label),
+                                ),
+                              h.span
+                                .class("text-xs leading-4 text-muted-foreground")
+                                .children(choice.description),
+                            ),
+                        ),
+              );
+              return run.group === undefined
+                ? h.div.key(`run-${runIndex}`).class("contents").children(items)
+                : select
+                    .group({ element: h.div.attr("data-slot", "select-group"), group: run.group })
+                    .key(`group-${run.group}`)
+                    .children(
+                      select
+                        .groupLabel({
+                          element: h.div
+                            .attr("data-slot", "select-group-label")
+                            .class("px-2 py-1.5 text-xs font-medium text-muted-foreground"),
+                          group: run.group,
+                        })
+                        .children(run.group),
+                      items,
+                    );
+            }),
+          }),
+        ),
+    }),
+});
+
+/**
+ * A settings select whose value is one of `options`. Give it a `key` when a view has more than
+ * one; `onChange` hears only values from `options`.
+ */
+export const SettingsSelect = <M, V extends string>(
+  h: Html.H<M>,
+  options: {
+    readonly key: string;
+    readonly label: string;
+    readonly value: V | null;
+    readonly options: ReadonlyArray<{
+      readonly value: V;
+      readonly label: string;
+      readonly menuLabel?: string | undefined;
+      readonly description?: string | undefined;
+    }>;
+    readonly onChange: (value: V) => M | undefined;
+    readonly placeholder?: string | undefined;
+    readonly disabled?: boolean | undefined;
+    readonly width?: string | undefined;
+    readonly iconSet?: "runtime-mode" | "environment" | undefined;
+  },
+) =>
+  DataSelectComponent(h, {
+    key: options.key,
+    props: {
+      label: options.label,
+      value: options.value,
+      choices: options.options.map((option) => ({
+        value: option.value,
+        label: option.label,
+        ...(option.menuLabel === undefined ? {} : { menuLabel: option.menuLabel }),
+        ...(option.description === undefined ? {} : { description: option.description }),
+      })),
+      ...(options.iconSet === undefined ? {} : { iconSet: options.iconSet }),
+      ...(options.placeholder === undefined ? {} : { placeholder: options.placeholder }),
+      ...(options.disabled === undefined ? {} : { disabled: options.disabled }),
+      ...(options.width === undefined ? {} : { width: options.width }),
+    },
+    onEmit: {
+      Picked: ({ value }) => {
+        const picked = options.options.find((option) => option.value === value);
+        return picked === undefined ? undefined : options.onChange(picked.value);
+      },
+    },
+  });

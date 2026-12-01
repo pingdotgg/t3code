@@ -1,0 +1,337 @@
+import { msg } from "gt-i18n";
+import {
+  AgentFeedbackMode,
+  DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
+  MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
+  type ServerSettings,
+} from "@t3tools/contracts";
+
+import type { CoreServerState } from "./CoreSettingsDomain.ts";
+import {
+  CoreFormMessage,
+  makeCoreSettingsForm,
+  setClient,
+  setServer,
+  type CoreFormContext,
+  type CoreFormH,
+} from "./CoreSettingsForm.ts";
+import { InlineLinks, SettingsRow, CoreSelect } from "./CoreSettingsUi.ts";
+import { InheritanceBadge } from "./DataSettingInheritance.ts";
+import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
+import { Button, Settings, Switch, inputClass } from "../../ui/index.ts";
+
+// Port of apps/web/src/components/settings/LabsSettingsPanel.tsx. /settings/beta redirects here.
+
+const AGENT_FEEDBACK_MODE_LABELS: Record<AgentFeedbackMode, string> = {
+  off: msg("Off"),
+  "on-request": msg("When I ask"),
+  auto: msg("Automatic"),
+};
+
+const AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string> = {
+  off: msg("Agents send no feedback to the T3 team."),
+  "on-request": msg(
+    "When you ask, agents show you a short report about T3 Code and send it to the T3 team if you approve.",
+  ),
+  auto: msg(
+    "Agents also report T3 Code problems they hit on their own, such as a T3 tool that failed.",
+  ),
+};
+
+function SectionLink(h: CoreFormH, section: string, label: string) {
+  return h.button
+    .attr("type", "button")
+    .class("cursor-pointer underline underline-offset-2 [font:inherit]")
+    .on("click", CoreFormMessage.PressedOpenSection({ section }))
+    .children(label);
+}
+
+type BooleanServerKey =
+  | "guestSharingEnabled"
+  | "linkedEnvironmentsEnabled"
+  | "workflowsEnabled"
+  | "promptSuggestionsEnabled"
+  | "simlockDeviceHostsEnabled"
+  | "fastWorktreeCheckout";
+
+function ServerSwitch(
+  h: CoreFormH,
+  server: CoreServerState | null,
+  key: BooleanServerKey,
+  label: string,
+  savingServer: boolean,
+) {
+  const checked = server?.settings[key] === true;
+  return Switch(h, {
+    checked,
+    label,
+    disabled: server === null || savingServer,
+    onToggle: setServer({ [key]: !checked }),
+  });
+}
+
+function LabsSettingsView(h: CoreFormH, { m, client, server, model, props }: CoreFormContext) {
+  const settings = server?.settings ?? null;
+  const layers = (key: Exclude<keyof ServerSettings, "projectSettingsOverrides">) =>
+    InheritanceBadge(h, m, props, settings, key);
+  const kept = settings?.workflowSkippedRunsKept ?? DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT;
+  const keptDraft = model.drafts["workflow-skipped-runs"] ?? String(kept);
+  const unavailable = server === null;
+  return [
+    model.serverError
+      ? h.p
+          .class("px-3 text-xs text-muted-foreground sm:px-4")
+          .children(m(msg("Connect an environment to change its settings.")))
+      : null,
+    Settings.Section(h, {
+      id: "beta",
+      title: m(msg("Beta")),
+      children: [
+        SettingsRow(h, {
+          m,
+          id: "boring-sidebar",
+          description: m(
+            msg(
+              "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
+            ),
+          ),
+          control: Switch(h, {
+            checked: client.boringSidebarEnabled,
+            label: m(msg("Boring sidebar (group by project)")),
+            onToggle: setClient({ boringSidebarEnabled: !client.boringSidebarEnabled }),
+          }),
+          children: client.boringSidebarEnabled
+            ? [
+                h.div.class("mt-2 mb-2 border-l-2 border-border ps-3").children(
+                  SettingsRow(h, {
+                    m,
+                    id: "boring-sidebar-multiline",
+                    description: m(
+                      msg(
+                        "Show folder threads on two lines: the title, then the branch, pull request, and agent.",
+                      ),
+                    ),
+                    control: Switch(h, {
+                      checked: client.boringSidebarMultilineRows,
+                      label: m(msg("Two-line folder rows")),
+                      onToggle: setClient({
+                        boringSidebarMultilineRows: !client.boringSidebarMultilineRows,
+                      }),
+                    }),
+                  }),
+                ),
+              ]
+            : [],
+        }),
+        // Signed out of T3 Connect, the row offers to sign in instead of its switch.
+        model.cloudAuthStatus === "signed-out"
+          ? SettingsRow(h, {
+              m,
+              id: "guest-links",
+              description: m(
+                msg(
+                  "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T3 Connect to use guest links.",
+                ),
+              ),
+              control: Button(h, {
+                size: "sm",
+                variant: "outline",
+                onPress: CoreFormMessage.PressedCloudSignIn(),
+              }).children(m(msg("Sign in"))),
+            })
+          : SettingsRow(h, {
+              m,
+              id: "guest-links",
+              badge: layers("guestSharingEnabled"),
+              disabled: unavailable,
+              description: InlineLinks(
+                m,
+                msg(
+                  "Share a thread with a guest who watches it live in a browser and sends messages you approve. Needs T3 Connect: sign in and link this machine in {access}. Turning it off stops every guest link.",
+                ),
+                { access: SectionLink(h, "access", m(msg("Sharing & access"))) },
+              ),
+              control: ServerSwitch(
+                h,
+                server,
+                "guestSharingEnabled",
+                m(msg("Guest links")),
+                model.savingServer,
+              ),
+            }),
+        SettingsRow(h, {
+          m,
+          id: "linked-environments-beta",
+          badge: layers("linkedEnvironmentsEnabled"),
+          disabled: unavailable,
+          description: InlineLinks(
+            m,
+            msg(
+              "Let agents here work on your other machines, and theirs here. Turn it on for each machine, then link them in {connections}. While off, nothing new starts over a link; running tasks finish.",
+            ),
+            { connections: SectionLink(h, "connections", m(msg("Connections"))) },
+          ),
+          control: ServerSwitch(
+            h,
+            server,
+            "linkedEnvironmentsEnabled",
+            m(msg("Linked environments")),
+            model.savingServer,
+          ),
+        }),
+        SettingsRow(h, {
+          m,
+          id: "workflows-beta",
+          badge: layers("workflowsEnabled"),
+          disabled: unavailable,
+          description: m(
+            msg(
+              "Run multi-step workflows from files in the workflows folder of this server's T3 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
+            ),
+          ),
+          control: ServerSwitch(
+            h,
+            server,
+            "workflowsEnabled",
+            m(msg("Workflows")),
+            model.savingServer,
+          ),
+        }),
+        settings?.workflowsEnabled
+          ? SettingsRow(h, {
+              m,
+              id: "workflow-skipped-runs",
+              badge: layers("workflowSkippedRunsKept"),
+              description: m(
+                msg(
+                  "How many skipped runs each workflow keeps in its history. Older skipped runs are deleted; runs that did something are always kept.",
+                ),
+              ),
+              reset:
+                kept !== DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT
+                  ? {
+                      label: m(msg("Reset skipped runs kept to default")),
+                      onPress: setServer({
+                        workflowSkippedRunsKept: DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
+                      }),
+                    }
+                  : null,
+              control: h.input
+                .attr("type", "number")
+                .attr("min", "0")
+                .attr("max", String(MAX_WORKFLOW_SKIPPED_RUNS_KEPT))
+                .attr("aria-label", m(msg("Skipped runs kept")))
+                .class(inputClass({ size: "sm" }), "w-24!")
+                .value(keptDraft)
+                .on("input", ({ value }) =>
+                  CoreFormMessage.UpdatedDraft({ id: "workflow-skipped-runs", value }),
+                )
+                .on("change", ({ value }) => {
+                  const next = Number(value);
+                  return Number.isInteger(next) &&
+                    next >= 0 &&
+                    next <= MAX_WORKFLOW_SKIPPED_RUNS_KEPT &&
+                    next !== kept
+                    ? setServer({ workflowSkippedRunsKept: next })
+                    : undefined;
+                }),
+            })
+          : null,
+        SettingsRow(h, {
+          m,
+          id: "prompt-suggestions-beta",
+          badge: layers("promptSuggestionsEnabled"),
+          disabled: unavailable,
+          description: m(
+            msg(
+              "Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.",
+            ),
+          ),
+          control: ServerSwitch(
+            h,
+            server,
+            "promptSuggestionsEnabled",
+            m(msg("Suggest next prompt")),
+            model.savingServer,
+          ),
+        }),
+        SettingsRow(h, {
+          m,
+          id: "simlock-hosts",
+          badge: layers("simlockDeviceHostsEnabled"),
+          disabled: unavailable,
+          description: InlineLinks(
+            m,
+            msg(
+              "Let the Device panel lease simulators and emulators from your own {simlock} pool, added in {devices}. An alpha that may change or break. T3 Code never installs Simlock.",
+            ),
+            {
+              simlock: h.a
+                .attr("href", "https://incubator.callstack.com/simlock/")
+                .attr("target", "_blank")
+                .attr("rel", "noreferrer")
+                .class("underline underline-offset-2")
+                .children("Simlock"),
+              devices: SectionLink(h, "devices", m(msg("Devices"))),
+            },
+          ),
+          control: ServerSwitch(
+            h,
+            server,
+            "simlockDeviceHostsEnabled",
+            m(msg("Simlock device hosts")),
+            model.savingServer,
+          ),
+        }),
+        server?.fastWorktreeCheckout
+          ? SettingsRow(h, {
+              m,
+              id: "worktree-fast-checkout",
+              badge: layers("fastWorktreeCheckout"),
+              description: m(
+                msg(
+                  "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+                ),
+              ),
+              control: ServerSwitch(
+                h,
+                server,
+                "fastWorktreeCheckout",
+                m(msg("Fast worktree checkout")),
+                model.savingServer,
+              ),
+            })
+          : null,
+        server?.agentFeedback && settings
+          ? SettingsRow(h, {
+              m,
+              id: "agent-feedback",
+              badge: layers("agentFeedback"),
+              description: m(AGENT_FEEDBACK_MODE_DESCRIPTIONS[settings.agentFeedback.mode]),
+              control: CoreSelect(h, {
+                value: settings.agentFeedback.mode,
+                label: m(msg("Agent feedback")),
+                disabled: model.savingServer,
+                options: AgentFeedbackMode.literals.map((mode) => ({
+                  value: mode,
+                  label: m(AGENT_FEEDBACK_MODE_LABELS[mode]),
+                })),
+                onChange: (value) => {
+                  const mode = AgentFeedbackMode.literals.find((candidate) => candidate === value);
+                  return mode ? setServer({ agentFeedback: { mode } }) : undefined;
+                },
+                width: "w-full sm:w-40",
+              }),
+            })
+          : null,
+      ],
+    }),
+  ];
+}
+
+export const LabsSettings = makeCoreSettingsForm({
+  name: "LabsSettings",
+  server: true,
+  cloudAuth: hasCloudPublicConfig(),
+  view: LabsSettingsView,
+});

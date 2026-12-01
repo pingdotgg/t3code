@@ -1,0 +1,404 @@
+import { ThreadId } from "@t3tools/contracts";
+import { Router } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
+import { Locator, TestHost } from "@effect/ui/testing";
+import { it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
+
+import * as Schema from "effect/Schema";
+import type { ServerConfig as ServerConfigValue } from "@t3tools/contracts";
+
+import { DiffView, DiffViewProps } from "./components/DiffView.ts";
+import { TerminalDrawer, TerminalDrawerProps } from "./components/TerminalDrawer.ts";
+import { I18n } from "./i18n/I18n.ts";
+import { AppRoute } from "./routes.ts";
+import { Confirm, Toast } from "./ui/index.ts";
+import * as FilesApi from "./services/FilesApi.ts";
+import * as Layers from "./services/layers.ts";
+import * as ServerConfig from "./services/ServerConfig.ts";
+import * as T3Server from "./services/T3Server.ts";
+
+const rect = { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 };
+
+// TestHost has no element operations; the ref Commands (focus the find field) need one.
+const FakeHtmlHost = Layer.succeed(Html.Host, {
+  focus: () => {},
+  blur: () => {},
+  scrollIntoView: () => {},
+  measure: () => rect,
+  select: () => {},
+  requestSubmit: () => true,
+  showPicker: () => true,
+});
+
+const testLayer = Layer.mergeAll(
+  T3Server.makeMemory(),
+  Layers.layerMemory,
+  TestHost.layer(),
+  FakeHtmlHost,
+  // Side chat tabs hold a composer, which links to the threads it starts.
+  Router.memory({ routes: AppRoute, url: "/" }),
+);
+
+// Both components read the UI locale from the I18n owner App puts above them.
+const HostedDiffView = Html.component({
+  name: "HostedDiffView",
+  props: DiffViewProps,
+  model: Schema.Null,
+  message: Schema.Never,
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) =>
+    I18n(h, {
+      props: {},
+      // A side chat's composer posts its errors as toasts.
+      view: () => Toast.Provider(h, { children: [DiffView(h, { props: h.props })] }),
+    }),
+});
+
+const HostedTerminalDrawer = Html.component({
+  name: "HostedTerminalDrawer",
+  props: TerminalDrawerProps,
+  model: Schema.Null,
+  message: Schema.Never,
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) =>
+    I18n(h, {
+      props: {},
+      view: () => h.div.children(TerminalDrawer(h, { props: h.props }), Confirm.Host(h)),
+    }),
+});
+
+const panelProps = {
+  cwd: "/repo/codething-mvp",
+  files: [],
+  theme: "dark" as const,
+  threadId: ThreadId.make("thread-files"),
+  environmentId: memoryEnvironmentId,
+  turnCount: 2,
+};
+
+it.effect("browses workspace files, opens a file tab and finds in it", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedDiffView, panelProps);
+
+    // A thread's panel opens on apps/web's "Open a surface" launcher.
+    yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
+    yield* play.expect(HtmlLocator.role("treeitem", { name: "README.md" })).toExist();
+    yield* play.click(HtmlLocator.role("treeitem", { name: "src" }));
+    yield* play.click(HtmlLocator.role("treeitem", { name: "src/math.ts" }));
+
+    yield* play.expect(HtmlLocator.role("tab", { name: /math\.ts/ })).toExist();
+    yield* play.expect(Locator.text("export function clamp")).toExist();
+    // apps/web has no find button in the file header; Mod+F opens find.
+    yield* play.keydown(HtmlLocator.label("File contents"), "f", { meta: true });
+    yield* play.expect(HtmlLocator.role("button", { name: "Close find" })).toExist();
+    yield* play.type(HtmlLocator.label("Find text"), "return");
+    yield* play.expect(Locator.text("1 of 2")).toExist();
+    yield* play.keydown(HtmlLocator.label("Find text"), "Enter");
+    yield* play.expect(Locator.text("2 of 2")).toExist();
+
+    // The file tab takes the Files tab's place, with the tree beside it as apps/web's explorer.
+    yield* play.expect(HtmlLocator.role("tab", { name: "Files" })).toBeAbsent();
+    yield* play.type(HtmlLocator.label("Search codething-mvp files"), "usage");
+    yield* play
+      .expect(HtmlLocator.role("treeitem", { name: "apps/web-effect/src/components/UsageView.ts" }))
+      .toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Close math.ts" }));
+    yield* play.expect(HtmlLocator.role("tab", { name: /math\.ts/ })).toBeAbsent();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("reviews branch and uncommitted diffs with test files hidden", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedDiffView, panelProps);
+
+    yield* play.click(HtmlLocator.role("button", { name: /^Diff/ }));
+    yield* play
+      .expect(HtmlLocator.role("region", { name: "apps/web-effect/src/components/UsageView.ts" }))
+      .toExist();
+    yield* play.expect(HtmlLocator.role("region", { name: "src/math.test.ts" })).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Hide test files" }));
+    yield* play.expect(HtmlLocator.role("region", { name: "src/math.test.ts" })).toBeAbsent();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Diff scope: Changes" }));
+    yield* play.click(HtmlLocator.role("menuitemradio", { name: "Uncommitted" }));
+    yield* play.expect(HtmlLocator.role("region", { name: "src/math.ts" })).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Diff scope: Uncommitted" }));
+    yield* play.click(HtmlLocator.role("menuitemradio", { name: "Latest turn" }));
+    yield* play.expect(HtmlLocator.role("button", { name: "Diff scope: Latest turn" })).toExist();
+    yield* play.expect(HtmlLocator.role("region", { name: "src/math.ts" })).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Diff scope: Latest turn" }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Commits" }));
+    yield* play.click(HtmlLocator.role("menuitemradio", { name: /^Add usage view/ }));
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Diff scope: Add usage view" }))
+      .toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("keeps a requested test file shown while test files are hidden", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedDiffView, {
+      ...panelProps,
+      diffRevealRequest: { path: "src/math.test.ts", scope: "branch", requestId: "chip-1" },
+    });
+
+    // The request opens the Diff tab on the file; hiding test files in either state keeps it.
+    yield* play.expect(HtmlLocator.role("region", { name: "src/math.test.ts" })).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Hide test files" }));
+    yield* play.expect(HtmlLocator.role("region", { name: "src/math.test.ts" })).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Hide test files" }));
+    yield* play.expect(HtmlLocator.role("region", { name: "src/math.test.ts" })).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+// A branch too big to send whole lists its files and reads each patch when it's opened.
+const deferredFiles = Array.from({ length: 6 }, (_, index) => ({
+  path: `src/file${index}.ts`,
+  previousPath: null,
+  changeType: "modified",
+  additions: 1,
+  deletions: 0,
+  diffStr: "",
+  reviewChangeType: "change",
+}));
+const DeferredDiffFiles = Layer.effect(
+  FilesApi.FilesApi,
+  Effect.gen(function* () {
+    const api = yield* FilesApi.FilesApi;
+    return {
+      ...api,
+      getGitDiff: () =>
+        Effect.succeed({
+          files: deferredFiles,
+          truncated: false,
+          patchesDeferred: true,
+          fileStats: true,
+          baseRef: "main",
+          headRef: "feat/big",
+          mergeBase: null,
+          completionToken: null,
+        }),
+      getGitDiffFilePatch: ({ file }: { readonly file: { readonly path: string } }) =>
+        Effect.succeed({
+          diffStr: `diff --git a/${file.path} b/${file.path}\n--- a/${file.path}\n+++ b/${file.path}\n@@ -1 +1,2 @@\n x\n+patch of ${file.path}\n`,
+          truncated: false,
+        }),
+    };
+  }),
+);
+
+it.effect("loads a deferred branch file's patch when it is expanded", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedDiffView, panelProps);
+
+    yield* play.click(HtmlLocator.role("button", { name: /^Diff/ }));
+    yield* play.click(HtmlLocator.role("button", { name: "Expand src/file5.ts" }));
+    yield* play
+      .expect(HtmlLocator.role("region", { name: "src/file5.ts" }))
+      .toHaveText(/patch of src\/file5\.ts/);
+    yield* play.expect(HtmlLocator.role("button", { name: "Collapse src/file5.ts" })).toExist();
+  }).pipe(Effect.provide(DeferredDiffFiles.pipe(Layer.provideMerge(testLayer)))),
+);
+
+it.effect("shows the thread's tool-call edits as one patch per workspace file", () =>
+  Effect.gen(function* () {
+    // Thread snapshots carry tool-call edits without their patches, as two Replay turns do.
+    const edit = (id: string) => ({
+      id,
+      fileName: "/repo/codething-mvp/src/math.ts",
+      additions: 0,
+      deletions: 0,
+      diffStr: "",
+      oldStr: "",
+      newStr: "",
+      status: "completed",
+    });
+    const play = yield* HtmlPlay.make(HostedDiffView, {
+      ...panelProps,
+      files: [edit("edit-1"), edit("edit-2")],
+    });
+    yield* play.click(HtmlLocator.role("button", { name: /^Diff/ }));
+    yield* play.click(HtmlLocator.role("button", { name: "Diff scope: Changes" }));
+    yield* play.click(HtmlLocator.role("menuitemradio", { name: "Tool calls" }));
+
+    yield* play.expect(HtmlLocator.role("button", { name: "Diff scope: Tool calls" })).toExist();
+    yield* play.expect(HtmlLocator.role("region", { name: "src/math.ts" })).toHaveCount(1);
+    yield* play
+      .expect(HtmlLocator.role("region", { name: "/repo/codething-mvp/src/math.ts" }))
+      .toHaveCount(0);
+    yield* play.expect(Locator.text("No patch available for this file.")).toHaveCount(0);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+// TestHost runs no mounts, so these cover the drawer's tabs and panes, not the Ghostty canvas.
+it.effect("opens, switches and closes terminal tabs", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedTerminalDrawer, {
+      threadId: ThreadId.make("thread-term"),
+      cwd: "/repo",
+    });
+
+    yield* play.expect(HtmlLocator.role("group", { name: "Terminal 1 output" })).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: /^New Terminal( \(.*\))?$/ }));
+    yield* play.expect(HtmlLocator.role("tab", { name: "Terminal 2" })).toExist();
+    yield* play.expect(HtmlLocator.role("group", { name: "Terminal 2 output" })).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Close Terminal 2" }));
+    yield* play.expect(Locator.text('Close terminal "Terminal 2"?')).toExist();
+    yield* play.click(Locator.text("Confirm"));
+    yield* play.expect(HtmlLocator.role("tab", { name: "Terminal 2" })).toBeAbsent();
+    yield* play.expect(HtmlLocator.role("group", { name: "Terminal 1 output" })).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("edits and saves a workspace file, and previews images", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedDiffView, {
+      ...panelProps,
+      threadId: ThreadId.make("thread-edit"),
+    });
+
+    yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
+    yield* play.click(HtmlLocator.role("treeitem", { name: "README.md" }));
+    // As apps/web, Markdown opens as source until the rendered view is picked.
+    yield* play.expect(HtmlLocator.role("button", { name: "Show rendered markdown" })).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Edit file" }));
+    yield* play.type(HtmlLocator.label("File contents editor"), "# Renamed project\n");
+    yield* play.click(HtmlLocator.role("button", { name: "Save file" }));
+    yield* play.expect(Locator.text("Saved")).toExist();
+    yield* play.expect(Locator.text("# Renamed project")).toExist();
+
+    yield* play.click(HtmlLocator.role("treeitem", { name: "assets" }));
+    yield* play.click(HtmlLocator.role("treeitem", { name: "assets/logo.png" }));
+    yield* play.expect(HtmlLocator.role("img", { name: "assets/logo.png" })).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("splits the terminal into two panes and closes one", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedTerminalDrawer, {
+      threadId: ThreadId.make("thread-split"),
+      cwd: "/repo",
+    });
+
+    yield* play.click(
+      HtmlLocator.role("button", { name: /^Split Terminal Horizontally( \(.*\))?$/ }),
+    );
+    yield* play.expect(HtmlLocator.role("group", { name: "Terminal 1 output" })).toExist();
+    yield* play.expect(HtmlLocator.role("group", { name: "Terminal 2 output" })).toExist();
+    yield* play.expect(HtmlLocator.role("tab", { name: "Terminal 2" })).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Close Terminal 2" }));
+    yield* play.click(Locator.text("Confirm"));
+    yield* play.expect(HtmlLocator.role("group", { name: "Terminal 2 output" })).toBeAbsent();
+    yield* play
+      .expect(HtmlLocator.role("button", { name: /^Split Terminal Horizontally( \(.*\))?$/ }))
+      .toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("opens a discovered dev server in a browser tab and drives its chrome", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedDiffView, {
+      ...panelProps,
+      threadId: ThreadId.make("thread-browser"),
+    });
+
+    yield* play.click(HtmlLocator.role("button", { name: "Add panel surface" }));
+    yield* play.expect(HtmlLocator.role("menuitem", { name: /^Device/ })).toExist();
+    yield* play.click(HtmlLocator.role("menuitem", { name: /^Browser/ }));
+    yield* play.expect(Locator.text("Local servers")).toExist();
+    yield* play.click(HtmlLocator.role("listitem", { name: "localhost:5173" }));
+
+    yield* play.expect(HtmlLocator.role("tab", { name: "http://localhost:5173/" })).toExist();
+    yield* play.expect(Locator.text("Connecting...")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Preview menu" }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Show device toolbar" }));
+    yield* play.expect(HtmlLocator.role("toolbar", { name: "Browser device toolbar" })).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Close http://localhost:5173/" }));
+    yield* play.expect(HtmlLocator.role("tab", { name: "http://localhost:5173/" })).toBeAbsent();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("starts a side chat after the first message and closes it", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedDiffView, {
+      ...panelProps,
+      threadId: ThreadId.make("thread-side"),
+      sideChats: { hasMessages: false },
+    });
+    yield* play.click(HtmlLocator.role("button", { name: /^Side chat/ }));
+    yield* play.expect(HtmlLocator.role("tab", { name: /Side chat/ })).toBeAbsent();
+
+    const started = yield* HtmlPlay.make(HostedDiffView, {
+      ...panelProps,
+      threadId: ThreadId.make("thread-side-ready"),
+      sideChats: { hasMessages: true },
+    });
+    yield* started.click(HtmlLocator.role("button", { name: /^Files/ }));
+    yield* started.click(HtmlLocator.role("button", { name: "Add panel surface" }));
+    yield* started.click(HtmlLocator.role("menuitem", { name: /Side chat/ }));
+    yield* started.expect(HtmlLocator.role("tab", { name: /Side chat/ })).toExist();
+    yield* started.click(HtmlLocator.role("button", { name: "Close side chat" }));
+    yield* started.expect(HtmlLocator.role("tab", { name: /Side chat/ })).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        testLayer,
+        ServerConfig.makeMemory({
+          environment: { capabilities: { sideChats: true } },
+        } as unknown as ServerConfigValue),
+      ),
+    ),
+  ),
+);
+
+const patch = (path: string, repository: string) => ({
+  path: `${repository}/${path}`,
+  previousPath: null,
+  changeType: "modified",
+  additions: 1,
+  deletions: 1,
+  diffStr: `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-old\n+new\n`,
+  repository,
+});
+
+const multiRepositoryFiles = Layer.effect(
+  FilesApi.FilesApi,
+  Effect.map(FilesApi.FilesApi, (files) => ({
+    ...files,
+    getTurnDiff: () =>
+      Effect.succeed([patch("src/app.ts", "web"), patch("src/server.ts", "server")]),
+  })),
+).pipe(Layer.provide(FilesApi.layerMemory));
+
+it.effect("narrows a multi-repository turn diff to one repository", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedDiffView, {
+      ...panelProps,
+      threadId: ThreadId.make("thread-repos"),
+    });
+    yield* play.click(HtmlLocator.role("button", { name: /^Diff/ }));
+    yield* play.click(HtmlLocator.role("button", { name: /^Diff scope:/ }));
+    yield* play.click(HtmlLocator.role("menuitemradio", { name: "Latest turn" }));
+    yield* play.expect(HtmlLocator.role("region", { name: "web/src/app.ts" })).toExist();
+    yield* play.expect(HtmlLocator.role("region", { name: "server/src/server.ts" })).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Repository: All repositories" }));
+    yield* play.click(HtmlLocator.role("menuitemradio", { name: "server" }));
+    yield* play.expect(HtmlLocator.role("button", { name: "Repository: server" })).toExist();
+    yield* play.expect(HtmlLocator.role("region", { name: "web/src/app.ts" })).toBeAbsent();
+    yield* play.expect(HtmlLocator.role("region", { name: "server/src/server.ts" })).toExist();
+  }).pipe(Effect.provide(Layer.provideMerge(multiRepositoryFiles, testLayer))),
+);

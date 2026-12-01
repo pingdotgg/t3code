@@ -1,0 +1,136 @@
+import { Command, Component } from "@effect/ui";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
+
+type Pure = Schema.Top & { readonly DecodingServices: never; readonly EncodingServices: never };
+
+/**
+ * A value kept in the browser's localStorage under one key, decoded through a Schema. Storage
+ * may be missing (server, tests), blocked or full: reads then give `None` and writes keep the
+ * value in memory only.
+ */
+export interface StoredValue<A> {
+  readonly key: string;
+  /** Synchronous read, for pre-mount bootstrap (`main.ts`) and `init` seeds. */
+  readonly read: () => Option.Option<A>;
+  readonly readOr: (fallback: A) => A;
+  /** Synchronous write, for code already inside an `Effect.sync` or a third-party callback. */
+  readonly write: (value: A) => void;
+  /** The same read as an Effect, for services and Commands. */
+  readonly get: Effect.Effect<Option.Option<A>>;
+  readonly set: (value: A) => Effect.Effect<void>;
+  readonly remove: Effect.Effect<void>;
+  /** A silent Command that writes `value`, for `update` to return. */
+  readonly save: (value: A) => PersistCommand;
+  /** A silent Command that removes the key. */
+  readonly clear: () => PersistCommand;
+}
+
+const browserStorage = (): Storage | null => {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+};
+
+const readRaw = (key: string): string | null => {
+  try {
+    return browserStorage()?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+};
+
+const writeRaw = (key: string, value: string | null): void => {
+  try {
+    const storage = browserStorage();
+    if (value === null) storage?.removeItem(key);
+    else storage?.setItem(key, value);
+  } catch {
+    // Quota or private-mode errors leave the value in memory only.
+  }
+};
+
+export const PersistStoredValue = Command.make(
+  "PersistStoredValue",
+  { args: { key: Schema.String, value: Schema.NullOr(Schema.String) } },
+  ({ key, value }) =>
+    Effect.sync(() => {
+      writeRaw(key, value);
+      return Component.noop;
+    }),
+);
+
+type PersistCommand = ReturnType<typeof PersistStoredValue.make>;
+
+const make = <S extends Pure>(key: string, codec: S): StoredValue<S["Type"]> => {
+  const decode = Schema.decodeUnknownOption(codec);
+  const encode = Schema.encodeOption(codec);
+  const encoded = (value: S["Type"]): string | null =>
+    Option.match(encode(value), {
+      onNone: () => null,
+      onSome: (raw) => (typeof raw === "string" ? raw : null),
+    });
+  const read = (): Option.Option<S["Type"]> => {
+    const raw = readRaw(key);
+    return raw === null ? Option.none() : decode(raw);
+  };
+  const write = (value: S["Type"]): void => {
+    const raw = encoded(value);
+    if (raw !== null) writeRaw(key, raw);
+  };
+  return {
+    key,
+    read,
+    readOr: (fallback) => Option.getOrElse(read(), () => fallback),
+    write,
+    get: Effect.sync(read),
+    set: (value) => Effect.sync(() => write(value)),
+    remove: Effect.sync(() => writeRaw(key, null)),
+    save: (value) => PersistStoredValue.make({ key, value: encoded(value) }),
+    clear: () => PersistStoredValue.make({ key, value: null }),
+  };
+};
+
+/** A value stored as JSON, decoded with `schema`. */
+export const storedJson = <S extends Pure>(key: string, schema: S): StoredValue<S["Type"]> =>
+  make(key, Schema.fromJsonString(schema));
+
+/** A value stored as a raw string; `codec` encodes to a string (for example `Schema.Literals`). */
+export const storedString = <S extends Pure & { readonly Encoded: string }>(
+  key: string,
+  codec: S,
+): StoredValue<S["Type"]> => make(key, codec);
+
+/** A boolean stored as `"1"` / `"0"`. */
+export const BooleanFlag = Schema.Literals(["1", "0"]).pipe(
+  Schema.decodeTo(
+    Schema.Boolean,
+    SchemaTransformation.transform({
+      decode: (raw) => raw === "1",
+      encode: (flag): "1" | "0" => (flag ? "1" : "0"),
+    }),
+  ),
+);
+
+const storedCompactSidebar = storedString("t3code.effect.compactSidebar", BooleanFlag);
+const storedInAppNotifications = storedString("t3code.effect.inAppNotifications", BooleanFlag);
+
+/** The shell's own preferences, which have no server setting. */
+export interface StoredAppPreferences {
+  readonly compactSidebar: boolean;
+  readonly inAppNotifications: boolean;
+}
+
+export const loadStoredPreferences = (): StoredAppPreferences => ({
+  compactSidebar: storedCompactSidebar.readOr(false),
+  inAppNotifications: storedInAppNotifications.readOr(true),
+});
+
+export function saveStoredPreferences(prefs: StoredAppPreferences): void {
+  storedCompactSidebar.write(prefs.compactSidebar);
+  storedInAppNotifications.write(prefs.inAppNotifications);
+}

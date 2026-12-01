@@ -1,0 +1,279 @@
+import type { View } from "@effect/ui";
+import type { Html } from "@effect/ui/html";
+import { mFallback, msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+import { ToastProvider as KitToastProvider, type ToastItem } from "@effect/ui-kit";
+import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from "lucide";
+
+import { Button } from "./Button.ts";
+import { CopyButton } from "./CopyButton.ts";
+import { LucideIcon } from "./Lucide.ts";
+import { Spinner } from "./Spinner.ts";
+
+import { withBaseClass } from "./internal.ts";
+
+// App renders `Toast.Provider(h, { children: [...app] })` once at the root. Any `update` below it
+// posts with `$.send(Toast.Owner, Toast.add({ id, title, variant }))`, and closes with
+// `$.send(Toast.Owner, Toast.close(id))`. The look follows apps/web's toast.tsx at its default
+// top-right position.
+
+export const Owner = KitToastProvider;
+
+export type ToastVariant = "default" | "success" | "error" | "warning" | "info" | "loading";
+
+export interface ToastInput {
+  /** The sender's id: posting it again replaces the toast, `close(id)` removes it. */
+  readonly id: string;
+  readonly title?: string | undefined;
+  readonly description?: string | undefined;
+  readonly variant?: ToastVariant | undefined;
+  /** Milliseconds; `0` keeps it until closed. Loading toasts never time out. */
+  readonly timeout?: number | undefined;
+  readonly priority?: "low" | "high" | undefined;
+}
+
+/** The request that shows a toast, for `$.send(Toast.Owner, ...)`. */
+export const add = (toast: ToastInput) =>
+  ({
+    _tag: "RequestedAdd",
+    toast: {
+      id: toast.id,
+      title: toast.title,
+      description: toast.description,
+      type: toast.variant ?? "default",
+      timeout: toast.timeout,
+      priority: toast.priority,
+    },
+  }) as const;
+
+/** The request that changes a showing toast, such as a loading toast whose work finished. */
+export const update = (id: string, changes: Omit<ToastInput, "id">) =>
+  ({
+    _tag: "RequestedUpdate",
+    id,
+    title: changes.title,
+    description: changes.description,
+    type: changes.variant,
+    timeout: changes.timeout,
+    priority: changes.priority,
+  }) as const;
+
+export const close = (id: string) => ({ _tag: "RequestedClose", id }) as const;
+
+const VIEWPORT =
+  "fixed inset-auto top-[calc(var(--toast-inset)+var(--toast-header-offset))] right-(--toast-inset) m-0 flex w-[calc(100%-var(--toast-inset)*2)] max-w-90 overflow-visible border-0 bg-transparent p-0 outline-none [--toast-header-offset:var(--workspace-topbar-height)] [--toast-inset:--spacing(4)] sm:[--toast-inset:--spacing(8)]";
+
+// apps/web's Toast.Root classes resolved for `data-position="top-right"`; nothing swipes here.
+const ROOT =
+  "dropdown-glass absolute top-0 right-0 bottom-auto left-auto z-[calc(9999-var(--toast-index))] w-full origin-top overflow-visible select-none rounded-lg text-popover-foreground shadow-xl shadow-black/25 [transition:transform_.5s_cubic-bezier(.22,1,.36,1),opacity_.5s,height_.15s] after:absolute after:top-full after:left-0 after:h-[calc(var(--toast-gap)+1px)] after:w-full [--toast-gap:--spacing(3)] [--toast-peek:--spacing(3)] [--toast-scale:calc(max(0,1-(var(--toast-index)*.1)))] [--toast-shrink:calc(1-var(--toast-scale))] [--toast-calc-offset-y:calc(var(--toast-offset-y)+var(--toast-index)*var(--toast-gap))] transform-[translateY(calc((var(--toast-index)*var(--toast-peek))+(var(--toast-shrink)*var(--toast-calc-height))))_scale(var(--toast-scale))] data-limited:opacity-0 data-expanded:transform-[translateY(var(--toast-calc-offset-y))] data-starting-style:transform-[translateX(calc(100%+var(--toast-inset)))_translateY(var(--toast-calc-offset-y))] data-ending-style:opacity-0 data-ending-style:not-data-limited:transform-[translateX(calc(100%+var(--toast-inset)))_translateY(var(--toast-calc-offset-y))]";
+
+const FRONT =
+  "h-auto [--toast-calc-height:max(var(--toast-frontmost-height,var(--toast-height)),var(--toast-height))]";
+
+const BEHIND =
+  "not-data-expanded:h-(--toast-calc-height) not-data-expanded:[--toast-calc-height:var(--toast-frontmost-height)] data-expanded:h-auto data-expanded:[--toast-calc-height:max(var(--toast-frontmost-height,var(--toast-height)),var(--toast-height))]";
+
+// overflow-x:clip keeps vertical overflow visible; hidden would force overflow-y:auto.
+const CONTENT =
+  "pointer-events-auto flex min-h-0 items-center justify-between gap-1.5 overflow-y-visible py-3 pl-3.5 text-sm transition-opacity duration-250 [overflow-x:clip] data-expanded:opacity-100 data-behind:not-data-expanded:pointer-events-none data-behind:not-data-expanded:opacity-0";
+
+const CLOSE_ORB =
+  "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border/60 bg-popover/92 text-muted-foreground shadow-sm outline-none backdrop-blur-sm transition-[color,background-color,box-shadow] hover:bg-popover hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background";
+
+const ERROR_DESCRIPTION_CLAMP_MIN_CHARS = 180;
+
+const TYPE_ICONS = {
+  error: { node: CircleAlert, tone: "text-destructive" },
+  info: { node: Info, tone: "text-info" },
+  success: { node: CircleCheck, tone: "text-success" },
+  warning: { node: TriangleAlert, tone: "text-warning" },
+} as const;
+
+const TypeIcon = <M>(h: Html.H<M>, type: string | undefined) => {
+  if (type === "loading") {
+    return h.div
+      .attr("data-slot", "toast-icon")
+      .class("flex h-lh w-4 shrink-0 items-center justify-center opacity-80")
+      .children(Spinner(h, { size: 16 }));
+  }
+  const icon = type === undefined ? undefined : TYPE_ICONS[type as keyof typeof TYPE_ICONS];
+  if (icon === undefined) return null;
+  return h.div
+    .attr("data-slot", "toast-icon")
+    .class("[&>svg]:h-lh [&>svg]:w-4 [&_svg]:pointer-events-none [&_svg]:shrink-0")
+    .children(LucideIcon(h, icon.node).attr("class", icon.tone));
+};
+
+export interface ToastAction<M> {
+  readonly label: string;
+  readonly onPress: M;
+}
+
+/**
+ * The provider plus its viewport, drawn after `children`. `action` adds a button to a toast,
+ * `leadingIcon` replaces its type's icon; `onDismissed` hears the user closing one (close
+ * button, Escape or its timeout).
+ */
+export const Provider = <M, C extends View.Children<M>>(
+  h: Html.H<M>,
+  options: {
+    readonly children: C;
+    readonly timeout?: number | undefined;
+    readonly limit?: number | undefined;
+    /** One button, or several in order (the last one is the primary action, the others outline). */
+    readonly action?:
+      | ((toast: ToastItem) => ToastAction<M> | ReadonlyArray<ToastAction<M>> | null)
+      | undefined;
+    readonly leadingIcon?:
+      | ((toast: ToastItem) => ReturnType<typeof LucideIcon<M>> | null)
+      | undefined;
+    readonly onDismissed?: ((id: string) => M | undefined) | undefined;
+    /** Resolves this primitive's own copy; pass `messagesFor(h.reads.i18n.locale)`. */
+    readonly resolve?: MFunctionType | undefined;
+  },
+) => {
+  const { action, leadingIcon, onDismissed } = options;
+  const m = options.resolve ?? mFallback;
+  return KitToastProvider(h, {
+    props: { timeout: options.timeout, limit: options.limit },
+    onEmit: (event) => onDismissed?.(event.id),
+    view: (toastProvider) =>
+      h.div.class("contents").children(
+        options.children,
+        toastProvider
+          .viewport(withBaseClass(h.div.attr("data-slot", "toast-viewport"), VIEWPORT))
+          .attr(
+            "aria-label",
+            m(msg("Notifications", { $context: "screen reader name of the toast area" })),
+          )
+          .children(
+            toastProvider.toasts.map((toast, index) => {
+              const requested = action?.(toast) ?? null;
+              const actions: ReadonlyArray<ToastAction<M>> =
+                requested === null ? [] : "label" in requested ? [requested] : requested;
+              const button = actions.at(-1) ?? null;
+              const extras = actions.slice(0, -1);
+              // apps/web's "stacked-end" layout: several actions sit in their own row below.
+              const stacked = extras.length > 0;
+              const copyText =
+                toast.type === "error" && toast.description !== undefined
+                  ? toast.description
+                  : null;
+              const trailing = button !== null || copyText !== null;
+              const icon = leadingIcon?.(toast) ?? null;
+              return toastProvider
+                .root({
+                  element: withBaseClass(
+                    h.div.attr("data-slot", "toast"),
+                    `${ROOT} ${index > 0 ? BEHIND : FRONT}`,
+                  ),
+                  toast,
+                })
+                .children(
+                  h.div.class("absolute -top-1.5 -right-1.5 z-20").children(
+                    toastProvider
+                      .close({
+                        element: h.button
+                          .attr("data-slot", "toast-close")
+                          .attr("aria-label", m(msg("Dismiss notification")))
+                          .class(CLOSE_ORB),
+                        toast,
+                      })
+                      .children(LucideIcon(h, X, { size: 12, strokeWidth: 2.25 })),
+                  ),
+                  toastProvider
+                    .content({
+                      element: h.div.class(
+                        CONTENT,
+                        stacked ? "flex-wrap pr-3.5" : trailing ? "pr-6" : "pr-3.5",
+                      ),
+                      toast,
+                    })
+                    .children(
+                      h.div
+                        .class(
+                          "flex min-h-0 min-w-0 flex-col gap-0.5",
+                          stacked ? "basis-full pr-5" : "flex-1",
+                        )
+                        .children(
+                          h.div.class("flex min-w-0 gap-2", !trailing && "pr-6").children(
+                            icon === null
+                              ? TypeIcon(h, toast.type)
+                              : h.div
+                                  .attr("data-slot", "toast-icon")
+                                  .class("flex h-lh w-4 shrink-0 items-center justify-center")
+                                  .children(icon),
+                            toast.title === undefined
+                              ? null
+                              : toastProvider
+                                  .title({
+                                    element: h.div
+                                      .attr("data-slot", "toast-title")
+                                      .class("min-w-0 wrap-break-word font-medium"),
+                                    toast,
+                                  })
+                                  .children(toast.title),
+                          ),
+                          toast.description === undefined
+                            ? null
+                            : toastProvider
+                                .description({
+                                  element: h.div
+                                    .attr("data-slot", "toast-description")
+                                    .class(
+                                      "min-w-0 select-text wrap-break-word text-muted-foreground",
+                                      copyText !== null &&
+                                        copyText.length >= ERROR_DESCRIPTION_CLAMP_MIN_CHARS &&
+                                        "line-clamp-4",
+                                    ),
+                                  toast,
+                                })
+                                .children(toast.description),
+                        ),
+                      trailing &&
+                        h.div
+                          .class(
+                            "flex items-center gap-1.5",
+                            stacked ? "w-full justify-end pt-1.5" : "shrink-0",
+                          )
+                          .children(
+                            copyText !== null &&
+                              CopyButton(h, {
+                                key: `copy:${toast.id}`,
+                                text: copyText,
+                                label: m(msg("Copy error")),
+                                variant: "ghost-muted",
+                                size: "icon-micro",
+                                iconOnly: true,
+                              }),
+                            extras.map((extra, extraIndex) =>
+                              Button(h, {
+                                variant: "outline",
+                                size: "xs",
+                                onPress: extra.onPress,
+                              })
+                                .key(`extra:${extraIndex}`)
+                                .attr("data-slot", "toast-secondary-action")
+                                .class("shrink-0")
+                                .children(extra.label),
+                            ),
+                            button !== null &&
+                              Button(h, {
+                                variant: "default",
+                                size: "xs",
+                                onPress: button.onPress,
+                                element: toastProvider.action({
+                                  element: h.button.attr("data-slot", "toast-action"),
+                                  toast,
+                                }),
+                              })
+                                .class("shrink-0")
+                                .children(button.label),
+                          ),
+                    ),
+                );
+            }),
+          ),
+      ),
+  });
+};

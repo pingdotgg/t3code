@@ -1,0 +1,1767 @@
+import { Command, Component, Subscription, UiSchema } from "@effect/ui";
+import { PullRequestRoutingPermission } from "@t3tools/client-runtime/connection";
+import { Html } from "@effect/ui/html";
+import {
+  ANOTHER_ADDRESS,
+  linkDestination,
+  offersLinkedEnvironments,
+} from "@t3tools/client-runtime/link-request";
+import {
+  AuthMcpClientAccess,
+  EnvironmentMachineKind,
+  isEnvironmentMachineKind,
+  resolveEnvironmentMachineKind,
+  EnvironmentId,
+} from "@t3tools/contracts";
+import { msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+import { ChevronsLeftRightEllipsis, Plus } from "lucide";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { AsyncResult } from "effect/reactivity";
+
+import { I18n } from "../../i18n/I18n.ts";
+import { messagesFor } from "../../i18n/messages.ts";
+import { resolveMarkedText } from "@t3tools/client-runtime/errors";
+import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
+import * as Environments from "../../services/Environments.ts";
+import { RemoveT3ConnectEnvironmentDialog } from "../clerk/RemoveT3ConnectEnvironmentDialog.ts";
+import { CloudEnvironmentConnectRows } from "../cloud/CloudEnvironmentConnectList.ts";
+import {
+  CheckLinkMint,
+  ConnectDiscovery,
+  ConnectOutcome,
+  LinkMachine,
+  LinkMachineOutcome,
+  LinkToMachine,
+  LoadLinkMachines,
+  ConnectRelayEnvironment,
+  connectDiscoverySubscription,
+  refreshDiscoveryOnMount,
+  relayManagedSubscription,
+} from "../cloud/cloudConnectionCommands.ts";
+import { RefreshRelayDiscovery } from "../cloud/t3ConnectCommands.ts";
+import * as ServerConfig from "../../services/ServerConfig.ts";
+import { UnlinkPeer } from "./AgentsCommands.ts";
+import { ConnectionsMap, type PeerLinkSummary } from "./AgentsConnectionsMap.ts";
+import { MachineIcon } from "./AgentsMachineIcon.ts";
+import type { AgentsPeerLink } from "./AgentsModel.ts";
+import { GetAgentsPeerLinks } from "./AgentsQueries.ts";
+import { AGENTS_ACCESS_LEVELS, accessLevelLabel } from "./AgentsScopes.ts";
+import { AgentsBanner, StatusDot } from "./AgentsSettingsUi.ts";
+import {
+  COMMAND_LAYERS,
+  CopyConnectionText,
+  LoadSessionGrants,
+  RemoveEnvironmentRoute,
+  SessionGrantsResult,
+  SetEnvironmentEnabled,
+  SetEnvironmentIcon,
+  SetPullRequestRouting,
+  UpdateLoadBalancing,
+  loadBalancingSettings,
+  savedMachine,
+} from "./connections/connectionsCommands.ts";
+import {
+  ITEM_ROW,
+  LoadBalancingSection,
+  PullRequestSharingSection,
+  SavedRow,
+} from "./connections/savedEnvironmentView.ts";
+import { SettingsSectionProps } from "./SettingsSectionProps.ts";
+import {
+  Alert,
+  AlertDescription,
+  AlertLayout,
+  AlertTitle,
+  Badge,
+  Button,
+  Dialog,
+  Empty,
+  Input,
+  LucideIcon,
+  NativeSelect,
+  SegmentedControl,
+  Select,
+  Settings,
+  Toast,
+} from "../../ui/index.ts";
+
+const LinkDraft = Schema.Struct({
+  url: Schema.String,
+  pairingCode: Schema.String,
+  access: AuthMcpClientAccess,
+  /** The picked machine's id or ANOTHER_ADDRESS; null until the user picks. */
+  choice: Schema.NullOr(Schema.String),
+  selectOpen: Schema.Boolean,
+  /** Machines whose minting failed, so the dialog asks for a code instead. */
+  mintFailed: Schema.Array(Schema.String),
+});
+
+const SavedDraft = Schema.Struct({
+  host: Schema.String,
+  pairingCode: Schema.String,
+  /** Set when the dialog adds a route to this saved environment instead of a new one. */
+  routeTarget: Schema.NullOr(Schema.Struct({ environmentId: EnvironmentId, label: Schema.String })),
+});
+
+const SavedMachineSchema = Schema.Struct({
+  machine: EnvironmentMachineKind,
+  detected: Schema.NullOr(Schema.String),
+  version: Schema.String,
+});
+
+const Fold = Schema.Literals(["load-balancing", "pull-request-sharing"]);
+
+const EnvironmentsView = Schema.Literals(["map", "list"]);
+
+const ConnectionsSettingsMessage = UiSchema.TaggedEnum({
+  ChangedEnvironments: { environments: Schema.Array(Environments.EnvironmentEntry) },
+  ReceivedPrimaryMachine: {
+    machine: EnvironmentMachineKind,
+    version: Schema.String,
+    linksOffered: Schema.Boolean,
+  },
+  PressedMapNode: { id: Schema.String },
+  PickedView: { view: EnvironmentsView },
+  ChangedMapQuery: { value: Schema.String },
+  PressedZoomIn: {},
+  PressedZoomOut: {},
+  PressedFitMap: {},
+  PressedAddEnvironment: {},
+  RequestedCloseAddDialog: {},
+  ChangedAddHost: { value: Schema.String },
+  ChangedAddCode: { value: Schema.String },
+  PressedSubmitAdd: {},
+  CompletedAdd: { error: Schema.NullOr(Schema.String) },
+  RequestedOpenRowMenu: { environmentId: EnvironmentId },
+  RequestedCloseRowMenu: {},
+  PickedRowMenuItem: { environmentId: EnvironmentId, value: Schema.String },
+  CompletedRemove: { error: Schema.NullOr(Schema.String) },
+  ReceivedMachine: { environmentId: EnvironmentId, machine: SavedMachineSchema },
+  PressedToggleRoutes: { environmentId: EnvironmentId },
+  PressedTogglePermissions: { environmentId: EnvironmentId },
+  PressedToggleDiagnosis: { environmentId: EnvironmentId },
+  ReceivedGrants: { environmentId: EnvironmentId, grants: SessionGrantsResult },
+  ToggledEnabled: { environmentId: EnvironmentId, enabled: Schema.Boolean },
+  CompletedAction: { error: Schema.NullOr(Schema.String) },
+  PressedRetry: { environmentId: EnvironmentId },
+  PressedCopyDiagnostics: { text: Schema.String },
+  CompletedCopy: { error: Schema.NullOr(Schema.String), title: Schema.String },
+  PressedAddRoute: { environmentId: EnvironmentId, label: Schema.String },
+  PressedRemoveRoute: {
+    environmentId: EnvironmentId,
+    routeId: Schema.String,
+    question: Schema.String,
+  },
+  RequestedIconMenu: { environmentId: Schema.NullOr(EnvironmentId) },
+  PickedIcon: { environmentId: EnvironmentId, value: Schema.String },
+  Ticked: { now: Schema.Number },
+  ReceivedLoadBalancing: {
+    enabled: Schema.Boolean,
+    weights: Schema.Record(Schema.String, Schema.Number),
+  },
+  ToggledLoadBalancing: { enabled: Schema.Boolean },
+  PickedLoadPreference: { environmentId: EnvironmentId, weight: Schema.Number },
+  ReceivedPullRequestRouting: {
+    permissions: Schema.Record(Schema.String, PullRequestRoutingPermission),
+  },
+  PickedPullRequestRouting: {
+    environmentId: EnvironmentId,
+    permission: PullRequestRoutingPermission,
+  },
+  CompletedPullRequestRouting: { error: Schema.NullOr(Schema.String) },
+  ToggledFold: { fold: Fold },
+  PannedMap: { x: Schema.Number, y: Schema.Number },
+  ZoomedMap: { factor: Schema.Number },
+  BoxedMap: { ids: Schema.Array(Schema.String) },
+  PressedMapEmpty: {},
+  PressedMapDeselect: {},
+  PressedClearTicked: {},
+  ToggledMapHelp: { open: Schema.Boolean },
+  PressedLinkEnvironment: {},
+  RequestedCloseLinkDialog: {},
+  ChangedLinkUrl: { value: Schema.String },
+  ChangedLinkCode: { value: Schema.String },
+  ChangedLinkAccess: { value: Schema.String },
+  PressedSubmitLink: {},
+  ReceivedLinkMachines: { machines: Schema.Array(LinkMachine) },
+  ReceivedLinkMint: { environmentId: EnvironmentId, mintable: Schema.Boolean },
+  RequestedOpenLinkMachineSelect: {},
+  RequestedCloseLinkMachineSelect: {},
+  PickedLinkMachine: { value: Schema.String },
+  CompletedLinkToMachine: { label: Schema.String, outcome: LinkMachineOutcome },
+  PressedForget: { environmentId: EnvironmentId },
+  CompletedForget: { error: Schema.NullOr(Schema.String) },
+  DismissedError: {},
+  ReceivedConnectDiscovery: { discovery: ConnectDiscovery },
+  ReceivedRelayManaged: { ids: Schema.Array(EnvironmentId) },
+  ClosedT3ConnectRemoval: {},
+  ConfirmedT3ConnectRemoval: {},
+  PressedAddT3ConnectRoute: {},
+  CompletedAddT3ConnectRoute: { label: Schema.String, outcome: ConnectOutcome },
+  PressedRetryConnectDiscovery: {},
+});
+type Msg = typeof ConnectionsSettingsMessage.Type;
+type H = Html.H<Msg>;
+
+class AddEnvironment extends Command.Service<AddEnvironment>()("t3/AddEnvironment", {
+  args: {
+    address: Schema.String,
+    pairingCode: Schema.String,
+    expectedEnvironmentId: Schema.NullOr(EnvironmentId),
+  },
+  success: Schema.NullOr(Schema.String),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const environments = yield* Environments.Environments;
+      return ({ address, pairingCode, expectedEnvironmentId }) =>
+        environments
+          .add({
+            // A pasted pairing link carries its code; a bare address takes the code field.
+            ...(pairingCode.length === 0
+              ? { pairingUrl: address }
+              : { host: address, pairingCode }),
+            // A route joins the machine it names, and fails before spending the code otherwise.
+            ...(expectedEnvironmentId === null ? {} : { expectedEnvironmentId }),
+          })
+          .pipe(
+            Effect.as(null),
+            Effect.catch((error) => Effect.succeed(error.message)),
+          );
+    }),
+  );
+}
+
+class RemoveEnvironment extends Command.Service<RemoveEnvironment>()("t3/RemoveEnvironment", {
+  args: { environmentId: EnvironmentId },
+  success: Schema.NullOr(Schema.String),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const environments = yield* Environments.Environments;
+      return ({ environmentId }) =>
+        environments.remove(environmentId).pipe(
+          Effect.as(null),
+          Effect.catch((error) => Effect.succeed(error.message)),
+        );
+    }),
+  );
+}
+
+class RetrySavedEnvironment extends Command.Service<RetrySavedEnvironment>()(
+  "t3/RetrySavedEnvironment",
+  { args: { environmentId: EnvironmentId }, success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const environments = yield* Environments.Environments;
+      return ({ environmentId }) =>
+        environments.retry(environmentId).pipe(Effect.as(Component.noop));
+    }),
+  );
+}
+
+// apps/web/src/components/settings/itemRows.ts.
+const ITEM_ROW_INNER = "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between";
+
+const isAccess = (value: string): value is AuthMcpClientAccess =>
+  AGENTS_ACCESS_LEVELS.some((level) => level.access === value);
+
+/** apps/web's AddEnvironmentDialog, remote-link mode: the SSH mode needs the desktop app. */
+const AddEnvironmentDialog = (
+  h: H,
+  draft: typeof SavedDraft.Type,
+  adding: boolean,
+  error: string | null,
+  /** The route target is on the T3 Connect account and has no T3 Connect route yet. */
+  relayRouteOffer: boolean,
+  m: MFunctionType,
+) =>
+  Dialog.Root(h, {
+    key: "add-environment",
+    props: { open: true },
+    onEmit: Dialog.events(h, {
+      onClose: () => ConnectionsSettingsMessage.RequestedCloseAddDialog(),
+    }),
+    view: (dialog) =>
+      Dialog.Content(h, dialog, {
+        size: "3xl",
+        resolve: m,
+        children: [
+          Dialog.Header(h).children(
+            Dialog.Title(h, dialog).children(
+              draft.routeTarget === null
+                ? m(msg("Add Environment"))
+                : m(
+                    msg("Add a route to {environment}", {
+                      environment: draft.routeTarget.label,
+                    }),
+                  ),
+            ),
+            Dialog.Description(h, dialog).children(
+              draft.routeTarget === null
+                ? m(msg("Pair another environment to this client."))
+                : m(
+                    msg(
+                      "Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine.",
+                    ),
+                  ),
+            ),
+          ),
+          Dialog.Panel(h).children(
+            relayRouteOffer
+              ? h.div
+                  .class(
+                    "flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2",
+                  )
+                  .children(
+                    h.p
+                      .class("text-xs text-muted-foreground")
+                      .children(
+                        m(
+                          msg(
+                            "This machine is on your T3 Connect account. Use it as a fallback route.",
+                          ),
+                        ),
+                      ),
+                    Button(h, {
+                      size: "xs",
+                      variant: "outline",
+                      disabled: adding,
+                      onPress: ConnectionsSettingsMessage.PressedAddT3ConnectRoute(),
+                    }).children(m(msg("Add T3 Connect"))),
+                  )
+              : null,
+            h.div.class("space-y-4").children(
+              h.div.class("grid gap-3 sm:grid-cols-2").children(
+                h.button
+                  .attr("type", "button")
+                  .attr("aria-pressed", "true")
+                  .class(
+                    "group flex min-h-24 items-start gap-3 rounded-lg border border-primary/50 bg-primary/5 p-4 text-left",
+                  )
+                  .children(
+                    h.span
+                      .class(
+                        "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border border-primary/30 bg-primary/10 text-primary",
+                      )
+                      .children(LucideIcon(h, ChevronsLeftRightEllipsis, { size: 16 })),
+                    h.span
+                      .class("min-w-0")
+                      .children(
+                        h.span
+                          .class("block text-sm font-medium text-foreground")
+                          .children(m(msg("Remote link"))),
+                        h.span
+                          .class("mt-1 block text-xs leading-relaxed text-muted-foreground")
+                          .children(m(msg("Enter a backend host and pairing code."))),
+                      ),
+                  ),
+              ),
+              h.div.class("space-y-4").children(
+                h.div.class("space-y-3").children(
+                  h.div.class("grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]").children(
+                    h.label.class("block").children(
+                      h.span
+                        .class("mb-1.5 block text-xs font-medium text-foreground")
+                        .children(m(msg("Host"))),
+                      Input(h, {
+                        value: draft.host,
+                        disabled: adding,
+                        onUpdate: (value) => ConnectionsSettingsMessage.ChangedAddHost({ value }),
+                      })
+                        .attr("placeholder", "backend.example.com")
+                        .attr("spellcheck", "false"),
+                    ),
+                    h.label.class("block").children(
+                      h.span
+                        .class("mb-1.5 block text-xs font-medium text-foreground")
+                        .children(m(msg("Pairing code"))),
+                      Input(h, {
+                        value: draft.pairingCode,
+                        disabled: adding,
+                        onUpdate: (value) => ConnectionsSettingsMessage.ChangedAddCode({ value }),
+                      })
+                        .attr("placeholder", m(msg("PAIRCODE")))
+                        .attr("spellcheck", "false"),
+                    ),
+                  ),
+                  h.div.children(
+                    h.span
+                      .class("mt-1 block text-2xs text-muted-foreground")
+                      .children(
+                        m(msg("Paste a full pairing URL here to fill both fields automatically.")),
+                      ),
+                  ),
+                ),
+                error ? h.p.class("text-xs text-destructive").children(error) : null,
+                Button(h, {
+                  variant: "outline",
+                  disabled: adding,
+                  onPress: ConnectionsSettingsMessage.PressedSubmitAdd(),
+                })
+                  .class("w-full")
+                  .children(
+                    LucideIcon(h, Plus, { size: 14 }),
+                    adding
+                      ? m(msg("Adding…"))
+                      : draft.routeTarget === null
+                        ? m(msg("Add environment"))
+                        : m(msg("Add route")),
+                  ),
+              ),
+            ),
+          ),
+        ],
+      }),
+  });
+
+/** What the link dialog can do with the current pick (apps/web's LinkEnvironmentDialog). */
+function linkPlan(
+  draft: typeof LinkDraft.Type,
+  machines: ReadonlyArray<LinkMachine>,
+  mintable: Readonly<Record<string, boolean>>,
+) {
+  // With no other machines known, only an address is left.
+  const selected = draft.choice ?? (machines.length === 0 ? ANOTHER_ADDRESS : null);
+  const machine = machines.find((candidate) => candidate.environmentId === selected) ?? null;
+  // A picked machine that left the list has no address here either.
+  const needsAddress = selected !== null && (machine === null || machine.urls.length === 0);
+  // Only for this app's own addresses: anything can answer as that machine at a typed one.
+  const canMint =
+    machine !== null &&
+    !needsAddress &&
+    mintable[machine.environmentId] === true &&
+    !draft.mintFailed.includes(machine.environmentId);
+  const ready =
+    selected !== null &&
+    (!needsAddress || draft.url.trim().length > 0) &&
+    (canMint || draft.pairingCode.trim().length > 0);
+  return { selected, machine, needsAddress, canMint, ready };
+}
+
+const T3_CONNECT_NAME = "T3 Connect";
+
+/** apps/web's LinkMachineBadge: linked already, or how this app knows a machine it is not on. */
+const LinkMachineBadge = (h: H, machine: LinkMachine, linked: boolean, m: MFunctionType) =>
+  linked
+    ? Badge(h, { variant: "success", size: "sm" }).children(m(msg("Linked")))
+    : machine.connected
+      ? null
+      : Badge(h, { variant: "outline", size: "sm" }).children(
+          machine.connectOnly ? T3_CONNECT_NAME : m(msg("Not connected")),
+        );
+
+/** apps/web's LinkMachineSelect: the user's other machines, then an address. */
+const LinkMachineSelect = (
+  h: H,
+  draft: typeof LinkDraft.Type,
+  selected: string | null,
+  machines: ReadonlyArray<LinkMachine>,
+  linkedIds: ReadonlyArray<string>,
+  disabled: boolean,
+  m: MFunctionType,
+) => {
+  const another = m(msg("Another address…"));
+  const picked = machines.find((machine) => machine.environmentId === selected) ?? null;
+  const items = [
+    ...machines.map((machine) => ({
+      value: machine.environmentId as string,
+      label: machine.label,
+    })),
+    { value: ANOTHER_ADDRESS, label: another },
+  ];
+  return h.div.class("space-y-1.5").children(
+    h.span.class("block text-xs font-medium text-foreground").children(m(msg("Machine"))),
+    Select.Root(h, {
+      key: "link-machine",
+      props: {
+        open: draft.selectOpen,
+        items,
+        value: selected ?? undefined,
+        disabled,
+        alignItemWithTrigger: false,
+      },
+      onEmit: Select.events(h, {
+        onOpen: () => ConnectionsSettingsMessage.RequestedOpenLinkMachineSelect(),
+        onClose: () => ConnectionsSettingsMessage.RequestedCloseLinkMachineSelect(),
+        onPick: (value) => ConnectionsSettingsMessage.PickedLinkMachine({ value }),
+      }),
+      view: (select) =>
+        h.div.class("contents").children(
+          Select.Trigger(h, select, {
+            icon:
+              picked === null
+                ? null
+                : MachineIcon(h, picked.machine).attr("class", "size-4 shrink-0 opacity-80"),
+          })
+            .attr("aria-label", m(msg("Machine")))
+            .children(
+              selected === null
+                ? h.span.class("sr-only").children(m(msg("Choose a machine")))
+                : null,
+            ),
+          Select.Content(h, select, {
+            children: [
+              ...machines.map((machine) =>
+                Select.Item(h, select, {
+                  value: machine.environmentId,
+                  label: machine.label,
+                  icon: MachineIcon(h, machine.machine).attr("class", "size-4 shrink-0 opacity-80"),
+                })
+                  .key(machine.environmentId)
+                  .children(
+                    LinkMachineBadge(h, machine, linkedIds.includes(machine.environmentId), m),
+                  ),
+              ),
+              Select.Item(h, select, { value: ANOTHER_ADDRESS, label: another }).key(
+                ANOTHER_ADDRESS,
+              ),
+            ],
+          }),
+        ),
+    }),
+  );
+};
+
+/** apps/web's LinkAddressWarning: where a typed address leads, and that the code goes there. */
+const LinkAddressWarning = (h: H, address: string, m: MFunctionType) =>
+  Alert(h, { variant: "warning", size: "lg" }).children(
+    AlertLayout(h, {
+      content: [
+        AlertTitle(h).children(m(msg("Check this address"))),
+        AlertDescription(h).children(
+          m(
+            msg(
+              "This app cannot confirm it is one of your machines. The pairing code you paste is sent there.",
+            ),
+          ),
+          h.span.class("block break-all").children(linkDestination(address)),
+        ),
+      ],
+    }),
+  );
+
+const LinkDialog = (
+  h: H,
+  draft: typeof LinkDraft.Type,
+  linking: boolean,
+  context: {
+    readonly machines: ReadonlyArray<LinkMachine>;
+    readonly mintable: Readonly<Record<string, boolean>>;
+    readonly linkedIds: ReadonlyArray<string>;
+    readonly sourceLabel: string | null;
+  },
+  m: MFunctionType,
+) => {
+  const plan = linkPlan(draft, context.machines, context.mintable);
+  const { machine, selected, needsAddress, canMint } = plan;
+  const source = context.sourceLabel;
+  return Dialog.Root(h, {
+    key: "link-environment",
+    props: { open: true },
+    onEmit: Dialog.events(h, {
+      onClose: () => ConnectionsSettingsMessage.RequestedCloseLinkDialog(),
+    }),
+    view: (dialog) =>
+      Dialog.Content(h, dialog, {
+        size: "md",
+        resolve: m,
+        children: [
+          Dialog.Header(h).children(
+            Dialog.Title(h, dialog).children(
+              source === null
+                ? m(msg("Link an environment"))
+                : machine === null
+                  ? m(msg("Link {label} to another machine", { label: source }))
+                  : m(msg("Link {source} to {target}", { source, target: machine.label })),
+            ),
+            Dialog.Description(h, dialog).children(
+              m(
+                msg(
+                  "Agents here can then launch, message and wait on threads there. It appears under Authorized clients in that environment's Sharing & access, where it can be revoked.",
+                ),
+              ),
+            ),
+          ),
+          Dialog.Panel(h).children(
+            context.machines.length > 0
+              ? LinkMachineSelect(
+                  h,
+                  draft,
+                  selected,
+                  context.machines,
+                  context.linkedIds,
+                  linking,
+                  m,
+                )
+              : null,
+            machine !== null && context.linkedIds.includes(machine.environmentId)
+              ? h.p
+                  .class("text-xs text-muted-foreground")
+                  .children(
+                    m(msg("Already linked. Linking again renews it with the access you pick.")),
+                  )
+              : null,
+            needsAddress
+              ? h.label.class("block space-y-1.5").children(
+                  h.span
+                    .class("block text-xs font-medium text-foreground")
+                    .children(m(msg("Address"))),
+                  Input(h, {
+                    value: draft.url,
+                    disabled: linking,
+                    onUpdate: (value) => ConnectionsSettingsMessage.ChangedLinkUrl({ value }),
+                  })
+                    .attr("placeholder", "https://box.example.ts.net")
+                    .attr("spellcheck", "false"),
+                  machine === null
+                    ? null
+                    : h.span
+                        .class("block text-xs text-muted-foreground")
+                        .children(
+                          m(
+                            msg(
+                              "This app has no address for {label} that another machine can reach. Enter its https or Tailscale address.",
+                              { label: machine.label },
+                            ),
+                          ),
+                        ),
+                )
+              : null,
+            needsAddress && draft.url.trim().length > 0
+              ? LinkAddressWarning(h, draft.url, m)
+              : null,
+            selected === null || canMint
+              ? null
+              : h.label.class("block space-y-1.5").children(
+                  h.span
+                    .class("block text-xs font-medium text-foreground")
+                    .children(m(msg("Pairing code"))),
+                  Input(h, {
+                    value: draft.pairingCode,
+                    disabled: linking,
+                    onUpdate: (value) => ConnectionsSettingsMessage.ChangedLinkCode({ value }),
+                  })
+                    .attr(
+                      "placeholder",
+                      machine === null
+                        ? m(msg("From Sharing & access there, or t3 pair"))
+                        : m(msg("Paste the code")),
+                    )
+                    .attr("autocomplete", "one-time-code")
+                    .attr("spellcheck", "false")
+                    .class("font-mono"),
+                  machine === null
+                    ? null
+                    : h.span
+                        .class("block text-xs text-muted-foreground")
+                        .children(
+                          m(
+                            msg(
+                              "Create a link on {label}: Settings → Sharing & access → Authorized clients → Create link, then paste its code here.",
+                              { label: machine.label },
+                            ),
+                          ),
+                        ),
+                ),
+            h.label.class("block").children(
+              h.span
+                .class("mb-1.5 block text-xs font-medium text-foreground")
+                .children(m(msg("Access"))),
+              NativeSelect(h, {
+                label: m(msg("Access")),
+                value: draft.access,
+                options: AGENTS_ACCESS_LEVELS.map((level) => ({
+                  value: level.access,
+                  label: m(level.label),
+                })),
+                onChange: (value) => ConnectionsSettingsMessage.ChangedLinkAccess({ value }),
+              }),
+              h.span
+                .class("mt-1 block text-xs text-muted-foreground")
+                .children(
+                  m(
+                    AGENTS_ACCESS_LEVELS.find((level) => level.access === draft.access)
+                      ?.description ?? "",
+                  ),
+                ),
+            ),
+          ),
+          Dialog.Footer(h, { variant: "bare" }).children(
+            Button(h, {
+              variant: "outline",
+              disabled: linking,
+              onPress: ConnectionsSettingsMessage.RequestedCloseLinkDialog(),
+            }).children(m(msg("Cancel"))),
+            Button(h, {
+              disabled: linking || !plan.ready,
+              onPress: ConnectionsSettingsMessage.PressedSubmitLink(),
+            }).children(
+              linking
+                ? m(msg("Linking…"))
+                : m(msg("Link", { $context: "verb, links an environment" })),
+            ),
+          ),
+        ],
+      }),
+  });
+};
+
+const LinkedRow = (h: H, link: AgentsPeerLink, forgetting: boolean, m: MFunctionType) => {
+  const status =
+    link.status === "expired"
+      ? m(msg("Expired. Link it again with a new pairing code."))
+      : link.status === "unreachable"
+        ? (link.lastError ?? m(msg("Not answering right now.")))
+        : m(msg("Reachable"));
+  return h.div
+    .key(link.environmentId)
+    .class(ITEM_ROW)
+    .children(
+      h.div.class(ITEM_ROW_INNER).children(
+        h.div
+          .class("min-w-0 flex-1 space-y-1")
+          .children(
+            h.div
+              .class("flex min-h-5 items-center gap-1.5")
+              .children(
+                StatusDot(
+                  h,
+                  `status:${link.environmentId}`,
+                  link.status === "reachable"
+                    ? "bg-success"
+                    : link.status === "expired"
+                      ? "bg-destructive"
+                      : "bg-muted-foreground/30",
+                  status,
+                ),
+                h.h3.class("text-sm font-medium text-foreground").children(link.label),
+              ),
+            h.p
+              .class("text-xs text-muted-foreground")
+              .children(`${accessLevelLabel(link.access, m)} · ${status}`),
+            h.p.class("truncate text-xs text-muted-foreground/80").children(link.urls.join(", ")),
+          ),
+        h.div.class("flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end").children(
+          Button(h, {
+            size: "xs",
+            variant: "destructive-outline",
+            disabled: forgetting,
+            onPress: ConnectionsSettingsMessage.PressedForget({
+              environmentId: link.environmentId,
+            }),
+          })
+            .attr("aria-label", m(msg("Forget {label}", { label: link.label })))
+            .children(forgetting ? m(msg("Forgetting…")) : m(msg("Forget"))),
+        ),
+      ),
+    );
+};
+
+const ViewSwitch = (h: H, view: typeof EnvironmentsView.Type, m: MFunctionType) =>
+  SegmentedControl(h, {
+    key: "environments-view",
+    label: m(msg("Show environments as")),
+    value: view,
+    options: [
+      {
+        value: "map",
+        label: m(msg("Map", { $context: "view switch: show machines as a diagram" })),
+      },
+      { value: "list", label: m(msg("List", { $context: "view switch: show items as a list" })) },
+    ],
+    onChange: (picked) => ConnectionsSettingsMessage.PickedView({ view: picked }),
+  });
+
+const peerLinkSummary = (
+  offered: boolean,
+  result: AsyncResult.AsyncResult<ReadonlyArray<AgentsPeerLink>, string>,
+): PeerLinkSummary =>
+  !offered
+    ? { _tag: "off" }
+    : AsyncResult.isSuccess(result)
+      ? {
+          _tag: "loaded",
+          count: result.value.length,
+          targets: result.value.map((link) => link.environmentId),
+        }
+      : AsyncResult.isFailure(result)
+        ? { _tag: "error" }
+        : { _tag: "loading" };
+
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 2;
+
+const toggled = (list: ReadonlyArray<string>, id: string) =>
+  list.includes(id) ? list.filter((value) => value !== id) : [...list, id];
+
+export const ConnectionsSettings = Html.component({
+  name: "ConnectionsSettings",
+  props: SettingsSectionProps,
+  model: Schema.Struct({
+    environments: Schema.Array(Environments.EnvironmentEntry),
+    primaryMachine: EnvironmentMachineKind,
+    primaryVersion: Schema.NullOr(Schema.String),
+    /** The map node whose details show: "client" for this browser, or an environment id. */
+    mapSelection: Schema.NullOr(Schema.String),
+    linksOffered: Schema.Boolean,
+    view: EnvironmentsView,
+    mapQuery: Schema.String,
+    zoom: Schema.Number,
+    addDraft: Schema.NullOr(SavedDraft),
+    adding: Schema.Boolean,
+    addError: Schema.NullOr(Schema.String),
+    rowMenu: Schema.NullOr(Schema.String),
+    iconMenu: Schema.NullOr(Schema.String),
+    machines: Schema.Record(Schema.String, SavedMachineSchema),
+    routesOpen: Schema.Array(Schema.String),
+    permissionsOpen: Schema.Array(Schema.String),
+    diagnosisOpen: Schema.Array(Schema.String),
+    /** Each asked-for session's grants; null while loading. */
+    grants: Schema.Record(Schema.String, Schema.NullOr(SessionGrantsResult)),
+    busy: Schema.NullOr(Schema.String),
+    now: Schema.Number,
+    loadBalancingEnabled: Schema.Boolean,
+    loadBalancingWeights: Schema.Record(Schema.String, Schema.Number),
+    pullRequestRouting: Schema.Record(Schema.String, PullRequestRoutingPermission),
+    savingRouting: Schema.Boolean,
+    folds: Schema.Array(Fold),
+    panX: Schema.Number,
+    panY: Schema.Number,
+    ticked: Schema.Array(Schema.String),
+    helpOpen: Schema.Boolean,
+    linkDraft: Schema.NullOr(LinkDraft),
+    linking: Schema.Boolean,
+    forgetting: Schema.NullOr(Schema.String),
+    error: Schema.NullOr(Schema.String),
+    /** T3 Connect's machines for the account; null until listed or without Connect. */
+    connectDiscovery: Schema.NullOr(ConnectDiscovery),
+    /** The machines the link dialog offers, read as it opens. */
+    linkMachines: Schema.Array(LinkMachine),
+    /** Per machine: whether this client may mint the link code there itself. */
+    linkMintable: Schema.Record(Schema.String, Schema.Boolean),
+    /** Saved environments with a T3 Connect route. */
+    relayManaged: Schema.Array(EnvironmentId),
+    /** A T3 Connect environment whose removal waits for the account dialog. */
+    pendingT3ConnectRemoval: Schema.NullOr(
+      Schema.Struct({ environmentId: EnvironmentId, label: Schema.String }),
+    ),
+  }),
+  message: ConnectionsSettingsMessage,
+  reads: { i18n: I18n },
+  queries: {
+    peerLinks: {
+      query: GetAgentsPeerLinks,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+    },
+  },
+  restore: (model) => ({
+    ...model,
+    adding: false,
+    linking: false,
+    forgetting: null,
+    pendingT3ConnectRemoval: null,
+    rowMenu: null,
+    iconMenu: null,
+    busy: null,
+    savingRouting: false,
+    helpOpen: false,
+  }),
+})
+  .make({
+    init: () => ({
+      environments: [],
+      primaryMachine: "server",
+      primaryVersion: null,
+      mapSelection: null,
+      linksOffered: false,
+      view: "map",
+      mapQuery: "",
+      zoom: 1,
+      addDraft: null,
+      adding: false,
+      addError: null,
+      rowMenu: null,
+      iconMenu: null,
+      machines: {},
+      routesOpen: [],
+      permissionsOpen: [],
+      diagnosisOpen: [],
+      grants: {},
+      busy: null,
+      now: 0,
+      loadBalancingEnabled: false,
+      loadBalancingWeights: {},
+      pullRequestRouting: {},
+      savingRouting: false,
+      folds: [],
+      panX: 0,
+      panY: 0,
+      ticked: [],
+      helpOpen: false,
+      linkDraft: null,
+      linking: false,
+      forgetting: null,
+      error: null,
+      connectDiscovery: null,
+      linkMachines: [],
+      linkMintable: {},
+      relayManaged: [],
+      pendingT3ConnectRemoval: null,
+    }),
+    subscriptions: ({ model }) => [
+      ...(hasCloudPublicConfig()
+        ? [
+            connectDiscoverySubscription("connect-discovery", (discovery) =>
+              ConnectionsSettingsMessage.ReceivedConnectDiscovery({ discovery }),
+            ),
+            relayManagedSubscription("relay-managed", (ids) =>
+              ConnectionsSettingsMessage.ReceivedRelayManaged({ ids: [...ids] }),
+            ),
+            // The list's own rows ask on mount; the map asks once as apps/web's map does.
+            model.view === "map" ? refreshDiscoveryOnMount("connect-map-discovery") : null,
+          ]
+        : []),
+      ...model.environments
+        .filter((env) => !env.primary && env.phase === "connected")
+        .map((env) =>
+          Subscription.make(`machine:${env.environmentId}`, env.environmentId, (environmentId) =>
+            savedMachine(environmentId).pipe(
+              Stream.map(({ machine, detected, version }) =>
+                ConnectionsSettingsMessage.ReceivedMachine({
+                  environmentId,
+                  machine: { machine, detected, version },
+                }),
+              ),
+            ),
+          ),
+        ),
+      // Ticks only while a retry is scheduled and a row shows its countdown.
+      model.environments.some((env) => !env.primary && (env.retryAt ?? null) !== null) &&
+        Subscription.make(
+          "retry-clock",
+          Stream.fromSchedule(Schedule.spaced("1 second")).pipe(
+            Stream.mapEffect(() => Clock.currentTimeMillis),
+            Stream.map((now) => ConnectionsSettingsMessage.Ticked({ now })),
+          ),
+        ),
+      Subscription.make(
+        "load-balancing",
+        loadBalancingSettings.pipe(
+          Stream.map((settings) =>
+            ConnectionsSettingsMessage.ReceivedLoadBalancing({
+              enabled: settings.enabled,
+              weights: { ...settings.weights },
+            }),
+          ),
+        ),
+      ),
+      Subscription.make(
+        "pull-request-routing",
+        Stream.unwrap(
+          Effect.map(Effect.service(Environments.Environments), (environments) =>
+            environments.pullRequestRouting.pipe(
+              Stream.map((permissions) =>
+                ConnectionsSettingsMessage.ReceivedPullRequestRouting({
+                  permissions: Object.fromEntries(permissions),
+                }),
+              ),
+            ),
+          ),
+        ),
+      ),
+      Subscription.make(
+        "environments",
+        Stream.unwrap(
+          Effect.map(Effect.service(Environments.Environments), (environments) =>
+            environments.entries.pipe(
+              Stream.map((entries) =>
+                ConnectionsSettingsMessage.ChangedEnvironments({ environments: [...entries] }),
+              ),
+            ),
+          ),
+        ),
+      ),
+      Subscription.make(
+        "primary-machine",
+        Stream.unwrap(
+          Effect.map(Effect.service(ServerConfig.ServerConfig), (service) =>
+            service.config.pipe(
+              Stream.map((config) =>
+                ConnectionsSettingsMessage.ReceivedPrimaryMachine({
+                  machine: resolveEnvironmentMachineKind(config),
+                  version: config.environment.serverVersion,
+                  linksOffered: offersLinkedEnvironments(config),
+                }),
+              ),
+              Stream.catch(() => Stream.empty),
+            ),
+          ),
+        ),
+      ),
+    ],
+    update: {
+      ChangedEnvironments: ($, { environments }) => $.evolve({ environments }),
+      ReceivedPrimaryMachine: ($, { machine, version, linksOffered }) =>
+        $.evolve({ primaryMachine: machine, primaryVersion: version, linksOffered }),
+      PressedMapNode: ($, { id }) =>
+        $.evolve({ mapSelection: (selected) => (selected === id ? null : id), ticked: [] }),
+      PickedView: ($, { view }) => $.evolve({ view }),
+      ChangedMapQuery: ($, { value }) => $.evolve({ mapQuery: value }),
+      PressedZoomIn: ($) => $.evolve({ zoom: (zoom) => Math.min(MAX_ZOOM, zoom * 1.25) }),
+      PressedZoomOut: ($) => $.evolve({ zoom: (zoom) => Math.max(MIN_ZOOM, zoom / 1.25) }),
+      PressedFitMap: ($) => $.evolve({ zoom: 1, panX: 0, panY: 0 }),
+      PressedAddEnvironment: ($) =>
+        $.evolve({ addDraft: { host: "", pairingCode: "", routeTarget: null }, addError: null }),
+      RequestedCloseAddDialog: ($) =>
+        $.model.adding ? $.model : $.evolve({ addDraft: null, addError: null }),
+      ChangedAddHost: ($, { value }) => {
+        // A pasted pairing link fills both fields, as apps/web does.
+        const token = /[#?&]token=([^&#\s]+)/.exec(value)?.[1];
+        return $.evolve({
+          addDraft: (draft) =>
+            draft === null
+              ? null
+              : token === undefined
+                ? { ...draft, host: value }
+                : {
+                    ...draft,
+                    host: value.replace(/[#?].*$/, "").replace(/\/pair\/?$/, ""),
+                    pairingCode: decodeURIComponent(token),
+                  },
+          addError: null,
+        });
+      },
+      ChangedAddCode: ($, { value }) =>
+        $.evolve({
+          addDraft: (draft) => (draft === null ? null : { ...draft, pairingCode: value }),
+          addError: null,
+        }),
+      PressedSubmitAdd: ($) => {
+        const draft = $.model.addDraft;
+        if (draft === null || $.model.adding) return $.model;
+        // apps/web's parseRemotePairingFields: a full pairing URL in Host carries its own code.
+        const m = messagesFor($.reads.i18n.locale);
+        const host = draft.host.trim();
+        if (host.length === 0) return $.evolve({ addError: m(msg("Enter a backend host.")) });
+        if (!host.includes("://") && draft.pairingCode.trim().length === 0) {
+          return $.evolve({ addError: m(msg("Enter a pairing code.")) });
+        }
+        return $.evolve({ adding: true, addError: null }).run(
+          AddEnvironment.make({
+            address: draft.host.trim(),
+            pairingCode: draft.pairingCode.trim(),
+            expectedEnvironmentId: draft.routeTarget?.environmentId ?? null,
+          }).pipe(Command.map((error) => ConnectionsSettingsMessage.CompletedAdd({ error }))),
+        );
+      },
+      CompletedAdd: ($, { error }) => {
+        if (error !== null) return $.evolve({ adding: false, addError: error });
+        const m = messagesFor($.reads.i18n.locale);
+        const target = $.model.addDraft?.routeTarget ?? null;
+        return $.evolve({ adding: false, addDraft: null }).send(
+          Toast.Owner,
+          Toast.add({
+            id: "environment-added",
+            variant: "success",
+            title: target === null ? m(msg("Backend added")) : m(msg("Route added")),
+            description:
+              target === null
+                ? m(msg("The environment is saved and will reconnect on app startup."))
+                : m(
+                    msg("{environment} now has another way to connect.", {
+                      environment: target.label,
+                    }),
+                  ),
+          }),
+        );
+      },
+      RequestedOpenRowMenu: ($, { environmentId }) => $.evolve({ rowMenu: environmentId }),
+      RequestedCloseRowMenu: ($) => $.evolve({ rowMenu: null }),
+      PickedRowMenuItem: ($, { environmentId, value }) => {
+        const closed = $.evolve({ rowMenu: null, iconMenu: null });
+        const env = $.model.environments.find((entry) => entry.environmentId === environmentId);
+        switch (value) {
+          case "retry":
+            return closed.run(RetrySavedEnvironment.make({ environmentId }));
+          case "routes":
+            return closed.evolve({ routesOpen: (open) => toggled(open, environmentId) });
+          case "mcp": {
+            const url = env?.mcpUrl ?? null;
+            if (url === null) return closed;
+            const m = messagesFor($.reads.i18n.locale);
+            return closed.run(
+              CopyConnectionText.make({ text: url }).pipe(
+                Command.map((error) =>
+                  ConnectionsSettingsMessage.CompletedCopy({
+                    error,
+                    title: m(msg("MCP URL copied")),
+                  }),
+                ),
+              ),
+            );
+          }
+          case "remove":
+            // Removing a T3 Connect route keeps the account registration; a separate dialog
+            // says so and points at deregistration.
+            if (hasCloudPublicConfig() && $.model.relayManaged.includes(environmentId)) {
+              return closed.evolve({
+                pendingT3ConnectRemoval: { environmentId, label: env?.label ?? "" },
+              });
+            }
+            return closed
+              .evolve({ busy: environmentId })
+              .run(
+                RemoveEnvironment.make({ environmentId }).pipe(
+                  Command.map((error) => ConnectionsSettingsMessage.CompletedRemove({ error })),
+                ),
+              );
+          default:
+            return closed;
+        }
+      },
+      CompletedRemove: ($, { error }) => $.evolve({ error, busy: null }),
+      ReceivedMachine: ($, { environmentId, machine }) =>
+        $.evolve({ machines: (machines) => ({ ...machines, [environmentId]: machine }) }),
+      PressedToggleRoutes: ($, { environmentId }) =>
+        $.evolve({ routesOpen: (open) => toggled(open, environmentId) }),
+      PressedTogglePermissions: ($, { environmentId }) => {
+        const opening = !$.model.permissionsOpen.includes(environmentId);
+        const next = $.evolve({ permissionsOpen: (open) => toggled(open, environmentId) });
+        return opening
+          ? next
+              .evolve({ grants: (grants) => ({ ...grants, [environmentId]: null }) })
+              .run(
+                LoadSessionGrants.make({ environmentId }).pipe(
+                  Command.map((grants) =>
+                    ConnectionsSettingsMessage.ReceivedGrants({ environmentId, grants }),
+                  ),
+                ),
+              )
+          : next;
+      },
+      PressedToggleDiagnosis: ($, { environmentId }) =>
+        $.evolve({ diagnosisOpen: (open) => toggled(open, environmentId) }),
+      ReceivedGrants: ($, { environmentId, grants }) =>
+        $.evolve({ grants: (current) => ({ ...current, [environmentId]: grants }) }),
+      ToggledEnabled: ($, { environmentId, enabled }) =>
+        $.model.busy !== null
+          ? $.model
+          : $.evolve({ busy: environmentId }).run(
+              SetEnvironmentEnabled.make({ environmentId, enabled }).pipe(
+                Command.map((error) => ConnectionsSettingsMessage.CompletedAction({ error })),
+              ),
+            ),
+      CompletedAction: ($, { error }) => $.evolve({ busy: null, error }),
+      PressedRetry: ($, { environmentId }) => $.run(RetrySavedEnvironment.make({ environmentId })),
+      PressedCopyDiagnostics: ($, { text }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.run(
+          CopyConnectionText.make({ text }).pipe(
+            Command.map((error) =>
+              ConnectionsSettingsMessage.CompletedCopy({
+                error,
+                title: m(msg("Diagnostics copied")),
+              }),
+            ),
+          ),
+        );
+      },
+      CompletedCopy: ($, { error, title }) =>
+        $.send(
+          Toast.Owner,
+          Toast.add({
+            id: "connections-copy",
+            variant: error === null ? "success" : "error",
+            title: error === null ? title : error,
+          }),
+        ),
+      PressedAddRoute: ($, { environmentId, label }) =>
+        $.evolve({
+          addDraft: { host: "", pairingCode: "", routeTarget: { environmentId, label } },
+          addError: null,
+        }),
+      PressedRemoveRoute: ($, { environmentId, routeId, question }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.run(
+          RemoveEnvironmentRoute.make({
+            environmentId,
+            routeId,
+            question,
+            confirmLabel: m(msg("Remove")),
+          }).pipe(Command.map((error) => ConnectionsSettingsMessage.CompletedAction({ error }))),
+        );
+      },
+      RequestedIconMenu: ($, { environmentId }) => $.evolve({ iconMenu: environmentId }),
+      PickedIcon: ($, { environmentId, value }) => {
+        if (!isEnvironmentMachineKind(value)) return $.model;
+        const machine = $.model.machines[environmentId];
+        if (machine === undefined || machine.machine === value) {
+          return $.evolve({ rowMenu: null, iconMenu: null });
+        }
+        return $.evolve({
+          rowMenu: null,
+          iconMenu: null,
+          machines: (machines) => ({
+            ...machines,
+            [environmentId]: { ...machine, machine: value },
+          }),
+        }).run(
+          SetEnvironmentIcon.make({
+            environmentId,
+            icon: value === (machine.detected ?? "server") ? null : value,
+          }).pipe(Command.map((error) => ConnectionsSettingsMessage.CompletedAction({ error }))),
+        );
+      },
+      Ticked: ($, { now }) => $.evolve({ now }),
+      ReceivedLoadBalancing: ($, { enabled, weights }) =>
+        $.evolve({ loadBalancingEnabled: enabled, loadBalancingWeights: weights }),
+      ToggledLoadBalancing: ($, { enabled }) =>
+        $.evolve({ loadBalancingEnabled: enabled }).run(UpdateLoadBalancing.make({ enabled })),
+      PickedLoadPreference: ($, { environmentId, weight }) => {
+        const weights = { ...$.model.loadBalancingWeights, [environmentId]: weight };
+        return $.evolve({ loadBalancingWeights: weights }).run(
+          UpdateLoadBalancing.make({ weights }),
+        );
+      },
+      ReceivedPullRequestRouting: ($, { permissions }) =>
+        $.evolve({ pullRequestRouting: permissions }),
+      PickedPullRequestRouting: ($, { environmentId, permission }) =>
+        $.evolve({ savingRouting: true }).run(
+          SetPullRequestRouting.make({ environmentId, permission }).pipe(
+            Command.map((error) =>
+              ConnectionsSettingsMessage.CompletedPullRequestRouting({ error }),
+            ),
+          ),
+        ),
+      CompletedPullRequestRouting: ($, { error }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        const done = $.evolve({ savingRouting: false });
+        return error === null
+          ? done
+          : done.send(
+              Toast.Owner,
+              Toast.add({
+                id: "pull-request-routing",
+                variant: "error",
+                title: m(msg("Could not save pull request routing permission")),
+              }),
+            );
+      },
+      ToggledFold: ($, { fold }) =>
+        $.evolve({
+          folds: (folds) =>
+            folds.includes(fold) ? folds.filter((value) => value !== fold) : [...folds, fold],
+        }),
+      PannedMap: ($, { x, y }) => $.evolve({ panX: x, panY: y }),
+      ZoomedMap: ($, { factor }) => {
+        const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, $.model.zoom * factor));
+        const applied = zoom / $.model.zoom;
+        return $.evolve({ zoom, panX: $.model.panX * applied, panY: $.model.panY * applied });
+      },
+      BoxedMap: ($, { ids }) => {
+        const machines = ids.filter((id) => id !== "client");
+        return machines.length === 0
+          ? $.model
+          : $.evolve({
+              mapSelection: null,
+              ticked: (ticked) => [...new Set([...ticked, ...machines])],
+            });
+      },
+      PressedMapEmpty: ($) => $.evolve({ mapSelection: null }),
+      PressedMapDeselect: ($) => $.evolve({ mapSelection: null, ticked: [] }),
+      PressedClearTicked: ($) => $.evolve({ ticked: [] }),
+      ToggledMapHelp: ($, { open }) => $.evolve({ helpOpen: open }),
+      PressedLinkEnvironment: ($) =>
+        $.evolve({
+          linkDraft: {
+            url: "",
+            pairingCode: "",
+            access: "approval-required",
+            choice: null,
+            selectOpen: false,
+            mintFailed: [],
+          },
+          linkMachines: [],
+          linkMintable: {},
+        }).run(
+          LoadLinkMachines.make().pipe(
+            Command.map((machines) =>
+              ConnectionsSettingsMessage.ReceivedLinkMachines({ machines: [...machines] }),
+            ),
+          ),
+        ),
+      ReceivedLinkMachines: ($, { machines }) => $.evolve({ linkMachines: machines }),
+      ReceivedLinkMint: ($, { environmentId, mintable }) =>
+        $.evolve({ linkMintable: (current) => ({ ...current, [environmentId]: mintable }) }),
+      RequestedOpenLinkMachineSelect: ($) =>
+        $.evolve({
+          linkDraft: (draft) => (draft === null ? null : { ...draft, selectOpen: true }),
+        }),
+      RequestedCloseLinkMachineSelect: ($) =>
+        $.evolve({
+          linkDraft: (draft) => (draft === null ? null : { ...draft, selectOpen: false }),
+        }),
+      PickedLinkMachine: ($, { value }) => {
+        const picked = $.evolve({
+          linkDraft: (draft) =>
+            draft === null ? null : { ...draft, choice: value, selectOpen: false },
+        });
+        const machine = $.model.linkMachines.find((candidate) => candidate.environmentId === value);
+        return machine === undefined || machine.environmentId in $.model.linkMintable
+          ? picked
+          : picked.run(
+              CheckLinkMint.make({ environmentId: machine.environmentId }).pipe(
+                Command.map(({ environmentId, mintable }) =>
+                  ConnectionsSettingsMessage.ReceivedLinkMint({ environmentId, mintable }),
+                ),
+              ),
+            );
+      },
+      RequestedCloseLinkDialog: ($) => ($.model.linking ? $.model : $.evolve({ linkDraft: null })),
+      ChangedLinkUrl: ($, { value }) =>
+        $.evolve({
+          linkDraft: (draft) =>
+            draft === null
+              ? null
+              : {
+                  ...draft,
+                  url: value,
+                  // Machines found after typing began must not hide the address being typed.
+                  choice: draft.choice ?? ANOTHER_ADDRESS,
+                },
+        }),
+      ChangedLinkCode: ($, { value }) =>
+        $.evolve({
+          linkDraft: (draft) => (draft === null ? null : { ...draft, pairingCode: value }),
+        }),
+      ChangedLinkAccess: ($, { value }) =>
+        isAccess(value)
+          ? $.evolve({
+              linkDraft: (draft) => (draft === null ? null : { ...draft, access: value }),
+            })
+          : $.model,
+      PressedSubmitLink: ($) => {
+        const draft = $.model.linkDraft;
+        if (draft === null || $.model.linking) return $.model;
+        const plan = linkPlan(draft, $.model.linkMachines, $.model.linkMintable);
+        if (!plan.ready) return $.model;
+        const machine = plan.machine;
+        const typed = machine === null || plan.needsAddress;
+        return $.evolve({ linking: true, error: null }).run(
+          LinkToMachine.make({
+            urls: typed ? [draft.url.trim()] : [...(machine?.urls ?? [])],
+            pairingCode: draft.pairingCode,
+            access: draft.access,
+            // A typed address links alone: only this app's own addresses name a machine.
+            expected:
+              typed || machine === null
+                ? null
+                : { environmentId: machine.environmentId, label: machine.label },
+            mint: plan.canMint,
+          }).pipe(
+            Command.map((outcome) =>
+              ConnectionsSettingsMessage.CompletedLinkToMachine({
+                label: machine?.label ?? draft.url.trim(),
+                outcome,
+              }),
+            ),
+          ),
+        );
+      },
+      CompletedLinkToMachine: ($, { label, outcome }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        if (outcome.error === null) {
+          return $.evolve({ linking: false, linkDraft: null }).send(
+            Toast.Owner,
+            Toast.add({
+              id: "link-environment",
+              variant: "success",
+              title: m(msg("Linked {label}", { label })),
+            }),
+          );
+        }
+        const failedId = outcome.mintFailed ? ($.model.linkDraft?.choice ?? null) : null;
+        return $.evolve({
+          linking: false,
+          linkDraft: (draft) =>
+            draft === null || failedId === null
+              ? draft
+              : { ...draft, mintFailed: [...draft.mintFailed, failedId] },
+        }).send(
+          Toast.Owner,
+          Toast.add({
+            id: "link-environment",
+            variant: "error",
+            title: m(msg("Could not link the environment")),
+            description: resolveMarkedText(outcome.error, m),
+          }),
+        );
+      },
+      PressedForget: ($, { environmentId }) =>
+        $.model.forgetting !== null
+          ? $.model
+          : $.evolve({ forgetting: environmentId }).run(
+              UnlinkPeer.make({ environmentId }).pipe(
+                Command.map((error) => ConnectionsSettingsMessage.CompletedForget({ error })),
+              ),
+            ),
+      CompletedForget: ($, { error }) => $.evolve({ forgetting: null, error }),
+      DismissedError: ($) => $.evolve({ error: null }),
+      ReceivedConnectDiscovery: ($, { discovery }) => $.evolve({ connectDiscovery: discovery }),
+      ReceivedRelayManaged: ($, { ids }) => $.evolve({ relayManaged: ids }),
+      ClosedT3ConnectRemoval: ($) => $.evolve({ pendingT3ConnectRemoval: null }),
+      ConfirmedT3ConnectRemoval: ($) => {
+        const pending = $.model.pendingT3ConnectRemoval;
+        if (pending === null) return $.model;
+        return $.evolve({ pendingT3ConnectRemoval: null, busy: pending.environmentId }).run(
+          RemoveEnvironment.make({ environmentId: pending.environmentId }).pipe(
+            Command.map((error) => ConnectionsSettingsMessage.CompletedRemove({ error })),
+          ),
+        );
+      },
+      PressedAddT3ConnectRoute: ($) => {
+        const target = $.model.addDraft?.routeTarget ?? null;
+        if (target === null || $.model.adding) return $.model;
+        return $.evolve({ adding: true, addError: null }).run(
+          ConnectRelayEnvironment.make({
+            environmentId: target.environmentId,
+            label: target.label,
+          }).pipe(
+            Command.map((outcome) =>
+              ConnectionsSettingsMessage.CompletedAddT3ConnectRoute({
+                label: target.label,
+                outcome,
+              }),
+            ),
+          ),
+        );
+      },
+      CompletedAddT3ConnectRoute: ($, { label, outcome }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        if (outcome.error !== null) {
+          return $.evolve({ adding: false, addError: resolveMarkedText(outcome.error, m) });
+        }
+        return $.evolve({ adding: false, addDraft: null }).send(
+          Toast.Owner,
+          Toast.add({
+            id: "environment-added",
+            variant: "success",
+            title: m(msg("Route added")),
+            description: m(
+              msg("{environment} falls back to T3 Connect when its other routes are unreachable.", {
+                environment: label,
+              }),
+            ),
+          }),
+        );
+      },
+      PressedRetryConnectDiscovery: ($) => $.run(RefreshRelayDiscovery.make()),
+    },
+    view: (h, model) => {
+      const m = messagesFor(h.reads.i18n.locale);
+      const saved = model.environments.filter((env) => !env.primary);
+      const peerLinks = h.queries.peerLinks;
+      const cloud = hasCloudPublicConfig();
+      const savedRow = (env: Environments.EnvironmentEntry) => {
+        const environmentId = env.environmentId;
+        return SavedRow(
+          h,
+          {
+            env,
+            machine: model.machines[environmentId] ?? null,
+            menuOpen: model.rowMenu === environmentId,
+            iconMenuOpen: model.iconMenu === environmentId,
+            routesOpen: model.routesOpen.includes(environmentId),
+            permissionsOpen: model.permissionsOpen.includes(environmentId),
+            diagnosisOpen: model.diagnosisOpen.includes(environmentId),
+            grants: model.grants[environmentId],
+            busy: model.busy === environmentId,
+            now: model.now,
+          },
+          {
+            onOpenMenu: ConnectionsSettingsMessage.RequestedOpenRowMenu({
+              environmentId,
+            }),
+            onCloseMenu: ConnectionsSettingsMessage.RequestedCloseRowMenu(),
+            onPick: (value) =>
+              ConnectionsSettingsMessage.PickedRowMenuItem({ environmentId, value }),
+            onIconMenu: (open) =>
+              ConnectionsSettingsMessage.RequestedIconMenu({
+                environmentId: open ? environmentId : null,
+              }),
+            onPickIcon: (value) => ConnectionsSettingsMessage.PickedIcon({ environmentId, value }),
+            onToggleRoutes: ConnectionsSettingsMessage.PressedToggleRoutes({
+              environmentId,
+            }),
+            onTogglePermissions: ConnectionsSettingsMessage.PressedTogglePermissions({
+              environmentId,
+            }),
+            onToggleDiagnosis: ConnectionsSettingsMessage.PressedToggleDiagnosis({
+              environmentId,
+            }),
+            onSetEnabled: (enabled) =>
+              ConnectionsSettingsMessage.ToggledEnabled({ environmentId, enabled }),
+            onRetry: ConnectionsSettingsMessage.PressedRetry({ environmentId }),
+            onCopyDiagnostics: (text) =>
+              ConnectionsSettingsMessage.PressedCopyDiagnostics({ text }),
+            onAddRoute: ConnectionsSettingsMessage.PressedAddRoute({
+              environmentId,
+              label: env.label,
+            }),
+            onRemoveRoute: (routeId, question) =>
+              ConnectionsSettingsMessage.PressedRemoveRoute({
+                environmentId,
+                routeId,
+                question,
+              }),
+          },
+          m,
+        );
+      };
+      const savedIds = new Set<string>(model.environments.map((env) => env.environmentId));
+      const connectDiscovery = model.connectDiscovery;
+      // A failed listing is not an account with no machines: say so, with a way to ask again.
+      const connectProblem =
+        connectDiscovery === null || connectDiscovery.refreshing
+          ? null
+          : connectDiscovery.offline && !connectDiscovery.listed
+            ? m(msg("You appear to be offline."))
+            : connectDiscovery.error === null
+              ? null
+              : resolveMarkedText(connectDiscovery.error, m);
+      // apps/web's loadBalancingEnvironments: the primary and every saved machine switched on.
+      const balanced = model.environments
+        .filter((env) => env.primary || env.enabled !== false)
+        .map((env) => ({
+          env,
+          kind: env.primary
+            ? model.primaryMachine
+            : (model.machines[env.environmentId]?.machine ?? "server"),
+        }));
+      return Settings.Page(h).children(
+        Settings.Section(h, {
+          id: "remote-environments",
+          title: m(msg("Environments")),
+          titleAction: ViewSwitch(h, model.view, m),
+          headerAction: Button(h, {
+            size: "xs",
+            variant: "ghost-muted",
+            onPress: ConnectionsSettingsMessage.PressedAddEnvironment(),
+          })
+            .attr("aria-label", m(msg("Add environment")))
+            .children(
+              LucideIcon(h, Plus, { size: 12 }),
+              h.span.children(m(msg("Add environment"))),
+            ),
+          children:
+            model.view === "map"
+              ? ConnectionsMap(h, {
+                  environments: model.environments,
+                  links: peerLinkSummary(model.linksOffered, peerLinks),
+                  query: model.mapQuery,
+                  zoom: model.zoom,
+                  primaryMachine: model.primaryMachine,
+                  primaryVersion: model.primaryVersion,
+                  machines: model.machines,
+                  selection: model.mapSelection,
+                  panX: model.panX,
+                  panY: model.panY,
+                  ticked: model.ticked,
+                  helpOpen: model.helpOpen,
+                  onSelect: (id) => ConnectionsSettingsMessage.PressedMapNode({ id }),
+                  onQuery: (value) => ConnectionsSettingsMessage.ChangedMapQuery({ value }),
+                  onZoomIn: ConnectionsSettingsMessage.PressedZoomIn(),
+                  onZoomOut: ConnectionsSettingsMessage.PressedZoomOut(),
+                  onFit: ConnectionsSettingsMessage.PressedFitMap(),
+                  onGesture: (gesture) => {
+                    switch (gesture._tag) {
+                      case "Panned":
+                        return ConnectionsSettingsMessage.PannedMap({ x: gesture.x, y: gesture.y });
+                      case "Zoomed":
+                        return ConnectionsSettingsMessage.ZoomedMap({ factor: gesture.factor });
+                      case "Boxed":
+                        return ConnectionsSettingsMessage.BoxedMap({ ids: [...gesture.ids] });
+                      case "TappedEmpty":
+                        return ConnectionsSettingsMessage.PressedMapEmpty();
+                    }
+                  },
+                  onDeselect: ConnectionsSettingsMessage.PressedMapDeselect(),
+                  onClearTicked: ConnectionsSettingsMessage.PressedClearTicked(),
+                  onHelp: (open) => ConnectionsSettingsMessage.ToggledMapHelp({ open }),
+                  connect: cloud
+                    ? {
+                        machines: (connectDiscovery?.machines ?? [])
+                          .filter((machine) => !savedIds.has(machine.environmentId))
+                          .map((machine) => ({
+                            environmentId: machine.environmentId,
+                            label: machine.label,
+                            availability: machine.availability,
+                          })),
+                        problem: connectProblem,
+                        onRetry: ConnectionsSettingsMessage.PressedRetryConnectDiscovery(),
+                        renderMachine: (environmentId) =>
+                          CloudEnvironmentConnectRows(h, {
+                            key: `connect-machine:${environmentId}`,
+                            props: { only: EnvironmentId.make(environmentId) },
+                          }),
+                      }
+                    : undefined,
+                  m,
+                })
+              : cloud
+                ? [
+                    ...saved.map((env) => savedRow(env)),
+                    CloudEnvironmentConnectRows(h, { props: { empty: "remote-environments" } }),
+                  ]
+                : saved.length === 0
+                  ? [
+                      Empty(h, {
+                        title: m(msg("No saved remote environments")),
+                        description: m(msg("Click “Add environment” to pair another environment.")),
+                        icon: LucideIcon(h, ChevronsLeftRightEllipsis, { size: 18 }),
+                      }).class(
+                        // apps/web puts the tile beside the header, where Empty's gap-6 adds to its margin.
+                        "min-h-52 [&_[data-slot=empty-media]]:mb-12",
+                      ),
+                    ]
+                  : saved.map((env) => savedRow(env)),
+        }),
+        LoadBalancingSection(h, {
+          machines: balanced,
+          enabled: model.loadBalancingEnabled,
+          weights: model.loadBalancingWeights,
+          open: model.folds.includes("load-balancing"),
+          onToggleOpen: ConnectionsSettingsMessage.ToggledFold({ fold: "load-balancing" }),
+          onSetEnabled: (enabled) => ConnectionsSettingsMessage.ToggledLoadBalancing({ enabled }),
+          onPick: (environmentId, weight) =>
+            ConnectionsSettingsMessage.PickedLoadPreference({ environmentId, weight }),
+          m,
+        }),
+        PullRequestSharingSection(h, {
+          machines: balanced,
+          permissions: model.pullRequestRouting,
+          open: model.folds.includes("pull-request-sharing"),
+          saving: model.savingRouting,
+          onToggleOpen: ConnectionsSettingsMessage.ToggledFold({ fold: "pull-request-sharing" }),
+          onPick: (environmentId, permission) =>
+            ConnectionsSettingsMessage.PickedPullRequestRouting({ environmentId, permission }),
+          m,
+        }),
+        model.view === "list" && model.linksOffered
+          ? Settings.Section(h, {
+              id: "linked-environments",
+              title: m(msg("Linked environments")),
+              headerAction: Button(h, {
+                size: "xs",
+                variant: "default",
+                onPress: ConnectionsSettingsMessage.PressedLinkEnvironment(),
+              })
+                .attr("aria-label", m(msg("Link environment")))
+                .children(
+                  LucideIcon(h, Plus, { size: 12 }),
+                  m(msg("Link", { $context: "verb, links an environment" })),
+                ),
+              children: AsyncResult.match(peerLinks, {
+                onInitial: () => [
+                  Settings.Row(h, { title: m(msg("Loading linked environments…")) }),
+                ],
+                onFailure: () => [Settings.Row(h, { title: m(msg("Links could not be loaded")) })],
+                onSuccess: ({ value: links }) =>
+                  links.length === 0
+                    ? [
+                        Settings.Row(h, {
+                          title: m(msg("No linked environments")),
+                          description: m(
+                            msg(
+                              "Link another machine running T3 Code, such as a VPS, so agents here can launch and drive threads there.",
+                            ),
+                          ),
+                        }),
+                      ]
+                    : links.map((link) =>
+                        LinkedRow(h, link, model.forgetting === link.environmentId, m),
+                      ),
+              }),
+            })
+          : null,
+        model.addDraft
+          ? AddEnvironmentDialog(
+              h,
+              model.addDraft,
+              model.adding,
+              model.addError,
+              cloud &&
+                model.addDraft.routeTarget !== null &&
+                !model.relayManaged.includes(model.addDraft.routeTarget.environmentId) &&
+                (model.connectDiscovery?.machines ?? []).some(
+                  (machine) => machine.environmentId === model.addDraft?.routeTarget?.environmentId,
+                ),
+              m,
+            )
+          : null,
+        cloud
+          ? RemoveT3ConnectEnvironmentDialog(h, {
+              props: {
+                environmentLabel: model.pendingT3ConnectRemoval?.label ?? null,
+                environmentId: model.pendingT3ConnectRemoval?.environmentId ?? null,
+              },
+              onEmit: (event) =>
+                event._tag === "Confirmed"
+                  ? ConnectionsSettingsMessage.ConfirmedT3ConnectRemoval()
+                  : ConnectionsSettingsMessage.ClosedT3ConnectRemoval(),
+            })
+          : null,
+        model.linkDraft
+          ? LinkDialog(
+              h,
+              model.linkDraft,
+              model.linking,
+              {
+                machines: model.linkMachines,
+                mintable: model.linkMintable,
+                linkedIds: AsyncResult.isSuccess(peerLinks)
+                  ? peerLinks.value
+                      .filter((link) => link.status !== "expired")
+                      .map((link) => link.environmentId)
+                  : [],
+                sourceLabel: model.environments.find((env) => env.primary)?.label ?? null,
+              },
+              m,
+            )
+          : null,
+        model.error === null
+          ? null
+          : AgentsBanner(
+              h,
+              {
+                tone: "error",
+                text: model.error,
+                onDismiss: ConnectionsSettingsMessage.DismissedError(),
+              },
+              m,
+            ),
+      );
+    },
+  })
+  .pipe(
+    Component.provide([
+      GetAgentsPeerLinks.layer,
+      LinkToMachine.layer,
+      LoadLinkMachines.layer,
+      CheckLinkMint.layer,
+      UnlinkPeer.layer,
+      AddEnvironment.layer,
+      RemoveEnvironment.layer,
+      ConnectRelayEnvironment.layer,
+      RefreshRelayDiscovery.layer,
+      RetrySavedEnvironment.layer,
+      ...COMMAND_LAYERS,
+    ]),
+  );

@@ -1,0 +1,305 @@
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { Router } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
+import { Locator, TestHost } from "@effect/ui/testing";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
+import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
+import * as Environments from "./services/Environments.ts";
+import * as Layers from "./services/layers.ts";
+
+import { Composer, ComposerProps } from "./components/Composer.ts";
+import type {
+  ComposerEnvironmentNotices,
+  LaunchThreadInput,
+  SendPromptInput,
+} from "./components/composer/composerSchemas.ts";
+import { NewThreadView, NewThreadProps } from "./components/NewThreadView.ts";
+import { AppRoute } from "./routes.ts";
+import * as ComposerApi from "./services/ComposerApi.ts";
+import * as EnvironmentServices from "./services/EnvironmentServices.ts";
+import * as FilesApi from "./services/FilesApi.ts";
+import * as ServerConfig from "./services/ServerConfig.ts";
+import * as SourceControlApi from "./services/SourceControlApi.ts";
+import * as T3Rpc from "./services/T3Rpc.ts";
+import * as T3Server from "./services/T3Server.ts";
+import * as LinkedThreadsApi from "./services/LinkedThreadsApi.ts";
+import * as SidebarApi from "./services/SidebarApi.ts";
+import * as ThreadApi from "./services/ThreadApi.ts";
+import * as WorkflowsApi from "./services/WorkflowsApi.ts";
+import * as SettingsAgentsApi from "./services/SettingsAgentsApi.ts";
+import * as DeviceApi from "./services/DeviceApi.ts";
+import * as PreviewApi from "./services/PreviewApi.ts";
+import * as SettingsDataApi from "./services/SettingsDataApi.ts";
+import { Toast } from "./ui/index.ts";
+import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
+import { I18n } from "./i18n/I18n.ts";
+
+// The composer toasts through the Toast owner App puts above it.
+const HostedComposer = Html.component({
+  name: "HostedComposer",
+  props: ComposerProps,
+  model: Schema.Null,
+  message: Schema.Never,
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) => Toast.Provider(h, { children: [Composer(h, { props: h.props })] }),
+});
+
+const HostedNewThreadView = Html.component({
+  name: "HostedNewThreadView",
+  props: NewThreadProps,
+  model: Schema.Null,
+  message: Schema.Never,
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) =>
+    I18n(h, {
+      props: {},
+      view: () => Toast.Provider(h, { children: [NewThreadView(h, { props: h.props })] }),
+    }),
+});
+
+const modelOptions = [
+  {
+    provider: ProviderInstanceId.make("devReplay"),
+    providerLabel: "Replay (dev)",
+    model: "showcase",
+    modelLabel: "Showcase",
+  },
+  {
+    provider: ProviderInstanceId.make("codex"),
+    providerLabel: "Codex",
+    model: "gpt-5",
+    modelLabel: "GPT-5",
+  },
+];
+
+it.effect("composer inserts @ and # mentions, and sends model options and thread context", () => {
+  const sent: Array<SendPromptInput> = [];
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      threadId: ThreadId.make("thread-1"),
+      environmentId: memoryEnvironmentId,
+      cwd: "/workspace/codething-mvp",
+      isRunning: false,
+      isSending: false,
+      provider: ProviderInstanceId.make("codex"),
+      model: "gpt-5",
+      interactionMode: "default",
+      modelOptions,
+      sendsDirectly: true,
+      projectId: ProjectId.make("proj-1"),
+    });
+    const prompt = HtmlLocator.label("Prompt");
+
+    yield* play.type(prompt, "Look at @Thread");
+    yield* play.expect(Locator.text("ThreadView.ts")).toExist();
+    yield* play.keydown(prompt, "Enter");
+    yield* play
+      .expect(prompt)
+      .toHaveValue("Look at [ThreadView.ts](apps/web-effect/src/components/ThreadView.ts) ");
+
+    yield* play.type(
+      prompt,
+      "Look at [ThreadView.ts](apps/web-effect/src/components/ThreadView.ts) #14",
+    );
+    // The `#` list waits out apps/web's 180 ms debounce before it reads the host.
+    yield* TestClock.adjust("200 millis");
+    yield* play.expect(Locator.text("#142")).toExist();
+    yield* play.keydown(prompt, "Enter");
+    yield* play
+      .expect(prompt)
+      .toHaveValue(
+        "Look at [ThreadView.ts](apps/web-effect/src/components/ThreadView.ts) [#142 feat(web-effect): port T3 Code web app to @effect/ui](https://github.com/pingdotgg/t3code/pull/142) ",
+      );
+
+    yield* play.click(HtmlLocator.role("button", { name: /^GPT-5/ }));
+    yield* play.click(Locator.text("High"));
+    yield* play.expect(HtmlLocator.role("button", { name: /^GPT-5/ })).toHaveText(/High/);
+
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    yield* play.expect(prompt).toHaveValue("");
+    assert.strictEqual(sent.length, 1);
+    assert.deepStrictEqual(
+      sent[0]?.modelOptions.map(({ id, value }) => ({ id, value })),
+      [{ id: "reasoningEffort", value: "high" }],
+    );
+    assert.strictEqual(sent[0]?.dispatchMode, "auto");
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        T3Server.makeMemory(),
+        SettingsCoreApi.layerServerSettingsFromMemory.pipe(
+          Layer.provideMerge(SettingsCoreApi.makeMemory()),
+        ),
+        ComposerApi.makeMemory({ onSend: (input) => sent.push(input) }),
+        SourceControlApi.layerMemory,
+        Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
+        TestHost.layer(),
+      ),
+    ),
+  );
+});
+
+it.effect("new thread starts one worktree thread per chosen model and opens the first", () => {
+  const launched: Array<LaunchThreadInput> = [];
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedNewThreadView, {
+      projects: [
+        {
+          id: ProjectId.make("proj-1"),
+          environmentId: memoryEnvironmentId,
+          title: "codething-mvp",
+          workspaceRoot: "/workspace/codething-mvp",
+          defaultProvider: ProviderInstanceId.make("devReplay"),
+          defaultModel: "showcase",
+        },
+      ],
+      modelOptions,
+      primaryEnvironmentId: memoryEnvironmentId,
+    });
+    yield* play.expect(Locator.text("What should we build in")).toExist();
+
+    // Shift-picking a second model in the picker starts the prompt on both, as in apps/web.
+    yield* play.click(HtmlLocator.role("button", { name: /^Showcase/ }));
+    yield* play.type(HtmlLocator.label("Search models"), "gpt");
+    yield* play.keydown(HtmlLocator.label("Search models"), "Enter", { shift: true });
+    yield* play.expect(HtmlLocator.role("button", { name: "Showcase, GPT-5" })).toExist();
+    yield* play.keydown(HtmlLocator.label("Search models"), "Escape");
+    yield* play.click(HtmlLocator.role("button", { name: "Permissions: Full access" }));
+    yield* play.click(HtmlLocator.role("menuitemradio", { name: "Supervised" }));
+    yield* play.type(HtmlLocator.label("Prompt"), "Ship the composer");
+    yield* play.keydown(HtmlLocator.label("Prompt"), "Enter");
+
+    assert.deepStrictEqual(
+      launched.map((input) => [input.model, input.workspace.type]),
+      [
+        ["showcase", "worktree"],
+        ["gpt-5", "worktree"],
+      ],
+    );
+    assert.strictEqual(launched[0]?.runtimeMode, "approval-required");
+    assert.strictEqual(launched[0]?.text, "Ship the composer");
+    const router = yield* Router.Router;
+    assert.strictEqual(router.location().url, "/local/thread-launched-1");
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        T3Server.makeMemory(),
+        SettingsCoreApi.layerServerSettingsFromMemory.pipe(
+          Layer.provideMerge(SettingsCoreApi.makeMemory()),
+        ),
+        ComposerApi.makeMemory({ onLaunch: (input) => launched.push(input) }),
+        // NewThreadView passes the parent's environment services through.
+        EnvironmentServices.makeMemory().pipe(
+          Layer.provideMerge(Environments.makeMemory([Layers.PRIMARY_MEMORY_ENVIRONMENT])),
+        ),
+        FilesApi.layerMemory,
+        ServerConfig.layerMemory,
+        SourceControlApi.layerMemory,
+        T3Rpc.layerUnavailable,
+        ThreadApi.layerMemory,
+        SidebarApi.layerMemory,
+        LinkedThreadsApi.layerMemory,
+        WorkflowsApi.layerMemory,
+        SettingsDataApi.layerMemory,
+        SettingsAgentsApi.layerMemory,
+        DeviceApi.layerMemory,
+        PreviewApi.layerMemory,
+        Router.memory({ routes: AppRoute, url: "/new" }),
+        TestHost.layer(),
+      ),
+    ),
+  );
+});
+
+it.effect("composer banners follow the environment's connection and server update", () =>
+  Effect.gen(function* () {
+    const retried: Array<string> = [];
+    const notices = yield* SubscriptionRef.make<ComposerEnvironmentNotices>({
+      connection: null,
+      serverUpdate: null,
+    });
+    const offline = (phase: "reconnecting" | "offline", headline: string | null = null) =>
+      SubscriptionRef.set(notices, {
+        connection: {
+          environmentId: EnvironmentId.make("local"),
+          label: "Local",
+          phase,
+          error: null,
+          awaitingApproval: false,
+          headline,
+          canDisconnect: false,
+        },
+        serverUpdate: null,
+      });
+    yield* Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        threadId: ThreadId.make("thread-1"),
+        environmentId: memoryEnvironmentId,
+        cwd: "/workspace/codething-mvp",
+        isRunning: false,
+        isSending: false,
+        provider: ProviderInstanceId.make("codex"),
+        model: "gpt-5",
+        interactionMode: "default",
+        modelOptions,
+        sendsDirectly: true,
+      });
+
+      // A brief reconnect stays quiet for apps/web's 2 s grace.
+      yield* offline("reconnecting");
+      yield* play.expect(Locator.text("Local is reconnecting")).toBeAbsent();
+      yield* TestClock.adjust("1 second");
+      yield* play.expect(Locator.text("Local is reconnecting")).toBeAbsent();
+      yield* TestClock.adjust("1 second");
+      yield* play.expect(Locator.text("Local is reconnecting")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Retry now" }));
+      assert.deepStrictEqual(retried, ["local"]);
+
+      yield* offline("offline", "Local did not answer in time");
+      yield* play.expect(HtmlLocator.role("alert")).toHaveText(/Local is offline/);
+      yield* play.expect(Locator.text("Local did not answer in time")).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Reconnect" })).toExist();
+
+      yield* SubscriptionRef.set(notices, {
+        connection: null,
+        serverUpdate: {
+          status: "failed",
+          stage: "installing",
+          targetVersion: "2.1.0",
+          message: "Disk full",
+          serverName: null,
+        },
+      });
+      yield* play.expect(Locator.text("Local is offline")).toBeAbsent();
+      yield* play.expect(Locator.text("Could not update server")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Dismiss update notice" }));
+      yield* play.expect(Locator.text("Could not update server")).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          T3Server.makeMemory(),
+          SettingsCoreApi.layerServerSettingsFromMemory.pipe(
+            Layer.provideMerge(SettingsCoreApi.makeMemory()),
+          ),
+          ComposerApi.makeMemory({
+            notices: SubscriptionRef.changes(notices),
+            onRetryConnection: (id) => retried.push(id),
+          }),
+          SourceControlApi.layerMemory,
+          Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
+          TestHost.layer(),
+        ),
+      ),
+    );
+  }),
+);

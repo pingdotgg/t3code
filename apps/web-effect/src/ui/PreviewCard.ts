@@ -1,0 +1,63 @@
+import type { Component, View } from "@effect/ui";
+import type { Html } from "@effect/ui/html";
+import {
+  PreviewCard as KitPreviewCard,
+  PreviewCardTrigger as KitPreviewCardTrigger,
+  type PreviewCardEvents,
+} from "@effect/ui-kit";
+
+import { POSITIONER_SLOT, withBaseClass } from "./internal.ts";
+
+// apps/web's preview-card.tsx look over ui-kit's `PreviewCard`, which opens on hover or focus of
+// its trigger link. Draw the link with `previewCard.trigger({ element: h.a... })`.
+
+export const Root = KitPreviewCard;
+
+/** A trigger link drawn outside the card's `view`, given the card's `open` and popup id. */
+export const Trigger = KitPreviewCardTrigger;
+
+export type PreviewCardParts = Component.Headless.Parts<typeof KitPreviewCard>;
+
+export const events =
+  <M>(
+    _h: Html.H<M>,
+    handlers: { readonly onOpen: () => M | undefined; readonly onClose: () => M | undefined },
+  ) =>
+  (event: PreviewCardEvents): M | undefined =>
+    event._tag === "RequestedOpen"
+      ? handlers.onOpen()
+      : event._tag === "RequestedClose"
+        ? handlers.onClose()
+        : undefined;
+
+export const Content = <M, C extends View.Children<M>>(
+  h: Html.H<M>,
+  previewCard: Pick<PreviewCardParts, "portal" | "positioner" | "popup">,
+  options: {
+    /** Layout only, such as a width. */
+    readonly popupClass?: string | undefined;
+    readonly children: C;
+  },
+) =>
+  previewCard
+    .portal(h.div)
+    ?.children(
+      previewCard
+        .positioner(
+          withBaseClass(
+            h.div.attr("data-slot", POSITIONER_SLOT),
+            "z-[140] max-w-(--available-width)",
+          ),
+        )
+        .children(
+          previewCard
+            .popup(
+              withBaseClass(
+                h.div.attr("data-slot", "preview-card-popup"),
+                "w-64 origin-(--transform-origin) rounded-lg border border-border bg-popover p-3 text-sm text-popover-foreground shadow-lg outline-none transition-[scale,opacity] duration-150 data-starting-style:scale-98 data-starting-style:opacity-0 data-ending-style:scale-98 data-ending-style:opacity-0",
+                options.popupClass ?? "",
+              ),
+            )
+            .children(options.children),
+        ),
+    ) ?? null;

@@ -1,0 +1,561 @@
+import { projectCloneProgressSummary } from "@t3tools/client-runtime/contract-labels";
+import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
+import { projectCloneDisplayName, type EnvironmentId } from "@t3tools/contracts";
+import {
+  CHATGPT_USAGE_LIMIT_CODE,
+  CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
+} from "@t3tools/shared/usageLimits";
+import type { View } from "@effect/ui";
+import type { Html } from "@effect/ui/html";
+import { msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+import { CircleAlert, Download, Eraser, Gauge, Info, PenLine, RefreshCw, WifiOff, X } from "lucide";
+
+import { formatUpcomingTimestamp } from "../../lib/time.ts";
+import { Button, InlineButton, LucideIcon } from "../../ui/index.ts";
+import type {
+  ComposerEnvironmentNotices,
+  LimitRecoveryNotice,
+  ProjectCloneNotice,
+  ProviderStatusNotice,
+} from "./composerSchemas.ts";
+import { ComposerMessage, type ComposerModel } from "./composerState.ts";
+
+type H = Html.H<ComposerMessage>;
+
+export type ComposerBannerVariant = "default" | "error" | "info" | "success" | "warning";
+
+/** The machine's notices come first, then what needs you; rows never trade places. */
+export type ComposerBannerGroup = "environment" | "attention";
+
+export interface ComposerBannerItem {
+  readonly id: string;
+  readonly variant: ComposerBannerVariant;
+  readonly group?: ComposerBannerGroup;
+  readonly icon: View.Content<ComposerMessage>;
+  readonly title: string;
+  readonly description?: string | null;
+  readonly actions?: View.Children<ComposerMessage, never>;
+  readonly dismiss?: { readonly label: string; readonly message: ComposerMessage };
+}
+
+const GROUPS: ReadonlyArray<ComposerBannerGroup> = ["environment", "attention"];
+
+// apps/web's ComposerBanner.Surface, Root (comfortable density, fill width) and Attachment.
+const SURFACE_COLORS =
+  "[--chat-composer-attached-surface:var(--chat-composer-glass-surface,var(--card))] dark:[--chat-composer-attached-surface:var(--chat-composer-glass-surface,var(--surface-raised))] [html[data-theme-id]_&]:[--chat-composer-attached-surface:var(--app-theme-surface-raised)]";
+
+const NEUTRAL_OUTLINE =
+  "[--chat-composer-attached-tint:transparent] [--chat-composer-attached-outline:var(--chat-composer-outline,color-mix(in_srgb,var(--contrast-foreground)_8%,transparent))] dark:[--chat-composer-attached-outline:var(--chat-composer-outline,color-mix(in_srgb,var(--color-white)_5%,transparent))] [html[data-theme-id]_&]:[--chat-composer-attached-outline:var(--chat-composer-outline,var(--app-theme-toolbar-border))] dark:[html[data-theme-id]:not([data-theme-id=t3-chat])_&]:[--chat-composer-attached-outline:var(--chat-composer-outline,color-mix(in_srgb,var(--app-theme-input)_30%,var(--background)))] dark:[html[data-theme-id=t3-chat]_&]:[--chat-composer-attached-outline:#241e28]";
+
+const VARIANT_COLORS: Record<ComposerBannerVariant, string> = {
+  default: NEUTRAL_OUTLINE,
+  error:
+    "[--chat-composer-attached-outline:color-mix(in_srgb,var(--error)_32%,transparent)] [--chat-composer-attached-tint:color-mix(in_srgb,var(--error)_8%,transparent)]",
+  info: NEUTRAL_OUTLINE,
+  success: NEUTRAL_OUTLINE,
+  warning:
+    "[--chat-composer-attached-outline:color-mix(in_srgb,var(--warning)_28%,transparent)] [--chat-composer-attached-tint:color-mix(in_srgb,var(--warning)_8%,transparent)]",
+};
+
+const ROOT = [
+  SURFACE_COLORS,
+  "relative isolate border-0 bg-transparent shadow-none",
+  // Bleed the mask 1px past the seam to cover Chromium's fractional-pixel backdrop loss.
+  "[--chat-composer-attachment-overlap:calc(1rem+1px)] before:rounded-t-2xl before:mask-t-from-transparent before:mask-t-from-4 before:mask-t-to-black before:mask-t-to-4",
+  "before:pointer-events-none before:absolute before:inset-0 before:-z-1 before:border before:border-(--chat-composer-attached-outline)",
+  "before:bg-(--chat-composer-attached-surface)/(--glass-opacity) before:bg-linear-to-b before:from-(--chat-composer-attached-tint) before:to-(--chat-composer-attached-tint) before:backdrop-blur-(--glass-blur) before:backdrop-saturate-(--glass-saturation)",
+  "before:shadow-composer dark:before:shadow-composer-dark",
+  "dark:supports-[(backdrop-filter:blur(1px))_or_(-webkit-backdrop-filter:blur(1px))]:before:bg-composer-seam-above",
+  "not-supports-[((backdrop-filter:blur(1px))_or_(-webkit-backdrop-filter:blur(1px)))]:before:bg-(--chat-composer-attached-surface)",
+  "min-w-0 px-1 py-(--composer-banner-padding-block) after:block after:h-(--chat-composer-attachment-overlap) text-xs/4 [--composer-banner-corner-top:var(--radius-xl)] [--composer-banner-icon-column:--spacing(7)] [--composer-banner-padding-block:--spacing(1.25)] sm:[--composer-banner-icon-column:--spacing(6)] @container",
+  // A corner button nests inside the banner's radius; joined cards have a square top.
+  "[&>[data-composer-banner-row]:first-child>[data-slot=composer-banner-actions]>[data-slot=button]:last-child]:rounded-se-(--composer-banner-corner-top) [&>[data-composer-banner-row]:first-child>[data-slot=composer-banner-actions]>:last-child>[data-slot=button]:last-of-type]:rounded-se-(--composer-banner-corner-top)",
+].join(" ");
+
+const ATTACHMENT =
+  "mx-auto -mb-[calc(1rem+1px)] w-[calc(100%-2*var(--chat-composer-drawer-inset))] [&:has(+[data-slot=composer-banner-attachment])]:[--chat-composer-attached-seam:transparent] [&+[data-slot=composer-banner-attachment]_[data-composer-banner-surface=attached]]:before:rounded-none [&+[data-slot=composer-banner-attachment]_[data-composer-banner-surface=attached]]:before:border-t-0 [&+[data-slot=composer-banner-attachment]_[data-composer-banner-surface=attached]]:[--composer-banner-corner-top:var(--control-radius)]";
+
+const DOCK = `${ATTACHMENT} flex items-end gap-1 not-has-data-[composer-banner-surface=attached]:hidden`;
+
+const COLUMN =
+  "flex min-w-0 flex-1 flex-col empty:hidden [&>[data-slot=composer-banner-attachment]]:w-full [&>[data-slot=composer-banner-attachment]:last-child]:mb-0";
+
+const FADE_IN =
+  "transition-opacity duration-150 ease-out starting:opacity-0 motion-reduce:transition-none";
+
+const ROW =
+  "group/banner-row min-h-(--composer-banner-icon-column) w-full min-w-0 grid-cols-[var(--composer-banner-icon-column)_minmax(0,1fr)_auto] items-center gap-x-1 text-start not-has-[>[data-slot=composer-banner-actions]]:grid-cols-[var(--composer-banner-icon-column)_minmax(0,1fr)] flex flex-wrap *:data-[slot=composer-banner-content]:max-w-[calc(100%-var(--composer-banner-icon-column)-var(--spacing))] *:data-[slot=composer-banner-content]:grow";
+
+const ICON =
+  "col-start-1 row-start-1 flex w-(--composer-banner-icon-column) min-w-0 flex-none items-center justify-center text-muted-foreground [&>svg]:size-3 h-(--composer-banner-icon-column) self-start";
+
+const CONTENT =
+  "col-start-2 row-start-1 flex min-w-0 gap-1 *:data-[slot=composer-banner-separator]:mx-0 group-not-has-[>[data-slot=composer-banner-icon]]/banner-row:col-[1/3] group-not-has-[>[data-slot=composer-banner-icon]]/banner-row:ps-2 sm:group-not-has-[>[data-slot=composer-banner-icon]]/banner-row:ps-1.5 group-not-has-[>[data-slot=composer-banner-icon],>[data-slot=composer-banner-actions]]/banner-row:pe-2 sm:group-not-has-[>[data-slot=composer-banner-icon],>[data-slot=composer-banner-actions]]/banner-row:pe-1.5 items-baseline whitespace-nowrap";
+
+const ACTIONS =
+  "col-start-3 row-start-1 flex flex-wrap items-center justify-end gap-1 group-data-[composer-banner-layout=wrap-actions]/banner-row:ms-auto min-w-14 sm:min-w-12";
+
+const NoticeCard = (h: H, item: ComposerBannerItem) => {
+  const hasActions = (item.actions ?? []).some(Boolean) || item.dismiss !== undefined;
+  return h.div
+    .attr("data-slot", "composer-banner")
+    .attr("data-composer-banner-surface", "attached")
+    .attr("data-composer-banner-width", "fill")
+    .attr("data-variant", item.variant)
+    .attr("data-chat-composer-collapsed-controls", "true")
+    .attr("role", item.variant === "error" || item.variant === "warning" ? "alert" : undefined)
+    .class(ROOT, VARIANT_COLORS[item.variant])
+    .children(
+      h.div
+        .attr("data-composer-banner-row", "true")
+        .attr("data-composer-banner-layout", "wrap-actions")
+        .class(ROW)
+        .children(
+          h.span
+            .attr("aria-hidden", "true")
+            .attr("data-slot", "composer-banner-icon")
+            .class(ICON)
+            .children(item.icon),
+          h.span
+            .attr("data-slot", "composer-banner-content")
+            .class(CONTENT)
+            .children(
+              h.span
+                .class("contents")
+                .children(
+                  h.span
+                    .class("min-w-0 truncate font-medium leading-7 sm:leading-6")
+                    .children(item.title),
+                ),
+              item.description &&
+                h.span
+                  .class("contents")
+                  .children(
+                    h.span
+                      .class("w-0 min-w-0 grow truncate text-muted-foreground @max-[400px]:sr-only")
+                      .children(item.description),
+                  ),
+            ),
+          hasActions &&
+            h.span
+              .attr("data-slot", "composer-banner-actions")
+              .class(ACTIONS)
+              .children(
+                ...(item.actions ?? []),
+                item.dismiss &&
+                  Button(h, { size: "icon-xs", variant: "ghost", onPress: item.dismiss.message })
+                    .attr("aria-label", item.dismiss.label)
+                    .children(LucideIcon(h, X, { size: 14 }).attr("class", "size-3.5")),
+              ),
+        ),
+    );
+};
+
+/**
+ * apps/web's ComposerBannerStack in its Dock: each notice is its own attached card, consecutive
+ * cards join edge to edge, and the last tucks under the composer surface below it.
+ */
+export const ComposerBannerStack = (h: H, items: ReadonlyArray<ComposerBannerItem>) => {
+  if (items.length === 0) return null;
+  const ordered = GROUPS.flatMap((group) =>
+    items.filter((item) => (item.group ?? "attention") === group),
+  );
+  return h.div
+    .attr("data-slot", "composer-banner-attachment")
+    .class(DOCK)
+    .children(
+      h.div
+        .class(COLUMN)
+        .children(
+          ordered.map((item) =>
+            h.div
+              .key(item.id)
+              .attr("data-slot", "composer-banner-attachment")
+              .attr("data-composer-banner-stack", "true")
+              .class(ATTACHMENT, FADE_IN)
+              .children(NoticeCard(h, item)),
+          ),
+        ),
+    );
+};
+
+/** apps/web's ghost `xs` banner action. */
+export const BannerAction = (h: H, label: string, onPress: ComposerMessage) =>
+  Button(h, { size: "xs", variant: "ghost", onPress }).children(label);
+
+const UPDATE_STAGE_LABELS = {
+  downloading: msg("Downloading…"),
+  installing: msg("Downloading…"),
+  resuming: msg("Restarting…"),
+} as const;
+
+/** Names one failed update, so dismissing it does not hide a later failure. */
+export const serverUpdateKey = (
+  update: NonNullable<ComposerEnvironmentNotices["serverUpdate"]>,
+): string => `${update.targetVersion}:${update.stage}:${update.message ?? ""}`;
+
+const isReconnecting = (phase: string) => phase === "connecting" || phase === "reconnecting";
+
+/** Whether a reconnect still sits in apps/web's grace period, which hides its banner. */
+export const awaitingReconnectGrace = (model: ComposerModel): EnvironmentId | null => {
+  const connection = model.notices.connection;
+  return connection !== null &&
+    isReconnecting(connection.phase) &&
+    model.reconnectGraceFor !== connection.environmentId
+    ? connection.environmentId
+    : null;
+};
+
+/** apps/web's limitRecoveryScheduleState and RecoveryActions state, with deadlines the composer saw pass. */
+export const limitRecoveryView = (
+  notice: LimitRecoveryNotice,
+  passedDeadlines: ReadonlyArray<string>,
+) => {
+  const { runId, resetAt, recovery, snoozedUntil } = notice;
+  // The server refuses recovery changes while a request is pending.
+  const canSchedule =
+    !notice.settled &&
+    !notice.requestPending &&
+    resetAt !== null &&
+    Date.parse(resetAt) > Date.parse(notice.stoppedAt);
+  const scheduled =
+    recovery !== null &&
+    recovery.runId === runId &&
+    recovery.resetAt === resetAt &&
+    recovery.autoResume;
+  const resumes = canSchedule && scheduled;
+  const displayAt =
+    resumes && resetAt && snoozedUntil && Date.parse(snoozedUntil) > Date.parse(resetAt)
+      ? snoozedUntil
+      : resetAt;
+  const resetPassed = resetAt !== null && passedDeadlines.includes(resetAt);
+  const displayPassed = displayAt !== null && passedDeadlines.includes(displayAt);
+  // The server leaves snoozedUntil in place after the timer wakes the thread.
+  const snoozed =
+    limitRecoveryOwnsSnooze({ runId, resetAt, recovery, snoozedUntil }) && !resetPassed;
+  return { canSchedule, scheduled, resumes, displayAt, resetPassed, displayPassed, snoozed };
+};
+
+/** The recovery deadlines the banner's wording changes at. */
+export const recoveryDeadlines = (model: ComposerModel): ReadonlyArray<string> => {
+  const notice = model.limitRecovery;
+  if (notice === null) return [];
+  const { displayAt } = limitRecoveryView(notice, model.passedRecoveryDeadlines);
+  return [...new Set([notice.resetAt, displayAt])].filter(
+    (at): at is string => at !== null && !model.passedRecoveryDeadlines.includes(at),
+  );
+};
+
+/** apps/web's projectCloneSendBlockReason, left marked for the view's locale. */
+export const projectCloneSendBlockReason = (clone: ProjectCloneNotice | null): string | null =>
+  clone === null || clone.phase === "done"
+    ? null
+    : clone.phase === "running"
+      ? msg("Cloning repository")
+      : msg("Repository not cloned");
+
+/** apps/web's usageLimitRecoveryBannerItem. */
+const limitRecoveryItem = (
+  h: H,
+  model: ComposerModel,
+  notice: LimitRecoveryNotice,
+  m: MFunctionType,
+): ComposerBannerItem => {
+  const view = limitRecoveryView(notice, model.passedRecoveryDeadlines);
+  const workspaceLimit = notice.errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
+  const chatGptLimit = workspaceLimit || notice.errorCode === CHATGPT_USAGE_LIMIT_CODE;
+  const resumesUpcoming = view.resumes && !view.displayPassed;
+  const shownAt = resumesUpcoming ? view.displayAt : notice.resetAt;
+  const time =
+    shownAt === null
+      ? null
+      : formatUpcomingTimestamp(shownAt, model.settings.timestampFormat, undefined, undefined, m);
+  const resetDescription =
+    time !== null
+      ? resumesUpcoming
+        ? m(msg("Resumes {time}", { time }))
+        : view.resetPassed
+          ? m(msg("Reset {time}", { time }))
+          : m(msg("Resets {time}", { time }))
+      : m(msg("Reset time unavailable; retry manually"));
+  const pending = model.recoveryPending;
+  const actions = view.canSchedule
+    ? [
+        InlineButton(h, {
+          touchTarget: "padded",
+          disabled: pending,
+          onPress: ComposerMessage.PressedRecoveryAction({ action: "resume" }),
+        }).children(
+          pending
+            ? m(msg("Saving..."))
+            : view.scheduled
+              ? m(msg("Cancel auto-resume"))
+              : view.resetPassed
+                ? m(msg("Resume now"))
+                : m(msg("Resume at reset")),
+        ),
+        InlineButton(h, {
+          touchTarget: "padded",
+          disabled: pending || (!view.snoozed && view.resetPassed),
+          onPress: ComposerMessage.PressedRecoveryAction({ action: "snooze" }),
+        }).children(
+          pending
+            ? m(msg("Saving..."))
+            : view.snoozed
+              ? m(msg("Wake now"))
+              : m(msg("Snooze until reset")),
+        ),
+      ]
+    : [];
+  return {
+    id: `usage-limit-recovery:${notice.runId}`,
+    variant: "warning",
+    group: "environment",
+    icon: LucideIcon(h, Gauge, { size: 12 }),
+    title: chatGptLimit ? m(msg("ChatGPT usage limit reached")) : m(msg("Usage limit reached")),
+    description: workspaceLimit
+      ? m(msg("You've reached your workspace's limit for using your ChatGPT plan in other apps."))
+      : resetDescription,
+    actions,
+  };
+};
+
+/** apps/web's ProviderStatusBanner as a composer banner. */
+const providerStatusItem = (
+  h: H,
+  model: ComposerModel,
+  notice: ProviderStatusNotice,
+  m: MFunctionType,
+): ComposerBannerItem => {
+  const provider = notice.providerName;
+  const version = notice.version;
+  return {
+    id: `provider-status:${notice.key}`,
+    variant: notice.variant,
+    icon: LucideIcon(h, Info, { size: 12 }),
+    title:
+      notice.kind === "unauthenticated"
+        ? m(msg("{provider} is unauthenticated", { provider }))
+        : notice.kind === "broken"
+          ? m(msg("{provider} {version} is known to be broken", { provider, version }))
+          : notice.kind === "unsupported"
+            ? m(msg("{provider} {version} is unsupported", { provider, version }))
+            : m(msg("{provider} provider status", { provider })),
+    description: m(notice.message),
+    actions: [
+      notice.hasSetup &&
+        BannerAction(h, m(msg("Open provider setup")), ComposerMessage.PressedOpenProviderSetup()),
+      Button(h, {
+        size: "xs",
+        variant: "ghost",
+        disabled: model.providerRefreshing,
+        onPress: ComposerMessage.PressedRefreshProviderStatus(),
+      })
+        .attr("aria-label", m(msg("Refresh {provider} provider status", { provider })))
+        .children(
+          LucideIcon(h, RefreshCw, { size: 12 }),
+          model.providerRefreshing ? m(msg("Refreshing...")) : m(msg("Refresh")),
+        ),
+    ],
+    dismiss: {
+      label:
+        notice.status === "error"
+          ? m(msg("Dismiss {provider} provider error", { provider }))
+          : notice.status === "warning"
+            ? m(msg("Dismiss {provider} provider warning", { provider }))
+            : notice.status === "ready"
+              ? m(msg("Dismiss {provider} provider ready", { provider }))
+              : m(msg("Dismiss {provider} provider disabled", { provider })),
+      message: ComposerMessage.DismissedProviderStatus({ key: notice.key }),
+    },
+  };
+};
+
+/** apps/web's useProjectCloneBanner, without the file-copy and Remove project rows. */
+const projectCloneItem = (
+  h: H,
+  clone: ProjectCloneNotice,
+  m: MFunctionType,
+): ComposerBannerItem => {
+  const name = projectCloneDisplayName(clone);
+  if (clone.phase === "running") {
+    return {
+      id: `project-clone:${clone.projectId}`,
+      variant: "info",
+      icon: LucideIcon(h, Download, { size: 12 }),
+      title: m(msg("Cloning {name}", { name })),
+      description: projectCloneProgressSummary(clone, m),
+      actions: [
+        BannerAction(
+          h,
+          m(msg("Cancel")),
+          ComposerMessage.PressedProjectCloneAction({ action: "cancel" }),
+        ),
+      ],
+    };
+  }
+  const cancelled = clone.phase === "cancelled";
+  return {
+    id: `project-clone:${clone.projectId}`,
+    variant: cancelled ? "warning" : "error",
+    icon: LucideIcon(h, Download, { size: 12 }),
+    title: cancelled
+      ? m(msg("Cancelled cloning {name}", { name }))
+      : m(msg("Failed to clone {name}", { name })),
+    description: cancelled ? m(msg("Retry to bring in the repository.")) : clone.error,
+    actions: [
+      BannerAction(
+        h,
+        m(msg("Retry", { $context: "verb, retries the clone" })),
+        ComposerMessage.PressedProjectCloneAction({ action: "retry" }),
+      ),
+    ],
+  };
+};
+
+/**
+ * apps/web's system and composer banners this composer can know about: the environment going
+ * offline or reconnecting, a running or failed server update, and an armed fresh session.
+ */
+export const composerBannerItems = (
+  h: H,
+  input: {
+    readonly model: ComposerModel;
+    /** The server update banner only shows on a started thread, as in apps/web. */
+    readonly onThread: boolean;
+    /** A disconnect is on its way, so its action is disabled. */
+    readonly disconnecting: boolean;
+    readonly m: MFunctionType;
+  },
+): ReadonlyArray<ComposerBannerItem> => {
+  const { model, m } = input;
+  const items: Array<ComposerBannerItem> = [];
+  const { connection, serverUpdate } = model.notices;
+  if (model.replacing !== null) {
+    items.push({
+      id: "replacing",
+      variant: "info",
+      icon: LucideIcon(h, PenLine, { size: 12 }),
+      title: m(msg("Editing queued message")),
+      description: m(msg("Send saves the change; the message keeps its place in the queue.")),
+      dismiss: { label: m(msg("Cancel editing")), message: ComposerMessage.CancelledReplacement() },
+    });
+  }
+  if (model.freshSession) {
+    items.push({
+      id: "fresh-session",
+      variant: "info",
+      icon: LucideIcon(h, Eraser, { size: 12 }),
+      title: m(msg("Your next message starts a fresh session")),
+      description: m(msg("The agent won't see earlier messages in this thread.")),
+      dismiss: {
+        label: m(msg("Keep the current session")),
+        message: ComposerMessage.CancelledFreshSession(),
+      },
+    });
+  }
+  const updateRunning = serverUpdate?.status === "running";
+  // apps/web offers it once the machine has stayed unreachable for a while.
+  const disconnectAction =
+    connection !== null &&
+    connection.canDisconnect &&
+    model.disconnectOfferedFor === connection.environmentId
+      ? Button(h, {
+          size: "xs",
+          variant: "ghost",
+          disabled: input.disconnecting,
+          onPress: ComposerMessage.PressedDisconnectServer({
+            environmentId: connection.environmentId,
+          }),
+        })
+          .attr("title", m(msg("Hide this server's threads. Switch it on again in Environments.")))
+          .children(m(msg("Disconnect server")))
+      : null;
+  if (connection !== null) {
+    const reconnecting = isReconnecting(connection.phase);
+    const suppressed =
+      reconnecting &&
+      !connection.awaitingApproval &&
+      (updateRunning || model.reconnectGraceFor !== connection.environmentId);
+    if (!suppressed) {
+      const environment = connection.label;
+      items.push({
+        id: `environment-unavailable:${connection.environmentId}`,
+        variant: connection.phase === "error" ? "error" : "warning",
+        group: "environment",
+        icon: LucideIcon(h, WifiOff, { size: 12 }),
+        title: connection.awaitingApproval
+          ? m(msg("{environment} is waiting to approve this device", { environment }))
+          : reconnecting
+            ? m(msg("{environment} is reconnecting", { environment }))
+            : m(msg("{environment} is offline", { environment })),
+        description: connection.awaitingApproval
+          ? connection.error
+          : connection.headline === null
+            ? null
+            : m(connection.headline),
+        actions: [
+          connection.phase !== "connecting" &&
+            BannerAction(
+              h,
+              reconnecting ? m(msg("Retry now")) : m(msg("Reconnect")),
+              ComposerMessage.PressedRetryConnection({
+                environmentId: connection.environmentId,
+              }),
+            ),
+          disconnectAction,
+        ],
+      });
+    }
+  }
+  if (
+    input.onThread &&
+    serverUpdate !== null &&
+    !(
+      serverUpdate.status === "failed" &&
+      model.dismissedServerUpdate === serverUpdateKey(serverUpdate)
+    )
+  ) {
+    const failed = serverUpdate.status === "failed";
+    const environment = serverUpdate.serverName;
+    items.push({
+      id: "server-version",
+      variant: failed ? "error" : "default",
+      group: "environment",
+      // Static on purpose: the title says an update is running, and spinners repaint every frame.
+      icon: failed
+        ? LucideIcon(h, CircleAlert, { size: 12 }).attr("class", "text-error")
+        : LucideIcon(h, Download, { size: 12 }),
+      title:
+        environment !== null
+          ? failed
+            ? m(msg("Could not update {environment} server", { environment }))
+            : m(msg("Updating {environment} server", { environment }))
+          : failed
+            ? m(msg("Could not update server"))
+            : m(msg("Updating server")),
+      description: failed ? serverUpdate.message : m(UPDATE_STAGE_LABELS[serverUpdate.stage]),
+      ...(failed ? {} : { actions: [disconnectAction] }),
+      ...(failed
+        ? {
+            dismiss: {
+              label: m(msg("Dismiss update notice")),
+              message: ComposerMessage.DismissedServerUpdate({
+                key: serverUpdateKey(serverUpdate),
+              }),
+            },
+          }
+        : {}),
+    });
+  }
+  if (model.limitRecovery !== null) items.push(limitRecoveryItem(h, model, model.limitRecovery, m));
+  if (model.projectClone !== null) items.push(projectCloneItem(h, model.projectClone, m));
+  if (
+    model.providerStatus !== null &&
+    !model.dismissedProviderStatus.includes(model.providerStatus.key)
+  ) {
+    items.push(providerStatusItem(h, model, model.providerStatus, m));
+  }
+  return items;
+};

@@ -1,0 +1,237 @@
+import type { EnvironmentId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+
+import * as Environments from "./Environments.ts";
+import * as EnvironmentServices from "./EnvironmentServices.ts";
+import * as SourceControlApi from "./SourceControlApi.ts";
+
+interface Answer<A> {
+  readonly environmentId: EnvironmentId;
+  readonly value: A;
+}
+
+const make = Effect.gen(function* () {
+  const primary = yield* SourceControlApi.SourceControlApi;
+  const environments = yield* Environments.Environments;
+  const services = yield* EnvironmentServices.EnvironmentServices;
+  // The primary, then the other environments connected now (the registry's current state).
+  const targets: Effect.Effect<ReadonlyArray<EnvironmentId>> = Effect.map(
+    Effect.all([
+      environments.primaryId,
+      environments.entries.pipe(
+        Stream.runHead,
+        Effect.map((entries) =>
+          (entries._tag === "Some" ? entries.value : [])
+            .filter((env) => !env.primary && env.phase === "connected")
+            .map((env) => env.environmentId),
+        ),
+      ),
+    ]),
+    ([primaryId, others]) => [primaryId, ...others],
+  );
+
+  const on = <A>(
+    environmentId: EnvironmentId,
+    run: (
+      api: SourceControlApi.SourceControlApi["Service"],
+    ) => Effect.Effect<A, SourceControlApi.SourceControlError>,
+  ): Effect.Effect<A, SourceControlApi.SourceControlError> =>
+    Effect.flatMap(environments.primaryId, (primaryId) =>
+      environmentId === primaryId
+        ? run(primary)
+        : Effect.provide(
+            Effect.flatMap(Effect.service(SourceControlApi.SourceControlApi), run),
+            services.get(environmentId),
+          ),
+    );
+
+  /** One pull request or issue: the environment its input names. */
+  const byEnvironment =
+    <I extends { readonly environmentId: EnvironmentId }, A>(
+      op: (
+        api: SourceControlApi.SourceControlApi["Service"],
+      ) => (input: I) => Effect.Effect<A, SourceControlApi.SourceControlError>,
+    ) =>
+    (input: I) =>
+      on(input.environmentId, (api) => op(api)(input));
+
+  /** Every environment a list covers; loading more continues only the ones that had more. */
+  const listTargets = (input: {
+    readonly environmentId?: EnvironmentId | undefined;
+    readonly cursors?: SourceControlApi.EnvironmentCursors | undefined;
+  }) =>
+    Effect.map(targets, (all) =>
+      all.filter(
+        (environmentId) =>
+          (input.environmentId === undefined || input.environmentId === environmentId) &&
+          (input.cursors === undefined || input.cursors[environmentId] !== undefined),
+      ),
+    );
+
+  /** Runs a list on every target; another environment that fails drops out, the primary fails. */
+  const fanOut = <A>(
+    list: ReadonlyArray<EnvironmentId>,
+    run: (
+      api: SourceControlApi.SourceControlApi["Service"],
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<A, SourceControlApi.SourceControlError>,
+  ): Effect.Effect<ReadonlyArray<Answer<A>>, SourceControlApi.SourceControlError> =>
+    Effect.flatMap(environments.primaryId, (primaryId) =>
+      Effect.forEach(
+        list,
+        (environmentId): Effect.Effect<Answer<A> | null, SourceControlApi.SourceControlError> => {
+          const attempt = Effect.map(
+            on(environmentId, (api) => run(api, environmentId)),
+            (value) => ({
+              environmentId,
+              value,
+            }),
+          );
+          return environmentId === primaryId ? attempt : Effect.orElseSucceed(attempt, () => null);
+        },
+        { concurrency: "unbounded" },
+      ),
+    ).pipe(
+      Effect.map((answers) => answers.filter((answer): answer is Answer<A> => answer !== null)),
+    );
+
+  const listPullRequests: SourceControlApi.SourceControlApi["Service"]["listPullRequests"] =
+    Effect.fnUntraced(function* (input) {
+      const answers = yield* fanOut(yield* listTargets(input), (api) =>
+        api.listPullRequests(input),
+      );
+      const seen = new Set<string>();
+      const hosts = new Set<string>();
+      return {
+        viewers: Object.assign({}, ...answers.toReversed().map(({ value }) => value.viewers)),
+        providers: answers
+          .flatMap(({ value }) => value.providers)
+          .filter((provider) => !hosts.has(provider.host) && hosts.add(provider.host)),
+        entries: answers.flatMap(({ value }) =>
+          value.entries.filter((entry) => !seen.has(entry.url) && seen.add(entry.url)),
+        ),
+        errors: answers.flatMap(({ value }) => value.errors),
+        truncated: answers.some(({ value }) => value.truncated),
+        nextCursors: Object.assign({}, ...answers.map(({ value }) => value.nextCursors)),
+      };
+    });
+
+  const listIssues: SourceControlApi.SourceControlApi["Service"]["listIssues"] = Effect.fnUntraced(
+    function* (input) {
+      const answers = yield* fanOut(yield* listTargets(input), (api) => api.listIssues(input));
+      const seen = new Set<string>();
+      const trackers = new Set<string>();
+      return {
+        viewers: Object.assign({}, ...answers.toReversed().map(({ value }) => value.viewers)),
+        trackers: answers
+          .flatMap(({ value }) => value.trackers)
+          .filter((tracker) => {
+            const key = JSON.stringify([tracker.tracker, tracker.host]);
+            return !trackers.has(key) && trackers.add(key);
+          }),
+        entries: answers.flatMap(({ value }) =>
+          value.entries.filter((entry) => {
+            const key = JSON.stringify([entry.tracker, entry.host, entry.scope, entry.key]);
+            return !seen.has(key) && seen.add(key);
+          }),
+        ),
+        errors: answers.flatMap(({ value }) => value.errors),
+        nextCursors: Object.assign({}, ...answers.map(({ value }) => value.nextCursors)),
+        scopes: answers.flatMap(({ value }) => value.scopes),
+      };
+    },
+  );
+
+  const pullRequestListStats: SourceControlApi.SourceControlApi["Service"]["pullRequestListStats"] =
+    Effect.fnUntraced(function* ({ refs }) {
+      const groups = new Map<EnvironmentId, Array<(typeof refs)[number]>>();
+      for (const ref of refs)
+        groups.set(ref.environmentId, [...(groups.get(ref.environmentId) ?? []), ref]);
+      const answers = yield* fanOut([...groups.keys()], (api, environmentId) =>
+        api.pullRequestListStats({ refs: groups.get(environmentId) ?? [] }),
+      );
+      return { stats: answers.flatMap(({ value }) => value.stats) };
+    });
+
+  const pullRequestRefreshes: Stream.Stream<number> = Stream.unwrap(
+    Effect.map(Effect.all([targets, environments.primaryId]), ([list, primaryId]) =>
+      Stream.mergeAll(
+        list.map((environmentId) =>
+          environmentId === primaryId
+            ? primary.pullRequestRefreshes
+            : Stream.unwrap(
+                Effect.map(
+                  Effect.service(SourceControlApi.SourceControlApi),
+                  (api) => api.pullRequestRefreshes,
+                ),
+              ).pipe(
+                Stream.provide(services.get(environmentId)),
+                Stream.catch(() => Stream.empty),
+              ),
+        ),
+        { concurrency: "unbounded" },
+      ),
+    ),
+  );
+
+  return SourceControlApi.SourceControlApi.of({
+    listPullRequests,
+    pullRequestListStats,
+    listIssues,
+    pullRequestRefreshes,
+    pullRequestFilterOptions: byEnvironment((api) => api.pullRequestFilterOptions),
+    pullRequestDetail: byEnvironment((api) => api.pullRequestDetail),
+    pullRequestActivity: byEnvironment((api) => api.pullRequestActivity),
+    pullRequestDiff: byEnvironment((api) => api.pullRequestDiff),
+    pullRequestFilesViewed: byEnvironment((api) => api.pullRequestFilesViewed),
+    setPullRequestFilesViewed: byEnvironment((api) => api.setPullRequestFilesViewed),
+    pullRequestLinkedThreads: byEnvironment((api) => api.pullRequestLinkedThreads),
+    pullRequestThreadComments: byEnvironment((api) => api.pullRequestThreadComments),
+    runPullRequestAction: byEnvironment((api) => api.runPullRequestAction),
+    updatePullRequest: byEnvironment((api) => api.updatePullRequest),
+    commentOnPullRequest: byEnvironment((api) => api.commentOnPullRequest),
+    updatePullRequestComment: byEnvironment((api) => api.updatePullRequestComment),
+    submitPullRequestReview: byEnvironment((api) => api.submitPullRequestReview),
+    replyToPullRequestThread: byEnvironment((api) => api.replyToPullRequestThread),
+    setPullRequestThreadResolution: byEnvironment((api) => api.setPullRequestThreadResolution),
+    setPullRequestReaction: byEnvironment((api) => api.setPullRequestReaction),
+    pullRequestReviewerCandidates: byEnvironment((api) => api.pullRequestReviewerCandidates),
+    requestPullRequestReviewers: byEnvironment((api) => api.requestPullRequestReviewers),
+    pullRequestLabelCandidates: byEnvironment((api) => api.pullRequestLabelCandidates),
+    setPullRequestLabels: byEnvironment((api) => api.setPullRequestLabels),
+    invalidatePullRequests: byEnvironment((api) => api.invalidatePullRequests),
+    issueDetail: byEnvironment((api) => api.issueDetail),
+    issueComments: byEnvironment((api) => api.issueComments),
+    issueTemplates: byEnvironment((api) => api.issueTemplates),
+    issueCandidates: byEnvironment((api) => api.issueCandidates),
+    createIssue: byEnvironment((api) => api.createIssue),
+    commentOnIssue: byEnvironment((api) => api.commentOnIssue),
+    updateIssue: byEnvironment((api) => api.updateIssue),
+    setIssueState: byEnvironment((api) => api.setIssueState),
+    reactToIssue: byEnvironment((api) => api.reactToIssue),
+    threadLinkCandidates: byEnvironment((api) => api.threadLinkCandidates),
+    linkIssueToThread: byEnvironment((api) => api.linkIssueToThread),
+    pullRequestStack: byEnvironment((api) => api.pullRequestStack),
+    pullRequestReviewGuide: byEnvironment((api) => api.pullRequestReviewGuide),
+    reviewGuidesEnabled: byEnvironment((api) => api.reviewGuidesEnabled),
+    generatePullRequestReviewGuide: byEnvironment((api) => api.generatePullRequestReviewGuide),
+    preparePullRequestCheckout: byEnvironment((api) => api.preparePullRequestCheckout),
+    runStackedAction: byEnvironment((api) => api.runStackedAction),
+    linkPullRequestToThread: byEnvironment((api) => api.linkPullRequestToThread),
+    // An issue is a tracker's, not one machine's: every environment's threads that link it.
+    issueLinkedThreads: Effect.fnUntraced(function* (input) {
+      const answers = yield* fanOut(yield* targets, (api) => api.issueLinkedThreads(input));
+      return { threads: answers.flatMap(({ value }) => value.threads) };
+    }),
+  });
+});
+
+/**
+ * The primary's SourceControlApi widened to every connected environment, as apps/web's pull
+ * request and issue pages are: lists merge every environment's answer (a pull request reachable
+ * from two keeps the first, the primary's), and an operation on one pull request or issue goes to
+ * the environment its input names.
+ */
+export const layer = Layer.effect(SourceControlApi.SourceControlApi, make);

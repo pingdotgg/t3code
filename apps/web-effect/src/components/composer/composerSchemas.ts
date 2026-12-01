@@ -1,0 +1,274 @@
+import {
+  EnvironmentId,
+  EnvironmentIdentificationMode,
+  OrchestrationV2LimitRecovery,
+  ProjectCloneSnapshot,
+  RunId,
+  ProjectId,
+  ProviderInstanceId,
+  ProviderOptionDescriptor,
+  ResolvedKeybindingsConfig,
+  ThreadId,
+  TimestampFormat,
+  VoiceMicrophoneEntry,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+
+import { UploadedAttachment } from "../../model.ts";
+
+export const RuntimeModeValue = Schema.Literals([
+  "approval-required",
+  "auto-accept-edits",
+  "auto",
+  "full-access",
+]);
+export type RuntimeModeValue = typeof RuntimeModeValue.Type;
+
+export const InteractionModeValue = Schema.Literals(["default", "plan"]);
+export type InteractionModeValue = typeof InteractionModeValue.Type;
+
+export const DispatchModeValue = Schema.Literals(["auto", "queue", "steer"]);
+export type DispatchModeValue = typeof DispatchModeValue.Type;
+
+export const ModelOptionSelection = Schema.Struct({
+  id: Schema.String,
+  value: Schema.Union([Schema.String, Schema.Boolean]),
+});
+export type ModelOptionSelection = typeof ModelOptionSelection.Type;
+
+export const ComposerSkill = Schema.Struct({
+  name: Schema.String,
+  displayName: Schema.optional(Schema.String),
+  description: Schema.optional(Schema.String),
+  shortDescription: Schema.optional(Schema.String),
+  scope: Schema.optional(Schema.String),
+  path: Schema.String,
+  enabled: Schema.Boolean,
+  userInvocable: Schema.optional(Schema.Boolean),
+});
+export type ComposerSkill = typeof ComposerSkill.Type;
+
+export const ComposerSlashCommand = Schema.Struct({
+  name: Schema.String,
+  description: Schema.optional(Schema.String),
+  hint: Schema.optional(Schema.String),
+});
+export type ComposerSlashCommand = typeof ComposerSlashCommand.Type;
+
+export const ComposerCatalogModel = Schema.Struct({
+  slug: Schema.String,
+  name: Schema.String,
+  shortName: Schema.optional(Schema.String),
+  descriptors: Schema.Array(ProviderOptionDescriptor),
+});
+export type ComposerCatalogModel = typeof ComposerCatalogModel.Type;
+
+/** A provider's skills and commands for one workspace, which replace its machine-wide lists. */
+export const ComposerWorkspaceCatalog = Schema.Struct({
+  cwd: Schema.String,
+  skills: Schema.Array(ComposerSkill),
+  slashCommands: Schema.Array(ComposerSlashCommand),
+});
+export type ComposerWorkspaceCatalog = typeof ComposerWorkspaceCatalog.Type;
+
+export const ComposerCatalogProvider = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  driver: Schema.String,
+  displayName: Schema.String,
+  supportedRuntimeModes: Schema.Array(RuntimeModeValue),
+  showInteractionModeToggle: Schema.Boolean,
+  models: Schema.Array(ComposerCatalogModel),
+  skills: Schema.Array(ComposerSkill),
+  slashCommands: Schema.Array(ComposerSlashCommand),
+  workspaces: Schema.optional(Schema.Array(ComposerWorkspaceCatalog)),
+});
+export type ComposerCatalogProvider = typeof ComposerCatalogProvider.Type;
+
+export const ComposerCatalog = Schema.Struct({
+  providers: Schema.Array(ComposerCatalogProvider),
+  freshContextSupported: Schema.Boolean,
+  /** Each new thread gets its own worktree, so one prompt can start on several models. */
+  multipleModelsSupported: Schema.Boolean,
+  /** The connected environment, which thread mentions name. */
+  environmentId: EnvironmentId,
+  /** Picks the send button's Dev or Nightly artwork, as the sidebar's stage backdrop. */
+  serverVersion: Schema.NullOr(Schema.String),
+  /** The server's resolved keymap, with the user's overrides. */
+  keybindings: Schema.optional(ResolvedKeybindingsConfig),
+});
+export type ComposerCatalog = typeof ComposerCatalog.Type;
+
+export const ComposerSettings = Schema.Struct({
+  sendShortcut: Schema.Literals(["enter", "mod-enter-multiline", "mod-enter"]),
+  followUpBehavior: Schema.Literals(["queue", "steer"]),
+  showSkillsInSlashMenu: Schema.Boolean,
+  identificationMode: EnvironmentIdentificationMode,
+  /** The saved microphone order dictation records from. */
+  microphones: Schema.Array(VoiceMicrophoneEntry),
+  timestampFormat: TimestampFormat,
+});
+export type ComposerSettings = typeof ComposerSettings.Type;
+
+export const DEFAULT_COMPOSER_SETTINGS: ComposerSettings = {
+  sendShortcut: "enter",
+  followUpBehavior: "steer",
+  showSkillsInSlashMenu: true,
+  identificationMode: "artwork",
+  microphones: [],
+  timestampFormat: "locale",
+};
+
+export const StoredDraft = Schema.Struct({
+  text: Schema.String,
+  attachments: Schema.Array(UploadedAttachment),
+});
+export type StoredDraft = typeof StoredDraft.Type;
+
+export const StashEntry = Schema.Struct({
+  id: Schema.String,
+  createdAt: Schema.String,
+  text: Schema.String,
+  attachments: Schema.Array(UploadedAttachment),
+});
+export type StashEntry = typeof StashEntry.Type;
+
+/** A provider instance and one of its models. */
+export const ModelChoice = Schema.Struct({ provider: ProviderInstanceId, model: Schema.String });
+export type ModelChoice = typeof ModelChoice.Type;
+
+export const ModelFavorite = ModelChoice;
+
+/** The model picker's tab: the favorites, or one provider instance. */
+export const PickerTab = Schema.Union([Schema.Literal("favorites"), ProviderInstanceId]);
+export type PickerTab = typeof PickerTab.Type;
+export type ModelFavorite = typeof ModelFavorite.Type;
+
+/** A thread the prompt links to; sent as a context record so the agent can read it. */
+export const ThreadMention = Schema.Struct({ threadId: ThreadId, title: Schema.String });
+export type ThreadMention = typeof ThreadMention.Type;
+
+export const PullRequestMention = Schema.Struct({
+  number: Schema.Number,
+  title: Schema.String,
+  url: Schema.String,
+  repository: Schema.String,
+  state: Schema.String,
+  isDraft: Schema.Boolean,
+});
+export type PullRequestMention = typeof PullRequestMention.Type;
+
+export const WorkspaceStrategy = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("root"), branch: Schema.optional(Schema.String) }),
+  Schema.Struct({
+    type: Schema.Literal("existing_worktree"),
+    worktreePath: Schema.String,
+    branch: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("worktree"),
+    baseRef: Schema.String,
+    branch: Schema.optional(Schema.String),
+  }),
+]);
+export type WorkspaceStrategy = typeof WorkspaceStrategy.Type;
+
+export const LaunchThreadInput = Schema.Struct({
+  projectId: ProjectId,
+  provider: ProviderInstanceId,
+  model: Schema.String,
+  modelOptions: Schema.Array(ModelOptionSelection),
+  runtimeMode: RuntimeModeValue,
+  interactionMode: InteractionModeValue,
+  workspace: WorkspaceStrategy,
+  text: Schema.String,
+  attachments: Schema.Array(UploadedAttachment),
+  threadMentions: Schema.Array(ThreadMention),
+});
+export type LaunchThreadInput = typeof LaunchThreadInput.Type;
+
+export const SendPromptInput = Schema.Struct({
+  threadId: ThreadId,
+  text: Schema.String,
+  provider: ProviderInstanceId,
+  model: Schema.String,
+  modelOptions: Schema.Array(ModelOptionSelection),
+  attachments: Schema.Array(UploadedAttachment),
+  dispatchMode: DispatchModeValue,
+  freshContext: Schema.Boolean,
+  threadMentions: Schema.Array(ThreadMention),
+  /** Send `/compact` first so the message starts from summarized history. */
+  compactFirst: Schema.Boolean,
+});
+export type SendPromptInput = typeof SendPromptInput.Type;
+
+/** apps/web's environment connection presentation phases, short of connected. */
+export const ConnectionPhase = Schema.Literals([
+  "available",
+  "offline",
+  "connecting",
+  "reconnecting",
+  "error",
+]);
+
+/** What the composer's banner stack knows about its own environment. */
+export const ComposerEnvironmentNotices = Schema.Struct({
+  /** Null while the environment is connected. */
+  connection: Schema.NullOr(
+    Schema.Struct({
+      environmentId: EnvironmentId,
+      label: Schema.String,
+      phase: ConnectionPhase,
+      error: Schema.NullOr(Schema.String),
+      /** Reconnecting because the host has not approved this device yet; `error` says where. */
+      awaitingApproval: Schema.Boolean,
+      /** client-runtime's diagnosis headline as a marked message, resolved by the view. */
+      headline: Schema.NullOr(Schema.String),
+      canDisconnect: Schema.Boolean,
+    }),
+  ),
+  /** A server update that is running or failed; idle ones are offered by the sidebar instead. */
+  serverUpdate: Schema.NullOr(
+    Schema.Struct({
+      status: Schema.Literals(["running", "failed"]),
+      stage: Schema.Literals(["downloading", "installing", "resuming"]),
+      targetVersion: Schema.String,
+      message: Schema.NullOr(Schema.String),
+      /** The environment's label when several are registered, so the title names the server. */
+      serverName: Schema.NullOr(Schema.String),
+    }),
+  ),
+});
+export type ComposerEnvironmentNotices = typeof ComposerEnvironmentNotices.Type;
+
+/** apps/web's usage-limit recovery inputs for a thread whose latest run hit a usage limit. */
+export const LimitRecoveryNotice = Schema.Struct({
+  runId: RunId,
+  errorCode: Schema.NullOr(Schema.String),
+  resetAt: Schema.NullOr(Schema.String),
+  stoppedAt: Schema.String,
+  settled: Schema.Boolean,
+  /** The server refuses recovery changes while a request waits for an answer. */
+  requestPending: Schema.Boolean,
+  snoozedUntil: Schema.NullOr(Schema.String),
+  recovery: Schema.NullOr(OrchestrationV2LimitRecovery),
+});
+export type LimitRecoveryNotice = typeof LimitRecoveryNotice.Type;
+
+/** apps/web's ProviderStatusBanner inputs for the composer's provider. */
+export const ProviderStatusNotice = Schema.Struct({
+  /** getProviderStatusBannerKey, scoped to the environment: a dismissal hides this exact state. */
+  key: Schema.String,
+  instanceId: ProviderInstanceId,
+  providerName: Schema.String,
+  kind: Schema.Literals(["unauthenticated", "broken", "unsupported", "status"]),
+  version: Schema.String,
+  variant: Schema.Literals(["warning", "error"]),
+  status: Schema.String,
+  /** Marked or server-written text; the view resolves it. */
+  message: Schema.String,
+  hasSetup: Schema.Boolean,
+});
+export type ProviderStatusNotice = typeof ProviderStatusNotice.Type;
+
+export const ProjectCloneNotice = ProjectCloneSnapshot;
+export type ProjectCloneNotice = typeof ProjectCloneNotice.Type;

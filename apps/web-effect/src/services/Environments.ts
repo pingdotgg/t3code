@@ -1,0 +1,803 @@
+import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
+import { AssetUrlMinter, ProjectFaviconUrls } from "@t3tools/client-runtime/state/assets";
+import {
+  PullRequestDiffLoader,
+  PullRequestRefreshes,
+} from "@t3tools/client-runtime/state/pull-requests";
+import { VcsStatuses } from "@t3tools/client-runtime/state/vcs";
+import { EnvironmentShells, ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
+import * as ThreadVisits from "@t3tools/client-runtime/state/thread-visits";
+import {
+  BoundedThreadSnapshotLoader,
+  EnvironmentThreads,
+  ThreadCommandQueue,
+  ThreadHistoryController,
+} from "@t3tools/client-runtime/state/threads";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import {
+  Connection,
+  ConnectionOnboarding,
+  EnvironmentNotRegisteredError,
+  EnvironmentRegistry,
+  EnvironmentSupervisor,
+  canRemoveRoute,
+  connectionRouteAddress,
+  connectionRouteId,
+  connectionRouteLabelText,
+  connectionRoutes,
+  environmentMcpUrl,
+  hasRelayRoute,
+  isLearned,
+  presentConnectionDiagnosis,
+  PullRequestRoutingPermissions,
+  pullRequestRoutingConnectionKey,
+  pullRequestRoutingPermissionFor,
+  type ConnectionAttemptError,
+  type ConnectionCatalogEntry,
+  type PullRequestRoutingPermission,
+  type ConnectionTarget,
+  type SupervisorConnectionPhase,
+  type SupervisorConnectionState,
+} from "@t3tools/client-runtime/connection";
+import type { MFunctionType } from "gt-i18n/types";
+import {
+  isRpcClientError,
+  type RpcSession,
+  type WsRpcProtocolClient,
+} from "@t3tools/client-runtime/rpc";
+import {
+  resolveDeviceHubAccess,
+  type DeviceHubAccess,
+} from "@t3tools/client-runtime/state/deviceHubAccess";
+import { fetchEnvironmentSessionState } from "@t3tools/client-runtime/state/session";
+import { type AuthEnvironmentScope, EnvironmentId, sessionGrantsScope } from "@t3tools/contracts";
+import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
+
+import * as DocumentViewing from "./DocumentViewing.ts";
+import * as ConnectionPlatform from "./connection/platform.ts";
+import type * as T3Rpc from "./T3Rpc.ts";
+import { memoryEnvironmentId } from "./T3Server.test-fixtures.ts";
+
+/** client-runtime's ConnectionDiagnosis, each string a marked `msg` the view resolves. */
+export const ConnectionDiagnosisView = Schema.Struct({
+  headline: Schema.String,
+  hops: Schema.Array(
+    Schema.Struct({
+      hop: Schema.String,
+      label: Schema.String,
+      result: Schema.Literals(["ok", "failed", "unchecked"]),
+    }),
+  ),
+  steps: Schema.Array(Schema.String),
+  facts: Schema.Array(Schema.Tuple([Schema.String, Schema.String])),
+  moreInfoUrl: Schema.NullOr(Schema.String),
+});
+export type ConnectionDiagnosisView = typeof ConnectionDiagnosisView.Type;
+
+/** One saved way to reach an environment, preferred first. */
+export const EnvironmentRoute = Schema.Struct({
+  routeId: Schema.String,
+  /** A marked `msg`, as connectionRouteLabelText words it. */
+  label: Schema.String,
+  address: Schema.NullOr(Schema.String),
+  learned: Schema.Boolean,
+  inUse: Schema.Boolean,
+  refused: Schema.Boolean,
+  removable: Schema.Boolean,
+});
+export type EnvironmentRoute = typeof EnvironmentRoute.Type;
+
+/** One registered environment as the UI shows it. */
+export const EnvironmentEntry = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: Schema.String,
+  primary: Schema.Boolean,
+  /** The supervisor's phase: available, offline, connecting, backoff, connected or blocked. */
+  phase: Schema.String,
+  error: Schema.NullOr(Schema.String),
+  /** The saved address, for environments this browser added. */
+  address: Schema.NullOr(Schema.String),
+  /** Whether the connection is switched on; the primary always is. */
+  enabled: Schema.optional(Schema.Boolean),
+  attempt: Schema.optional(Schema.Number),
+  /** When the supervisor retries next, in epoch milliseconds, while it backs off. */
+  retryAt: Schema.optional(Schema.NullOr(Schema.Number)),
+  /** What failed on the way there; null while connected, off, or not yet failed. */
+  diagnosis: Schema.optional(Schema.NullOr(ConnectionDiagnosisView)),
+  routes: Schema.optional(Schema.Array(EnvironmentRoute)),
+  mcpUrl: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Whether a saved endpoint exists that pull request sharing can be granted for. */
+  pullRequestRoutable: Schema.optional(Schema.Boolean),
+});
+export type EnvironmentEntry = typeof EnvironmentEntry.Type;
+
+export type PairingInput = (
+  | { readonly pairingUrl: string }
+  | { readonly host: string; readonly pairingCode: string }
+) & {
+  /** Pairing fails before spending the code when the address reaches another machine. */
+  readonly expectedEnvironmentId?: EnvironmentId;
+};
+
+class EnvironmentNotConnectedError extends Schema.TaggedError<EnvironmentNotConnectedError>()(
+  "EnvironmentNotConnectedError",
+  { environmentId: EnvironmentId },
+) {
+  override get message(): string {
+    return "The environment is not connected.";
+  }
+}
+
+class RelayHttpUnsupportedError extends Schema.TaggedError<RelayHttpUnsupportedError>()(
+  "RelayHttpUnsupportedError",
+  { environmentId: EnvironmentId },
+) {
+  override get message(): string {
+    return "T3 Connect environments are not supported here.";
+  }
+}
+
+/** Memory layers stand in for an environment and have no RPC to reach. */
+export class RpcUnavailableError extends Schema.TaggedError<RpcUnavailableError>()(
+  "RpcUnavailableError",
+  {},
+) {
+  override get message(): string {
+    return "RPC is unavailable in memory mode";
+  }
+}
+
+/** Why an environment's RPC client could not be had. */
+export type ClientError =
+  | EnvironmentNotConnectedError
+  | EnvironmentNotRegisteredError
+  | RpcUnavailableError;
+
+export const isClientError = Schema.is(
+  Schema.Union([EnvironmentNotConnectedError, EnvironmentNotRegisteredError, RpcUnavailableError]),
+);
+
+/** Why `T3Rpc.mediaAccess` could not reach a media path on the environment. */
+export type MediaAccessError =
+  | ClientError
+  | Effect.Error<ReturnType<typeof resolveDeviceHubAccess>>;
+
+type RegistryError<K extends "setEnabled" | "remove" | "removeRoute"> = Effect.Error<
+  ReturnType<EnvironmentRegistry.EnvironmentRegistry["Service"][K]>
+>;
+
+export class Environments extends Context.Service<
+  Environments,
+  {
+    /** Every registered environment with its live connection state, primary first. */
+    readonly entries: Stream.Stream<ReadonlyArray<EnvironmentEntry>>;
+    /** The page origin's environment id, once the registry has it. */
+    readonly primaryId: Effect.Effect<EnvironmentId>;
+    /** The RPC and HTTP clients for one environment; `null` is the page origin's, the primary. */
+    readonly rpc: (environmentId: EnvironmentId | null) => T3Rpc.T3Rpc["Service"];
+    readonly retry: (environmentId: EnvironmentId) => Effect.Effect<void>;
+    /** The supervisor's full state, for client-runtime's connection diagnosis wording. */
+    readonly connectionState: (
+      environmentId: EnvironmentId,
+    ) => Stream.Stream<SupervisorConnectionState>;
+    /** apps/web's "Disconnect server": switches the connection off (its threads hide) or back on. */
+    readonly setEnabled: (
+      environmentId: EnvironmentId,
+      enabled: boolean,
+    ) => Effect.Effect<void, RegistryError<"setEnabled">>;
+    readonly add: (
+      input: PairingInput,
+    ) => Effect.Effect<
+      EnvironmentId,
+      Effect.Error<
+        ReturnType<ConnectionOnboarding.ConnectionOnboarding["Service"]["registerPairing"]>
+      >
+    >;
+    /** Whether `host` answers this device as `environmentId`; nothing is sent but the question. */
+    readonly reaches: (input: {
+      readonly host: string;
+      readonly environmentId: EnvironmentId;
+    }) => Effect.Effect<boolean>;
+    readonly remove: (environmentId: EnvironmentId) => Effect.Effect<void, RegistryError<"remove">>;
+    /** Each environment's pull request sharing permission on this device. */
+    readonly pullRequestRouting: Stream.Stream<
+      ReadonlyMap<EnvironmentId, PullRequestRoutingPermission>
+    >;
+    readonly setPullRequestRouting: (
+      environmentId: EnvironmentId,
+      permission: PullRequestRoutingPermission,
+    ) => Effect.Effect<void, ConnectionAttemptError | EnvironmentNotRegisteredError>;
+    /** Which scopes this client's session on the environment grants, read from the host. */
+    readonly sessionGrants: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<SessionGrants, SessionGrantsError>;
+    /** Forgets one route; removing the last one removes the environment, as `remove` does. */
+    readonly removeRoute: (
+      environmentId: EnvironmentId,
+      routeId: string,
+    ) => Effect.Effect<void, RegistryError<"removeRoute">>;
+  }
+>()("@t3tools/web-effect/services/Environments") {}
+
+/** The scopes a session grants; `authenticated: false` when the host refused it. */
+export interface SessionGrants {
+  readonly authenticated: boolean;
+  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+}
+
+export class SessionGrantsError extends Schema.TaggedError<SessionGrantsError>()(
+  "SessionGrantsError",
+  { environmentId: EnvironmentId, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Could not read this session's permissions.";
+  }
+}
+
+const CLIENT_WAIT = "20 seconds";
+
+function entryAddress(entry: ConnectionCatalogEntry): string | null {
+  const target = entry.target;
+  if (target._tag === "PrimaryConnectionTarget") return target.httpBaseUrl;
+  return Option.match(entry.profile, {
+    onNone: () => null,
+    onSome: (profile) => ("httpBaseUrl" in profile ? String(profile.httpBaseUrl) : null),
+  });
+}
+
+/**
+ * apps/web's settingsScopeEnvironmentLabel: the name, then its host when another environment
+ * has the same name, so pickers can tell two machines called the same apart.
+ */
+export function environmentDisplayLabel(
+  env: Pick<EnvironmentEntry, "environmentId" | "label" | "address">,
+  all: ReadonlyArray<Pick<EnvironmentEntry, "environmentId" | "label" | "address">>,
+): string {
+  const hostOf = (address: string | null) => {
+    if (address === null) return null;
+    try {
+      return new URL(address).host;
+    } catch {
+      return address;
+    }
+  };
+  const duplicates = all.filter(
+    (other) => other.environmentId !== env.environmentId && other.label === env.label,
+  );
+  if (duplicates.length === 0) return env.label;
+  const host = hostOf(env.address);
+  const secondary =
+    host === null || duplicates.some((other) => hostOf(other.address) === host)
+      ? env.environmentId
+      : host;
+  return `${env.label} · ${secondary}`;
+}
+
+// Diagnosis, route and failure wording stays marked: the view resolves it in its locale.
+const keepMarked = ((message: string | null | undefined) => message) as MFunctionType;
+
+/** One catalog entry and its supervisor state, as the UI shows them; pure. */
+export function presentEntry(
+  environmentId: EnvironmentId,
+  entry: ConnectionCatalogEntry,
+  state: SupervisorConnectionState,
+  activeTarget: Option.Option<ConnectionTarget>,
+): EnvironmentEntry {
+  const primary = entry.target._tag === "PrimaryConnectionTarget";
+  const label = entry.target.label;
+  const routes = connectionRoutes(entry);
+  const activeRouteId =
+    state.phase === "connected" && Option.isSome(activeTarget)
+      ? connectionRouteId(activeTarget.value)
+      : null;
+  const diagnosis =
+    entry.enabled && state.phase !== "connected"
+      ? presentConnectionDiagnosis(
+          {
+            hostLabel: label,
+            state,
+            via: routes.length === 1 && hasRelayRoute(entry) ? "relay" : "direct",
+            relayStatus: null,
+          },
+          keepMarked,
+        )
+      : null;
+  return {
+    environmentId,
+    label,
+    primary,
+    phase: state.phase as SupervisorConnectionPhase,
+    error: diagnosis?.headline ?? (state.lastFailure === null ? null : state.lastFailure.detail),
+    address: entryAddress(entry),
+    enabled: primary || entry.enabled,
+    attempt: state.attempt,
+    retryAt: state.phase === "backoff" ? state.retryAt : null,
+    diagnosis:
+      diagnosis === null
+        ? null
+        : {
+            headline: diagnosis.headline,
+            hops: diagnosis.hops.map((hop) => ({ ...hop })),
+            steps: [...diagnosis.steps],
+            facts: diagnosis.facts.map(([factLabel, value]) => [factLabel, value] as const),
+            moreInfoUrl: diagnosis.moreInfoUrl,
+          },
+    routes: primary
+      ? []
+      : routes.map((route) => {
+          const routeId = connectionRouteId(route.target);
+          return {
+            routeId,
+            label: connectionRouteLabelText(route, keepMarked),
+            address: connectionRouteAddress(route),
+            learned: isLearned(route),
+            inUse: routeId === activeRouteId,
+            refused: state.refusedRouteIds.includes(routeId),
+            removable: canRemoveRoute(routes, route),
+          };
+        }),
+    pullRequestRoutable: pullRequestRoutingConnectionKey(entry) !== null,
+    mcpUrl: primary
+      ? null
+      : environmentMcpUrl({
+          entry,
+          connectedTarget: Option.getOrNull(activeTarget),
+        }),
+  };
+}
+
+const sortEntries = (list: ReadonlyArray<EnvironmentEntry>) =>
+  list.toSorted((a, b) => Number(b.primary) - Number(a.primary) || a.label.localeCompare(b.label));
+
+const values = <A, E, R>(self: Stream.Stream<Option.Option<A>, E, R>): Stream.Stream<A, E, R> =>
+  self.pipe(
+    Stream.filter(Option.isSome),
+    Stream.map((option) => option.value),
+  );
+
+const sameIds = (a: ReadonlyArray<EnvironmentId>, b: ReadonlyArray<EnvironmentId>) =>
+  a.length === b.length && a.every((id, index) => id === b[index]);
+
+const make = Effect.gen(function* () {
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  const random = yield* SecureRandom.SecureRandom;
+  const onboarding = yield* ConnectionOnboarding.ConnectionOnboarding;
+  const mediaHttp = yield* HttpClient.HttpClient;
+  const sameOriginHttp = mediaHttp.pipe(HttpClient.filterStatusOk);
+
+  const catalog = SubscriptionRef.changes(registry.entries);
+  const pullRequestRoutingPermissions = yield* PullRequestRoutingPermissions;
+
+  // Waits for the registry to name the primary; the stream ends only with the app.
+  const primaryId: Effect.Effect<EnvironmentId> = catalog.pipe(
+    Stream.map((entries) => {
+      for (const [id, entry] of entries) {
+        if (entry.target._tag === "PrimaryConnectionTarget") return Option.some(id);
+      }
+      return Option.none<EnvironmentId>();
+    }),
+    values,
+    Stream.runHead,
+    Effect.flatMap(
+      Option.match({ onNone: () => Effect.never, onSome: (id) => Effect.succeed(id) }),
+    ),
+  );
+
+  const resolveId = (environmentId: EnvironmentId | null) =>
+    environmentId === null ? primaryId : Effect.succeed(environmentId);
+
+  // One state stream per registered environment, re-paired only when the set of ids changes.
+  const entries: Stream.Stream<ReadonlyArray<EnvironmentEntry>> = catalog.pipe(
+    Stream.map((map) => [...map.keys()].toSorted()),
+    Stream.changesWith(sameIds),
+    Stream.switchMap((ids) =>
+      ids.length === 0
+        ? Stream.succeed([] as ReadonlyArray<EnvironmentEntry>)
+        : Stream.mergeAll(
+            ids.map((id) =>
+              Stream.zipLatest(
+                Stream.zipLatest(
+                  catalog.pipe(
+                    Stream.map((map) => Option.fromUndefinedOr(map.get(id))),
+                    values,
+                  ),
+                  registry.stateChanges(id).pipe(Stream.catch(() => Stream.empty)),
+                ),
+                activeTargets(id),
+              ).pipe(
+                Stream.map(([[entry, state], active]) => presentEntry(id, entry, state, active)),
+              ),
+            ),
+            { concurrency: "unbounded" },
+          ).pipe(
+            Stream.mapAccum(
+              () => new Map<string, EnvironmentEntry>(),
+              (byId, entry) => {
+                const next = new Map(byId).set(entry.environmentId, entry);
+                return [next, next.size === ids.length ? [sortEntries([...next.values()])] : []];
+              },
+            ),
+          ),
+    ),
+  );
+
+  // The route the live connection uses, or none; a missing supervisor reads as none.
+  const activeTargets = (id: EnvironmentId): Stream.Stream<Option.Option<ConnectionTarget>> =>
+    Stream.concat(
+      Stream.succeed(Option.none<ConnectionTarget>()),
+      registry
+        .runStream(
+          id,
+          Stream.unwrap(
+            Effect.map(Effect.service(EnvironmentSupervisor.EnvironmentSupervisor), (supervisor) =>
+              SubscriptionRef.changes(supervisor.prepared),
+            ),
+          ),
+        )
+        .pipe(
+          Stream.map((prepared) => Option.map(prepared, (value) => value.target)),
+          Stream.catch(() => Stream.empty),
+        ),
+    ).pipe(
+      Stream.changesWith((a, b) =>
+        Option.isNone(a)
+          ? Option.isNone(b)
+          : Option.isSome(b) && connectionRouteId(a.value) === connectionRouteId(b.value),
+      ),
+    );
+
+  // Runs under registry.run, which supplies the environment's supervisor.
+  const currentPrepared = Effect.flatMap(
+    Effect.service(EnvironmentSupervisor.EnvironmentSupervisor),
+    (supervisor) => SubscriptionRef.get(supervisor.prepared),
+  );
+
+  // Runs under registry.runStream/followStream, which supply the environment's supervisor.
+  const sessions = () =>
+    Stream.unwrap(
+      Effect.map(Effect.service(EnvironmentSupervisor.EnvironmentSupervisor), (supervisor) =>
+        SubscriptionRef.changes(supervisor.session),
+      ),
+    );
+
+  const rpc = (environmentId: EnvironmentId | null): T3Rpc.T3Rpc["Service"] => {
+    const id = resolveId(environmentId);
+    // Waits for the supervisor's session; the supervisor alone owns reconnecting.
+    const client: Effect.Effect<WsRpcProtocolClient, ClientError> = id.pipe(
+      Effect.flatMap((resolved) =>
+        registry.runStream(resolved, sessions()).pipe(
+          values,
+          Stream.runHead,
+          Effect.timeoutOption(CLIENT_WAIT),
+          Effect.map(Option.flatten),
+          Effect.flatMap(
+            Option.match({
+              onNone: () =>
+                Effect.fail(new EnvironmentNotConnectedError({ environmentId: resolved })),
+              onSome: (session) => Effect.succeed(session.client),
+            }),
+          ),
+        ),
+      ),
+    );
+    const followSession = <A, E>(
+      run: (session: RpcSession) => Stream.Stream<A, E>,
+    ): Stream.Stream<A, E> =>
+      Stream.unwrap(
+        Effect.map(id, (resolved) =>
+          registry.followStream(resolved, sessions()).pipe(
+            Stream.switchMap(
+              Option.match({
+                onNone: () => Stream.empty,
+                onSome: (session) => {
+                  // A dropped stream on a live session resubscribes; a replaced session
+                  // interrupts this through switchMap.
+                  const attempt: Stream.Stream<A, E> = run(session).pipe(
+                    Stream.catchCause((cause) =>
+                      cause.reasons.length > 0 &&
+                      cause.reasons.every(
+                        (reason) => reason._tag === "Fail" && isRpcClientError(reason.error),
+                      )
+                        ? Stream.fromEffect(Effect.sleep("2 seconds")).pipe(
+                            Stream.drain,
+                            Stream.concat(Stream.suspend(() => attempt)),
+                          )
+                        : Stream.failCause(cause),
+                    ),
+                  );
+                  return attempt;
+                },
+              }),
+            ),
+          ),
+        ),
+      );
+    const follow = <A, E>(
+      run: (client: WsRpcProtocolClient) => Stream.Stream<A, E>,
+    ): Stream.Stream<A, E> => followSession((session) => run(session.client));
+    const http =
+      environmentId === null
+        ? sameOriginHttp
+        : sameOriginHttp.pipe(
+            HttpClient.mapRequestEffect((request) =>
+              Effect.gen(function* () {
+                const resolved = yield* id;
+                const current = yield* registry.run(resolved, currentPrepared);
+                if (Option.isNone(current)) {
+                  return yield* new EnvironmentNotConnectedError({ environmentId: resolved });
+                }
+                const prepared = current.value;
+                const authorization = prepared.httpAuthorization;
+                if (authorization?._tag === "Dpop") {
+                  return yield* new RelayHttpUnsupportedError({ environmentId: resolved });
+                }
+                const based = HttpClientRequest.prependUrl(
+                  request,
+                  prepared.httpBaseUrl.replace(/\/$/, ""),
+                );
+                return authorization === null
+                  ? based
+                  : HttpClientRequest.bearerToken(based, authorization.token);
+              }).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new HttpClientError.HttpClientError({
+                      reason: new HttpClientError.TransportError({ request, cause }),
+                    }),
+                ),
+              ),
+            ),
+            // Saved environments authenticate by bearer token, never this origin's cookie.
+            HttpClient.transformResponse(
+              Effect.provideService(FetchHttpClient.RequestInit, { credentials: "omit" }),
+            ),
+          );
+    const mediaAccess = (basePath: string): Effect.Effect<DeviceHubAccess, MediaAccessError> =>
+      environmentId === null
+        ? Effect.sync(() => {
+            const httpBase = `${window.location.origin}${basePath}`;
+            return {
+              httpBase,
+              wsBase: httpBase.replace(/^http/u, "ws"),
+              query: {},
+              credentials: true,
+            };
+          })
+        : Effect.gen(function* () {
+            const resolved = yield* id;
+            const current = yield* registry.run(resolved, currentPrepared);
+            if (Option.isNone(current)) {
+              return yield* new EnvironmentNotConnectedError({ environmentId: resolved });
+            }
+            return yield* resolveDeviceHubAccess({
+              prepared: current.value,
+              hubBasePath: basePath,
+            }).pipe(Effect.provideService(HttpClient.HttpClient, mediaHttp));
+          });
+    const tryRun = <A, E>(
+      operation: Effect.Effect<
+        A,
+        E,
+        EnvironmentSupervisor.EnvironmentSupervisor | SecureRandom.SecureRandom
+      >,
+    ): Effect.Effect<A, E | ClientError> =>
+      Effect.flatMap(id, (resolved) =>
+        registry.run(resolved, Effect.provideService(operation, SecureRandom.SecureRandom, random)),
+      );
+    // A cached shell can show before the socket is up, so an operation waits for the session.
+    const run = <A, E>(
+      operation: Effect.Effect<
+        A,
+        E,
+        EnvironmentSupervisor.EnvironmentSupervisor | SecureRandom.SecureRandom
+      >,
+    ): Effect.Effect<A, E | ClientError> => Effect.andThen(client, () => tryRun(operation));
+    return {
+      environmentId: id,
+      client,
+      run,
+      tryRun,
+      follow,
+      mediaAccess,
+      http,
+      reset: id.pipe(Effect.flatMap((resolved) => registry.retryNow(resolved))),
+    };
+  };
+
+  return Environments.of({
+    entries,
+    primaryId,
+    rpc,
+    retry: Effect.fn("Environments.retry")(function* (environmentId: EnvironmentId) {
+      yield* registry.retryNow(environmentId);
+    }),
+    connectionState: (environmentId) =>
+      registry.stateChanges(environmentId).pipe(Stream.catch(() => Stream.empty)),
+    setEnabled: Effect.fn("Environments.setEnabled")(function* (
+      environmentId: EnvironmentId,
+      enabled: boolean,
+    ) {
+      yield* registry.setEnabled(environmentId, enabled);
+    }),
+    add: Effect.fn("Environments.add")(function* (input: PairingInput) {
+      const { expectedEnvironmentId, ...rest } = input;
+      return yield* onboarding.registerPairing({
+        ...rest,
+        ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }),
+      });
+    }),
+    reaches: Effect.fn("Environments.reaches")(function* ({ host, environmentId }) {
+      return yield* onboarding.reaches({ host, environmentId });
+    }),
+    remove: Effect.fn("Environments.remove")(function* (environmentId: EnvironmentId) {
+      yield* registry.remove(environmentId);
+    }),
+    removeRoute: Effect.fn("Environments.removeRoute")(function* (
+      environmentId: EnvironmentId,
+      routeId: string,
+    ) {
+      yield* registry.removeRoute(environmentId, routeId);
+    }),
+    pullRequestRouting: Stream.zipLatest(catalog, pullRequestRoutingPermissions.changes).pipe(
+      Stream.map(
+        ([map, permissions]) =>
+          new Map(
+            [...map].map(
+              ([id, entry]) => [id, pullRequestRoutingPermissionFor(entry, permissions)] as const,
+            ),
+          ),
+      ),
+    ),
+    setPullRequestRouting: Effect.fn("Environments.setPullRequestRouting")(function* (
+      environmentId: EnvironmentId,
+      permission: PullRequestRoutingPermission,
+    ) {
+      const entry = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
+      if (entry === undefined) return yield* new EnvironmentNotRegisteredError({ environmentId });
+      yield* pullRequestRoutingPermissions.set(entry, permission);
+    }),
+    sessionGrants: Effect.fn("Environments.sessionGrants")(function* (
+      environmentId: EnvironmentId,
+    ) {
+      const fail = (cause: unknown) => new SessionGrantsError({ environmentId, cause });
+      const prepared = yield* registry
+        .run(environmentId, currentPrepared)
+        .pipe(Effect.mapError(fail));
+      if (Option.isNone(prepared)) {
+        return yield* fail(new EnvironmentNotConnectedError({ environmentId }));
+      }
+      const state = yield* fetchEnvironmentSessionState({
+        prepared: prepared.value,
+        signer: Option.none(),
+      }).pipe(Effect.provideService(HttpClient.HttpClient, mediaHttp), Effect.mapError(fail));
+      return {
+        authenticated: state.authenticated,
+        scopes: AUTH_SCOPE_OPTIONS.flatMap(({ scope }) =>
+          sessionGrantsScope(state, scope) ? [scope] : [],
+        ),
+      } satisfies SessionGrants;
+    }),
+  });
+});
+
+// The sessions' config subscription options; the server config state reuses that subscription.
+const serverConfigOptions = { usageLimitSources: true, usageLimitsCommand: true };
+
+export const layer = Layer.merge(
+  Layer.effect(Environments, make),
+  ThreadVisits.layer.pipe(
+    Layer.provide(DocumentViewing.layer),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        ThreadCommandQueue.layer.pipe(Layer.provideMerge(EnvironmentShells.layer)),
+        EnvironmentThreads.layer,
+        EnvironmentServers.layer(serverConfigOptions),
+        VcsStatuses.layer,
+        PullRequestRefreshes.layer,
+        ProjectFaviconUrls.layer.pipe(Layer.provideMerge(AssetUrlMinter.layer)),
+      ),
+    ),
+    Layer.provide(
+      Layer.mergeAll(
+        ShellSnapshotLoader.layer,
+        BoundedThreadSnapshotLoader.layer,
+        ThreadHistoryController.layer,
+        PullRequestDiffLoader.layer,
+      ),
+    ),
+  ),
+).pipe(
+  // client-runtime's registry, supervisors and authorization over this browser's platform; T3
+  // Connect reads the registry, relay discovery and relay client too.
+  Layer.provideMerge(
+    Connection.layerWithOptions(serverConfigOptions).pipe(
+      Layer.provideMerge(ConnectionPlatform.layer),
+    ),
+  ),
+  Layer.provide(SecureRandom.layerWebCrypto),
+  Layer.provide(FetchHttpClient.layer),
+  // The page's own server takes its session cookie; saved environments answer CORS with `*`,
+  // which a credentialed request fails, and authenticate by bearer token instead.
+  Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { credentials: "same-origin" })),
+  Layer.orDie,
+);
+
+/** Tests: a fixed set of environments whose RPC is unavailable (area services are memory). */
+export const makeMemory = (list: ReadonlyArray<EnvironmentEntry>) =>
+  Layer.effect(
+    Environments,
+    Effect.gen(function* () {
+      const state = yield* SubscriptionRef.make(sortEntries(list));
+      const unavailable: T3Rpc.T3Rpc["Service"] = {
+        environmentId: Effect.succeed(memoryEnvironmentId),
+        mediaAccess: Effect.fn("Environments.mediaAccess")(function* () {
+          return yield* new RpcUnavailableError();
+        }),
+        client: Effect.fail(new RpcUnavailableError()),
+        run: Effect.fn("Environments.run")(function* () {
+          return yield* new RpcUnavailableError();
+        }),
+        tryRun: Effect.fn("Environments.tryRun")(function* () {
+          return yield* new RpcUnavailableError();
+        }),
+        follow: () => Stream.empty,
+        reset: Effect.void,
+        http: HttpClient.make(() => Effect.die("HTTP is unavailable in memory mode")),
+      };
+      return Environments.of({
+        entries: SubscriptionRef.changes(state),
+        primaryId: Effect.succeed(
+          list.find((entry) => entry.primary)?.environmentId ?? memoryEnvironmentId,
+        ),
+        rpc: () => unavailable,
+        retry: Effect.fn("Environments.retry")(function* () {}),
+        connectionState: () => Stream.empty,
+        setEnabled: Effect.fn("Environments.setEnabled")(function* () {}),
+        reaches: Effect.fn("Environments.reaches")(function* () {
+          return yield* Effect.succeed(false);
+        }),
+        add: Effect.fn("Environments.add")(function* (input: PairingInput) {
+          {
+            // Memory pairing names the new environment by its address.
+            const id = EnvironmentId.make("host" in input ? input.host : input.pairingUrl);
+            yield* SubscriptionRef.update(state, (current) =>
+              sortEntries([
+                ...current,
+                {
+                  environmentId: id,
+                  label: id,
+                  primary: false,
+                  phase: "connected",
+                  error: null,
+                  address: id,
+                },
+              ]),
+            );
+            return id;
+          }
+        }),
+        remove: Effect.fn("Environments.remove")(function* (environmentId: EnvironmentId) {
+          yield* SubscriptionRef.update(state, (current) =>
+            current.filter((entry) => entry.environmentId !== environmentId),
+          );
+        }),
+        removeRoute: Effect.fn("Environments.removeRoute")(function* () {}),
+        pullRequestRouting: Stream.succeed(new Map()),
+        setPullRequestRouting: Effect.fn("Environments.setPullRequestRouting")(function* () {}),
+        sessionGrants: Effect.fn("Environments.sessionGrants")(() =>
+          Effect.succeed({
+            authenticated: true,
+            scopes: AUTH_SCOPE_OPTIONS.map(({ scope }) => scope),
+          }),
+        ),
+      });
+    }),
+  );

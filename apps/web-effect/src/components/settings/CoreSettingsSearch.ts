@@ -1,0 +1,299 @@
+import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { STATIC_KEYBINDING_COMMANDS } from "@t3tools/contracts";
+import { decodeMsg, mFallback, msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+import { DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
+
+import { commandLabel } from "./CoreKeybindingsLogic.ts";
+import { CORE_SETTINGS_SEARCH_INDEX } from "./CoreSettingsSearchIndex.ts";
+
+// Ported from apps/web/src/components/settings/settingsSearch.ts: sidebar order, labels and search.
+// Labels and titles hold `msg()` text, resolved where they render.
+
+const untranslated = ((message: string) => message) as MFunctionType;
+
+export interface CoreSettingsSearchEntry {
+  readonly id: string;
+  readonly title: string;
+  /** The route section, such as "general". */
+  readonly to: string;
+  readonly targetId?: string;
+  readonly searchTerms?: ReadonlyArray<string>;
+  readonly secondary?: boolean;
+  /** Availability flags from apps/web's settingsSearch.ts; every one must hold for the row to show. */
+  readonly requires?: ReadonlyArray<SettingsRequirement>;
+}
+
+export type SettingsRequirement =
+  | "cloudOnly"
+  | "environmentOnly"
+  | "providerSettingsOnly"
+  | "localBackendManagementOnly"
+  | "localEnvironmentOnly"
+  | "primaryEnvironmentOnly"
+  | "wslAvailableOnly"
+  | "managedTunnelOnly"
+  | "peerLinksOnly"
+  | "fastWorktreeCheckoutOnly"
+  | "agentFeedbackOnly"
+  | "textGeneratorsOnly"
+  | "secretProvidersOnly"
+  | "releaseChannelOnly"
+  | "requiresThreadAutoSettlement"
+  | "macOnly";
+
+/**
+ * What the connected environment and this browser build offer. The web build has no desktop
+ * backend, WSL or release channel, so those stay false.
+ */
+export interface SettingsAvailability {
+  readonly hasEnvironment: boolean;
+  /** This build has T3 Connect. */
+  readonly cloud?: boolean | undefined;
+  /** The primary environment's T3 Connect tunnel is on. */
+  readonly managedTunnel?: boolean | undefined;
+  readonly agentFeedback: boolean;
+  readonly fastWorktreeCheckout: boolean;
+  readonly textGenerators: boolean;
+  readonly secretProviders: boolean;
+}
+
+export const NO_ENVIRONMENT_AVAILABILITY: SettingsAvailability = {
+  hasEnvironment: false,
+  agentFeedback: false,
+  fastWorktreeCheckout: false,
+  textGenerators: false,
+  secretProviders: false,
+};
+
+function requirementHolds(requirement: SettingsRequirement, availability: SettingsAvailability) {
+  switch (requirement) {
+    case "environmentOnly":
+    case "providerSettingsOnly":
+    case "requiresThreadAutoSettlement":
+      return availability.hasEnvironment;
+    case "primaryEnvironmentOnly":
+    case "localEnvironmentOnly":
+      return true;
+    case "macOnly":
+      return typeof navigator !== "undefined" && isMacPlatform(navigator.platform);
+    case "agentFeedbackOnly":
+      return availability.agentFeedback;
+    case "fastWorktreeCheckoutOnly":
+      return availability.fastWorktreeCheckout;
+    case "textGeneratorsOnly":
+      return availability.textGenerators;
+    case "secretProvidersOnly":
+      return availability.secretProviders;
+    case "cloudOnly":
+      return availability.cloud === true;
+    case "managedTunnelOnly":
+      return availability.managedTunnel === true;
+    case "localBackendManagementOnly":
+    case "wslAvailableOnly":
+    case "peerLinksOnly":
+    case "releaseChannelOnly":
+      return false;
+  }
+}
+
+export function availableSettingsSearchItems(
+  availability: SettingsAvailability,
+): ReadonlyArray<CoreSettingsSearchEntry> {
+  return SETTINGS_SEARCH_ITEMS.filter((item) =>
+    (item.requires ?? []).every((requirement) => requirementHolds(requirement, availability)),
+  );
+}
+
+/** Sidebar groups; Secrets shows only when the server enables secret providers, as in apps/web. */
+export function settingsNavGroups(
+  availability: SettingsAvailability,
+): ReadonlyArray<SettingsNavGroup> {
+  return availability.secretProviders
+    ? SETTINGS_NAV_GROUPS
+    : SETTINGS_NAV_GROUPS.map((group) => ({
+        ...group,
+        sections: group.sections.filter((section) => section !== "secrets"),
+      }));
+}
+
+export const SETTINGS_SECTION_LABELS: Readonly<Record<string, string>> = {
+  diagnostics: msg("Diagnostics"),
+  projects: msg("Projects"),
+  general: msg("General"),
+  appearance: msg("Appearance"),
+  chat: msg("Chat"),
+  diffs: msg("Diffs & pull requests"),
+  keybindings: msg("Keybindings"),
+  "snap-shot": msg("SnapShots"),
+  providers: msg("Providers"),
+  threads: msg("Threads"),
+  browser: msg("Browser"),
+  devices: msg("Devices"),
+  "scheduled-tasks": msg("Scheduled tasks"),
+  "source-control": msg("Source control & issues"),
+  worktrees: msg("Worktrees"),
+  connections: msg("Environments"),
+  access: msg("Sharing & access"),
+  secrets: msg("Secrets"),
+  maintenance: msg("Maintenance"),
+  labs: msg("Labs"),
+  about: msg("About"),
+  voice: msg("Voice"),
+  archived: msg("Archive"),
+};
+
+/** Sidebar labels; an entry of its own lets a translator shorten one below its page title. */
+export const SETTINGS_NAV_LABELS: Readonly<Record<string, string>> = {
+  ...SETTINGS_SECTION_LABELS,
+  "source-control": msg("Source control & issues", { $context: "settings navigation item" }),
+  access: msg("Sharing & access", { $context: "settings navigation item" }),
+};
+
+/** Breadcrumb titles also cover detail pages that have no sidebar entry. */
+export const SETTINGS_BREADCRUMB_LABELS: Readonly<Record<string, string>> = {
+  ...SETTINGS_SECTION_LABELS,
+  "open-source-licenses": msg("Open source licenses"),
+};
+
+export interface SettingsNavGroup {
+  readonly heading: string;
+  readonly headingHidden: boolean;
+  readonly sections: ReadonlyArray<string>;
+}
+
+export const SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
+  {
+    heading: msg("Preferences"),
+    headingHidden: true,
+    sections: ["general", "appearance", "chat", "diffs", "keybindings", "voice", "snap-shot"],
+  },
+  {
+    heading: msg("Agents"),
+    headingHidden: false,
+    sections: ["providers", "threads", "browser", "devices", "scheduled-tasks"],
+  },
+  {
+    heading: msg("Code"),
+    headingHidden: false,
+    sections: ["projects", "source-control", "worktrees"],
+  },
+  {
+    heading: msg("Connections"),
+    headingHidden: false,
+    sections: ["connections", "access", "secrets"],
+  },
+  {
+    heading: msg("More"),
+    headingHidden: true,
+    sections: ["maintenance", "labs", "about", "archived"],
+  },
+];
+
+/** Old links that apps/web redirects to the page their settings moved to. */
+export const RENAMED_SETTINGS_SECTIONS: Readonly<Record<string, string>> = {
+  beta: "labs",
+  integrations: "browser",
+  storage: "maintenance",
+};
+
+/** Detail pages without a nav entry highlight the page that links to them. */
+export const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, string>> = {
+  diagnostics: "maintenance",
+  "open-source-licenses": "about",
+};
+
+export function resolveSettingsSection(section: string): string {
+  if (section in SETTINGS_BREADCRUMB_LABELS) return section;
+  return RENAMED_SETTINGS_SECTIONS[section] ?? "general";
+}
+
+export function keybindingSearchAnchorId(command: string): string {
+  return `keybinding-${command}`;
+}
+
+// Titles keep the encoded message so search can match both English and the active language.
+const KEYBINDING_SEARCH_ITEMS: ReadonlyArray<CoreSettingsSearchEntry> =
+  STATIC_KEYBINDING_COMMANDS.toSorted((left, right) =>
+    commandLabel(left).localeCompare(commandLabel(right)),
+  ).map((command) => {
+    const defaultKeys = DEFAULT_KEYBINDINGS.filter((binding) => binding.command === command).map(
+      (binding) => binding.key,
+    );
+    return {
+      id: keybindingSearchAnchorId(command),
+      title: commandLabel(command, untranslated),
+      to: "keybindings",
+      searchTerms: [command, ...defaultKeys],
+      secondary: true,
+      ...(defaultKeys.length === 0 ? { targetId: "keybindings" } : {}),
+    };
+  });
+
+export const SETTINGS_SEARCH_ITEMS: ReadonlyArray<CoreSettingsSearchEntry> = [
+  ...CORE_SETTINGS_SEARCH_INDEX,
+  ...KEYBINDING_SEARCH_ITEMS,
+];
+
+const TITLES_BY_ID = new Map(SETTINGS_SEARCH_ITEMS.map((item) => [item.id, item.title]));
+
+/** A row's title, shared with its search result, in `resolve`'s language. */
+export function settingTitle(id: string, resolve: MFunctionType = mFallback): string {
+  const title = TITLES_BY_ID.get(id);
+  return title === undefined ? id : resolve(title);
+}
+
+export function sectionLabel(section: string, resolve: MFunctionType = mFallback): string {
+  const label = SETTINGS_BREADCRUMB_LABELS[section];
+  return label === undefined ? section : resolve(label);
+}
+
+export function normalizeSearchText(value: string): string {
+  return value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+/** Matches the English text and, through `translate`, the active language, as apps/web does. */
+export function searchSettings(
+  query: string,
+  items: ReadonlyArray<CoreSettingsSearchEntry> = SETTINGS_SEARCH_ITEMS,
+  translate: MFunctionType = mFallback,
+): ReadonlyArray<CoreSettingsSearchEntry> {
+  const normalizedQuery = normalizeSearchText(query);
+  if (normalizedQuery.length === 0) return [];
+  const tokens = normalizedQuery.split(" ");
+  return items
+    .flatMap((item, index) => {
+      const title = normalizeSearchText(decodeMsg(item.title));
+      const section = SETTINGS_SECTION_LABELS[item.to] ?? item.to;
+      const fields = [
+        title,
+        normalizeSearchText(decodeMsg(section)),
+        normalizeSearchText(translate(item.title)),
+        normalizeSearchText(translate(section)),
+        ...(item.searchTerms ?? []).map((term) => normalizeSearchText(decodeMsg(term))),
+        ...(item.searchTerms ?? []).map((term) => normalizeSearchText(translate(term))),
+      ];
+      if (!tokens.every((token) => fields.some((field) => field.includes(token)))) return [];
+      const exactPhraseField = fields.findIndex((field) => field.includes(normalizedQuery));
+      const rank =
+        title === normalizedQuery
+          ? 5
+          : title.startsWith(normalizedQuery)
+            ? 4
+            : title.includes(normalizedQuery)
+              ? 3
+              : tokens.every((token) => title.includes(token))
+                ? 2
+                : exactPhraseField >= 0
+                  ? 1
+                  : 0;
+      return [{ item, index, rank }];
+    })
+    .toSorted(
+      (left, right) =>
+        Number(left.item.secondary ?? false) - Number(right.item.secondary ?? false) ||
+        right.rank - left.rank ||
+        left.index - right.index,
+    )
+    .map(({ item }) => item);
+}

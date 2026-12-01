@@ -1,0 +1,197 @@
+import type { UsageModelPriceOverride } from "@t3tools/contracts";
+import { mFallback, msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+import * as Schema from "effect/Schema";
+
+export const USAGE_PRICE_FIELDS = [
+  { key: "inputCostPerMillionTokens", label: msg("Input"), optional: false },
+  { key: "outputCostPerMillionTokens", label: msg("Output"), optional: false },
+  { key: "cacheReadCostPerMillionTokens", label: msg("Cache read"), optional: true },
+  { key: "cacheWriteCostPerMillionTokens", label: msg("Cache write"), optional: true },
+] as const;
+
+export type UsagePriceField = (typeof USAGE_PRICE_FIELDS)[number]["key"];
+
+/** One row of the model prices dialog, as typed. `original` is the model it was saved under. */
+export const UsagePriceRow = Schema.Struct({
+  id: Schema.String,
+  original: Schema.NullOr(Schema.String),
+  model: Schema.String,
+  alias: Schema.String,
+  inputCostPerMillionTokens: Schema.String,
+  outputCostPerMillionTokens: Schema.String,
+  cacheReadCostPerMillionTokens: Schema.String,
+  cacheWriteCostPerMillionTokens: Schema.String,
+  /** A saved row the user reset to automatic pricing; saving removes its price and mapping. */
+  removed: Schema.Boolean,
+});
+export type UsagePriceRow = typeof UsagePriceRow.Type;
+
+export function usagePriceRows(
+  prices: Readonly<Record<string, UsageModelPriceOverride>>,
+  aliases: Readonly<Record<string, string>>,
+): ReadonlyArray<UsagePriceRow> {
+  const models = [...new Set([...Object.keys(prices), ...Object.keys(aliases)])].toSorted();
+  return models.map((model) => {
+    const price = prices[model];
+    return {
+      id: model,
+      original: model,
+      model,
+      alias: aliases[model] ?? "",
+      inputCostPerMillionTokens: price?.inputCostPerMillionTokens.toString() ?? "",
+      outputCostPerMillionTokens: price?.outputCostPerMillionTokens.toString() ?? "",
+      cacheReadCostPerMillionTokens: price?.cacheReadCostPerMillionTokens?.toString() ?? "",
+      cacheWriteCostPerMillionTokens: price?.cacheWriteCostPerMillionTokens?.toString() ?? "",
+      removed: false,
+    };
+  });
+}
+
+export const emptyPriceRow = (id: string, model = ""): UsagePriceRow => ({
+  id,
+  original: null,
+  model,
+  alias: "",
+  inputCostPerMillionTokens: "",
+  outputCostPerMillionTokens: "",
+  cacheReadCostPerMillionTokens: "",
+  cacheWriteCostPerMillionTokens: "",
+  removed: false,
+});
+
+const isBlankNewRow = (row: UsagePriceRow) =>
+  row.original === null && row.model.trim() === "" && row.alias.trim() === "" && !hasRates(row);
+
+/** Whether the rows differ from what is saved: a typed new row, an edit, or a reset. */
+export function usagePriceRowsChanged(
+  rows: ReadonlyArray<UsagePriceRow>,
+  saved: ReadonlyArray<UsagePriceRow>,
+): boolean {
+  const kept = rows.filter((row) => !isBlankNewRow(row));
+  if (kept.length !== saved.length) return true;
+  const byId = new Map(saved.map((row) => [row.id, row]));
+  return kept.some((row) => {
+    const before = byId.get(row.id);
+    return (
+      before === undefined ||
+      row.removed ||
+      row.alias !== before.alias ||
+      USAGE_PRICE_FIELDS.some((field) => row[field.key] !== before[field.key])
+    );
+  });
+}
+
+const hasRates = (row: UsagePriceRow) =>
+  USAGE_PRICE_FIELDS.some((field) => row[field.key].trim() !== "");
+
+/** Why a row's rates cannot be saved, or null. Blank cache prices use the input rate. */
+function priceProblem(row: UsagePriceRow, target: string, resolve: MFunctionType) {
+  for (const field of USAGE_PRICE_FIELDS) {
+    const raw = row[field.key].trim().replace(",", ".");
+    if (raw === "") {
+      if (field.optional) continue;
+      return resolve(
+        msg("{field} is required on {target}.", { field: resolve(field.label), target }),
+      );
+    }
+    const value = Number(raw);
+    if (
+      !/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw) ||
+      !Number.isFinite(value) ||
+      value < 0
+    ) {
+      return resolve(msg("Use non-negative numbers for prices."));
+    }
+  }
+  return null;
+}
+
+/** Blank cache prices use the input rate; explicit zero means free. Null: not a valid price. */
+export function parseUsagePrice(row: UsagePriceRow): UsageModelPriceOverride | null {
+  const rates: Partial<Record<UsagePriceField, number>> = {};
+  for (const field of USAGE_PRICE_FIELDS) {
+    const raw = row[field.key].trim().replace(",", ".");
+    if (raw === "") {
+      if (field.optional) continue;
+      return null;
+    }
+    if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)) return null;
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value < 0) return null;
+    rates[field.key] = value;
+  }
+  if (
+    rates.inputCostPerMillionTokens === undefined ||
+    rates.outputCostPerMillionTokens === undefined
+  ) {
+    return null;
+  }
+  return {
+    inputCostPerMillionTokens: rates.inputCostPerMillionTokens,
+    outputCostPerMillionTokens: rates.outputCostPerMillionTokens,
+    ...(rates.cacheReadCostPerMillionTokens === undefined
+      ? {}
+      : { cacheReadCostPerMillionTokens: rates.cacheReadCostPerMillionTokens }),
+    ...(rates.cacheWriteCostPerMillionTokens === undefined
+      ? {}
+      : { cacheWriteCostPerMillionTokens: rates.cacheWriteCostPerMillionTokens }),
+  };
+}
+
+/** The settings patch that turns the saved prices into the rows, or why it cannot. */
+export function usagePricePatch(
+  rows: ReadonlyArray<UsagePriceRow>,
+  saved: {
+    readonly label: string;
+    readonly prices: Readonly<Record<string, UsageModelPriceOverride>>;
+    readonly aliases: Readonly<Record<string, string>>;
+  },
+  resolve: MFunctionType = mFallback,
+):
+  | {
+      readonly _tag: "patch";
+      readonly usagePriceOverrides: Record<string, UsageModelPriceOverride | null>;
+      readonly usageModelAliases: Record<string, string | null>;
+    }
+  | { readonly _tag: "invalid"; readonly message: string } {
+  const prices: Record<string, UsageModelPriceOverride | null> = {};
+  const aliases: Record<string, string | null> = {};
+  const kept = new Set<string>();
+  for (const row of rows) {
+    if (row.removed) continue;
+    const model = row.model.trim();
+    if (model === "" && !hasRates(row) && row.alias.trim() === "") continue;
+    if (model === "") return { _tag: "invalid", message: resolve(msg("Enter a model ID.")) };
+    if (kept.has(model)) {
+      return {
+        _tag: "invalid",
+        message: resolve(msg("This model already has a row. Edit its prices there.")),
+      };
+    }
+    kept.add(model);
+    const alias = row.alias.trim();
+    if (alias === model) {
+      return { _tag: "invalid", message: resolve(msg("Map to a different model.")) };
+    }
+    // A mapped model counts as the model it maps to, so its own rates are dropped.
+    if (alias === "" && hasRates(row)) {
+      const problem = priceProblem(row, saved.label, resolve);
+      const price = parseUsagePrice(row);
+      if (problem !== null || price === null) {
+        return {
+          _tag: "invalid",
+          message: problem ?? resolve(msg("Use non-negative numbers for prices.")),
+        };
+      }
+      prices[model] = price;
+    } else if (saved.prices[model] !== undefined) {
+      prices[model] = null;
+    }
+    if (alias !== "") aliases[model] = alias;
+    else if (saved.aliases[model] !== undefined) aliases[model] = null;
+  }
+  for (const model of Object.keys(saved.prices)) if (!kept.has(model)) prices[model] = null;
+  for (const model of Object.keys(saved.aliases)) if (!kept.has(model)) aliases[model] = null;
+  return { _tag: "patch", usagePriceOverrides: prices, usageModelAliases: aliases };
+}

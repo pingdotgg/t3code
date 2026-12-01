@@ -1,0 +1,145 @@
+import {
+  CloudSpeechProvider,
+  EditorId,
+  ResolvedKeybindingsConfig,
+  ServerSettings,
+  EnvironmentId,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+
+/** What the core settings sections read from the connected server's config. */
+export const CoreServerState = Schema.Struct({
+  environmentId: EnvironmentId,
+  environmentLabel: Schema.String,
+  serverVersion: Schema.String,
+  platformOs: Schema.String,
+  settings: ServerSettings,
+  keybindings: ResolvedKeybindingsConfig,
+  keybindingsConfigPath: Schema.String,
+  keybindingIssues: Schema.Array(Schema.String),
+  availableEditors: Schema.Array(EditorId),
+  agentFeedback: Schema.Boolean,
+  fastWorktreeCheckout: Schema.Boolean,
+  voiceTranscription: Schema.Boolean,
+  cloudVoiceTranscription: Schema.Boolean,
+  /** The server enables secret providers (its `secretProviders` feature flag). */
+  secretProviders: Schema.Boolean,
+  /** No managed policy limits the provider drivers, so text generators are offered. */
+  textGenerators: Schema.Boolean,
+  managedOrganization: Schema.NullOr(Schema.String),
+  managedSupportUrl: Schema.NullOr(Schema.String),
+});
+export type CoreServerState = typeof CoreServerState.Type;
+
+export const CoreVoiceDestination = Schema.Literals(["off", "environment", "cloud", "device"]);
+export type CoreVoiceDestination = typeof CoreVoiceDestination.Type;
+
+/** Device-local preferences that apps/web keeps outside client settings. */
+export const CoreDevicePreferences = Schema.Struct({
+  typographyAdvanced: Schema.Boolean,
+  voiceDestination: CoreVoiceDestination,
+  voiceEnvironmentId: Schema.NullOr(EnvironmentId),
+  /** The provider of a cloud destination, and its OpenRouter model. */
+  voiceCloudProvider: Schema.NullOr(CloudSpeechProvider),
+  voiceCloudModel: Schema.NullOr(Schema.String),
+  voiceCleanupEnabled: Schema.Boolean,
+});
+export type CoreDevicePreferences = typeof CoreDevicePreferences.Type;
+
+export const CoreDevicePreferencesPatch = Schema.Struct({
+  typographyAdvanced: Schema.optionalKey(Schema.Boolean),
+  voiceDestination: Schema.optionalKey(CoreVoiceDestination),
+  voiceEnvironmentId: Schema.optionalKey(Schema.NullOr(EnvironmentId)),
+  voiceCloudProvider: Schema.optionalKey(Schema.NullOr(CloudSpeechProvider)),
+  voiceCloudModel: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  voiceCleanupEnabled: Schema.optionalKey(Schema.Boolean),
+});
+export type CoreDevicePreferencesPatch = typeof CoreDevicePreferencesPatch.Type;
+
+export const DEFAULT_CORE_DEVICE_PREFERENCES: CoreDevicePreferences = {
+  typographyAdvanced: false,
+  voiceDestination: "off",
+  voiceEnvironmentId: null,
+  voiceCloudProvider: null,
+  voiceCloudModel: null,
+  voiceCleanupEnabled: false,
+};
+
+export const CoreLicenseEntry = Schema.Struct({
+  key: Schema.String,
+  name: Schema.String,
+  version: Schema.NullOr(Schema.String),
+  license: Schema.String,
+  bundles: Schema.String,
+  noticeText: Schema.String,
+  sourceUrl: Schema.NullOr(Schema.String),
+  searchText: Schema.String,
+});
+export type CoreLicenseEntry = typeof CoreLicenseEntry.Type;
+
+export const CoreMicrophone = Schema.Struct({ deviceId: Schema.String, label: Schema.String });
+export type CoreMicrophone = typeof CoreMicrophone.Type;
+
+export const NotificationPermission = Schema.Literals([
+  "granted",
+  "denied",
+  "default",
+  "unsupported",
+]);
+export type NotificationPermission = typeof NotificationPermission.Type;
+
+export function errorMessage(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (typeof error === "object" && error !== null && "message" in error) {
+    const message = error.message;
+    if (typeof message === "string" && message.length > 0) return message;
+  }
+  return String(error);
+}
+
+export const CoreSpeechStatus = Schema.Struct({
+  supported: Schema.Boolean,
+  reason: Schema.NullOr(Schema.String),
+  modelId: Schema.String,
+  model: Schema.String,
+  state: Schema.String,
+  supportsStreaming: Schema.Boolean,
+  supportsTranslation: Schema.Boolean,
+  supportsLanguageDetection: Schema.Boolean,
+  languages: Schema.Array(Schema.String),
+  acceleration: Schema.String,
+  modelUnloadTimeout: Schema.String,
+  gpuDevices: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+});
+export type CoreSpeechStatus = typeof CoreSpeechStatus.Type;
+
+export const CoreSpeechModel = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  description: Schema.String,
+  size: Schema.Number,
+  languages: Schema.Array(Schema.String),
+  accuracy: Schema.Number,
+  speed: Schema.Number,
+  recommended: Schema.Boolean,
+  active: Schema.Boolean,
+  state: Schema.Literals(["downloadable", "downloading", "verifying", "installed"]),
+  downloaded: Schema.NullOr(Schema.Number),
+});
+export type CoreSpeechModel = typeof CoreSpeechModel.Type;
+
+export const CoreSpeechCatalog = Schema.Struct({
+  status: CoreSpeechStatus,
+  models: Schema.Array(CoreSpeechModel),
+});
+export type CoreSpeechCatalog = typeof CoreSpeechCatalog.Type;
+
+export const CoreSpeechAction = Schema.Union([
+  Schema.TaggedStruct("Download", { modelId: Schema.String }),
+  Schema.TaggedStruct("Select", { modelId: Schema.String }),
+  Schema.TaggedStruct("Remove", { modelId: Schema.String }),
+  Schema.TaggedStruct("Cancel", { modelId: Schema.String }),
+  Schema.TaggedStruct("Acceleration", { acceleration: Schema.String }),
+  Schema.TaggedStruct("UnloadTimeout", { timeout: Schema.String }),
+]);
+export type CoreSpeechAction = typeof CoreSpeechAction.Type;

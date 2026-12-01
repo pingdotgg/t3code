@@ -1,0 +1,326 @@
+import { msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  NotificationMode,
+  SidebarProjectSortOrder,
+  TimestampFormat,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+
+import {
+  CoreFormMessage,
+  makeCoreSettingsForm,
+  setClient,
+  type CoreFormContext,
+  type CoreFormH,
+} from "./CoreSettingsForm.ts";
+import { SettingsRow, CoreSelect } from "./CoreSettingsUi.ts";
+import { Settings, Switch } from "../../ui/index.ts";
+
+// Port of GeneralSettingsPanel in apps/web/src/components/settings/SettingsPanels.tsx.
+// The quit shortcut row is desktop-only in apps/web, so the browser build leaves it out.
+
+const DEFAULTS = DEFAULT_CLIENT_SETTINGS;
+const SYSTEM_LANGUAGE = "system";
+const SUPPORTED_LOCALES = ["en", "de", "es", "fr", "ja", "ko", "pt-BR", "ru", "sv", "zh"];
+
+const NOTIFICATION_MODE_LABELS: Record<NotificationMode, string> = {
+  off: msg("Off", { $context: "notification setting, no notifications or sound" }),
+  notifications: msg("Notifications only"),
+  sound: msg("Sound only"),
+  "notifications-and-sound": msg("Notifications with sound"),
+};
+
+const SIDEBAR_PROJECT_SORT_ORDER_LABELS: Record<SidebarProjectSortOrder, string> = {
+  updated_at: msg("Last user message"),
+  created_at: msg("Created at"),
+  manual: msg("Manual"),
+};
+
+const TIMESTAMP_FORMAT_LABELS: Record<TimestampFormat, string> = {
+  locale: msg("System default"),
+  "12-hour": msg("12-hour"),
+  "24-hour": msg("24-hour"),
+};
+
+const isNotificationMode = Schema.is(NotificationMode);
+const isSidebarProjectSortOrder = Schema.is(SidebarProjectSortOrder);
+const isTimestampFormat = Schema.is(TimestampFormat);
+
+function nativeLanguageName(locale: string): string {
+  try {
+    const name = new Intl.DisplayNames([locale], { type: "language" }).of(locale) ?? locale;
+    return name.slice(0, 1).toLocaleUpperCase(locale) + name.slice(1);
+  } catch {
+    return locale;
+  }
+}
+
+function confirmationRow(
+  h: CoreFormH,
+  m: MFunctionType,
+  options: {
+    readonly id: string;
+    readonly description: string;
+    readonly checked: boolean;
+    readonly isDefault: boolean;
+    readonly label: string;
+    readonly resetLabel: string;
+    readonly patch: (value: boolean) => ReturnType<typeof setClient>;
+    readonly defaultValue: boolean;
+  },
+) {
+  return SettingsRow(h, {
+    m,
+    id: options.id,
+    description: options.description,
+    reset: options.isDefault
+      ? null
+      : { label: options.resetLabel, onPress: options.patch(options.defaultValue) },
+    control: Switch(h, {
+      checked: options.checked,
+      label: options.label,
+      onToggle: options.patch(!options.checked),
+    }),
+  });
+}
+
+function GeneralSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
+  const languageValue = SUPPORTED_LOCALES.includes(client.language)
+    ? client.language
+    : SYSTEM_LANGUAGE;
+  const grouping = client.sidebarProjectGroupingMode !== "separate";
+  const inAppNotifications = client.inAppNotificationsEnabled;
+  return [
+    Settings.Section(h, {
+      id: "notifications",
+      title: m(msg("Notifications")),
+      children: [
+        SettingsRow(h, {
+          m,
+          id: "thread-notifications",
+          description: m(
+            msg(
+              "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while T3 Code is open.",
+            ),
+          ),
+          control: CoreSelect(h, {
+            value: client.notificationMode,
+            label: m(msg("Thread notifications")),
+            options: NotificationMode.literals.map((mode) => ({
+              value: mode,
+              label: m(NOTIFICATION_MODE_LABELS[mode]),
+            })),
+            onChange: (value) =>
+              isNotificationMode(value)
+                ? CoreFormMessage.SelectedNotificationMode({ mode: value })
+                : undefined,
+            width: "w-full sm:w-56",
+          }),
+        }),
+        SettingsRow(h, {
+          m,
+          id: "in-app-notifications",
+          description: m(
+            msg(
+              "Show a toast when another thread finishes, fails, or needs input or approval while this app has focus.",
+            ),
+          ),
+          control: Switch(h, {
+            checked: inAppNotifications,
+            label: m(msg("In-app notifications")),
+            onToggle: CoreFormMessage.PressedInAppNotifications(),
+          }),
+        }),
+      ],
+    }),
+    Settings.Section(h, {
+      id: "sidebar",
+      title: m(msg("Sidebar")),
+      children: [
+        SettingsRow(h, {
+          m,
+          id: "project-grouping",
+          description: m(msg("Combine matching repositories across environments.")),
+          reset:
+            client.sidebarProjectGroupingMode !== DEFAULTS.sidebarProjectGroupingMode
+              ? {
+                  label: m(msg("Reset project grouping to default")),
+                  onPress: setClient({
+                    sidebarProjectGroupingMode: DEFAULTS.sidebarProjectGroupingMode,
+                  }),
+                }
+              : null,
+          control: Switch(h, {
+            checked: grouping,
+            label: m(msg("Project grouping")),
+            onToggle: setClient({
+              sidebarProjectGroupingMode: grouping ? "separate" : "repository",
+            }),
+          }),
+        }),
+        SettingsRow(h, {
+          m,
+          id: "project-order",
+          description: m(
+            msg("Order of projects in the sidebar project picker and command palette."),
+          ),
+          reset:
+            client.sidebarProjectSortOrder !== DEFAULTS.sidebarProjectSortOrder
+              ? {
+                  label: m(msg("Reset project order to default")),
+                  onPress: setClient({
+                    sidebarProjectSortOrder: DEFAULTS.sidebarProjectSortOrder,
+                  }),
+                }
+              : null,
+          control: CoreSelect(h, {
+            value: client.sidebarProjectSortOrder,
+            label: m(msg("Project order")),
+            options: SidebarProjectSortOrder.literals.map((order) => ({
+              value: order,
+              label: m(SIDEBAR_PROJECT_SORT_ORDER_LABELS[order]),
+            })),
+            onChange: (value) =>
+              isSidebarProjectSortOrder(value)
+                ? setClient({ sidebarProjectSortOrder: value })
+                : undefined,
+            width: "sm:w-44",
+          }),
+        }),
+        SettingsRow(h, {
+          m,
+          id: "working-shelf",
+          description: m(
+            msg(
+              "Fold working and monitoring threads into a Working section. They return to the top of the inbox when they need you. The boring sidebar in Labs has no Working section.",
+            ),
+          ),
+          reset:
+            client.sidebarWorkingShelfEnabled !== DEFAULTS.sidebarWorkingShelfEnabled
+              ? {
+                  label: m(msg("Reset working section to default")),
+                  onPress: setClient({
+                    sidebarWorkingShelfEnabled: DEFAULTS.sidebarWorkingShelfEnabled,
+                  }),
+                }
+              : null,
+          control: Switch(h, {
+            checked: client.sidebarWorkingShelfEnabled,
+            label: m(msg("Working section")),
+            onToggle: setClient({ sidebarWorkingShelfEnabled: !client.sidebarWorkingShelfEnabled }),
+          }),
+        }),
+      ],
+    }),
+    Settings.Section(h, {
+      id: "confirmations",
+      title: m(msg("Confirmations")),
+      children: [
+        confirmationRow(h, m, {
+          id: "unpin-confirmation",
+          description: m(msg("Ask before unpinning a thread from the pinned section.")),
+          checked: client.confirmThreadUnpin,
+          isDefault: client.confirmThreadUnpin === DEFAULTS.confirmThreadUnpin,
+          defaultValue: DEFAULTS.confirmThreadUnpin,
+          label: m(msg("Confirm thread unpinning")),
+          resetLabel: m(msg("Reset unpin confirmation to default")),
+          patch: (confirmThreadUnpin) => setClient({ confirmThreadUnpin }),
+        }),
+        confirmationRow(h, m, {
+          id: "archive-confirmation",
+          description: m(
+            msg("Require a second click on the inline archive action before a thread is archived."),
+          ),
+          checked: client.confirmThreadArchive,
+          isDefault: client.confirmThreadArchive === DEFAULTS.confirmThreadArchive,
+          defaultValue: DEFAULTS.confirmThreadArchive,
+          label: m(msg("Confirm thread archiving")),
+          resetLabel: m(msg("Reset archive confirmation to default")),
+          patch: (confirmThreadArchive) => setClient({ confirmThreadArchive }),
+        }),
+        confirmationRow(h, m, {
+          id: "delete-confirmation",
+          description: m(msg("Ask before deleting a thread and its chat history.")),
+          checked: client.confirmThreadDelete,
+          isDefault: client.confirmThreadDelete === DEFAULTS.confirmThreadDelete,
+          defaultValue: DEFAULTS.confirmThreadDelete,
+          label: m(msg("Confirm thread deletion")),
+          resetLabel: m(msg("Reset delete confirmation to default")),
+          patch: (confirmThreadDelete) => setClient({ confirmThreadDelete }),
+        }),
+        confirmationRow(h, m, {
+          id: "terminal-close-confirmation",
+          description: m(msg("Ask before closing terminals and stopping their running processes.")),
+          checked: client.confirmTerminalClose,
+          isDefault: client.confirmTerminalClose === DEFAULTS.confirmTerminalClose,
+          defaultValue: DEFAULTS.confirmTerminalClose,
+          label: m(msg("Confirm terminal closing")),
+          resetLabel: m(msg("Reset terminal close confirmation to default")),
+          patch: (confirmTerminalClose) => setClient({ confirmTerminalClose }),
+        }),
+      ],
+    }),
+    Settings.Section(h, {
+      id: "display",
+      title: m(msg("Display")),
+      children: [
+        SettingsRow(h, {
+          m,
+          id: "language",
+          description: m(msg("System default follows your browser or OS language.")),
+          reset:
+            client.language !== DEFAULTS.language
+              ? {
+                  label: m(msg("Reset language to default")),
+                  onPress: setClient({ language: DEFAULTS.language }),
+                }
+              : null,
+          control: CoreSelect(h, {
+            value: languageValue,
+            label: m(msg("Language")),
+            options: [
+              { value: SYSTEM_LANGUAGE, label: m(TIMESTAMP_FORMAT_LABELS.locale) },
+              ...SUPPORTED_LOCALES.map((locale) => ({
+                value: locale,
+                label: nativeLanguageName(locale),
+              })),
+            ],
+            onChange: (value) => (value ? setClient({ language: value }) : undefined),
+            width: "w-full sm:w-40",
+          }),
+        }),
+        SettingsRow(h, {
+          m,
+          id: "time-format",
+          description: m(msg("System default follows your browser or OS clock preference.")),
+          reset:
+            client.timestampFormat !== DEFAULTS.timestampFormat
+              ? {
+                  label: m(msg("Reset time format to default")),
+                  onPress: setClient({ timestampFormat: DEFAULTS.timestampFormat }),
+                }
+              : null,
+          control: CoreSelect(h, {
+            value: client.timestampFormat,
+            label: m(msg("Timestamp format")),
+            options: TimestampFormat.literals.map((format) => ({
+              value: format,
+              label: m(TIMESTAMP_FORMAT_LABELS[format]),
+            })),
+            onChange: (value) =>
+              isTimestampFormat(value) ? setClient({ timestampFormat: value }) : undefined,
+            width: "w-full sm:w-40",
+          }),
+        }),
+      ],
+    }),
+  ];
+}
+
+export const GeneralSettings = makeCoreSettingsForm({
+  name: "GeneralSettings",
+  server: false,
+  view: GeneralSettingsView,
+});

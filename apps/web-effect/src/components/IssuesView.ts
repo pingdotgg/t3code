@@ -1,0 +1,1170 @@
+import { Command, Component, Mount, Router, UiSchema } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import { projectKey } from "@t3tools/client-runtime/state/entities";
+import {
+  IssueInvolvement,
+  IssueListSort,
+  IssueListState,
+  type IssueTrackerSummary,
+  ProjectId,
+  ScopedProjectRef,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { AsyncResult } from "effect/reactivity";
+import { msg } from "gt-i18n";
+import {
+  ArrowDownUp,
+  AtSign,
+  CalendarArrowDown,
+  CircleCheck,
+  CircleDot,
+  Clock,
+  FolderGit2,
+  GitPullRequestArrow,
+  Layers,
+  MessageSquare,
+  PenLine,
+  Plug2,
+  RefreshCw,
+  Tag,
+  User,
+  UserCheck,
+  Users,
+} from "lucide";
+
+import { I18n } from "../i18n/I18n.ts";
+import { messagesFor } from "../i18n/messages.ts";
+import { formatRelativeTimeLabel } from "../lib/time.ts";
+import { storedJson } from "../lib/storage.ts";
+import { ProjectItem, projectRefOf } from "../model.ts";
+import * as SourceControlApi from "../services/SourceControlApi.ts";
+import {
+  Alert,
+  Button,
+  Empty,
+  LucideIcon,
+  PlainButton,
+  SearchInput,
+  VirtualList,
+} from "../ui/index.ts";
+import { IssueDetailPanel, PaletteLinkedThreads } from "./issue/IssueDetailPanel.ts";
+import {
+  activeFilterCount,
+  CLEAR_FILTERS,
+  entryRef,
+  listArgsOf,
+  listDataOf,
+  ListIssues,
+  pickFilter,
+  RefreshIssues,
+  selectedOf,
+  selectPatch,
+  visibleIssues,
+  type IssueSearchPatch,
+  type ListPage,
+} from "./issue/issueList.ts";
+import { IssueRefArgs, issueRefKey } from "./issue/issueRef.ts";
+import { IssuesRoutes, type IssuesRoute, type IssuesSearch } from "./issue/issuesRoute.ts";
+import {
+  ChoiceMenu,
+  FiltersMenu,
+  ListMenuState,
+  OpenExternal,
+  PanelTabStrip,
+  ListPanel,
+  PanelToggle,
+  RowContextMenu,
+  SavedViewsMenu,
+  SaveViewDialog,
+  savedViewSchema,
+  type FilterGroup,
+} from "./pullRequest/listShared.ts";
+import {
+  ActorAvatar,
+  ActorLabel,
+  CopyToClipboard,
+  IssueStateGlyph,
+  ListGhost,
+  listNavigationStep,
+  MUTED,
+  HostMark,
+  providerPresentation,
+  RowLabels,
+  TEXT_2XS,
+} from "./pullRequest/presentation.ts";
+
+const SavedFilters = Schema.Struct({
+  status: IssueListState,
+  who: IssueInvolvement,
+  order: IssueListSort,
+  q: Schema.optional(Schema.String),
+  host: Schema.optional(Schema.String),
+  label: Schema.optional(Schema.String),
+  assignee: Schema.optional(Schema.String),
+  projectId: Schema.optional(ProjectId),
+  hideProjects: Schema.optional(Schema.Array(ProjectId)),
+});
+const SavedView = savedViewSchema(SavedFilters);
+type SavedView = typeof SavedView.Type;
+const savedViewsStore = storedJson("t3.webEffect.issues.savedViews", Schema.Array(SavedView));
+const panelWidthStore = storedJson("t3code:issue-panel-width", Schema.NullOr(Schema.Number));
+const persistViews = (views: ReadonlyArray<SavedView>) => savedViewsStore.save(views);
+
+const savedFiltersOf = (search: IssuesSearch): typeof SavedFilters.Type => ({
+  status: search.status,
+  who: search.who,
+  order: search.order,
+  ...(search.q === undefined ? {} : { q: search.q }),
+  ...(search.host === undefined ? {} : { host: search.host }),
+  ...(search.label === undefined ? {} : { label: search.label }),
+  ...(search.assignee === undefined ? {} : { assignee: search.assignee }),
+  ...(search.projectId === undefined ? {} : { projectId: search.projectId }),
+  ...(search.hideProjects === undefined ? {} : { hideProjects: search.hideProjects }),
+});
+
+export const IssuesProps = Schema.Struct({
+  theme: Schema.Literals(["dark", "light"]),
+  projects: Schema.optional(Schema.Array(ProjectItem)),
+  /** Several environments are connected, so project names carry theirs. */
+  labelEnvironments: Schema.optional(Schema.Boolean),
+  /** The page's route; its search holds the filters and the open issue. */
+  route: Schema.optional(IssuesRoutes),
+  /** Counts the shell's find shortcut; each change focuses the search field. */
+  findRequest: Schema.optional(Schema.Number),
+});
+export type IssuesProps = typeof IssuesProps.Type;
+
+/** Focuses the search field on each find shortcut after the page mounts. */
+const FocusIssueSearch = Mount.makeStream(
+  "FocusIssueSearch",
+  { args: { request: Schema.Number } },
+  (node: HTMLElement, _args, changes) =>
+    changes.pipe(
+      Stream.drop(1),
+      Stream.mapEffect(() =>
+        Effect.sync(() => {
+          const input = node.querySelector("input");
+          input?.focus();
+          input?.select();
+        }),
+      ),
+      Stream.drain,
+      Stream.map(() => Component.noop),
+    ),
+);
+
+const DetailOverride = Schema.Struct({
+  stateName: Schema.String,
+  stateCategory: Schema.Literals(["open", "closed"]),
+  title: Schema.String,
+  commentCount: Schema.Number,
+});
+
+export const IssuesModel = Schema.Struct({
+  /** The search while no route is passed in, as in tests and embeddings without a Router. */
+  localRoute: IssuesRoutes,
+  menu: ListMenuState,
+  /** apps/web's right panel: hiding it keeps the picked issue for the toggle to reopen. */
+  panelOpen: Schema.Boolean,
+  panelMaximized: Schema.Boolean,
+  /** The dragged panel width; null is half the window. */
+  panelWidth: Schema.NullOr(Schema.Number),
+  /** Counts keyboard moves, so each one scrolls the picked row into view. */
+  scrollRequest: Schema.Number,
+  /** The typed query once it has held still, which is what the hosts are asked. */
+  sentQuery: Schema.String,
+  /** What the detail panel changed since the list was read, by row key. */
+  overrides: Schema.Record(Schema.String, DetailOverride),
+  savedViews: Schema.Array(SavedView),
+  activeViewId: Schema.String,
+  namingView: Schema.NullOr(Schema.String),
+  rowMenu: Schema.NullOr(Schema.Struct({ key: Schema.String, x: Schema.Number, y: Schema.Number })),
+  notice: Schema.NullOr(Schema.String),
+});
+export type IssuesModel = typeof IssuesModel.Type;
+
+export const IssuesMessage = UiSchema.TaggedEnum({
+  PressedListKey: { key: Schema.String },
+  OpenedRowMenu: { key: Schema.String, x: Schema.Number, y: Schema.Number },
+  DismissedRowMenu: {},
+  PickedRowMenuItem: { value: Schema.String },
+  SucceededCopy: { label: Schema.String, copied: Schema.Boolean },
+  PickedSavedView: { id: Schema.String },
+  PressedSaveView: {},
+  UpdatedViewName: { value: Schema.String },
+  ConfirmedSaveView: {},
+  CancelledSaveView: {},
+  PressedDeleteView: {},
+  PickedFilter: { group: Schema.String, value: Schema.String },
+  RequestedOpenMenu: { menu: Schema.Literals(["filters", "views", "sort", "host"]) },
+  RequestedCloseMenu: {},
+  OpenedFilterSubmenu: { id: Schema.String },
+  ClosedFilterSubmenu: {},
+  PressedClearFilters: {},
+  PressedShowAllProjects: {},
+  UpdatedQuery: { query: Schema.String },
+  CompletedWaitBeforeSearch: { query: Schema.String },
+  PressedRefresh: {},
+  PressedLoadMore: {},
+  SelectedIssue: { reference: IssueRefArgs },
+  ToggledPanelMaximized: {},
+  ResizedPanel: { width: Schema.Number },
+  ClosedPanelTab: {},
+  ToggledRightPanel: {},
+  RequestedOpenCommandPaletteFromDetail: {
+    query: Schema.String,
+    linkedThreads: PaletteLinkedThreads,
+  },
+  ChangedIssueDetail: {
+    reference: IssueRefArgs,
+    stateName: Schema.String,
+    stateCategory: Schema.Literals(["open", "closed"]),
+    title: Schema.String,
+    commentCount: Schema.Number,
+  },
+  RequestedOpenThreadFromDetail: { thread: ScopedThreadRef },
+});
+export type IssuesMessage = typeof IssuesMessage.Type;
+
+export const IssuesEvents = UiSchema.TaggedEnum({
+  RequestedLaunchThread: {
+    project: ScopedProjectRef,
+    prompt: Schema.String,
+  },
+  RequestedOpenThread: { thread: ScopedThreadRef },
+  RequestedOpenCommandPalette: { query: Schema.String, linkedThreads: PaletteLinkedThreads },
+});
+export type IssuesEvents = typeof IssuesEvents.Type;
+
+const ALL = "all";
+const CLOSED_MENU = { open: null, submenu: null };
+
+/** apps/web's SEARCH_DEBOUNCE_MS: the typed query filters the rows at once, the hosts after. */
+const WaitBeforeSearch = Command.make(
+  "WaitBeforeSearch",
+  { args: { query: Schema.String }, mode: "switch" },
+  () => Effect.sleep("250 millis"),
+);
+
+const ROW_MENU_ITEMS = [
+  { value: "open", label: msg("Open on host") },
+  { value: "thread", label: msg("Start thread") },
+  { value: "copy-link", label: msg("Copy link"), separatorBefore: true },
+  { value: "copy-key", label: msg("Copy issue key") },
+] as const;
+
+type Current = { readonly props: IssuesProps; readonly model: IssuesModel };
+
+const routeOf = ($: Current): IssuesRoute => $.props.route ?? $.model.localRoute;
+
+/** Writes the search through the Router when the page has a route, else into the local route. */
+function navigate($: Current, patch: IssueSearchPatch) {
+  const route = $.props.route;
+  if (route !== undefined) {
+    return {
+      localRoute: $.model.localRoute,
+      commands: [Router.patchSearch(IssuesRoutes, route, patch).pipe(Command.asNoop)],
+    };
+  }
+  const search: Record<string, unknown> = { ...$.model.localRoute.search };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) delete search[key];
+    else search[key] = value;
+  }
+  return {
+    localRoute: IssuesRoutes.make({ _tag: "Issues", params: {}, search }),
+    commands: [],
+  };
+}
+
+interface HeldList {
+  readonly items: ReadonlyArray<SourceControlApi.ListedIssue>;
+  readonly pages: ReadonlyArray<ListPage>;
+}
+
+const answers = (held: Option.Option<HeldList>, search: IssuesSearch) =>
+  Option.exists(held, ({ pages }) => pages[0]?.query === (search.q ?? "").trim());
+
+function listState($: Current, held: Option.Option<HeldList>) {
+  const search = routeOf($).search;
+  const overrides = $.model.overrides;
+  const data = Option.match(held, {
+    onNone: () => listDataOf([], []),
+    onSome: ({ pages, items }) =>
+      listDataOf(
+        pages,
+        items.map((entry) => {
+          const override = overrides[issueRefKey(entry)];
+          return override === undefined
+            ? entry
+            : {
+                ...entry,
+                state: {
+                  ...entry.state,
+                  name: override.stateName,
+                  category: override.stateCategory,
+                },
+                title: override.title,
+                commentCount: override.commentCount,
+              };
+        }),
+      ),
+  });
+  return { search, data, ...visibleIssues(data, search.q ?? "", answers(held, search)) };
+}
+
+function copy(text: string, label: string) {
+  return CopyToClipboard.make({ text, label }).pipe(
+    Command.map((result) => IssuesMessage.SucceededCopy(result)),
+  );
+}
+
+export const IssuesView = Html.component({
+  name: "IssuesView",
+  props: IssuesProps,
+  model: IssuesModel,
+  message: IssuesMessage,
+  events: IssuesEvents,
+  reads: { i18n: { owner: I18n, optional: true } },
+  queries: {
+    list: {
+      query: ListIssues,
+      args: ($) => ({ filters: listArgsOf({ ...routeOf($).search, q: $.model.sentQuery }) }),
+    },
+  },
+})
+  .make({
+    init: ($) => ({
+      localRoute: IssuesRoutes.make({ _tag: "Issues", params: {}, search: {} }),
+      menu: CLOSED_MENU,
+      panelOpen: true,
+      panelMaximized: false,
+      panelWidth: panelWidthStore.readOr(null),
+      scrollRequest: 0,
+      sentQuery: ($.props.route?.search.q ?? "").trim(),
+      overrides: {},
+      savedViews: savedViewsStore.readOr([]),
+      activeViewId: "",
+      namingView: null,
+      rowMenu: null,
+      notice: null,
+    }),
+    update: {
+      PressedListKey: ($, { key }) => {
+        const delta = listNavigationStep(key);
+        if (delta === null) return $;
+        const { visible, search } = listState($, AsyncResult.value($.queries.list));
+        if (visible.length === 0) return $;
+        const selected = selectedOf(search);
+        const selectedKey = selected === null ? null : issueRefKey(selected);
+        const at = visible.findIndex((issue) => issueRefKey(issue) === selectedKey);
+        const next = visible[Math.min(visible.length - 1, Math.max(0, at + delta))];
+        if (next === undefined) return $;
+        const { localRoute, commands } = navigate($, selectPatch(entryRef(next)));
+        return $.evolve({ localRoute, scrollRequest: (count) => count + 1 }).run(...commands);
+      },
+      OpenedRowMenu: ($, { key, x, y }) => $.evolve({ rowMenu: { key, x, y } }),
+      DismissedRowMenu: ($) => $.evolve({ rowMenu: null }),
+      PickedRowMenuItem: ($, { value }) => {
+        const m = messagesFor($.reads.i18n?.locale);
+        const items = Option.match(AsyncResult.value($.queries.list), {
+          onNone: () => [],
+          onSome: ({ items }) => items,
+        });
+        const issue = items.find((e) => issueRefKey(e) === $.model.rowMenu?.key);
+        const step = $.evolve({ rowMenu: null });
+        if (!issue) return step;
+        switch (value) {
+          case "open":
+            return step.run(OpenExternal.make({ url: issue.url }));
+          case "thread":
+            return step.emit(
+              IssuesEvents.RequestedLaunchThread({
+                project: { environmentId: issue.environmentId, projectId: issue.projectId },
+                prompt: `Work on issue ${issue.displayKey} (${issue.title}): ${issue.url}`,
+              }),
+            );
+          case "copy-link":
+            return step.run(copy(issue.url, m(msg("Link"))));
+          case "copy-key":
+            return step.run(copy(issue.displayKey, m(msg("Issue key"))));
+          default:
+            return step;
+        }
+      },
+      SucceededCopy: ($, { label, copied }) => {
+        const m = messagesFor($.reads.i18n?.locale);
+        return $.evolve({
+          notice: copied
+            ? m(msg("{label} copied", { label }))
+            : m(msg("The clipboard is not available here.")),
+        });
+      },
+      PickedSavedView: ($, { id }) => {
+        const view = $.model.savedViews.find((v) => v.id === id);
+        if (!view) return $.evolve({ activeViewId: "" });
+        const { localRoute, commands } = navigate($, { ...CLEAR_FILTERS, ...view.filters });
+        return $.evolve({
+          localRoute,
+          activeViewId: id,
+          sentQuery: (view.filters.q ?? "").trim(),
+        }).run(...commands);
+      },
+      PressedSaveView: ($) => $.evolve({ namingView: "", menu: CLOSED_MENU }),
+      UpdatedViewName: ($, { value }) => $.evolve({ namingView: value }),
+      CancelledSaveView: ($) => $.evolve({ namingView: null }),
+      ConfirmedSaveView: ($) => {
+        const name = $.model.namingView?.trim() ?? "";
+        if (name.length === 0) return $;
+        const id = `view-${$.model.savedViews.length + 1}-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+        const views = [
+          ...$.model.savedViews.filter((view) => view.name !== name),
+          { id, name, filters: savedFiltersOf(routeOf($).search) },
+        ];
+        return $.evolve({ savedViews: views, activeViewId: id, namingView: null }).run(
+          persistViews(views),
+        );
+      },
+      PressedDeleteView: ($) => {
+        const views = $.model.savedViews.filter((view) => view.id !== $.model.activeViewId);
+        return $.evolve({ savedViews: views, activeViewId: "" }).run(persistViews(views));
+      },
+      PickedFilter: ($, { group, value }) => {
+        const patch = pickFilter(routeOf($).search, group, value);
+        const menu = group === "projects" ? $.model.menu : CLOSED_MENU;
+        if (patch === null) return $.evolve({ menu });
+        const { localRoute, commands } = navigate($, patch);
+        return $.evolve({ localRoute, menu, activeViewId: "" }).run(...commands);
+      },
+      RequestedOpenMenu: ($, { menu }) => $.evolve({ menu: { open: menu, submenu: null } }),
+      RequestedCloseMenu: ($) => $.evolve({ menu: CLOSED_MENU }),
+      OpenedFilterSubmenu: ($, { id }) =>
+        $.evolve({ menu: (menu) => ({ open: menu.open, submenu: id }) }),
+      ClosedFilterSubmenu: ($) =>
+        $.evolve({ menu: (menu) => ({ open: menu.open, submenu: null }) }),
+      PressedClearFilters: ($) => {
+        const { localRoute, commands } = navigate($, CLEAR_FILTERS);
+        return $.evolve({ localRoute, activeViewId: "", sentQuery: "" }).run(...commands);
+      },
+      PressedShowAllProjects: ($) => {
+        const { localRoute, commands } = navigate($, { hideProjects: undefined });
+        return $.evolve({ localRoute }).run(...commands);
+      },
+      UpdatedQuery: ($, { query }) => {
+        const { localRoute, commands } = navigate($, { q: query.length === 0 ? undefined : query });
+        return $.evolve({ localRoute, activeViewId: "" }).run(
+          ...commands,
+          WaitBeforeSearch.make({ query: query.trim() }).pipe(
+            Command.map(() => IssuesMessage.CompletedWaitBeforeSearch({ query: query.trim() })),
+          ),
+        );
+      },
+      CompletedWaitBeforeSearch: ($, { query }) => $.evolve({ sentQuery: query }),
+      PressedRefresh: ($) => $.run(RefreshIssues.make({})),
+      PressedLoadMore: ($) => $.loadMore("list"),
+      SelectedIssue: ($, { reference }) => {
+        const { localRoute, commands } = navigate($, selectPatch(reference));
+        return $.evolve({ localRoute, panelOpen: true }).run(...commands);
+      },
+      ResizedPanel: ($, { width }) =>
+        $.evolve({ panelWidth: width }).run(panelWidthStore.save(width)),
+      ToggledPanelMaximized: ($) => $.evolve({ panelMaximized: (maximized) => !maximized }),
+      ClosedPanelTab: ($) => {
+        const { localRoute, commands } = navigate($, selectPatch(null));
+        return $.evolve({ localRoute, panelMaximized: false }).run(...commands);
+      },
+      ToggledRightPanel: ($) =>
+        selectedOf(routeOf($).search) === null ? $ : $.evolve({ panelOpen: (open) => !open }),
+      RequestedOpenCommandPaletteFromDetail: ($, { query, linkedThreads }) =>
+        $.emit(IssuesEvents.RequestedOpenCommandPalette({ query, linkedThreads })),
+      ChangedIssueDetail: ($, { reference, ...change }) =>
+        $.evolve({
+          overrides: (overrides) => ({ ...overrides, [issueRefKey(reference)]: change }),
+        }),
+      RequestedOpenThreadFromDetail: ($, { thread }) =>
+        $.emit(IssuesEvents.RequestedOpenThread({ thread })),
+    },
+    view: (h, model) => {
+      const m = messagesFor(h.reads.i18n?.locale);
+      const listResult = h.queries.list;
+      const held = AsyncResult.value(listResult);
+      const current = { props: h.props, model };
+      const { search, data, needle, groups, visible } = listState(current, held);
+      const showTracker = groups.filter((group) => group.tracker !== null).length > 1;
+      const loading = AsyncResult.isWaiting(listResult) || AsyncResult.isInitial(listResult);
+      const listError = AsyncResult.isFailure(listResult)
+        ? Option.match(AsyncResult.error(listResult), {
+            onNone: () => null,
+            onSome: SourceControlApi.describeSourceControlError,
+          })
+        : null;
+      const more = Option.match(AsyncResult.value(listResult), {
+        onNone: () => null,
+        onSome: (list) => list.more,
+      });
+      const hosts = [...new Set(data.trackers.map((tracker) => tracker.host))];
+      const labels = [
+        ...new Set([
+          ...data.entries.flatMap((entry) => entry.labels.map((l) => l.name)),
+          ...(search.label === undefined ? [] : [search.label]),
+        ]),
+      ];
+      const assignees = [
+        ...new Set([
+          ...data.entries.flatMap((entry) => entry.assignees.map((a) => a.login)),
+          ...(search.assignee === undefined ? [] : [search.assignee]),
+        ]),
+      ];
+      const filterCount = activeFilterCount(search);
+      const filtered = filterCount > 0 || needle.length > 0;
+      const selected = selectedOf(search);
+      const selectedKey = selected ? issueRefKey(selected) : null;
+      const showPanel = selected !== null && model.panelOpen;
+      const selectedEntry = data.entries.find((entry) => issueRefKey(entry) === selectedKey);
+      const allProjects = h.props.projects ?? [];
+      const hiddenSet = new Set(search.hideProjects ?? []);
+      const everyProjectHidden =
+        allProjects.length > 0 && allProjects.every((project) => hiddenSet.has(project.id));
+      const scopesByGroup = new Map(
+        groups.map((group) => [
+          group.key,
+          new Set(group.entries.map((entry) => entry.scope.toLowerCase())).size,
+        ]),
+      );
+
+      const projectsByKey = new Map(
+        allProjects.map((project) => [projectKey(projectRefOf(project)), project]),
+      );
+      const environmentLabelOf = (issue: SourceControlApi.ListedIssue) =>
+        h.props.labelEnvironments === true
+          ? (projectsByKey.get(
+              projectKey({ environmentId: issue.environmentId, projectId: issue.projectId }),
+            )?.environmentLabel ?? null)
+          : null;
+      const nowMs = Date.now();
+
+      const row = (issue: SourceControlApi.ListedIssue, showScope: boolean) => {
+        const key = issueRefKey(issue);
+        const isSelected = key === selectedKey;
+        const environmentLabel = environmentLabelOf(issue);
+        return h.div
+          .class("flex items-center rounded-md", isSelected ? "bg-accent" : "hover:bg-accent/60")
+          .children(
+            PlainButton(h, {
+              onPress: IssuesMessage.SelectedIssue({ reference: entryRef(issue) }),
+            })
+              .attr("aria-current", isSelected ? "true" : undefined)
+              .attr("aria-label", `${issue.displayKey} ${issue.title}`)
+              .class(
+                "flex w-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+              )
+              .on("contextmenu", ({ x, y }) => IssuesMessage.OpenedRowMenu({ key, x, y }), {
+                preventDefault: true,
+              })
+              .children(
+                IssueStateGlyph(h, issue.state),
+                h.span.class("min-w-0 flex-1").children(
+                  h.span.class("flex min-w-0 items-center gap-1.5").children(
+                    h.span
+                      .class("shrink-0 font-mono text-xs tabular-nums text-muted-foreground")
+                      .children(issue.displayKey),
+                    h.span.class("min-w-0 truncate text-sm").children(issue.title),
+                    h.span
+                      .class(`ml-auto flex shrink-0 items-center gap-1.5 ${TEXT_2XS} ${MUTED}`)
+                      .children(
+                        issue.assignees.length > 0
+                          ? h.span
+                              .class("flex items-center -space-x-1")
+                              .children(
+                                issue.assignees
+                                  .slice(0, 3)
+                                  .map((assignee) =>
+                                    ActorAvatar(h, assignee)
+                                      .key(assignee.login)
+                                      .class("ring-1 ring-background"),
+                                  ),
+                              )
+                          : null,
+                        issue.commentCount > 0
+                          ? h.span
+                              .class("inline-flex items-center gap-0.5 tabular-nums")
+                              .attr(
+                                "aria-label",
+                                m(
+                                  msg(
+                                    "{count, plural, one {{formatted} comment} other {{formatted} comments}}",
+                                    {
+                                      count: issue.commentCount,
+                                      formatted: issue.commentCount.toLocaleString(),
+                                    },
+                                  ),
+                                ),
+                              )
+                              .children(
+                                LucideIcon(h, MessageSquare, { size: 12 }),
+                                String(issue.commentCount),
+                              )
+                          : null,
+                      ),
+                  ),
+                  h.span
+                    .class(
+                      `@container/pr-row-meta flex min-w-0 items-center gap-1.5 overflow-hidden ${TEXT_2XS} ${MUTED}`,
+                    )
+                    .children(
+                      ActorLabel(h, issue.author),
+                      showTracker
+                        ? h.span
+                            .class("inline-flex shrink-0 items-center gap-1")
+                            .children(
+                              HostMark(h, issue.tracker, "size-3"),
+                              h.span
+                                .class("sr-only")
+                                .children(providerPresentation(issue.tracker).name),
+                            )
+                        : null,
+                      showScope ? h.span.class("truncate").children(issue.scope) : null,
+                      environmentLabel !== null
+                        ? h.span.class("min-w-0 max-w-32 truncate").children(environmentLabel)
+                        : null,
+                      // apps/web's issue rows show labels only once the row is wide enough.
+                      issue.labels.length > 0
+                        ? h.span
+                            .class("hidden min-w-0 @xl/pr-row-meta:flex")
+                            .children(RowLabels(h, issue.labels))
+                        : null,
+                      h.span
+                        .class("ml-auto shrink-0 whitespace-nowrap tabular-nums")
+                        .children(formatRelativeTimeLabel(issue.updatedAt, nowMs, m)),
+                    ),
+                ),
+              ),
+          );
+      };
+
+      const hiddenProjects = search.hideProjects ?? [];
+      const filterProjects = h.props.projects ?? [];
+      const filterGroups: ReadonlyArray<FilterGroup> = [
+        {
+          id: "state",
+          label: m(msg("State", { $context: "issue state filter" })),
+          value: search.status,
+          options: [
+            { value: "open", label: m(msg("Open", { $context: "issue state" })), icon: CircleDot },
+            {
+              value: "closed",
+              label: m(msg("Closed", { $context: "issue state" })),
+              icon: CircleCheck,
+            },
+            { value: "all", label: m(msg("All", { $context: "issue filter" })), icon: Layers },
+          ],
+        },
+        {
+          id: "involvement",
+          label: m(msg("Involvement")),
+          value: search.who,
+          options: [
+            { value: "all", label: m(msg("Everyone", { $context: "issue filter" })), icon: Users },
+            { value: "assigned", label: m(msg("Assigned to me")), icon: UserCheck },
+            { value: "authored", label: m(msg("Opened by me")), icon: PenLine },
+            { value: "mentioned", label: m(msg("Mentioning me")), icon: AtSign },
+          ],
+        },
+        ...(filterProjects.length > 0 || hiddenProjects.length > 0
+          ? [
+              {
+                id: "projects",
+                label: m(msg("Projects")),
+                value: "",
+                icon: FolderGit2,
+                summary:
+                  hiddenProjects.length === 0
+                    ? m(msg("All projects"))
+                    : m(msg("{hidden} hidden", { hidden: hiddenProjects.length })),
+                checked: [
+                  ...(hiddenProjects.length === 0 ? [ALL] : []),
+                  ...filterProjects
+                    .filter((project) => !hiddenProjects.includes(project.id))
+                    .map((project) => project.id),
+                ],
+                options: [
+                  { value: ALL, label: m(msg("Show all")), icon: Layers },
+                  ...filterProjects.map((project) => ({
+                    value: project.id,
+                    label:
+                      project.environmentLabel && h.props.labelEnvironments === true
+                        ? `${project.title} · ${project.environmentLabel}`
+                        : project.title,
+                    icon: FolderGit2,
+                  })),
+                ],
+              },
+            ]
+          : []),
+        {
+          id: "label",
+          label: m(msg("Labels")),
+          value: search.label ?? ALL,
+          icon: Tag,
+          separatorBefore: true,
+          summary: search.label ?? m(msg("Any", { $context: "no label filter" })),
+          options: [
+            { value: ALL, label: m(msg("Any", { $context: "no label filter" })), icon: Layers },
+            ...labels.map((label) => ({ value: label, label })),
+          ],
+        },
+        {
+          id: "assignee",
+          label: m(msg("Assignee")),
+          value: search.assignee ?? ALL,
+          icon: User,
+          summary: search.assignee ?? m(msg("Anyone", { $context: "no assignee filter" })),
+          options: [
+            {
+              value: ALL,
+              label: m(msg("Anyone", { $context: "no assignee filter" })),
+              icon: Layers,
+            },
+            ...assignees.map((login) => ({ value: login, label: login })),
+          ],
+        },
+      ];
+
+      const groupHeader = (tracker: IssueTrackerSummary) => {
+        const provider = providerPresentation(tracker.tracker);
+        return h.h2
+          .class("flex items-center gap-1.5 px-3 text-xs font-medium text-muted-foreground")
+          .children(
+            HostMark(h, tracker.tracker, "size-3.5"),
+            provider.name,
+            provider.name.toLowerCase() !== tracker.host
+              ? h.span.class("font-normal").children(`· ${tracker.host}`)
+              : null,
+            h.span.class("font-normal").children(
+              "· ",
+              m(
+                msg("{count, plural, one {{count} project} other {{count} projects}}", {
+                  count: tracker.projectCount,
+                }),
+              ),
+            ),
+          );
+      };
+      const note = (text: string) => h.p.class("px-3 text-sm text-muted-foreground").children(text);
+
+      // One flat list of tracker headers, notes and rows, spaced as apps/web's gap-6 sections of gap-1 rows.
+      type ListItem =
+        | { readonly kind: "header"; readonly key: string; readonly tracker: IssueTrackerSummary }
+        | { readonly kind: "note"; readonly key: string; readonly text: string }
+        | {
+            readonly kind: "row";
+            readonly key: string;
+            readonly issue: SourceControlApi.ListedIssue;
+            readonly showScope: boolean;
+          };
+      const listItems = groups.flatMap((group, groupIndex) => {
+        const tracker = group.tracker;
+        const items: Array<ListItem> = [];
+        if (tracker !== null) items.push({ kind: "header", key: `group:${group.key}`, tracker });
+        if (tracker !== null && !tracker.configured)
+          items.push({
+            kind: "note",
+            key: `unconfigured:${group.key}`,
+            text:
+              tracker.detail === null
+                ? m(msg("This tracker cannot be read right now."))
+                : tracker.detail,
+          });
+        if ((tracker === null || tracker.configured) && group.entries.length === 0)
+          items.push({
+            kind: "note",
+            key: `empty:${group.key}`,
+            text:
+              needle.length > 0
+                ? m(msg("Nothing matches that."))
+                : m(msg("No issues under these filters.")),
+          });
+        const showScope = (scopesByGroup.get(group.key) ?? 0) > 1;
+        for (const issue of group.entries)
+          items.push({ kind: "row", key: issueRefKey(issue), issue, showScope });
+        return items.map((item, index) => ({
+          item,
+          gap: index > 0 ? "pt-1" : groupIndex > 0 ? "pt-6" : "",
+        }));
+      });
+
+      const loadingMore = more?._tag === "Loading";
+      const listBody =
+        Option.isNone(held) && loading
+          ? ListGhost(h, { label: m(msg("Loading pull requests")) })
+          : Option.isNone(held) && listError !== null
+            ? Empty(h, {
+                icon: LucideIcon(h, GitPullRequestArrow, { size: 18 }),
+                title: m(msg("Could not load pull requests")),
+                description: listError,
+                children: [
+                  Button(h, {
+                    size: "sm",
+                    variant: "outline",
+                    disabled: loading,
+                    onPress: IssuesMessage.PressedRefresh(),
+                  }).children(LucideIcon(h, RefreshCw, { size: 14 }), m(msg("Retry"))),
+                ],
+              })
+            : everyProjectHidden
+              ? Empty(h, {
+                  icon: LucideIcon(h, CircleDot, { size: 18 }),
+                  title: m(msg("Every project is hidden")),
+                  children: [
+                    Button(h, {
+                      variant: "outline",
+                      onPress: IssuesMessage.PressedShowAllProjects(),
+                    }).children(m(msg("Show all projects"))),
+                  ],
+                })
+              : data.trackers.length === 0 && data.entries.length === 0
+                ? Empty(h, {
+                    icon: LucideIcon(h, CircleDot, { size: 18 }),
+                    title: m(msg("No trackers to read")),
+                    description: m(msg("Add a project whose remote is on a supported tracker.")),
+                  })
+                : h.div.class("flex flex-col gap-6").children(
+                    listError !== null
+                      ? h.div
+                          .class(
+                            "flex items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning-surface px-3 py-2 text-xs",
+                          )
+                          .children(
+                            h.span.children(
+                              m(
+                                msg("{error} Showing the issues that loaded.", {
+                                  error: listError,
+                                }),
+                              ),
+                            ),
+                            Button(h, {
+                              size: "xs",
+                              variant: "outline",
+                              onPress: IssuesMessage.PressedRefresh(),
+                            }).children(m(msg("Retry"))),
+                          )
+                      : null,
+                    VirtualList.Root(h, {
+                      key: "rows",
+                      props: {
+                        keys: listItems.map(({ item }) => item.key),
+                        itemSize: 58,
+                        initialCount: 24,
+                        overscan: 8,
+                        scrollContainer: "nearest",
+                        ...(selectedKey !== null && model.scrollRequest > 0
+                          ? {
+                              scrollTo: {
+                                target: VirtualList.ScrollTarget.Key({ key: selectedKey }),
+                                align: "nearest" as const,
+                                id: model.scrollRequest,
+                              },
+                            }
+                          : {}),
+                      },
+                      view: (virtualList) =>
+                        VirtualList.List(h, virtualList).children(
+                          virtualList.items.map((index) => {
+                            const { item, gap } = listItems[index]!;
+                            return VirtualList.Item(h, virtualList, { index, key: item.key })
+                              .class(gap)
+                              .children(
+                                item.kind === "header"
+                                  ? groupHeader(item.tracker)
+                                  : item.kind === "note"
+                                    ? note(item.text)
+                                    : row(item.issue, item.showScope),
+                              );
+                          }),
+                        ),
+                    }),
+                    more !== null && more._tag !== "End"
+                      ? Button(h, {
+                          variant: "ghost-muted",
+                          size: "sm",
+                          disabled: loadingMore,
+                          onPress: IssuesMessage.PressedLoadMore(),
+                        })
+                          .class("self-start")
+                          .children(
+                            loadingMore
+                              ? m(msg("Loading…"))
+                              : more._tag === "Failed"
+                                ? m(msg("Retry"))
+                                : m(msg("Load more")),
+                          )
+                      : null,
+                  );
+
+      return h.section
+        .class("flex min-h-0 flex-1 overflow-hidden bg-background text-foreground")
+        .children(
+          h.div
+            .class(
+              "@container/issue-list flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden",
+              showPanel && model.panelMaximized ? "hidden" : "",
+            )
+            .children(
+              h.header
+                .class(
+                  "workspace-titlebar relative flex h-[52px] min-h-[52px] shrink-0 items-center gap-3 bg-background px-5",
+                )
+                .children(
+                  h.nav
+                    .attr("aria-label", m(msg("Issues breadcrumb")))
+                    .class("min-w-0")
+                    .children(
+                      h.ol
+                        .class("m-0 flex min-w-0 list-none items-center gap-2 p-0 text-sm sm:gap-3")
+                        .children(
+                          h.li
+                            .attr("aria-current", "page")
+                            .class("flex min-w-0 items-center font-medium text-foreground")
+                            .children(
+                              h.h1
+                                .class("truncate")
+                                .children(
+                                  m(msg("Issues", { $context: "page title, list of issues" })),
+                                ),
+                            ),
+                        ),
+                    ),
+                  h.div.class("min-w-0 flex-1"),
+                  showPanel
+                    ? null
+                    : h.span.class("order-last").children(
+                        PanelToggle(h, {
+                          pressed: false,
+                          disabled: selected === null,
+                          unavailableLabel: m(msg("Select an issue first")),
+                          onToggle: IssuesMessage.ToggledRightPanel(),
+                          m,
+                        }),
+                      ),
+                ),
+              h.div
+                .attr("role", "listbox")
+                .attr("aria-label", m(msg("Issues")))
+                .attr("tabindex", "-1")
+                .attr("aria-keyshortcuts", "j k ArrowDown ArrowUp")
+                .class(
+                  "topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto outline-none",
+                )
+                .on("keydown", ({ key, editable }) =>
+                  !editable && listNavigationStep(key) !== null
+                    ? IssuesMessage.PressedListKey({ key })
+                    : undefined,
+                )
+                .children(
+                  h.div
+                    .class(
+                      "mx-auto flex min-h-full w-full max-w-6xl flex-col gap-4 px-5 pt-6 pb-12 sm:px-6",
+                    )
+                    .children(
+                      h.div.class("flex flex-wrap items-center gap-2").children(
+                        h.div
+                          .class(
+                            "min-w-0 basis-full @lg/issue-list:min-w-48 @lg/issue-list:basis-0 @lg/issue-list:flex-1",
+                          )
+                          .children(
+                            SearchInput(h, {
+                              label: m(msg("Search issues")),
+                              placeholder: m(msg("Search issues")),
+                              value: search.q ?? "",
+                              onUpdate: (query) => IssuesMessage.UpdatedQuery({ query }),
+                            })
+                              .class("h-9.5 sm:h-8.5")
+                              .onMount(FocusIssueSearch({ request: h.props.findRequest ?? 0 })),
+                          ),
+                        ChoiceMenu(h, {
+                          key: "issue-sort",
+                          open: model.menu.open === "sort",
+                          label: m(msg("Sort issues")),
+                          triggerIcon: ArrowDownUp,
+                          triggerLabel: m(
+                            msg("Sort", { $context: "verb, button that sorts a list" }),
+                          ),
+                          value: search.order,
+                          options: [
+                            { value: "updated", label: m(msg("Recently updated")), icon: Clock },
+                            {
+                              value: "created",
+                              label: m(msg("Newest", { $context: "sort order" })),
+                              icon: CalendarArrowDown,
+                            },
+                          ],
+                          onOpen: IssuesMessage.RequestedOpenMenu({ menu: "sort" }),
+                          onClose: IssuesMessage.RequestedCloseMenu(),
+                          onPick: (value) => IssuesMessage.PickedFilter({ group: "sort", value }),
+                          m,
+                        }),
+                        FiltersMenu(h, {
+                          key: "issue-filters",
+                          state: model.menu,
+                          count: filterCount,
+                          groups: filterGroups,
+                          onOpen: IssuesMessage.RequestedOpenMenu({ menu: "filters" }),
+                          onClose: IssuesMessage.RequestedCloseMenu(),
+                          onOpenSubmenu: (id) => IssuesMessage.OpenedFilterSubmenu({ id }),
+                          onCloseSubmenu: IssuesMessage.ClosedFilterSubmenu(),
+                          onPick: (group, value) => IssuesMessage.PickedFilter({ group, value }),
+                          m,
+                        }),
+                        SavedViewsMenu(h, {
+                          key: "issue-views",
+                          state: model.menu,
+                          views: model.savedViews,
+                          activeId: model.activeViewId,
+                          onOpen: IssuesMessage.RequestedOpenMenu({ menu: "views" }),
+                          onClose: IssuesMessage.RequestedCloseMenu(),
+                          onPick: (id) => IssuesMessage.PickedSavedView({ id }),
+                          onStartNaming: IssuesMessage.PressedSaveView(),
+                          onDelete: IssuesMessage.PressedDeleteView(),
+                          m,
+                        }),
+                        hosts.length > 0
+                          ? ChoiceMenu(h, {
+                              key: "issue-host",
+                              open: model.menu.open === "host",
+                              label: m(msg("Filter by tracker")),
+                              triggerIcon: Plug2,
+                              triggerLabel: m(msg("All", { $context: "issue filter" })),
+                              iconOnly: search.host !== undefined,
+                              value: search.host ?? ALL,
+                              options: [
+                                {
+                                  value: ALL,
+                                  label: m(msg("All", { $context: "issue filter" })),
+                                  icon: Plug2,
+                                },
+                                ...data.trackers.map((tracker) => {
+                                  const provider = providerPresentation(tracker.tracker);
+                                  return {
+                                    value: tracker.host,
+                                    label:
+                                      provider.name === tracker.host
+                                        ? tracker.host
+                                        : `${provider.name} (${tracker.host})`,
+                                    icon: provider.icon,
+                                  };
+                                }),
+                              ],
+                              onOpen: IssuesMessage.RequestedOpenMenu({ menu: "host" }),
+                              onClose: IssuesMessage.RequestedCloseMenu(),
+                              onPick: (value) =>
+                                IssuesMessage.PickedFilter({ group: "host", value }),
+                              m,
+                            })
+                          : null,
+                        Button(h, {
+                          variant: "outline",
+                          size: "icon",
+                          disabled: loading,
+                          onPress: IssuesMessage.PressedRefresh(),
+                        })
+                          .attr("aria-label", m(msg("Refresh issues")))
+                          .children(LucideIcon(h, RefreshCw, { size: 16 })),
+                      ),
+                      model.notice
+                        ? Alert(h, { variant: "success", size: "sm" }).children(model.notice)
+                        : null,
+                      data.errors.map((message, index) =>
+                        h.p
+                          .key(`err:${index}`)
+                          .class("px-3 text-xs text-destructive")
+                          .children(message),
+                      ),
+                      filtered && visible.length === 0 && !loading
+                        ? h.div.class("px-3").children(
+                            Button(h, {
+                              variant: "outline",
+                              size: "sm",
+                              onPress: IssuesMessage.PressedClearFilters(),
+                            }).children(m(msg("Clear filters"))),
+                          )
+                        : null,
+                      listBody,
+                    ),
+                ),
+            ),
+          selected === null || !showPanel
+            ? null
+            : ListPanel(h, {
+                label: m(msg("Issue")),
+                width: model.panelWidth,
+                maximized: model.panelMaximized,
+                onResize: (width) => IssuesMessage.ResizedPanel({ width }),
+                m,
+                children: [
+                  PanelTabStrip(h, {
+                    id: issueRefKey(selected),
+                    title: selectedEntry?.displayKey ?? selected.key,
+                    icon:
+                      selectedEntry === undefined
+                        ? LucideIcon(h, CircleDot, { size: 12 })
+                        : IssueStateGlyph(h, selectedEntry.state, 12),
+                    maximized: model.panelMaximized,
+                    onClose: IssuesMessage.ClosedPanelTab(),
+                    onToggleMaximized: IssuesMessage.ToggledPanelMaximized(),
+                    onTogglePanel: IssuesMessage.ToggledRightPanel(),
+                    m,
+                  }),
+                  h.div.class("min-h-0 flex-1").children(
+                    IssueDetailPanel(h, {
+                      key: issueRefKey(selected),
+                      props: {
+                        reference: selected,
+                        theme: h.props.theme,
+                        seed: selectedEntry ?? null,
+                      },
+                      onEmit: (event) => {
+                        const reference = selected;
+                        switch (event._tag) {
+                          case "RequestedOpenThread":
+                            return IssuesMessage.RequestedOpenThreadFromDetail(event);
+                          case "RequestedOpenCommandPalette":
+                            return IssuesMessage.RequestedOpenCommandPaletteFromDetail(event);
+                          case "Changed":
+                            return reference === null
+                              ? undefined
+                              : IssuesMessage.ChangedIssueDetail({ reference, ...event });
+                        }
+                      },
+                    }),
+                  ),
+                ],
+              }),
+          model.namingView !== null
+            ? SaveViewDialog(h, {
+                list: "issue",
+                name: model.namingView,
+                onUpdateName: (value) => IssuesMessage.UpdatedViewName({ value }),
+                onSave: IssuesMessage.ConfirmedSaveView(),
+                onCancel: IssuesMessage.CancelledSaveView(),
+                m,
+              })
+            : null,
+          model.rowMenu !== null
+            ? RowContextMenu(h, {
+                key: `issue-row-menu:${model.rowMenu.key}`,
+                label: m(msg("Issue actions")),
+                x: model.rowMenu.x,
+                y: model.rowMenu.y,
+                items: ROW_MENU_ITEMS.map((item) => ({ ...item, label: m(item.label) })),
+                onPick: (value) => IssuesMessage.PickedRowMenuItem({ value }),
+                onClose: () => IssuesMessage.DismissedRowMenu(),
+              })
+            : null,
+        );
+    },
+  })
+  .pipe(Component.provide(RefreshIssues.layer), Component.provide(CopyToClipboard.layer));

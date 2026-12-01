@@ -1,0 +1,139 @@
+import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts";
+
+export type WelcomeAgentState =
+  | "checking"
+  | "disabled"
+  | "install"
+  | "signIn"
+  | "ready"
+  | "attention";
+
+/** An agent's state for new threads on this computer, as the Welcome page words it. */
+export function welcomeAgentState(provider: ServerProvider): WelcomeAgentState {
+  if (!isProviderAvailable(provider)) return "attention";
+  if (!provider.enabled || provider.status === "disabled") return "disabled";
+  if (!provider.installed && provider.status === "warning" && provider.auth.status === "unknown") {
+    return provider.driver === "acpRegistry" ? "attention" : "checking";
+  }
+  if (!provider.installed) return "install";
+  if (provider.auth.status === "unauthenticated") return "signIn";
+  if (provider.status === "ready") {
+    return provider.compatibilityAdvisory?.status === "broken" ? "attention" : "ready";
+  }
+  return "attention";
+}
+
+const FOUND_ORDER: Partial<Record<WelcomeAgentState, number>> = {
+  ready: 0,
+  signIn: 1,
+  attention: 2,
+};
+
+export const agentName = (provider: ServerProvider) =>
+  provider.displayName ??
+  (provider.driver === "claudeAgent"
+    ? "Claude Code"
+    : provider.driver === "codex"
+      ? "Codex"
+      : provider.instanceId);
+
+/** Agents already on the computer, and agents the user can add. Ready ones first. */
+export function groupWelcomeAgents(providers: ReadonlyArray<ServerProvider> | null) {
+  const found: Array<{ readonly provider: ServerProvider; readonly state: WelcomeAgentState }> = [];
+  const available: Array<{ readonly provider: ServerProvider; readonly state: WelcomeAgentState }> =
+    [];
+  let checking = providers === null;
+  let readyCount = 0;
+  for (const provider of providers ?? []) {
+    const state = welcomeAgentState(provider);
+    if (state === "ready") readyCount += 1;
+    if (state === "checking") checking = true;
+    if (FOUND_ORDER[state] !== undefined) found.push({ provider, state });
+    else available.push({ provider, state });
+  }
+  const byName = (a: ServerProvider, b: ServerProvider) => agentName(a).localeCompare(agentName(b));
+  found.sort(
+    (a, b) =>
+      (FOUND_ORDER[a.state] ?? 0) - (FOUND_ORDER[b.state] ?? 0) || byName(a.provider, b.provider),
+  );
+  available.sort((a, b) => byName(a.provider, b.provider));
+  return { checking, readyCount, found, available };
+}
+
+const SAFE_SHELL_BINARY_PATTERN = /^[A-Za-z0-9_./:\\-]+$/;
+
+function quoteBinary(binaryPath: string, fallback: string, os: string): string {
+  if (
+    SAFE_SHELL_BINARY_PATTERN.test(binaryPath) &&
+    (os === "windows" || !binaryPath.includes("\\"))
+  ) {
+    return binaryPath;
+  }
+  if (os === "windows") return `& '${binaryPath.replaceAll("'", "''")}'`;
+  if (os === "darwin" || os === "linux") {
+    if (binaryPath.startsWith("~/") || binaryPath.startsWith("~\\")) {
+      return `~/'${binaryPath.slice(2).replaceAll("'", `'"'"'`)}'`;
+    }
+    return `'${binaryPath.replaceAll("'", `'"'"'`)}'`;
+  }
+  return fallback;
+}
+
+// These need no Node/npm and install where provider maintenance recognizes native binaries.
+const NATIVE_INSTALL_COMMANDS: Record<
+  string,
+  { readonly windows: string; readonly posix: string }
+> = {
+  claudeAgent: {
+    windows: "irm https://claude.ai/install.ps1 | iex",
+    posix: "curl -fsSL https://claude.ai/install.sh | bash",
+  },
+  codex: {
+    windows: "irm https://chatgpt.com/codex/install.ps1 | iex",
+    posix: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+  },
+};
+
+export const isInstallableDriver = (driver: string) => driver in NATIVE_INSTALL_COMMANDS;
+
+/** The command that installs the agent, or signs it in once installed. Null: Settings handles it. */
+export function setupCommand(
+  provider: ServerProvider,
+  os: string,
+  binaryPaths: Readonly<Record<string, string>>,
+): string | null {
+  const install = NATIVE_INSTALL_COMMANDS[provider.driver];
+  if (install === undefined) return null;
+  if (!provider.installed) return os === "windows" ? install.windows : install.posix;
+  const fallback = provider.driver === "claudeAgent" ? "claude" : "codex";
+  const binary = quoteBinary(binaryPaths[provider.instanceId] ?? fallback, fallback, os);
+  return provider.driver === "claudeAgent" ? `${binary} auth login` : `${binary} login`;
+}
+
+const RECENT_PROJECT_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+const DEFAULT_SELECTION_MIN_THREADS = 3;
+
+interface ProjectCandidate {
+  readonly path: string;
+  readonly alreadyImported: boolean;
+  readonly threadCount: number;
+  readonly lastActiveAt: string | null;
+  readonly git?: unknown;
+}
+
+/** apps/web's default pick: recent new repositories, else any new ones, else everything. */
+export function defaultProjectPaths(
+  candidates: ReadonlyArray<ProjectCandidate>,
+  now: number,
+  { fallback }: { readonly fallback: boolean },
+): ReadonlyArray<string> {
+  const fresh = candidates.filter((candidate) => !candidate.alreadyImported);
+  const recent = fresh.filter((candidate) => {
+    if (candidate.git === null || candidate.lastActiveAt === null) return false;
+    if (candidate.threadCount < DEFAULT_SELECTION_MIN_THREADS) return false;
+    const lastActiveAt = Date.parse(candidate.lastActiveAt);
+    return lastActiveAt >= now - RECENT_PROJECT_WINDOW_MS && lastActiveAt <= now;
+  });
+  const picks = !fallback || recent.length > 0 ? recent : fresh.length > 0 ? fresh : candidates;
+  return picks.map((candidate) => candidate.path);
+}

@@ -1,0 +1,2750 @@
+import {
+  CheckpointId,
+  CheckpointScopeId,
+  GuestMessageId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
+  ResolvedKeybindingsConfig,
+  ScopedProjectRef,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
+import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui";
+import { Html, HtmlSubscription } from "@effect/ui/html";
+import { shouldOfferResumeCompaction } from "@t3tools/client-runtime/state/context-window";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts";
+import { TimestampFormat } from "@t3tools/contracts/settings";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { msg } from "gt-i18n";
+import {
+  ArrowUp,
+  ArrowUpLeft,
+  CalendarClock,
+  MessagesSquare,
+  ChevronDown,
+  ChevronUp,
+  PanelBottom,
+  PanelRight,
+  SquareMenu,
+  User,
+  X,
+} from "lucide";
+import { formatModelSlugName } from "@t3tools/shared/model";
+import { formatProviderSubagentStatus } from "@t3tools/client-runtime/state/thread-execution";
+import type { MFunctionType } from "gt-i18n/types";
+
+import { I18n } from "../i18n/I18n.ts";
+import { messagesFor } from "../i18n/messages.ts";
+
+import {
+  isThreadActiveStatus,
+  ProjectItem,
+  ProjectScriptItem,
+  ProviderModelOption,
+  ThreadItem,
+  UploadedAttachment,
+} from "../model.ts";
+import * as EnvironmentServices from "../services/EnvironmentServices.ts";
+import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
+import { ProjectAvatar } from "./sidebar/sidebarVisuals.ts";
+import * as FilesApi from "../services/FilesApi.ts";
+import * as T3Server from "../services/T3Server.ts";
+import * as ThreadApi from "../services/ThreadApi.ts";
+import { Composer } from "./Composer.ts";
+import { PreviewMiniPlayer } from "./preview/PreviewMiniPlayer.ts";
+import type { DiffFileEntry } from "./DiffView.ts";
+import { Icons } from "./Icons.ts";
+import { ThreadViewMessage } from "./thread/messages.ts";
+import {
+  FocusOnMount,
+  FocusPromptOnRequest,
+  FollowTimeline,
+  CiteSelection,
+  HighlightFindMatches,
+} from "./thread/mounts.ts";
+import { ThreadIcons } from "./thread/threadIcons.ts";
+import {
+  ConfirmDeleteThread,
+  kitItems,
+  RunThreadMenuOp,
+  threadMenuEntries,
+  threadMenuRows,
+  type ThreadMenuOp,
+} from "./thread/threadMenu.ts";
+import type { SidebarMenuItem } from "./sidebar/sidebarMenus.ts";
+import { ThreadDetailsCard } from "./thread/ThreadDetailsCard.ts";
+import {
+  ScrollRequest,
+  ThreadTimeline,
+  type ThreadTimelineEvents,
+} from "./thread/ThreadTimeline.ts";
+import { clampFindIndex, findInRows, findMatchAt, stepFindIndex } from "./thread/threadFind.ts";
+import { minimapTurnAt, renderMinimap } from "./thread/TimelineRows.ts";
+import { SurfaceKind } from "./panel/SurfaceLauncher.ts";
+import { AttachmentImage } from "./thread/AttachmentImage.ts";
+import {
+  snapshotFromDetail,
+  ThreadRow,
+  ThreadSnapshot,
+  type ThreadMeta,
+} from "./thread/timeline.ts";
+import {
+  Alert,
+  Button,
+  Dialog,
+  InlineButton,
+  Input,
+  InputGroup,
+  LucideIcon,
+  Menu,
+  NativeSelect,
+  PlainButton,
+  Skeleton,
+  Toggle,
+  Tooltip,
+} from "../ui/index.ts";
+import { resolveShortcutCommand, shortcutLabelForCommand } from "../lib/keybindings.ts";
+import * as ServerConfig from "../services/ServerConfig.ts";
+
+export { ThreadViewMessage };
+
+// The terminal pulls in Ghostty's renderer; it loads the first time a drawer opens.
+const TerminalDrawer = Component.lazy("TerminalDrawer", () =>
+  import("./TerminalDrawer.ts").then((module) => module.TerminalDrawer),
+);
+
+// The side panel pulls in Pierre, the file tree and the previews; it loads when it first opens.
+const DiffView = Component.lazy("DiffView", () =>
+  import("./DiffView.ts").then((module) => module.DiffView),
+);
+
+// The dev replay provider, used while neither the thread nor its fallback names one.
+const FALLBACK_PROVIDER = ProviderInstanceId.make("devReplay");
+
+export const ThreadViewProps = Schema.Struct({
+  threadId: ThreadId,
+  fallbackThread: Schema.optional(Schema.NullOr(ThreadItem)),
+  projectTitle: Schema.String,
+  /** The project's icon override; without one the header shows its icon file or a monogram. */
+  projectIcon: ProjectItem.fields.icon,
+  /** The thread's environment; everything below talks to it. */
+  environmentId: EnvironmentId,
+  environmentLabel: Schema.optional(Schema.String),
+  cwd: Schema.String,
+  scripts: Schema.optional(Schema.Array(ProjectScriptItem)),
+  modelOptions: Schema.Array(ProviderModelOption),
+  diffPanelOpen: Schema.Boolean,
+  terminalOpen: Schema.Boolean,
+  theme: Schema.Literals(["dark", "light"]),
+  /** Bumped by the app's find shortcut to open the find bar. */
+  findRequest: Schema.optional(Schema.Number),
+  /** Opens a file in the right panel each time `requestId` changes (command palette "Go to file"). */
+  openFileRequest: Schema.optional(
+    Schema.Struct({ path: Schema.String, line: Schema.Number, requestId: Schema.String }),
+  ),
+  /**
+   * Opens the right panel on a surface ("pull-requests", linked items…) each time `requestId`
+   * changes; the app's "Show linked items" sets it.
+   */
+  openSurfaceRequest: Schema.optional(
+    Schema.NullOr(Schema.Struct({ kind: SurfaceKind, requestId: Schema.String })),
+  ),
+  /** The app's reopen-closed-tab shortcut, handed to the right panel until it says it acted. */
+  panelReopenRequest: Schema.optional(Schema.Boolean),
+});
+export type ThreadViewProps = typeof ThreadViewProps.Type;
+
+export const ThreadViewModel = Schema.Struct({
+  snapshot: Schema.NullOr(ThreadSnapshot),
+  streamError: Schema.NullOr(Schema.String),
+  actionError: Schema.NullOr(Schema.String),
+  /** A minute clock while the thread is idle, for the idle-compaction offer. */
+  nowMs: Schema.NullOr(Schema.Number),
+  isRenamingTitle: Schema.Boolean,
+  titleDraft: Schema.String,
+  editor: Schema.Literals(["cursor", "vscode", "zed"]),
+  detailsCardOpen: Schema.Boolean,
+  titleMenuOpen: Schema.Boolean,
+  titleSubmenu: Schema.NullOr(Schema.String),
+  customSnooze: Schema.NullOr(
+    Schema.Struct({ amount: Schema.String, unit: Schema.Literals(["minutes", "hours", "days"]) }),
+  ),
+  findOpen: Schema.Boolean,
+  findQuery: Schema.String,
+  findIndex: Schema.Number,
+  /** Bumped by each find search or step, so the same match can be revealed again. */
+  findNavigation: Schema.Number,
+  /**
+   * The server's count for the find query. While it exceeds the loaded matches, find pages in
+   * older turns until the local search covers them; `failed` shows "Search failed".
+   */
+  findServer: Schema.NullOr(
+    Schema.Struct({
+      query: Schema.String,
+      total: Schema.Number,
+      failed: Schema.Boolean,
+      /** Rows loaded when find last asked for an older page; the next ask waits for a change. */
+      requestedAtRows: Schema.Number,
+    }),
+  ),
+  /** The user's keymap from the server config; null until it arrives (defaults apply). */
+  keybindings: Schema.NullOr(ResolvedKeybindingsConfig),
+  /** The minimap strip under the pointer, whose turn previews beside it. */
+  minimapHover: Schema.NullOr(Schema.String),
+  /** The first timeline item on screen, where a new find search starts. */
+  firstVisibleRowId: Schema.NullOr(Schema.String),
+  composerInsert: Schema.Struct({
+    text: Schema.String,
+    nonce: Schema.Number,
+    /** A thread mention instead of text: the Diff panel's "Add to chat" on a side chat. */
+    thread: Schema.optional(Schema.Struct({ threadId: ThreadId, title: Schema.String })),
+  }),
+  floatingPreviewTabId: Schema.NullOr(Schema.String),
+  /** The project's own icon file for the header, from the shared favicon atoms. */
+  faviconUrl: Schema.NullOr(Schema.String),
+  /** The parent's title for a side chat's or subagent's "Context from" divider. */
+  parentTitle: Schema.NullOr(Schema.String),
+  /** A side chat the details card asked the right panel to open; each request is new. */
+  sideChatRequest: Schema.NullOr(Schema.Struct({ threadId: ThreadId, requestId: Schema.String })),
+  /** Bumped when the details card's Changes row asks the right panel for its Diff tab. */
+  changesRequest: Schema.Number,
+  panelFileRequest: Schema.NullOr(
+    Schema.Struct({
+      path: Schema.String,
+      line: Schema.Number,
+      requestId: Schema.String,
+      directory: Schema.optional(Schema.Boolean),
+    }),
+  ),
+  editingQueuedRunId: Schema.NullOr(RunId),
+  /** The queue lists every message instead of the first few. */
+  showAllQueued: Schema.Boolean,
+  /** apps/web edits a queued message in the composer: each new nonce loads `text` there. */
+  queuedReplace: Schema.Struct({ id: Schema.String, text: Schema.String, nonce: Schema.Number }),
+  atBottom: Schema.Boolean,
+  scrollRequest: ScrollRequest,
+  timestampFormat: TimestampFormat,
+  /** Bumped when find closes, which hands focus back to the prompt. */
+  composerFocus: Schema.Number,
+});
+export type ThreadViewModel = typeof ThreadViewModel.Type;
+
+export const ThreadViewEvents = UiSchema.TaggedEnum({
+  RequestedToggleDiffPanel: {},
+  RequestedToggleTerminal: {},
+  RequestedOpenTerminal: {},
+  RequestedNewThreadInProject: {},
+  /** The header menu's "New thread on <branch>": a new thread in this project on that branch. */
+  RequestedNewThreadOnBranch: { branch: Schema.String },
+  RequestedDeleteThread: {},
+  RequestedOpenProjectSettings: {},
+  RequestedOpenThread: { threadId: ThreadId },
+  HandledPanelReopen: {},
+  /** The right panel's pull request actions, routed as the pull request page's. */
+  RequestedLaunchThread: { project: ScopedProjectRef, prompt: Schema.String },
+  RequestedOpenThreadRef: { thread: ScopedThreadRef },
+  RequestedCheckoutThread: {
+    project: ScopedProjectRef,
+    branch: Schema.String,
+    worktreePath: Schema.NullOr(Schema.String),
+    prompt: Schema.String,
+  },
+});
+export type ThreadViewEvents = typeof ThreadViewEvents.Type;
+
+export class SendMessage extends Command.Service<SendMessage>()("t3/SendMessage", {
+  args: {
+    threadId: ThreadId,
+    text: Schema.String,
+    provider: ProviderInstanceId,
+    model: Schema.String,
+    attachments: Schema.optional(Schema.Array(UploadedAttachment)),
+  },
+  success: Schema.Union([ThreadViewMessage, Component.Noop]),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const server = yield* T3Server.T3Server;
+      return (args) =>
+        server.sendMessage(args).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              ThreadViewMessage.FailedAction({ message: T3Server.t3ServerErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+export class StopThread extends Command.Service<StopThread>()("t3/StopThread", {
+  args: { threadId: ThreadId },
+  success: Schema.Union([ThreadViewMessage, Component.Noop]),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const server = yield* T3Server.T3Server;
+      return ({ threadId }) =>
+        server.stopThread(threadId).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              ThreadViewMessage.FailedAction({ message: T3Server.t3ServerErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+export class RenameThread extends Command.Service<RenameThread>()("t3/RenameThread", {
+  args: { threadId: ThreadId, title: Schema.String },
+  success: Schema.Union([ThreadViewMessage, Component.Noop]),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const server = yield* T3Server.T3Server;
+      return (args) =>
+        server.renameThread(args).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              ThreadViewMessage.FailedAction({ message: T3Server.t3ServerErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+export class SetThreadModel extends Command.Service<SetThreadModel>()("t3/SetThreadModel", {
+  args: { threadId: ThreadId, provider: ProviderInstanceId, model: Schema.String },
+  success: Schema.Union([ThreadViewMessage, Component.Noop]),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const server = yield* T3Server.T3Server;
+      return (args) =>
+        server.setModelSelection(args).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              ThreadViewMessage.FailedAction({ message: T3Server.t3ServerErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+export class SetThreadInteractionMode extends Command.Service<SetThreadInteractionMode>()(
+  "t3/SetThreadInteractionMode",
+  {
+    args: {
+      threadId: ThreadId,
+      interactionMode: Schema.Literals(["default", "plan"]),
+    },
+    success: Schema.Union([ThreadViewMessage, Component.Noop]),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const server = yield* T3Server.T3Server;
+      return (args) =>
+        server.setInteractionMode(args).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              ThreadViewMessage.FailedAction({ message: T3Server.t3ServerErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+export class SetThreadRuntimeMode extends Command.Service<SetThreadRuntimeMode>()(
+  "t3/SetThreadRuntimeMode",
+  {
+    args: {
+      threadId: ThreadId,
+      runtimeMode: Schema.Literals(["full-access", "auto", "approval-required"]),
+    },
+    success: Schema.Union([ThreadViewMessage, Component.Noop]),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const server = yield* T3Server.T3Server;
+      return (args) =>
+        server.setRuntimeMode(args).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              ThreadViewMessage.FailedAction({ message: T3Server.t3ServerErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+export class RespondApproval extends Command.Service<RespondApproval>()("t3/RespondApproval", {
+  args: {
+    threadId: ThreadId,
+    requestId: RuntimeRequestId,
+    decision: Schema.Literals(["accept", "acceptForSession", "decline"]),
+  },
+  success: Schema.Union([ThreadViewMessage, Component.Noop]),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const server = yield* T3Server.T3Server;
+      return (args) =>
+        server.respondApproval(args).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              ThreadViewMessage.FailedAction({ message: T3Server.t3ServerErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+export class RespondUserInput extends Command.Service<RespondUserInput>()("t3/RespondUserInput", {
+  args: {
+    threadId: ThreadId,
+    requestId: RuntimeRequestId,
+    answers: Schema.Record(Schema.String, Schema.String),
+  },
+  success: Schema.Union([ThreadViewMessage, Component.Noop]),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const server = yield* T3Server.T3Server;
+      return (args) =>
+        server.respondUserInput(args).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              ThreadViewMessage.FailedAction({ message: T3Server.t3ServerErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+export class DismissUserInput extends Command.Service<DismissUserInput>()("t3/DismissUserInput", {
+  args: {
+    threadId: ThreadId,
+    requestId: RuntimeRequestId,
+  },
+  success: Schema.Union([ThreadViewMessage, Component.Noop]),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const server = yield* T3Server.T3Server;
+      return (args) =>
+        server.dismissUserInput(args).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              ThreadViewMessage.FailedAction({ message: T3Server.t3ServerErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+class RunProjectScript extends Command.Service<RunProjectScript>()("t3/RunProjectScript", {
+  args: { threadId: ThreadId, command: Schema.String },
+  success: Schema.Union([ThreadViewMessage, Component.Noop]),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const server = yield* T3Server.T3Server;
+      return ({ threadId, command }) =>
+        server.terminalWrite({ threadId, terminalId: "default", data: `${command}\r` }).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              ThreadViewMessage.FailedAction({ message: T3Server.t3ServerErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+class OpenPath extends Command.Service<OpenPath>()("t3/thread/OpenPath", {
+  args: {
+    path: Schema.String,
+    line: Schema.NullOr(Schema.Number),
+    editor: Schema.Literals(["cursor", "vscode", "zed", "file-manager"]),
+    projectRoot: Schema.String,
+  },
+  success: Schema.Union([ThreadViewMessage, Component.Noop]),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const files = yield* FilesApi.FilesApi;
+      return ({ path, line, editor, projectRoot }) =>
+        files
+          .openInEditor({
+            path,
+            editor,
+            ...(line !== null ? { line } : {}),
+            ...(projectRoot ? { projectRoot } : {}),
+            ...(editor === "file-manager" ? { reveal: true } : {}),
+          })
+          .pipe(
+            Effect.match({
+              onSuccess: () => Component.noop,
+              onFailure: (error) => ThreadViewMessage.FailedAction({ message: error.message }),
+            }),
+          );
+    }),
+  );
+}
+
+class ForkFromRun extends Command.Service<ForkFromRun>()("t3/ForkFromRun", {
+  args: {
+    sourceThreadId: ThreadId,
+    runId: RunId,
+    title: Schema.optional(Schema.String),
+  },
+  success: ThreadViewMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return (args) =>
+        api.forkFromRun(args).pipe(
+          Effect.match({
+            onSuccess: (threadId) => ThreadViewMessage.SucceededForkFromRun({ threadId }),
+            onFailure: (error) =>
+              ThreadViewMessage.FailedAction({ message: ThreadApi.threadApiErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+class RewindThread extends Command.Service<RewindThread>()("t3/RewindThread", {
+  args: {
+    threadId: ThreadId,
+    checkpointId: CheckpointId,
+    scopeId: CheckpointScopeId,
+    restoreFiles: Schema.Boolean,
+    restoredText: Schema.String,
+  },
+  success: ThreadViewMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ restoredText, ...args }) =>
+        api.rewind(args).pipe(
+          Effect.match({
+            onSuccess: () => ThreadViewMessage.SucceededRewind({ text: restoredText }),
+            onFailure: (error) =>
+              ThreadViewMessage.FailedAction({ message: ThreadApi.threadApiErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+class UpdateQueuedRun extends Command.Service<UpdateQueuedRun>()("t3/UpdateQueuedRun", {
+  args: {
+    threadId: ThreadId,
+    /** Null for "resume", which acts on the whole queue. */
+    runId: Schema.NullOr(RunId),
+    action: Schema.Literals(["cancel", "start", "edit", "resume"]),
+    text: Schema.String,
+    /** For "start": the active turn to steer it into, else it starts its own turn. */
+    targetRunId: Schema.optional(RunId),
+  },
+  success: Schema.Union([ThreadViewMessage, Component.Noop]),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ threadId, runId, action, text, targetRunId }) =>
+        (runId === null || action === "resume"
+          ? api.resumeQueue(threadId)
+          : action === "cancel"
+            ? api.cancelQueuedRun({ threadId, runId })
+            : action === "start"
+              ? api.startQueuedRun({ threadId, runId, targetRunId })
+              : api.editQueuedRun({ threadId, runId, text })
+        ).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              ThreadViewMessage.FailedAction({ message: ThreadApi.threadApiErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+/** apps/web GuestPendingMessages and GuestShareIndicator: answer a guest's message, or end the link. */
+class GuestShareAction extends Command.Service<GuestShareAction>()("t3/GuestShareAction", {
+  args: {
+    threadId: ThreadId,
+    /** Null for "close", which ends the whole link. */
+    guestMessageId: Schema.NullOr(GuestMessageId),
+    decision: Schema.Literals(["send", "dismiss", "close"]),
+  },
+  success: Schema.Union([ThreadViewMessage, Component.Noop]),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ threadId, guestMessageId, decision }) =>
+        (decision === "close" || guestMessageId === null
+          ? api.closeGuestShare(threadId)
+          : api.resolveGuestMessage({ threadId, guestMessageId, decision })
+        ).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              ThreadViewMessage.FailedAction({ message: ThreadApi.threadApiErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+const isShownThread = (threadId: ThreadId) => {
+  const timeline = document.querySelector(`[data-thread-timeline="${CSS.escape(threadId)}"]`);
+  return timeline instanceof HTMLElement && timeline.offsetParent !== null;
+};
+
+/** apps/web OpenInPickerShortcut: the shortcut presses the card's primary Open-in button. */
+const PressOpenFavorite = Command.make(
+  "t3/thread/PressOpenFavorite",
+  { args: { threadId: ThreadId } },
+  ({ threadId }) =>
+    Effect.sync(() => {
+      const view = document
+        .querySelector(`[data-thread-timeline="${CSS.escape(threadId)}"]`)
+        ?.closest("[data-thread-view]");
+      (view ?? document).querySelector<HTMLButtonElement>("[data-open-in-favorite]")?.click();
+      return Component.noop;
+    }),
+);
+
+class SearchThreadTotal extends Command.Service<SearchThreadTotal>()(
+  "t3/thread/SearchThreadTotal",
+  { args: { threadId: ThreadId, query: Schema.String }, success: ThreadViewMessage },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      // Typing settles before the server searches; a stale answer is dropped by query.
+      return ({ threadId, query }) =>
+        Effect.sleep("250 millis").pipe(
+          Effect.andThen(api.searchThread({ threadId, query })),
+          Effect.match({
+            onSuccess: (result) =>
+              ThreadViewMessage.ReceivedFindTotal({ query, total: result.totalMatches }),
+            onFailure: () => ThreadViewMessage.FailedFindSearch({ query }),
+          }),
+        );
+    }),
+  );
+}
+
+class LoadEarlier extends Command.Service<LoadEarlier>()("t3/thread/LoadEarlier", {
+  args: { threadId: ThreadId },
+  success: Schema.Union([ThreadViewMessage, Component.Noop]),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ threadId }) =>
+        api.loadEarlier(threadId).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) => ThreadViewMessage.FailedAction({ message: error.message }),
+          }),
+        );
+    }),
+  );
+}
+
+class LoadFoldWork extends Command.Service<LoadFoldWork>()("t3/thread/LoadFoldWork", {
+  args: { threadId: ThreadId, anchorIds: Schema.Array(TurnItemId) },
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      // A failure marks the fold in the snapshot, where its row offers a retry.
+      return ({ threadId, anchorIds }) =>
+        api.loadWork({ threadId, anchorIds }).pipe(Effect.as(Component.noop));
+    }),
+  );
+}
+
+const scrollToEnd = ({ nonce }: ScrollRequest): ScrollRequest => ({
+  rowId: null,
+  nonce: nonce + 1,
+});
+
+function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage {
+  switch (event._tag) {
+    case "RequestedFork":
+      return ThreadViewMessage.PressedForkFromRun({ runId: event.runId });
+    case "RequestedRewind":
+      return ThreadViewMessage.RequestedRewind(event);
+    case "RequestedReply":
+      return ThreadViewMessage.RequestedComposerInsert({ text: event.text });
+    case "RequestedImplementPlan":
+      return ThreadViewMessage.PressedImplementPlan({ markdown: event.markdown });
+    case "DecidedApproval":
+      return ThreadViewMessage.PressedApprovalDecision({
+        requestId: event.requestId,
+        decision: event.decision,
+      });
+    case "AnsweredQuestion":
+      return ThreadViewMessage.SubmittedQuestionAnswers({
+        requestId: event.requestId,
+        answers: event.answers,
+      });
+    case "DismissedQuestion":
+      return ThreadViewMessage.DismissedQuestion({ requestId: event.requestId });
+    case "RequestedOpenThread":
+      return ThreadViewMessage.PressedOpenThread({ threadId: event.threadId });
+    case "RequestedStatusAction":
+      return ThreadViewMessage.PickedThreadAction({ value: event.action });
+    case "RequestedLoadEarlier":
+      return ThreadViewMessage.PressedLoadEarlier();
+    case "RequestedFoldWork":
+      return ThreadViewMessage.OpenedDeferredFold({ anchorIds: event.anchorIds });
+    case "Scrolled":
+      return ThreadViewMessage.ScrolledTimeline({ firstRowId: event.firstRowId });
+    case "RequestedOpenFile":
+      return ThreadViewMessage.RequestedOpenFileInPanel({
+        path: event.path,
+        line: event.line ?? 1,
+        requestId: "markdown",
+        ...(event.isDirectory ? { directory: true } : {}),
+      });
+    case "RequestedOpenInEditor":
+      return ThreadViewMessage.RequestedOpenPath({
+        path: event.path,
+        line: event.line,
+        reveal: false,
+      });
+    case "RequestedRevealFile":
+      return ThreadViewMessage.RequestedOpenPath({ path: event.path, line: null, reveal: true });
+    case "RequestedRunInTerminal":
+      return ThreadViewMessage.PressedRunScript({ command: event.command });
+  }
+}
+
+const ThreadAction = Schema.Literals([
+  "pin",
+  "unpin",
+  "settle",
+  "unsettle",
+  "mark-unread",
+  "archive",
+]);
+
+class RunThreadAction extends Command.Service<RunThreadAction>()("t3/thread/RunThreadAction", {
+  args: { threadId: ThreadId, action: ThreadAction },
+  success: Schema.Union([ThreadViewMessage, Component.Noop]),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const server = yield* T3Server.T3Server;
+      return ({ threadId, action }) =>
+        (action === "pin" || action === "unpin"
+          ? server.setPinnedThread({ threadId, pinned: action === "pin" })
+          : action === "settle"
+            ? server.settleThread(threadId)
+            : action === "unsettle"
+              ? server.unsettleThread(threadId)
+              : action === "mark-unread"
+                ? server.markThreadUnread(threadId)
+                : server.archiveThread(threadId)
+        ).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              ThreadViewMessage.FailedAction({ message: T3Server.t3ServerErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+const PLAN_IMPLEMENTATION_PROMPT_PREFIX = "PLEASE IMPLEMENT THIS PLAN:\n";
+
+const ThreadViewBase = Html.component({
+  name: "ThreadView",
+  props: ThreadViewProps,
+  model: ThreadViewModel,
+  message: ThreadViewMessage,
+  events: ThreadViewEvents,
+  reads: { i18n: { owner: I18n, optional: true } },
+  // The snapshot is the whole timeline; Back reads it again from ThreadApi's recent threads
+  // instead of encoding megabytes into history on every switch.
+  restore: (model) => ({ ...model, snapshot: null }),
+})
+  .make({
+    init: ($) => {
+      const step = $.set({
+        snapshot: null,
+        streamError: null,
+        actionError: null,
+        nowMs: null,
+        isRenamingTitle: false,
+        titleDraft: "",
+        editor: "cursor",
+        detailsCardOpen: true,
+        titleMenuOpen: false,
+        titleSubmenu: null,
+        customSnooze: null,
+        findOpen: false,
+        findQuery: "",
+        findIndex: 0,
+        findNavigation: 0,
+        findServer: null,
+        minimapHover: null,
+        keybindings: null,
+        firstVisibleRowId: null,
+        composerInsert: { text: "", nonce: 0 },
+        floatingPreviewTabId: null,
+        faviconUrl: null,
+        parentTitle: null,
+        sideChatRequest: null,
+        changesRequest: 0,
+        panelFileRequest: null,
+        editingQueuedRunId: null,
+        showAllQueued: false,
+        queuedReplace: { id: "", text: "", nonce: 0 },
+        atBottom: true,
+        scrollRequest: { rowId: null, nonce: 0 },
+        timestampFormat: "locale",
+        composerFocus: 0,
+      });
+      return step;
+    },
+    update: {
+      ReceivedSnapshot: ($, { snapshot }) => {
+        const step = $.evolve({ snapshot, streamError: null });
+        const server = $.model.findServer;
+        const rows = findHistoryPage({ ...$.model, snapshot });
+        return rows === null || server === null
+          ? step
+          : step
+              .evolve({ findServer: { ...server, requestedAtRows: rows } })
+              .run(LoadEarlier.make({ threadId: $.props.threadId }));
+      },
+      FailedStream: ($, { message }) => $.evolve({ streamError: message }),
+      ForwardedLaunchThread: ($, { project, prompt }) =>
+        $.emit(ThreadViewEvents.RequestedLaunchThread({ project, prompt })),
+      ForwardedOpenThread: ($, { thread }) =>
+        $.emit(ThreadViewEvents.RequestedOpenThreadRef({ thread })),
+      ForwardedCheckoutThread: ($, { project, branch, worktreePath, prompt }) =>
+        $.emit(ThreadViewEvents.RequestedCheckoutThread({ project, branch, worktreePath, prompt })),
+      ReceivedSurfaceRequest: ($) =>
+        $.props.diffPanelOpen ? $ : $.emit(ThreadViewEvents.RequestedToggleDiffPanel()),
+      RequestedShowPreview: ($) =>
+        $.props.diffPanelOpen ? $ : $.emit(ThreadViewEvents.RequestedToggleDiffPanel()),
+      RequestedOpenPath: ($, { path, line, reveal }) =>
+        $.run(
+          OpenPath.make({
+            path,
+            line,
+            editor: reveal ? "file-manager" : $.model.editor,
+            projectRoot: $.props.cwd,
+          }),
+        ),
+      PressedRunScript: ($, { command }) =>
+        $.evolve({ actionError: null })
+          .emit(ThreadViewEvents.RequestedOpenTerminal())
+          .run(RunProjectScript.make({ threadId: $.props.threadId, command })),
+      ToggledDetailsCard: ($) => $.evolve({ detailsCardOpen: (v) => !v }),
+      RequestedTitleMenu: ($, { open }) =>
+        $.evolve({ titleMenuOpen: open, titleSubmenu: open ? $.model.titleSubmenu : null }),
+      OpenedTitleSubmenu: ($, { menuItemId }) => $.evolve({ titleSubmenu: menuItemId }),
+      PickedThreadAction: ($, { value }) => {
+        const closed = $.evolve({ titleMenuOpen: false, titleSubmenu: null });
+        const threadId = $.props.threadId;
+        const op = (op: ThreadMenuOp) => closed.run(RunThreadMenuOp.make({ threadId, op }));
+        const thread = $.props.fallbackThread;
+        if (value.startsWith("snooze:")) {
+          return value === "snooze:custom"
+            ? closed.evolve({ customSnooze: { amount: "2", unit: "hours" } })
+            : op({ _tag: "SnoozePreset", presetId: value.slice("snooze:".length) });
+        }
+        switch (value) {
+          case "find":
+            return closed.evolve({ findOpen: true });
+          case "rename":
+            return closed.evolve({
+              isRenamingTitle: true,
+              titleDraft: $.model.snapshot?.detail.title ?? thread?.title ?? "",
+            });
+          case "pin":
+          case "unpin":
+          case "settle":
+          case "unsettle":
+          case "mark-unread":
+          case "archive":
+            return closed.run(RunThreadAction.make({ threadId, action: value }));
+          case "unsnooze":
+            return op({ _tag: "Unsnooze" });
+          case "regenerate-title":
+            return op({ _tag: "RegenerateTitle" });
+          case "auto-settle:enabled":
+          case "auto-settle:disabled":
+            return op({ _tag: "SetAutoSettle", enabled: value === "auto-settle:enabled" });
+          case "copy-path": {
+            const path = $.model.snapshot?.meta.worktreePath ?? thread?.worktreePath ?? $.props.cwd;
+            return op({ _tag: "CopyText", text: path });
+          }
+          case "copy-branch":
+            return thread?.branch ? op({ _tag: "CopyText", text: thread.branch }) : closed;
+          case "copy-thread":
+            return op({ _tag: "CopyThreadLink", environmentId: $.props.environmentId });
+          case "copy-thread-id":
+            return op({ _tag: "CopyText", text: threadId });
+          case "project-settings":
+            return closed.emit(ThreadViewEvents.RequestedOpenProjectSettings());
+          case "new-thread-on-branch":
+            return closed.emit(
+              ThreadViewEvents.RequestedNewThreadOnBranch({ branch: thread?.branch ?? "" }),
+            );
+          case "delete": {
+            const title = $.model.snapshot?.detail.title ?? thread?.title ?? "";
+            const m = messagesFor($.reads.i18n?.locale);
+            return closed.run(
+              ConfirmDeleteThread.make({
+                title: m(msg('Delete thread "{title}"?', { title })),
+                description: m(
+                  msg("This permanently clears conversation history for this thread."),
+                ),
+                confirmLabel: m(msg("Delete", { $context: "verb, delete the thread" })),
+              }),
+            );
+          }
+          default:
+            return closed;
+        }
+      },
+      ConfirmedDeleteThread: ($) => $.emit(ThreadViewEvents.RequestedDeleteThread()),
+      UpdatedCustomSnoozeAmount: ($, { value }) =>
+        $.model.customSnooze === null
+          ? $
+          : $.evolve({ customSnooze: { ...$.model.customSnooze, amount: value } }),
+      SelectedCustomSnoozeUnit: ($, { value }) =>
+        $.model.customSnooze === null ||
+        (value !== "minutes" && value !== "hours" && value !== "days")
+          ? $
+          : $.evolve({ customSnooze: { ...$.model.customSnooze, unit: value } }),
+      CancelledCustomSnooze: ($) => $.evolve({ customSnooze: null }),
+      SubmittedCustomSnooze: ($) =>
+        $.model.customSnooze === null
+          ? $
+          : $.evolve({ customSnooze: null }).run(
+              RunThreadMenuOp.make({
+                threadId: $.props.threadId,
+                op: { _tag: "SnoozeFor", ...$.model.customSnooze },
+              }),
+            ),
+      PressedNewThreadInProject: ($) => $.emit(ThreadViewEvents.RequestedNewThreadInProject()),
+      PressedOpenProjectSettings: ($) => $.emit(ThreadViewEvents.RequestedOpenProjectSettings()),
+      ToggledFind: ($) =>
+        $.model.findOpen
+          ? $.evolve({
+              findOpen: false,
+              findQuery: "",
+              findIndex: 0,
+              findServer: null,
+              composerFocus: (n) => n + 1,
+            })
+          : $.evolve({ findOpen: true }),
+      RequestedFind: ($) => $.evolve({ findOpen: true }),
+      UpdatedFindQuery: ($, { value }) => {
+        const rows = $.model.snapshot?.rows ?? [];
+        const result = findInRows(rows, value);
+        // As apps/web, a new search starts at the first match on screen or after it.
+        const firstVisible = rows.findIndex((row) => row.id === $.model.firstVisibleRowId);
+        const rowIndex = new Map(rows.map((row, index) => [row.id, index]));
+        let index = 0;
+        for (const hit of result.hits) {
+          if ((rowIndex.get(hit.rowId) ?? 0) >= firstVisible) break;
+          index += hit.count;
+        }
+        const query = value.trim();
+        const step = $.evolve({
+          findQuery: value,
+          findServer: null,
+          ...findSelection($.model, value, index >= result.total ? 0 : index),
+        });
+        // Only history the client has not loaded needs the server's count.
+        return query.length > 0 && $.model.snapshot?.meta.hasEarlier === true
+          ? step.run(SearchThreadTotal.make({ threadId: $.props.threadId, query }))
+          : step;
+      },
+      ReceivedFindTotal: ($, { query, total }) => {
+        if (query !== $.model.findQuery.trim()) return $;
+        const findServer = { query, total, failed: false, requestedAtRows: -1 };
+        const rows = findHistoryPage({ ...$.model, findServer });
+        return rows === null
+          ? $.evolve({ findServer })
+          : $.evolve({ findServer: { ...findServer, requestedAtRows: rows } }).run(
+              LoadEarlier.make({ threadId: $.props.threadId }),
+            );
+      },
+      FailedFindSearch: ($, { query }) =>
+        query !== $.model.findQuery.trim()
+          ? $
+          : $.evolve({ findServer: { query, total: 0, failed: true, requestedAtRows: -1 } }),
+      PressedFindNext: ($) => $.evolve(findStep($.model, 1)),
+      PressedFindPrevious: ($) => $.evolve(findStep($.model, -1)),
+      ScrolledTimeline: ($, { firstRowId }) =>
+        firstRowId === $.model.firstVisibleRowId ? $ : $.evolve({ firstVisibleRowId: firstRowId }),
+      DismissedErrors: ($) => $.evolve({ actionError: null, streamError: null }),
+      SubmittedComposerPrompt: ($, { text, attachments }) =>
+        $.evolve({ actionError: null, scrollRequest: scrollToEnd }).run(
+          SendMessage.make({
+            threadId: $.props.threadId,
+            text,
+            provider: $.model.snapshot?.detail.provider ?? FALLBACK_PROVIDER,
+            model: $.model.snapshot?.detail.model ?? "showcase",
+            ...(attachments && attachments.length > 0 ? { attachments: [...attachments] } : {}),
+          }),
+        ),
+      PressedImplementPlan: ($, { markdown }) =>
+        $.evolve({ actionError: null, scrollRequest: scrollToEnd })
+          .run(
+            SetThreadInteractionMode.make({
+              threadId: $.props.threadId,
+              interactionMode: "default",
+            }),
+          )
+          .run(
+            SendMessage.make({
+              threadId: $.props.threadId,
+              text: `${PLAN_IMPLEMENTATION_PROMPT_PREFIX}${markdown}`,
+              provider: $.model.snapshot?.detail.provider ?? FALLBACK_PROVIDER,
+              model: $.model.snapshot?.detail.model ?? "showcase",
+            }),
+          ),
+      RequestedStopComposer: ($) =>
+        $.evolve({ actionError: null }).run(StopThread.make({ threadId: $.props.threadId })),
+      SelectedComposerModel: ($, { provider, model }) =>
+        $.evolve({ actionError: null }).run(
+          SetThreadModel.make({ threadId: $.props.threadId, provider, model }),
+        ),
+      SelectedComposerInteractionMode: ($, { interactionMode }) =>
+        $.evolve({ actionError: null }).run(
+          SetThreadInteractionMode.make({ threadId: $.props.threadId, interactionMode }),
+        ),
+      SelectedRuntimeMode: ($, { runtimeMode }) =>
+        $.evolve({ actionError: null }).run(
+          SetThreadRuntimeMode.make({ threadId: $.props.threadId, runtimeMode }),
+        ),
+      PressedApprovalDecision: ($, { requestId, decision }) =>
+        $.evolve({ actionError: null }).run(
+          RespondApproval.make({ threadId: $.props.threadId, requestId, decision }),
+        ),
+      SubmittedQuestionAnswers: ($, { requestId, answers }) =>
+        $.evolve({ actionError: null }).run(
+          RespondUserInput.make({ threadId: $.props.threadId, requestId, answers }),
+        ),
+      DismissedQuestion: ($, { requestId }) =>
+        $.evolve({ actionError: null }).run(
+          DismissUserInput.make({ threadId: $.props.threadId, requestId }),
+        ),
+      TickedClock: ($, { now }) => $.evolve({ nowMs: now }),
+      ChangedTimestampFormat: ($, { timestampFormat }) => $.evolve({ timestampFormat }),
+      PressedForkFromRun: ($, { runId }) => {
+        const title = $.model.snapshot?.detail.title;
+        return $.evolve({ actionError: null }).run(
+          ForkFromRun.make({
+            sourceThreadId: $.props.threadId,
+            runId,
+            ...(title ? { title: `${title} fork` } : {}),
+          }),
+        );
+      },
+      SucceededForkFromRun: ($, { threadId }) =>
+        $.emit(ThreadViewEvents.RequestedOpenThread({ threadId })),
+      RequestedRewind: ($, { checkpointId, scopeId, restoreFiles, text }) =>
+        $.evolve({ actionError: null }).run(
+          RewindThread.make({
+            threadId: $.props.threadId,
+            checkpointId,
+            scopeId,
+            restoreFiles,
+            restoredText: text,
+          }),
+        ),
+      PressedLoadEarlier: ($) => $.run(LoadEarlier.make({ threadId: $.props.threadId })),
+      OpenedDeferredFold: ($, { anchorIds }) =>
+        $.run(LoadFoldWork.make({ threadId: $.props.threadId, anchorIds })),
+      ReceivedKeybindings: ($, { keybindings }) => $.evolve({ keybindings }),
+      PressedOpenFavoriteEditor: ($) =>
+        $.run(PressOpenFavorite.make({ threadId: $.props.threadId })),
+      HoveredMinimapTurn: ($, { rowId }) =>
+        rowId === $.model.minimapHover ? $ : $.evolve({ minimapHover: rowId }),
+      SelectedMinimapTurn: ($, { rowId }) =>
+        $.evolve({ scrollRequest: ({ nonce }) => ({ rowId, nonce: nonce + 1 }) }),
+      SucceededRewind: ($, { text }) =>
+        text.length === 0
+          ? $
+          : $.evolve({ composerInsert: (prev) => ({ text, nonce: prev.nonce + 1 }) }),
+      RequestedOpenFileInPanel: ($, { path, line, requestId, directory }) => {
+        const previous = $.model.panelFileRequest?.requestId ?? "";
+        const serial = Number(previous.split(":").pop() ?? 0) + 1;
+        const step = $.evolve({
+          panelFileRequest: {
+            path,
+            line,
+            requestId: `${requestId}:${serial}`,
+            ...(directory === true ? { directory: true } : {}),
+          },
+        });
+        return $.props.diffPanelOpen
+          ? step
+          : step.emit(ThreadViewEvents.RequestedToggleDiffPanel());
+      },
+      RequestedComposerInsert: ($, { text }) =>
+        $.evolve({ composerInsert: (prev) => ({ text, nonce: prev.nonce + 1 }) }),
+      RequestedComposerThreadMention: ($, { threadId, title }) =>
+        $.evolve({
+          composerInsert: (prev) => ({
+            text: "",
+            nonce: prev.nonce + 1,
+            thread: { threadId, title },
+          }),
+        }),
+      PressedOpenChanges: ($) => {
+        const step = $.evolve({ changesRequest: (nonce) => nonce + 1 });
+        return $.props.diffPanelOpen
+          ? step
+          : step.emit(ThreadViewEvents.RequestedToggleDiffPanel());
+      },
+      HandledOpenChanges: ($) => $.evolve({ changesRequest: 0 }),
+      PressedSideChat: ($, { threadId }) => {
+        const serial = Number($.model.sideChatRequest?.requestId ?? 0) + 1;
+        const step = $.evolve({ sideChatRequest: { threadId, requestId: String(serial) } });
+        return $.props.diffPanelOpen
+          ? step
+          : step.emit(ThreadViewEvents.RequestedToggleDiffPanel());
+      },
+      ReceivedFavicon: ($, { url }) => $.evolve({ faviconUrl: url }),
+      ReceivedParentTitle: ($, { title }) => $.evolve({ parentTitle: title }),
+      ForwardedPanelReopen: ($) => $.emit(ThreadViewEvents.HandledPanelReopen()),
+      PressedOpenThread: ($, { threadId }) =>
+        $.emit(ThreadViewEvents.RequestedOpenThread({ threadId })),
+      PressedResolveGuestMessage: ($, { guestMessageId, decision }) =>
+        $.run(GuestShareAction.make({ threadId: $.props.threadId, guestMessageId, decision })),
+      PressedStopGuestShare: ($) =>
+        $.run(
+          GuestShareAction.make({
+            threadId: $.props.threadId,
+            guestMessageId: null,
+            decision: "close",
+          }),
+        ),
+      PressedCancelQueued: ($, { runId }) =>
+        $.run(
+          UpdateQueuedRun.make({ threadId: $.props.threadId, runId, action: "cancel", text: "" }),
+        ),
+      PressedSendQueuedNow: ($, { runId }) => {
+        const queued = $.model.snapshot?.meta.queued.find((entry) => entry.runId === runId);
+        if (queued === undefined || queued.send === null) return $;
+        return $.run(
+          UpdateQueuedRun.make({
+            threadId: $.props.threadId,
+            runId,
+            action: "start",
+            text: "",
+            ...(queued.targetRunId === null ? {} : { targetRunId: queued.targetRunId }),
+          }),
+        );
+      },
+      PressedSendFirstQueued: ($) => {
+        const first = $.model.snapshot?.meta.queued[0];
+        if (first === undefined || first.send === null) return $;
+        return $.run(
+          UpdateQueuedRun.make({
+            threadId: $.props.threadId,
+            runId: first.runId,
+            action: "start",
+            text: "",
+            ...(first.targetRunId === null ? {} : { targetRunId: first.targetRunId }),
+          }),
+        );
+      },
+      PressedEditNewestQueued: ($) => {
+        const newest = $.model.snapshot?.meta.queued.findLast((entry) => entry.editable);
+        return newest === undefined
+          ? $
+          : $.evolve({
+              editingQueuedRunId: newest.runId,
+              queuedReplace: ({ nonce }) => ({
+                id: newest.runId,
+                text: newest.text,
+                nonce: nonce + 1,
+              }),
+              showAllQueued: true,
+            });
+      },
+      ToggledShowAllQueued: ($) => $.evolve({ showAllQueued: (value) => !value }),
+      PressedEditQueued: ($, { runId, text }) =>
+        $.evolve({
+          editingQueuedRunId: runId,
+          queuedReplace: ({ nonce }) => ({ id: runId, text, nonce: nonce + 1 }),
+        }),
+      SubmittedQueuedEdit: ($, { id, text }) => {
+        const runId = $.model.editingQueuedRunId;
+        const trimmed = text.trim();
+        const done = $.evolve({ editingQueuedRunId: null });
+        if (runId === null || runId !== id || trimmed.length === 0) return done;
+        return done.run(
+          UpdateQueuedRun.make({
+            threadId: $.props.threadId,
+            runId,
+            action: "edit",
+            text: trimmed,
+          }),
+        );
+      },
+      CancelledQueuedEdit: ($) => $.evolve({ editingQueuedRunId: null }),
+      PressedResumeQueue: ($) =>
+        $.run(
+          UpdateQueuedRun.make({
+            threadId: $.props.threadId,
+            runId: null,
+            action: "resume",
+            text: "",
+          }),
+        ),
+      ChangedScrollPosition: ($, { atBottom }) => $.evolve({ atBottom }),
+      PressedScrollToBottom: ($) => $.evolve({ scrollRequest: scrollToEnd }),
+      PressedStartRename: ($) =>
+        $.evolve({ isRenamingTitle: true, titleDraft: $.model.snapshot?.detail.title ?? "" }),
+      UpdatedTitleDraft: ($, { value }) => $.evolve({ titleDraft: value }),
+      SubmittedRename: ($) => {
+        const nextTitle = $.model.titleDraft.trim();
+        if (nextTitle.length === 0) return $.evolve({ isRenamingTitle: false });
+        return $.evolve({ isRenamingTitle: false }).run(
+          RenameThread.make({ threadId: $.props.threadId, title: nextTitle }),
+        );
+      },
+      CancelledRename: ($) => $.evolve({ isRenamingTitle: false }),
+      PressedToggleDiffPanel: ($) => $.emit(ThreadViewEvents.RequestedToggleDiffPanel()),
+      RequestedFloatPreview: ($, { tabId }) =>
+        $.evolve({ floatingPreviewTabId: tabId }).emit(ThreadViewEvents.RequestedToggleDiffPanel()),
+      ClosedFloatingPreview: ($) => $.evolve({ floatingPreviewTabId: null }),
+      ExpandedFloatingPreview: ($) => {
+        const step = $.evolve({ floatingPreviewTabId: null });
+        return $.props.diffPanelOpen
+          ? step
+          : step.emit(ThreadViewEvents.RequestedToggleDiffPanel());
+      },
+      PressedToggleTerminal: ($) => $.emit(ThreadViewEvents.RequestedToggleTerminal()),
+      FailedAction: ($, { message }) => $.evolve({ actionError: message }),
+    },
+    subscriptions: ({ props, model }) => [
+      Subscription.make(
+        "keybindings",
+        Stream.unwrap(
+          Effect.map(ServerConfig.ServerConfig, (server) =>
+            server.config.pipe(
+              ServerConfig.selectConfig(["keybindings"], (config) =>
+                ThreadViewMessage.ReceivedKeybindings({ keybindings: config.keybindings }),
+              ),
+            ),
+          ),
+        ),
+      ),
+      // Kept-alive thread views stay mounted off-screen; only the one on screen takes the keys.
+      HtmlSubscription.onDocument("keydown", (press) => {
+        if (press.defaultPrevented || press.repeat || press.composing) return undefined;
+        if (!isShownThread(props.threadId)) return undefined;
+        const command = resolveShortcutCommand(
+          press,
+          model.keybindings === null ? undefined : { keybindings: model.keybindings },
+        );
+        return command === "threadPanel.toggle"
+          ? ThreadViewMessage.ToggledDetailsCard()
+          : command === "editor.openFavorite"
+            ? ThreadViewMessage.PressedOpenFavoriteEditor()
+            : undefined;
+      }),
+      model.snapshot?.meta.contextUsage?.driver === "claudeAgent" &&
+        Subscription.make("idle-clock", props.threadId, () =>
+          Stream.tick("1 minute").pipe(
+            Stream.mapEffect(() => Clock.currentTimeMillis),
+            Stream.map((now) => ThreadViewMessage.TickedClock({ now })),
+          ),
+        ),
+      Subscription.make(
+        "timestamp-format",
+        Stream.unwrap(
+          Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
+            api.clientSettings.pipe(
+              Stream.map((settings) => settings.timestampFormat),
+              Stream.changes,
+              Stream.map((timestampFormat) =>
+                ThreadViewMessage.ChangedTimestampFormat({ timestampFormat }),
+              ),
+            ),
+          ),
+        ),
+      ),
+      props.cwd.length > 0 &&
+        Subscription.make("favicon", props.cwd, (cwd) =>
+          Stream.unwrap(
+            Effect.map(ThreadApi.ThreadApi, (api) =>
+              api
+                .projectFavicon(cwd)
+                .pipe(Stream.map((url) => ThreadViewMessage.ReceivedFavicon({ url }))),
+            ),
+          ),
+        ),
+      // The breadcrumb names any parent; the "Context from" divider only a side chat's or subagent's.
+      model.snapshot != null &&
+        model.snapshot.meta.parentThreadId !== null &&
+        Subscription.make("parent-title", model.snapshot.meta.parentThreadId, (parentId) =>
+          Stream.unwrap(
+            Effect.map(ThreadApi.ThreadApi, (api) =>
+              api
+                .threadTitle(parentId)
+                .pipe(Stream.map((title) => ThreadViewMessage.ReceivedParentTitle({ title }))),
+            ),
+          ),
+        ),
+      Subscription.make("thread", props.threadId, (threadId) =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const api = yield* ThreadApi.ThreadApi;
+            const server = yield* T3Server.T3Server;
+            const source = api.snapshots
+              ? api.snapshots(threadId)
+              : server.threadStream(threadId).pipe(Stream.map(snapshotFromDetail));
+            return source.pipe(
+              Stream.map((snapshot) => ThreadViewMessage.ReceivedSnapshot({ snapshot })),
+              Stream.catch((error) =>
+                Stream.succeed(
+                  ThreadViewMessage.FailedStream({ message: T3Server.t3ServerErrorText(error) }),
+                ),
+              ),
+            );
+          }),
+        ),
+      ),
+      props.openFileRequest !== undefined &&
+        Subscription.make("open-file-request", props.openFileRequest.requestId, () =>
+          Stream.succeed(
+            ThreadViewMessage.RequestedOpenFileInPanel({
+              path: props.openFileRequest?.path ?? "",
+              line: props.openFileRequest?.line ?? 1,
+              requestId: props.openFileRequest?.requestId ?? "",
+            }),
+          ),
+        ),
+      props.openSurfaceRequest != null &&
+        Subscription.make("open-surface-request", props.openSurfaceRequest.requestId, () =>
+          Stream.succeed(ThreadViewMessage.ReceivedSurfaceRequest()),
+        ),
+      (props.findRequest ?? 0) > 0 &&
+        Subscription.make("find-request", props.findRequest ?? 0, () =>
+          Stream.succeed(ThreadViewMessage.RequestedFind()),
+        ),
+    ],
+    view: (h, model) => {
+      const m = messagesFor(h.reads.i18n?.locale);
+      const snapshot = model.snapshot;
+      const detail = snapshot?.detail ?? null;
+      const meta = snapshot?.meta ?? null;
+      const isRunning = detail !== null && isThreadActiveStatus(detail.status);
+      const derived = snapshot === null ? EMPTY_DERIVED : derivedOf(snapshot);
+
+      const errorMessage = model.actionError ?? model.streamError ?? meta?.rollbackFailure ?? null;
+      const busy = h.isRunning(RewindThread) || h.isRunning(ForkFromRun);
+      const context = meta?.contextUsage ?? null;
+      const { hasPendingApproval, isWorking } = derived;
+      // As apps/web's resumeCompactionTokens: an idle Claude thread past its prompt cache life
+      // compacts before the next send. The idle-compaction setting is not read here yet.
+      const compactTokens =
+        context !== null &&
+        model.nowMs !== null &&
+        !isRunning &&
+        !hasPendingApproval &&
+        !(meta?.queueHeld ?? false) &&
+        shouldOfferResumeCompaction({
+          provider: context.driver,
+          usedTokens: context.usedTokens,
+          updatedAt: context.updatedAt,
+          ...(context.promptCacheTtlMs === null
+            ? {}
+            : { promptCacheTtlMs: context.promptCacheTtlMs }),
+          now: new Date(model.nowMs).toISOString(),
+        })
+          ? context.usedTokens
+          : null;
+      const findActive = model.findOpen && model.findQuery.trim().length > 0;
+      const find = findInRows(snapshot?.rows ?? [], findActive ? model.findQuery : "");
+      const findIndex = clampFindIndex(model.findIndex, find.total);
+      const findMatch = findMatchAt(find, findIndex);
+      const detailsOpen = model.detailsCardOpen && !h.props.diffPanelOpen;
+      // The thread's own checkout: a worktree thread's git state is its worktree's, not the project's.
+      const workspaceCwd =
+        meta?.worktreePath ?? h.props.fallbackThread?.worktreePath ?? h.props.cwd;
+
+      return h.div.class("flex min-h-0 min-w-0 flex-1 overflow-hidden").children(
+        h.section
+          .attr("data-thread-view", "")
+          .class("relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background")
+          .children(
+            renderHeader(h, m, model, {
+              projectTitle: h.props.projectTitle,
+              projectIcon: h.props.projectIcon ?? null,
+              projectFaviconUrl: model.faviconUrl,
+              cwd: h.props.cwd,
+              title: detail?.title ?? h.props.fallbackThread?.title ?? m(msg("New thread")),
+              // Built only while open: each entry resolves snooze times and copy.
+              menuItems: model.titleMenuOpen
+                ? threadMenuEntries(
+                    h.props.fallbackThread ?? placeholderThread(detail?.title ?? ""),
+                    new Date(model.nowMs ?? Date.now()),
+                    m,
+                  )
+                : [],
+              parentThreadId: meta?.parentThreadId ?? null,
+              parentTitle: model.parentTitle,
+              detailsOpen,
+              terminalOpen: h.props.terminalOpen,
+              rightPanelOpen: h.props.diffPanelOpen,
+              guestShare: meta?.guestShare ?? null,
+              nowMs: model.nowMs ?? Date.now(),
+            }),
+            model.customSnooze !== null && renderCustomSnooze(h, m, model.customSnooze),
+            snapshot !== null &&
+              renderMinimap(h, snapshot.rows, m, {
+                hoverRowId: model.minimapHover,
+                currentRowId: minimapTurnAt(snapshot.rows, model.firstVisibleRowId),
+              }),
+
+            // Mounted once the thread's checkout is known: keyed by it, an early mount at the
+            // project's cwd would fetch git state twice.
+            detailsOpen &&
+              snapshot !== null &&
+              workspaceCwd.length > 0 &&
+              ThreadDetailsCard(h, {
+                key: workspaceCwd,
+                props: {
+                  threadId: h.props.threadId,
+                  environmentId: h.props.environmentId,
+                  cwd: workspaceCwd,
+                  environmentLabel: h.props.environmentLabel ?? m(msg("Local")),
+                  scripts: h.props.scripts ?? [],
+                  belowFind: model.findOpen,
+                  branch: h.props.fallbackThread?.branch ?? null,
+                  worktreePath: workspaceCwd === h.props.cwd ? null : workspaceCwd,
+                },
+                onEmit: (event) => {
+                  switch (event._tag) {
+                    case "RequestedOpenChanges":
+                      return ThreadViewMessage.PressedOpenChanges();
+                    case "RequestedRunScript":
+                      return ThreadViewMessage.PressedRunScript({ command: event.command });
+                    case "RequestedOpenThread":
+                      return ThreadViewMessage.PressedOpenThread({ threadId: event.threadId });
+                    case "RequestedOpenSideChat":
+                      return ThreadViewMessage.PressedSideChat({ threadId: event.threadId });
+                    case "RequestedShowPreview":
+                      return ThreadViewMessage.RequestedShowPreview({ tabId: event.tabId });
+                    case "FailedAction":
+                      return ThreadViewMessage.FailedAction({ message: event.message });
+                    case "RequestedComposerInsert":
+                      return ThreadViewMessage.RequestedComposerInsert({ text: event.text });
+                  }
+                },
+              }),
+
+            model.findOpen &&
+              h.div
+                .attr("data-thread-find-bar", "")
+                .class("absolute top-[64px] right-3 z-40 w-[min(280px,calc(100%-1.5rem))]")
+                .children(
+                  InputGroup.Root(h, { size: "lg" })
+                    .attr("role", "search")
+                    .attr("aria-label", m(msg("Find in thread")))
+                    .class(
+                      "dropdown-glass h-9 rounded-2xl has-[input:focus-visible,textarea:focus-visible]:border-[color-mix(in_srgb,var(--contrast-foreground)_18%,transparent)] has-[input:focus-visible,textarea:focus-visible]:ring-0 dark:bg-[color-mix(in_srgb,var(--t3-surface-overlay)_18%,color-mix(in_srgb,var(--t3-surface-overlay)_var(--glass-opacity),transparent))] sm:h-9",
+                    )
+                    .children(
+                      h.input
+                        .attr("type", "search")
+                        .attr("data-slot", "input-group-control")
+                        .attr("placeholder", m(msg("Find in thread")))
+                        .attr("aria-label", m(msg("Find in thread")))
+                        .attr("maxlength", "200")
+                        .attr("spellcheck", "false")
+                        .attr("autocomplete", "off")
+                        .onMount(FocusOnMount({ field: "find" }))
+                        .class(InputGroup.CONTROL, "text-sm")
+                        .value(model.findQuery)
+                        .on("input", ({ value }) => ThreadViewMessage.UpdatedFindQuery({ value }))
+                        .on(
+                          "keydown",
+                          ({ key, shift }) => {
+                            if (key === "Enter")
+                              return shift
+                                ? ThreadViewMessage.PressedFindPrevious()
+                                : ThreadViewMessage.PressedFindNext();
+                            if (key === "Escape") return ThreadViewMessage.ToggledFind();
+                            return undefined;
+                          },
+                          { preventDefault: true },
+                        ),
+                      InputGroup.Addon(h, { align: "end" }).children(
+                        h.span
+                          .attr("aria-live", "polite")
+                          .class(
+                            "min-w-10 text-center text-xs tabular-nums",
+                            findActive &&
+                              find.total === 0 &&
+                              findHistoryPage(model) === null &&
+                              !(model.snapshot?.meta.loadingEarlier ?? false)
+                              ? "text-destructive"
+                              : "text-muted-foreground",
+                          )
+                          .children(findCountLabel(m, findActive, find.total, findIndex, model)),
+                        Button(h, {
+                          variant: "ghost",
+                          size: "icon-xs",
+                          disabled: find.total === 0,
+                          onPress: ThreadViewMessage.PressedFindPrevious(),
+                        })
+                          .attr("aria-label", m(msg("Previous match")))
+                          .children(LucideIcon(h, ChevronUp)),
+                        Button(h, {
+                          variant: "ghost",
+                          size: "icon-xs",
+                          disabled: find.total === 0,
+                          onPress: ThreadViewMessage.PressedFindNext(),
+                        })
+                          .attr("aria-label", m(msg("Next match")))
+                          .children(LucideIcon(h, ChevronDown)),
+                        Button(h, {
+                          variant: "ghost",
+                          size: "icon-xs",
+                          onPress: ThreadViewMessage.ToggledFind(),
+                        })
+                          .attr("aria-label", m(msg("Close find")))
+                          .children(LucideIcon(h, X)),
+                      ),
+                    ),
+                ),
+
+            errorMessage !== null &&
+              Alert(h, { variant: "error", size: "sm" })
+                .class("mx-5 mb-2 flex items-center justify-between gap-2")
+                .children(
+                  h.span.class("min-w-0 break-words").children(errorMessage),
+                  (model.actionError !== null || model.streamError !== null) &&
+                    Button(h, {
+                      variant: "ghost-destructive",
+                      size: "icon-micro",
+                      onPress: ThreadViewMessage.DismissedErrors(),
+                    })
+                      .attr("aria-label", m(msg("Dismiss error")))
+                      .children(Icons.x(h, 12)),
+                ),
+
+            // Keyed: the optional bars above come and go, and an unkeyed sibling after them would
+            // be rebuilt, remounting the whole timeline and losing its scroll position.
+            h.div
+              .key("timeline")
+              // apps/web workspaceAreaProps: F6 moves between conversation, composer and details.
+              .attr("data-workspace-area", "conversation")
+              .attr("data-workspace-order", "1")
+              .attr("tabindex", "-1")
+              .attr("role", "region")
+              .attr("aria-label", m(msg("Conversation")))
+              .class("relative flex min-h-0 flex-1 flex-col")
+              .children(
+                model.floatingPreviewTabId !== null &&
+                  h.div.class("absolute right-4 bottom-32 z-20 w-80").children(
+                    PreviewMiniPlayer(h, {
+                      key: model.floatingPreviewTabId,
+                      props: {
+                        threadId: h.props.threadId,
+                        tabId: model.floatingPreviewTabId,
+                        title: m(msg("Preview")),
+                      },
+                      onEmit: (event) =>
+                        event._tag === "RequestedClose"
+                          ? ThreadViewMessage.ClosedFloatingPreview()
+                          : ThreadViewMessage.ExpandedFloatingPreview(),
+                    }),
+                  ),
+                h.div
+                  .attr("data-thread-timeline", h.props.threadId)
+                  .class(
+                    "min-h-0 flex-1 overflow-y-auto px-5 py-6 transition-[padding] sm:px-12",
+                    detailsOpen ? "xl:pr-[248px]" : "",
+                  )
+                  .onMount(
+                    FollowTimeline().pipe(
+                      Mount.map((atBottom) =>
+                        ThreadViewMessage.ChangedScrollPosition({ atBottom }),
+                      ),
+                    ),
+                  )
+                  .children(
+                    h.span
+                      .key("cite-selection")
+                      .attr("hidden", "")
+                      .onMount(
+                        CiteSelection({
+                          label: m(
+                            msg("Cite", { $context: "verb, button that quotes the selected text" }),
+                          ),
+                          tooLongLabel: m(msg("Selection is too long to cite")),
+                          maxLength: ASSISTANT_CITATION_MAX_TEXT_LENGTH,
+                        }).pipe(
+                          Mount.map((text) =>
+                            ThreadViewMessage.RequestedComposerInsert({ text: citeQuote(text) }),
+                          ),
+                        ),
+                      ),
+                    h.div
+                      .class("mx-auto flex min-h-full max-w-[46rem] flex-col gap-4")
+                      .onMount(
+                        HighlightFindMatches({
+                          query: findActive ? model.findQuery : "",
+                          activeRowId: findMatch?.rowId ?? null,
+                          activeOccurrence: findMatch?.occurrence ?? 0,
+                          navigation: String(model.findNavigation),
+                        }),
+                      )
+                      .children(
+                        snapshot === null
+                          ? model.streamError === null &&
+                              h.div
+                                .attr("aria-label", m(msg("Loading thread")))
+                                .class("flex min-h-[45vh] flex-col justify-end gap-4")
+                                .children(
+                                  Skeleton(h).class("ml-auto h-10 w-2/5 rounded-2xl"),
+                                  Skeleton(h).class("h-4 w-3/4"),
+                                  Skeleton(h).class("h-4 w-1/2"),
+                                )
+                          : snapshot.rows.length === 0
+                            ? h.div
+                                .class("flex flex-1 items-center justify-center")
+                                .children(
+                                  h.p
+                                    .class("text-sm text-muted-foreground")
+                                    .children(m(msg("Send a message to start the conversation."))),
+                                )
+                            : ThreadTimeline(h, {
+                                props: {
+                                  rows: withParentLink(snapshot, model.parentTitle, m),
+                                  threadId: h.props.threadId,
+                                  theme: h.props.theme,
+                                  busy: busy || isWorking,
+                                  findQuery: model.findOpen ? model.findQuery : "",
+                                  readOnly: false,
+                                  guestShareId: null,
+                                  hasEarlier: snapshot.meta.hasEarlier,
+                                  loadingEarlier: snapshot.meta.loadingEarlier,
+                                  earlierError: snapshot.meta.earlierError,
+                                  scrollRequest: model.scrollRequest,
+                                  timestampFormat: model.timestampFormat,
+                                  cwd: workspaceCwd,
+                                  scrollContainer: "[data-thread-timeline]",
+                                },
+                                onEmit: onTimelineEvent,
+                              }),
+                        meta !== null &&
+                          meta.queued.length > 0 &&
+                          renderQueuedMessages(h, m, model, meta),
+                        meta?.guestShare != null &&
+                          renderGuestPendingMessages(h, m, meta.guestShare),
+                      ),
+                  ),
+                !model.atBottom &&
+                  !model.findOpen &&
+                  snapshot !== null &&
+                  snapshot.rows.length > 0 &&
+                  h.div
+                    .class(
+                      "pointer-events-none absolute inset-x-0 bottom-1.5 z-30 flex justify-center py-1.5",
+                      detailsOpen ? "xl:pr-[248px]" : "",
+                    )
+                    .children(
+                      Button(h, {
+                        variant: "glass",
+                        size: "xs",
+                        onPress: ThreadViewMessage.PressedScrollToBottom(),
+                      })
+                        .attr("data-scroll-to-end", "true")
+                        .class("pointer-events-auto")
+                        .children(
+                          LucideIcon(h, ChevronDown, { size: 14 }),
+                          m(msg("Scroll to end")),
+                        ),
+                    ),
+              ),
+
+            h.div
+              .key("composer")
+              .attr("data-workspace-area", "composer")
+              .attr("data-workspace-order", "2")
+              .attr("tabindex", "-1")
+              .attr("role", meta?.providerSubagent != null ? "region" : undefined)
+              .attr("aria-label", meta?.providerSubagent != null ? m(msg("Subagent")) : undefined)
+              .onMount(FocusPromptOnRequest({ nonce: model.composerFocus }))
+              .class("transition-[padding] sm:px-7", detailsOpen ? "xl:pr-[228px]" : "")
+              .children(
+                meta?.providerSubagent != null
+                  ? renderProviderSubagentBar(h, m, {
+                      status: meta.providerSubagent.status,
+                      model: detail?.model ?? h.props.fallbackThread?.model ?? "",
+                      parentThreadId: meta.parentThreadId,
+                    })
+                  : Composer(h, {
+                      key: h.props.threadId,
+                      props: {
+                        threadId: h.props.threadId,
+                        environmentId: h.props.environmentId,
+                        cwd: h.props.cwd,
+                        isRunning,
+                        isSending: h.isRunning(SendMessage),
+                        runtimeMode: detail?.runtimeMode ?? h.props.fallbackThread?.runtimeMode,
+                        provider:
+                          detail?.provider ?? h.props.fallbackThread?.provider ?? FALLBACK_PROVIDER,
+                        model: detail?.model ?? h.props.fallbackThread?.model ?? "showcase",
+                        interactionMode:
+                          detail?.interactionMode ??
+                          h.props.fallbackThread?.interactionMode ??
+                          "default",
+                        modelOptions: h.props.modelOptions,
+                        modelSelectionOptions: detail?.modelOptions ?? [],
+                        sendsDirectly: true,
+                        promptHistory: derived.promptHistory,
+                        insertRequest: model.composerInsert,
+                        ...(meta?.parentLink === "sideChat"
+                          ? {
+                              sideChatDisabledReason: m(msg("Side chats cannot start side chats.")),
+                            }
+                          : {}),
+                        ...(compactTokens === null
+                          ? {}
+                          : { compactBeforeSendTokens: compactTokens }),
+                        ...(hasPendingApproval
+                          ? {
+                              placeholder: m(
+                                msg("Send a message to decline and redirect the agent"),
+                              ),
+                            }
+                          : {}),
+                        projectId: h.props.fallbackThread?.projectId,
+                        hasQueuedMessages: (meta?.queued.length ?? 0) > 0,
+                        ...(model.queuedReplace.nonce > 0
+                          ? { replaceRequest: model.queuedReplace }
+                          : {}),
+                      },
+                      onEmit: (event) => {
+                        switch (event._tag) {
+                          case "SubmittedReplacement":
+                            return ThreadViewMessage.SubmittedQueuedEdit({
+                              id: event.id,
+                              text: event.text,
+                            });
+                          case "CancelledReplacement":
+                            return ThreadViewMessage.CancelledQueuedEdit();
+                          case "PressedCommand":
+                            return event.command === "thread.editQueuedMessage"
+                              ? ThreadViewMessage.PressedEditNewestQueued()
+                              : event.command === "thread.steerQueuedMessage"
+                                ? ThreadViewMessage.PressedSendFirstQueued()
+                                : undefined;
+                          case "SubmittedPrompt":
+                            return ThreadViewMessage.SubmittedComposerPrompt({
+                              text: event.text,
+                              ...(event.attachments ? { attachments: [...event.attachments] } : {}),
+                            });
+                          case "RequestedStop":
+                            return ThreadViewMessage.RequestedStopComposer();
+                          case "SelectedModel":
+                            return ThreadViewMessage.SelectedComposerModel({
+                              provider: event.provider,
+                              model: event.model,
+                            });
+                          case "SelectedInteractionMode":
+                            return ThreadViewMessage.SelectedComposerInteractionMode({
+                              interactionMode: event.interactionMode,
+                            });
+                        }
+                      },
+                    }),
+              ),
+            h.props.terminalOpen &&
+              TerminalDrawer(h, {
+                key: `term:${h.props.threadId}`,
+                props: {
+                  threadId: h.props.threadId,
+                  cwd: workspaceCwd || ".",
+                  theme: h.props.theme,
+                },
+                onEmit: (event) =>
+                  event._tag === "RequestedClose"
+                    ? ThreadViewMessage.PressedToggleTerminal()
+                    : ThreadViewMessage.RequestedOpenFileInPanel({
+                        path: event.path,
+                        line: event.line,
+                        requestId: "terminal",
+                      }),
+              }),
+          ),
+
+        h.props.diffPanelOpen &&
+          DiffView(h, {
+            key: `diff:${h.props.threadId}:${workspaceCwd}`,
+            props: {
+              cwd: workspaceCwd,
+              files: derived.diffFiles,
+              theme: h.props.theme,
+              threadId: h.props.threadId,
+              turnCount: derived.turnCount,
+              editor: model.editor,
+              projectName: h.props.projectTitle,
+              openFileRequest: model.panelFileRequest,
+              terminalOpen: h.props.terminalOpen,
+              environmentId: h.props.environmentId,
+              openSideChatRequest: model.sideChatRequest,
+              openChangesRequest: model.changesRequest,
+              openSurfaceRequest: h.props.openSurfaceRequest ?? null,
+              ...(meta?.startsSideChats === true
+                ? { sideChats: { hasMessages: derived.promptHistory.length > 0 } }
+                : {}),
+              ...(h.props.panelReopenRequest === true ? { reopenClosedRequest: true } : {}),
+            },
+            onEmit: (event) => {
+              switch (event._tag) {
+                case "RequestedClose":
+                  return ThreadViewMessage.PressedToggleDiffPanel();
+                case "RequestedOpenTerminal":
+                  return h.props.terminalOpen
+                    ? undefined
+                    : ThreadViewMessage.PressedToggleTerminal();
+                case "RequestedToggleTerminal":
+                  return ThreadViewMessage.PressedToggleTerminal();
+                case "SubmittedReviewComment":
+                  return ThreadViewMessage.RequestedComposerInsert({ text: event.text });
+                case "RequestedComposerMention":
+                  return ThreadViewMessage.RequestedComposerInsert({
+                    text: serializeComposerFileLink(event.path),
+                  });
+                case "RequestedFloatPreview":
+                  return ThreadViewMessage.RequestedFloatPreview({ tabId: event.tabId });
+                case "RequestedAddThreadToChat":
+                  return ThreadViewMessage.RequestedComposerThreadMention({
+                    threadId: event.threadId,
+                    title: event.title,
+                  });
+                case "HandledReopenClosed":
+                  return ThreadViewMessage.ForwardedPanelReopen();
+                case "HandledOpenChanges":
+                  return ThreadViewMessage.HandledOpenChanges();
+                case "RequestedLaunchThread":
+                  return ThreadViewMessage.ForwardedLaunchThread(event);
+                case "RequestedOpenThread":
+                  return ThreadViewMessage.ForwardedOpenThread(event);
+                case "RequestedCheckoutThread":
+                  return ThreadViewMessage.ForwardedCheckoutThread(event);
+              }
+            },
+          }),
+      );
+    },
+  })
+  .pipe(
+    Component.provide(SendMessage.layer),
+    Component.provide(StopThread.layer),
+    Component.provide(RunProjectScript.layer),
+    Component.provide(OpenPath.layer),
+    Component.provide(RenameThread.layer),
+    Component.provide(SetThreadModel.layer),
+    Component.provide(SetThreadInteractionMode.layer),
+    Component.provide(SetThreadRuntimeMode.layer),
+    Component.provide(RespondApproval.layer),
+    Component.provide(RespondUserInput.layer),
+    Component.provide(DismissUserInput.layer),
+    Component.provide(ForkFromRun.layer),
+    Component.provide(RewindThread.layer),
+    Component.provide(UpdateQueuedRun.layer),
+    Component.provide(GuestShareAction.layer),
+    Component.provide(LoadEarlier.layer),
+    Component.provide(SearchThreadTotal.layer),
+    Component.provide(LoadFoldWork.layer),
+    Component.provide(RunThreadAction.layer),
+    Component.provide(RunThreadMenuOp.layer),
+  );
+
+/** Every Command, query and child below runs against the thread's environment. */
+export const ThreadView = Component.provide(ThreadViewBase, {
+  key: (props) => props.environmentId,
+  layer: EnvironmentServices.environmentLayer,
+});
+
+type H = Html.H<ThreadViewMessage>;
+
+interface SnapshotDerived {
+  readonly diffFiles: ReadonlyArray<DiffFileEntry>;
+  readonly promptHistory: ReadonlyArray<string>;
+  readonly turnCount: number;
+  readonly hasPendingApproval: boolean;
+  /** A queued run alone does not block history edits; only one doing work does. */
+  readonly isWorking: boolean;
+}
+
+// apps/web MessagesTimeline's list header: a side chat or subagent opens on a divider naming
+// its parent. Cached per rows array, so the timeline's layout cache keeps hitting.
+const parentLinkRows = new WeakMap<
+  ReadonlyArray<ThreadRow>,
+  { readonly title: string; readonly rows: ReadonlyArray<ThreadRow> }
+>();
+function withParentLink(
+  snapshot: ThreadSnapshot,
+  parentTitle: string | null,
+  m: MFunctionType,
+): ReadonlyArray<ThreadRow> {
+  const { parentLink, parentThreadId } = snapshot.meta;
+  if (parentLink === null || parentThreadId === null || parentTitle === null) return snapshot.rows;
+  const hit = parentLinkRows.get(snapshot.rows);
+  if (hit !== undefined && hit.title === parentTitle) return hit.rows;
+  const sideChat = parentLink === "sideChat";
+  const rows = [
+    ThreadRow.Divider({
+      id: `parent-link:${parentThreadId}`,
+      foldId: null,
+      label: sideChat
+        ? m(
+            msg("Context from", {
+              $context: "divider label; the parent thread title follows as a link",
+            }),
+          )
+        : m(
+            msg("Subagent of", {
+              $context: "divider label; the parent thread title follows as a link",
+            }),
+          ),
+      detail: parentTitle,
+      icon: sideChat ? "sideChat" : "bot",
+      threadId: parentThreadId,
+      actionLabel: m(msg("Open parent thread")),
+    }),
+    ...snapshot.rows,
+  ];
+  parentLinkRows.set(snapshot.rows, { title: parentTitle, rows });
+  return rows;
+}
+
+const EMPTY_DERIVED: SnapshotDerived = {
+  diffFiles: [],
+  promptHistory: [],
+  turnCount: 0,
+  hasPendingApproval: false,
+  isWorking: false,
+};
+
+// Once per snapshot, not per render: the view re-runs on every keystroke and find step, and
+// fresh arrays would re-render the Composer and DiffView each time.
+const derivedCache = new WeakMap<ThreadSnapshot, SnapshotDerived>();
+function derivedOf(snapshot: ThreadSnapshot): SnapshotDerived {
+  const cached = derivedCache.get(snapshot);
+  if (cached) return cached;
+  const diffFiles: Array<DiffFileEntry> = [];
+  const promptHistory: Array<string> = [];
+  let turnCount = 0;
+  for (const item of snapshot.detail.items) {
+    if (item._tag === "UserMessage") promptHistory.push(item.text);
+    else if (item._tag === "Checkpoint") turnCount += 1;
+    else if (item._tag === "FileChange")
+      diffFiles.push({
+        id: item.id,
+        fileName: item.fileName,
+        additions: item.additions,
+        deletions: item.deletions,
+        diffStr: item.diffStr,
+        oldStr: item.oldStr,
+        newStr: item.newStr,
+        status: item.status,
+      });
+  }
+  const derived = {
+    diffFiles,
+    promptHistory,
+    turnCount,
+    hasPendingApproval: snapshot.rows.some(
+      (row) => row._tag === "ApprovalRequest" && row.status === "pending",
+    ),
+    isWorking: snapshot.rows.some((row) => row._tag === "Working"),
+  };
+  derivedCache.set(snapshot, derived);
+  return derived;
+}
+
+/** Selects the `index`th match of `query` and scrolls its row into view. */
+/**
+ * apps/web finds over the whole thread. While the server counts more matches than the loaded
+ * turns hold, the next older page loads: the row count to record when one should, else null.
+ */
+function findHistoryPage(
+  model: Pick<ThreadViewModel, "findOpen" | "findQuery" | "findServer" | "snapshot">,
+): number | null {
+  const server = model.findServer;
+  const snapshot = model.snapshot;
+  if (!model.findOpen || server === null || server.failed || snapshot === null) return null;
+  const { meta, rows } = snapshot;
+  if (!meta.hasEarlier || meta.loadingEarlier || meta.earlierError !== null) return null;
+  if (rows.length === server.requestedAtRows) return null;
+  return findInRows(rows, server.query).total < server.total ? rows.length : null;
+}
+
+function findSelection(model: ThreadViewModel, query: string, index: number) {
+  const match = findMatchAt(findInRows(model.snapshot?.rows ?? [], query), index);
+  return {
+    findIndex: index,
+    findNavigation: model.findNavigation + 1,
+    scrollRequest:
+      match === null
+        ? model.scrollRequest
+        : { rowId: match.rowId, nonce: model.scrollRequest.nonce + 1, align: "center" as const },
+  };
+}
+
+function findStep(model: ThreadViewModel, delta: number) {
+  const total = findInRows(model.snapshot?.rows ?? [], model.findQuery).total;
+  return total === 0
+    ? {}
+    : findSelection(model, model.findQuery, stepFindIndex(model.findIndex, total, delta));
+}
+
+/** apps/web GuestShareIndicator: who the thread is shared with, and the way to end it. */
+function renderGuestShareIndicator(
+  h: H,
+  m: MFunctionType,
+  share: NonNullable<ThreadMeta["guestShare"]>,
+  nowMs: number,
+) {
+  // The share stays on the thread after it expires, until the owner clears it.
+  const status =
+    Date.parse(share.expiresAt) <= nowMs
+      ? m(msg("Guest link expired"))
+      : share.guestName !== null
+        ? m(msg("{guestName} is a guest", { guestName: share.guestName }))
+        : m(msg("Guest link active"));
+  return h.div
+    .key("guest-share")
+    .class("flex shrink-0 items-center gap-1 text-xs text-muted-foreground")
+    .children(
+      LucideIcon(h, User, { size: 14 }).attr("aria-hidden", "true").attr("class", "size-3.5"),
+      h.span.children(status),
+      Button(h, {
+        variant: "ghost-muted",
+        size: "xs",
+        onPress: ThreadViewMessage.PressedStopGuestShare(),
+      }).children(m(msg("Stop sharing"))),
+    );
+}
+
+/**
+ * apps/web GuestPendingMessages: a guest's messages wait at the end of the timeline until the
+ * owner sends or dismisses each one. Sent ones then show as normal messages with the guest's name.
+ */
+function renderGuestPendingMessages(
+  h: H,
+  m: MFunctionType,
+  share: NonNullable<ThreadMeta["guestShare"]>,
+) {
+  const pending = share.messages.filter((message) => message.status === "pending");
+  if (pending.length === 0) return null;
+  const guestName = share.guestName ?? m(msg("Guest"));
+  return h.ol
+    .key("guest-pending")
+    .attr(
+      "aria-label",
+      m(
+        msg(
+          "{count, plural, one {{count} guest message waiting} other {{count} guest messages waiting}}",
+          { count: pending.length },
+        ),
+      ),
+    )
+    .attr("aria-live", "polite")
+    .class("flex flex-col gap-4 pb-4")
+    .children(
+      pending.map((message) =>
+        h.li
+          .key(message.id)
+          .class("flex flex-col items-end gap-1")
+          .children(
+            h.p
+              .class("me-1 text-2xs text-guest-foreground")
+              .children(
+                guestName,
+                h.span
+                  .class("sr-only")
+                  .children(
+                    " ",
+                    m(msg("(guest)", { $context: "marks the sender of a message as a guest" })),
+                  ),
+              ),
+            h.div
+              .class(
+                "flex min-w-0 max-w-[80%] flex-col gap-2 rounded-2xl border border-dashed border-guest/50 bg-transparent p-3 text-foreground",
+              )
+              .children(
+                (message.attachments ?? []).length > 0 &&
+                  h.ul
+                    .class("flex flex-wrap gap-1 text-xs text-muted-foreground")
+                    .children(
+                      (message.attachments ?? []).map((attachment) =>
+                        h.li
+                          .key(attachment.id)
+                          .class("rounded-md border border-border px-1.5 py-0.5")
+                          .children(attachment.name),
+                      ),
+                    ),
+                message.text &&
+                  h.p
+                    .class("text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]")
+                    .children(message.text),
+              ),
+            h.div.class("flex items-center gap-1 pe-1").children(
+              Button(h, {
+                variant: "ghost-muted",
+                size: "xs",
+                onPress: ThreadViewMessage.PressedResolveGuestMessage({
+                  guestMessageId: message.id,
+                  decision: "dismiss",
+                }),
+              })
+                .attr("aria-label", m(msg("Dismiss message from {guestName}", { guestName })))
+                .children(m(msg("Dismiss"))),
+              Button(h, {
+                size: "xs",
+                onPress: ThreadViewMessage.PressedResolveGuestMessage({
+                  guestMessageId: message.id,
+                  decision: "send",
+                }),
+              })
+                .attr("aria-label", m(msg("Send message from {guestName}", { guestName })))
+                .children(m(msg("Send"))),
+            ),
+          ),
+      ),
+    );
+}
+
+const QUEUE_VISIBLE_ROWS = 3;
+
+/** apps/web QueuedRunsControl's "Send now" tooltip for what sending does right now. */
+function queuedSendLabel(m: MFunctionType, send: ThreadMeta["queued"][number]["send"]) {
+  switch (send) {
+    case "start":
+      return m(msg("Start a turn with this message"));
+    case "skip-compaction":
+      return m(msg("Skip compaction and send this message"));
+    case "move-command":
+      return m(msg("Move this command to the front of the queue"));
+    case "steer":
+    case null:
+      return m(msg("Send into the current turn"));
+  }
+}
+
+/**
+ * apps/web QueuedRunsControl: the queue at the end of the timeline, each message in a dashed
+ * bubble where it will land, with Send now, edit and remove under it. Past three, the rest fold.
+ */
+function renderQueuedMessages(h: H, m: MFunctionType, model: ThreadViewModel, meta: ThreadMeta) {
+  const total = meta.queued.length;
+  const collapsible = total > QUEUE_VISIBLE_ROWS;
+  const visible =
+    collapsible && !model.showAllQueued
+      ? meta.queued.slice(0, QUEUE_VISIBLE_ROWS - 1)
+      : meta.queued;
+  return h.section
+    .key("queued")
+    .attr(
+      "aria-label",
+      m(
+        msg("{count, plural, one {{count} queued message} other {{count} queued messages}}", {
+          count: total,
+        }),
+      ),
+    )
+    .attr("data-thread-queue", "true")
+    .class("relative flex w-full flex-col gap-2 pb-4")
+    .children(
+      h.span
+        .class("sr-only")
+        .attr("aria-live", "polite")
+        .children(
+          m(msg("{count, plural, one {{count} queued} other {{count} queued}}", { count: total })),
+        ),
+      meta.queueHeld &&
+        h.div.class("flex justify-end pe-1").children(
+          Button(h, {
+            variant: "ghost-muted",
+            size: "micro",
+            onPress: ThreadViewMessage.PressedResumeQueue(),
+          }).children(m(msg("Resume queue"))),
+        ),
+      h.ol
+        .attr("id", "thread-queued-list")
+        .class("flex flex-col items-end gap-3")
+        .children(
+          visible.map((queued, index) => {
+            const editing = model.editingQueuedRunId === queued.runId;
+            const fold =
+              queued.attribution === "automation"
+                ? { icon: CalendarClock, label: m(msg("Automation")) }
+                : queued.attribution === "agent"
+                  ? {
+                      icon: MessagesSquare,
+                      label:
+                        queued.sender ||
+                        m(
+                          msg("Agent", {
+                            $context: "fallback name of the agent that sent a message",
+                          }),
+                        ),
+                    }
+                  : null;
+            return h.li
+              .key(queued.runId)
+              .attr(
+                "aria-label",
+                m(
+                  msg("Queued message {position} of {total}, not sent", {
+                    position: index + 1,
+                    total,
+                  }),
+                ),
+              )
+              .attr("aria-current", editing ? "true" : undefined)
+              .class("group/queued flex w-full flex-col items-end gap-1")
+              .children(
+                queued.attribution === "guest" &&
+                  queued.sender &&
+                  h.p
+                    .class("me-1 text-[11px] text-muted-foreground")
+                    .children(m(msg("{name} (guest)", { name: queued.sender }))),
+                // Dashed and unfilled: a turn that has not been sent yet.
+                h.div
+                  .class(
+                    "flex min-w-0 max-w-[80%] flex-col gap-2 rounded-2xl border border-dashed px-3 py-2 text-sm",
+                    editing
+                      ? "border-primary/60 text-foreground"
+                      : queued.attribution === "guest"
+                        ? "border-guest/50 text-muted-foreground"
+                        : "border-muted-foreground/40 text-muted-foreground",
+                  )
+                  .children(
+                    fold !== null &&
+                      h.span
+                        .class("flex min-w-0 items-center gap-1.5 text-muted-foreground")
+                        .children(
+                          LucideIcon(h, fold.icon, { size: 14 }),
+                          h.span.class("min-w-0 truncate").children(fold.label),
+                        ),
+                    queued.images.length > 0 &&
+                      h.span.class("flex flex-wrap items-center gap-1").children(
+                        queued.images.map((image) =>
+                          AttachmentImage(h, {
+                            key: image.attachmentId,
+                            props: { ...image, guestShareId: null },
+                          }),
+                        ),
+                      ),
+                    queued.files.length > 0 &&
+                      h.span
+                        .class("flex flex-wrap gap-1 text-xs")
+                        .children(
+                          queued.files.map((name, fileIndex) =>
+                            h.span.key(`${fileIndex}:${name}`).class("truncate").children(name),
+                          ),
+                        ),
+                    queued.text &&
+                      h.p.class("whitespace-pre-wrap break-words").children(queued.text),
+                  ),
+                h.div
+                  .class("flex items-center gap-0.5 pe-1 text-xs text-muted-foreground")
+                  .children(
+                    editing
+                      ? h.span
+                          .key("editing")
+                          .class("px-1 text-foreground")
+                          .children(m(msg("Editing in the composer")))
+                      : [
+                          queued.send !== null &&
+                            Button(h, {
+                              variant: "ghost-muted",
+                              size: "micro",
+                              onPress: ThreadViewMessage.PressedSendQueuedNow({
+                                runId: queued.runId,
+                              }),
+                            })
+                              .key("send")
+                              .attr("title", queuedSendLabel(m, queued.send))
+                              .children(LucideIcon(h, ArrowUp, { size: 12 }), m(msg("Send now"))),
+                          Button(h, {
+                            variant: "ghost-muted",
+                            size: "icon-micro",
+                            disabled: !queued.editable,
+                            onPress: ThreadViewMessage.PressedEditQueued({
+                              runId: queued.runId,
+                              text: queued.text,
+                            }),
+                          })
+                            .key("edit")
+                            .attr("aria-label", m(msg("Edit queued message")))
+                            .attr("title", m(msg("Edit queued message")))
+                            .children(ThreadIcons.pencil(h, 11)),
+                          Button(h, {
+                            variant: "ghost-muted",
+                            size: "icon-micro",
+                            onPress: ThreadViewMessage.PressedCancelQueued({ runId: queued.runId }),
+                          })
+                            .key("remove")
+                            .attr("aria-label", m(msg("Remove queued message")))
+                            .attr("title", m(msg("Remove from queue")))
+                            .children(Icons.x(h, 11)),
+                        ],
+                  ),
+              );
+          }),
+        ),
+      collapsible &&
+        h.div.class("self-end pe-1 text-xs").children(
+          InlineButton(h, { tone: "muted", onPress: ThreadViewMessage.ToggledShowAllQueued() })
+            .attr("aria-expanded", model.showAllQueued ? "true" : "false")
+            .attr("aria-controls", "thread-queued-list")
+            .children(
+              model.showAllQueued
+                ? m(msg("Show fewer"))
+                : m(
+                    msg(
+                      "{count, plural, one {Show all {count} queued} other {Show all {count} queued}}",
+                      { count: total },
+                    ),
+                  ),
+            ),
+        ),
+    );
+}
+
+const THREAD_ACTIONS_MENU = "thread-actions";
+
+/** As apps/web ChatHeader: a project / thread breadcrumb and the three panel toggles. */
+function renderHeader(
+  h: H,
+  m: MFunctionType,
+  model: ThreadViewModel,
+  options: {
+    readonly projectTitle: string;
+    readonly projectIcon: ProjectItem["icon"];
+    readonly projectFaviconUrl: string | null;
+    readonly cwd: string;
+    readonly title: string;
+    readonly menuItems: ReadonlyArray<SidebarMenuItem>;
+    readonly parentThreadId: ThreadId | null;
+    readonly parentTitle: string | null;
+    readonly detailsOpen: boolean;
+    readonly terminalOpen: boolean;
+    readonly rightPanelOpen: boolean;
+    readonly guestShare: ThreadMeta["guestShare"];
+    readonly nowMs: number;
+  },
+) {
+  // apps/web's PanelLayoutControls: each toggle's tooltip below it, with its shortcut.
+  const toggle = (
+    pressed: boolean,
+    label: string,
+    tooltip: string,
+    message: ThreadViewMessage,
+    node: Parameters<typeof LucideIcon>[1],
+  ) =>
+    Tooltip.Trigger(h, {
+      key: label,
+      label: tooltip,
+      side: "bottom",
+      render: (trigger) =>
+        Toggle(h, {
+          pressed,
+          variant: "ghost",
+          size: "sm",
+          onPressedChange: () => message,
+          element: trigger(h.button),
+        })
+          .attr("aria-label", label)
+          .children(LucideIcon(h, node, { size: 16 }).attr("class", "size-4 shrink-0 opacity-80")),
+    });
+  const withShortcut = (
+    command: "threadPanel.toggle" | "terminal.toggle" | "rightPanel.toggle",
+    plain: string,
+    shortcut: (shortcut: string) => string,
+  ) => {
+    const label = shortcutLabelForCommand(command);
+    return label === null ? plain : shortcut(label);
+  };
+  return h.header
+    .attr("data-chat-header", "true")
+    .class(
+      "workspace-titlebar relative flex h-[52px] min-h-[52px] shrink-0 items-center gap-3 bg-background px-5",
+    )
+    .children(
+      h.nav
+        .attr("aria-label", m(msg("Thread breadcrumb")))
+        .class("min-w-0 flex-1 overflow-clip")
+        .children(
+          h.ol.class("m-0 flex min-w-0 list-none items-center gap-2 p-0 text-sm sm:gap-3").children(
+            h.li
+              .class("flex min-w-0 shrink items-center font-medium text-muted-foreground")
+              .children(
+                PlainButton(h, { onPress: ThreadViewMessage.PressedNewThreadInProject() })
+                  .attr(
+                    "aria-label",
+                    m(msg("New thread in {project}", { project: options.projectTitle })),
+                  )
+                  .attr(
+                    "title",
+                    m(msg("New thread in {project}", { project: options.projectTitle })),
+                  )
+                  .class(
+                    "inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  )
+                  .children(
+                    ProjectAvatar(
+                      h,
+                      {
+                        title: options.projectTitle,
+                        icon: options.projectIcon ?? null,
+                        faviconUrl: options.projectFaviconUrl,
+                      },
+                      14,
+                    ),
+                    h.span.class("min-w-0 truncate").children(options.projectTitle),
+                  ),
+              ),
+            h.li
+              .attr("aria-hidden", "true")
+              .class("flex shrink-0 items-center text-muted-foreground/60")
+              .children(h.span.class("block py-1.5").children("/")),
+            options.parentThreadId !== null &&
+              h.li
+                .class("flex min-w-0 shrink items-center font-medium text-muted-foreground")
+                .children(
+                  PlainButton(h, {
+                    onPress: ThreadViewMessage.PressedOpenThread({
+                      threadId: options.parentThreadId,
+                    }),
+                  })
+                    .attr(
+                      "aria-label",
+                      options.parentTitle
+                        ? m(msg("Open parent thread: {title}", { title: options.parentTitle }))
+                        : m(msg("Open parent thread")),
+                    )
+                    .attr("title", options.parentTitle ?? undefined)
+                    .class(
+                      "inline-flex min-w-0 max-w-[16rem] cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground",
+                    )
+                    .children(
+                      h.span
+                        .attr("aria-hidden", "true")
+                        .class("truncate")
+                        .children(options.parentTitle ?? "..."),
+                    ),
+                ),
+            options.parentThreadId !== null &&
+              h.li
+                .attr("aria-hidden", "true")
+                .class("flex shrink-0 items-center text-muted-foreground/60")
+                .children(h.span.class("block py-1.5").children("/")),
+            h.li
+              .attr("aria-current", "page")
+              .class("flex min-w-10 flex-1 items-center font-medium text-foreground")
+              .children(
+                model.isRenamingTitle
+                  ? Input(h, {
+                      value: model.titleDraft,
+                      size: "sm",
+                      onUpdate: (value) => ThreadViewMessage.UpdatedTitleDraft({ value }),
+                    })
+                      .attr("aria-label", m(msg("Thread title")))
+                      .onMount(FocusOnMount({ field: "title" }))
+                      .on(
+                        "keydown",
+                        ({ key }) => {
+                          if (key === "Enter") return ThreadViewMessage.SubmittedRename();
+                          if (key === "Escape") return ThreadViewMessage.CancelledRename();
+                          return undefined;
+                        },
+                        { preventDefault: true },
+                      )
+                      .on("blur", () => ThreadViewMessage.SubmittedRename())
+                  : Menu.Root(h, {
+                      key: THREAD_ACTIONS_MENU,
+                      props: {
+                        open: model.titleMenuOpen,
+                        items: kitItems(options.menuItems),
+                      },
+                      onEmit: Menu.events(h, {
+                        onOpen: () => ThreadViewMessage.RequestedTitleMenu({ open: true }),
+                        onClose: () => ThreadViewMessage.RequestedTitleMenu({ open: false }),
+                        onPick: (value) =>
+                          options.menuItems.some((item) => item.id === value && item.children)
+                            ? undefined
+                            : ThreadViewMessage.PickedThreadAction({ value }),
+                      }),
+                      view: (menu) =>
+                        h.div.class("contents").children(
+                          menu
+                            .trigger({ element: h.button })
+                            .attr(
+                              "aria-label",
+                              m(msg("Thread actions for {title}", { title: options.title })),
+                            )
+                            .attr("title", options.title)
+                            .class(
+                              "group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                            )
+                            .on("dblclick", () => ThreadViewMessage.PressedStartRename())
+                            .children(
+                              h.h2.class("min-w-0 truncate").children(options.title),
+                              LucideIcon(h, ChevronDown, { size: 14 }).attr(
+                                "class",
+                                "size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100",
+                              ),
+                            ),
+                          Menu.Popup(h, menu)
+                            .attr(
+                              "aria-label",
+                              m(msg("Thread actions for {title}", { title: options.title })),
+                            )
+                            .class("w-56")
+                            .children(
+                              threadMenuRows(h, menu, options.menuItems, model.titleSubmenu),
+                            ),
+                        ),
+                    }),
+              ),
+          ),
+        ),
+      options.guestShare !== null &&
+        renderGuestShareIndicator(h, m, options.guestShare, options.nowMs),
+      Tooltip.Provider(h, {
+        key: "panel-layout-tips",
+        props: {},
+        view: () =>
+          h.div
+            .attr("data-panel-layout-controls", "true")
+            .class("flex h-full shrink-0 items-center gap-1")
+            .children(
+              toggle(
+                options.detailsOpen,
+                m(msg("Toggle thread details panel")),
+                withShortcut("threadPanel.toggle", m(msg("Toggle thread details")), (shortcut) =>
+                  m(msg("Toggle thread details ({shortcut})", { shortcut })),
+                ),
+                ThreadViewMessage.ToggledDetailsCard(),
+                SquareMenu,
+              ),
+              // With the right panel open, the panel draws these two, as apps/web does.
+              !options.rightPanelOpen &&
+                toggle(
+                  options.terminalOpen,
+                  m(msg("Toggle terminal drawer")),
+                  withShortcut("terminal.toggle", m(msg("Toggle terminal drawer")), (shortcut) =>
+                    m(msg("Toggle terminal drawer ({shortcut})", { shortcut })),
+                  ),
+                  ThreadViewMessage.PressedToggleTerminal(),
+                  PanelBottom,
+                ),
+              !options.rightPanelOpen &&
+                toggle(
+                  options.rightPanelOpen,
+                  m(msg("Toggle right panel")),
+                  withShortcut("rightPanel.toggle", m(msg("Toggle right panel")), (shortcut) =>
+                    m(msg("Toggle right panel ({shortcut})", { shortcut })),
+                  ),
+                  ThreadViewMessage.PressedToggleDiffPanel(),
+                  PanelRight,
+                ),
+            ),
+      }),
+    );
+}
+
+/** A thread the app's list has not delivered yet: enough for the title menu's rows. */
+function placeholderThread(
+  title: string,
+): Omit<ThreadItem, "id" | "environmentId" | "projectId" | "provider"> {
+  return {
+    title,
+    status: "idle",
+    model: "",
+    interactionMode: "default",
+    runtimeMode: "full-access",
+    branch: null,
+    updatedAt: "",
+    latestMessagePreview: null,
+    hasPendingApproval: false,
+    lastError: null,
+  };
+}
+
+const SNOOZE_UNITS = [
+  { value: "minutes", label: msg("Minutes") },
+  { value: "hours", label: msg("Hours") },
+  { value: "days", label: msg("Days") },
+] as const;
+
+/** The sidebar's "Snooze for" dialog, for the title menu's Custom… entry. */
+function renderCustomSnooze(
+  h: H,
+  m: MFunctionType,
+  custom: NonNullable<ThreadViewModel["customSnooze"]>,
+) {
+  return Dialog.Root(h, {
+    key: "custom-snooze",
+    props: { open: true },
+    onEmit: Dialog.events(h, { onClose: () => ThreadViewMessage.CancelledCustomSnooze() }),
+    view: (dialog) =>
+      Dialog.Content(h, dialog, {
+        size: "sm",
+        children: [
+          h.form
+            .on("submit", () => ThreadViewMessage.SubmittedCustomSnooze(), { preventDefault: true })
+            .children(
+              Dialog.Header(h).children(Dialog.Title(h, dialog).children(m(msg("Snooze for")))),
+              h.div.class("flex gap-2 px-5").children(
+                Input(h, {
+                  value: custom.amount,
+                  size: "sm",
+                  onUpdate: (value) => ThreadViewMessage.UpdatedCustomSnoozeAmount({ value }),
+                })
+                  .attr("type", "number")
+                  .attr("min", "1")
+                  .attr("aria-label", m(msg("Snooze amount")))
+                  .class("w-20"),
+                NativeSelect(h, {
+                  label: m(msg("Snooze unit")),
+                  value: custom.unit,
+                  options: SNOOZE_UNITS.map((unit) => ({
+                    value: unit.value,
+                    label: m(unit.label),
+                  })),
+                  size: "sm",
+                  onChange: (value) => ThreadViewMessage.SelectedCustomSnoozeUnit({ value }),
+                }).class("flex-1"),
+              ),
+              Dialog.Footer(h).children(
+                Button(h, {
+                  variant: "outline",
+                  size: "sm",
+                  onPress: ThreadViewMessage.CancelledCustomSnooze(),
+                }).children(m(msg("Cancel"))),
+                Button(h, { size: "sm", type: "submit" }).children(
+                  m(msg("Snooze", { $context: "verb, snooze the thread" })),
+                ),
+              ),
+            ),
+        ],
+      }),
+  });
+}
+
+/** apps/web ProviderSubagentBar: what stands where the composer would for a provider's subagent. */
+function renderProviderSubagentBar(
+  h: H,
+  m: MFunctionType,
+  options: {
+    readonly status: NonNullable<ThreadMeta["providerSubagent"]>["status"];
+    readonly model: string;
+    readonly parentThreadId: ThreadId | null;
+  },
+) {
+  const status = options.status;
+  const modelLabel = formatModelSlugName(options.model);
+  const statusLabel = formatProviderSubagentStatus(status, Date.now(), m);
+  return h.div
+    .attr("data-testid", "provider-subagent-bar")
+    .class(
+      "mb-3 flex min-h-12 items-center gap-3 rounded-2xl border border-border bg-card py-2 ps-5 pe-2 text-sm",
+    )
+    .children(
+      h.span
+        .attr("role", "status")
+        .class("sr-only")
+        .children(m(msg("{model} subagent: {status}", { model: modelLabel, status: statusLabel }))),
+      h.div
+        .attr("aria-hidden", "true")
+        .class("flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-0.5")
+        .children(
+          h.span.class("min-w-0 truncate font-medium text-foreground").children(modelLabel),
+          h.span.class("min-w-0 truncate text-muted-foreground tabular-nums").children(statusLabel),
+        ),
+      h.span
+        .class("shrink-0 text-muted-foreground max-sm:sr-only")
+        .children(m(msg("Runs on its own"))),
+      options.parentThreadId !== null &&
+        Button(h, {
+          variant: "ghost",
+          size: "sm",
+          onPress: ThreadViewMessage.PressedOpenThread({ threadId: options.parentThreadId }),
+        }).children(LucideIcon(h, ArrowUpLeft, { size: 14 }), m(msg("Open parent"))),
+    );
+}
+
+/** The find bar's count; older turns still loading for it read "Searching…". */
+function findCountLabel(
+  m: MFunctionType,
+  active: boolean,
+  total: number,
+  index: number,
+  model: ThreadViewModel,
+): string {
+  if (!active) return "";
+  const server = model.findServer;
+  if (server?.failed === true && total === 0) return m(msg("Search failed"));
+  const pending =
+    server !== null &&
+    !server.failed &&
+    total < server.total &&
+    (model.snapshot?.meta.hasEarlier ?? false);
+  if (pending && total === 0) return m(msg("Searching…"));
+  const count = `${total === 0 ? 0 : index + 1}/${pending ? server.total : total}`;
+  return count;
+}
+
+/** Cited text as a quote the composer starts the next message with. */
+function citeQuote(text: string): string {
+  return `${text
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n")}\n\n`;
+}

@@ -1,0 +1,65 @@
+import { projectKey } from "@t3tools/client-runtime/state/entities";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+import { storedJson } from "../../lib/storage.ts";
+import { DraftId } from "../../routes.ts";
+
+// NewThreadView's DRAFT_SESSION_STORAGE_PREFIX and draftComposerKey; that module loads lazily,
+// so the sidebar keeps its own copy rather than pulling the page into the main chunk.
+const DRAFT_SESSION_PREFIX = "t3code.effect.draftSession.";
+const DRAFT_COMPOSER_PREFIX = "draft:";
+
+/** The part of a stored draft session the sidebar reads; the rest is NewThreadView's. */
+const DraftSessionHead = Schema.Struct({
+  environmentId: EnvironmentId,
+  projectId: Schema.NullOr(ProjectId),
+});
+
+export interface DraftSessionRow {
+  readonly draftId: DraftId;
+  /** The session's composer draft key in ComposerApi. */
+  readonly composerKey: string;
+  readonly projectKey: string | undefined;
+}
+
+const storageKeys = (): ReadonlyArray<string> => {
+  try {
+    return Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index) ?? "");
+  } catch {
+    return [];
+  }
+};
+
+/** Every new-thread draft session this browser keeps. */
+export const listDraftSessions: Effect.Effect<ReadonlyArray<DraftSessionRow>> = Effect.sync(() =>
+  storageKeys().flatMap((key) => {
+    if (!key.startsWith(DRAFT_SESSION_PREFIX)) return [];
+    const draftId = DraftId.make(key.slice(DRAFT_SESSION_PREFIX.length));
+    return Option.match(storedJson(key, DraftSessionHead).read(), {
+      onNone: () => [],
+      onSome: (session) => [
+        {
+          draftId,
+          composerKey: `${DRAFT_COMPOSER_PREFIX}${draftId}`,
+          projectKey:
+            session.projectId === null
+              ? undefined
+              : projectKey({ environmentId: session.environmentId, projectId: session.projectId }),
+        },
+      ],
+    });
+  }),
+);
+
+/** The draft session a composer key names, if it is one. */
+export const draftIdOfComposerKey = (key: string): DraftId | null =>
+  key.startsWith(DRAFT_COMPOSER_PREFIX)
+    ? DraftId.make(key.slice(DRAFT_COMPOSER_PREFIX.length))
+    : null;
+
+/** Forgets a discarded draft session, so it no longer opens with its pickers. */
+export const removeDraftSession = (draftId: DraftId) =>
+  storedJson(`${DRAFT_SESSION_PREFIX}${draftId}`, DraftSessionHead).remove;

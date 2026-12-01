@@ -1,0 +1,465 @@
+import { ScopedThreadRef } from "@t3tools/contracts";
+import { Command, Component, Query, Subscription, UiSchema } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import type { ProjectIconOverride } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { msg } from "gt-i18n";
+import { ArchiveX, Trash2 } from "lucide";
+
+import { I18n } from "../../i18n/I18n.ts";
+import { sameThreadRef, threadRefOf } from "../../model.ts";
+import { messagesFor } from "../../i18n/messages.ts";
+import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
+import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
+import {
+  Alert,
+  Button,
+  Confirm,
+  LucideIcon,
+  Menu,
+  Settings,
+  Spinner,
+  VirtualList,
+} from "../../ui/index.ts";
+import { Icons } from "../Icons.ts";
+import { formatRelativeTimeLabel } from "../../lib/time.ts";
+import * as ProjectFavicons from "../../services/ProjectFavicons.ts";
+import { projectFavicon } from "./DataProjectFavicon.ts";
+import {
+  ArchiveSnapshotArgs,
+  archiveSnapshotArgs,
+  cachedArchiveSnapshot,
+  GetArchiveSnapshot,
+} from "./DataSettingsCommands.ts";
+import { SettingsSectionProps } from "./SettingsSectionProps.ts";
+
+const ThreadAction = Schema.Literals(["unarchive", "delete"]);
+type ThreadAction = typeof ThreadAction.Type;
+
+const ARCHIVE_ACTIONS = [
+  {
+    action: "unarchive",
+    label: msg("Unarchive"),
+    threadLabel: msg("Unarchive {title}"),
+    icon: ArchiveX,
+  },
+  {
+    action: "delete",
+    label: msg("Delete", { $context: "verb, deletes a thread" }),
+    threadLabel: msg("Delete {title}"),
+    icon: Trash2,
+  },
+] as const;
+
+const isThreadAction = (value: string): value is ThreadAction =>
+  value === "unarchive" || value === "delete";
+
+export const ArchivedSettingsModel = Schema.Struct({
+  archive: Schema.NullOr(SettingsDataApi.DataArchiveSnapshot),
+  error: Schema.NullOr(Schema.String),
+  /** The `threadKey`s of threads with an action in flight. */
+  pending: Schema.Array(Schema.String),
+  confirmDelete: Schema.Boolean,
+  favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
+  rowMenu: Schema.NullOr(
+    Schema.Struct({ thread: ScopedThreadRef, x: Schema.Number, y: Schema.Number }),
+  ),
+});
+export type ArchivedSettingsModel = typeof ArchivedSettingsModel.Type;
+
+export const ArchivedSettingsMessage = UiSchema.TaggedEnum({
+  SucceededFetchArchive: { archive: SettingsDataApi.DataArchiveSnapshot },
+  FailedFetchArchive: { message: Schema.String },
+  CompletedFetchFavicons: { favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)) },
+  ReceivedConfirmThreadDelete: { confirm: Schema.Boolean },
+  PressedThreadAction: { thread: ScopedThreadRef, action: ThreadAction },
+  OpenedRowMenu: { thread: ScopedThreadRef, x: Schema.Number, y: Schema.Number },
+  DismissedRowMenu: {},
+  PickedRowMenuItem: { value: Schema.String },
+  SucceededRunArchivedThreadAction: { thread: ScopedThreadRef },
+  FailedRunArchivedThreadAction: { thread: ScopedThreadRef, message: Schema.String },
+  DeclinedDelete: { thread: ScopedThreadRef },
+});
+export type ArchivedSettingsMessage = typeof ArchivedSettingsMessage.Type;
+
+class FetchArchive extends Command.Service<FetchArchive>()("settingsData/FetchArchive", {
+  args: ArchiveSnapshotArgs,
+  success: ArchivedSettingsMessage,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const context = yield* Effect.context<GetArchiveSnapshot | Query.Cache>();
+      return (args) =>
+        cachedArchiveSnapshot(args).pipe(
+          Effect.match({
+            onSuccess: (archive) => ArchivedSettingsMessage.SucceededFetchArchive({ archive }),
+            onFailure: (message) => ArchivedSettingsMessage.FailedFetchArchive({ message }),
+          }),
+          Effect.provideContext(context),
+        );
+    }),
+  );
+}
+
+class FetchFavicons extends Command.Service<FetchFavicons>()("settingsData/FetchArchiveFavicons", {
+  args: { targets: Schema.Array(ProjectFavicons.FaviconTarget) },
+  success: ArchivedSettingsMessage,
+  stream: true,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      ProjectFavicons.ProjectFavicons,
+      (favicons) =>
+        ({ targets }) =>
+          favicons
+            .stream(targets)
+            .pipe(
+              Stream.map((favicons) =>
+                ArchivedSettingsMessage.CompletedFetchFavicons({ favicons }),
+              ),
+            ),
+    ),
+  );
+}
+
+class RunArchivedThreadAction extends Command.Service<RunArchivedThreadAction>()(
+  "settingsData/RunArchivedThreadAction",
+  {
+    args: {
+      thread: ScopedThreadRef,
+      action: ThreadAction,
+      /** The delete question, already in the reader's language; null deletes without asking. */
+      confirm: Schema.NullOr(Schema.Struct({ title: Schema.String, description: Schema.String })),
+    },
+    success: ArchivedSettingsMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsDataApi.SettingsDataApi;
+      return ({ thread, action, confirm }) =>
+        Effect.gen(function* () {
+          if (confirm !== null) {
+            const confirmed = yield* Confirm.ask({ ...confirm, destructive: true });
+            if (!confirmed) return ArchivedSettingsMessage.DeclinedDelete({ thread });
+          }
+          return yield* (
+            action === "unarchive" ? api.unarchiveThread(thread) : api.deleteThread(thread)
+          ).pipe(
+            Effect.match({
+              onSuccess: () => ArchivedSettingsMessage.SucceededRunArchivedThreadAction({ thread }),
+              onFailure: (error) =>
+                ArchivedSettingsMessage.FailedRunArchivedThreadAction({
+                  thread,
+                  message: SettingsDataApi.dataErrorText(error),
+                }),
+            }),
+          );
+        });
+    }),
+  );
+}
+
+interface ArchivedGroup {
+  readonly key: string;
+  readonly title: string;
+  readonly projectIcon: ProjectIconOverride | null;
+  readonly threads: ReadonlyArray<SettingsDataApi.ArchivedThreadRow>;
+}
+
+function groupArchive(archive: SettingsDataApi.DataArchiveSnapshot): ReadonlyArray<ArchivedGroup> {
+  const byProject = new Map<string, Array<SettingsDataApi.ArchivedThreadRow>>();
+  for (const thread of archive.threads) {
+    const rows = byProject.get(thread.projectId);
+    if (rows) rows.push(thread);
+    else byProject.set(thread.projectId, [thread]);
+  }
+  return archive.projects.flatMap((project) => {
+    const threads = byProject.get(project.id);
+    if (!threads) return [];
+    return [
+      {
+        key: project.id,
+        title: project.title,
+        projectIcon: project.projectIcon,
+        threads: threads.toSorted(
+          (left, right) =>
+            right.archivedAt.localeCompare(left.archivedAt) || right.id.localeCompare(left.id),
+        ),
+      },
+    ];
+  });
+}
+
+const ESTIMATED_ROW_PX = 67;
+
+const startAction = (
+  model: ArchivedSettingsModel,
+  locale: string | undefined,
+  thread: ScopedThreadRef,
+  action: ThreadAction,
+) => {
+  const key = threadKey(thread);
+  if (model.pending.includes(key)) return null;
+  const m = messagesFor(locale);
+  const row = model.archive?.threads.find((candidate) =>
+    sameThreadRef(threadRefOf(candidate), thread),
+  );
+  if (row === undefined) return null;
+  const title = row.title;
+  const confirm =
+    action === "delete" && model.confirmDelete
+      ? {
+          title: title
+            ? m(msg('Delete thread "{title}"?', { title }))
+            : m(msg('Delete thread "this thread"?')),
+          description: m(msg("This permanently clears conversation history for this thread.")),
+        }
+      : null;
+  return {
+    model: { ...model, error: null, pending: [...model.pending, key] },
+    command: RunArchivedThreadAction.make({
+      thread,
+      action,
+      confirm,
+    }),
+  };
+};
+
+export const ArchivedSettings = Html.component({
+  name: "ArchivedSettings",
+  props: SettingsSectionProps,
+  model: ArchivedSettingsModel,
+  message: ArchivedSettingsMessage,
+  reads: { i18n: { owner: I18n, optional: true } },
+})
+  .make({
+    init: ($) =>
+      $.set({
+        archive: null,
+        error: null,
+        pending: [],
+        confirmDelete: true,
+        favicons: {},
+        rowMenu: null,
+      }).run(FetchArchive.make(archiveSnapshotArgs($.props, false))),
+    update: {
+      SucceededFetchArchive: ($, { archive }) => {
+        const step = $.evolve({ archive, error: null });
+        const targets = archive.projects
+          .filter((project) => project.projectIcon === null && !(project.id in $.model.favicons))
+          .map((project) => ({
+            id: project.id,
+            environmentId: project.environmentId,
+            cwd: project.workspaceRoot,
+          }));
+        return targets.length === 0 ? step : step.run(FetchFavicons.make({ targets }));
+      },
+      CompletedFetchFavicons: ($, { favicons }) =>
+        $.evolve({ favicons: (current) => ({ ...current, ...favicons }) }),
+      FailedFetchArchive: ($, { message }) =>
+        $.evolve({ error: messagesFor($.reads.i18n?.locale)(message) }),
+      ReceivedConfirmThreadDelete: ($, { confirm }) => $.evolve({ confirmDelete: confirm }),
+      PressedThreadAction: ($, { thread, action }) => {
+        const started = startAction($.model, $.reads.i18n?.locale, thread, action);
+        return started === null ? $.model : $.set(started.model).run(started.command);
+      },
+      OpenedRowMenu: ($, rowMenu) =>
+        $.model.pending.includes(threadKey(rowMenu.thread))
+          ? $.model
+          : $.evolve({ rowMenu: { thread: rowMenu.thread, x: rowMenu.x, y: rowMenu.y } }),
+      DismissedRowMenu: ($) => $.evolve({ rowMenu: null }),
+      PickedRowMenuItem: ($, { value }) => {
+        const menu = $.model.rowMenu;
+        const closed = { ...$.model, rowMenu: null };
+        const started =
+          menu === null || !isThreadAction(value)
+            ? null
+            : startAction(closed, $.reads.i18n?.locale, menu.thread, value);
+        return started === null ? $.set(closed) : $.set(started.model).run(started.command);
+      },
+      SucceededRunArchivedThreadAction: ($, { thread }) =>
+        $.evolve({
+          pending: (pending) => pending.filter((key) => key !== threadKey(thread)),
+          archive: (archive) =>
+            archive === null
+              ? null
+              : {
+                  ...archive,
+                  threads: archive.threads.filter(
+                    (row) => !sameThreadRef(threadRefOf(row), thread),
+                  ),
+                },
+        }).run(FetchArchive.make(archiveSnapshotArgs($.props, true))),
+      FailedRunArchivedThreadAction: ($, { thread, message }) =>
+        $.evolve({
+          pending: (pending) => pending.filter((key) => key !== threadKey(thread)),
+          error: messagesFor($.reads.i18n?.locale)(message),
+        }),
+      DeclinedDelete: ($, { thread }) =>
+        $.evolve({ pending: (pending) => pending.filter((key) => key !== threadKey(thread)) }),
+    },
+    subscriptions: () => [
+      Subscription.make(
+        "confirm-thread-delete",
+        Stream.unwrap(
+          Effect.map(SettingsCoreApi.SettingsCoreApi, (core) =>
+            core.clientSettings.pipe(
+              Stream.map((settings) =>
+                ArchivedSettingsMessage.ReceivedConfirmThreadDelete({
+                  confirm: settings.confirmThreadDelete,
+                }),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ],
+    view: (h, model) => {
+      const m = messagesFor(h.reads.i18n?.locale);
+      const now = Date.now();
+      const archive = model.archive;
+      const groups = archive ? groupArchive(archive) : [];
+      const relative = (iso: string) => formatRelativeTimeLabel(iso, now, m);
+
+      const row = (thread: SettingsDataApi.ArchivedThreadRow) => {
+        const ref = threadRefOf(thread);
+        const busy = model.pending.includes(threadKey(ref));
+        return Settings.Row(h, {
+          title: thread.title,
+          description: m(
+            msg("Archived {archived} · Created {created}", {
+              archived: relative(thread.archivedAt),
+              created: relative(thread.createdAt),
+            }),
+          ),
+          control: h.div.class("flex shrink-0 items-center gap-2").children(
+            ARCHIVE_ACTIONS.map(({ action, label, threadLabel, icon }) =>
+              Button(h, {
+                variant: action === "delete" ? "destructive-outline" : "outline",
+                size: "icon-sm",
+                disabled: busy,
+                onPress: ArchivedSettingsMessage.PressedThreadAction({ thread: ref, action }),
+              })
+                .key(action)
+                .attr("aria-label", m(threadLabel, { title: thread.title }))
+                .attr("title", m(label))
+                .children(LucideIcon(h, icon, { size: 14 })),
+            ),
+          ),
+        }).on(
+          "contextmenu",
+          ({ x, y }) => ArchivedSettingsMessage.OpenedRowMenu({ thread: ref, x, y }),
+          { preventDefault: true },
+        );
+      };
+
+      // Thousands of archived threads would mount at once, so each project's rows render only
+      // near the visible part of the settings scroller.
+      const rows = (group: ArchivedGroup) =>
+        VirtualList.Root(h, {
+          key: `rows:${group.key}`,
+          props: {
+            keys: group.threads.map((thread) => thread.id),
+            itemSize: ESTIMATED_ROW_PX,
+            initialCount: 12,
+            overscan: 6,
+            scrollContainer: "nearest",
+          },
+          view: (list) =>
+            VirtualList.List(h, list)
+              .class("*:not-first:border-t *:not-first:border-border/50")
+              .children(
+                list.items.map((index) => {
+                  const thread = group.threads[index]!;
+                  return VirtualList.Item(h, list, { index, key: thread.id }).children(row(thread));
+                }),
+              ),
+        });
+
+      return Settings.Page(h).children(
+        model.error && archive !== null
+          ? Alert(h, { variant: "error" }).children(model.error)
+          : null,
+        groups.length === 0
+          ? Settings.Section(h, {
+              title: m(msg("Archived threads")),
+              ...(archive === null && model.error === null ? {} : { id: "archive" }),
+              children: [
+                Settings.Row(h, {
+                  title: h.span
+                    .class("inline-flex items-center gap-2")
+                    .children(
+                      archive === null && model.error === null
+                        ? Spinner(h, { resolve: m }).class("text-muted-foreground")
+                        : h.span.class("text-muted-foreground").children(Icons.archive(h, 14)),
+                      archive === null && model.error === null
+                        ? m(msg("Loading archived threads"))
+                        : model.error
+                          ? m(msg("Could not load archived threads"))
+                          : m(msg("No archived threads")),
+                    ),
+                  description:
+                    archive === null && model.error === null
+                      ? m(msg("Checking connected environments."))
+                      : (model.error ?? m(msg("Archived threads will appear here."))),
+                }),
+              ],
+            })
+          : groups.map((group, index) =>
+              h.div.key(group.key).children(
+                Settings.Section(h, {
+                  title: group.title,
+                  icon: projectFavicon(
+                    h,
+                    { id: group.key, title: group.title, projectIcon: group.projectIcon },
+                    model.favicons,
+                    16,
+                  ),
+                  ...(index === 0 ? { id: "archive" } : {}),
+                  children: [rows(group)],
+                }),
+              ),
+            ),
+        model.rowMenu !== null
+          ? Menu.Root(h, {
+              key: `row-menu:${threadKey(model.rowMenu.thread)}`,
+              props: {
+                open: true,
+                items: ARCHIVE_ACTIONS.map(({ action, label }) => ({
+                  value: action,
+                  label: m(label),
+                })),
+                anchor: { x: model.rowMenu.x, y: model.rowMenu.y, width: 0, height: 0 },
+                side: "bottom",
+                align: "start",
+              },
+              onEmit: Menu.events(h, {
+                onClose: () => ArchivedSettingsMessage.DismissedRowMenu(),
+                onPick: (value) => ArchivedSettingsMessage.PickedRowMenuItem({ value }),
+              }),
+              view: (menu) =>
+                Menu.Popup(h, menu).children(
+                  ARCHIVE_ACTIONS.map(({ action, label }) =>
+                    Menu.Item(h, menu, {
+                      value: action,
+                      variant: action === "delete" ? "destructive" : "default",
+                    }).children(m(label)),
+                  ),
+                ),
+            })
+          : null,
+      );
+    },
+  })
+  .pipe(
+    Component.provide(FetchArchive.layer),
+    Component.provide(GetArchiveSnapshot.layer),
+    Component.provide(FetchFavicons.layer),
+    Component.provide(RunArchivedThreadAction.layer),
+  );

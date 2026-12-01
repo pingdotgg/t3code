@@ -1,0 +1,1581 @@
+import { Command, Component, Query, UiSchema } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
+import {
+  IssueCandidates,
+  IssueComment,
+  IssueDetail,
+  EnvironmentId,
+  IssueListEntry,
+  IssueReactionContent,
+  type IssueEvent,
+  IssueTrackerKind,
+  ScopedProjectRef,
+  ScopedThreadRef,
+  ThreadIssueKey,
+  threadIssueKeysEqual,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+import * as Schema from "effect/Schema";
+
+import { I18n } from "../../i18n/I18n.ts";
+import { messagesFor } from "../../i18n/messages.ts";
+import { MountWordsMarkdown } from "../../lib/wordsMarkdown.ts";
+import * as SourceControlApi from "../../services/SourceControlApi.ts";
+import type { View } from "@effect/ui";
+import {
+  ArrowUp,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  MessageSquare,
+  Pencil,
+  RefreshCw,
+  Link2,
+  Tag,
+  UserPlus,
+  Users,
+  X,
+} from "lucide";
+import {
+  Alert,
+  Badge,
+  Button,
+  Dialog,
+  Empty,
+  Input,
+  LucideIcon,
+  Menu,
+  PlainButton,
+  Popover,
+  SearchInput,
+  Spinner,
+  Textarea,
+  Tooltip,
+  type LucideIconNode,
+} from "../../ui/index.ts";
+import { Icons } from "../Icons.ts";
+import {
+  ActorLabel,
+  CopyToClipboard,
+  IssueStateGlyph,
+  LabelChip,
+  META_LINE_CLASS,
+  MetaDot,
+  MUTED,
+  PICKER_ROW_CLASS,
+  PullRequestStateGlyph,
+  ReactionBar,
+} from "../pullRequest/presentation.ts";
+import { IssueDetailGhost } from "./IssueDetailGhost.ts";
+import { IssueRefArgs, toIssueRef, toIssueScopeRef } from "./issueRef.ts";
+import { formatRelativeTimeLabel } from "../../lib/time.ts";
+
+const BODY_SUBJECT = "__body__";
+
+export const IssueDetailPanelProps = Schema.Struct({
+  reference: IssueRefArgs,
+  theme: Schema.Literals(["dark", "light"]),
+  /** The list row, which the panel shows while its detail loads. */
+  seed: Schema.optional(Schema.NullOr(IssueListEntry)),
+});
+export type IssueDetailPanelProps = typeof IssueDetailPanelProps.Type;
+
+const IssueWrite = UiSchema.TaggedEnum({
+  SetState: { state: Schema.String },
+  Comment: { body: Schema.String },
+  Reaction: {
+    subjectId: Schema.NullOr(Schema.String),
+    content: IssueReactionContent,
+    reacted: Schema.Boolean,
+  },
+  Update: {
+    title: Schema.NullOr(Schema.String),
+    body: Schema.NullOr(Schema.String),
+    labels: Schema.NullOr(Schema.Array(Schema.String)),
+    assignees: Schema.NullOr(Schema.Array(Schema.String)),
+  },
+});
+type IssueWrite = typeof IssueWrite.Type;
+
+const LinkedThreads = Schema.Array(SourceControlApi.LinkedIssueThread);
+
+const ThreadCandidate = Schema.Struct({
+  id: ThreadId,
+  environmentId: EnvironmentId,
+  title: Schema.String,
+  projectTitle: Schema.String,
+  updatedAt: Schema.Number,
+  issues: Schema.Array(ThreadIssueKey),
+});
+
+/** apps/web's IssueThreadLinks picker: the environment's threads, searched by title or project. */
+const ThreadPicker = Schema.Struct({
+  query: Schema.String,
+  candidates: Schema.NullOr(Schema.Array(ThreadCandidate)),
+  linking: Schema.Boolean,
+});
+
+export const IssueDetailPanelModel = Schema.Struct({
+  threadPicker: Schema.NullOr(ThreadPicker),
+  loading: Schema.Boolean,
+  refreshing: Schema.Boolean,
+  error: Schema.NullOr(Schema.String),
+  detail: Schema.NullOr(IssueDetail),
+  olderComments: Schema.Array(IssueComment),
+  olderCursor: Schema.NullOr(Schema.String),
+  loadingOlder: Schema.Boolean,
+  linkedThreads: LinkedThreads,
+  notice: Schema.NullOr(Schema.String),
+  writeError: Schema.NullOr(Schema.String),
+  pending: Schema.NullOr(Schema.String),
+  editingTitle: Schema.NullOr(Schema.String),
+  editingBody: Schema.NullOr(Schema.String),
+  commentDraft: Schema.String,
+  picker: Schema.NullOr(Schema.Literals(["labels", "assignees"])),
+  pickerQuery: Schema.String,
+  pickerError: Schema.NullOr(Schema.String),
+  candidates: Schema.NullOr(IssueCandidates),
+  reactionPickerFor: Schema.NullOr(Schema.String),
+  stateMenuOpen: Schema.Boolean,
+  collapsedSections: Schema.Array(Schema.String),
+});
+export type IssueDetailPanelModel = typeof IssueDetailPanelModel.Type;
+
+export const IssueDetailPanelMessage = UiSchema.TaggedEnum({
+  SucceededLoadIssue: { detail: IssueDetail, linkedThreads: LinkedThreads },
+  FailedLoadIssue: { message: Schema.String },
+  SucceededLoadOlderComments: {
+    comments: Schema.Array(IssueComment),
+    nextCursor: Schema.NullOr(Schema.String),
+  },
+  FailedLoadOlderComments: { message: Schema.String },
+  SucceededWriteIssue: { write: IssueWrite },
+  FailedWriteIssue: { write: IssueWrite, message: Schema.String },
+  SucceededLoadCandidates: { candidates: IssueCandidates },
+  FailedLoadCandidates: { message: Schema.String },
+  PressedRefresh: {},
+  PressedRetry: {},
+  PressedLoadOlder: {},
+  DismissedNotice: {},
+  SelectedIssueState: { state: Schema.String },
+  PressedLinkToThread: {},
+  ClosedThreadPicker: {},
+  UpdatedThreadQuery: { value: Schema.String },
+  SucceededLoadThreadCandidates: { candidates: Schema.Array(ThreadCandidate) },
+  PickedThread: { threadId: ThreadId },
+  SucceededLinkThread: {},
+  FailedLinkThread: { message: Schema.String },
+  PressedEditTitle: {},
+  UpdatedTitleDraft: { value: Schema.String },
+  PressedSaveTitle: {},
+  PressedCancelTitle: {},
+  PressedEditBody: {},
+  UpdatedBodyDraft: { value: Schema.String },
+  PressedSaveBody: {},
+  PressedCancelBody: {},
+  UpdatedCommentDraft: { value: Schema.String },
+  PressedSubmitComment: {},
+  PressedOpenPicker: { picker: Schema.Literals(["labels", "assignees"]) },
+  ClosedPicker: {},
+  PressedLinkedThreads: {},
+  UpdatedPickerQuery: { value: Schema.String },
+  PressedToggleLabel: { name: Schema.String },
+  PressedToggleAssignee: { login: Schema.String },
+  ToggledReactionPicker: { subject: Schema.String },
+  PressedToggleReaction: {
+    subject: Schema.String,
+    content: IssueReactionContent,
+    reacted: Schema.Boolean,
+  },
+  PressedCopy: { text: Schema.String, label: Schema.String },
+  SucceededCopy: { label: Schema.String, copied: Schema.Boolean },
+  RequestedOpenStateMenu: {},
+  RequestedCloseStateMenu: {},
+  ToggledSection: { id: Schema.String },
+});
+export type IssueDetailPanelMessage = typeof IssueDetailPanelMessage.Type;
+
+/** The threads the palette lists for the issue, as apps/web hands them over. */
+export const PaletteLinkedThreads = Schema.Array(
+  Schema.Struct({ thread: ScopedThreadRef, title: Schema.String, archived: Schema.Boolean }),
+);
+
+export const IssueDetailPanelEvents = UiSchema.TaggedEnum({
+  RequestedOpenThread: { thread: ScopedThreadRef },
+  /** apps/web opens the command palette on the issue's URL to list the threads that link it. */
+  RequestedOpenCommandPalette: { query: Schema.String, linkedThreads: PaletteLinkedThreads },
+  Changed: {
+    stateName: Schema.String,
+    stateCategory: Schema.Literals(["open", "closed"]),
+    title: Schema.String,
+    commentCount: Schema.Number,
+  },
+});
+export type IssueDetailPanelEvents = typeof IssueDetailPanelEvents.Type;
+
+/** apps/web's issue detail read: a reopened issue paints from it within 30 seconds. */
+class GetIssue extends Query.Service<GetIssue>()("issues/GetIssue", {
+  args: { reference: IssueRefArgs },
+  success: IssueDetail,
+  error: SourceControlApi.SourceControlError,
+  staleTime: "30 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      return ({ reference }) => api.issueDetail(toIssueRef(reference));
+    }),
+  );
+}
+
+class LoadIssue extends Command.Service<LoadIssue>()("issues/LoadIssue", {
+  /** `fresh` reads past the client cache: after a write or Refresh, its copy is behind. */
+  args: { reference: IssueRefArgs, fresh: Schema.Boolean },
+  success: IssueDetailPanelMessage,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      const context = yield* Effect.context<GetIssue>();
+      return ({ reference, fresh }) =>
+        Effect.all(
+          [
+            fresh
+              ? GetIssue.invalidate({ reference }).pipe(Effect.andThen(GetIssue.get({ reference })))
+              : GetIssue.get({ reference }),
+            api
+              .issueLinkedThreads({
+                tracker: reference.tracker,
+                host: reference.host,
+                scope: reference.scope,
+                key: reference.key,
+              })
+              .pipe(Effect.orElseSucceed(() => ({ threads: [] }))),
+          ],
+          { concurrency: "unbounded" },
+        ).pipe(
+          Effect.provide(context),
+          Effect.match({
+            onSuccess: ([detail, linked]) =>
+              IssueDetailPanelMessage.SucceededLoadIssue({ detail, linkedThreads: linked.threads }),
+            onFailure: (error) =>
+              IssueDetailPanelMessage.FailedLoadIssue({
+                message: SourceControlApi.describeSourceControlError(error),
+              }),
+          }),
+        );
+    }),
+  ).pipe(Layer.provide(GetIssue.layer));
+}
+
+class LoadThreadCandidates extends Command.Service<LoadThreadCandidates>()(
+  "issues/LoadThreadCandidates",
+  { args: ScopedProjectRef.fields, success: IssueDetailPanelMessage },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SourceControlApi.SourceControlApi,
+      (api) => (project) =>
+        api.threadLinkCandidates(project).pipe(
+          Effect.orElseSucceed(() => []),
+          Effect.map((candidates) =>
+            IssueDetailPanelMessage.SucceededLoadThreadCandidates({ candidates }),
+          ),
+        ),
+    ),
+  );
+}
+
+class LinkIssueToThread extends Command.Service<LinkIssueToThread>()("issues/LinkIssueToThread", {
+  args: {
+    ...ScopedProjectRef.fields,
+    threadId: ThreadId,
+    tracker: IssueTrackerKind,
+    host: Schema.String,
+    scope: Schema.String,
+    key: Schema.String,
+    url: Schema.String,
+    displayKey: Schema.String,
+    title: Schema.String,
+  },
+  success: IssueDetailPanelMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SourceControlApi.SourceControlApi,
+      (api) => (input) =>
+        api.linkIssueToThread(input).pipe(
+          Effect.match({
+            onSuccess: () => IssueDetailPanelMessage.SucceededLinkThread(),
+            onFailure: (error) =>
+              IssueDetailPanelMessage.FailedLinkThread({
+                message: SourceControlApi.describeSourceControlError(error),
+              }),
+          }),
+        ),
+    ),
+  );
+}
+
+class LoadOlderComments extends Command.Service<LoadOlderComments>()("issues/LoadOlderComments", {
+  args: { reference: IssueRefArgs, cursor: Schema.String },
+  success: IssueDetailPanelMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      return ({ reference, cursor }) =>
+        api.issueComments({ ...toIssueRef(reference), cursor }).pipe(
+          Effect.match({
+            onSuccess: (page) =>
+              IssueDetailPanelMessage.SucceededLoadOlderComments({
+                comments: page.comments,
+                nextCursor: page.nextCursor,
+              }),
+            onFailure: (error) =>
+              IssueDetailPanelMessage.FailedLoadOlderComments({
+                message: SourceControlApi.describeSourceControlError(error),
+              }),
+          }),
+        );
+    }),
+  );
+}
+
+function writeNotice(write: IssueWrite, m: MFunctionType): string {
+  switch (write._tag) {
+    case "SetState":
+      return m(msg("Moved to {state}", { state: write.state }));
+    case "Comment":
+      return m(msg("Comment posted"));
+    case "Reaction":
+      return write.reacted ? m(msg("Reaction added")) : m(msg("Reaction removed"));
+    case "Update":
+      return write.title !== null
+        ? m(msg("Title saved"))
+        : write.body !== null
+          ? m(msg("Description saved"))
+          : write.labels !== null
+            ? m(msg("Labels updated"))
+            : m(msg("Assignees updated"));
+  }
+}
+
+function writeFailure(write: IssueWrite, detail: string, m: MFunctionType): string {
+  const title = (() => {
+    switch (write._tag) {
+      case "SetState":
+        return m(msg("The state could not be changed"));
+      case "Comment":
+        return m(msg("The comment could not be posted"));
+      case "Reaction":
+        return m(msg("The reaction could not be changed"));
+      case "Update":
+        return write.labels !== null
+          ? m(msg("Could not change labels"))
+          : write.assignees !== null
+            ? m(msg("Could not change assignees"))
+            : m(msg("The issue could not be updated"));
+    }
+  })();
+  return m(msg("{title}. {detail}", { title, detail }));
+}
+
+class WriteIssue extends Command.Service<WriteIssue>()("issues/WriteIssue", {
+  args: { reference: IssueRefArgs, write: IssueWrite },
+  success: IssueDetailPanelMessage,
+  mode: "queue",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      return ({ reference, write }) => {
+        const ref = toIssueRef(reference);
+        const run = ((): Effect.Effect<void, SourceControlApi.SourceControlError> => {
+          switch (write._tag) {
+            case "SetState":
+              return api.setIssueState({ ...ref, state: write.state });
+            case "Comment":
+              return api.commentOnIssue({ ...ref, body: write.body });
+            case "Reaction":
+              return api.reactToIssue({
+                ...ref,
+                ...(write.subjectId === null ? {} : { subjectId: write.subjectId }),
+                content: write.content,
+                reacted: write.reacted,
+              });
+            case "Update":
+              return api.updateIssue({
+                ...ref,
+                ...(write.title === null ? {} : { title: write.title }),
+                ...(write.body === null ? {} : { body: write.body }),
+                ...(write.labels === null ? {} : { labels: write.labels }),
+                ...(write.assignees === null ? {} : { assignees: write.assignees }),
+              });
+          }
+        })();
+        return run.pipe(
+          Effect.match({
+            onSuccess: () => IssueDetailPanelMessage.SucceededWriteIssue({ write }),
+            onFailure: (error) =>
+              IssueDetailPanelMessage.FailedWriteIssue({
+                write,
+                message: SourceControlApi.describeSourceControlError(error),
+              }),
+          }),
+        );
+      };
+    }),
+  );
+}
+
+class LoadIssueCandidates extends Command.Service<LoadIssueCandidates>()(
+  "issues/LoadIssueCandidates",
+  {
+    args: { reference: IssueRefArgs },
+    success: IssueDetailPanelMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      return ({ reference }) =>
+        api.issueCandidates(toIssueScopeRef(reference)).pipe(
+          Effect.match({
+            onSuccess: (candidates) =>
+              IssueDetailPanelMessage.SucceededLoadCandidates({ candidates }),
+            onFailure: (error) =>
+              IssueDetailPanelMessage.FailedLoadCandidates({
+                message: SourceControlApi.describeSourceControlError(error),
+              }),
+          }),
+        );
+    }),
+  );
+}
+
+function Markdown<M>(
+  h: Html.H<M>,
+  input: { readonly key: string; readonly markdown: string; readonly theme: "dark" | "light" },
+) {
+  return h.div
+    .key(`${input.key}:${input.theme}`)
+    .class("t3-words-markdown t3-chat-markdown w-full min-w-0 [word-break:break-word]")
+    .onMount(MountWordsMarkdown({ markdown: input.markdown, theme: input.theme }))
+    .children(input.markdown);
+}
+
+// apps/web's ComposerSurface Shell and Host: the chat composer's glass card, outline included.
+const COMPOSER_SHELL_CLASS = [
+  "pointer-events-auto @container/composer-surface group/composer-surface relative isolate mx-auto w-full",
+  "[--chat-composer-glass-surface:var(--card)] [--chat-composer-outline:rgb(0_0_0/8%)]",
+  "dark:[--chat-composer-glass-surface:var(--surface-raised)] dark:[--chat-composer-highlight:rgb(255_255_255/3%)] dark:[--chat-composer-outline:color-mix(in_srgb,var(--color-white)_5%,transparent)]",
+  "[html[data-theme-id]_&]:[--chat-composer-glass-surface:var(--app-theme-surface-raised)] [html[data-theme-id]_&]:[--chat-composer-outline:var(--app-theme-toolbar-border)]",
+  "before:pointer-events-none before:absolute before:inset-0 before:z-0 before:rounded-2xl before:bg-(--chat-composer-glass-surface)/(--glass-opacity) before:backdrop-blur-(--glass-blur) before:backdrop-saturate-(--glass-saturation)",
+  "not-supports-[((backdrop-filter:blur(1px))_or_(-webkit-backdrop-filter:blur(1px)))]:before:bg-(--chat-composer-glass-surface)",
+].join(" ");
+const COMPOSER_HOST_CLASS = [
+  "relative z-10 flex w-full flex-col rounded-2xl shadow-composer after:z-1 dark:shadow-none",
+  "after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-(--chat-composer-outline) dark:after:inset-shadow-2xs dark:after:inset-shadow-(color:--chat-composer-highlight)",
+].join(" ");
+
+type ActivityEntry =
+  | { readonly kind: "comment"; readonly at: string; readonly comment: IssueComment }
+  | { readonly kind: "event"; readonly at: string; readonly event: IssueEvent };
+
+/** apps/web's ThreadLinkPicker in a dialog: unarchived threads, newest first, by title or project. */
+function ThreadPickerDialog(
+  h: Html.H<IssueDetailPanelMessage>,
+  picker: typeof ThreadPicker.Type,
+  issueKey: ThreadIssueKey,
+  m: MFunctionType,
+) {
+  const query = picker.query.trim().toLocaleLowerCase();
+  const candidates = (picker.candidates ?? []).filter((thread) =>
+    `${thread.title} ${thread.projectTitle}`.toLocaleLowerCase().includes(query),
+  );
+  return Dialog.Root(h, {
+    key: "thread-picker",
+    props: { open: true },
+    onEmit: Dialog.events(h, { onClose: () => IssueDetailPanelMessage.ClosedThreadPicker() }),
+    view: (dialog) =>
+      Dialog.Content(h, dialog, {
+        size: "md",
+        resolve: m,
+        children: [
+          Dialog.Title(h, dialog)
+            .class("sr-only")
+            .children(m(msg("Link issue to a thread"))),
+          h.div
+            .attr("aria-label", m(msg("Choose a thread")))
+            .class("flex min-h-0 flex-col")
+            .children(
+              h.div.class("px-2 py-1.5").children(
+                SearchInput(h, {
+                  label: m(msg("Choose a thread")),
+                  placeholder: m(msg("Search threads or projects...")),
+                  value: picker.query,
+                  disabled: picker.linking,
+                  onUpdate: (value) => IssueDetailPanelMessage.UpdatedThreadQuery({ value }),
+                }),
+              ),
+              h.div.class("max-h-80 overflow-y-auto p-2").children(
+                picker.candidates === null
+                  ? h.div.class("flex justify-center px-3 py-6").children(Spinner(h))
+                  : candidates.length === 0
+                    ? h.div
+                        .class("px-3 py-6 text-center text-sm text-muted-foreground")
+                        .children(m(msg("No active threads found.")))
+                    : candidates.map((thread) => {
+                        const linked = thread.issues.some((existing) =>
+                          threadIssueKeysEqual(existing, issueKey),
+                        );
+                        const disabled = picker.linking || linked;
+                        return PlainButton(h, {
+                          onPress: disabled
+                            ? undefined
+                            : IssueDetailPanelMessage.PickedThread({ threadId: thread.id }),
+                        })
+                          .attr("disabled", disabled ? "" : undefined)
+                          .key(thread.id)
+                          .class(
+                            "flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-accent focus-visible:bg-accent disabled:pointer-events-none disabled:opacity-64",
+                          )
+                          .children(
+                            LucideIcon(h, MessageSquare, { size: 16 }),
+                            h.span
+                              .class("flex min-w-0 flex-1 flex-col")
+                              .children(
+                                h.span
+                                  .class("truncate")
+                                  .children(thread.title || m(msg("Untitled thread"))),
+                                h.span
+                                  .class("truncate text-xs text-muted-foreground")
+                                  .children(thread.projectTitle),
+                              ),
+                            linked
+                              ? [
+                                  LucideIcon(h, Check, { size: 14 }),
+                                  h.span
+                                    .class("text-xs text-muted-foreground")
+                                    .children(m(msg("Linked", { $context: "thread is linked" }))),
+                                ]
+                              : null,
+                          );
+                      }),
+              ),
+            ),
+        ],
+      }),
+  });
+}
+
+export const IssueDetailPanel = Html.component({
+  name: "IssueDetailPanel",
+  props: IssueDetailPanelProps,
+  model: IssueDetailPanelModel,
+  message: IssueDetailPanelMessage,
+  events: IssueDetailPanelEvents,
+  reads: { i18n: { owner: I18n, optional: true } },
+})
+  .make({
+    init: ($) =>
+      $.set({
+        loading: true,
+        refreshing: false,
+        error: null,
+        detail: null,
+        olderComments: [],
+        olderCursor: null,
+        loadingOlder: false,
+        linkedThreads: [],
+        notice: null,
+        writeError: null,
+        pending: null,
+        editingTitle: null,
+        editingBody: null,
+        commentDraft: "",
+        picker: null,
+        pickerQuery: "",
+        pickerError: null,
+        candidates: null,
+        reactionPickerFor: null,
+        stateMenuOpen: false,
+        collapsedSections: [],
+        threadPicker: null,
+      }).run(LoadIssue.make({ reference: $.props.reference, fresh: false })),
+    update: {
+      ToggledReactionPicker: ($, { subject }) =>
+        $.evolve({ reactionPickerFor: (open) => (open === subject ? null : subject) }),
+      PressedToggleReaction: ($, { subject, content, reacted }) =>
+        $.run(
+          WriteIssue.make({
+            reference: $.props.reference,
+            write: IssueWrite.Reaction({
+              subjectId: subject === BODY_SUBJECT ? null : subject,
+              content,
+              reacted,
+            }),
+          }),
+        ),
+      PressedCopy: ($, { text, label }) =>
+        $.run(
+          CopyToClipboard.make({ text, label }).pipe(
+            Command.map((result) => IssueDetailPanelMessage.SucceededCopy(result)),
+          ),
+        ),
+      SucceededCopy: ($, { label, copied }) =>
+        $.evolve(
+          copied
+            ? {
+                notice: messagesFor($.reads.i18n?.locale)(msg("{label} copied", { label })),
+                writeError: null,
+              }
+            : {
+                writeError: messagesFor($.reads.i18n?.locale)(
+                  msg("The clipboard is not available here."),
+                ),
+                notice: null,
+              },
+        ),
+      SucceededLoadIssue: ($, { detail, linkedThreads }) =>
+        $.evolve({
+          loading: false,
+          refreshing: false,
+          error: null,
+          detail,
+          linkedThreads,
+          olderComments: [],
+          olderCursor: detail.commentsCursor,
+        }).emit(
+          IssueDetailPanelEvents.Changed({
+            stateName: detail.state.name,
+            stateCategory: detail.state.category,
+            title: detail.title,
+            commentCount: detail.commentCount,
+          }),
+        ),
+      FailedLoadIssue: ($, { message }) =>
+        $.evolve({ loading: false, refreshing: false, error: message }),
+      SucceededLoadOlderComments: ($, { comments, nextCursor }) =>
+        $.evolve({
+          loadingOlder: false,
+          olderComments: (older) => [...comments, ...older],
+          olderCursor: nextCursor,
+        }),
+      FailedLoadOlderComments: ($, { message }) =>
+        $.evolve({
+          loadingOlder: false,
+          writeError: messagesFor($.reads.i18n?.locale)(
+            msg("Older comments could not be read. {detail}", { detail: message }),
+          ),
+        }),
+      SucceededWriteIssue: ($, { write }) =>
+        $.evolve({
+          reactionPickerFor: null,
+          pending: null,
+          notice: writeNotice(write, messagesFor($.reads.i18n?.locale)),
+          writeError: null,
+          ...(write._tag === "Comment" ? { commentDraft: "" } : {}),
+          ...(write._tag === "Update" && write.title !== null ? { editingTitle: null } : {}),
+          ...(write._tag === "Update" && write.body !== null ? { editingBody: null } : {}),
+        }).run(LoadIssue.make({ reference: $.props.reference, fresh: true })),
+      FailedWriteIssue: ($, { write, message }) =>
+        $.evolve({
+          pending: null,
+          writeError: writeFailure(write, message, messagesFor($.reads.i18n?.locale)),
+          notice: null,
+        }),
+      SucceededLoadCandidates: ($, { candidates }) => $.evolve({ candidates, pickerError: null }),
+      FailedLoadCandidates: ($, { message }) => $.evolve({ pickerError: message }),
+      PressedRefresh: ($) =>
+        $.evolve({ refreshing: true, notice: null, writeError: null }).run(
+          LoadIssue.make({ reference: $.props.reference, fresh: true }),
+        ),
+      PressedRetry: ($) =>
+        $.evolve({ loading: true, error: null }).run(
+          LoadIssue.make({ reference: $.props.reference, fresh: true }),
+        ),
+      PressedLoadOlder: ($) =>
+        $.model.olderCursor === null || $.model.loadingOlder
+          ? $
+          : $.evolve({ loadingOlder: true }).run(
+              LoadOlderComments.make({
+                reference: $.props.reference,
+                cursor: $.model.olderCursor,
+              }),
+            ),
+      DismissedNotice: ($) => $.evolve({ notice: null, writeError: null }),
+      RequestedOpenStateMenu: ($) => $.evolve({ stateMenuOpen: true }),
+      RequestedCloseStateMenu: ($) => $.evolve({ stateMenuOpen: false }),
+      ToggledSection: ($, { id }) =>
+        $.evolve({
+          collapsedSections: (ids) =>
+            ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id],
+        }),
+      SelectedIssueState: ($, { state }) => {
+        const detail = $.model.detail;
+        if (!detail || state === detail.state.name || $.model.pending !== null) return $;
+        return $.evolve({
+          pending: "state",
+          notice: null,
+          writeError: null,
+          stateMenuOpen: false,
+        }).run(
+          WriteIssue.make({ reference: $.props.reference, write: IssueWrite.SetState({ state }) }),
+        );
+      },
+      PressedLinkToThread: ($) =>
+        $.evolve({ threadPicker: { query: "", candidates: null, linking: false } }).run(
+          LoadThreadCandidates.make({
+            environmentId: $.props.reference.environmentId,
+            projectId: $.props.reference.projectId,
+          }),
+        ),
+      ClosedThreadPicker: ($) => $.evolve({ threadPicker: null }),
+      UpdatedThreadQuery: ($, { value }) =>
+        $.evolve({
+          threadPicker: (picker) => (picker === null ? null : { ...picker, query: value }),
+        }),
+      SucceededLoadThreadCandidates: ($, { candidates }) =>
+        $.evolve({
+          threadPicker: (picker) => (picker === null ? null : { ...picker, candidates }),
+        }),
+      PickedThread: ($, { threadId }) => {
+        const detail = $.model.detail;
+        const picker = $.model.threadPicker;
+        if (detail === null || picker === null || picker.linking) return $;
+        const { reference } = $.props;
+        return $.evolve({ threadPicker: { ...picker, linking: true } }).run(
+          LinkIssueToThread.make({
+            threadId,
+            environmentId: reference.environmentId,
+            projectId: reference.projectId,
+            tracker: reference.tracker,
+            host: reference.host || detail.host,
+            scope: reference.scope,
+            key: reference.key,
+            url: detail.url,
+            displayKey: detail.displayKey,
+            title: detail.title,
+          }),
+        );
+      },
+      SucceededLinkThread: ($) =>
+        $.evolve({ threadPicker: null }).run(
+          LoadIssue.make({ reference: $.props.reference, fresh: false }),
+        ),
+      FailedLinkThread: ($, { message }) =>
+        $.evolve({
+          threadPicker: (picker) => (picker === null ? null : { ...picker, linking: false }),
+          writeError: messagesFor($.reads.i18n?.locale)(
+            msg("Could not link the issue. {detail}", { detail: message }),
+          ),
+        }),
+      PressedEditTitle: ($) => $.evolve({ editingTitle: $.model.detail?.title ?? "" }),
+      UpdatedTitleDraft: ($, { value }) => $.evolve({ editingTitle: value }),
+      PressedSaveTitle: ($) => {
+        const title = $.model.editingTitle?.trim() ?? "";
+        if (title.length === 0 || $.model.pending !== null) return $;
+        return $.evolve({ pending: "title" }).run(
+          WriteIssue.make({
+            reference: $.props.reference,
+            write: IssueWrite.Update({ title, body: null, labels: null, assignees: null }),
+          }),
+        );
+      },
+      PressedCancelTitle: ($) => $.evolve({ editingTitle: null }),
+      PressedEditBody: ($) => $.evolve({ editingBody: $.model.detail?.body ?? "" }),
+      UpdatedBodyDraft: ($, { value }) => $.evolve({ editingBody: value }),
+      PressedSaveBody: ($) => {
+        if ($.model.editingBody === null || $.model.pending !== null) return $;
+        return $.evolve({ pending: "body" }).run(
+          WriteIssue.make({
+            reference: $.props.reference,
+            write: IssueWrite.Update({
+              title: null,
+              body: $.model.editingBody,
+              labels: null,
+              assignees: null,
+            }),
+          }),
+        );
+      },
+      PressedCancelBody: ($) => $.evolve({ editingBody: null }),
+      UpdatedCommentDraft: ($, { value }) => $.evolve({ commentDraft: value }),
+      PressedSubmitComment: ($) => {
+        if ($.model.commentDraft.trim().length === 0 || $.model.pending !== null) return $;
+        return $.evolve({ pending: "comment", notice: null, writeError: null }).run(
+          WriteIssue.make({
+            reference: $.props.reference,
+            write: IssueWrite.Comment({ body: $.model.commentDraft }),
+          }),
+        );
+      },
+      ClosedPicker: ($) => $.evolve({ picker: null }),
+      PressedLinkedThreads: ($) =>
+        $.model.detail === null
+          ? $
+          : $.emit(
+              IssueDetailPanelEvents.RequestedOpenCommandPalette({
+                query: $.model.detail.url,
+                linkedThreads: $.model.linkedThreads.map((thread) => ({
+                  thread: { environmentId: thread.environmentId, threadId: thread.id },
+                  title: thread.title,
+                  archived: thread.archivedAt !== null,
+                })),
+              }),
+            ),
+      PressedOpenPicker: ($, { picker }) =>
+        $.model.picker === picker
+          ? $
+          : $.evolve({ picker, pickerQuery: "", pickerError: null }).run(
+              LoadIssueCandidates.make({ reference: $.props.reference }),
+            ),
+      UpdatedPickerQuery: ($, { value }) => $.evolve({ pickerQuery: value }),
+      PressedToggleLabel: ($, { name }) => {
+        const detail = $.model.detail;
+        if (!detail) return $;
+        const names = detail.labels.map((label) => label.name);
+        const labels = names.includes(name) ? names.filter((n) => n !== name) : [...names, name];
+        return $.run(
+          WriteIssue.make({
+            reference: $.props.reference,
+            write: IssueWrite.Update({ title: null, body: null, labels, assignees: null }),
+          }),
+        );
+      },
+      PressedToggleAssignee: ($, { login }) => {
+        const detail = $.model.detail;
+        if (!detail) return $;
+        const logins = detail.assignees.map((assignee) => assignee.login);
+        const assignees = logins.includes(login)
+          ? logins.filter((l) => l !== login)
+          : [...logins, login];
+        return $.run(
+          WriteIssue.make({
+            reference: $.props.reference,
+            write: IssueWrite.Update({ title: null, body: null, labels: null, assignees }),
+          }),
+        );
+      },
+    },
+    view: (h, model) => {
+      const m = messagesFor(h.reads.i18n?.locale);
+      const detail = model.detail;
+      if (detail === null) {
+        return model.loading
+          ? IssueDetailGhost(h, h.props.seed ?? null, m)
+          : Empty(h, {
+              title: m(msg("Could not load this issue")),
+              description: model.error ?? undefined,
+              children: [
+                Button(h, {
+                  variant: "outline",
+                  size: "compact",
+                  onPress: IssueDetailPanelMessage.PressedRetry(),
+                }).children(m(msg("Retry"))),
+              ],
+            });
+      }
+      const Msg = IssueDetailPanelMessage;
+      const access = issueWriteAccess(detail, true, m);
+      const stateChoices = access.states.length > 0 ? detail.states : [];
+      const pending = model.pending;
+      const nowMs = Date.now();
+      const issueKey = {
+        tracker: h.props.reference.tracker,
+        host: h.props.reference.host || detail.host,
+        scope: h.props.reference.scope,
+        key: h.props.reference.key,
+      };
+
+      const activity: ReadonlyArray<ActivityEntry> = [
+        ...[...model.olderComments, ...detail.comments].map((comment): ActivityEntry => ({
+          kind: "comment",
+          at: comment.createdAt,
+          comment,
+        })),
+        ...detail.events.map((event): ActivityEntry => ({
+          kind: "event",
+          at: event.createdAt,
+          event,
+        })),
+      ].toSorted((a, b) => a.at.localeCompare(b.at));
+
+      const pickerPanel = (kind: "labels" | "assignees") => {
+        if (model.picker !== kind) return null;
+        const query = model.pickerQuery.trim().toLowerCase();
+        const candidates = model.candidates;
+        const rows =
+          candidates === null
+            ? []
+            : kind === "labels"
+              ? candidates.labels
+                  .filter((label) => query.length === 0 || label.name.toLowerCase().includes(query))
+                  .map((label) => {
+                    const applied = detail.labels.some((l) => l.name === label.name);
+                    return Button(h, {
+                      variant: "ghost",
+                      size: "compact",
+                      onPress: Msg.PressedToggleLabel({ name: label.name }),
+                    })
+                      .key(label.name)
+                      .attr("role", "menuitemcheckbox")
+                      .attr("aria-checked", applied ? "true" : "false")
+                      .class(PICKER_ROW_CLASS, "justify-start")
+                      .children(
+                        h.span.class("w-3 shrink-0").children(applied ? Icons.check(h, 11) : null),
+                        LabelChip(h, label),
+                      );
+                  })
+              : candidates.assignees
+                  .filter(
+                    (person) => query.length === 0 || person.login.toLowerCase().includes(query),
+                  )
+                  .map((person) => {
+                    const assigned = detail.assignees.some((a) => a.login === person.login);
+                    return Button(h, {
+                      variant: "ghost",
+                      size: "compact",
+                      onPress: Msg.PressedToggleAssignee({ login: person.id }),
+                    })
+                      .key(person.id)
+                      .attr("role", "menuitemcheckbox")
+                      .attr("aria-checked", assigned ? "true" : "false")
+                      .class(PICKER_ROW_CLASS, "justify-start")
+                      .children(
+                        h.span.class("w-3 shrink-0").children(assigned ? Icons.check(h, 11) : null),
+                        ActorLabel(h, person),
+                      );
+                  });
+        return h.div.class("flex max-h-72 flex-col gap-1 overflow-y-auto p-2").children(
+          Input(h, {
+            size: "sm",
+            value: model.pickerQuery,
+            onUpdate: (value) => Msg.UpdatedPickerQuery({ value }),
+          })
+            .attr("type", "search")
+            .attr(
+              "aria-label",
+              kind === "labels" ? m(msg("Search labels")) : m(msg("Search people")),
+            )
+            .attr(
+              "placeholder",
+              kind === "labels" ? m(msg("Search labels")) : m(msg("Search people")),
+            ),
+          model.pickerError
+            ? h.p.class("text-[11px] text-destructive").children(model.pickerError)
+            : candidates === null
+              ? h.p.class(`text-[11px] ${MUTED}`).children(m(msg("Loading…")))
+              : rows.length === 0
+                ? h.p
+                    .class(`text-[11px] ${MUTED}`)
+                    .children(
+                      kind === "labels"
+                        ? m(msg("No label matches that."))
+                        : m(msg("Nobody matches that.")),
+                    )
+                : rows,
+          candidates?.truncated
+            ? h.p
+                .class(`text-[10px] ${MUTED}`)
+                .children(
+                  kind === "labels"
+                    ? m(msg("More labels exist than are listed here."))
+                    : m(msg("More people exist than are listed here.")),
+                )
+            : null,
+        );
+      };
+
+      const dismiss = Button(h, {
+        variant: "ghost-muted",
+        size: "icon-micro",
+        onPress: Msg.DismissedNotice(),
+      })
+        .attr("aria-label", m(msg("Dismiss")))
+        .children(LucideIcon(h, X, { size: 12 }));
+
+      const section = <
+        A extends View.Children<IssueDetailPanelMessage>,
+        C extends View.Children<IssueDetailPanelMessage>,
+      >(
+        id: string,
+        title: string,
+        actions: A,
+        children: C,
+      ) => {
+        const open = !model.collapsedSections.includes(id);
+        return h.section
+          .key(`section:${id}`)
+          .class("group")
+          .attr("aria-label", title)
+          .children(
+            h.div.class("sticky top-0 z-10 flex w-full items-center bg-background pr-4").children(
+              PlainButton(h, { onPress: Msg.ToggledSection({ id }) })
+                .attr("aria-expanded", open ? "true" : "false")
+                .class(
+                  "flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-4 py-3 text-left text-xs font-medium text-muted-foreground hover:text-foreground",
+                )
+                .children(
+                  h.span.children(title),
+                  h.span
+                    .class("text-muted-foreground/60 transition-transform", open ? "rotate-90" : "")
+                    .children(LucideIcon(h, ChevronRight, { size: 14 })),
+                ),
+              actions,
+            ),
+            open ? h.div.class("px-4 pb-4").children(children) : null,
+          );
+      };
+
+      const metaRow = <C extends View.Children<IssueDetailPanelMessage>>(
+        icon: LucideIconNode,
+        label: string,
+        content: C,
+      ) =>
+        h.div
+          .class(
+            "grid min-h-7 min-w-0 grid-cols-[6rem_minmax(0,1fr)] items-center gap-2 text-xs sm:min-h-6",
+          )
+          .children(
+            h.span
+              .class("flex items-center gap-1.5 text-muted-foreground")
+              .children(LucideIcon(h, icon, { size: 14 }), label),
+            h.span.class("min-w-0 text-foreground").children(content),
+          );
+
+      // apps/web's PullRequestEditButton: shown while the pointer or focus is in its group.
+      const editButton = (label: string, onPress: IssueDetailPanelMessage) =>
+        h.span
+          .class(
+            "flex shrink-0 opacity-0 transition-opacity pointer-coarse:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
+          )
+          .children(
+            Button(h, { variant: "ghost-muted", size: "icon-xs", onPress })
+              .attr("aria-label", label)
+              .children(LucideIcon(h, Pencil, { size: 12 })),
+          );
+
+      // apps/web's IssueLabelPicker / IssueAssigneePicker: a + trigger with the choices in a popover.
+      const pickerButton = (picker: "labels" | "assignees") =>
+        Popover.Root(h, {
+          key: `picker:${picker}`,
+          props: { open: model.picker === picker, side: "bottom", align: "start", sideOffset: 4 },
+          onEmit: Popover.events(h, {
+            onOpen: () => Msg.PressedOpenPicker({ picker }),
+            onClose: () => Msg.ClosedPicker(),
+          }),
+          view: (popover) =>
+            h.span.class("inline-flex").children(
+              Button(h, {
+                variant: "ghost-muted",
+                size: "icon-xs",
+                element: popover.trigger({ element: h.button }),
+              })
+                .attr(
+                  "aria-label",
+                  picker === "labels" ? m(msg("Change labels")) : m(msg("Change assignees")),
+                )
+                .children(
+                  LucideIcon(h, picker === "labels" ? Tag : UserPlus).attr("class", "size-3.5"),
+                ),
+              Popover.Content(h, popover, {
+                popupClass: "w-64 p-0",
+                children: [pickerPanel(picker)],
+              }),
+            ),
+        });
+
+      const otherStates = stateChoices.filter((state) => state.name !== detail.state.name);
+      const stateControl =
+        otherStates.length > 0
+          ? Menu.Root(h, {
+              key: "issue-state",
+              props: {
+                open: model.stateMenuOpen,
+                items: otherStates.map((state) => ({ value: state.name, label: state.name })),
+                side: "bottom",
+                align: "end",
+              },
+              onEmit: Menu.events(h, {
+                onOpen: () => Msg.RequestedOpenStateMenu(),
+                onClose: () => Msg.RequestedCloseStateMenu(),
+                onPick: (state) => Msg.SelectedIssueState({ state }),
+              }),
+              view: (menu) =>
+                h.div.class("contents").children(
+                  Button(h, {
+                    variant: "outline",
+                    size: "xs",
+                    disabled: pending === "state",
+                    element: menu.trigger({ element: h.button }),
+                  })
+                    .attr(
+                      "aria-label",
+                      m(msg("Issue state, {state}", { state: detail.state.name })),
+                    )
+                    .children(
+                      IssueStateGlyph(h, detail.state, 14),
+                      detail.state.name,
+                      LucideIcon(h, ChevronDown, { size: 12 }),
+                    ),
+                  Menu.Popup(h, menu).children(
+                    otherStates.map((state) =>
+                      Menu.Item(h, menu, { value: state.name })
+                        .key(state.name)
+                        .attr("aria-label", state.name)
+                        .children(IssueStateGlyph(h, state, 14), state.name),
+                    ),
+                  ),
+                ),
+            })
+          : h.span
+              .class("flex shrink-0 items-center gap-1 font-medium")
+              .children(IssueStateGlyph(h, detail.state, 14), detail.state.name);
+
+      const comment = (entry: IssueComment) =>
+        h.article
+          .key(`c:${entry.id}`)
+          .class(
+            "flex flex-col gap-2 rounded-lg border border-border/60 p-3 [contain-intrinsic-block-size:96px] [content-visibility:auto]",
+          )
+          .children(
+            h.h3.children(
+              h.span
+                .class(
+                  "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground",
+                )
+                .children(
+                  ActorLabel(h, entry.author),
+                  entry.url
+                    ? h.a
+                        .attr("href", entry.url)
+                        .attr("target", "_blank")
+                        .attr("rel", "noopener noreferrer")
+                        .class("hover:text-foreground hover:underline")
+                        .children(formatRelativeTimeLabel(entry.createdAt, nowMs, m))
+                    : h.span.children(formatRelativeTimeLabel(entry.createdAt, nowMs, m)),
+                ),
+            ),
+            Markdown(h, {
+              key: `issue-c:${entry.id}`,
+              markdown: entry.body,
+              theme: h.props.theme,
+            }),
+            entry.reactions !== undefined
+              ? ReactionBar(h, {
+                  reactions: entry.reactions,
+                  subject: m(msg("{login}'s comment", { login: entry.author?.login ?? "ghost" })),
+                  m,
+                  canReact: access.react,
+                  pickerOpen: model.reactionPickerFor === entry.id,
+                  onToggle: (content, reacted) =>
+                    Msg.PressedToggleReaction({ subject: entry.id, content, reacted }),
+                  onTogglePicker: Msg.ToggledReactionPicker({ subject: entry.id }),
+                })
+              : null,
+          );
+
+      const event = (entry: IssueEvent) =>
+        h.div
+          .key(`e:${entry.id}`)
+          .class(
+            "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-1 text-xs text-muted-foreground",
+          )
+          .children(
+            ActorLabel(h, entry.actor),
+            entry.reference
+              ? h.a
+                  .attr("href", entry.reference.url)
+                  .attr("target", "_blank")
+                  .attr("rel", "noopener noreferrer")
+                  .class("hover:text-foreground hover:underline")
+                  .children(issueEventSentence(entry, m))
+              : h.span.children(issueEventSentence(entry, m)),
+            h.span.children(formatRelativeTimeLabel(entry.createdAt, nowMs, m)),
+          );
+
+      const canSubmit =
+        access.comment && pending !== "comment" && model.commentDraft.trim().length > 0;
+
+      return h.div.class("relative flex h-full min-h-0 flex-col bg-background").children(
+        h.div
+          .class("min-h-0 flex-1 overflow-y-auto", detail.capabilities.comment ? "pb-32" : "")
+          .children(
+            h.div.class("px-4 pb-1").children(
+              h.div.class("flex h-7 min-w-0 items-center gap-1 text-sm sm:text-xs").children(
+                h.span
+                  .class("min-w-0 truncate font-medium text-muted-foreground")
+                  .children(detail.scope),
+                h.a
+                  .attr("href", detail.url)
+                  .attr("target", "_blank")
+                  .attr("rel", "noopener noreferrer")
+                  .attr("aria-label", m(msg("Open {issue} on host", { issue: detail.displayKey })))
+                  .class(
+                    "inline-flex shrink-0 items-center gap-0.5 font-medium hover:underline",
+                    detail.state.category === "open"
+                      ? "text-emerald-600 dark:text-emerald-300/90"
+                      : "text-violet-600 dark:text-violet-300/90",
+                  )
+                  .children(detail.displayKey, LucideIcon(h, ExternalLink, { size: 10 })),
+                h.span.class("flex-1"),
+                stateControl,
+                model.linkedThreads.length > 0
+                  ? Button(h, {
+                      variant: "ghost",
+                      size: "xs",
+                      onPress: Msg.PressedLinkedThreads(),
+                    })
+                      .attr(
+                        "aria-label",
+                        m(
+                          msg(
+                            "{count, plural, one {Linked from {count} thread} other {Linked from {count} threads}}",
+                            { count: model.linkedThreads.length },
+                          ),
+                        ),
+                      )
+                      .children(
+                        LucideIcon(h, MessageSquare, { size: 14 }),
+                        h.span
+                          .attr("aria-hidden", "true")
+                          .children(String(model.linkedThreads.length)),
+                      )
+                  : null,
+                Tooltip.Trigger(h, {
+                  key: "link-to-thread",
+                  label: m(msg("Link to thread")),
+                  render: (trigger) =>
+                    Button(h, {
+                      variant: "ghost",
+                      size: "icon-xs",
+                      element: trigger(h.button),
+                      onPress: Msg.PressedLinkToThread(),
+                    })
+                      .attr("aria-label", m(msg("Link to thread")))
+                      .children(LucideIcon(h, Link2, { size: 14 })),
+                }),
+                Button(h, {
+                  variant: "ghost",
+                  size: "icon-xs",
+                  disabled: model.refreshing,
+                  onPress: Msg.PressedRefresh(),
+                })
+                  .attr("aria-label", m(msg("Refresh issue")))
+                  .children(LucideIcon(h, RefreshCw, { size: 14 })),
+              ),
+              model.error
+                ? h.div
+                    .class("mt-2")
+                    .children(
+                      Alert(h, { variant: "error", size: "sm" }).children(
+                        m(msg("Could not refresh this issue. {detail}", { detail: model.error })),
+                      ),
+                    )
+                : null,
+              model.notice
+                ? Alert(h, { variant: "success", size: "sm" })
+                    .class("mt-2 flex items-center justify-between gap-2")
+                    .children(h.span.children(model.notice), dismiss)
+                : null,
+              model.writeError
+                ? Alert(h, { variant: "error", size: "sm" })
+                    .class("mt-2 flex items-center justify-between gap-2")
+                    .children(h.span.children(model.writeError), dismiss)
+                : null,
+              model.editingTitle !== null
+                ? h.form
+                    .class("mt-1 flex items-center gap-2")
+                    .on("submit", Msg.PressedSaveTitle())
+                    .children(
+                      Input(h, {
+                        value: model.editingTitle,
+                        onUpdate: (value) => Msg.UpdatedTitleDraft({ value }),
+                      })
+                        .attr("aria-label", m(msg("Issue title")))
+                        .on("keydown", ({ key }) =>
+                          key === "Escape" ? Msg.PressedCancelTitle() : undefined,
+                        ),
+                      Button(h, {
+                        size: "sm",
+                        type: "submit",
+                        disabled: pending === "title",
+                      }).children(m(msg("Save"))),
+                      Button(h, {
+                        size: "sm",
+                        variant: "outline",
+                        disabled: pending === "title",
+                        onPress: Msg.PressedCancelTitle(),
+                      }).children(m(msg("Cancel"))),
+                    )
+                : h.div
+                    .class("group mt-1 flex min-w-0 items-start gap-1")
+                    .children(
+                      h.h2
+                        .class("min-w-0 flex-1 text-base font-semibold leading-snug")
+                        .children(detail.title),
+                      access.edit ? editButton(m(msg("Edit title")), Msg.PressedEditTitle()) : null,
+                    ),
+              h.span.class(META_LINE_CLASS, "mt-2 min-h-5 text-xs text-muted-foreground").children(
+                ActorLabel(h, detail.author, { emphasis: true }),
+                MetaDot(h),
+                h.span.children(
+                  m(
+                    msg("opened {time}", {
+                      time: formatRelativeTimeLabel(detail.createdAt, nowMs, m),
+                    }),
+                  ),
+                ),
+                detail.closedAt ? MetaDot(h) : null,
+                detail.closedAt
+                  ? h.span.children(
+                      m(
+                        msg("closed {time}", {
+                          time: formatRelativeTimeLabel(detail.closedAt, nowMs, m),
+                        }),
+                      ),
+                    )
+                  : null,
+                detail.writable ? null : MetaDot(h),
+                detail.writable
+                  ? null
+                  : h.span.attr("title", access.blocked ?? "").children(m(msg("Read-only"))),
+              ),
+              h.div.class("mt-4 space-y-2").children(
+                metaRow(Tag, m(msg("Labels")), [
+                  h.span.class("flex min-w-0 flex-wrap items-center gap-1").children(
+                    detail.labels.length === 0
+                      ? h.span
+                          .class("text-muted-foreground")
+                          .children(m(msg("None", { $context: "no labels" })))
+                      : h.span.class("contents").children(
+                          detail.labels.map((label) =>
+                            LabelChip(h, label, {
+                              size: "default",
+                              className: "max-w-48",
+                            }).key(label.name),
+                          ),
+                        ),
+                    detail.capabilities.labels && access.labels ? pickerButton("labels") : null,
+                  ),
+                ]),
+                metaRow(Users, m(msg("Assignees")), [
+                  h.span
+                    .class("flex min-w-0 flex-wrap items-center gap-1.5")
+                    .children(
+                      detail.assignees.length === 0
+                        ? h.span
+                            .class("text-muted-foreground")
+                            .children(m(msg("None", { $context: "no assignees" })))
+                        : h.span
+                            .class("contents")
+                            .children(
+                              detail.assignees.map((person) =>
+                                h.span.key(person.login).children(ActorLabel(h, person)),
+                              ),
+                            ),
+                      detail.capabilities.assignees && access.assignees
+                        ? pickerButton("assignees")
+                        : null,
+                    ),
+                ]),
+              ),
+            ),
+
+            section(
+              "description",
+              m(msg("Description")),
+              access.edit && model.editingBody === null
+                ? [editButton(m(msg("Edit description")), Msg.PressedEditBody())]
+                : [],
+              [
+                h.div.class("flex flex-col gap-2").children(
+                  model.editingBody !== null
+                    ? h.div.class("flex flex-col gap-2").children(
+                        Textarea(h)
+                          .attr("rows", "10")
+                          .attr("aria-label", m(msg("Description")))
+                          .class("font-mono text-xs")
+                          .value(model.editingBody)
+                          .on("input", ({ value }) => Msg.UpdatedBodyDraft({ value })),
+                        h.div.class("flex justify-end gap-2").children(
+                          Button(h, {
+                            variant: "outline",
+                            size: "sm",
+                            onPress: Msg.PressedCancelBody(),
+                          }).children(m(msg("Cancel"))),
+                          Button(h, {
+                            size: "sm",
+                            disabled: pending === "body",
+                            onPress: Msg.PressedSaveBody(),
+                          }).children(pending === "body" ? m(msg("Saving...")) : m(msg("Save"))),
+                        ),
+                      )
+                    : Markdown(h, {
+                        key: `issue-body:${detail.scope}:${detail.key}`,
+                        markdown:
+                          detail.body.trim().length > 0
+                            ? detail.body
+                            : m(msg("_No description provided._")),
+                        theme: h.props.theme,
+                      }),
+                  detail.reactions !== undefined
+                    ? ReactionBar(h, {
+                        reactions: detail.reactions,
+                        subject: m(msg("the description")),
+                        m,
+                        canReact: access.react,
+                        pickerOpen: model.reactionPickerFor === BODY_SUBJECT,
+                        onToggle: (content, reacted) =>
+                          Msg.PressedToggleReaction({ subject: BODY_SUBJECT, content, reacted }),
+                        onTogglePicker: Msg.ToggledReactionPicker({ subject: BODY_SUBJECT }),
+                      })
+                    : null,
+                ),
+              ],
+            ),
+
+            detail.linkedPullRequests.length > 0
+              ? section(
+                  "linked",
+                  m(msg("Linked pull requests")),
+                  [],
+                  [
+                    h.div.class("flex flex-col gap-1").children(
+                      detail.linkedPullRequests.map((pr) =>
+                        h.a
+                          .key(pr.url)
+                          .attr("href", pr.url)
+                          .attr("target", "_blank")
+                          .attr("rel", "noopener noreferrer")
+                          .class(
+                            "flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-accent/60",
+                          )
+                          .children(
+                            PullRequestStateGlyph(h, pr, m, 14),
+                            h.span
+                              .class("shrink-0 font-mono text-muted-foreground tabular-nums")
+                              .children(`#${pr.number}`),
+                            h.span.class("min-w-0 flex-1 truncate").children(pr.title),
+                            pr.closesIssue
+                              ? Badge(h, { variant: "outline", size: "sm" }).children(
+                                  m(msg("Closes this issue")),
+                                )
+                              : null,
+                          ),
+                      ),
+                    ),
+                  ],
+                )
+              : null,
+
+            section(
+              "activity",
+              detail.commentCount > 0
+                ? m(msg("Activity ({count})", { count: detail.commentCount }))
+                : m(msg("Activity")),
+              [],
+              [
+                h.div.class("flex flex-col gap-3").children(
+                  model.olderCursor !== null
+                    ? Button(h, {
+                        size: "sm",
+                        variant: "outline",
+                        disabled: model.loadingOlder,
+                        onPress: Msg.PressedLoadOlder(),
+                      })
+                        .class("self-start")
+                        .children(
+                          model.loadingOlder ? m(msg("Loading…")) : m(msg("Load older comments")),
+                        )
+                    : null,
+                  activity.length === 0
+                    ? h.p
+                        .class("text-sm text-muted-foreground")
+                        .children(m(msg("Nothing has happened here yet.")))
+                    : null,
+                  activity.map((entry) =>
+                    entry.kind === "comment" ? comment(entry.comment) : event(entry.event),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+        detail.capabilities.comment
+          ? h.div.class("pointer-events-none absolute inset-x-0 bottom-0 z-10 px-3").children(
+              h.div.class(COMPOSER_SHELL_CLASS).children(
+                h.form
+                  .class(COMPOSER_HOST_CLASS)
+                  .on("submit", Msg.PressedSubmitComment())
+                  .children(
+                    Textarea(h)
+                      .attr("rows", "2")
+                      .attr("aria-label", m(msg("Add a comment")))
+                      .attr(
+                        "placeholder",
+                        access.comment
+                          ? m(msg("Leave a comment"))
+                          : (access.blocked ?? m(msg("You cannot comment here."))),
+                      )
+                      .class(
+                        "field-sizing-content max-h-64 min-h-[2lh] w-full resize-none border-0 bg-transparent px-3.5 pt-3 pb-1 text-base shadow-none outline-none focus-visible:ring-0 sm:text-sm",
+                      )
+                      .disabled(!access.comment || pending === "comment")
+                      .value(model.commentDraft)
+                      .on("input", ({ value }) => Msg.UpdatedCommentDraft({ value }))
+                      .on("keydown", ({ key, meta, ctrl, shift, composing, repeat }) =>
+                        key === "Enter" && (meta || ctrl) && !shift && !composing && !repeat
+                          ? Msg.PressedSubmitComment()
+                          : undefined,
+                      ),
+                    h.div
+                      .class("flex flex-wrap items-center justify-end gap-2 px-2.5 pb-2.5")
+                      .children(
+                        // apps/web IssueCommentComposer's send button: muted until it can post.
+                        h.button
+                          .attr("type", "submit")
+                          .attr("disabled", canSubmit ? undefined : "")
+                          .class(
+                            "flex size-8 items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:shadow-message-action/24 enabled:inset-shadow-control-highlight hover:scale-105 hover:bg-message-action-hover active:shadow-none active:inset-shadow-control-pressed disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none",
+                          )
+                          .attr(
+                            "aria-label",
+                            pending === "comment"
+                              ? m(msg("Posting comment"))
+                              : m(msg("Comment", { $context: "verb, posts the comment" })),
+                          )
+                          .children(
+                            pending === "comment"
+                              ? Spinner(h)
+                              : LucideIcon(h, ArrowUp, { size: 16 }),
+                          ),
+                      ),
+                  ),
+              ),
+              h.div.attr("aria-hidden", "true").class("h-4 sm:h-5"),
+            )
+          : null,
+        model.threadPicker === null ? null : ThreadPickerDialog(h, model.threadPicker, issueKey, m),
+      );
+    },
+  })
+  .pipe(
+    Component.provide(LoadIssue.layer),
+    Component.provide(LoadOlderComments.layer),
+    Component.provide(WriteIssue.layer),
+    Component.provide(LoadIssueCandidates.layer),
+    Component.provide(LoadThreadCandidates.layer),
+    Component.provide(LinkIssueToThread.layer),
+    Component.provide(CopyToClipboard.layer),
+  );

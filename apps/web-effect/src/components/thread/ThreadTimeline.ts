@@ -1,0 +1,414 @@
+import { GuestShareId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { UiSchema } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { TimestampFormat } from "@t3tools/contracts/settings";
+import * as Schema from "effect/Schema";
+import { msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+
+import { I18n } from "../../i18n/I18n.ts";
+import { messagesFor } from "../../i18n/messages.ts";
+
+import { PlainButton, Skeleton, VirtualList } from "../../ui/index.ts";
+import { Icons } from "../Icons.ts";
+import { findInRows } from "./threadFind.ts";
+import { ThreadRow } from "./timeline.ts";
+import {
+  formatTime,
+  TimelineRow,
+  TimelineRowEvents,
+  timelineRowEventFields,
+} from "./TimelineRow.ts";
+
+/** Where to scroll: a row, or the end when `rowId` is null. Each new `nonce` scrolls again. */
+export const ScrollRequest = Schema.Struct({
+  rowId: Schema.NullOr(Schema.String),
+  nonce: Schema.Number,
+  /** Where the row lands; the top when omitted. */
+  align: Schema.optional(Schema.Literals(["start", "center"])),
+});
+export type ScrollRequest = typeof ScrollRequest.Type;
+
+export const ThreadTimelineProps = Schema.Struct({
+  rows: Schema.Array(ThreadRow),
+  threadId: ThreadId,
+  theme: Schema.Literals(["dark", "light"]),
+  busy: Schema.Boolean,
+  findQuery: Schema.String,
+  readOnly: Schema.Boolean,
+  guestShareId: Schema.NullOr(GuestShareId),
+  hasEarlier: Schema.Boolean,
+  loadingEarlier: Schema.Boolean,
+  earlierError: Schema.NullOr(Schema.String),
+  scrollRequest: ScrollRequest,
+  /** The 12/24-hour setting; the locale's when unset. */
+  timestampFormat: Schema.optional(TimestampFormat),
+  /** The thread's checkout, for file links in its markdown. */
+  cwd: Schema.optional(Schema.String),
+  /**
+   * A selector for the element that scrolls the list. Without one the list looks for the nearest
+   * scrolling ancestor, reading each ancestor's computed style on every sync.
+   */
+  scrollContainer: Schema.optional(Schema.String),
+});
+export type ThreadTimelineProps = typeof ThreadTimelineProps.Type;
+
+/** Every row event, plus the request for older turns. */
+export const ThreadTimelineEvents = UiSchema.TaggedEnum({
+  ...timelineRowEventFields,
+  RequestedLoadEarlier: {},
+  /** A fold opened, or was pressed again after failing, over work the server deferred. */
+  RequestedFoldWork: { anchorIds: Schema.Array(TurnItemId) },
+  /** The first item on screen changed: a row id, or a turn fold's. */
+  Scrolled: { firstRowId: Schema.NullOr(Schema.String) },
+});
+export type ThreadTimelineEvents = typeof ThreadTimelineEvents.Type;
+
+const ThreadTimelineMessage = UiSchema.TaggedEnum({
+  ToggledFold: { foldId: Schema.String, open: Schema.Boolean },
+  PressedFailedFold: { anchorIds: Schema.Array(TurnItemId) },
+  EmittedRow: { event: TimelineRowEvents },
+  PressedLoadEarlier: {},
+  ScrolledList: { first: Schema.Number },
+});
+type ThreadTimelineMessage = typeof ThreadTimelineMessage.Type;
+type H = Html.H<ThreadTimelineMessage>;
+
+/** As apps/web MessagesTimeline.logic turn folds. */
+function foldLabel(header: TurnFoldRow, m: MFunctionType) {
+  const duration = header.durationMs === null ? null : formatDuration(header.durationMs, m);
+  switch (header.variant) {
+    case "stopped":
+      return duration
+        ? m(msg("You stopped after {duration}", { duration }))
+        : m(msg("You stopped this response"));
+    case "continued":
+      return duration ? m(msg("Continued for {duration}", { duration })) : m(msg("Continued"));
+    default:
+      return duration ? m(msg("Worked for {duration}", { duration })) : m(msg("Worked"));
+  }
+}
+
+type TurnFoldRow = Extract<ThreadRow, { _tag: "TurnFold" }>;
+type TimelineItem =
+  | { readonly _tag: "Row"; readonly row: ThreadRow }
+  | {
+      readonly _tag: "Fold";
+      readonly header: TurnFoldRow;
+      readonly folded: ReadonlyArray<ThreadRow>;
+    };
+
+interface TimelineLayout {
+  readonly items: ReadonlyArray<TimelineItem>;
+  readonly keys: ReadonlyArray<string>;
+  /** A row folded into a turn is reached through its fold's item. */
+  readonly itemKeyOfRow: ReadonlyMap<string, string>;
+}
+
+const inFold = (row: ThreadRow, foldId: string) => "foldId" in row && row.foldId === foldId;
+
+/** Rows a shut fold still shows, as the projection marks them: in place, with no fold of their own. */
+function staysInView(row: ThreadRow) {
+  switch (row._tag) {
+    case "SecretRequest":
+    case "FeedbackRequest":
+    case "LinkRequest":
+      return true;
+    case "Divider":
+    case "Compaction":
+    case "WorkGroup":
+      return row.foldId === null;
+    default:
+      return false;
+  }
+}
+
+const layoutCache = new WeakMap<ReadonlyArray<ThreadRow>, TimelineLayout>();
+
+/** The list's items: rows, with each turn's work folded under its header. */
+function timelineLayout(rows: ReadonlyArray<ThreadRow>): TimelineLayout {
+  const cached = layoutCache.get(rows);
+  if (cached) return cached;
+  const items: Array<TimelineItem> = [];
+  const keys: Array<string> = [];
+  const itemKeyOfRow = new Map<string, string>();
+  let index = 0;
+  while (index < rows.length) {
+    const current = rows[index]!;
+    index += 1;
+    keys.push(current.id);
+    itemKeyOfRow.set(current.id, current.id);
+    if (current._tag !== "TurnFold") {
+      items.push({ _tag: "Row", row: current });
+      continue;
+    }
+    const folded: Array<ThreadRow> = [];
+    // The fold holds its rows, and between them the few that stay in view while it is shut.
+    let end = index;
+    for (let at = index; at < rows.length; at += 1) {
+      const next = rows[at]!;
+      if (inFold(next, current.id)) end = at + 1;
+      else if (!staysInView(next)) break;
+    }
+    for (; index < end; index += 1) {
+      const next = rows[index]!;
+      folded.push(next);
+      itemKeyOfRow.set(next.id, current.id);
+    }
+    items.push({ _tag: "Fold", header: current, folded });
+  }
+  const layout = { items, keys, itemKeyOfRow };
+  layoutCache.set(rows, layout);
+  return layout;
+}
+
+/** apps/web MessagesTimeline spaces rows by kind, not with one gap. */
+function rowSpacing(row: ThreadRow, next: ThreadRow | undefined): string {
+  switch (row._tag) {
+    case "TurnFold":
+    case "Working":
+      return "pb-1.5";
+    case "Status":
+      return "";
+    case "WorkGroup":
+    case "Notification":
+      return next?._tag === "WorkGroup" || next?._tag === "Notification" ? "pb-1" : "pb-2";
+    case "Divider":
+      return "pb-2";
+    case "AssistantMessage":
+      return row.foldId === null ? "pb-4" : "pb-2";
+    case "SentMessage":
+    case "Notice":
+    case "HtmlRender":
+    case "McpApp":
+      return "pb-2";
+    default:
+      return "pb-4";
+  }
+}
+
+function nextRow(items: ReadonlyArray<TimelineItem>, index: number): ThreadRow | undefined {
+  const next = items[index + 1];
+  return next === undefined ? undefined : next._tag === "Row" ? next.row : next.header;
+}
+
+function row(h: H, value: ThreadRow, props: ThreadTimelineProps, hits: ReadonlySet<string>) {
+  return TimelineRow(h, {
+    key: value.id,
+    props: {
+      row: value,
+      threadId: props.threadId,
+      theme: props.theme,
+      busy: props.busy,
+      // Only a row the query hits gets it, so typing re-renders those rows alone.
+      findQuery: hits.has(value.id) ? props.findQuery : "",
+      readOnly: props.readOnly,
+      guestShareId: props.guestShareId,
+      timestampFormat: props.timestampFormat ?? "locale",
+      cwd: props.cwd ?? "",
+    },
+    onEmit: (event) => ThreadTimelineMessage.EmittedRow({ event }),
+  });
+}
+
+function fold(
+  h: H,
+  m: MFunctionType,
+  header: TurnFoldRow,
+  folded: ReadonlyArray<ThreadRow>,
+  props: ThreadTimelineProps,
+  expanded: Readonly<Record<string, boolean>>,
+  hits: ReadonlySet<string>,
+) {
+  const findOpen = hits.size > 0 && folded.some((next) => hits.has(next.id));
+  const stored = expanded[header.id] ?? false;
+  const open = stored || findOpen;
+  // apps/web useDeferredWorkLoading: loading until the anchors' work lands or a load fails.
+  const loading = open && header.deferredWork.length > 0 && !header.workFailed;
+  const time =
+    header.createdAt === ""
+      ? ""
+      : formatTime(header.createdAt, props.timestampFormat ?? "locale", m);
+  return h.div
+    .key(header.id)
+    .attr("data-timeline-row", "turn-fold")
+    .children(
+      // apps/web TurnFoldTimelineRow: a ruled row whose timestamp shows on hover.
+      h.div.class("group/timeline-row mb-1.5 border-b border-border/60 pb-2 pe-0.5 pt-1").children(
+        h.div.class("relative flex items-center gap-1").children(
+          PlainButton(h, {
+            onPress:
+              header.workFailed && open
+                ? ThreadTimelineMessage.PressedFailedFold({ anchorIds: header.deferredWork })
+                : ThreadTimelineMessage.ToggledFold({ foldId: header.id, open: !stored }),
+          })
+            .attr("aria-expanded", open ? "true" : "false")
+            .attr("aria-busy", loading ? "true" : "false")
+            .class(
+              "flex cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+            )
+            .children(
+              h.span.children(
+                foldLabel(header, m),
+                header.workFailed ? ` · ${m(msg("Couldn't load work. Click to retry."))}` : "",
+              ),
+              open ? Icons.chevronDown(h, 14) : Icons.chevronRight(h, 14),
+            ),
+          time &&
+            h.span
+              .class(
+                "ms-auto me-1 shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground opacity-0 transition-opacity group-hover/timeline-row:opacity-100 group-focus-within/timeline-row:opacity-100",
+              )
+              .children(time),
+        ),
+        loading &&
+          h.div
+            .attr("role", "status")
+            .attr("aria-label", m(msg("Loading work history")))
+            .class("space-y-2 px-1 pb-1 pt-3")
+            .children(
+              ["w-2/5", "w-3/5", "w-1/3"].map((width) =>
+                h.div
+                  .key(width)
+                  .attr("aria-hidden", "true")
+                  .class("flex items-center gap-2")
+                  .children(
+                    Skeleton(h).class("size-3 shrink-0"),
+                    Skeleton(h, { shape: "pill" }).class("h-2.5", width),
+                  ),
+              ),
+            ),
+      ),
+      folded.map(
+        (value, index) =>
+          (open || !inFold(value, header.id)) &&
+          h.div
+            .key(value.id)
+            .class(rowSpacing(value, folded[index + 1]))
+            .children(row(h, value, props, hits)),
+      ),
+    );
+}
+
+function item(
+  h: H,
+  m: MFunctionType,
+  value: TimelineItem,
+  props: ThreadTimelineProps,
+  expanded: Readonly<Record<string, boolean>>,
+  hits: ReadonlySet<string>,
+) {
+  return value._tag === "Row"
+    ? row(h, value.row, props, hits)
+    : fold(h, m, value.header, value.folded, props, expanded, hits);
+}
+
+/**
+ * A thread's rows, folds and "Load earlier", with nothing it needs from a live connection: the
+ * owner's ThreadView and the guest page both draw it, the guest with `readOnly`. Turn folds keep
+ * their open state here; each row keeps its own.
+ */
+export const ThreadTimeline = Html.component({
+  name: "ThreadTimeline",
+  props: ThreadTimelineProps,
+  model: Schema.Struct({ expanded: Schema.Record(Schema.String, Schema.Boolean) }),
+  message: ThreadTimelineMessage,
+  events: ThreadTimelineEvents,
+  reads: { i18n: { owner: I18n, optional: true } },
+}).make({
+  init: () => ({ expanded: {} }),
+  update: {
+    ToggledFold: ($, { foldId, open }) => {
+      const step = $.evolve({ expanded: (map) => ({ ...map, [foldId]: open }) });
+      const header = open
+        ? $.props.rows.find(
+            (row): row is TurnFoldRow => row._tag === "TurnFold" && row.id === foldId,
+          )
+        : undefined;
+      return header !== undefined && header.deferredWork.length > 0
+        ? step.emit(ThreadTimelineEvents.RequestedFoldWork({ anchorIds: header.deferredWork }))
+        : step;
+    },
+    PressedFailedFold: ($, { anchorIds }) =>
+      $.emit(ThreadTimelineEvents.RequestedFoldWork({ anchorIds })),
+    EmittedRow: ($, { event }) => $.emit(event),
+    PressedLoadEarlier: ($) => $.emit(ThreadTimelineEvents.RequestedLoadEarlier()),
+    ScrolledList: ($, { first }) =>
+      $.emit(
+        ThreadTimelineEvents.Scrolled({
+          firstRowId: timelineLayout($.props.rows).keys[first] ?? null,
+        }),
+      ),
+  },
+  view: (h, model) => {
+    const props = h.props;
+    const m = messagesFor(h.reads.i18n?.locale);
+    const { items, keys, itemKeyOfRow } = timelineLayout(props.rows);
+    const hits = findInRows(props.rows, props.findQuery).rowIds;
+    const request = props.scrollRequest;
+    const jumpKey = request.rowId === null ? undefined : itemKeyOfRow.get(request.rowId);
+    return h.div.class("flex flex-col gap-4").children(
+      // apps/web TimelineHistoryControl: a ruled "Load earlier turns" row.
+      (props.hasEarlier || props.earlierError !== null) &&
+        h.div.class("flex flex-col gap-1.5 pb-2").children(
+          props.hasEarlier &&
+            PlainButton(h, {
+              props: { disabled: props.loadingEarlier },
+              onPress: ThreadTimelineMessage.PressedLoadEarlier(),
+            })
+              .attr("aria-label", m(msg("Load earlier turns")))
+              .class(
+                "flex w-full cursor-pointer items-center gap-3 py-1.5 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default",
+              )
+              .children(
+                h.span.attr("aria-hidden", "true").class("h-px flex-1 bg-border/70"),
+                h.span
+                  .class("shrink-0")
+                  .children(
+                    props.loadingEarlier
+                      ? m(msg("Loading earlier turns…"))
+                      : m(msg("Load earlier turns")),
+                  ),
+                h.span.attr("aria-hidden", "true").class("h-px flex-1 bg-border/70"),
+              ),
+          props.earlierError !== null &&
+            h.p
+              .attr("role", "status")
+              .class("text-center text-xs text-muted-foreground")
+              .children(props.earlierError),
+        ),
+      VirtualList.Root(h, {
+        props: {
+          keys,
+          itemSize: 120,
+          initialCount: 12,
+          overscan: 3,
+          dataset: props.threadId,
+          scrollContainer:
+            props.scrollContainer === undefined ? "nearest" : { selector: props.scrollContainer },
+          scrollTo: {
+            target:
+              jumpKey === undefined
+                ? VirtualList.ScrollTarget.End()
+                : VirtualList.ScrollTarget.Key({ key: jumpKey }),
+            align: request.align ?? "start",
+            id: `${props.threadId}:${request.nonce}`,
+          },
+        },
+        onEmit: (event) => ThreadTimelineMessage.ScrolledList({ first: event.first }),
+        view: (virtualList) =>
+          VirtualList.List(h, virtualList).children(
+            virtualList.items.map((itemIndex) => {
+              const value = items[itemIndex]!;
+              return VirtualList.Item(h, virtualList, { index: itemIndex, key: keys[itemIndex]! })
+                .class(
+                  value._tag === "Fold" ? "" : rowSpacing(value.row, nextRow(items, itemIndex)),
+                )
+                .children(item(h, m, value, props, model.expanded, hits));
+            }),
+          ),
+      }),
+    );
+  },
+});

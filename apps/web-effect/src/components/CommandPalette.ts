@@ -1,0 +1,1434 @@
+import { Command, Component, Subscription, UiSchema } from "@effect/ui";
+import { Html, HtmlCommand } from "@effect/ui/html";
+import { pickSnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+
+import { I18n } from "../i18n/I18n.ts";
+import { messagesFor } from "../i18n/messages.ts";
+import { ThemeMode, ThemePaletteId } from "../lib/theme.ts";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import {
+  EnvironmentId,
+  ProviderInstanceId,
+  ScopedProjectRef,
+  ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
+import { OlderSettledCut, sameProjectRef, sameThreadRef } from "../model.ts";
+import * as ComposerApi from "../services/ComposerApi.ts";
+import * as Environments from "../services/Environments.ts";
+import * as SidebarApi from "../services/SidebarApi.ts";
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
+  Bug,
+  ChartNoAxesColumn,
+  ChevronRight,
+  CircleDot,
+  File,
+  FileSearch,
+  Folder,
+  FolderPlus,
+  GitPullRequest,
+  Link,
+  Link2,
+  MessageSquare,
+  Monitor,
+  Moon,
+  Palette,
+  PanelLeft,
+  PanelRight,
+  Pin,
+  RotateCcw,
+  Search,
+  Settings,
+  SquarePen,
+  SquareTerminal,
+  Sun,
+  TextSearch,
+  Workflow,
+} from "lucide";
+
+import {
+  Dialog,
+  Kbd,
+  KbdGroup,
+  LucideIcon,
+  type LucideIconNode,
+  PlainButton,
+  Toast,
+} from "../ui/index.ts";
+import { LinkPullRequestDialog } from "./palette/LinkPullRequestDialog.ts";
+import {
+  EnvironmentFeatures,
+  environmentFeatures,
+  StartTriage,
+  TRIAGE_CLI_COMMAND,
+} from "./palette/paletteTriage.ts";
+import {
+  MENU_ICONS,
+  ProjectAvatar,
+  SearchMatchExcerpt,
+  SearchMatchHintText,
+} from "./sidebar/sidebarVisuals.ts";
+import {
+  addProjectOperation,
+  cloneStep,
+  type PaletteInputMode,
+  buildPaletteGroups,
+  flattenPalette,
+  inputModePlaceholder,
+  type PaletteAction,
+  type PaletteGroup,
+  type PaletteItem,
+  submenuTitle,
+} from "./sidebar/paletteLogic.ts";
+import { SidebarProject, SidebarThread, sidebarThreadOf } from "./sidebar/sidebarLogic.ts";
+import { currentSnoozePresets } from "./sidebar/sidebarMenus.ts";
+import {
+  makeOperationRunner,
+  makeProjectAdder,
+  operationErrorText,
+} from "./sidebar/sidebarOperations.ts";
+import { startWithoutProject } from "./sidebar/sidebarNavigation.ts";
+import {
+  PaletteLinkedThreads,
+  SidebarOperation,
+  ThreadMessageMatch,
+} from "./sidebar/sidebarSchema.ts";
+
+export const CommandPaletteProps = Schema.Struct({
+  open: Schema.Boolean,
+  activeThread: Schema.optional(Schema.NullOr(ScopedThreadRef)),
+  /** The page origin's environment, the one agent sessions restart on. */
+  primaryEnvironmentId: Schema.optional(Schema.NullOr(EnvironmentId)),
+  projects: Schema.Array(SidebarProject),
+  threads: Schema.Array(SidebarThread),
+  archivedThreads: Schema.optional(Schema.Array(SidebarThread)),
+  theme: Schema.Literals(["dark", "light"]),
+  /** The applied palette and appearance setting, marked "Current" in their submenus. */
+  palette: Schema.optional(ThemePaletteId),
+  themeMode: Schema.optional(ThemeMode),
+  /**
+   * Where the palette opens: commands, straight into file or content search (Mod+P, Mod+Shift+F),
+   * or apps/web's new-thread project picker (the sidebar's new-thread button).
+   */
+  mode: Schema.optional(
+    Schema.Literals(["command", "files", "contents", "new-thread", "add-project"]),
+  ),
+  /** Opens the palette searching for this text, e.g. an issue URL from its linked-threads button. */
+  initialQuery: Schema.optional(Schema.String),
+  /** The threads that link `initialQuery`; while the query is unchanged they replace thread results. */
+  linkedThreads: Schema.optional(PaletteLinkedThreads),
+  /** The primary shell's older-settled cut; thread search also ranks the threads below it. */
+  olderSettled: Schema.optional(Schema.NullOr(OlderSettledCut)),
+});
+export type CommandPaletteProps = typeof CommandPaletteProps.Type;
+
+const InputMode = Schema.Literals([
+  "add-project-path",
+  "new-project",
+  "clone-url",
+  "clone-repository",
+  "clone-destination",
+]);
+
+export const CommandPaletteModel = Schema.Struct({
+  query: Schema.String,
+  activeIndex: Schema.Number,
+  submenu: Schema.NullOr(Schema.String),
+  /** The root query a submenu was opened from; Backspace on its empty query brings it back. */
+  parentQuery: Schema.String,
+  inputMode: Schema.NullOr(InputMode),
+  /** The machine an add-project step puts the project on; null is the primary. */
+  inputEnvironment: Schema.NullOr(EnvironmentId),
+  /** The repository a clone's destination step clones. */
+  cloneSource: Schema.NullOr(
+    Schema.Struct({
+      remoteUrl: Schema.optional(Schema.String),
+      repository: Schema.optional(Schema.String),
+    }),
+  ),
+  /** Connected environments with display labels, for the add-project machine step. */
+  environments: Schema.Array(Schema.Struct({ id: EnvironmentId, label: Schema.String })),
+  messageMatches: Schema.Array(ThreadMessageMatch),
+  /** Older settled threads the shell left out that the server matched for `messageMatchQuery`. */
+  searchedOlderThreads: Schema.Array(SidebarThread),
+  messageMatchQuery: Schema.String,
+  /** File or content search results for `searchQuery`. */
+  searchResults: Schema.Array(
+    Schema.Struct({ path: Schema.String, line: Schema.Number, text: Schema.String }),
+  ),
+  searchQuery: Schema.String,
+  searching: Schema.Boolean,
+  error: Schema.NullOr(Schema.String),
+  features: Schema.NullOr(EnvironmentFeatures),
+  /** The thread whose Link pull request dialog is open; it outlives the palette. */
+  linkPullRequestThread: Schema.NullOr(ScopedThreadRef),
+});
+export type CommandPaletteModel = typeof CommandPaletteModel.Type;
+
+export const CommandPaletteMessage = UiSchema.TaggedEnum({
+  UpdatedQuery: { value: Schema.String },
+  MovedSelection: { delta: Schema.Number },
+  PressedEnter: {},
+  PressedBack: {},
+  PressedHome: {},
+  PressedEnd: {},
+  PressedBackspaceOnEmpty: {},
+  PressedItem: { paletteItemId: Schema.String },
+  HoveredItem: { index: Schema.Number },
+  RequestedCloseDialog: {},
+  FoundThreadMessages: {
+    query: Schema.String,
+    matches: Schema.Array(ThreadMessageMatch),
+    threads: Schema.Array(SidebarThread),
+  },
+  FailedPaletteOperation: { message: Schema.String },
+  AddedProject: { project: ScopedProjectRef },
+  OpenedInMode: { mode: Schema.Literals(["files", "contents"]) },
+  OpenedWithQuery: { query: Schema.String },
+  OpenedNewThreadPicker: {},
+  /** Opened on the add-project flow: its machine step, or its sources with one machine. */
+  OpenedAddProject: {},
+  FoundProjectMatches: {
+    query: Schema.String,
+    results: Schema.Array(
+      Schema.Struct({ path: Schema.String, line: Schema.Number, text: Schema.String }),
+    ),
+  },
+  FailedProjectSearch: { query: Schema.String, message: Schema.String },
+  ReceivedEnvironmentFeatures: { features: EnvironmentFeatures },
+  ReceivedEnvironments: {
+    environments: Schema.Array(Schema.Struct({ id: EnvironmentId, label: Schema.String })),
+  },
+  StartedTriage: { thread: ScopedThreadRef },
+  FailedTriage: { description: Schema.String },
+  ClosedLinkPullRequest: {},
+});
+export type CommandPaletteMessage = typeof CommandPaletteMessage.Type;
+
+const NavigateTarget = Schema.Literals(["new", "pull-requests", "issues", "workflows", "usage"]);
+
+export const CommandPaletteEvents = UiSchema.TaggedEnum({
+  RequestedClose: {},
+  SelectedThread: { thread: ScopedThreadRef },
+  RequestedCreateThread: { project: ScopedProjectRef },
+  RequestedCreateThreadOnBranch: { project: ScopedProjectRef, branch: Schema.String },
+  RequestedOpenSettings: {},
+  /** `targetId` is the setting's anchor on the page, for a searched setting. */
+  RequestedOpenSettingsSection: {
+    section: Schema.String,
+    targetId: Schema.optional(Schema.String),
+  },
+  RequestedSelectTheme: { theme: Schema.Literals(["system", "dark", "light"]) },
+  RequestedFindInThread: {},
+  RequestedSelectPalette: { palette: ThemePaletteId },
+  RequestedForkThread: { thread: ScopedThreadRef },
+  RequestedSnoozeThread: { thread: ScopedThreadRef },
+  RequestedUnsnoozeThread: { thread: ScopedThreadRef },
+  RequestedSettleThread: { thread: ScopedThreadRef },
+  RequestedUnsettleThread: { thread: ScopedThreadRef },
+  RequestedTogglePinThread: { thread: ScopedThreadRef, pinned: Schema.Boolean },
+  RequestedArchiveThread: { thread: ScopedThreadRef },
+  RequestedDeleteThread: { thread: ScopedThreadRef },
+  RequestedMarkThreadUnread: { thread: ScopedThreadRef },
+  RequestedNavigate: { target: NavigateTarget },
+  /** Opens the thread's right panel on its linked pull requests and issues. */
+  RequestedShowLinkedItems: { thread: ScopedThreadRef },
+  /** A file picked in file or content search; `line` is 1-based, or 0 for the top. */
+  RequestedOpenFile: { cwd: Schema.String, path: Schema.String, line: Schema.Number },
+});
+export type CommandPaletteEvents = typeof CommandPaletteEvents.Type;
+
+export class RunPaletteOperations extends Command.Service<RunPaletteOperations>()(
+  "commandPalette/RunPaletteOperations",
+  {
+    args: { operations: Schema.Array(SidebarOperation) },
+    success: Schema.Union([CommandPaletteMessage, Component.Noop]),
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const run = yield* makeOperationRunner;
+      return ({ operations }) =>
+        Effect.forEach(operations, run, { discard: true }).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              CommandPaletteMessage.FailedPaletteOperation({ message: operationErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+// The palette stays open until the project exists, then opens a thread in it, as apps/web does.
+export class AddPaletteProject extends Command.Service<AddPaletteProject>()(
+  "commandPalette/AddPaletteProject",
+  {
+    args: { operation: SidebarOperation },
+    success: CommandPaletteMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const add = yield* makeProjectAdder;
+      return ({ operation }) =>
+        (operation._tag === "AddProject"
+          ? add(operation)
+          : Effect.die(new Error("AddPaletteProject takes an AddProject operation"))
+        ).pipe(
+          Effect.match({
+            onSuccess: (project) => CommandPaletteMessage.AddedProject({ project }),
+            onFailure: (error) =>
+              CommandPaletteMessage.FailedPaletteOperation({ message: operationErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+export class RestartAgentSession extends Command.Service<RestartAgentSession>()(
+  "commandPalette/RestartAgentSession",
+  {
+    args: { threadId: ThreadId, instanceId: ProviderInstanceId, cwd: Schema.String },
+    success: Schema.Union([CommandPaletteMessage, Component.Noop]),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      return (input) =>
+        api.restartAgentSession(input).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              CommandPaletteMessage.FailedPaletteOperation({
+                message: ComposerApi.composerErrorText(error),
+              }),
+          }),
+        );
+    }),
+  );
+}
+
+export class SearchPaletteMessages extends Command.Service<SearchPaletteMessages>()(
+  "commandPalette/SearchPaletteMessages",
+  {
+    args: { query: Schema.String, olderSettledBefore: Schema.optional(Schema.String) },
+    success: CommandPaletteMessage,
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SidebarApi.SidebarApi;
+      return ({ query, olderSettledBefore }) =>
+        api.searchThreadMessages(query, { olderSettledBefore }).pipe(
+          Effect.orElseSucceed(() => ({ matches: [], threads: [] })),
+          Effect.map(({ matches, threads }) =>
+            CommandPaletteMessage.FoundThreadMessages({
+              query,
+              matches,
+              threads: threads.map(sidebarThreadOf),
+            }),
+          ),
+        );
+    }),
+  );
+}
+
+export class SearchProjectFiles extends Command.Service<SearchProjectFiles>()(
+  "commandPalette/SearchProjectFiles",
+  {
+    args: {
+      mode: Schema.Literals(["files", "contents"]),
+      cwd: Schema.String,
+      query: Schema.String,
+    },
+    success: CommandPaletteMessage,
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SidebarApi.SidebarApi;
+      return ({ mode, cwd, query }) =>
+        (mode === "files"
+          ? api
+              .searchFiles({ cwd, query })
+              .pipe(
+                Effect.map((files) =>
+                  files
+                    .filter((file) => file.kind === "file")
+                    .map((file) => ({ path: file.path, line: 0, text: "" })),
+                ),
+              )
+          : api.searchContents({ cwd, query })
+        ).pipe(
+          Effect.match({
+            onSuccess: (results) => CommandPaletteMessage.FoundProjectMatches({ query, results }),
+            onFailure: (error) =>
+              CommandPaletteMessage.FailedProjectSearch({
+                query,
+                message: SidebarApi.sidebarErrorText(error),
+              }),
+          }),
+        );
+    }),
+  );
+}
+
+const threadIn = (props: CommandPaletteProps, ref: ScopedThreadRef | null) =>
+  ref === null ? undefined : props.threads.find((candidate) => sameThreadRef(candidate.ref, ref));
+
+const projectIn = (props: CommandPaletteProps, ref: ScopedProjectRef | undefined) =>
+  ref === undefined
+    ? undefined
+    : props.projects.find((candidate) => sameProjectRef(candidate.ref, ref));
+
+/** The folder file and content search look in: the open thread's checkout, else a project. */
+function searchTarget(props: CommandPaletteProps) {
+  const thread = threadIn(props, props.activeThread ?? null);
+  const project =
+    projectIn(props, thread?.groupProject) ??
+    props.projects.find((candidate) => candidate.archived !== true);
+  return { cwd: thread?.worktreePath ?? project?.workspaceRoot ?? null, project };
+}
+
+export const paletteSearchRoot = (props: CommandPaletteProps): string | null =>
+  searchTarget(props).cwd;
+
+/** Starts a search for `query`; the file picker lists files with an empty query, as apps/web's. */
+const searchStep = (
+  props: CommandPaletteProps,
+  mode: "files" | "contents",
+  query: string,
+): {
+  readonly searching: boolean;
+  readonly command: ReturnType<typeof SearchProjectFiles.make> | null;
+} => {
+  const cwd = paletteSearchRoot(props);
+  return cwd === null || (mode === "contents" && query.trim().length === 0)
+    ? { searching: false, command: null }
+    : { searching: true, command: SearchProjectFiles.make({ mode, cwd, query }) };
+};
+
+const isSearchMode = (submenu: string | null): submenu is "files" | "contents" =>
+  submenu === "files" || submenu === "contents";
+
+function searchModeGroups(
+  props: CommandPaletteProps,
+  model: CommandPaletteModel,
+  mode: "files" | "contents",
+  m: MFunctionType,
+): ReadonlyArray<PaletteGroup> {
+  const cwd = paletteSearchRoot(props);
+  if (
+    cwd === null ||
+    model.searchQuery !== model.query.trim() ||
+    (mode === "contents" && model.query.trim() === "")
+  ) {
+    return [];
+  }
+  const items: ReadonlyArray<PaletteItem> = model.searchResults.map((result) => {
+    const slash = result.path.lastIndexOf("/");
+    const name = slash === -1 ? result.path : result.path.slice(slash + 1);
+    return {
+      id: `${mode}:${result.path}:${result.line}`,
+      label: mode === "files" ? name : `${result.path}:${result.line}`,
+      description: mode === "files" ? result.path : result.text.trim(),
+      keywords: [],
+      action: { _tag: "OpenFile", cwd, path: result.path, line: result.line },
+    };
+  });
+  return items.length === 0
+    ? []
+    : [
+        {
+          id: mode,
+          label:
+            mode === "files"
+              ? (searchTarget(props).project?.title ?? m(msg("Files")))
+              : m(msg("Matches", { $context: "search results" })),
+          items,
+        },
+      ];
+}
+
+/** apps/web's ProjectFilePicker and ProjectContentSearchDialog empty states. */
+function searchEmptyState(
+  props: CommandPaletteProps,
+  model: CommandPaletteModel,
+  m: MFunctionType,
+): string {
+  if (paletteSearchRoot(props) === null) return m(msg("Open a project to search its files."));
+  if (model.error !== null) return model.error;
+  const typed = model.query.trim().length > 0;
+  if (model.submenu === "files") {
+    if (model.searching) {
+      return typed ? m(msg("Searching workspace files…")) : m(msg("Indexing workspace files…"));
+    }
+    return typed ? m(msg("No matching files.")) : m(msg("No files found."));
+  }
+  if (model.searching) return m(msg("Searching…"));
+  return typed ? m(msg("No results found.")) : m(msg("Type to search across your project."));
+}
+
+const PaletteInput = Html.ref("CommandPaletteInput", "input");
+// SidebarApi sends two letters only for titles below the older-settled cut.
+const MESSAGE_SEARCH_MIN_LENGTH = 2;
+
+const THREAD_GROUPS = new Set(["threads", "recent-threads", "messages"]);
+
+function linkedThreadGroup(
+  linked: NonNullable<CommandPaletteProps["linkedThreads"]>,
+  m: MFunctionType,
+): PaletteGroup {
+  return {
+    id: "linked-threads",
+    label: m(msg("Threads")),
+    items: linked.map((thread) => ({
+      id: `linked:${threadKey(thread.thread)}`,
+      label: thread.title || m(msg("Untitled thread")),
+      description: thread.archived ? m(msg("Archived thread")) : m(msg("Linked thread")),
+      keywords: [],
+      action: { _tag: "SelectThread", thread: thread.thread },
+    })),
+  };
+}
+
+/** The machine triage and pull request links target: the open thread's, else the primary. */
+const screenEnvironmentId = (props: CommandPaletteProps) =>
+  props.activeThread?.environmentId ?? props.primaryEnvironmentId ?? null;
+
+function featuresOnScreen(props: CommandPaletteProps, model: CommandPaletteModel) {
+  const features =
+    model.features?.environmentId === screenEnvironmentId(props) ? model.features : null;
+  return {
+    triageAvailable: features?.triage === true,
+    linkPullRequestAvailable: features?.loaded === true,
+  };
+}
+
+// One update and the render after it ask for the same groups; build them once per inputs.
+let lastGroups: {
+  readonly props: CommandPaletteProps;
+  readonly model: CommandPaletteModel;
+  readonly m: MFunctionType;
+  readonly groups: ReturnType<typeof buildGroups>;
+} | null = null;
+
+function groupsFor(props: CommandPaletteProps, model: CommandPaletteModel, m: MFunctionType) {
+  if (lastGroups?.props === props && lastGroups.model === model && lastGroups.m === m) {
+    return lastGroups.groups;
+  }
+  const groups = buildGroups(props, model, m);
+  lastGroups = { props, model, m, groups };
+  return groups;
+}
+
+function buildGroups(props: CommandPaletteProps, model: CommandPaletteModel, m: MFunctionType) {
+  if (model.inputMode !== null) return [];
+  if (isSearchMode(model.submenu)) return searchModeGroups(props, model, model.submenu, m);
+  const linked =
+    props.linkedThreads !== undefined &&
+    model.submenu === null &&
+    model.query === props.initialQuery
+      ? props.linkedThreads
+      : null;
+  const groups = buildPaletteGroups(
+    {
+      activeThread: props.activeThread ?? null,
+      primaryEnvironmentId: props.primaryEnvironmentId ?? null,
+      projects: props.projects,
+      threads: props.threads,
+      archivedThreads: props.archivedThreads ?? [],
+      theme: props.theme,
+      query: model.query,
+      submenu: model.submenu,
+      messageMatches: model.messageMatchQuery === model.query.trim() ? model.messageMatches : [],
+      olderThreads:
+        model.messageMatchQuery === model.query.trim() ? model.searchedOlderThreads : [],
+      environments: model.environments,
+      now: new Date().toISOString(),
+      ...featuresOnScreen(props, model),
+      palette: props.palette,
+      themeMode: props.themeMode,
+    },
+    m,
+  );
+  if (linked === null) return groups;
+  const others = groups.filter((group) => !THREAD_GROUPS.has(group.id));
+  return linked.length === 0 ? others : [linkedThreadGroup(linked, m), ...others];
+}
+
+type Resolution =
+  | { readonly kind: "events"; readonly events: ReadonlyArray<CommandPaletteEvents> }
+  | { readonly kind: "operations"; readonly operations: ReadonlyArray<SidebarOperation> }
+  | { readonly kind: "submenu"; readonly submenu: string }
+  | {
+      readonly kind: "input";
+      readonly mode: PaletteInputMode;
+      readonly environmentId: EnvironmentId | null;
+    }
+  | {
+      readonly kind: "restart";
+      readonly threadId: ThreadId;
+      readonly instanceId: ProviderInstanceId;
+      readonly cwd: string;
+    }
+  | { readonly kind: "triage" }
+  | { readonly kind: "without-project" }
+  | { readonly kind: "link-pull-request"; readonly thread: ScopedThreadRef }
+  | { readonly kind: "none" };
+
+function resolveThreadAction(
+  props: CommandPaletteProps,
+  ref: ScopedThreadRef,
+  action: string,
+): Resolution {
+  const thread = threadIn(props, ref);
+  const events = (...list: ReadonlyArray<CommandPaletteEvents>): Resolution => ({
+    kind: "events",
+    events: list,
+  });
+  const ops = (...list: ReadonlyArray<SidebarOperation>): Resolution => ({
+    kind: "operations",
+    operations: list,
+  });
+  if (action.startsWith("snooze:")) {
+    const now = new Date();
+    const picked = pickSnoozePreset({
+      shown: currentSnoozePresets(now),
+      id: action.slice("snooze:".length),
+      now,
+    });
+    return picked
+      ? ops(SidebarOperation.SnoozeUntil({ thread: ref, snoozedUntil: picked.snoozedUntil }))
+      : events(CommandPaletteEvents.RequestedSnoozeThread({ thread: ref }));
+  }
+  switch (action) {
+    case "new-thread-on-branch":
+      return thread?.branch
+        ? events(
+            CommandPaletteEvents.RequestedCreateThreadOnBranch({
+              project: thread.groupProject,
+              branch: thread.branch,
+            }),
+          )
+        : { kind: "none" };
+    case "pin":
+    case "unpin":
+      return events(
+        CommandPaletteEvents.RequestedTogglePinThread({ thread: ref, pinned: action === "pin" }),
+      );
+    case "settle":
+      return events(CommandPaletteEvents.RequestedSettleThread({ thread: ref }));
+    case "unsettle":
+      return events(CommandPaletteEvents.RequestedUnsettleThread({ thread: ref }));
+    case "unsnooze":
+      return events(CommandPaletteEvents.RequestedUnsnoozeThread({ thread: ref }));
+    case "regenerate-title":
+      return ops(SidebarOperation.RegenerateTitle({ thread: ref }));
+    case "mark-unread":
+      return events(CommandPaletteEvents.RequestedMarkThreadUnread({ thread: ref }));
+    case "fork":
+      return events(CommandPaletteEvents.RequestedForkThread({ thread: ref }));
+    case "auto-settle:enabled":
+    case "auto-settle:disabled":
+      return ops(
+        SidebarOperation.SetAutoSettle({ thread: ref, enabled: action === "auto-settle:enabled" }),
+      );
+    case "copy-path": {
+      const project = projectIn(props, thread?.groupProject);
+      const path = thread?.worktreePath ?? project?.workspaceRoot;
+      return path ? ops(SidebarOperation.CopyText({ text: path })) : { kind: "none" };
+    }
+    case "copy-branch":
+      return thread?.branch
+        ? ops(SidebarOperation.CopyText({ text: thread.branch }))
+        : { kind: "none" };
+    case "copy-thread":
+      return thread
+        ? ops(SidebarOperation.CopyThreadChip({ thread: ref, title: thread.title }))
+        : { kind: "none" };
+    case "copy-thread-id":
+      return ops(SidebarOperation.CopyText({ text: ref.threadId }));
+    case "archive":
+      return events(CommandPaletteEvents.RequestedArchiveThread({ thread: ref }));
+    case "delete":
+      return events(CommandPaletteEvents.RequestedDeleteThread({ thread: ref }));
+    default:
+      return { kind: "none" };
+  }
+}
+
+function resolveAction(props: CommandPaletteProps, action: PaletteAction): Resolution {
+  const events = (...list: ReadonlyArray<CommandPaletteEvents>): Resolution => ({
+    kind: "events",
+    events: list,
+  });
+  switch (action._tag) {
+    case "SelectThread":
+      return events(CommandPaletteEvents.SelectedThread({ thread: action.thread }));
+    case "CreateThread":
+      return events(CommandPaletteEvents.RequestedCreateThread({ project: action.project }));
+    case "CreateThreadOnBranch":
+      return events(
+        CommandPaletteEvents.RequestedCreateThreadOnBranch({
+          project: action.project,
+          branch: action.branch,
+        }),
+      );
+    case "Navigate":
+      return events(CommandPaletteEvents.RequestedNavigate({ target: action.target }));
+    case "OpenSettings":
+      return events(CommandPaletteEvents.RequestedOpenSettings());
+    case "OpenSettingsSection":
+      return events(
+        CommandPaletteEvents.RequestedOpenSettingsSection({
+          section: action.section,
+          ...(action.targetId === undefined ? {} : { targetId: action.targetId }),
+        }),
+      );
+    case "RestartAgentSession":
+      return {
+        kind: "restart",
+        threadId: action.threadId,
+        instanceId: action.instanceId,
+        cwd: action.cwd,
+      };
+    case "SelectTheme":
+      return events(CommandPaletteEvents.RequestedSelectTheme({ theme: action.theme }));
+    case "SelectPalette":
+      return events(CommandPaletteEvents.RequestedSelectPalette({ palette: action.palette }));
+    case "FindInThread":
+      return events(CommandPaletteEvents.RequestedFindInThread());
+    case "StartTriage":
+      return { kind: "triage" };
+    case "StartWithoutProject":
+      return { kind: "without-project" };
+    case "ShowLinkedItems":
+      return events(CommandPaletteEvents.RequestedShowLinkedItems({ thread: action.thread }));
+    case "LinkPullRequest":
+      return { kind: "link-pull-request", thread: action.thread };
+    case "ThreadAction":
+      return resolveThreadAction(props, action.thread, action.action);
+    case "Operation":
+      return { kind: "operations", operations: [action.operation] };
+    case "Submenu":
+      return { kind: "submenu", submenu: action.submenu };
+    case "EnterInput":
+      return { kind: "input", mode: action.mode, environmentId: action.environmentId ?? null };
+    case "OpenFile":
+      return events(
+        CommandPaletteEvents.RequestedOpenFile({
+          cwd: action.cwd,
+          path: action.path,
+          line: action.line,
+        }),
+      );
+  }
+}
+
+const reset = {
+  query: "",
+  activeIndex: 0,
+  submenu: null,
+  parentQuery: "",
+  inputEnvironment: null,
+  cloneSource: null,
+  inputMode: null,
+  messageMatches: [],
+  searchedOlderThreads: [],
+  messageMatchQuery: "",
+  searchResults: [],
+  searchQuery: "",
+  searching: false,
+  error: null,
+} satisfies Partial<CommandPaletteModel>;
+
+const ACTION_ICONS: Record<string, LucideIconNode> = {
+  "action:new-thread": SquarePen,
+  "action:new-thread-in": SquarePen,
+  "action:add-project": FolderPlus,
+  "action:open-file-picker": FileSearch,
+  "action:search-project-contents": TextSearch,
+  "action:pull-requests": GitPullRequest,
+  "action:issues": CircleDot,
+  "action:workflows": Workflow,
+  "action:usage": ChartNoAxesColumn,
+  "action:settings": Settings,
+  "action:theme": Palette,
+  "action:toggle-theme": Monitor,
+  "action:diff": PanelRight,
+  "action:terminal": SquareTerminal,
+  "action:sidebar": PanelLeft,
+  "action:project-pin": Pin,
+  "action:project-settings": Folder,
+  "action:triage": Bug,
+  "action:find-current-thread": TextSearch,
+  "action:copy-thread-reference": Link,
+  "action:restart-agent-session": RotateCcw,
+  "action:link-pull-request": Link2,
+  "add:local": FolderPlus,
+  "add:new": FolderPlus,
+  "theme:light": Sun,
+  "theme:dark": Moon,
+};
+
+/** apps/web's per-row icon: a muted 16px Lucide glyph, or the project's avatar. */
+function rowIcon(
+  h: Html.H<CommandPaletteMessage>,
+  item: PaletteItem,
+  projects: ReadonlyArray<SidebarProject>,
+) {
+  const action = item.action;
+  if (action._tag === "CreateThread" && item.id !== "action:new-thread") {
+    return ProjectAvatar(
+      h,
+      projects.find((project) => sameProjectRef(project.ref, action.project)),
+      16,
+    );
+  }
+  const node =
+    ACTION_ICONS[item.id] ??
+    (item.menuIcon !== undefined
+      ? MENU_ICONS[item.menuIcon]
+      : action._tag === "SelectThread"
+        ? MessageSquare
+        : action._tag === "OpenFile"
+          ? File
+          : action._tag === "OpenSettingsSection"
+            ? Settings
+            : action._tag === "SelectPalette"
+              ? Palette
+              : null);
+  return node === null
+    ? null
+    : LucideIcon(h, node, { size: 16 }).attr("class", "size-4 shrink-0 text-icon-muted");
+}
+
+/** apps/web's CommandPaletteResultRow: icon, title over an optional description, trailing hints. */
+function RowLabel(h: Html.H<CommandPaletteMessage>, item: PaletteItem) {
+  const at = item.strong ? item.label.lastIndexOf(item.strong) : -1;
+  if (item.strong === undefined || at === -1) return item.label;
+  return [
+    item.label.slice(0, at),
+    h.span.class("font-semibold").children(item.strong),
+    item.label.slice(at + item.strong.length),
+  ];
+}
+
+function PaletteRow(
+  h: Html.H<CommandPaletteMessage>,
+  item: PaletteItem,
+  options: {
+    readonly active: boolean;
+    readonly index: number;
+    readonly projects: ReadonlyArray<SidebarProject>;
+    readonly m: MFunctionType;
+  },
+) {
+  const icon = rowIcon(h, item, options.projects);
+  const subtitle =
+    item.match !== undefined
+      ? SearchMatchExcerpt(h, options.m, item.match)
+      : item.hint !== undefined
+        ? SearchMatchHintText(h, options.m, item.hint)
+        : item.description;
+  const hasDescription =
+    item.match !== undefined ||
+    item.hint !== undefined ||
+    (item.description !== undefined && item.description.length > 0);
+  return (
+    PlainButton(h, { onPress: CommandPaletteMessage.PressedItem({ paletteItemId: item.id }) })
+      .key(item.id)
+      .attr("id", `palette-item-${item.id}`)
+      .attr("role", "option")
+      .attr("aria-selected", options.active ? "true" : "false")
+      .attr("aria-disabled", item.disabled ? "true" : undefined)
+      .attr("aria-label", item.label)
+      .attr("data-active", options.active ? "true" : undefined)
+      // Moves only: a row that opens under a resting pointer is not picked, as in apps/web.
+      .on("pointermove", CommandPaletteMessage.HoveredItem({ index: options.index }))
+      .class(
+        "flex min-h-8 w-full select-none items-center gap-2 rounded-sm px-2 py-1.5 text-left text-base outline-none sm:min-h-7 sm:text-sm",
+        item.disabled
+          ? "cursor-default opacity-64"
+          : options.active
+            ? "cursor-pointer bg-accent text-accent-foreground"
+            : "cursor-pointer",
+      )
+      .children(
+        // apps/web keeps the slot when a row has no icon, so titles still line up.
+        h.span.class("flex h-5 shrink-0 items-center self-start pt-0.5").children(icon),
+        hasDescription
+          ? h.span
+              .class("flex min-w-0 flex-1 flex-col")
+              .children(
+                h.span.class("truncate text-sm text-foreground").children(RowLabel(h, item)),
+                h.span
+                  .class("min-w-0 truncate text-xs text-muted-foreground/70")
+                  .children(subtitle),
+              )
+          : h.span
+              .class("min-w-0 flex-1 truncate text-sm text-foreground")
+              .children(RowLabel(h, item)),
+        item.trailing !== undefined &&
+          h.span.class("ms-auto shrink-0 text-xs text-muted-foreground/70").children(item.trailing),
+        item.shortcut !== undefined &&
+          h.kbd
+            .attr("data-slot", "command-shortcut")
+            .class(
+              "ms-auto shrink-0 font-sans text-xs font-medium tracking-widest text-secondary-label",
+            )
+            .children(item.shortcut),
+        item.action._tag === "Submenu" &&
+          LucideIcon(h, ChevronRight, { size: 16 }).attr(
+            "class",
+            "-me-0.5 ms-auto size-4 shrink-0 text-muted-foreground/70",
+          ),
+      )
+  );
+}
+
+function FooterHint(
+  h: Html.H<CommandPaletteMessage>,
+  keys: ReadonlyArray<string | LucideIconNode>,
+  label: string,
+) {
+  return KbdGroup(h)
+    .class("font-sans")
+    .children(
+      keys.map((key) =>
+        Kbd(h)
+          .class("bg-foreground/[0.08] font-sans text-foreground")
+          .children(typeof key === "string" ? key : LucideIcon(h, key, { size: 12 })),
+      ),
+      h.span.children(label),
+    );
+}
+
+const CommandPaletteDef = Html.component({
+  name: "CommandPalette",
+  props: CommandPaletteProps,
+  model: CommandPaletteModel,
+  message: CommandPaletteMessage,
+  events: CommandPaletteEvents,
+  reads: { i18n: I18n },
+});
+
+const choose = (item: PaletteItem | undefined) =>
+  CommandPaletteDef.update(($) => {
+    if (!item || item.disabled) return $.model;
+    const resolution = resolveAction($.props, item.action);
+    switch (resolution.kind) {
+      case "none":
+        return $.model;
+      case "submenu": {
+        // apps/web opens a submenu with no row highlighted until the keyboard or pointer picks one.
+        const step = $.evolve({
+          submenu: resolution.submenu,
+          parentQuery: $.model.submenu === null ? $.model.query : $.model.parentQuery,
+          query: "",
+          activeIndex: -1,
+        }).run(HtmlCommand.focus(PaletteInput, () => Component.noop));
+        if (resolution.submenu !== "files") return step;
+        const search = searchStep($.props, "files", "");
+        return search.command === null
+          ? step
+          : step.evolve({ searching: true, activeIndex: 0 }).run(search.command);
+      }
+      case "input":
+        return $.evolve({
+          inputMode: resolution.mode,
+          inputEnvironment: resolution.environmentId,
+          cloneSource: null,
+          query: "",
+          activeIndex: 0,
+        }).run(HtmlCommand.focus(PaletteInput, () => Component.noop));
+      case "operations":
+        return $.evolve(reset)
+          .run(RunPaletteOperations.make({ operations: resolution.operations }))
+          .emit(CommandPaletteEvents.RequestedClose());
+      case "events":
+        return $.evolve(reset)
+          .emit(...resolution.events)
+          .emit(CommandPaletteEvents.RequestedClose());
+      case "triage": {
+        // Triage is offered once the screen's environment reported it; it is known by then.
+        const environmentId = screenEnvironmentId($.props);
+        if (environmentId === null) return $.evolve(reset);
+        return $.evolve(reset)
+          .run(
+            StartTriage.make({ environmentId }).pipe(
+              Command.map((result) =>
+                result._tag === "Started"
+                  ? CommandPaletteMessage.StartedTriage({ thread: result.thread })
+                  : CommandPaletteMessage.FailedTriage({ description: result.description }),
+              ),
+            ),
+          )
+          .emit(CommandPaletteEvents.RequestedClose());
+      }
+      case "without-project":
+        return $.evolve(reset)
+          .run(
+            startWithoutProject(
+              $.props.activeThread?.environmentId ?? $.props.primaryEnvironmentId,
+            ),
+          )
+          .emit(CommandPaletteEvents.RequestedClose());
+      case "link-pull-request":
+        return $.evolve({ ...reset, linkPullRequestThread: resolution.thread }).emit(
+          CommandPaletteEvents.RequestedClose(),
+        );
+      case "restart":
+        return $.evolve(reset)
+          .run(
+            RestartAgentSession.make({
+              threadId: resolution.threadId,
+              instanceId: resolution.instanceId,
+              cwd: resolution.cwd,
+            }),
+          )
+          .emit(CommandPaletteEvents.RequestedClose());
+    }
+  });
+
+const back = CommandPaletteDef.update(($) =>
+  $.model.inputMode !== null
+    ? $.evolve({ inputMode: null, query: "", activeIndex: 0 })
+    : $.model.submenu !== null
+      ? $.evolve({ submenu: null, query: $.model.parentQuery, parentQuery: "", activeIndex: 0 })
+      : $.evolve(reset).emit(CommandPaletteEvents.RequestedClose()),
+);
+
+export const CommandPaletteNoDeps = CommandPaletteDef.make({
+  init: () => ({ ...reset, features: null, linkPullRequestThread: null, environments: [] }),
+  update: {
+    UpdatedQuery: ($, { value }) => {
+      const query = value.trim();
+      const submenu = $.model.submenu;
+      if (isSearchMode(submenu)) {
+        const search = searchStep($.props, submenu, value);
+        const step = $.evolve({
+          query: value,
+          activeIndex: 0,
+          error: null,
+          searching: search.searching,
+        });
+        return search.command === null ? step : step.run(search.command);
+      }
+      const step = $.evolve({ query: value, activeIndex: 0, error: null });
+      return $.model.inputMode === null &&
+        $.model.submenu === null &&
+        !value.startsWith(">") &&
+        query.length >= MESSAGE_SEARCH_MIN_LENGTH
+        ? step.run(
+            SearchPaletteMessages.make({
+              query,
+              ...($.props.olderSettled ? { olderSettledBefore: $.props.olderSettled.before } : {}),
+            }),
+          )
+        : step;
+    },
+    FoundThreadMessages: ($, { query, matches, threads }) =>
+      query === $.model.query.trim()
+        ? $.evolve({
+            messageMatches: matches,
+            searchedOlderThreads: threads,
+            messageMatchQuery: query,
+          })
+        : $.model,
+    MovedSelection: ($, { delta }) => {
+      const count = flattenPalette(
+        groupsFor($.props, $.model, messagesFor($.reads.i18n.locale)),
+      ).length;
+      if (count === 0) return $.model;
+      const from = $.model.activeIndex;
+      return $.evolve({
+        activeIndex: from < 0 ? (delta > 0 ? 0 : count - 1) : (from + delta + count) % count,
+      });
+    },
+    PressedHome: ($) => $.evolve({ activeIndex: 0 }),
+    HoveredItem: ($, { index }) =>
+      index === $.model.activeIndex ? $.model : $.evolve({ activeIndex: index }),
+    PressedEnd: ($) =>
+      $.evolve({
+        activeIndex: Math.max(
+          0,
+          flattenPalette(groupsFor($.props, $.model, messagesFor($.reads.i18n.locale))).length - 1,
+        ),
+      }),
+    PressedEnter: ($) => {
+      const mode = $.model.inputMode;
+      if (mode === "clone-url" || mode === "clone-repository") {
+        // The repository first, then its folder, which starts at apps/web's default.
+        const next = cloneStep(mode, $.model.query);
+        return next === null
+          ? $.model
+          : $.evolve({
+              inputMode: "clone-destination",
+              cloneSource: next.source,
+              query: next.destination,
+            });
+      }
+      if (mode !== null) {
+        const operation = addProjectOperation(
+          mode,
+          $.model.query,
+          $.model.inputEnvironment,
+          $.model.cloneSource,
+        );
+        if (operation === null) return $.model;
+        if (operation._tag === "AddProject") {
+          return $.evolve({ error: null }).run(AddPaletteProject.make({ operation }));
+        }
+        return $.evolve(reset)
+          .run(RunPaletteOperations.make({ operations: [operation] }))
+          .emit(CommandPaletteEvents.RequestedClose());
+      }
+      const items = flattenPalette(groupsFor($.props, $.model, messagesFor($.reads.i18n.locale)));
+      return $.combine(choose(items[Math.min($.model.activeIndex, items.length - 1)] ?? items[0]));
+    },
+    PressedItem: ($, { paletteItemId }) =>
+      $.combine(
+        choose(
+          flattenPalette(groupsFor($.props, $.model, messagesFor($.reads.i18n.locale))).find(
+            (item) => item.id === paletteItemId,
+          ),
+        ),
+      ),
+    PressedBack: ($) => $.combine(back),
+    PressedBackspaceOnEmpty: ($) =>
+      $.model.submenu !== null || $.model.inputMode !== null ? $.combine(back) : $.model,
+    RequestedCloseDialog: ($) => $.evolve(reset).emit(CommandPaletteEvents.RequestedClose()),
+    FailedPaletteOperation: ($, { message }) => $.evolve({ error: message }),
+    AddedProject: ($, { project }) =>
+      $.emit(CommandPaletteEvents.RequestedCreateThread({ project })).emit(
+        CommandPaletteEvents.RequestedClose(),
+      ),
+    ReceivedEnvironments: ($, { environments }) => $.evolve({ environments }),
+    OpenedInMode: ($, { mode }) => {
+      const search = searchStep($.props, mode, "");
+      const step = $.evolve({ ...reset, submenu: mode, searching: search.searching }).run(
+        HtmlCommand.focus(PaletteInput, () => Component.noop),
+      );
+      return search.command === null ? step : step.run(search.command);
+    },
+    OpenedAddProject: ($) =>
+      $.evolve({ ...reset, submenu: "add-project", activeIndex: -1 }).run(
+        HtmlCommand.focus(PaletteInput, () => Component.noop),
+      ),
+    OpenedNewThreadPicker: ($) =>
+      $.evolve({ ...reset, submenu: "new-thread-in", activeIndex: -1 }).run(
+        HtmlCommand.focus(PaletteInput, () => Component.noop),
+      ),
+    OpenedWithQuery: ($, { query }) =>
+      $.evolve({ ...reset, query }).run(HtmlCommand.focus(PaletteInput, () => Component.noop)),
+    FoundProjectMatches: ($, { query, results }) =>
+      query === $.model.query
+        ? $.evolve({ searchResults: results, searchQuery: query.trim(), searching: false })
+        : $.model,
+    FailedProjectSearch: ($, { query, message }) =>
+      query === $.model.query ? $.evolve({ error: message, searching: false }) : $.model,
+    ReceivedEnvironmentFeatures: ($, { features }) => $.evolve({ features }),
+    StartedTriage: ($, { thread }) => $.emit(CommandPaletteEvents.SelectedThread({ thread })),
+    FailedTriage: ($, { description }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      return $.send(
+        Toast.Owner,
+        Toast.add({
+          id: "palette-triage",
+          variant: "error",
+          title: m(msg("Could not start triage")),
+          description: m(
+            msg("{description} Run {command} in a terminal on that machine instead.", {
+              description: m(description),
+              command: TRIAGE_CLI_COMMAND,
+            }),
+          ),
+          timeout: 0,
+        }),
+      );
+    },
+    ClosedLinkPullRequest: ($) => $.evolve({ linkPullRequestThread: null }),
+  },
+  subscriptions: ({ props }) => [
+    Subscription.make(
+      "environments",
+      Stream.unwrap(
+        Effect.map(Environments.Environments, (environments) =>
+          environments.entries.pipe(
+            Stream.map((entries) =>
+              CommandPaletteMessage.ReceivedEnvironments({
+                environments: entries
+                  .filter((entry) => entry.phase === "connected")
+                  .map((entry) => ({
+                    id: entry.environmentId,
+                    label: Environments.environmentDisplayLabel(entry, entries),
+                  })),
+              }),
+            ),
+          ),
+        ),
+      ),
+    ),
+    Subscription.make("environmentFeatures", screenEnvironmentId(props), (environmentId) =>
+      environmentId === null
+        ? Stream.empty
+        : environmentFeatures(environmentId).pipe(
+            Stream.map((features) =>
+              CommandPaletteMessage.ReceivedEnvironmentFeatures({ features }),
+            ),
+          ),
+    ),
+    // Opening in a search mode is a prop the app sets with the palette's shortcut.
+    Subscription.make("openMode", [props.open, props.mode ?? "command"], ([open, mode]) =>
+      Stream.fromIterable<CommandPaletteMessage>(
+        !open
+          ? []
+          : mode === "files" || mode === "contents"
+            ? [CommandPaletteMessage.OpenedInMode({ mode })]
+            : mode === "new-thread"
+              ? [CommandPaletteMessage.OpenedNewThreadPicker()]
+              : mode === "add-project"
+                ? [CommandPaletteMessage.OpenedAddProject()]
+                : [],
+      ),
+    ),
+    Subscription.make("initialQuery", [props.open, props.initialQuery ?? ""], ([open, query]) =>
+      open && query !== ""
+        ? Stream.make(CommandPaletteMessage.OpenedWithQuery({ query }))
+        : Stream.empty,
+    ),
+  ],
+  view: (h, model) => {
+    const m = messagesFor(h.reads.i18n.locale);
+    const linkThread = threadIn(h.props, model.linkPullRequestThread);
+    const linkProject = projectIn(h.props, linkThread?.groupProject);
+    const palette = Dialog.Root(h, {
+      props: { open: h.props.open },
+      onEmit: (event) =>
+        event._tag === "RequestedClose" ? CommandPaletteMessage.RequestedCloseDialog() : undefined,
+      view: (dialog) => {
+        // A closed palette builds no rows: its groups are only worth computing while it shows.
+        if (!dialog.mounted)
+          return Dialog.Content(h, dialog, {
+            position: "top",
+            size: "xl",
+            showClose: false,
+            children: [],
+          });
+        const groups = groupsFor(h.props, model, m);
+        const items = flattenPalette(groups);
+        const activeIndex = Math.min(model.activeIndex, Math.max(0, items.length - 1));
+        const activeId = items[activeIndex]?.id;
+        const indexById = new Map(items.map((item, index) => [item.id, index]));
+        const title = submenuTitle(model.submenu, m);
+        const searchMode = isSearchMode(model.submenu);
+        const searchProject = searchMode ? searchTarget(h.props).project : undefined;
+        const placeholder =
+          model.inputMode !== null
+            ? inputModePlaceholder(model.inputMode, m)
+            : model.submenu === "files"
+              ? m(msg("Search files…"))
+              : model.submenu === "contents"
+                ? searchProject === undefined
+                  ? m(msg("Search project contents…"))
+                  : m(msg("Search in {project}", { project: searchProject.title }))
+                : model.submenu !== null
+                  ? m(msg("Search..."))
+                  : m(msg("Search commands, projects, and threads..."));
+
+        const inSubview = model.submenu !== null || model.inputMode !== null;
+        const enterLabel =
+          model.inputMode === "new-project"
+            ? m(msg("Create"))
+            : model.inputMode === "add-project-path"
+              ? m(msg("Add", { $context: "button, adds the typed folder as a project" }))
+              : model.inputMode === "clone-destination"
+                ? m(msg("Clone"))
+                : model.inputMode === "clone-url" || model.inputMode === "clone-repository"
+                  ? m(msg("Continue"))
+                  : m(msg("Select"));
+        return Dialog.Content(h, dialog, {
+          position: "top",
+          size: "xl",
+          showClose: false,
+          children: [
+            dialog
+              .title(h.h2)
+              .class("sr-only")
+              .children(title ?? m(msg("Command palette"))),
+            h.div.class("px-2 py-1.5").children(
+              h.div.class("relative flex items-center").children(
+                h.span
+                  .class(
+                    "pointer-events-none absolute inset-y-0 start-0 flex items-center ps-3 text-icon-muted",
+                  )
+                  .children(
+                    inSubview && !searchMode
+                      ? PlainButton(h, { onPress: CommandPaletteMessage.PressedBack() })
+                          .attr("aria-label", m(msg("Back")))
+                          .class("pointer-events-auto flex cursor-pointer items-center")
+                          .children(LucideIcon(h, ArrowLeft, { size: 16 }))
+                      : LucideIcon(h, Search, { size: 16 }).attr("class", "translate-x-0.5"),
+                  ),
+                dialog
+                  .initialFocus(h.input)
+                  .ref(PaletteInput)
+                  .attr("type", "text")
+                  .attr("placeholder", placeholder)
+                  .attr("aria-label", m(msg("Command palette search")))
+                  .attr("role", "combobox")
+                  .attr("aria-expanded", "true")
+                  .attr("aria-controls", "command-palette-results")
+                  .attr("aria-activedescendant", activeId ? `palette-item-${activeId}` : undefined)
+                  .class(
+                    "h-9.5 w-full min-w-0 rounded-lg bg-transparent ps-9 pe-3 text-base text-foreground outline-none placeholder:text-placeholder sm:h-8.5 sm:ps-[calc(0.5rem+1.5rem)] sm:text-sm",
+                  )
+                  .value(model.query)
+                  .on("input", ({ value }) => CommandPaletteMessage.UpdatedQuery({ value }))
+                  .on(
+                    "keydown",
+                    ({ key, composing }) => {
+                      if (composing) return undefined;
+                      switch (key) {
+                        case "ArrowDown":
+                          return CommandPaletteMessage.MovedSelection({ delta: 1 });
+                        case "ArrowUp":
+                          return CommandPaletteMessage.MovedSelection({ delta: -1 });
+                        case "Enter":
+                          return CommandPaletteMessage.PressedEnter();
+                        case "Home":
+                          return model.query.length === 0
+                            ? CommandPaletteMessage.PressedHome()
+                            : undefined;
+                        case "End":
+                          return model.query.length === 0
+                            ? CommandPaletteMessage.PressedEnd()
+                            : undefined;
+                        case "Escape":
+                          return inSubview ? CommandPaletteMessage.PressedBack() : undefined;
+                        case "Backspace":
+                          return model.query.length === 0
+                            ? CommandPaletteMessage.PressedBackspaceOnEmpty()
+                            : undefined;
+                        default:
+                          return undefined;
+                      }
+                    },
+                    { preventDefault: true },
+                  ),
+              ),
+            ),
+            model.error !== null &&
+              !searchMode &&
+              h.div
+                .attr("role", "alert")
+                .class("border-y border-error/30 bg-error-surface px-4 py-2 text-xs text-error")
+                .children(model.error),
+            h.div
+              .attr("id", "command-palette-results")
+              .attr("role", "listbox")
+              .class(
+                "max-h-[min(28rem,70vh)] min-h-0 scroll-py-2 overflow-y-auto overflow-x-hidden overscroll-y-contain rounded-t-xl not-empty:p-2",
+              )
+              .children(
+                model.inputMode !== null
+                  ? h.div
+                      .class("px-2 py-4 text-sm text-muted-foreground")
+                      .children(
+                        model.inputMode === "add-project-path"
+                          ? m(msg("Press Enter to add the folder as a project."))
+                          : model.inputMode === "clone-url" ||
+                              model.inputMode === "clone-repository"
+                            ? m(msg("Press Enter to choose where to clone it."))
+                            : model.inputMode === "clone-destination"
+                              ? m(msg("Press Enter to clone the repository into this folder."))
+                              : m(msg("Press Enter to create the project.")),
+                      )
+                  : items.length === 0
+                    ? h.div
+                        .class("px-2 py-4 text-center text-sm text-muted-foreground")
+                        .children(
+                          searchMode
+                            ? searchEmptyState(h.props, model, m)
+                            : m(msg("No matching commands or threads.")),
+                        )
+                    : groups.map((group, groupIndex) =>
+                        h.div
+                          .key(group.id)
+                          .attr("role", "group")
+                          .attr("aria-label", group.label)
+                          .class("flex flex-col", groupIndex > 0 && "pt-1.5")
+                          .children(
+                            h.div
+                              .attr("role", "presentation")
+                              .class("px-2 py-1.5 text-xs font-medium text-muted-foreground")
+                              .children(group.label),
+                            group.items.map((item) =>
+                              PaletteRow(h, item, {
+                                active: item.id === activeId,
+                                index: indexById.get(item.id) ?? 0,
+                                projects: h.props.projects,
+                                m,
+                              }),
+                            ),
+                          ),
+                      ),
+              ),
+            h.div
+              .attr("data-slot", "command-footer")
+              .class(
+                "relative flex items-center justify-between gap-2 rounded-b-[calc(var(--radius-2xl)-1px)] border-t border-foreground/[0.07] bg-foreground/[0.025] px-4 py-2.5 text-sm font-medium text-muted-foreground max-sm:flex-col max-sm:items-start",
+              )
+              .children(
+                h.div.class("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5").children(
+                  FooterHint(h, [ArrowUp, ArrowDown], m(msg("Navigate"))),
+                  // apps/web's file and content pickers open files, and Esc backs out of them.
+                  FooterHint(h, ["Enter"], searchMode ? m(msg("Open file")) : enterLabel),
+                  inSubview && !searchMode && FooterHint(h, ["Backspace"], m(msg("Back"))),
+                  searchMode
+                    ? FooterHint(h, ["Esc"], m(msg("Back")))
+                    : FooterHint(h, ["Esc"], m(msg("Close"))),
+                ),
+              ),
+          ],
+        });
+      },
+    });
+    return h.div.class("contents").children(
+      palette,
+      model.linkPullRequestThread !== null &&
+        LinkPullRequestDialog(h, {
+          key: `link-pull-request:${threadKey(model.linkPullRequestThread)}`,
+          props: {
+            thread: model.linkPullRequestThread,
+            repositoryIdentity: linkProject?.repositoryIdentity ?? null,
+          },
+          onEmit: () => CommandPaletteMessage.ClosedLinkPullRequest(),
+        }),
+    );
+  },
+});
+
+export const CommandPalette = CommandPaletteNoDeps.pipe(
+  Component.provide(RunPaletteOperations.layer),
+  Component.provide(AddPaletteProject.layer),
+  Component.provide(RestartAgentSession.layer),
+  Component.provide(SearchPaletteMessages.layer),
+  Component.provide(SearchProjectFiles.layer),
+  Component.provide(StartTriage.layer),
+);

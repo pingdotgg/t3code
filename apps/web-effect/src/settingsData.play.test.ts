@@ -1,0 +1,392 @@
+import { Query, Router } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
+import { Locator, TestHost } from "@effect/ui/testing";
+import { assert, it } from "@effect/vitest";
+import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
+
+import { ArchivedSettings } from "./components/settings/ArchivedSettings.ts";
+import { DiagnosticsSettings } from "./components/settings/DiagnosticsSettings.ts";
+import { MaintenanceSettings } from "./components/settings/MaintenanceSettings.ts";
+import { scopeProjectKey } from "./components/settings/CoreScopeSentence.ts";
+import { ProjectsSettings } from "./components/settings/ProjectsSettings.ts";
+import { ScheduledTasksSettings } from "./components/settings/ScheduledTasksSettings.ts";
+import { SettingsSectionProps } from "./components/settings/SettingsSectionProps.ts";
+import { ThreadsSettings } from "./components/settings/ThreadsSettings.ts";
+import { WorktreesSettings } from "./components/settings/WorktreesSettings.ts";
+import { AppRoute } from "./routes.ts";
+import * as SettingsDataApi from "./services/SettingsDataApi.ts";
+import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
+import * as FilesApi from "./services/FilesApi.ts";
+import * as ProjectFavicons from "./services/ProjectFavicons.ts";
+import * as ServerConfig from "./services/ServerConfig.ts";
+import { Confirm } from "./ui/index.ts";
+import * as Toast from "./ui/Toast.ts";
+import * as T3Connect from "./services/T3Connect.ts";
+import * as T3Rpc from "./services/T3Rpc.ts";
+
+const props: SettingsSectionProps = {
+  serverSummary: {
+    cwd: "/workspace/codething-mvp",
+    environmentId: memoryEnvironmentId,
+    providers: [],
+  },
+  environmentId: null,
+  projects: [
+    {
+      id: ProjectId.make("proj-1"),
+      environmentId: memoryEnvironmentId,
+      title: "codething-mvp",
+      workspaceRoot: "/workspace/codething-mvp",
+      defaultProvider: ProviderInstanceId.make("codex"),
+      defaultModel: "gpt-5.5",
+    },
+  ],
+};
+
+// The project open in Settings > Projects, as `?project=` names it.
+const projectProps: SettingsSectionProps = {
+  ...props,
+  projectScope: scopeProjectKey(props.projects[0]!),
+};
+
+const HostedArchivedSettings = Html.component({
+  name: "HostedArchivedSettings",
+  props: SettingsSectionProps,
+  model: Schema.Null,
+  message: Schema.Never,
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) =>
+    Toast.Provider(h, {
+      children: [h.div.children(ArchivedSettings(h, { props: h.props }), Confirm.Host(h))],
+    }),
+});
+
+// Actions are project-scoped server settings, as apps/web stores them.
+const projectScripts = Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (core) =>
+  core.serverState.pipe(
+    Stream.runHead,
+    Effect.map(
+      (state) =>
+        Option.getOrThrow(state).settings.projectSettingsOverrides[ProjectId.make("proj-1")]
+          ?.defaultProjectScripts ?? [],
+    ),
+  ),
+);
+
+const makeTestLayer = (seed?: SettingsDataApi.SettingsDataMemorySeed, url = "/settings/threads") =>
+  Layer.mergeAll(
+    SettingsDataApi.makeMemory(seed),
+    SettingsCoreApi.layerServerSettingsFromMemory.pipe(
+      Layer.provideMerge(SettingsCoreApi.makeMemory()),
+    ),
+    ServerConfig.layerMemory,
+    FilesApi.layerMemory,
+    ProjectFavicons.layerMemory,
+    T3Rpc.layerUnavailable,
+    T3Connect.layerUnavailable,
+    Router.memory({ routes: AppRoute, url }),
+    TestHost.layer(),
+    Query.layer(),
+  );
+
+const currentSettings = Effect.flatMap(SettingsDataApi.SettingsDataApi, (api) =>
+  api.settings.pipe(Stream.take(1), Stream.runHead, Effect.map(Option.getOrThrow)),
+);
+
+it.effect("threads settings toggle, reset and commit server settings", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(ThreadsSettings, props);
+
+    yield* play.expect(Locator.text("Auto-settle merged threads")).toExist();
+    yield* play.click(HtmlLocator.role("switch", { name: "Resume after usage limits" }));
+    yield* play
+      .expect(HtmlLocator.role("switch", { name: "Resume after usage limits", checked: true }))
+      .toExist();
+
+    yield* play.click(HtmlLocator.role("switch", { name: "Auto-settle inactive threads" }));
+    yield* play.expect(Locator.text("Days of inactivity before auto-settle")).toBeAbsent();
+
+    yield* play.change(HtmlLocator.label("Add project base directory"), "~/code");
+    yield* play.click(HtmlLocator.role("button", { name: "Default model" }));
+    yield* play.type(HtmlLocator.label("Search models"), "haiku");
+    yield* play.click(Locator.text("Claude Haiku"));
+    yield* play.click(HtmlLocator.role("button", { name: "Remove snooze option 1" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Reset snooze options to default" }));
+
+    const settings = yield* currentSettings;
+    assert.isTrue(settings.autoResumeLimitedThreads);
+    assert.isNull(settings.sidebarAutoSettleAfterDays);
+    assert.strictEqual(settings.addProjectBaseDirectory, "~/code");
+    assert.strictEqual(settings.defaultModelSelection?.model, "claude-haiku");
+    assert.strictEqual(settings.snoozePresets.length, 5);
+  }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect("archived threads unarchive and confirm before deleting", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedArchivedSettings, props);
+
+    yield* play.expect(Locator.text("Old spike")).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Unarchive Old spike" }));
+    yield* play.expect(Locator.text("Old spike")).toBeAbsent();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Delete Refactor auth" }));
+    yield* play.expect(Locator.text('Delete thread "Refactor auth"?')).toExist();
+    yield* play.click(Locator.text("Confirm"));
+    yield* play.expect(Locator.text("No archived threads")).toExist();
+  }).pipe(
+    Effect.provide(
+      makeTestLayer({
+        archivedThreads: [
+          {
+            id: ThreadId.make("t-1"),
+            projectId: ProjectId.make("proj-1"),
+            title: "Old spike",
+            archivedAt: "2026-11-20T10:00:00.000Z",
+            createdAt: "2026-11-01T10:00:00.000Z",
+          },
+          {
+            id: ThreadId.make("t-2"),
+            projectId: ProjectId.make("proj-1"),
+            title: "Refactor auth",
+            archivedAt: "2026-11-21T10:00:00.000Z",
+            createdAt: "2026-11-02T10:00:00.000Z",
+          },
+        ],
+      }),
+    ),
+  ),
+);
+
+it.effect("scheduled tasks create, pause and run", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(ScheduledTasksSettings, props);
+
+    yield* play.expect(Locator.text("No scheduled tasks")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "New task" }));
+    yield* play.type(HtmlLocator.label("Scheduled task title"), "Nightly audit");
+    yield* play.type(HtmlLocator.label("Scheduled task prompt"), "Audit dependencies");
+    yield* play.click(Locator.text("Every interval"));
+    yield* play.type(HtmlLocator.label("Interval in minutes"), "30");
+    yield* play.click(Locator.text("Create task"));
+
+    yield* play.expect(Locator.text("Every 30 min", { exact: false })).toExist();
+
+    yield* play.click(HtmlLocator.role("switch", { name: "Enable Nightly audit" }));
+    yield* play.expect(Locator.text("Paused", { exact: false })).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Actions for Nightly audit" }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Run now" }));
+    yield* play.expect(Locator.text("Succeeded")).toExist();
+  }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect("projects rename, pin and add an action", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(ProjectsSettings, projectProps);
+
+    yield* play.change(HtmlLocator.label("Project name"), "Codething");
+    yield* play.click(HtmlLocator.role("switch", { name: "Pin project" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Add action" }));
+    yield* play.type(HtmlLocator.label("Name"), "Dev server");
+    yield* play.type(HtmlLocator.label("Command"), "bun run dev");
+    yield* play.click(Locator.text("Save action"));
+    yield* play.expect(Locator.text("bun run dev")).toExist();
+
+    const snapshot = yield* Effect.flatMap(
+      SettingsDataApi.SettingsDataApi,
+      (api) => api.archiveSnapshot,
+    );
+    const project = snapshot.projects[0];
+    assert.strictEqual(project?.title, "Codething");
+    assert.isTrue(project?.pinned);
+    assert.deepStrictEqual(
+      (yield* projectScripts).map((script) => script.id),
+      ["dev-server"],
+    );
+  }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect("maintenance turns on a cleanup rule, runs cleanup and opens diagnostics", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(MaintenanceSettings, props);
+
+    yield* play.expect(Locator.text("Turn on a cleanup rule to use this.")).toExist();
+    yield* play.click(HtmlLocator.role("switch", { name: "Delete old rotated logs" }));
+    yield* play.expect(Locator.text("Turn on a cleanup rule to use this.")).toExist();
+    yield* play.keydown(HtmlLocator.label("Delete old rotated logs in days"), "ArrowUp");
+    yield* play.click(HtmlLocator.role("button", { name: "Delete now" }));
+    yield* play.expect(Locator.text("0 removed, 0 kept")).toExist();
+
+    yield* play.click(HtmlLocator.role("switch", { name: "Keep awake while agents work" }));
+    yield* play.click(HtmlLocator.role("combobox", { name: "Background activity profile" }));
+    yield* play.click(HtmlLocator.role("option", { name: "Advanced" }));
+    yield* play.keydown(HtmlLocator.label("Git fetch interval in seconds"), "ArrowUp");
+    yield* play.click(HtmlLocator.label("Pause on battery"));
+    const settings = yield* currentSettings;
+    assert.strictEqual(settings.backgroundActivity.profile, "custom");
+    assert.strictEqual(
+      Duration.toSeconds(
+        settings.backgroundActivity.overrides.automaticGitFetchInterval ?? Duration.zero,
+      ),
+      35,
+    );
+    assert.isTrue(settings.backgroundActivity.overrides.pauseWhenOnBattery);
+    assert.strictEqual(settings.storageCleanup.logsAfterDays, 9);
+    assert.isFalse(settings.keepAwakeWhileAgentsWork);
+
+    yield* play.click(HtmlLocator.role("button", { name: "View diagnostics" }));
+    const router = yield* Router.Router;
+    assert.strictEqual(router.location().url, "/settings/diagnostics");
+  }).pipe(Effect.provide(makeTestLayer(undefined, "/settings/maintenance"))),
+);
+
+it.effect("diagnostics shows the resource monitor and folds the live process tree", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(DiagnosticsSettings, props);
+
+    yield* play.expect(Locator.text("Native healthy")).toExist();
+    yield* play.expect(Locator.text("Desktop only")).toExist();
+    yield* play.expect(Locator.text("rg")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Collapse codex" }));
+    yield* play.expect(Locator.text("rg")).toBeAbsent();
+    yield* play.expect(HtmlLocator.role("button", { name: "Expand codex" })).toExist();
+  }).pipe(Effect.provide(makeTestLayer(undefined, "/settings/diagnostics"))),
+);
+
+it.effect(
+  "webhook tasks save filters and a redacted signing secret, and show delivery detail",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(ScheduledTasksSettings, props);
+
+      yield* play.click(HtmlLocator.role("button", { name: "New task" }));
+      yield* play.type(HtmlLocator.label("Scheduled task title"), "Triage PRs");
+      yield* play.click(HtmlLocator.label("Destination"));
+      yield* play.click(Locator.text("One thread, continuing the conversation"));
+      yield* play.type(HtmlLocator.label("Search threads"), "rel");
+      yield* play.click(Locator.text("Release notes"));
+      yield* play.click(Locator.text("On webhook"));
+      yield* play.click(Locator.text("Add filter"));
+      yield* play.type(HtmlLocator.label("Filter 1 path"), "headers.x-github-event");
+      yield* play.type(HtmlLocator.label("Filter 1 value"), "pull_request");
+      yield* play.type(HtmlLocator.label("Coalesce key"), "{{body.number}}");
+      yield* play.click(HtmlLocator.label("Require signature"));
+      yield* play.type(HtmlLocator.label("Signing secret"), "s3cret-value");
+      yield* play.click(Locator.text("Create task"));
+      yield* play.expect(Locator.text("On webhook", { exact: false })).toExist();
+
+      assert.notInclude(JSON.stringify(play.root.log()), "s3cret-value");
+      const saved = yield* Effect.flatMap(SettingsDataApi.SettingsDataApi, (api) =>
+        api.scheduledTasks.pipe(Stream.take(1), Stream.runHead, Effect.map(Option.getOrThrow)),
+      );
+      const task = saved.tasks[0];
+      assert.strictEqual(task?.threadId, "thread-release");
+      assert.isTrue(task?.webhook?.hasSecret);
+      assert.deepStrictEqual(
+        task?.schedule.type === "webhook" ? task.schedule.filters : undefined,
+        [{ path: "headers.x-github-event", op: "equals", value: "pull_request" }],
+      );
+      assert.strictEqual(
+        task?.schedule.type === "webhook" ? task.schedule.dedupe?.coalesceKey : undefined,
+        "{{body.number}}",
+      );
+
+      yield* play.click(HtmlLocator.role("button", { name: "Actions for Triage PRs" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Deliveries" }));
+      yield* play.click(Locator.text("POST"));
+      yield* play.expect(Locator.text('{"action":"opened"}')).toExist();
+      yield* play.expect(Locator.text("content-type: application/json")).toExist();
+    }).pipe(
+      Effect.provide(
+        makeTestLayer({
+          threads: [
+            {
+              id: ThreadId.make("thread-release"),
+              title: "Release notes",
+              projectId: ProjectId.make("proj-1"),
+            },
+          ],
+        }),
+      ),
+    ),
+);
+
+it.effect("project icon, t3.json import, action shortcut and worktree layout approval", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(ProjectsSettings, projectProps);
+
+    yield* play.click(HtmlLocator.role("button", { name: "Choose a project icon" }));
+    yield* play.type(HtmlLocator.label("Search Lucide icons"), "data");
+    yield* play.click(HtmlLocator.label("Database"));
+    yield* play.click(HtmlLocator.label("Violet"));
+    yield* play.click(Locator.text("Save icon"));
+
+    yield* play.click(HtmlLocator.role("button", { name: /Import scripts/ }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: /^Install/ }));
+    yield* play.click(HtmlLocator.role("button", { name: "Add action" }));
+    yield* play.type(HtmlLocator.label("Name"), "Dev");
+    yield* play.type(HtmlLocator.label("Command"), "bun run dev");
+    yield* play.keydown(HtmlLocator.label("Keybinding"), "d", { meta: true, shift: true });
+    yield* play.click(Locator.text("Save action"));
+
+    yield* play.click(HtmlLocator.role("button", { name: "Approve the create command" }));
+    yield* play.expect(Locator.text("Approved")).toExist();
+
+    const api = yield* SettingsDataApi.SettingsDataApi;
+    const project = (yield* api.archiveSnapshot).projects[0];
+    assert.deepStrictEqual(project?.projectIcon, {
+      kind: "lucide",
+      name: "database",
+      color: "violet",
+    });
+    assert.deepStrictEqual(
+      (yield* projectScripts).map((script) => [script.id, script.runOnWorktreeCreate]),
+      [
+        ["install", true],
+        ["dev", false],
+      ],
+    );
+    const keybindings = yield* api.keybindings.pipe(
+      Stream.take(1),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+    );
+    assert.deepStrictEqual(keybindings, [{ command: "script.dev.run", key: "mod+shift+d" }]);
+  }).pipe(
+    Effect.provide(
+      makeTestLayer({
+        layoutCommands: [{ kind: "create", command: "./scripts/new-worktree.sh", approved: false }],
+      }),
+    ),
+  ),
+);
+
+it.effect("a project's own worktree cleanup rules leave the environment's alone", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(WorktreesSettings, projectProps);
+
+    yield* play.click(HtmlLocator.role("combobox", { name: "Automatic worktree cleanup" }));
+    yield* play.click(HtmlLocator.role("option", { name: "Custom" }));
+    yield* play.click(HtmlLocator.role("switch", { name: "Delete merged worktrees" }));
+    yield* play.expect(Locator.text("Use these rules for this project.")).toExist();
+
+    const settings = yield* currentSettings;
+    const own = settings.projectSettingsOverrides[ProjectId.make("proj-1")]?.worktreeCleanup;
+    assert.strictEqual(own?.mode, "custom");
+    assert.strictEqual(
+      own?.mode === "custom" ? own.rules.worktreeOnMerge : undefined,
+      !settings.storageCleanup.worktreeOnMerge,
+    );
+  }).pipe(Effect.provide(makeTestLayer())),
+);

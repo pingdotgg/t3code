@@ -1,0 +1,53 @@
+import { msg } from "gt-i18n";
+
+import type { SettingsPageWidth } from "../../ui/Settings.ts";
+
+// Section metadata the app shell and palette need, apart from registry.ts so importing it does
+// not pull every settings page into the main bundle.
+
+/** Settings sections that live in their own file, keyed by route section id. */
+export const REGISTERED_SETTINGS_SECTION_LABELS: Readonly<Record<string, string>> = {
+  chat: msg("Chat"),
+  diffs: msg("Diffs"),
+  voice: msg("Voice"),
+  labs: msg("Labs"),
+  "open-source-licenses": msg("Open Source Licenses"),
+  connections: msg("Connections"),
+  access: msg("Access"),
+  devices: msg("Devices"),
+  secrets: msg("Secrets"),
+  "source-control": msg("Source Control"),
+  browser: msg("Browser"),
+  "snap-shot": msg("Snap Shot"),
+  threads: msg("Threads"),
+  worktrees: msg("Worktrees"),
+  maintenance: msg("Maintenance"),
+  // Renamed pages that redirect (beta → labs, integrations → browser, storage → maintenance);
+  // kept for the palette, which lists every route section.
+  beta: msg("Beta"),
+  integrations: msg("Integrations"),
+  storage: msg("Storage"),
+};
+
+/**
+ * Pages wider than apps/web's readable column, as each page's SettingsPageContainer `width`.
+ * The shell lays the scope sentence and alerts out at the same width as the page under them.
+ */
+export const SETTINGS_SECTION_WIDTHS: Readonly<Record<string, SettingsPageWidth>> = {
+  diagnostics: "expanded",
+};
+
+export function settingsSectionWidth(id: string): SettingsPageWidth {
+  return SETTINGS_SECTION_WIDTHS[id] ?? "readable";
+}
+
+/**
+ * The shell draws the scope sentence in its own column above the page, whose `pt-6` follows it.
+ * apps/web draws it as the page's first child, so the space under it is the page's own gap:
+ * gap-8 (32px), Diagnostics' gap-10 and a project's gap-6. This bottom padding makes up the rest.
+ */
+export function settingsScopeSpacing(id: string, projectScoped: boolean): string {
+  if (id === "diagnostics") return "gap-10 pb-4";
+  if (id === "projects" && projectScoped) return "gap-6 pb-0";
+  return "gap-8 pb-2";
+}

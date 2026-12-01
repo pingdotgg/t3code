@@ -1,0 +1,1597 @@
+import { Command, Component, UiSchema } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import {
+  GUEST_RENDER_ROUTE,
+  GUEST_SHARE_PARAM,
+  GuestShareId,
+  RunId,
+  CheckpointId,
+  ThreadId,
+  CheckpointScopeId,
+  RuntimeRequestId,
+  TurnItemId,
+} from "@t3tools/contracts";
+import { turnItemOutputText } from "@t3tools/client-runtime/work-log/item-detail";
+import { TimestampFormat } from "@t3tools/contracts/settings";
+import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import { buildNewThreadLink, PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shared/promptLinks";
+import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+import { msg } from "gt-i18n";
+import {
+  AlarmClock,
+  ArrowRight,
+  Bot,
+  CircleAlert,
+  CircleCheck,
+  CircleStop,
+  GitFork,
+  GitPullRequest,
+  Hammer,
+  Link,
+  Smartphone,
+  ChevronDown,
+  ChevronRight,
+  MessageCircle,
+  MessagesSquare,
+  Minimize2,
+  Zap,
+} from "lucide";
+import { snoozeWakeLabel } from "@t3tools/client-runtime/state/thread-settled";
+import type { MFunctionType } from "gt-i18n/types";
+
+import { I18n } from "../../i18n/I18n.ts";
+import { messagesFor } from "../../i18n/messages.ts";
+import { formatDayAwareTimestamp, formatRelativeTimeLabel } from "../../lib/time.ts";
+import { MountPierreDiff } from "../../lib/pierreDiff.ts";
+import { ChatMarkdown, ChatMarkdownEvents } from "../../lib/wordsMarkdown.ts";
+import { isThreadActiveStatus } from "../../model.ts";
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Badge,
+  Button,
+  Card,
+  InlineButton,
+  LucideIcon,
+  PlainButton,
+} from "../../ui/index.ts";
+import { Icons } from "../Icons.ts";
+import { QuestionCard } from "../QuestionCard.ts";
+import { AttachmentImage } from "./AttachmentImage.ts";
+import { MountHtmlRender, MountMcpApp } from "./frames.ts";
+import { McpSignIn } from "./McpSignIn.ts";
+import { FeedbackRequestCard, LinkRequestCard, SecretRequestCard } from "./RequestCards.ts";
+import { ThreadIcons } from "./threadIcons.ts";
+import { ThreadRow, workEntryLabel, workGroupSummary, type WorkEntry } from "./timeline.ts";
+import { WorkingTimer } from "./WorkingTimer.ts";
+import * as ThreadApi from "../../services/ThreadApi.ts";
+
+// Opened only from a plan card; it loads on first use.
+const SavePlanToWorkspace = Component.lazy("SavePlanToWorkspace", () =>
+  import("./SavePlan.ts").then((module) => module.SavePlanToWorkspace),
+);
+
+export const TimelineRowProps = Schema.Struct({
+  row: ThreadRow,
+  threadId: ThreadId,
+  theme: Schema.Literals(["dark", "light"]),
+  busy: Schema.Boolean,
+  /** The find query when this row matches it, else "": matched rows open what would hide it. */
+  findQuery: Schema.String,
+  /** A viewer that cannot act on the thread: every control that would reach it is left out. */
+  readOnly: Schema.Boolean,
+  /** Set on the guest page: files and published pages load through that share's guest routes. */
+  guestShareId: Schema.NullOr(GuestShareId),
+  timestampFormat: TimestampFormat,
+  /** The thread's checkout, which relative file paths in its markdown resolve against. */
+  cwd: Schema.String,
+});
+type TimelineRowProps = typeof TimelineRowProps.Type;
+
+const ApprovalDecision = Schema.Literals(["accept", "acceptForSession", "decline"]);
+
+export const TimelineRowMessage = UiSchema.TaggedEnum({
+  ToggledItem: { disclosure: Schema.String, open: Schema.Boolean },
+  PressedCopy: { id: Schema.String, text: Schema.String },
+  CompletedCopy: { id: Schema.String },
+  ElapsedCopyFeedback: { id: Schema.String },
+  PressedRewind: {},
+  CancelledRewind: {},
+  ConfirmedRewind: { restoreFiles: Schema.Boolean },
+  PressedFork: { runId: RunId },
+  PressedReply: { text: Schema.String },
+  PressedImplementPlan: { markdown: Schema.String },
+  PressedDownloadPlan: { markdown: Schema.String },
+  PressedApproval: { requestId: RuntimeRequestId, decision: ApprovalDecision },
+  SubmittedQuestion: {
+    requestId: RuntimeRequestId,
+    answers: Schema.Record(Schema.String, Schema.String),
+  },
+  DismissedQuestion: { requestId: RuntimeRequestId },
+  PressedOpenThread: { threadId: ThreadId },
+  PressedStatusAction: { action: Schema.Literals(["unsettle", "unsnooze"]) },
+  EmittedMarkdown: { event: ChatMarkdownEvents },
+  LoadedEntryDetail: {
+    entryId: Schema.String,
+    output: Schema.String,
+    state: Schema.Literals(["loaded", "gone", "failed"]),
+    error: Schema.String,
+  },
+});
+type TimelineRowMessage = typeof TimelineRowMessage.Type;
+
+/** The row events as fields, so a parent can extend them with its own. */
+export const timelineRowEventFields = {
+  RequestedFork: { runId: RunId },
+  RequestedRewind: {
+    checkpointId: CheckpointId,
+    scopeId: CheckpointScopeId,
+    restoreFiles: Schema.Boolean,
+    text: Schema.String,
+  },
+  RequestedReply: { text: Schema.String },
+  RequestedImplementPlan: { markdown: Schema.String },
+  DecidedApproval: { requestId: RuntimeRequestId, decision: ApprovalDecision },
+  AnsweredQuestion: {
+    requestId: RuntimeRequestId,
+    answers: Schema.Record(Schema.String, Schema.String),
+  },
+  DismissedQuestion: { requestId: RuntimeRequestId },
+  RequestedOpenThread: { threadId: ThreadId },
+  /** The status line's way out: un-settle or wake the thread. */
+  RequestedStatusAction: { action: Schema.Literals(["unsettle", "unsnooze"]) },
+  /** A markdown file or folder link: the right panel's Files tab opens it. */
+  RequestedOpenFile: {
+    path: Schema.String,
+    line: Schema.NullOr(Schema.Number),
+    column: Schema.NullOr(Schema.Number),
+    isDirectory: Schema.Boolean,
+  },
+  RequestedOpenInEditor: {
+    path: Schema.String,
+    line: Schema.NullOr(Schema.Number),
+    column: Schema.NullOr(Schema.Number),
+  },
+  RequestedRevealFile: { path: Schema.String },
+  RequestedRunInTerminal: { command: Schema.String },
+} as const;
+
+export const TimelineRowEvents = UiSchema.TaggedEnum(timelineRowEventFields);
+
+const CopyText = Command.make(
+  "t3/thread/CopyText",
+  { args: { id: Schema.String, text: Schema.String } },
+  ({ id, text }) =>
+    Effect.sync(() => {
+      if (typeof navigator !== "undefined" && navigator.clipboard) {
+        void navigator.clipboard.writeText(text);
+      }
+      return TimelineRowMessage.CompletedCopy({ id });
+    }),
+);
+
+const WaitBeforeCopyReset = Command.make(
+  "t3/thread/WaitBeforeCopyReset",
+  { args: { id: Schema.String } },
+  ({ id }) =>
+    Effect.sleep("1500 millis").pipe(Effect.as(TimelineRowMessage.ElapsedCopyFeedback({ id }))),
+);
+
+/** apps/web useFetchedTurnItem: the full item, for output the wire left out. */
+class FetchEntryDetail extends Command.Service<FetchEntryDetail>()("t3/thread/FetchEntryDetail", {
+  args: {
+    entryId: Schema.String,
+    threadId: ThreadId,
+    itemId: TurnItemId,
+    revision: Schema.String,
+  },
+  success: TimelineRowMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ entryId, threadId, itemId, revision }) =>
+        api.turnItem({ threadId, itemId, revision }).pipe(
+          Effect.match({
+            onSuccess: (item) =>
+              TimelineRowMessage.LoadedEntryDetail({
+                entryId,
+                output: item === null ? "" : (turnItemOutputText(item) ?? ""),
+                state: item === null ? "gone" : "loaded",
+                error: "",
+              }),
+            onFailure: (error) =>
+              TimelineRowMessage.LoadedEntryDetail({
+                entryId,
+                output: "",
+                state: "failed",
+                error: ThreadApi.threadApiErrorText(error),
+              }),
+          }),
+        );
+    }),
+  );
+}
+
+const DownloadPlan = Command.make(
+  "t3/thread/DownloadPlan",
+  { args: { markdown: Schema.String } },
+  ({ markdown }) =>
+    Effect.sync(() => {
+      if (typeof document === "undefined") return Component.noop;
+      const slug =
+        (proposedPlanTitle(markdown) ?? "plan")
+          .toLowerCase()
+          .replace(/[`'".,!?()[\]{}]+/g, "")
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "") || "plan";
+      const url = URL.createObjectURL(
+        new Blob([`${markdown.trimEnd()}\n`], { type: "text/markdown;charset=utf-8" }),
+      );
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `${slug}.md`;
+      anchor.click();
+      queueMicrotask(() => URL.revokeObjectURL(url));
+      return Component.noop;
+    }),
+);
+
+type H = Html.H<TimelineRowMessage>;
+type Model = typeof TimelineRowModel.Type;
+
+const EntryDetail = Schema.Struct({
+  state: Schema.Literals(["loading", "loaded", "gone", "failed"]),
+  output: Schema.String,
+  error: Schema.String,
+});
+
+const TimelineRowModel = Schema.Struct({
+  expanded: Schema.Record(Schema.String, Schema.Boolean),
+  /** Fetched items, by work entry, for output the wire left out. */
+  details: Schema.Record(Schema.String, EntryDetail),
+  copiedId: Schema.NullOr(Schema.String),
+  confirmingRewind: Schema.Boolean,
+});
+
+const LONG_USER_MESSAGE_CHARS = 900;
+const LONG_USER_MESSAGE_LINES = 14;
+const LONG_PLAN_LINES = 24;
+
+/** A row's timestamp, as apps/web TimelineRowTimestamp. */
+export function formatTime(iso: string, format: TimestampFormat, m: MFunctionType): string {
+  return formatDayAwareTimestamp(iso, format, Date.now(), undefined, m);
+}
+
+/** apps/web promptLinkFor: a hosted-app link that starts a thread with this prompt. */
+function promptLinkFor(prompt: string): string | null {
+  const trimmed = isAttachmentOnlyBootstrapPrompt(prompt) ? "" : prompt.trim();
+  if (trimmed.length === 0 || trimmed.length > PROMPT_LINK_MAX_PROMPT_LENGTH) return null;
+  return buildNewThreadLink({ prompt: trimmed });
+}
+
+/** The opening lines of a response, quoted, which a reply starts the composer with. */
+export function replyQuote(text: string): string {
+  const lines = text.trim().split("\n").slice(0, 3);
+  return `${lines.map((line) => `> ${line}`).join("\n")}\n\n`;
+}
+
+function markdown(
+  h: H,
+  source: string,
+  row: Pick<TimelineRowProps, "theme" | "cwd" | "threadId" | "readOnly" | "guestShareId">,
+  options: { readonly className?: string; readonly findText?: boolean } = {},
+) {
+  // Guests and read-only viewers get the copy items only; nothing reaches the host.
+  const actions = !row.readOnly && row.guestShareId === null;
+  return ChatMarkdown(h, {
+    key: "markdown",
+    props: {
+      markdown: source,
+      theme: row.theme,
+      ...(row.cwd ? { cwd: row.cwd } : {}),
+      className: `t3-words-markdown t3-chat-markdown ${options.className ?? ""}`.trim(),
+      findText: options.findText ?? false,
+      actions,
+      ...(actions ? { threadId: row.threadId } : {}),
+    },
+    onEmit: (event) => TimelineRowMessage.EmittedMarkdown({ event }),
+  });
+}
+
+function matches(props: TimelineRowProps, text: string) {
+  const query = props.findQuery.trim().toLowerCase();
+  return query.length > 0 && text.toLowerCase().includes(query);
+}
+
+function toggle(model: Model, id: string, fallback: boolean) {
+  const open = model.expanded[id] ?? fallback;
+  return { open, onPress: TimelineRowMessage.ToggledItem({ disclosure: id, open: !open }) };
+}
+
+function copyButton(
+  h: H,
+  m: MFunctionType,
+  model: Model,
+  id: string,
+  text: string,
+  label: string,
+  icon: "copy" | "link" = "copy",
+) {
+  const name = model.copiedId === id ? m(msg("Copied")) : label;
+  return Button(h, {
+    variant: "ghost-muted",
+    size: "icon-xs",
+    onPress: TimelineRowMessage.PressedCopy({ id, text }),
+  })
+    .attr("aria-label", name)
+    .attr("title", name)
+    .children(
+      model.copiedId === id
+        ? Icons.check(h, 12)
+        : icon === "link"
+          ? LucideIcon(h, Link, { size: 12 })
+          : ThreadIcons.copy(h, 12),
+    );
+}
+
+// apps/web ACTIONS_REVEAL_CLASS_NAME: row actions show on hover, focus or touch.
+const hoverActions =
+  "flex items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100";
+const timestamp = (h: H, time: string) =>
+  time && h.p.class("text-xs tabular-nums text-muted-foreground").children(time);
+
+function renderUserMessage(
+  h: H,
+  m: MFunctionType,
+  row: Extract<ThreadRow, { _tag: "UserMessage" }>,
+  props: TimelineRowProps,
+  model: Model,
+) {
+  const time = formatTime(row.createdAt, props.timestampFormat, m);
+  const promptLink = props.readOnly ? null : promptLinkFor(row.text);
+  const isLong =
+    row.text.length > LONG_USER_MESSAGE_CHARS ||
+    row.text.split("\n").length > LONG_USER_MESSAGE_LINES;
+  const body = toggle(model, "body", false);
+  const collapsed = isLong && !body.open && !matches(props, row.text);
+  const isSteer = row.intent === "steer" || row.intent === "promoted_queued_to_steer";
+  // apps/web: another agent's message folds to one line so the user's own stay easy to find.
+  const folded = row.attribution === "agent";
+  const fold = toggle(model, "fold", false);
+  const foldOpen = fold.open || matches(props, row.text);
+  const sender =
+    row.sender ?? m(msg("Agent", { $context: "sender of a message from another agent" }));
+  const summary =
+    row.text
+      .split(/\r?\n/)
+      .find((line) => line.trim().length > 0)
+      ?.trim() ?? "";
+  return h.div
+    .attr("data-timeline-row", "user")
+    .attr("data-timeline-row-id", row.id)
+    .class("group flex flex-col items-end gap-1")
+    .attr("data-user-message-attribution", folded ? "agent" : undefined)
+    .children(
+      row.attribution === "t3code" &&
+        h.p.class("me-1 text-2xs text-muted-foreground/70").children(m(msg("Sent by T3 Code"))),
+      (isSteer || row.guest !== null) &&
+        h.div
+          .class("flex items-center gap-1 pr-1 text-[11px] text-muted-foreground")
+          .children(
+            isSteer && Icons.rotateCcw(h, 10),
+            h.span.children(
+              row.guest !== null
+                ? m(msg("{name} (guest)", { name: row.guest }))
+                : m(msg("Steer", { $context: "noun, a message that steers the running turn" })),
+            ),
+          ),
+      row.images.length > 0 &&
+        h.div.class("flex max-w-[82%] flex-wrap justify-end gap-1.5").children(
+          row.images.map((image) =>
+            AttachmentImage(h, {
+              key: image.attachmentId,
+              props: { ...image, guestShareId: props.guestShareId },
+            }),
+          ),
+        ),
+      h.div
+        .class(
+          "relative min-w-0 max-w-[80%] rounded-2xl bg-message text-sm leading-relaxed text-message-foreground",
+          folded ? (foldOpen ? "w-full" : "") : "p-3",
+        )
+        .children(
+          folded &&
+            PlainButton(h, { onPress: fold.onPress })
+              .attr("aria-expanded", foldOpen ? "true" : "false")
+              .class(
+                "flex w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-2xl px-3 py-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring",
+              )
+              .children(
+                h.span
+                  .class("flex shrink-0 text-muted-foreground")
+                  .children(LucideIcon(h, MessagesSquare, { size: 16 })),
+                h.span
+                  .class("shrink-0 text-muted-foreground", row.sender ? "max-w-1/2 truncate" : "")
+                  .children(sender),
+                h.span.class("min-w-0 flex-1 truncate").children(summary.normalize("NFC")),
+                h.span
+                  .class(
+                    "flex shrink-0 text-muted-foreground transition-transform",
+                    foldOpen ? "rotate-180" : "",
+                  )
+                  .children(LucideIcon(h, ChevronDown, { size: 14 })),
+              ),
+          h.div
+            .attr("hidden", folded && !foldOpen ? "" : undefined)
+            .class(folded ? "max-h-96 overflow-auto px-3 pb-3" : "")
+            .children(
+              h.div
+                .attr("data-thread-find-text", "true")
+                .class(
+                  "whitespace-pre-wrap break-words",
+                  collapsed ? "max-h-44 overflow-hidden" : "",
+                )
+                .attr(
+                  "style",
+                  collapsed
+                    ? "mask-image:linear-gradient(to bottom,black calc(100% - 1.75rem),transparent);-webkit-mask-image:linear-gradient(to bottom,black calc(100% - 1.75rem),transparent)"
+                    : "",
+                )
+                .children(row.text),
+              (row.attachments.length > 0 || row.context.length > 0) &&
+                h.div.class("mt-2 flex flex-wrap gap-1.5").children(
+                  row.attachments.map((attachment, index) =>
+                    Badge(h, { variant: "outline", size: "lg" })
+                      .key(`file:${index}:${attachment.name}`)
+                      .class("max-w-56 font-normal")
+                      .children(
+                        ThreadIcons.file(h, 11),
+                        h.span.class("truncate").children(attachment.name),
+                      ),
+                  ),
+                  row.context.map((chip) =>
+                    chip.threadId !== null && !props.readOnly
+                      ? Button(h, {
+                          variant: "outline",
+                          size: "micro",
+                          onPress: TimelineRowMessage.PressedOpenThread({
+                            threadId: chip.threadId,
+                          }),
+                        })
+                          .key(`ctx:${chip.id}`)
+                          .attr("title", chip.detail)
+                          .class("max-w-56")
+                          .children(h.span.class("truncate").children(chip.label))
+                      : Badge(h, { variant: "outline", size: "lg" })
+                          .key(`ctx:${chip.id}`)
+                          .attr("title", chip.detail || chip.label)
+                          .attr("data-context-kind", chip.kind)
+                          .class("max-w-56 font-normal")
+                          .children(h.span.class("truncate").children(chip.label)),
+                  ),
+                ),
+              isLong &&
+                h.div.class("mt-1.5 flex justify-end").children(
+                  Button(h, { variant: "ghost-muted", size: "micro", onPress: body.onPress })
+                    .attr("aria-expanded", body.open ? "true" : "false")
+                    .children(body.open ? m(msg("Show less")) : m(msg("Show full message"))),
+                ),
+            ),
+        ),
+      model.confirmingRewind && row.rewind !== null
+        ? Card.Root(h)
+            .attr("role", "group")
+            .attr("aria-label", m(msg("Rewind to this message")))
+            .class("max-w-[82%] gap-2 p-3 text-xs")
+            .children(
+              h.p.children(
+                m(msg("Rewind to this message? Everything after it is removed from the thread.")),
+              ),
+              h.div.class("flex flex-wrap justify-end gap-1.5").children(
+                Button(h, {
+                  variant: "ghost-muted",
+                  size: "compact",
+                  onPress: TimelineRowMessage.CancelledRewind(),
+                }).children(m(msg("Cancel"))),
+                Button(h, {
+                  variant: "outline",
+                  size: "compact",
+                  onPress: TimelineRowMessage.ConfirmedRewind({ restoreFiles: false }),
+                }).children(m(msg("Rewind conversation"))),
+                row.rewind.canRestoreFiles &&
+                  Button(h, {
+                    variant: "default",
+                    size: "compact",
+                    onPress: TimelineRowMessage.ConfirmedRewind({ restoreFiles: true }),
+                  }).children(m(msg("Rewind and restore files"))),
+              ),
+            )
+        : h.div.class(hoverActions, "w-full max-w-[80%] justify-end gap-x-2 pe-1").children(
+            timestamp(h, time),
+            h.div.class("flex items-center gap-0.5").children(
+              row.rewind !== null &&
+                !props.readOnly &&
+                Button(h, {
+                  variant: "ghost",
+                  size: "icon-xs",
+                  disabled: props.busy,
+                  onPress: TimelineRowMessage.PressedRewind(),
+                })
+                  .attr("aria-label", m(msg("Edit from here")))
+                  .attr("title", m(msg("Edit from here")))
+                  .children(ThreadIcons.pencil(h, 12)),
+              copyButton(h, m, model, row.id, row.text, m(msg("Copy message"))),
+              promptLink !== null &&
+                copyButton(
+                  h,
+                  m,
+                  model,
+                  `${row.id}:prompt-link`,
+                  promptLink,
+                  m(msg("Copy prompt link")),
+                  "link",
+                ),
+            ),
+          ),
+    );
+}
+
+function renderAssistantMessage(
+  h: H,
+  m: MFunctionType,
+  row: Extract<ThreadRow, { _tag: "AssistantMessage" }>,
+  props: TimelineRowProps,
+  model: Model,
+) {
+  const time = formatTime(row.createdAt, props.timestampFormat, m);
+  return h.div
+    .attr("data-timeline-row", "assistant")
+    .attr("data-timeline-row-id", row.id)
+    .class("group min-w-0 px-1 py-0.5")
+    .children(
+      markdown(h, row.text || (row.streaming ? "…" : ""), props, { findText: true }),
+      // As apps/web, only a turn's answer carries the copy, fork and reply actions, not the
+      // messages its fold hides.
+      row.foldId === null &&
+        !row.streaming &&
+        row.text.length > 0 &&
+        h.div.class(hoverActions, "mt-1.5 gap-2").children(
+          copyButton(h, m, model, row.id, row.text, m(msg("Copy message"))),
+          row.canFork &&
+            !props.readOnly &&
+            row.runId !== null &&
+            Button(h, {
+              variant: "ghost",
+              size: "icon-xs",
+              disabled: props.busy,
+              onPress: TimelineRowMessage.PressedFork({ runId: row.runId }),
+            })
+              .attr("aria-label", m(msg("Fork from this response")))
+              .attr("title", m(msg("Fork from this response")))
+              .children(ThreadIcons.gitFork(h, 12)),
+          !props.readOnly &&
+            Button(h, {
+              variant: "ghost-muted",
+              size: "icon-xs",
+              onPress: TimelineRowMessage.PressedReply({ text: row.text }),
+            })
+              .attr("aria-label", m(msg("Reply to this response")))
+              .attr("title", m(msg("Reply to this response")))
+              .children(ThreadIcons.reply(h, 12)),
+          timestamp(h, time),
+        ),
+    );
+}
+
+function entryIcon(h: H, entry: WorkEntry) {
+  if (entry.itemType === "reasoning") return ThreadIcons.brain(h, 16);
+  if (entry.itemType === "user_input_request" || entry.itemType === "approval_request") {
+    return LucideIcon(h, MessageCircle, { size: 16 });
+  }
+  if (entry.itemType === "todo_list") return ThreadIcons.listTodo(h, 16);
+  switch (entry.action) {
+    case "command":
+      return Icons.terminal(h, 16);
+    case "edit":
+      return Icons.squarePen(h, 16);
+    case "read":
+      return ThreadIcons.eye(h, 16);
+    case "search":
+      return ThreadIcons.globe(h, 16);
+    case "code-search":
+      return Icons.search(h, 16);
+    case "thread-create":
+      return ThreadIcons.bot(h, 16);
+    default:
+      return ThreadIcons.wrench(h, 16);
+  }
+}
+
+/** apps/web toolGroupSummaryIconName. */
+function groupIcon(h: H, kind: string) {
+  switch (kind) {
+    case "pull-request":
+    case "link-pr":
+    case "unlink-pr":
+    case "list-prs":
+    case "watch-pr":
+    case "unwatch-pr":
+      return LucideIcon(h, GitPullRequest, { size: 16 });
+    case "read":
+      return ThreadIcons.eye(h, 16);
+    case "edit":
+      return Icons.squarePen(h, 16);
+    case "command":
+      return Icons.terminal(h, 16);
+    case "thread-create":
+    case "agent-tool":
+      return ThreadIcons.bot(h, 16);
+    case "browser":
+    case "search":
+      return ThreadIcons.globe(h, 16);
+    case "device":
+      return LucideIcon(h, Smartphone, { size: 16 });
+    case "code-search":
+      return Icons.search(h, 16);
+    case "reasoning":
+      return ThreadIcons.brain(h, 16);
+    case "tone-tool":
+      return LucideIcon(h, Zap, { size: 16 });
+    case "other":
+      return ThreadIcons.wrench(h, 16);
+    default:
+      return LucideIcon(h, Hammer, { size: 16 });
+  }
+}
+
+function statusSuffix(h: H, m: MFunctionType, entry: WorkEntry) {
+  if (isThreadActiveStatus(entry.status)) {
+    return h.span.class("shrink-0 text-[11px] text-muted-foreground").children(m(msg("Running…")));
+  }
+  if (entry.failed) {
+    return h.span
+      .attr("aria-label", m(msg("Tool call failed")))
+      .class("shrink-0 text-error")
+      .children(ThreadIcons.alert(h, 11));
+  }
+  if (entry.status === "cancelled" || entry.status === "interrupted") {
+    return h.span
+      .class("shrink-0 text-[11px] text-muted-foreground")
+      .children(m(msg("Stopped", { $context: "tool call status" })));
+  }
+  return null;
+}
+
+// apps/web WorkLogButton / WorkLogLine.
+// Entries sit in a grouped list (py-0); a group's own header keeps py-0.5.
+const WORK_ROW =
+  "group/timeline-row relative w-full min-w-0 rounded-md px-0.5 py-0 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
+const WORK_GROUP_HEADER = WORK_ROW.replace("py-0", "py-0.5");
+const WORK_LINE = "flex min-h-6 min-w-0 select-none items-center gap-1.5 text-sm leading-relaxed";
+const workIcon = (h: H, icon: ReturnType<typeof entryIcon>) =>
+  h.span.class("flex size-6 shrink-0 items-center justify-center text-icon-muted").children(icon);
+
+function entryHasDetail(entry: WorkEntry) {
+  return (
+    entry.fetch !== null ||
+    entry.qa.length > 0 ||
+    entry.links.length > 0 ||
+    entry.output.trim().length > 0 ||
+    entry.detail.trim().length > 0 ||
+    entry.diffStr.length > 0 ||
+    entry.newStr.length > 0 ||
+    entry.steps.length > 0
+  );
+}
+
+const DETAIL_PRE =
+  "max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-code p-2.5 font-mono text-[11px] leading-relaxed text-muted-foreground";
+
+function renderEntryDetail(
+  h: H,
+  m: MFunctionType,
+  entry: WorkEntry,
+  props: TimelineRowProps,
+  model: Model,
+) {
+  const theme = props.theme;
+  if (entry.qa.length > 0) {
+    return h.div.class("space-y-2 pt-1").children(
+      entry.qa.map((pair, index) =>
+        h.div
+          .key(String(index))
+          .class("space-y-1")
+          .children(
+            pair.question &&
+              h.p
+                .class("whitespace-pre-wrap text-sm text-muted-foreground")
+                .children(pair.question),
+            pair.answer &&
+              h.p
+                .class("ms-3 whitespace-pre-wrap text-sm text-muted-foreground")
+                .children(pair.answer),
+          ),
+      ),
+    );
+  }
+  if (entry.itemType === "web_search") {
+    return h.div.class("space-y-1.5 py-1 text-xs").children(
+      entry.output &&
+        h.div.class("whitespace-pre-wrap font-mono text-foreground/85").children(entry.output),
+      entry.links.length > 0 &&
+        h.ul.class("space-y-1.5").children(
+          entry.links.map((link, index) => {
+            const href = /^https?:\/\//i.test(link.url) ? link.url : null;
+            return h.li.key(String(index)).children(
+              href
+                ? h.a
+                    .attr("href", href)
+                    .attr("target", "_blank")
+                    .attr("rel", "noreferrer")
+                    .class(
+                      "inline-flex items-center gap-1 font-medium text-foreground hover:underline",
+                    )
+                    .children(link.title || href)
+                : h.p
+                    .class("font-medium text-foreground")
+                    .children(link.title || m(msg("Search result"))),
+              link.snippet && h.p.class("text-muted-foreground").children(link.snippet),
+            );
+          }),
+        ),
+    );
+  }
+  if (entry.fetch !== null) {
+    const fetched = model.details[entry.id];
+    const shown = fetched?.state === "loaded" ? fetched.output : entry.output;
+    return h.div
+      .class("flex flex-col gap-1 text-xs")
+      .children(
+        entry.command && h.pre.class(DETAIL_PRE).children(`$ ${entry.command}`),
+        shown
+          ? h.pre.class(DETAIL_PRE).children(shown)
+          : fetched === undefined || fetched.state === "loading"
+            ? h.div.class("italic text-muted-foreground").children(m(msg("Loading output…")))
+            : fetched.state === "failed"
+              ? h.div
+                  .class("text-destructive")
+                  .children(m(msg("Couldn't load output: {error}", { error: fetched.error })))
+              : fetched.state === "gone"
+                ? h.div.class("text-destructive").children(m(msg("Output is no longer available.")))
+                : h.div.class("italic text-muted-foreground").children(m(msg("No output."))),
+      );
+  }
+  if (entry.itemType === "file_change") {
+    return h.div
+      .class("max-h-80 overflow-auto rounded-lg border border-border bg-background")
+      .onMount(
+        MountPierreDiff({
+          fileName: entry.fileName,
+          diffStr: entry.diffStr,
+          oldStr: entry.oldStr,
+          newStr: entry.newStr,
+          theme,
+          diffStyle: "unified",
+        }),
+      );
+  }
+  if (entry.steps.length > 0) {
+    return h.ul.class("flex flex-col gap-1 py-1 pl-1 text-xs").children(
+      entry.steps.map((step, index) =>
+        h.li
+          .key(String(index))
+          .class(
+            "flex items-center gap-2",
+            step.status === "completed" ? "text-muted-foreground line-through" : "text-foreground",
+          )
+          .children(
+            h.span
+              .class(
+                "inline-flex size-3.5 items-center justify-center",
+                step.status === "completed"
+                  ? "text-success"
+                  : step.status === "running"
+                    ? "text-warning"
+                    : "text-muted-foreground",
+              )
+              .children(
+                step.status === "completed"
+                  ? Icons.check(h, 11)
+                  : h.span.class("size-1.5 rounded-full bg-current"),
+              ),
+            h.span.children(step.text),
+          ),
+      ),
+    );
+  }
+  if (entry.itemType === "reasoning") {
+    return markdown(h, entry.output, props, { className: "text-[13px] text-muted-foreground" });
+  }
+  const text = [entry.command ? `$ ${entry.command}` : "", entry.output || entry.detail]
+    .filter((part) => part.length > 0)
+    .join("\n\n");
+  return h.pre.class(DETAIL_PRE).children(text || m(msg("(no output)")));
+}
+
+function renderEntry(
+  h: H,
+  m: MFunctionType,
+  entry: WorkEntry,
+  props: TimelineRowProps,
+  model: Model,
+) {
+  const hasDetail = entryHasDetail(entry);
+  const state = toggle(model, `entry:${entry.id}`, false);
+  const open = state.open;
+  const name = workEntryLabel(entry, m);
+  const label = h.span
+    .class(
+      "min-w-0 flex-1 truncate text-left",
+      entry.failed ? "text-error" : "text-secondary-label",
+    )
+    .attr("title", name)
+    .children(name);
+  const additions =
+    entry.itemType === "file_change" &&
+    (entry.additions > 0 || entry.deletions > 0) &&
+    h.span
+      .class("flex shrink-0 items-center gap-1 font-mono text-[11px]")
+      .children(
+        h.span.class("text-success").children(`+${entry.additions}`),
+        h.span.class("text-error").children(`-${entry.deletions}`),
+      );
+  // apps/web: an answered question reads "question  answer", the answer in full colour.
+  const answer =
+    entry.answer.length > 0 &&
+    h.span.class("min-w-0 truncate text-foreground").children(entry.answer);
+  const content = [
+    workIcon(h, entryIcon(h, entry)),
+    answer ? label.class("flex-none max-w-[60%]") : label,
+    answer,
+    additions,
+    statusSuffix(h, m, entry),
+    // apps/web TimelineWorkEntryRow: an expandable row ends in a chevron that turns when open.
+    hasDetail &&
+      h.span
+        .attr("aria-hidden", "true")
+        .class("flex size-4 shrink-0 items-center justify-center")
+        .children(
+          LucideIcon(h, ChevronRight, { size: 12 }).attr(
+            "class",
+            `size-3 shrink-0 text-icon-muted opacity-70 transition-transform duration-200${open ? " rotate-90" : ""}`,
+          ),
+        ),
+  ];
+  return h.div
+    .key(entry.id)
+    .class("flex flex-col")
+    .children(
+      hasDetail
+        ? PlainButton(h, { onPress: state.onPress })
+            .attr("aria-expanded", open ? "true" : "false")
+            .class(WORK_ROW, "cursor-pointer")
+            .children(h.span.class(WORK_LINE).children(...content))
+        : h.div.class(WORK_ROW).children(h.span.class(WORK_LINE).children(...content)),
+      hasDetail &&
+        open &&
+        h.div.class("pb-1 pl-6").children(renderEntryDetail(h, m, entry, props, model)),
+    );
+}
+
+function renderWorkGroup(
+  h: H,
+  m: MFunctionType,
+  row: Extract<ThreadRow, { _tag: "WorkGroup" }>,
+  props: TimelineRowProps,
+  model: Model,
+) {
+  if (row.entries.length === 1) {
+    return h.div
+      .attr("data-timeline-row", "work")
+      .children(renderEntry(h, m, row.entries[0]!, props, model));
+  }
+  const state = toggle(model, "group", row.live);
+  const open = state.open;
+  return h.section
+    .attr("aria-label", m(msg("Activity")))
+    .attr("data-timeline-row", "work")
+    .class("flex flex-col")
+    .children(
+      // apps/web WorkGroupHeader: a failure shows only in the accessible name.
+      PlainButton(h, { onPress: state.onPress })
+        .attr("aria-expanded", open ? "true" : "false")
+        .attr(
+          "aria-label",
+          row.hasFailure
+            ? m(msg("{label}, tool call failed", { label: workGroupSummary(row, m) }))
+            : workGroupSummary(row, m),
+        )
+        .class(WORK_GROUP_HEADER, "cursor-pointer")
+        .children(
+          h.span
+            .class(WORK_LINE)
+            .children(
+              workIcon(h, groupIcon(h, row.kind)),
+              h.span
+                .class("min-w-0 flex-1 truncate text-secondary-label")
+                .children(workGroupSummary(row, m)),
+            ),
+        ),
+      open &&
+        h.div
+          .attr("role", "region")
+          .attr("aria-label", m(msg("Tool calls")))
+          .class(
+            "ml-2.5 flex max-h-[min(24rem,60vh)] flex-col overflow-y-auto border-l border-border pl-2",
+          )
+          .children(row.entries.map((entry) => renderEntry(h, m, entry, props, model))),
+    );
+}
+
+function renderPlan(
+  h: H,
+  m: MFunctionType,
+  row: Extract<ThreadRow, { _tag: "ProposedPlan" }>,
+  props: TimelineRowProps,
+  model: Model,
+) {
+  const title = proposedPlanTitle(row.markdown) ?? "Plan";
+  const body = stripDisplayedPlanMarkdown(row.markdown);
+  const canCollapse = !row.streaming && body.split("\n").length > LONG_PLAN_LINES;
+  const state = toggle(model, "plan", false);
+  const collapsed = canCollapse && !state.open && !matches(props, row.markdown);
+  const actionable =
+    !props.readOnly && !row.streaming && (row.status === "active" || row.status === "proposed");
+  return Card.Root(h)
+    .attr("data-timeline-row", "plan")
+    .attr("data-timeline-row-id", row.id)
+    .class("rounded-2xl p-4 sm:p-5")
+    .children(
+      h.div.class("flex flex-wrap items-center justify-between gap-3").children(
+        h.div
+          .class("flex min-w-0 items-center gap-2")
+          .children(
+            Badge(h, { variant: "secondary" }).children(
+              m(msg("Plan", { $context: "badge, noun" })),
+            ),
+            Card.Title(h)
+              .attr("data-thread-find-text", "true")
+              .class("truncate font-medium")
+              .children(title),
+            row.streaming &&
+              h.span.class("text-[11px] text-muted-foreground").children(m(msg("Drafting…"))),
+          ),
+        !row.streaming &&
+          h.div
+            .attr("role", "group")
+            .attr("aria-label", m(msg("Plan actions")))
+            .class("flex items-center gap-1")
+            .children(
+              copyButton(h, m, model, row.id, `${row.markdown.trimEnd()}\n`, m(msg("Copy plan"))),
+              Button(h, {
+                variant: "ghost-muted",
+                size: "micro",
+                onPress: TimelineRowMessage.PressedDownloadPlan({ markdown: row.markdown }),
+              })
+                .attr("aria-label", m(msg("Download as markdown")))
+                .attr("title", m(msg("Download as markdown")))
+                .children(Icons.download(h, 11)),
+              !props.readOnly &&
+                props.guestShareId === null &&
+                SavePlanToWorkspace(h, {
+                  key: "save-plan",
+                  props: { markdown: row.markdown, threadId: props.threadId, cwd: props.cwd },
+                }),
+            ),
+      ),
+      h.div
+        .class("relative mt-4", collapsed ? "max-h-104 overflow-hidden" : "")
+        .children(
+          markdown(h, body, props, { findText: true }),
+          collapsed &&
+            h.div.class(
+              "pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-card to-transparent",
+            ),
+        ),
+      (canCollapse || actionable) &&
+        h.div.class("mt-4 flex items-center justify-center gap-2").children(
+          canCollapse &&
+            Button(h, { variant: "outline", size: "compact", onPress: state.onPress }).children(
+              state.open ? m(msg("Collapse plan")) : m(msg("Expand plan")),
+            ),
+          actionable &&
+            Button(h, {
+              variant: "default",
+              size: "compact",
+              disabled: props.busy,
+              onPress: TimelineRowMessage.PressedImplementPlan({ markdown: row.markdown }),
+            }).children(m(msg("Implement plan"))),
+        ),
+    );
+}
+
+// As apps/web TimelinePendingApprovalRow APPROVAL_PRESENTATION.
+const APPROVAL_LABELS: Record<string, { readonly label: string; readonly detail: string }> = {
+  command: {
+    label: msg("Command approval"),
+    detail: msg("Command", { $context: "noun, shell command awaiting approval" }),
+  },
+  "file-change": { label: msg("File change approval"), detail: msg("File change") },
+  file_change: { label: msg("File change approval"), detail: msg("File change") },
+  "file-read": { label: msg("File read approval"), detail: msg("File to read") },
+  permission: { label: msg("App permission approval"), detail: msg("Permission request") },
+  "mcp-elicitation": { label: msg("App access approval"), detail: msg("App access request") },
+};
+
+function renderApproval(
+  h: H,
+  m: MFunctionType,
+  row: Extract<ThreadRow, { _tag: "ApprovalRequest" }>,
+  props: TimelineRowProps,
+) {
+  const presentation = APPROVAL_LABELS[row.requestKind];
+  const pending = row.status === "pending";
+  const canAnswer = pending && !props.readOnly;
+  const decide = (decision: typeof ApprovalDecision.Type) =>
+    TimelineRowMessage.PressedApproval({ requestId: row.requestId, decision });
+  return Alert(h, { variant: pending ? "warning" : "default" })
+    .attr("data-timeline-row", "approval")
+    .attr("aria-label", m(presentation?.label ?? msg("Approval required")))
+    .class("p-4")
+    .children(
+      AlertTitle(h)
+        .class("mb-1.5 flex items-center justify-between")
+        .children(
+          h.span.children(m(presentation?.label ?? msg("Approval required"))),
+          Badge(h, { variant: pending ? "warning" : "secondary", size: "sm" })
+            .class("uppercase")
+            .children(row.status),
+        ),
+      presentation && AlertDescription(h).class("text-[11px]").children(m(presentation.detail)),
+      row.prompt.length > 0 &&
+        h.pre
+          .class(
+            "my-2 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-background p-2.5 font-mono text-[11px] text-foreground",
+          )
+          .children(row.prompt),
+      row.reason.length > 0 && h.p.class("mb-2 text-muted-foreground").children(row.reason),
+      canAnswer &&
+        h.div.class("mt-3 flex flex-wrap gap-2").children(
+          Button(h, { variant: "default", size: "compact", onPress: decide("accept") }).children(
+            m(msg("Approve", { $context: "verb, response to an approval request" })),
+          ),
+          Button(h, {
+            variant: "outline",
+            size: "compact",
+            onPress: decide("acceptForSession"),
+          }).children(m(msg("Always allow this session"))),
+          Button(h, {
+            variant: "destructive-outline",
+            size: "compact",
+            onPress: decide("decline"),
+          }).children(m(msg("Decline", { $context: "verb, response to an approval request" }))),
+        ),
+    );
+}
+
+function renderSubagent(
+  h: H,
+  m: MFunctionType,
+  row: Extract<ThreadRow, { _tag: "Subagent" }>,
+  props: TimelineRowProps,
+  model: Model,
+) {
+  const state = toggle(model, "subagent", false);
+  const open = state.open;
+  const active = isThreadActiveStatus(row.status) || row.status === "pending";
+  return Card.Root(h)
+    .attr("data-timeline-row", "subagent")
+    .class("text-xs")
+    .children(
+      h.div.class("flex items-center gap-2 px-3 py-2").children(
+        h.span.class("text-muted-foreground").children(ThreadIcons.bot(h, 13)),
+        PlainButton(h, { onPress: state.onPress })
+          .attr("aria-expanded", open ? "true" : "false")
+          .class("min-w-0 flex-1 truncate text-left text-[13px] text-foreground")
+          .children(m(row.title)),
+        Badge(h, {
+          variant: row.status === "failed" ? "error" : active ? "info" : "secondary",
+          size: "sm",
+        })
+          .class("font-mono")
+          .children(active ? m(msg("Running", { $context: "subagent status" })) : row.status),
+        row.childThreadId !== null &&
+          !props.readOnly &&
+          Button(h, {
+            variant: "ghost-muted",
+            size: "icon-micro",
+            onPress: TimelineRowMessage.PressedOpenThread({ threadId: row.childThreadId }),
+          })
+            .attr("aria-label", m(msg("Open subagent thread")))
+            .attr("title", m(msg("Open subagent thread")))
+            .children(ThreadIcons.externalLink(h, 11)),
+      ),
+      open &&
+        h.div
+          .class("flex flex-col gap-2 border-t border-border px-3 py-2")
+          .children(
+            h.div
+              .class("text-[11px] uppercase tracking-wide text-muted-foreground")
+              .children(row.driver),
+            h.pre
+              .class(
+                "max-h-40 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-muted-foreground",
+              )
+              .children(row.prompt),
+            row.result.length > 0 && markdown(h, row.result, props, { className: "text-[13px]" }),
+          ),
+    );
+}
+
+function renderNotice(
+  h: H,
+  m: MFunctionType,
+  row: Extract<ThreadRow, { _tag: "Notice" }>,
+  props: TimelineRowProps,
+) {
+  // apps/web SimpleWorkEntryRow for a system notice, with McpSignInAction when it asks for one.
+  if (row.inline && row.tone !== "info") {
+    return h.div
+      .attr("data-timeline-row", "notice")
+      .class(WORK_ROW)
+      .children(
+        h.span
+          .class(WORK_LINE)
+          .children(
+            h.span
+              .class("flex size-6 shrink-0 items-center justify-center text-warning")
+              .children(LucideIcon(h, CircleAlert, { size: 14 })),
+            h.span
+              .class("min-w-0 flex-1 truncate text-warning")
+              .attr("title", m(row.message))
+              .children(m(row.message)),
+            row.mcpSignIn !== null &&
+              !props.readOnly &&
+              McpSignIn(h, { key: `mcp-sign-in:${row.id}`, props: row.mcpSignIn }),
+          ),
+      );
+  }
+  if (row.tone === "info" && row.detail.length === 0) {
+    return h.div
+      .attr("data-timeline-row", "notice")
+      .class("text-center text-[11px] text-muted-foreground")
+      .children(m(row.message));
+  }
+  return Alert(h, { variant: row.tone === "info" ? "default" : row.tone })
+    .attr("data-timeline-row", "notice")
+    .class("flex gap-2")
+    .children(
+      h.span.class("mt-0.5").children(ThreadIcons.alert(h, 12)),
+      h.div
+        .class("flex min-w-0 flex-col gap-0.5")
+        .children(
+          AlertTitle(h).children(m(row.message)),
+          row.detail.length > 0 &&
+            AlertDescription(h).class("whitespace-pre-wrap break-words").children(row.detail),
+        ),
+    );
+}
+
+function notificationIcon(h: H, icon: Extract<ThreadRow, { _tag: "Notification" }>["icon"]) {
+  switch (icon) {
+    case "eye":
+      return ThreadIcons.eye(h, 16);
+    case "bot":
+      return ThreadIcons.bot(h, 16);
+    case "terminal":
+      return Icons.terminal(h, 16);
+    case "alert":
+      return ThreadIcons.alert(h, 16);
+    case "t3":
+      return Icons.wordmark(h, 10);
+    default:
+      return LucideIcon(h, Zap, { size: 16 });
+  }
+}
+
+// apps/web SimpleWorkEntryRow for a notification; one from a child thread opens it.
+function renderNotification(
+  h: H,
+  m: MFunctionType,
+  row: Extract<ThreadRow, { _tag: "Notification" }>,
+  props: TimelineRowProps,
+) {
+  const time = formatTime(row.createdAt, props.timestampFormat, m);
+  const line = h.span
+    .class(WORK_LINE)
+    .children(
+      h.span
+        .class("flex size-6 shrink-0 items-center justify-center text-muted-foreground")
+        .children(
+          h.span
+            .class("flex size-4 items-center justify-center opacity-70")
+            .children(notificationIcon(h, row.icon)),
+        ),
+      h.span
+        .attr("data-thread-find-text", "true")
+        .class("min-w-0 flex-1 truncate text-left text-foreground/80")
+        .children(row.summary),
+      time &&
+        h.span
+          .class(
+            "pointer-events-none absolute end-0 me-1 shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground opacity-0 group-hover/timeline-row:pointer-events-auto group-hover/timeline-row:static group-hover/timeline-row:opacity-100",
+          )
+          .children(time),
+    );
+  const open = row.childThreadId !== null && !props.readOnly;
+  return h.div
+    .attr("data-timeline-row", "notification")
+    .attr("data-timeline-row-id", row.id)
+    .children(
+      open
+        ? PlainButton(h, {
+            onPress: TimelineRowMessage.PressedOpenThread({ threadId: row.childThreadId! }),
+          })
+            .class(WORK_GROUP_HEADER, "cursor-pointer hover:bg-accent/40")
+            .children(line)
+        : h.div.class(WORK_GROUP_HEADER).children(line),
+    );
+}
+
+function compactedLabel(
+  m: MFunctionType,
+  title: string,
+  tokens: { readonly before: string; readonly after: string },
+) {
+  return title
+    ? m(msg("{title} {before} → {after} tokens", { title: m(title), ...tokens }))
+    : m(msg("Context compacted {before} → {after} tokens", tokens));
+}
+
+/** apps/web draws the "→" of a token count as an arrow icon. */
+function withArrow(h: H, text: string) {
+  const [before, ...after] = text.split("→");
+  return after.length === 0
+    ? text
+    : [before!.trimEnd(), LucideIcon(h, ArrowRight, { size: 12 }), after.join("→").trimStart()];
+}
+
+// apps/web ContextCompactionTimelineRow.
+function renderCompaction(h: H, m: MFunctionType, row: Extract<ThreadRow, { _tag: "Compaction" }>) {
+  const failed = row.failure !== null;
+  const tokens =
+    row.before !== null && row.after !== null ? { before: row.before, after: row.after } : null;
+  const label = row.title ? m(row.title) : m(row.label);
+  const rule = () => h.span.class("h-px flex-1", failed ? "bg-destructive/30" : "bg-border/70");
+  return h.div
+    .attr("data-timeline-row", "compaction")
+    .attr("role", "separator")
+    .attr("aria-label", failed ? `${label}: ${row.failure}` : label)
+    .class(
+      "flex w-full items-center gap-3 py-1 text-xs",
+      failed ? "text-destructive" : "text-muted-foreground",
+    )
+    .children(
+      rule(),
+      h.span
+        .class("flex min-w-0 items-center gap-1.5")
+        .children(
+          LucideIcon(h, failed ? CircleAlert : Minimize2, { size: 12 }),
+          tokens === null ? label : withArrow(h, compactedLabel(m, row.title, tokens)),
+          failed && h.span.class("min-w-0 truncate opacity-80").children(`· ${row.failure}`),
+        ),
+      rule(),
+    );
+}
+
+// apps/web TimelineSystemDivider.
+function renderDivider(
+  h: H,
+  m: MFunctionType,
+  row: Extract<ThreadRow, { _tag: "Divider" }>,
+  props: TimelineRowProps,
+) {
+  const content = [
+    h.span
+      .class(
+        "inline-flex shrink-0 items-baseline gap-1.5 whitespace-nowrap align-baseline font-medium",
+      )
+      .children(
+        h.span
+          .class("flex size-3 shrink-0 self-center")
+          .children(
+            LucideIcon(
+              h,
+              row.icon === "stop"
+                ? CircleStop
+                : row.icon === "sideChat"
+                  ? MessagesSquare
+                  : row.icon === "bot"
+                    ? Bot
+                    : GitFork,
+              { size: 12 },
+            ),
+          ),
+        m(row.label),
+      ),
+    row.detail.length > 0 &&
+      h.span
+        .class("ml-1.5 min-w-0 whitespace-pre-wrap opacity-70 wrap-anywhere")
+        .children(`·\u00a0${row.detail}`),
+  ];
+  const rule = () => h.span.attr("aria-hidden", "true").class("h-px flex-1 bg-border/70");
+  return h.div
+    .attr("data-timeline-row", "divider")
+    .class("flex min-w-0 items-center gap-2 py-2 text-2xs text-muted-foreground")
+    .children(
+      rule(),
+      row.threadId !== null && !props.readOnly
+        ? PlainButton(h, {
+            onPress: TimelineRowMessage.PressedOpenThread({ threadId: row.threadId }),
+          })
+            .attr("aria-label", m(row.actionLabel))
+            .class(
+              "flex min-w-0 cursor-pointer items-center gap-1.5 rounded-full border border-border/70 bg-background px-2.5 py-1 transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+            )
+            .children(...content)
+        : h.span.class("min-w-0 rounded-full px-2 py-1 text-center").children(...content),
+      rule(),
+    );
+}
+
+// apps/web ThreadStatusLine.
+function renderStatus(
+  h: H,
+  m: MFunctionType,
+  row: Extract<ThreadRow, { _tag: "Status" }>,
+  props: TimelineRowProps,
+) {
+  const now = Date.now();
+  const snoozed = row.snoozedUntil !== null && Date.parse(row.snoozedUntil) > now;
+  if (!snoozed && row.settledAt === null) return null;
+  const label = snoozed
+    ? m(
+        msg("Snoozed, {remaining} left", {
+          remaining: snoozeWakeLabel(row.snoozedUntil!, { now: new Date(now).toISOString() }, m),
+        }),
+      )
+    : row.settledAt
+      ? m(msg("Settled {time}", { time: formatRelativeTimeLabel(row.settledAt, now, m) }))
+      : m(msg("Settled", { $context: "thread status" }));
+  return h.div
+    .attr("data-chat-thread-status-line", "true")
+    .class(
+      "flex w-full min-w-0 items-center gap-1.5 px-1 pb-2 text-xs text-muted-foreground [&_svg]:size-3.5 [&_svg]:shrink-0",
+    )
+    .children(
+      LucideIcon(h, snoozed ? AlarmClock : CircleCheck, { size: 14 }),
+      h.span.class("min-w-0 truncate").children(label),
+      !props.readOnly && h.span.attr("aria-hidden", "true").children("·"),
+      !props.readOnly &&
+        InlineButton(h, {
+          disabled: props.busy,
+          onPress: TimelineRowMessage.PressedStatusAction({
+            action: snoozed ? "unsnooze" : "unsettle",
+          }),
+        }).children(snoozed ? m(msg("Wake now")) : m(msg("Un-settle"))),
+    );
+}
+
+/** A request only the owner can answer shows, read only, as waiting. */
+function readOnlyRequest<R extends { readonly pending: boolean; readonly statusLabel: string }>(
+  row: R,
+  props: TimelineRowProps,
+): R {
+  return props.readOnly && row.pending
+    ? { ...row, pending: false, statusLabel: msg("Waiting for the owner") }
+    : row;
+}
+
+function renderRow(
+  h: H,
+  m: MFunctionType,
+  props: TimelineRowProps,
+  model: Model,
+  locale: string | undefined,
+) {
+  const row = props.row;
+  switch (row._tag) {
+    case "UserMessage":
+      return renderUserMessage(h, m, row, props, model);
+    case "AssistantMessage":
+      return renderAssistantMessage(h, m, row, props, model);
+    case "SentMessage":
+      return h.div
+        .attr("data-timeline-row", "assistant")
+        .attr("data-timeline-row-id", row.id)
+        .class("min-w-0 px-1 py-0.5")
+        .children(markdown(h, row.text, props, { findText: true }));
+    case "WorkGroup":
+      return renderWorkGroup(h, m, row, props, model);
+    case "ProposedPlan":
+      return renderPlan(h, m, row, props, model);
+    case "ApprovalRequest":
+      return renderApproval(h, m, row, props);
+    case "UserInputRequest":
+      return QuestionCard(h, {
+        // A read-only viewer sees the questions with their options shut.
+        props: {
+          requestId: row.requestId,
+          questions: row.questions,
+          status: props.readOnly && row.status === "pending" ? "waiting" : row.status,
+        },
+        onEmit: (event) =>
+          event._tag === "SubmittedAnswers"
+            ? TimelineRowMessage.SubmittedQuestion({
+                requestId: event.requestId,
+                answers: event.answers,
+              })
+            : TimelineRowMessage.DismissedQuestion({ requestId: event.requestId }),
+      });
+    case "Subagent":
+      return renderSubagent(h, m, row, props, model);
+    case "Notice":
+      return renderNotice(h, m, row, props);
+    case "Notification":
+      return renderNotification(h, m, row, props);
+    case "Compaction":
+      return renderCompaction(h, m, row);
+    case "Divider":
+      return renderDivider(h, m, row, props);
+    case "HtmlRender":
+      return h.div
+        .attr("data-timeline-row", "html-render")
+        .class("min-w-0 overflow-hidden rounded-xl border border-border px-1")
+        .onMount(
+          MountHtmlRender({
+            locale: locale ?? "",
+            src:
+              props.guestShareId === null
+                ? ""
+                : `${GUEST_RENDER_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(props.guestShareId)}&item=${encodeURIComponent(row.id)}`,
+            attachmentId: row.attachmentId,
+            title: row.title,
+            height: row.height,
+            theme: props.theme,
+          }),
+        )
+        .attr("aria-label", row.title);
+    case "McpApp":
+      if (props.readOnly) {
+        return Card.Root(h)
+          .attr("data-timeline-row", "mcp-app")
+          .class("px-3 py-2 text-xs text-muted-foreground")
+          .children(m(msg("The {server} app opens in T3 Code.", { server: row.server })));
+      }
+      return h.div
+        .attr("data-timeline-row", "mcp-app")
+        .class("min-w-0 overflow-hidden rounded-xl border border-border")
+        .onMount(
+          MountMcpApp({
+            threadId: row.threadId,
+            conversationThreadId: props.threadId,
+            itemId: row.itemId,
+            revision: row.revision,
+            appJson: row.appJson,
+            locale: locale ?? "",
+            theme: props.theme,
+          }),
+        )
+        .attr("aria-label", `${row.server} app`);
+    case "SecretRequest":
+      return SecretRequestCard(h, { props: readOnlyRequest(row, props) });
+    case "FeedbackRequest":
+      return FeedbackRequestCard(h, { props: readOnlyRequest(row, props) });
+    case "LinkRequest":
+      return LinkRequestCard(h, { props: readOnlyRequest(row, props) });
+    case "Working":
+      return h.div
+        .attr("data-timeline-row", "working")
+        .attr("aria-live", "polite")
+        .class("flex h-6 items-center px-1 text-sm text-muted-foreground")
+        .children(WorkingTimer(h, { props: { startedAt: row.startedAt } }));
+    case "Status":
+      return renderStatus(h, m, row, props);
+    case "TurnFold":
+      return null;
+  }
+}
+
+/**
+ * One timeline row as its own component. A parent re-render skips a child whose props are
+ * unchanged, and the projection keeps unchanged rows by identity, so a streamed token repaints
+ * only the row it lands in. Its open sections, copy feedback and rewind prompt live here too.
+ */
+export const TimelineRow = Html.component({
+  name: "TimelineRow",
+  props: TimelineRowProps,
+  model: TimelineRowModel,
+  message: TimelineRowMessage,
+  events: TimelineRowEvents,
+  reads: { i18n: { owner: I18n, optional: true } },
+})
+  .make({
+    init: () => ({ expanded: {}, details: {}, copiedId: null, confirmingRewind: false }),
+    update: {
+      ToggledItem: ($, { disclosure, open }) => {
+        const opened = $.evolve({ expanded: (map) => ({ ...map, [disclosure]: open }) });
+        const entry = open ? entryForDisclosure($.props.row, disclosure) : undefined;
+        const fetched = entry === undefined ? undefined : $.model.details[entry.id];
+        if (entry?.fetch == null || (fetched !== undefined && fetched.state !== "failed")) {
+          return opened;
+        }
+        return opened
+          .evolve({
+            details: (map) => ({
+              ...map,
+              [entry.id]: { state: "loading" as const, output: "", error: "" },
+            }),
+          })
+          .run(FetchEntryDetail.make({ entryId: entry.id, ...entry.fetch }));
+      },
+      EmittedMarkdown: ($, { event }) => {
+        switch (event._tag) {
+          case "RequestedOpenFile":
+            return $.emit(TimelineRowEvents.RequestedOpenFile(event));
+          case "RequestedOpenInEditor":
+            return $.emit(TimelineRowEvents.RequestedOpenInEditor(event));
+          case "RequestedRevealFile":
+            return $.emit(TimelineRowEvents.RequestedRevealFile(event));
+          case "RequestedRunInTerminal":
+            return $.emit(TimelineRowEvents.RequestedRunInTerminal(event));
+        }
+      },
+      LoadedEntryDetail: ($, { entryId, output, state, error }) =>
+        $.evolve({ details: (map) => ({ ...map, [entryId]: { state, output, error } }) }),
+      PressedCopy: ($, { id, text }) => $.run(CopyText.make({ id, text })),
+      CompletedCopy: ($, { id }) =>
+        $.evolve({ copiedId: id }).run(WaitBeforeCopyReset.make({ id })),
+      ElapsedCopyFeedback: ($, { id }) =>
+        $.model.copiedId === id ? $.evolve({ copiedId: null }) : $,
+      PressedRewind: ($) => $.evolve({ confirmingRewind: true }),
+      CancelledRewind: ($) => $.evolve({ confirmingRewind: false }),
+      ConfirmedRewind: ($, { restoreFiles }) => {
+        const row = $.props.row;
+        if (row._tag !== "UserMessage" || row.rewind === null) return $;
+        return $.evolve({ confirmingRewind: false }).emit(
+          TimelineRowEvents.RequestedRewind({
+            checkpointId: row.rewind.checkpointId,
+            scopeId: row.rewind.scopeId,
+            restoreFiles,
+            text: row.text,
+          }),
+        );
+      },
+      PressedFork: ($, { runId }) => $.emit(TimelineRowEvents.RequestedFork({ runId })),
+      PressedReply: ($, { text }) =>
+        $.emit(TimelineRowEvents.RequestedReply({ text: replyQuote(text) })),
+      PressedImplementPlan: ($, { markdown }) =>
+        $.emit(TimelineRowEvents.RequestedImplementPlan({ markdown })),
+      PressedDownloadPlan: ($, { markdown }) => $.run(DownloadPlan.make({ markdown })),
+      PressedApproval: ($, { requestId, decision }) =>
+        $.emit(TimelineRowEvents.DecidedApproval({ requestId, decision })),
+      SubmittedQuestion: ($, { requestId, answers }) =>
+        $.emit(TimelineRowEvents.AnsweredQuestion({ requestId, answers })),
+      DismissedQuestion: ($, { requestId }) =>
+        $.emit(TimelineRowEvents.DismissedQuestion({ requestId })),
+      PressedOpenThread: ($, { threadId }) =>
+        $.emit(TimelineRowEvents.RequestedOpenThread({ threadId })),
+      PressedStatusAction: ($, { action }) =>
+        $.emit(TimelineRowEvents.RequestedStatusAction({ action })),
+    },
+    view: (h, model) =>
+      renderRow(h, messagesFor(h.reads.i18n?.locale), h.props, model, h.reads.i18n?.locale) ??
+      h.div,
+  })
+  .pipe(Component.provide(FetchEntryDetail.layer));
+
+function entryForDisclosure(row: ThreadRow, disclosure: string): WorkEntry | undefined {
+  if (row._tag !== "WorkGroup" || !disclosure.startsWith("entry:")) return undefined;
+  const id = disclosure.slice("entry:".length);
+  return row.entries.find((entry) => entry.id === id);
+}

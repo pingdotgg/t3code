@@ -1,0 +1,2030 @@
+import { Command, Component, Query, Subscription, UiSchema, type View } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import {
+  EDITORS,
+  EditorId,
+  EnvironmentId,
+  NodeId,
+  ProjectScript,
+  RunId,
+  ThreadIssueLink,
+  VcsStatusResult,
+  ThreadId,
+} from "@t3tools/contracts";
+import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
+import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+import {
+  ArrowRight,
+  Bot,
+  Box,
+  ChevronDown,
+  CloudDownload,
+  CloudUpload,
+  CornerLeftUp,
+  FileDiff,
+  Folder,
+  FolderGit2,
+  GitBranchPlus,
+  GitCommitHorizontal,
+  GitFork,
+  GitMerge,
+  CircleDot,
+  Github,
+  MessagesSquare,
+  MoreHorizontal,
+  SlidersHorizontal,
+  Square,
+  Unplug,
+  Info,
+  Laptop,
+  Plus,
+  type IconNode,
+} from "lucide";
+
+import { I18n } from "../../i18n/I18n.ts";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { shortcutLabelForCommand } from "../../lib/keybindings.ts";
+import { storedJson } from "../../lib/storage.ts";
+import * as ServerConfig from "../../services/ServerConfig.ts";
+import { messagesFor } from "../../i18n/messages.ts";
+import { ProjectScriptItem } from "../../model.ts";
+import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
+import * as DiffQueries from "../panel/diffQueries.ts";
+import * as T3Server from "../../services/T3Server.ts";
+import * as ThreadApi from "../../services/ThreadApi.ts";
+import { ContextMenu, LucideIcon, Menu, PlainButton, Spinner, Tooltip } from "../../ui/index.ts";
+import { storedDiffSelection } from "../panel/diffSelection.ts";
+import { ScriptIcon } from "../settings/DataProjects.ts";
+import {
+  ThreadFacts,
+  ThreadRelations,
+  type LineageRow,
+  type WorkflowMember,
+  type WorkflowPhase,
+} from "./detailsData.ts";
+import {
+  isDefaultThreadDetailsVisibility,
+  itemSettingsOf,
+  resolveThreadDetailsVisibility,
+  RESET_THREAD_DETAILS_ITEMS,
+  setThreadDetailsItem,
+  THREAD_DETAILS_ITEMS,
+  ThreadDetailsItemSettings,
+  type ThreadDetailsVisibility,
+} from "./details/items.ts";
+import { BranchMenu } from "./details/BranchMenu.ts";
+import { RepositoryRow } from "./details/RepositoryRow.ts";
+import { ServersSection } from "./details/ServersSection.ts";
+import { OpenExternal } from "../pullRequest/listShared.ts";
+import { DetailsPullRequest, DetailsPullRequestProps } from "./detailsPullRequest.ts";
+import { DetailsScriptEditor, ScriptSettings } from "./detailsScriptEditor.ts";
+import {
+  HOVER_REVEAL,
+  icon,
+  ICON_ACTION,
+  LABEL,
+  moreIcon,
+  ROW,
+  SECTION,
+  SECTION_RULE,
+  SPLIT,
+  SPLIT_DIVIDER,
+  SPLIT_PRIMARY,
+  SPLIT_SECONDARY,
+  TONE_MUTED,
+} from "./detailsStyles.ts";
+import {
+  gitMenuItems,
+  resolveChanges,
+  resolveQuickAction,
+  VcsChanges,
+  type GitQuickActionIcon,
+} from "./vcs.ts";
+
+// Opened only from the git actions; it loads on first use.
+const CommitDialog = Component.lazy("CommitDialog", () =>
+  import("../panel/CommitDialog.ts").then((module) => module.CommitDialog),
+);
+
+// apps/web ThreadDetailsPanel, OpenInPicker, ProjectScriptsControl, BranchToolbar,
+// ThreadDetailsThreadPrRows, GitActionsControl and ThreadRelationshipsPanel, drawn as one card.
+
+// apps/web's preferred editor key, shared with Settings and the file preview.
+const lastEditor = storedJson("t3code:last-editor", EditorId);
+const OpenMenu = Schema.NullOr(Schema.Literals(["editor", "scripts", "branch", "git", "lineage"]));
+const GitMenuAction = Schema.Literals(["commit", "push", "create_pr"]);
+const QuickAction = Schema.Literals([
+  "commit",
+  "push",
+  "create_pr",
+  "commit_push",
+  "commit_push_pr",
+  "pull",
+  "init",
+]);
+
+export const ThreadDetailsCardProps = Schema.Struct({
+  /**
+   * Null for a new-thread draft: the card shows the folder's workspace and git rows, and leaves
+   * out what only a thread has (pull requests, issues, lineage, servers, automations).
+   */
+  threadId: Schema.NullOr(ThreadId),
+  environmentId: EnvironmentId,
+  /** The folder the thread works in: its worktree, else the project's root. */
+  cwd: Schema.String,
+  environmentLabel: Schema.String,
+  scripts: Schema.Array(ProjectScriptItem),
+  /** The find bar is open above it, so the card steps down below the bar. */
+  belowFind: Schema.Boolean,
+  /** The thread's branch as the app knows it, shown until git status answers. */
+  branch: Schema.NullOr(Schema.String),
+  /** The thread's own worktree, which names the run context as apps/web does. */
+  worktreePath: Schema.NullOr(Schema.String),
+});
+
+const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
+  ReceivedStatus: { status: VcsStatusResult },
+  FailedStatus: {},
+  ReceivedRelations: { relations: ThreadRelations },
+  ReceivedScriptSettings: { settings: ScriptSettings },
+  LoadedBranchChanges: { changes: Schema.NullOr(VcsChanges) },
+  RequestedMenu: { menu: OpenMenu },
+  PickedEditor: { editor: EditorId },
+  ReceivedEditors: { editors: Schema.Array(EditorId) },
+  PressedOpenInEditor: {},
+  PressedRunScript: { id: Schema.String },
+  PressedAddScript: {},
+  ClosedScriptEditor: {},
+  SwitchedBranch: { refName: Schema.String },
+  CreatedBranch: { refName: Schema.String },
+  PressedQuickAction: { action: QuickAction },
+  PickedGitAction: { action: GitMenuAction },
+  ClosedCommitDialog: {},
+  CommittedChanges: {},
+  PressedChanges: {},
+  ToggledPullRequests: {},
+  ToggledLineageGroup: { group: Schema.String },
+  PressedShowMoreLineage: { group: Schema.String },
+  PressedLineageRow: { threadId: ThreadId },
+  PressedSideChatRow: { threadId: ThreadId },
+  CompletedAction: {},
+  FailedAction: { message: Schema.String },
+  RequestedComposerInsert: { text: Schema.String },
+  ReceivedItemSettings: { settings: ThreadDetailsItemSettings },
+  ReceivedFacts: { facts: ThreadFacts },
+  OpenedItemsMenu: { x: Schema.Number, y: Schema.Number },
+  ClosedItemsMenu: {},
+  ToggledItem: { id: Schema.String, visible: Schema.Boolean },
+  PressedResetItems: {},
+  ToggledWorkflow: { threadId: ThreadId },
+  ToggledPhase: { key: Schema.String, open: Schema.Boolean },
+  PressedMergeBack: {},
+  PressedDisconnect: {},
+  PressedStopSubagent: { threadId: ThreadId },
+  PressedStopWorkflow: { threadId: ThreadId },
+  CompletedLineageAction: { openThreadId: Schema.NullOr(ThreadId) },
+  FailedLineageAction: { message: Schema.String },
+  ToggledIssues: {},
+  PressedIssue: { url: Schema.String },
+  RequestedShowPreview: { tabId: Schema.String },
+});
+type ThreadDetailsCardMessage = typeof ThreadDetailsCardMessage.Type;
+
+export const ThreadDetailsCardEvents = UiSchema.TaggedEnum({
+  RequestedOpenChanges: {},
+  RequestedRunScript: { command: Schema.String },
+  RequestedOpenThread: { threadId: ThreadId },
+  /** A side chat opens in the right panel, as apps/web's details card opens it. */
+  RequestedOpenSideChat: { threadId: ThreadId },
+  FailedAction: { message: Schema.String },
+  RequestedComposerInsert: { text: Schema.String },
+  /** A server opened in a browser tab of this thread; the right panel should show that tab. */
+  RequestedShowPreview: { tabId: Schema.String },
+});
+
+/** The branch diff is slow on a big branch, so it fills the Changes totals in after status. */
+class LoadBranchChanges extends Command.Service<LoadBranchChanges>()(
+  "t3/thread/LoadBranchChanges",
+  {
+    args: { cwd: Schema.String, threadId: Schema.NullOr(ThreadId) },
+    success: ThreadDetailsCardMessage,
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const context = yield* Effect.context<DiffQueries.GitDiffQuery | Query.Cache>();
+      const settings = yield* SettingsCoreApi.SettingsCoreApi;
+      return ({ cwd, threadId }) =>
+        Effect.gen(function* () {
+          // The Diff panel's base and whitespace setting, so both read one comparison.
+          const selection =
+            threadId === null ? Option.none() : yield* storedDiffSelection(threadId).get;
+          const client = yield* Stream.runHead(settings.clientSettings);
+          // The panel's own cache entry, so opening it after the card paints at once.
+          return yield* DiffQueries.branchDiffTotals({
+            cwd,
+            baseRef: Option.match(selection, {
+              onNone: () => "",
+              onSome: (value) => value.baseRef,
+            }),
+            ignoreWhitespace: Option.match(client, {
+              onNone: () => true,
+              onSome: (value) => value.diffIgnoreWhitespace,
+            }),
+          });
+        }).pipe(
+          Effect.provideContext(context),
+          Effect.orElseSucceed(() => null),
+          Effect.map((changes) => ThreadDetailsCardMessage.LoadedBranchChanges({ changes })),
+        );
+    }),
+  );
+}
+
+class RefreshVcsStatus extends Command.Service<RefreshVcsStatus>()("t3/thread/RefreshVcsStatus", {
+  args: { cwd: Schema.String },
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ cwd }) => api.refreshVcsStatus(cwd).pipe(Effect.as(Component.noop));
+    }),
+  );
+}
+
+class RunVcsAction extends Command.Service<RunVcsAction>()("t3/thread/RunVcsAction", {
+  args: {
+    cwd: Schema.String,
+    threadId: Schema.NullOr(ThreadId),
+    action: Schema.Union([
+      Schema.TaggedStruct("switch", { refName: Schema.String }),
+      Schema.TaggedStruct("create", { refName: Schema.String }),
+      Schema.TaggedStruct("git", { action: QuickAction }),
+      Schema.TaggedStruct("open", { editor: EditorId }),
+    ]),
+  },
+  success: ThreadDetailsCardMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const server = yield* T3Server.T3Server;
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ cwd, threadId, action }) =>
+        (action._tag === "git"
+          ? api
+              .runGitAction({ cwd, threadId, action: action.action })
+              .pipe(Effect.mapError(ThreadApi.threadApiErrorText))
+          : action._tag === "open"
+            ? api
+                .openInEditor({ cwd, editor: action.editor })
+                .pipe(Effect.mapError((error) => `${error.message}: ${String(error.cause)}`))
+            : (action._tag === "switch"
+                ? server.switchVcsRef({ cwd, refName: action.refName })
+                : server.createVcsRef({ cwd, refName: action.refName })
+              ).pipe(Effect.mapError(T3Server.t3ServerErrorText))
+        ).pipe(
+          Effect.match({
+            onSuccess: () => ThreadDetailsCardMessage.CompletedAction(),
+            onFailure: (message) => ThreadDetailsCardMessage.FailedAction({ message }),
+          }),
+        );
+    }),
+  );
+}
+
+// Both read helpers most threads never need (scheduled tasks, usage limits), so each loads on
+// its own chunk when its section first shows.
+const AutomationsSection = Component.lazy("ThreadDetailsAutomations", () =>
+  import("./details/AutomationsSection.ts").then((module) => module.AutomationsSection),
+);
+const UsageSection = Component.lazy("ThreadDetailsUsage", () =>
+  import("./details/UsageSection.ts").then((module) => module.UsageSection),
+);
+
+class UpdateItemSettings extends Command.Service<UpdateItemSettings>()(
+  "t3/thread/details/UpdateItemSettings",
+  { args: { patch: Schema.Record(Schema.String, Schema.Unknown) }, success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      return ({ patch }) => core.updateClientSettings(patch).pipe(Effect.as(Component.noop));
+    }),
+  );
+}
+
+const LineageActionArgs = Schema.Union([
+  Schema.TaggedStruct("mergeBack", { targetThreadId: ThreadId, runId: RunId }),
+  Schema.TaggedStruct("stopSession", {}),
+  Schema.TaggedStruct("stopSubagent", { threadId: ThreadId, subagentId: NodeId }),
+  Schema.TaggedStruct("stopWorkflow", { threadId: ThreadId, subagentId: NodeId }),
+]);
+
+class RunLineageAction extends Command.Service<RunLineageAction>()(
+  "t3/thread/details/RunLineageAction",
+  {
+    args: { threadId: ThreadId, action: LineageActionArgs },
+    success: ThreadDetailsCardMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ threadId, action }) =>
+        api
+          .runLineageAction(
+            action._tag === "mergeBack"
+              ? { ...action, threadId }
+              : action._tag === "stopSession"
+                ? { _tag: "stopSession", threadId }
+                : action,
+          )
+          .pipe(
+            Effect.match({
+              onSuccess: () =>
+                ThreadDetailsCardMessage.CompletedLineageAction({
+                  openThreadId: action._tag === "mergeBack" ? action.targetThreadId : null,
+                }),
+              onFailure: (error) =>
+                ThreadDetailsCardMessage.FailedLineageAction({ message: error.message }),
+            }),
+          );
+    }),
+  );
+}
+
+/** apps/web editorLabelForPlatform: the file manager is named for the platform. */
+function editorLabel(editor: EditorId, m: MFunctionType) {
+  if (editor !== "file-manager") {
+    return (
+      EDITORS.find((entry) => entry.id === editor)?.label ??
+      m(msg("Editor", { $context: "noun, a code editor app" }))
+    );
+  }
+  const platform = typeof navigator === "undefined" ? "" : navigator.platform;
+  if (isMacPlatform(platform)) return "Finder";
+  if (/win/i.test(platform)) {
+    return m(msg("File Explorer", { $context: "the Windows file manager app" }));
+  }
+  return m(msg("Files", { $context: "the Linux file manager app" }));
+}
+
+/** apps/web preferred editor: the last one picked while the server still offers it, else the first in EDITORS order. */
+const preferredEditor = (editors: ReadonlyArray<EditorId>, picked: EditorId | null) =>
+  picked !== null && editors.includes(picked)
+    ? picked
+    : (EDITORS.find((entry) => editors.includes(entry.id))?.id ?? null);
+
+const ADD_SCRIPT = "\u0000add-script";
+const LINEAGE_INITIAL_COUNT = 6;
+const LINEAGE_PAGE_COUNT = 12;
+
+type H = Html.H<ThreadDetailsCardMessage>;
+type Model = typeof ThreadDetailsCardModel.Type;
+
+const ThreadDetailsCardModel = Schema.Struct({
+  status: Schema.NullOr(VcsStatusResult),
+  statusFailed: Schema.Boolean,
+  branchChanges: Schema.NullOr(VcsChanges),
+  relations: Schema.NullOr(ThreadRelations),
+  scriptSettings: Schema.NullOr(ScriptSettings),
+  menu: OpenMenu,
+  /** What the server detected on its machine, and the one picked last. */
+  editors: Schema.Array(EditorId),
+  editor: Schema.NullOr(EditorId),
+  pullRequestsExpanded: Schema.Boolean,
+  /** Per lineage group: whether it is open (the previous agents start closed) and rows shown. */
+  lineageOpen: Schema.Record(Schema.String, Schema.Boolean),
+  lineageShown: Schema.Record(Schema.String, Schema.Number),
+  scriptEditorOpen: Schema.Boolean,
+  /** Null until client settings answer; the card then shows apps/web's defaults. */
+  itemSettings: Schema.NullOr(ThreadDetailsItemSettings),
+  facts: Schema.NullOr(ThreadFacts),
+  /** Where the right-click "Show in thread details" menu opened. */
+  itemsMenu: Schema.NullOr(Schema.Struct({ x: Schema.Number, y: Schema.Number })),
+  /** Workflow rows (by thread) and their phases (by `thread:index`) the user opened or closed. */
+  workflowOpen: Schema.Record(Schema.String, Schema.Boolean),
+  phaseOpen: Schema.Record(Schema.String, Schema.Boolean),
+  /** The lineage action in flight: "merge", "detach" or the thread being stopped. */
+  lineageBusy: Schema.NullOr(Schema.String),
+  /** Commit opens the panel's commit dialog, as apps/web's git actions do. */
+  commitOpen: Schema.Boolean,
+  issuesExpanded: Schema.Boolean,
+});
+
+const DEFAULT_ITEM_SETTINGS: ThreadDetailsItemSettings = {
+  threadDetailsItems: {},
+  threadDetailsUsageEnabled: false,
+};
+const itemSettingsOrDefault = (model: Model) => model.itemSettings ?? DEFAULT_ITEM_SETTINGS;
+
+/** apps/web `primaryProjectScript`: the first script that runs neither on worktree creation nor on settle. */
+const primaryScript = (scripts: ReadonlyArray<ProjectScript>) =>
+  scripts.find((script) => !script.runOnWorktreeCreate && !script.runOnSettle) ??
+  scripts.find((script) => !script.runOnSettle) ??
+  null;
+
+function projectScripts(model: Model, props: typeof ThreadDetailsCardProps.Type) {
+  const fallback = props.scripts.map((item): ProjectScript => ({
+    ...item,
+    icon: "play",
+    runOnWorktreeCreate: false,
+  }));
+  const projectId = model.relations?.projectId;
+  if (model.scriptSettings === null || projectId === undefined) return fallback;
+  return resolveProjectScripts(model.scriptSettings, {
+    id: projectId,
+    scripts: fallback,
+  });
+}
+
+/** What the Changes totals read; a new value means the branch diff is worth asking again. */
+const statusRevision = (status: VcsStatusResult) =>
+  JSON.stringify([
+    status.refName,
+    status.workingTree.insertions,
+    status.workingTree.deletions,
+    status.branchChanges?.baseRef,
+    status.branchChanges?.insertions,
+    status.branchChanges?.deletions,
+  ]);
+
+const QUICK_ACTION_ICONS: Record<GitQuickActionIcon, IconNode> = {
+  commit: GitCommitHorizontal,
+  push: CloudUpload,
+  pull: CloudDownload,
+  source: Github,
+  info: Info,
+};
+
+/**
+ * The thread's workspace, version control and lineage, as apps/web's floating details card. It
+ * follows git status for `cwd` and the thread's relations live, so the view keys it by folder.
+ */
+export const ThreadDetailsCard = Html.component({
+  name: "ThreadDetailsCard",
+  props: ThreadDetailsCardProps,
+  model: ThreadDetailsCardModel,
+  message: ThreadDetailsCardMessage,
+  events: ThreadDetailsCardEvents,
+  reads: { i18n: { owner: I18n, optional: true } },
+})
+  .make({
+    init: ($) =>
+      $.set({
+        status: null,
+        statusFailed: false,
+        branchChanges: null,
+        relations: null,
+        scriptSettings: null,
+        menu: null,
+        editors: [],
+        editor: Option.getOrNull(lastEditor.read()),
+        pullRequestsExpanded: false,
+        lineageOpen: {},
+        lineageShown: {},
+        scriptEditorOpen: false,
+        itemSettings: null,
+        facts: null,
+        itemsMenu: null,
+        workflowOpen: {},
+        phaseOpen: {},
+        lineageBusy: null,
+        issuesExpanded: false,
+        commitOpen: false,
+      }),
+    update: {
+      ReceivedStatus: ($, { status }) => {
+        const changed =
+          $.model.status === null || statusRevision($.model.status) !== statusRevision(status);
+        const step = $.evolve({ status, statusFailed: false });
+        return changed && status.isRepo
+          ? step.run(LoadBranchChanges.make({ cwd: $.props.cwd, threadId: $.props.threadId }))
+          : step;
+      },
+      // Keep what is shown; a failed refresh says nothing about the branch.
+      FailedStatus: ($) => $.evolve({ statusFailed: true }),
+      ReceivedRelations: ($, { relations }) => $.evolve({ relations }),
+      ReceivedScriptSettings: ($, { settings }) => $.evolve({ scriptSettings: settings }),
+      LoadedBranchChanges: ($, { changes }) =>
+        changes === null ? $ : $.evolve({ branchChanges: changes }),
+      RequestedMenu: ($, { menu }) => {
+        const step = $.evolve({ menu });
+        return step;
+      },
+      // As apps/web's panel picker: choosing makes it the preferred editor; the row opens it.
+      PickedEditor: ($, { editor }) =>
+        $.evolve({ editor, menu: null }).run(lastEditor.save(editor)),
+      ReceivedEditors: ($, { editors }) => $.evolve({ editors }),
+      PressedOpenInEditor: ($) => {
+        const editor = preferredEditor($.model.editors, $.model.editor);
+        return editor === null
+          ? $.evolve({ menu: "editor" })
+          : $.evolve({ editor }).run(
+              lastEditor.save(editor),
+              RunVcsAction.make({
+                cwd: $.props.cwd,
+                threadId: $.props.threadId,
+                action: { _tag: "open", editor },
+              }),
+            );
+      },
+      PressedRunScript: ($, { id }) => {
+        const script = projectScripts($.model, $.props).find((entry) => entry.id === id);
+        const step = $.evolve({ menu: null });
+        return script === undefined
+          ? step
+          : step.emit(ThreadDetailsCardEvents.RequestedRunScript({ command: script.command }));
+      },
+      PressedAddScript: ($) => $.evolve({ menu: null, scriptEditorOpen: true }),
+      ClosedScriptEditor: ($) => $.evolve({ scriptEditorOpen: false }),
+      SwitchedBranch: ($, { refName }) =>
+        $.run(
+          RunVcsAction.make({
+            cwd: $.props.cwd,
+            threadId: $.props.threadId,
+            action: { _tag: "switch", refName },
+          }),
+        ),
+      CreatedBranch: ($, { refName }) =>
+        $.run(
+          RunVcsAction.make({
+            cwd: $.props.cwd,
+            threadId: $.props.threadId,
+            action: { _tag: "create", refName },
+          }),
+        ),
+      PressedQuickAction: ($, { action }) =>
+        action === "commit"
+          ? $.evolve({ commitOpen: true })
+          : $.run(
+              RunVcsAction.make({
+                cwd: $.props.cwd,
+                threadId: $.props.threadId,
+                action: { _tag: "git", action },
+              }),
+            ),
+      PickedGitAction: ($, { action }) =>
+        action === "commit"
+          ? $.evolve({ menu: null, commitOpen: true })
+          : $.evolve({ menu: null }).run(
+              RunVcsAction.make({
+                cwd: $.props.cwd,
+                threadId: $.props.threadId,
+                action: { _tag: "git", action },
+              }),
+            ),
+      ClosedCommitDialog: ($) => $.evolve({ commitOpen: false }),
+      CommittedChanges: ($) =>
+        $.evolve({ commitOpen: false }).run(RefreshVcsStatus.make({ cwd: $.props.cwd })),
+      PressedChanges: ($) => $.emit(ThreadDetailsCardEvents.RequestedOpenChanges()),
+      ToggledPullRequests: ($) => $.evolve({ pullRequestsExpanded: !$.model.pullRequestsExpanded }),
+      ToggledLineageGroup: ($, { group }) =>
+        $.evolve({
+          lineageOpen: (open) => ({ ...open, [group]: !(open[group] ?? group !== "previous") }),
+        }),
+      PressedShowMoreLineage: ($, { group }) =>
+        $.evolve({
+          lineageShown: (shown) => ({
+            ...shown,
+            [group]: (shown[group] ?? LINEAGE_INITIAL_COUNT) + LINEAGE_PAGE_COUNT,
+          }),
+        }),
+      PressedLineageRow: ($, { threadId }) =>
+        $.emit(ThreadDetailsCardEvents.RequestedOpenThread({ threadId })),
+      PressedSideChatRow: ($, { threadId }) =>
+        $.emit(ThreadDetailsCardEvents.RequestedOpenSideChat({ threadId })),
+      CompletedAction: ($) => $,
+      FailedAction: ($, { message }) => $.emit(ThreadDetailsCardEvents.FailedAction({ message })),
+      RequestedComposerInsert: ($, { text }) =>
+        $.emit(ThreadDetailsCardEvents.RequestedComposerInsert({ text })),
+      ReceivedItemSettings: ($, { settings }) => $.evolve({ itemSettings: settings }),
+      ReceivedFacts: ($, { facts }) => $.evolve({ facts }),
+      OpenedItemsMenu: ($, { x, y }) => $.evolve({ itemsMenu: { x, y }, menu: null }),
+      ClosedItemsMenu: ($) => $.evolve({ itemsMenu: null }),
+      ToggledItem: ($, { id, visible }) =>
+        $.run(
+          UpdateItemSettings.make({
+            patch: setThreadDetailsItem(itemSettingsOrDefault($.model), id, visible),
+          }),
+        ),
+      PressedResetItems: ($) =>
+        $.evolve({ itemsMenu: null }).run(
+          UpdateItemSettings.make({ patch: RESET_THREAD_DETAILS_ITEMS }),
+        ),
+      ToggledWorkflow: ($, { threadId }) =>
+        $.evolve({ workflowOpen: (open) => ({ ...open, [threadId]: !(open[threadId] ?? false) }) }),
+      ToggledPhase: ($, { key, open }) =>
+        $.evolve({ phaseOpen: (phases) => ({ ...phases, [key]: open }) }),
+      PressedMergeBack: ($) => {
+        const ownThreadId = $.props.threadId;
+        if (ownThreadId === null) return $;
+        const merge = $.model.facts?.mergeBack;
+        if (merge == null || merge.runId === null || $.model.lineageBusy !== null) return $;
+        return $.evolve({ lineageBusy: "merge" }).run(
+          RunLineageAction.make({
+            threadId: ownThreadId,
+            action: { _tag: "mergeBack", targetThreadId: merge.targetThreadId, runId: merge.runId },
+          }),
+        );
+      },
+      PressedDisconnect: ($) =>
+        $.model.lineageBusy !== null || $.props.threadId === null
+          ? $
+          : $.evolve({ lineageBusy: "detach" }).run(
+              RunLineageAction.make({
+                threadId: $.props.threadId,
+                action: { _tag: "stopSession" },
+              }),
+            ),
+      PressedStopSubagent: ($, { threadId }) => {
+        const ownThreadId = $.props.threadId;
+        if (ownThreadId === null) return $;
+        const stop = $.model.relations?.lineage.find((row) => row.threadId === threadId)?.stop;
+        if (stop == null || $.model.lineageBusy !== null) return $;
+        return $.evolve({ lineageBusy: threadId }).run(
+          RunLineageAction.make({
+            threadId: ownThreadId,
+            action: { _tag: "stopSubagent", ...stop },
+          }),
+        );
+      },
+      PressedStopWorkflow: ($, { threadId }) => {
+        const ownThreadId = $.props.threadId;
+        if (ownThreadId === null) return $;
+        const row = $.model.relations?.lineage.find((entry) => entry.threadId === threadId);
+        const stop = row?.workflow?.stop;
+        if (stop == null || $.model.lineageBusy !== null) return $;
+        return $.evolve({ lineageBusy: threadId }).run(
+          RunLineageAction.make({
+            threadId: ownThreadId,
+            action: { _tag: "stopWorkflow", ...stop },
+          }),
+        );
+      },
+      CompletedLineageAction: ($, { openThreadId }) => {
+        const step = $.evolve({ lineageBusy: null });
+        return openThreadId === null
+          ? step
+          : step.emit(ThreadDetailsCardEvents.RequestedOpenThread({ threadId: openThreadId }));
+      },
+      FailedLineageAction: ($, { message }) =>
+        $.evolve({ lineageBusy: null }).emit(ThreadDetailsCardEvents.FailedAction({ message })),
+      ToggledIssues: ($) => $.evolve({ issuesExpanded: !$.model.issuesExpanded }),
+      PressedIssue: ($, { url }) => $.run(OpenExternal.make({ url })),
+      RequestedShowPreview: ($, { tabId }) =>
+        $.emit(ThreadDetailsCardEvents.RequestedShowPreview({ tabId })),
+    },
+    subscriptions: ({ props }) => [
+      Subscription.make("status", props.cwd, (cwd) =>
+        Stream.unwrap(
+          Effect.map(ThreadApi.ThreadApi, (api) =>
+            api.vcsStatus(cwd).pipe(
+              Stream.map((status) => ThreadDetailsCardMessage.ReceivedStatus({ status })),
+              Stream.catch(() => Stream.make(ThreadDetailsCardMessage.FailedStatus())),
+            ),
+          ),
+        ),
+      ),
+      props.threadId !== null &&
+        Subscription.make("relations", props.threadId, (threadId) =>
+          Stream.unwrap(
+            Effect.map(ThreadApi.ThreadApi, (api) =>
+              api.threadRelations(threadId).pipe(
+                Stream.map((relations) =>
+                  ThreadDetailsCardMessage.ReceivedRelations({ relations }),
+                ),
+                Stream.catch(() => Stream.empty),
+              ),
+            ),
+          ),
+        ),
+      Subscription.make(
+        "editors",
+        Stream.unwrap(
+          Effect.map(ServerConfig.ServerConfig, (server) =>
+            server.config.pipe(
+              ServerConfig.selectConfig(["availableEditors"], (config) =>
+                ThreadDetailsCardMessage.ReceivedEditors({ editors: config.availableEditors }),
+              ),
+            ),
+          ),
+        ),
+      ),
+      Subscription.make(
+        "itemSettings",
+        Stream.unwrap(
+          Effect.map(SettingsCoreApi.SettingsCoreApi, (core) =>
+            core.clientSettings.pipe(
+              Stream.map(itemSettingsOf),
+              Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+              Stream.map((settings) => ThreadDetailsCardMessage.ReceivedItemSettings({ settings })),
+            ),
+          ),
+        ),
+      ),
+      props.threadId !== null &&
+        Subscription.make("facts", props.threadId, (threadId) =>
+          Stream.unwrap(
+            Effect.map(ThreadApi.ThreadApi, (api) =>
+              api.threadFacts(threadId).pipe(
+                Stream.map((facts) => ThreadDetailsCardMessage.ReceivedFacts({ facts })),
+                Stream.catch(() => Stream.empty),
+              ),
+            ),
+          ),
+        ),
+      Subscription.make(
+        "scriptSettings",
+        Stream.unwrap(
+          Effect.map(SettingsCoreApi.SettingsCoreApi, (core) =>
+            core.serverState.pipe(
+              Stream.map((state) =>
+                ThreadDetailsCardMessage.ReceivedScriptSettings({
+                  settings: {
+                    defaultProjectScripts: state.settings.defaultProjectScripts,
+                    projectScriptOverrides: state.settings.projectScriptOverrides,
+                    projectSettingsFolded: state.settings.projectSettingsFolded,
+                    projectSettingsOverrides: state.settings.projectSettingsOverrides,
+                  },
+                }),
+              ),
+              Stream.catch(() => Stream.empty),
+            ),
+          ),
+        ),
+      ),
+    ],
+    view: (h, model) => {
+      const m = messagesFor(h.reads.i18n?.locale);
+      const props = h.props;
+      const status = model.status;
+      const isRepo = status?.isRepo ?? true;
+      const scripts = projectScripts(model, props);
+      const relations = model.relations;
+      const facts = model.facts;
+      const visible = resolveThreadDetailsVisibility(itemSettingsOrDefault(model));
+      // apps/web ThreadDetailsPanel: section flags follow the rows that render.
+      const repositories =
+        visible.gitActions && facts !== null
+          ? facts.repositories.filter((repository) => repository.cwd !== props.cwd)
+          : [];
+      const showWorkspace = visible.environment || visible.openIn || visible.scripts;
+      const showVcs =
+        (isRepo && (visible.branch || visible.changes)) ||
+        visible.branch ||
+        visible.gitActions ||
+        repositories.length > 0;
+      const showUsage = visible.usage || (visible.context && facts?.context != null);
+      return h.aside
+        .attr("aria-label", m(msg("Thread details")))
+        .attr("data-workspace-area", "details")
+        .attr("data-workspace-order", "3")
+        .attr("tabindex", "-1")
+        .attr("data-thread-details-panel", "inline")
+        .class("absolute right-3 z-20 w-[280px]", props.belowFind ? "top-[112px]" : "top-[64px]")
+        .children(
+          h.div
+            .attr("data-thread-details-card", "true")
+            .class(
+              "dropdown-glass isolate flex max-h-[calc(100dvh-6.5rem)] min-w-0 flex-col overflow-y-auto overflow-x-hidden rounded-2xl",
+            )
+            .on("contextmenu", ({ x, y }) => ThreadDetailsCardMessage.OpenedItemsMenu({ x, y }), {
+              preventDefault: true,
+            })
+            .children(
+              showWorkspace &&
+                h.section
+                  .attr("aria-label", m(msg("Workspace")))
+                  .class(SECTION)
+                  .children(
+                    h.div
+                      .class("flex flex-col")
+                      .children(
+                        visible.environment &&
+                          environmentRow(h, m, props.environmentLabel, props.worktreePath, isRepo),
+                        visible.openIn && editorRow(h, m, model),
+                        visible.scripts && scriptsRow(h, m, model, scripts),
+                      ),
+                  ),
+              showVcs &&
+                h.section
+                  .attr("aria-label", m(msg("Version Control")))
+                  .class(SECTION, showWorkspace && SECTION_RULE)
+                  .children(
+                    h.div.class("flex flex-col").children(
+                      isRepo &&
+                        visible.branch &&
+                        BranchMenu(h, {
+                          key: "branch",
+                          props: branchRow(model, props.cwd, props.branch),
+                          onEmit: (event) =>
+                            event._tag === "Switched"
+                              ? ThreadDetailsCardMessage.SwitchedBranch({ refName: event.refName })
+                              : ThreadDetailsCardMessage.CreatedBranch({ refName: event.refName }),
+                        }),
+                      visible.branch &&
+                        props.threadId !== null &&
+                        pullRequestRows(h, m, model, props.threadId, props.environmentId, !isRepo),
+                      visible.branch &&
+                        relations !== null &&
+                        issueRows(h, m, relations.issues, model.issuesExpanded),
+                      visible.gitActions &&
+                        (!isRepo
+                          ? PlainButton(h, {
+                              onPress: ThreadDetailsCardMessage.PressedQuickAction({
+                                action: "init",
+                              }),
+                            })
+                              .class(ROW)
+                              .children(
+                                LucideIcon(h, GitBranchPlus, { size: 14 }).attr(
+                                  "class",
+                                  "size-3.5 shrink-0",
+                                ),
+                                h.span.class("ml-0.5", LABEL).children(m(msg("Initialize Git"))),
+                              )
+                          : status !== null && gitRow(h, m, status, model.menu === "git")),
+                      isRepo &&
+                        visible.changes &&
+                        status !== null &&
+                        changesRow(h, m, resolveChanges(status, model.branchChanges)),
+                      repositories.map((repository) =>
+                        RepositoryRow(h, {
+                          key: `repo:${repository.key}`,
+                          props: { name: repository.name, cwd: repository.cwd },
+                        }),
+                      ),
+                    ),
+                  ),
+              visible.servers &&
+                props.threadId !== null &&
+                ServersSection(h, {
+                  key: "servers",
+                  props: { threadId: props.threadId },
+                  onEmit: (event) =>
+                    event._tag === "RequestedShowPreview"
+                      ? ThreadDetailsCardMessage.RequestedShowPreview({ tabId: event.tabId })
+                      : ThreadDetailsCardMessage.FailedAction({ message: event.message }),
+                }),
+              visible.automations &&
+                props.threadId !== null &&
+                AutomationsSection(h, {
+                  key: "automations",
+                  props: { threadId: props.threadId },
+                  onEmit: (event) =>
+                    ThreadDetailsCardMessage.FailedAction({ message: event.message }),
+                  fallback: () => h.div.class("hidden"),
+                }),
+              visible.lineage &&
+                relations !== null &&
+                lineageSection(h, m, model, relations, facts, visible),
+              visible.sideChats && relations !== null && sideChatsSection(h, m, model, relations),
+              showUsage &&
+                facts !== null &&
+                UsageSection(h, {
+                  key: "usage",
+                  props: {
+                    providerInstanceId: facts.providerInstanceId,
+                    model: facts.model,
+                    context: facts.context,
+                    showUsage: visible.usage,
+                    showContext: visible.context,
+                  },
+                  fallback: () => h.div.class("hidden"),
+                }),
+              // Only when nothing above shows, so an emptied card can be refilled.
+              !hasVisibleItem(visible) &&
+                h.div.class("p-2").children(
+                  itemsMenu(h, m, model.itemsMenu, visible, {
+                    label: m(msg("Choose what to show")),
+                  }),
+                ),
+            ),
+          hasVisibleItem(visible) &&
+            model.itemsMenu !== null &&
+            itemsMenu(h, m, model.itemsMenu, visible),
+          model.commitOpen &&
+            model.status !== null &&
+            CommitDialog(h, {
+              key: "commit",
+              props: {
+                environmentId: props.environmentId,
+                cwd: props.cwd,
+                threadId: props.threadId,
+                folderName:
+                  props.cwd.split(/[\\/]/).findLast((part) => part.length > 0) ?? props.cwd,
+                branch: model.status.refName,
+                isDefaultBranch: model.status.isDefaultRef,
+                files: model.status.workingTree.files,
+              },
+              onEmit: (event) =>
+                event._tag === "Committed"
+                  ? ThreadDetailsCardMessage.CommittedChanges()
+                  : ThreadDetailsCardMessage.ClosedCommitDialog(),
+            }),
+          model.scriptEditorOpen &&
+            relations !== null &&
+            DetailsScriptEditor(h, {
+              key: "script-editor",
+              props: { projectId: relations.projectId, projectScripts: props.scripts },
+              onEmit: () => ThreadDetailsCardMessage.ClosedScriptEditor(),
+            }),
+        );
+    },
+  })
+  .pipe(
+    Component.provide(LoadBranchChanges.layer.pipe(Layer.provide(DiffQueries.GitDiffQuery.layer))),
+    Component.provide(RunVcsAction.layer),
+    Component.provide(RefreshVcsStatus.layer),
+    Component.provide(UpdateItemSettings.layer),
+    Component.provide(RunLineageAction.layer),
+  );
+
+const hasVisibleItem = (visible: ThreadDetailsVisibility) =>
+  THREAD_DETAILS_ITEMS.some((item) => visible[item.id]);
+
+/** apps/web ThreadDetailsItemsMenu: what the card shows, shared with Settings → Appearance. */
+function itemsMenu(
+  h: H,
+  m: MFunctionType,
+  at: { readonly x: number; readonly y: number } | null,
+  visible: ThreadDetailsVisibility,
+  /** The empty card's "Choose what to show" row opens it from itself instead of a pointer. */
+  trigger?: { readonly label: string },
+) {
+  const RESET = "\u0000reset";
+  return Menu.Root(h, {
+    key: "details-items",
+    props: {
+      open: at !== null,
+      items: [
+        ...THREAD_DETAILS_ITEMS.map((item) => ({
+          value: item.id,
+          label: m(item.label),
+          checked: visible[item.id],
+        })),
+        {
+          value: RESET,
+          label: m(msg("Reset to default")),
+          disabled: isDefaultThreadDetailsVisibility(visible),
+        },
+      ],
+      ...(at === null || trigger !== undefined
+        ? {}
+        : { anchor: { x: at.x, y: at.y, width: 0, height: 0 } }),
+      sideOffset: 0,
+      side: "bottom",
+      align: "start",
+    },
+    onEmit: Menu.events(h, {
+      onOpen: () => ThreadDetailsCardMessage.OpenedItemsMenu({ x: 0, y: 0 }),
+      onClose: () => ThreadDetailsCardMessage.ClosedItemsMenu(),
+      onPick: (value, checked) =>
+        value === RESET
+          ? ThreadDetailsCardMessage.PressedResetItems()
+          : ThreadDetailsCardMessage.ToggledItem({
+              id: value,
+              visible: checked ?? !visible[value as keyof ThreadDetailsVisibility],
+            }),
+    }),
+    view: (menu) =>
+      h.div.class("contents").children(
+        trigger !== undefined &&
+          menu
+            .trigger({ element: h.button })
+            .class(ROW)
+            .children(
+              icon(h, SlidersHorizontal),
+              h.span.class("ml-0.5", LABEL).children(trigger.label),
+            ),
+        ContextMenu.Popup(h, menu)
+          .attr("aria-label", m(msg("Show in thread details")))
+          .children(
+            h.div
+              .class("px-2 py-1.5 text-xs font-medium text-muted-foreground")
+              .children(m(msg("Show in thread details"))),
+            THREAD_DETAILS_ITEMS.map((item) =>
+              Menu.CheckboxItem(h, menu, { value: item.id })
+                .key(item.id)
+                .attr("aria-label", m(item.label))
+                .children(h.span.class("min-w-0 truncate").children(m(item.label))),
+            ),
+            Menu.Separator(h, menu),
+            Menu.Item(h, menu, { value: RESET }).children(m(msg("Reset to default"))),
+          ),
+      ),
+  });
+}
+
+/** apps/web ThreadDetailsIssueRows (compact): the first linked issue, the rest behind "Show N more". */
+function issueRows(
+  h: H,
+  m: MFunctionType,
+  issues: ReadonlyArray<ThreadIssueLink>,
+  expanded: boolean,
+) {
+  const [first, ...rest] = issues;
+  if (first === undefined) return null;
+  const row = (link: ThreadIssueLink) =>
+    h.div
+      .key(`issue:${link.url}`)
+      .class("pb-1.5")
+      .children(
+        PlainButton(h, { onPress: ThreadDetailsCardMessage.PressedIssue({ url: link.url }) })
+          .attr(
+            "aria-label",
+            m(msg("Issue {key}: {title}", { key: link.displayKey, title: link.title })),
+          )
+          .attr("title", link.title)
+          .class(ROW, "h-auto min-h-8 items-start pt-1.5 pb-0")
+          .children(
+            icon(h, CircleDot, "mt-px"),
+            h.span
+              .class("min-w-0 flex-1 line-clamp-2 whitespace-normal leading-4.5")
+              .children(link.title),
+          ),
+        h.div
+          .class("flex h-5 min-w-0 items-center gap-1.5 ps-9 pe-2.5 text-xs text-muted-foreground")
+          .children(
+            h.span
+              .attr("aria-hidden", "true")
+              .class("shrink-0 tabular-nums")
+              .children(link.displayKey),
+            h.span.class("truncate").children(link.scope),
+          ),
+      );
+  if (rest.length === 0) return row(first);
+  return h.div.class("contents").children(
+    row(first),
+    expanded &&
+      h.div
+        .attr("data-thread-details-issue-list", "")
+        .class("flex flex-col")
+        .children(rest.map(row)),
+    PlainButton(h, { onPress: ThreadDetailsCardMessage.ToggledIssues() })
+      .attr("aria-expanded", expanded ? "true" : "false")
+      .class(ROW, TONE_MUTED, "w-full active:scale-100")
+      .children(
+        moreIcon(h, expanded),
+        expanded
+          ? m(msg("Show less"))
+          : m(msg("Show {remaining} more", { remaining: rest.length })),
+      ),
+  );
+}
+
+/** One primary action with a chevron menu beside it, as apps/web's details split controls. */
+function split(
+  h: H,
+  options: {
+    readonly key: Exclude<typeof OpenMenu.Type, null>;
+    readonly open: boolean;
+    readonly label: string;
+    readonly chevronLabel: string;
+    readonly primary: View.Content<ThreadDetailsCardMessage>;
+    readonly items: ReadonlyArray<{
+      readonly value: string;
+      readonly label: string;
+      readonly disabled?: boolean | undefined;
+    }>;
+    readonly onPick: (value: string) => ThreadDetailsCardMessage | undefined;
+  },
+) {
+  return Menu.Root(h, {
+    key: options.key,
+    props: { open: options.open, items: options.items.map((item) => ({ ...item })) },
+    onEmit: Menu.events(h, {
+      onOpen: () => ThreadDetailsCardMessage.RequestedMenu({ menu: options.key }),
+      onClose: () => ThreadDetailsCardMessage.RequestedMenu({ menu: null }),
+      onPick: options.onPick,
+    }),
+    view: (menu) =>
+      h.div
+        .attr("role", "group")
+        .attr("aria-label", options.label)
+        .class(SPLIT)
+        .children(
+          options.primary,
+          h.span.attr("aria-hidden", "true").class(SPLIT_DIVIDER),
+          Tooltip.Trigger(h, {
+            key: "split-chevron",
+            label: options.chevronLabel,
+            render: (trigger) =>
+              trigger(menu.trigger({ element: h.button }))
+                .attr("aria-label", options.chevronLabel)
+                .class(SPLIT_SECONDARY)
+                .children(icon(h, ChevronDown)),
+          }),
+          Menu.Popup(h, menu)
+            .attr("aria-label", options.chevronLabel)
+            .class("w-[262px]")
+            .children(
+              options.items.map((item) =>
+                Menu.Item(h, menu, { value: item.value }).key(item.value).children(item.label),
+              ),
+            ),
+        ),
+  });
+}
+
+function environmentRow(
+  h: H,
+  m: MFunctionType,
+  environmentLabel: string,
+  worktreePath: string | null,
+  isRepo: boolean,
+) {
+  // apps/web's resolveLockedWorkspaceLabel and its worktree-mode icon.
+  const mode =
+    (worktreePath === null ? undefined : worktreePath.split(/[\\/]/).findLast(Boolean)) ??
+    m(msg("Local checkout"));
+  return h.span
+    .attr(
+      "aria-label",
+      m(
+        msg("Run context: {environment}, {mode}", {
+          environment: environmentLabel,
+          mode,
+        }),
+      ),
+    )
+    .class(
+      "inline-flex h-8 w-full min-w-0 items-center justify-start gap-2.5 rounded-lg border border-transparent px-2.5 text-left text-[13px] font-medium text-foreground/80 dark:text-muted-foreground",
+    )
+    .children(
+      LucideIcon(h, Laptop, { size: 18 }).attr(
+        "class",
+        "-mx-px size-4.5 shrink-0 text-muted-foreground",
+      ),
+      h.span.class("min-w-0 flex-1 truncate", LABEL).children(environmentLabel),
+      icon(h, worktreePath !== null && isRepo ? FolderGit2 : Folder),
+    );
+}
+
+/** apps/web OpenInPicker in the panel: the detected editors, the file manager, and the ⌘O hint. */
+function editorRow(h: H, m: MFunctionType, model: Model) {
+  const preferred = preferredEditor(model.editors, model.editor);
+  const label =
+    preferred === null
+      ? m(msg("Open in editor"))
+      : m(msg("Open in {editor}", { editor: editorLabel(preferred, m) }));
+  const shortcut = shortcutLabelForCommand("editor.openFavorite");
+  const choose = m(msg("Choose editor"));
+  const empty = model.editors.length === 0;
+  return Menu.Root(h, {
+    key: "editor",
+    props: {
+      open: model.menu === "editor",
+      items: empty
+        ? [{ value: "", label: m(msg("No installed editors found")), disabled: true }]
+        : model.editors.map((editor) => ({ value: editor, label: editorLabel(editor, m) })),
+    },
+    onEmit: Menu.events(h, {
+      onOpen: () => ThreadDetailsCardMessage.RequestedMenu({ menu: "editor" }),
+      onClose: () => ThreadDetailsCardMessage.RequestedMenu({ menu: null }),
+      onPick: (value) => {
+        const editor = model.editors.find((entry) => entry === value);
+        return editor === undefined ? undefined : ThreadDetailsCardMessage.PickedEditor({ editor });
+      },
+    }),
+    view: (menu) =>
+      h.div
+        .attr("role", "group")
+        .attr("aria-label", m(msg("Open in editor")))
+        .class(SPLIT)
+        .children(
+          Tooltip.Trigger(h, {
+            key: "open-in",
+            label: shortcut === null ? label : `${label} (${shortcut})`,
+            render: (trigger) =>
+              PlainButton(h, {
+                element: trigger(h.button),
+                onPress: ThreadDetailsCardMessage.PressedOpenInEditor(),
+              })
+                .attr("aria-label", label)
+                .attr("data-open-in-favorite", "")
+                .class(SPLIT_PRIMARY)
+                .children(
+                  LucideIcon(h, Box, { size: 16 }).attr("class", "size-4 shrink-0 text-foreground"),
+                  h.span.class("min-w-0 truncate", LABEL).children(label),
+                ),
+          }),
+          h.span.attr("aria-hidden", "true").class(SPLIT_DIVIDER),
+          Tooltip.Trigger(h, {
+            key: "editor-chevron",
+            label: choose,
+            render: (trigger) =>
+              trigger(menu.trigger({ element: h.button }))
+                .attr("aria-label", choose)
+                .class(SPLIT_SECONDARY)
+                .children(icon(h, ChevronDown)),
+          }),
+          Menu.Popup(h, menu)
+            .attr("aria-label", choose)
+            .class("w-[262px]")
+            .children(
+              empty
+                ? Menu.Item(h, menu, { value: "" }).children(m(msg("No installed editors found")))
+                : model.editors.map((editor) =>
+                    Menu.Item(h, menu, { value: editor })
+                      .key(editor)
+                      .children(
+                        h.span.class("min-w-0 flex-1 truncate").children(editorLabel(editor, m)),
+                        editor === preferred &&
+                          shortcut !== null &&
+                          Menu.Shortcut(h).children(shortcut),
+                      ),
+                  ),
+            ),
+        ),
+  });
+}
+
+/** apps/web ProjectScriptsControl in the panel: run the primary script, the rest in its menu. */
+function scriptsRow(h: H, m: MFunctionType, model: Model, scripts: ReadonlyArray<ProjectScript>) {
+  const primary = primaryScript(scripts);
+  if (primary === null && scripts.length === 0) {
+    const label = m(msg("Add project script"));
+    return Tooltip.Trigger(h, {
+      key: "add-script",
+      label,
+      render: (trigger) =>
+        PlainButton(h, {
+          element: trigger(h.button),
+          onPress: ThreadDetailsCardMessage.PressedAddScript(),
+        })
+          .attr("aria-label", label)
+          .class(ROW)
+          .children(
+            LucideIcon(h, Plus, { size: 14 }).attr("class", "size-3.5 shrink-0"),
+            h.span.class("ml-0.5", LABEL).children(label),
+          ),
+    });
+  }
+  const runLabel = primary === null ? "" : m(msg("Run {name}", { name: primary.name }));
+  return Menu.Root(h, {
+    key: "scripts",
+    props: {
+      open: model.menu === "scripts",
+      items: [
+        ...scripts.map((script) => ({ value: script.id, label: script.name })),
+        { value: ADD_SCRIPT, label: m(msg("Add project script")) },
+      ],
+    },
+    onEmit: Menu.events(h, {
+      onOpen: () => ThreadDetailsCardMessage.RequestedMenu({ menu: "scripts" }),
+      onClose: () => ThreadDetailsCardMessage.RequestedMenu({ menu: null }),
+      onPick: (value) =>
+        value === ADD_SCRIPT
+          ? ThreadDetailsCardMessage.PressedAddScript()
+          : ThreadDetailsCardMessage.PressedRunScript({ id: value }),
+    }),
+    view: (menu) =>
+      h.div
+        .attr("role", "group")
+        .attr(
+          "aria-label",
+          primary === null ? m(msg("Project actions")) : m(msg("Project scripts")),
+        )
+        .class(SPLIT)
+        .children(
+          primary === null
+            ? PlainButton(h, {
+                onPress: ThreadDetailsCardMessage.RequestedMenu({ menu: "scripts" }),
+              })
+                .attr("aria-label", m(msg("Project actions")))
+                .class(SPLIT_PRIMARY)
+                .children(
+                  icon(h, Plus),
+                  h.span
+                    .class("min-w-0 truncate", LABEL)
+                    .children(m(msg("Actions", { $context: "project actions menu" }))),
+                )
+            : Tooltip.Trigger(h, {
+                key: "run-script",
+                label: runLabel,
+                render: (trigger) =>
+                  PlainButton(h, {
+                    element: trigger(h.button),
+                    onPress: ThreadDetailsCardMessage.PressedRunScript({ id: primary.id }),
+                  })
+                    .attr("aria-label", runLabel)
+                    .class(SPLIT_PRIMARY)
+                    .children(
+                      h.span
+                        .class("inline-flex size-4 shrink-0 text-muted-foreground")
+                        .children(ScriptIcon(h, primary.icon, 16)),
+                      h.span.class("ml-0 truncate", LABEL).children(primary.name),
+                    ),
+              }),
+          h.span.attr("aria-hidden", "true").class(SPLIT_DIVIDER),
+          Tooltip.Trigger(h, {
+            key: "script-chevron",
+            label: m(msg("Script actions")),
+            render: (trigger) =>
+              trigger(menu.trigger({ element: h.button }))
+                .attr("aria-label", m(msg("Script actions")))
+                .class(SPLIT_SECONDARY)
+                .children(icon(h, ChevronDown)),
+          }),
+          Menu.Popup(h, menu)
+            .attr("aria-label", m(msg("Script actions")))
+            .class("w-[262px]")
+            .children(
+              scripts.map((script) =>
+                Menu.Item(h, menu, { value: script.id })
+                  .key(script.id)
+                  .children(
+                    ScriptIcon(h, script.icon, 16),
+                    h.span
+                      .class("min-w-0 flex-1 truncate")
+                      .children(projectScriptMenuLabel(script, m)),
+                  ),
+              ),
+              Menu.Item(h, menu, { value: ADD_SCRIPT }).children(
+                LucideIcon(h, Plus, { size: 16 }).attr("class", "size-4"),
+                m(msg("Add project script")),
+              ),
+            ),
+        ),
+  });
+}
+
+function branchRow(model: Model, cwd: string, knownBranch: string | null) {
+  const status = model.status;
+  // Before status answers, the thread's own branch; "Detached HEAD" only once git says there is
+  // none.
+  const branch = status === null ? knownBranch : status.refName;
+  const trigger =
+    status === null
+      ? knownBranch !== null
+        ? ("name" as const)
+        : model.statusFailed
+          ? ("blank" as const)
+          : ("loading" as const)
+      : status.refName === null
+        ? ("detached" as const)
+        : ("name" as const);
+  return { cwd, branch, trigger };
+}
+
+/** apps/web ThreadDetailsThreadPrRows: the current pull request, then the rest behind "Show N more". */
+function pullRequestRows(
+  h: H,
+  m: MFunctionType,
+  model: Model,
+  threadId: ThreadId,
+  environmentId: EnvironmentId,
+  inThisThread: boolean,
+) {
+  const relations = model.relations;
+  const branchPr = model.status?.pr ?? null;
+  const current = relations?.current ?? null;
+  const projectId = relations?.projectId ?? null;
+  const row = (
+    key: string,
+    input: Omit<
+      typeof DetailsPullRequestProps.Type,
+      "threadId" | "environmentId" | "projectId" | "inThisThread"
+    >,
+  ) =>
+    DetailsPullRequest(h, {
+      key,
+      props: { threadId, environmentId, projectId, inThisThread, ...input },
+      onEmit: (event) =>
+        event._tag === "FailedAction"
+          ? ThreadDetailsCardMessage.FailedAction({ message: event.message })
+          : ThreadDetailsCardMessage.RequestedComposerInsert({ text: event.text }),
+    });
+  const linkRow = (link: NonNullable<typeof current>) =>
+    row(`pr:${link.host}/${link.repository}#${link.number}`, {
+      number: link.number,
+      url: link.url,
+      host: link.host,
+      repository: link.repository,
+      title: link.snapshot?.title ?? null,
+      state: link.snapshot?.state ?? null,
+      isDraft: link.snapshot?.isDraft ?? false,
+      watching: link.watch !== undefined,
+    });
+  if (current === null) {
+    return branchPr === null
+      ? null
+      : row(`pr:branch#${branchPr.number}`, {
+          number: branchPr.number,
+          url: branchPr.url,
+          host: null,
+          repository: null,
+          title: branchPr.title,
+          state: branchPr.state,
+          isDraft: branchPr.isDraft === true,
+          watching: false,
+        });
+  }
+  const others = relations?.others ?? [];
+  if (others.length === 0) return linkRow(current);
+  const expanded = model.pullRequestsExpanded;
+  return h.div.class("contents").children(
+    linkRow(current),
+    expanded &&
+      h.div
+        .attr("data-thread-details-pr-list", "")
+        .class("flex flex-col")
+        .children(others.map(linkRow)),
+    PlainButton(h, { onPress: ThreadDetailsCardMessage.ToggledPullRequests() })
+      .attr("aria-expanded", expanded ? "true" : "false")
+      .class(ROW, TONE_MUTED, "w-full active:scale-100")
+      .children(
+        moreIcon(h, expanded),
+        expanded
+          ? m(msg("Show less"))
+          : m(msg("Show {remaining} more", { remaining: others.length })),
+      ),
+  );
+}
+
+/** apps/web GitActionsControl's quick action and its menu. */
+function gitRow(h: H, m: MFunctionType, status: VcsStatusResult, open: boolean) {
+  const quick = resolveQuickAction(status, m);
+  const items = gitMenuItems(status, m);
+  const quickIcon = icon(h, QUICK_ACTION_ICONS[quick.icon]);
+  const primaryContent = [quickIcon, h.span.class("ml-0 truncate", LABEL).children(quick.label)];
+  const primary =
+    quick.action === null
+      ? Tooltip.Trigger(h, {
+          key: "git-hint",
+          label: quick.hint ?? m(msg("This action is currently unavailable.")),
+          render: (trigger) =>
+            trigger(h.button)
+              .attr("type", "button")
+              .attr("aria-disabled", "true")
+              .class(SPLIT_PRIMARY)
+              .children(...primaryContent),
+        })
+      : Tooltip.Trigger(h, {
+          key: "git-run",
+          label: quick.label,
+          render: (trigger) =>
+            PlainButton(h, {
+              element: trigger(h.button),
+              onPress: ThreadDetailsCardMessage.PressedQuickAction({ action: quick.action! }),
+            })
+              .class(SPLIT_PRIMARY)
+              .children(...primaryContent),
+        });
+  return split(h, {
+    key: "git",
+    open,
+    label: m(msg("Git actions")),
+    chevronLabel: m(msg("Git action options")),
+    primary,
+    items,
+    onPick: (value) =>
+      value === "commit" || value === "push" || value === "create_pr"
+        ? ThreadDetailsCardMessage.PickedGitAction({ action: value })
+        : undefined,
+  });
+}
+
+function changesRow(h: H, m: MFunctionType, changes: VcsChanges) {
+  const base =
+    changes.baseRef === null ? m(msg("Uncommitted")) : m(msg("vs {ref}", { ref: changes.baseRef }));
+  return PlainButton(h, { onPress: ThreadDetailsCardMessage.PressedChanges() })
+    .class(ROW)
+    .children(
+      icon(h, FileDiff),
+      h.span.class("flex min-w-0 flex-1 items-baseline gap-1.5").children(
+        h.span.class("shrink-0").children(m(msg("Changes"))),
+        // A tooltip component nested in the row's button renders nothing, so the base names itself.
+        h.span
+          .attr("title", base)
+          .class("min-w-0 truncate font-normal text-muted-foreground")
+          .children(base),
+        h.span
+          .class("ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums")
+          .children(
+            h.span
+              .class(changes.insertions ? "text-diff-addition-foreground" : "text-muted-foreground")
+              .children(`+${formatDiffCount(changes.insertions)}`),
+            h.span
+              .class(changes.deletions ? "text-diff-deletion-foreground" : "text-muted-foreground")
+              .children(`-${formatDiffCount(changes.deletions)}`),
+          ),
+      ),
+    );
+}
+
+/** apps/web threadRelationshipStatusLabel. */
+function statusLabel(status: string | null, m: MFunctionType) {
+  switch (status) {
+    case "preparing":
+    case "starting":
+      return m(msg("Starting", { $context: "agent status" }));
+    case "running":
+    case "in_progress":
+      return m(msg("Running", { $context: "agent status" }));
+    case "pending":
+    case "queued":
+      return m(msg("Queued", { $context: "agent status" }));
+    case "waiting":
+    case "blocked":
+      return m(msg("Waiting", { $context: "agent status" }));
+    case "completed":
+      return m(msg("Done", { $context: "agent status" }));
+    case "failed":
+    case "error":
+      return m(msg("Failed", { $context: "agent status" }));
+    case "cancelled":
+    case "interrupted":
+      return m(msg("Stopped", { $context: "agent status" }));
+    case "rolled_back":
+      return m(msg("Reverted", { $context: "agent status" }));
+    case "idle":
+      return m(msg("Idle", { $context: "agent status" }));
+    default:
+      return m(msg("Unknown", { $context: "agent status" }));
+  }
+}
+
+const statusDot = (status: string | null) =>
+  status === "running" || status === "in_progress" || status === "pending" || status === "waiting"
+    ? "bg-info"
+    : status === "failed" || status === "error"
+      ? "bg-destructive"
+      : status === "completed"
+        ? "bg-success"
+        : "bg-muted-foreground/45";
+
+/** apps/web ThreadLineageWorkflowRow `phaseStatusLabel`. */
+function phaseStatus(phase: WorkflowPhase, m: MFunctionType) {
+  if (phase.state === "running") return m(msg("running", { $context: "workflow phase status" }));
+  if (phase.members.some((member) => member.status === "failed")) {
+    return m(msg("failed", { $context: "workflow phase status" }));
+  }
+  if (
+    phase.members.some((member) => member.status === "cancelled" || member.status === "interrupted")
+  ) {
+    return m(msg("stopped", { $context: "workflow phase status" }));
+  }
+  return phase.state === "done"
+    ? m(msg("done", { $context: "workflow phase status" }))
+    : m(msg("not started", { $context: "workflow phase status" }));
+}
+
+const statusGlyph = (h: H, glyph: IconNode, status: string | null) =>
+  h.span
+    .class("relative inline-flex size-4 shrink-0 items-center justify-center")
+    .children(
+      icon(h, glyph),
+      h.span
+        .attr("aria-hidden", "true")
+        .class(
+          "absolute -right-1 -bottom-1 size-2 rounded-full border-2 border-card",
+          statusDot(status),
+        ),
+    );
+
+const stopButton = (
+  h: H,
+  label: string,
+  tooltip: string,
+  onPress: ThreadDetailsCardMessage,
+  busy: boolean,
+  disabled: boolean,
+) =>
+  PlainButton(h, { onPress })
+    .attr("aria-label", label)
+    .attr("title", tooltip)
+    .attr("disabled", disabled ? "" : undefined)
+    .class(ICON_ACTION, "text-destructive")
+    .children(
+      busy
+        ? Spinner(h, { size: 12 })
+        : LucideIcon(h, Square, { size: 12 }).attr("class", "size-3 fill-current"),
+    );
+
+function workflowMemberRow(h: H, m: MFunctionType, member: WorkflowMember) {
+  const threadId = member.childThreadId;
+  return h.li.key(member.id).children(
+    PlainButton(h, {
+      onPress:
+        threadId === null
+          ? ThreadDetailsCardMessage.CompletedAction()
+          : ThreadDetailsCardMessage.PressedSideChatRow({ threadId }),
+    })
+      .attr("aria-label", m(msg("Open {title} chat", { title: member.title })))
+      .attr("disabled", threadId === null ? "" : undefined)
+      .class(ROW)
+      .children(
+        statusGlyph(h, Bot, member.status),
+        h.span.class("min-w-0 flex-1 truncate").children(member.title),
+        h.span.class("sr-only").children(member.status),
+      ),
+  );
+}
+
+function lineageRow(h: H, m: MFunctionType, row: LineageRow, model: Model) {
+  const failed = row.status === "failed" || row.status === "error";
+  const sideChat = row.group === "sideChats";
+  const glyph = sideChat
+    ? MessagesSquare
+    : row.kind === "parent"
+      ? CornerLeftUp
+      : row.kind === "subagent"
+        ? Bot
+        : GitFork;
+  const title = row.title ?? row.threadId;
+  const merge = model.facts?.mergeBack ?? null;
+  const isMergeTarget = merge !== null && merge.targetThreadId === row.threadId;
+  const workflow = row.workflow;
+  const busy = model.lineageBusy;
+  const label = statusLabel(row.status, m);
+  // apps/web useSideThreadTrigger: a child agent or side chat opens beside the thread; a modified
+  // or middle click opens it in its place.
+  const opensBeside = sideChat || row.kind === "subagent";
+  const link = h.button
+    .attr("type", "button")
+    .on("click", ({ meta, ctrl, shift }) =>
+      opensBeside && !(meta || ctrl || shift)
+        ? ThreadDetailsCardMessage.PressedSideChatRow({ threadId: row.threadId })
+        : ThreadDetailsCardMessage.PressedLineageRow({ threadId: row.threadId }),
+    )
+    .on("mouseup", ({ button }) =>
+      button === 1
+        ? ThreadDetailsCardMessage.PressedLineageRow({ threadId: row.threadId })
+        : undefined,
+    )
+    .class(isMergeTarget || workflow !== null ? SPLIT_PRIMARY : ROW)
+    .attr("title", title)
+    .attr("aria-label", isMergeTarget ? `${title} ${label}` : undefined)
+    .children(
+      statusGlyph(h, glyph, row.status),
+      h.span
+        .class("min-w-0 flex-1")
+        .children(
+          h.span
+            .class("block truncate text-left text-sm font-medium leading-4 text-foreground/85")
+            .children(title),
+        ),
+      row.kind !== "subagent" &&
+        LucideIcon(h, ArrowRight, { size: 12 }).attr(
+          "class",
+          "size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100",
+        ),
+      !isMergeTarget &&
+        h.span
+          .class(
+            workflow !== null
+              ? "sr-only"
+              : `shrink-0 text-2xs ${failed ? "text-destructive" : "text-muted-foreground"} ${row.stop !== null ? "group-hover:opacity-0 group-focus-within:opacity-0" : ""}`,
+          )
+          .children(label),
+    );
+  if (workflow !== null) {
+    const open = model.workflowOpen[row.threadId] ?? false;
+    return h.li
+      .key(row.threadId)
+      .class("group")
+      .attr("data-workflow-expanded", open ? "" : undefined)
+      .children(
+        h.div.class("relative", SPLIT).children(
+          link,
+          workflow.stop !== null &&
+            h.div
+              .class("absolute right-9 top-1/2 -translate-y-1/2", HOVER_REVEAL)
+              .children(
+                stopButton(
+                  h,
+                  m(msg("Stop workflow {label}", { label: workflow.label })),
+                  m(msg("Stop entire workflow")),
+                  ThreadDetailsCardMessage.PressedStopWorkflow({ threadId: row.threadId }),
+                  busy === row.threadId,
+                  busy !== null,
+                ),
+              ),
+          h.span.attr("aria-hidden", "true").class(SPLIT_DIVIDER),
+          PlainButton(h, {
+            onPress: ThreadDetailsCardMessage.ToggledWorkflow({ threadId: row.threadId }),
+          })
+            .attr("aria-expanded", open ? "true" : "false")
+            .attr(
+              "aria-label",
+              open
+                ? m(msg("Collapse {label}", { label: workflow.label }))
+                : m(msg("Expand {label}", { label: workflow.label })),
+            )
+            .class(SPLIT_SECONDARY)
+            .children(icon(h, ChevronDown, `transition-transform ${open ? "rotate-180" : ""}`)),
+        ),
+        open &&
+          h.ul.class("m-0 list-none p-0 ps-6.5").children(
+            workflow.phases.map((phase) => {
+              const key = `${row.threadId}:${phase.index}`;
+              const phaseOpen = model.phaseOpen[key] ?? phase.state === "running";
+              const status = phaseStatus(phase, m);
+              const phaseFailed = phase.members.some((member) => member.status === "failed");
+              return h.li.key(key).children(
+                PlainButton(h, {
+                  onPress: ThreadDetailsCardMessage.ToggledPhase({ key, open: !phaseOpen }),
+                })
+                  .attr("aria-expanded", phaseOpen ? "true" : "false")
+                  .attr(
+                    "aria-label",
+                    phaseOpen
+                      ? m(msg("Collapse {title} phase, {status}", { title: phase.title, status }))
+                      : m(msg("Expand {title} phase, {status}", { title: phase.title, status })),
+                  )
+                  .class(ROW, phase.state === "running" ? "" : TONE_MUTED)
+                  .children(
+                    icon(h, ChevronDown, `transition-transform ${phaseOpen ? "" : "-rotate-90"}`),
+                    h.span.class("min-w-0 flex-1 truncate", LABEL).children(phase.title),
+                    phaseFailed &&
+                      h.span
+                        .class("shrink-0 text-2xs font-normal text-destructive")
+                        .children(m(msg("Failed", { $context: "workflow phase status" }))),
+                    h.span
+                      .class("shrink-0 text-2xs font-normal tabular-nums text-muted-foreground")
+                      .children(
+                        m(
+                          msg(
+                            "{count, plural, one {{settled}/{count} agent} other {{settled}/{count} agents}}",
+                            { count: phase.members.length, settled: phase.settledCount },
+                          ),
+                        ),
+                      ),
+                  ),
+                phaseOpen &&
+                  h.ul
+                    .class("m-0 list-none p-0")
+                    .children(phase.members.map((member) => workflowMemberRow(h, m, member))),
+              );
+            }),
+            workflow.unphased.map((member) => workflowMemberRow(h, m, member)),
+            workflow.phases.length === 0 &&
+              workflow.unphased.length === 0 &&
+              h.li
+                .class("px-2.5 py-1.5 text-2xs text-muted-foreground/70")
+                .children(m(msg("No agents yet"))),
+          ),
+      );
+  }
+  const parentTitle = isMergeTarget ? row.title : null;
+  return h.li
+    .key(row.threadId)
+    .class("group relative flex h-8 items-center rounded-lg")
+    .children(
+      isMergeTarget && merge !== null
+        ? h.div.class(SPLIT).children(
+            link,
+            h.span.attr("aria-hidden", "true").class(SPLIT_DIVIDER),
+            PlainButton(h, { onPress: ThreadDetailsCardMessage.PressedMergeBack() })
+              .attr(
+                "aria-label",
+                parentTitle
+                  ? m(msg("Merge back to {parentTitle}", { parentTitle }))
+                  : m(msg("Merge back to source conversation")),
+              )
+              .attr(
+                "title",
+                merge.runId === null
+                  ? m(msg("Complete a run in this fork before merging it back"))
+                  : parentTitle
+                    ? m(msg("Merge this conversation back into {parentTitle}", { parentTitle }))
+                    : m(msg("Merge this conversation back into its source")),
+              )
+              .attr("aria-disabled", merge.runId === null || busy !== null ? "true" : undefined)
+              .class(SPLIT_SECONDARY)
+              .children(
+                busy === "merge"
+                  ? Spinner(h, { size: 12 })
+                  : LucideIcon(h, GitMerge, { size: 12 }).attr("class", "size-3"),
+              ),
+            h.span
+              .class("shrink-0 ps-1 pe-2.5 text-2xs font-medium text-muted-foreground")
+              .children(label),
+          )
+        : link,
+      row.stop !== null &&
+        h.div
+          .class("absolute right-1 top-1/2 -translate-y-1/2", HOVER_REVEAL)
+          .children(
+            stopButton(
+              h,
+              m(msg("Stop subagent {threadTitle}", { threadTitle: title })),
+              m(msg("Stop subagent")),
+              ThreadDetailsCardMessage.PressedStopSubagent({ threadId: row.threadId }),
+              busy === row.threadId,
+              busy !== null,
+            ),
+          ),
+    );
+}
+
+/** apps/web ThreadRelationshipsPanel's side chats: their own section after the lineage. */
+/** apps/web ThreadRelationshipsPanel's heading menu: disconnect the thread's agent session. */
+function disconnectMenu(h: H, m: MFunctionType, model: Model) {
+  const DETACH = "detach";
+  const label = m(msg("More thread actions"));
+  return Menu.Root(h, {
+    key: "lineage-actions",
+    props: {
+      open: model.menu === "lineage",
+      items: [{ value: DETACH, label: m(msg("Disconnect agent session")) }],
+      align: "end",
+    },
+    onEmit: Menu.events(h, {
+      onOpen: () => ThreadDetailsCardMessage.RequestedMenu({ menu: "lineage" }),
+      onClose: () => ThreadDetailsCardMessage.RequestedMenu({ menu: null }),
+      onPick: () => ThreadDetailsCardMessage.PressedDisconnect(),
+    }),
+    view: (menu) =>
+      h.div.class("contents").children(
+        menu
+          .trigger({ element: h.button })
+          .attr("aria-label", label)
+          .attr("title", label)
+          .attr("disabled", model.lineageBusy !== null ? "" : undefined)
+          .class(ICON_ACTION)
+          .children(LucideIcon(h, MoreHorizontal, { size: 14 }).attr("class", "size-3.5")),
+        Menu.Popup(h, menu)
+          .attr("aria-label", label)
+          .class("min-w-60")
+          .children(
+            Menu.Item(h, menu, { value: DETACH }).children(
+              LucideIcon(h, Unplug, { size: 14 }).attr("class", "size-3.5"),
+              m(msg("Disconnect agent session")),
+            ),
+          ),
+      ),
+  });
+}
+
+function sideChatsSection(h: H, m: MFunctionType, model: Model, relations: ThreadRelations) {
+  const rows = relations.lineage.filter((row) => row.group === "sideChats");
+  if (rows.length === 0) return null;
+  const running = rows.filter((row) => row.status === "running").length;
+  const shown = model.lineageShown.sideChats ?? LINEAGE_INITIAL_COUNT;
+  const hidden = rows.length - Math.min(shown, rows.length);
+  return h.section
+    .attr("data-thread-side-chats-panel", "")
+    .attr("aria-labelledby", "thread-details-side-chats-heading")
+    .class(SECTION, SECTION_RULE)
+    .children(
+      h.div.class("mb-1 flex min-h-8 min-w-0 items-center justify-between gap-2 px-2.5").children(
+        h.h3
+          .attr("id", "thread-details-side-chats-heading")
+          .class("min-w-0 truncate text-2xs font-medium text-muted-foreground select-none")
+          .children(
+            running > 0
+              ? m(msg("Side chats · {runningSideChats} running", { runningSideChats: running }))
+              : m(msg("Side chats")),
+          ),
+      ),
+      h.ul
+        .attr("aria-label", m(msg("Related threads")))
+        .class("m-0 max-h-[13.5rem] list-none overflow-y-auto p-0")
+        .children(rows.slice(0, shown).map((row) => lineageRow(h, m, row, model))),
+      hidden > 0 &&
+        PlainButton(h, {
+          onPress: ThreadDetailsCardMessage.PressedShowMoreLineage({ group: "sideChats" }),
+        })
+          .class(
+            "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-left text-sm font-medium text-muted-foreground/70 hover:bg-black/[0.055] hover:text-foreground/80 dark:hover:bg-white/[0.075]",
+          )
+          .children(
+            LucideIcon(h, Plus, { size: 16 }).attr("class", "size-4 shrink-0"),
+            m(msg("Show {remaining} more", { remaining: Math.min(hidden, LINEAGE_PAGE_COUNT) })),
+          ),
+    );
+}
+
+/** apps/web ThreadRelationshipsPanel's lineage section. */
+function lineageSection(
+  h: H,
+  m: MFunctionType,
+  model: Model,
+  relations: ThreadRelations,
+  facts: ThreadFacts | null,
+  visible: ThreadDetailsVisibility,
+) {
+  const groups = [
+    { id: "related", label: null as string | null },
+    { id: "active", label: null },
+    { id: "previous", label: m(msg("Previous agents")) },
+  ].map((group) => ({
+    ...group,
+    rows: relations.lineage.filter((row) => row.group === group.id),
+  }));
+  const canDetach = facts?.canDetach === true;
+  const hasSideChats = relations.lineage.some((row) => row.group === "sideChats");
+  if (
+    groups.every((group) => group.rows.length === 0) &&
+    relations.runningCount === 0 &&
+    // Disconnect lives in this heading, so a thread with only side chats still shows it.
+    !(canDetach && hasSideChats && visible.sideChats)
+  ) {
+    return null;
+  }
+  // A lone "Previous agents" row names itself; the heading returns for status or actions.
+  const showHeading =
+    relations.runningCount > 0 ||
+    canDetach ||
+    groups[0]!.rows.length > 0 ||
+    groups[1]!.rows.length > 0;
+  return h.section
+    .attr("data-thread-relationships-panel", "")
+    .attr(
+      "aria-label",
+      showHeading
+        ? undefined
+        : m(msg("Lineage", { $context: "thread details section: parent and child agents" })),
+    )
+    .attr("aria-labelledby", showHeading ? "thread-details-lineage-heading" : undefined)
+    .class(SECTION, SECTION_RULE)
+    .children(
+      showHeading &&
+        h.div.class("mb-1 flex min-h-8 min-w-0 items-center justify-between gap-2 px-2.5").children(
+          h.h3
+            .attr("id", "thread-details-lineage-heading")
+            .class("min-w-0 truncate text-2xs font-medium text-muted-foreground select-none")
+            .children(
+              relations.runningCount > 0
+                ? m(
+                    msg("Lineage · {runningCount} running", {
+                      runningCount: relations.runningCount,
+                    }),
+                  )
+                : m(
+                    msg("Lineage", { $context: "thread details section: parent and child agents" }),
+                  ),
+            ),
+          canDetach && disconnectMenu(h, m, model),
+        ),
+      groups.map((group) => {
+        if (group.rows.length === 0) return null;
+        const open = model.lineageOpen[group.id] ?? group.id !== "previous";
+        const shown = model.lineageShown[group.id] ?? LINEAGE_INITIAL_COUNT;
+        const hidden = group.rows.length - Math.min(shown, group.rows.length);
+        const failedCount = group.rows.filter(
+          (row) => row.status === "failed" || row.status === "error",
+        ).length;
+        return h.div.key(group.id).children(
+          group.label !== null &&
+            PlainButton(h, {
+              onPress: ThreadDetailsCardMessage.ToggledLineageGroup({ group: group.id }),
+            })
+              .attr("aria-expanded", open ? "true" : "false")
+              .class(ROW)
+              .children(
+                icon(h, Bot),
+                h.span.class("min-w-0 flex-1 truncate", LABEL).children(group.label),
+                failedCount > 0 &&
+                  h.span
+                    .class("shrink-0 text-2xs font-normal text-destructive")
+                    .children(m(msg("{count} failed", { count: failedCount }))),
+                !open &&
+                  h.span
+                    .class("shrink-0 text-xs font-normal tabular-nums text-muted-foreground")
+                    .children(String(group.rows.length)),
+                icon(h, ChevronDown, `transition-transform ${open ? "" : "-rotate-90"}`),
+              ),
+          open &&
+            h.div.class("contents").children(
+              h.ul
+                .attr("tabindex", "-1")
+                .attr("aria-label", m(msg("Related threads")))
+                .class(
+                  "m-0 max-h-[13.5rem] list-none overflow-y-auto p-0 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+                )
+                .children(group.rows.slice(0, shown).map((row) => lineageRow(h, m, row, model))),
+              hidden > 0 &&
+                PlainButton(h, {
+                  onPress: ThreadDetailsCardMessage.PressedShowMoreLineage({ group: group.id }),
+                })
+                  .class(
+                    "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-left text-sm font-medium text-muted-foreground/70 hover:bg-black/[0.055] hover:text-foreground/80 dark:hover:bg-white/[0.075]",
+                  )
+                  .children(
+                    LucideIcon(h, Plus, { size: 16 }).attr("class", "size-4 shrink-0"),
+                    m(
+                      msg("Show {remaining} more", {
+                        remaining: Math.min(hidden, LINEAGE_PAGE_COUNT),
+                      }),
+                    ),
+                  ),
+            ),
+        );
+      }),
+    );
+}
