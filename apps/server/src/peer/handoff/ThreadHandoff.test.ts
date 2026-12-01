@@ -607,6 +607,32 @@ it.live.each([0, 2])(
     ).pipe(Effect.provide(layerTestHost)),
 );
 
+it.live("a thread on a branch ending in a nonbreaking space lands on that branch", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      const branch = "topic\u00a0";
+      yield* git(laptopRepo, ["checkout", "--quiet", "-b", branch]);
+
+      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      if (moved?.state !== "departed") return expect.fail(`not departed: ${moved?.state}`);
+
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      expect(there.thread.branch).toBe(branch);
+      expect(yield* git(there.thread.worktreePath!, ["symbolic-ref", "--short", "HEAD"])).toBe(
+        `${branch}\n`,
+      );
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live("a move offers every checkout there that has the thread's repository", () =>
   Effect.scoped(
     Effect.gen(function* () {
