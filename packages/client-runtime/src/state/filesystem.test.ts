@@ -91,10 +91,9 @@ describe("filesystem browse model", () => {
 
   it("goes up from a path that already ends in ..", () => {
     expect(getFilesystemBrowsePath("../../").parentPath).toBe("../../../");
-    expect(getFilesystemBrowsePath("../").parentPath).toBe("../../");
     expect(getFilesystemBrowsePath("~/../").parentPath).toBe("~/../../");
     expect(getFilesystemBrowsePath("/tmp/a/../").parentPath).toBe("/tmp/a/../../");
-    expect(getFilesystemBrowsePath("./a/").parentPath).toBe("./");
+    expect(getFilesystemBrowsePath("C:\\a\\..\\", "Win32").parentPath).toBe("C:\\a\\..\\..\\");
   });
 
   it("completes Tab like a shell", () => {
