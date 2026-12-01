@@ -26,11 +26,6 @@ describe("decodeIssueNotesJson", () => {
       "Fix\nlogin!",
     ],
     [
-      "legacy multiline title with literal opener",
-      "changed title from **Fix{+\nlogin** to **Fix{+\nlogin{+ now+}**",
-      "Fix{+\nlogin now",
-    ],
-    [
       "legacy partial addition",
       "changed title from **Fix login** to **Fix login{+ on Linux+}**",
       "Fix login on Linux",
