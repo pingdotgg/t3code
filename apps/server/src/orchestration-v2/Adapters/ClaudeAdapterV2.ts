@@ -7,6 +7,10 @@ import {
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
 import {
+  claudeExternalImportsNotice,
+  findClaudeUnapprovedExternalImports,
+} from "./ClaudeExternalImports.ts";
+import {
   dynamicToolTitle,
   formatReadToolLabel,
   formatSearchToolLabel,
@@ -6390,6 +6394,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   const announcedBypassDowngrades = new Set<ThreadId>();
   // Native session ids, so a resumed session does not repeat its notice.
   const announcedAutoFallbacks = new Set<string>();
+  const announcedExternalImports = new Set<string>();
+  // Claude Code keeps .claude.json in CLAUDE_CONFIG_DIR when one is set, else in the home folder.
+  const hasClaudeConfigDir =
+    adapterOptions.settings.homePath.trim().length > 0 ||
+    (adapterOptions.environment.CLAUDE_CONFIG_DIR?.trim() ?? "").length > 0;
   const resolveBypassAvailability = (cwd: string | null) =>
     resolveClaudeModeAvailability({
       settings: adapterOptions.settings,
@@ -6709,6 +6718,74 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             Option.getOrUndefined(availability)?.autoDisabledBy,
           );
           const nativeItemId = `auto-mode-unavailable:${turn.providerTurnId}`;
+          const now = yield* DateTime.now;
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CLAUDE_PROVIDER,
+            turnItem: {
+              id: idAllocator.derive.turnItemFromProviderItem({
+                driver: CLAUDE_PROVIDER,
+                nativeItemId,
+              }),
+              threadId: turn.input.threadId,
+              runId: turn.input.runId,
+              nodeId: turn.input.rootNodeId,
+              providerThreadId: turn.input.providerThread.id,
+              providerTurnId: turn.providerTurnId,
+              nativeItemRef: {
+                driver: CLAUDE_PROVIDER,
+                nativeId: nativeItemId,
+                strength: "weak",
+              },
+              parentItemId: null,
+              ordinal: yield* resolveItemOrdinal(turn, nativeItemId),
+              type: "system_notice",
+              status: "completed",
+              title: notice,
+              message: notice,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          });
+        });
+        const announceExternalImports = Effect.fnUntraced(function* (
+          turn: ActiveClaudeTurnContext,
+          live: ClaudeLiveQueryContext,
+        ) {
+          const nativeSessionId =
+            clearedNativeSessions.get(live.nativeThreadId) ?? live.nativeThreadId;
+          const cwd = turn.input.runtimePolicy.cwd;
+          if (
+            cwd === null ||
+            !live.receivedInit ||
+            turn.nativeThreadId !== live.nativeThreadId ||
+            isClaudeProviderContinuationTurn(turn.input) ||
+            announcedExternalImports.has(nativeSessionId)
+          ) {
+            return;
+          }
+          announcedExternalImports.add(nativeSessionId);
+          if (announcedExternalImports.size > 1000) {
+            const oldest = announcedExternalImports.values().next().value;
+            if (oldest !== undefined) announcedExternalImports.delete(oldest);
+          }
+          const homeDirectory = yield* HostProcess.HomeDirectory;
+          const imports = yield* findClaudeUnapprovedExternalImports({
+            cwd,
+            claudeHome: homePath,
+            accountConfigPath: path.join(
+              hasClaudeConfigDir ? homePath : homeDirectory,
+              ".claude.json",
+            ),
+            homeDirectory,
+          }).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          );
+          if (imports.length === 0) return;
+          const notice = claudeExternalImportsNotice(imports);
+          const nativeItemId = `external-claude-md-imports:${turn.providerTurnId}`;
           const now = yield* DateTime.now;
           yield* emitProviderEvent({
             type: "turn_item.updated",
@@ -14765,7 +14842,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       isInit
                         ? Ref.get(activeTurn).pipe(
                             Effect.flatMap((turn) =>
-                              turn === null ? Effect.void : announceAutoFallback(turn, context),
+                              turn === null
+                                ? Effect.void
+                                : announceAutoFallback(turn, context).pipe(
+                                    Effect.andThen(announceExternalImports(turn, context)),
+                                  ),
                             ),
                           )
                         : Effect.void,
@@ -15098,6 +15179,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               }
               // An init that arrived before this turn attached, as on a reused session.
               yield* announceAutoFallback(context, querySession);
+              yield* announceExternalImports(context, querySession);
               yield* emitProviderEvent({
                 type: "provider_turn.updated",
                 driver: CLAUDE_PROVIDER,
