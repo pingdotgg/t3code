@@ -849,12 +849,16 @@ const CorrectInput = Schema.Struct({
   day: Schema.optionalKey(KinDay),
   invoice: Schema.optionalKey(KinTrimmedText.check(Schema.isMaxLength(80))),
 });
-const paidText = (one: CorrectPlan["was"]) => `${formatMoney(one)} paid ${dayText(one.paidOn)}`;
+type Figure = NonNullable<CorrectPlan["was"]>;
+const paidText = (one: Figure) => `${formatMoney(one)} paid ${dayText(one.paidOn)}`;
 const correctShown = (plan: CorrectPlan) => ({
   button: "Correct this payment",
-  line: `${plan.was.key}: ${paidText(plan.was)} becomes ${paidText(plan.now)}${
-    plan.now.key === plan.was.key ? "" : ` on ${plan.now.key}`
-  }`.slice(0, 200),
+  line:
+    plan.was === undefined || plan.now === undefined
+      ? `Correct the payment on ${plan.key}`
+      : `${plan.was.key}: ${paidText(plan.was)} becomes ${paidText(plan.now)}${
+          plan.now.key === plan.was.key ? "" : ` on ${plan.now.key}`
+        }`.slice(0, 200),
 });
 
 /**
@@ -942,6 +946,11 @@ const correctPaymentEntry = define({
     yield* refuseOff(ctx.tap.orgId, "invoices");
     const held = yield* drawsHold(ctx.tap.orgId, ctx.draws);
     if (held !== undefined) return yield* stale(held);
+    // Never tapped on figures it didn't state: drawn afresh, it states them.
+    if (plan.was === undefined || plan.now === undefined)
+      return yield* stale(
+        `this card for ${plan.key} was made before Kin stated its figures; ask for a fresh one`,
+      );
     const why = yield* correctionStale(ctx.tap.orgId, plan.proposalId);
     if (why !== undefined) return yield* stale(why);
   }),

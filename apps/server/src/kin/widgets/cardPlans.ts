@@ -298,9 +298,12 @@ const CorrectPlan = Schema.Struct({
   proposalId: Schema.String,
   key: Schema.String,
   paymentId: Schema.String,
-  /** The old payment from Kin's records and its replacement, as the card states them. */
-  was: CorrectFigure,
-  now: CorrectFigure,
+  /**
+   * The old payment from Kin's records and its replacement, as the card states them. A card
+   * drawn before it stated them has neither, and its tap closes it unrun.
+   */
+  was: Schema.optionalKey(CorrectFigure),
+  now: Schema.optionalKey(CorrectFigure),
   draw: CardDraw,
 });
 export type CorrectPlan = typeof CorrectPlan.Type;

@@ -428,3 +428,33 @@ it.effect(
       );
     }).pipe(Effect.provide(layer)),
 );
+
+it.effect(
+  "an open correction card drawn without its figures closes as stale and changes nothing",
+  () =>
+    Effect.gen(function* () {
+      const { direct, chat, records, sql, writer, invoice } = yield* juniperInvoice(400_00);
+      const paid = yield* records.pay(orgId, writer, invoice.key, {
+        amount: { minor: 350_00, currency: "INR" },
+        paidOn: "2026-11-20",
+        originKey: "manual",
+      });
+      const lead = yield* askTurn("It was 300, not 350", direct.chatId);
+      const opened = yield* proposeMoney(lead, {
+        kind: "correct_payment",
+        target: `${invoice.key} ${paid.paymentId}`,
+        amount: "300",
+      });
+      const { widget } = yield* chat.readAsk([meera], opened.askId);
+      // As drawn before a correction card carried its before and after.
+      yield* sql`UPDATE kin_card_plans
+        SET plan_json = json_remove(plan_json, '$.was', '$.now')
+        WHERE org_id = ${orgId} AND widget_id = ${widget.widgetId}`;
+      yield* chat.act(meera, tapOf(widget, "old-correction")).pipe(Effect.exit);
+      assert.strictEqual((yield* records.get(orgId, invoice.key))!.paid, 350_00);
+      assert.deepStrictEqual(
+        yield* sql`SELECT ending FROM kin_asks WHERE org_id = ${orgId} AND ask_id = ${opened.askId}`,
+        [{ ending: "moot" }],
+      );
+    }).pipe(Effect.provide(layer)),
+);
