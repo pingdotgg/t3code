@@ -787,6 +787,7 @@ export function BranchToolbarBranchSelector({
   const detectedBranchPr = resolveDisplayedThreadPr({
     threadBranch: branchPrBranch,
     gitStatus: branchStatusQuery.data,
+    pullRequests: serverThread?.pullRequests,
   });
   const branchPr = useBranchPullRequestLinkedElsewhere(
     environmentId,

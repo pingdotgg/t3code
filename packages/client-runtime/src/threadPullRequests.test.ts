@@ -530,6 +530,15 @@ describe("threadSearchPullRequests", () => {
       [7, "Other change"],
     ]);
   });
+
+  it("drops a branch PR the user unlinked", () => {
+    expect(
+      threadSearchPullRequests({
+        branchPullRequest,
+        pullRequests: [link(42, { source: "stack-dismissed" }), link(7)],
+      }).map((entry) => entry.number),
+    ).toEqual([7]);
+  });
 });
 
 describe("isBranchPullRequestLinkedElsewhere", () => {

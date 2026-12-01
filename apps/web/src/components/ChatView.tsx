@@ -2528,7 +2528,7 @@ export default function ChatView(props: ChatViewProps) {
         projectId: activeThread.projectId,
         pullRequests: visiblePullRequests,
         linkedPullRequest: linkedThreadPullRequest,
-        branchPullRequest: activeThreadShell?.branchPullRequest ?? activeThread.branchPullRequest,
+        branchPullRequest: (activeThreadShell ?? activeThread).branchPullRequest,
       })
     : null;
   const {
@@ -3490,7 +3490,7 @@ export default function ChatView(props: ChatViewProps) {
         projectId: activeThread.projectId,
         pullRequests: visiblePullRequests,
         linkedPullRequest: linkedThreadPullRequest,
-        branchPullRequest: activeThreadShell?.branchPullRequest ?? activeThread.branchPullRequest,
+        branchPullRequest: (activeThreadShell ?? activeThread).branchPullRequest,
         onBack:
           pullRequestsSurfaceAvailable && visiblePullRequestCount > 1
             ? addPullRequestsSurfaceStable
