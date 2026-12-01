@@ -1323,6 +1323,27 @@ describe("pooled account columns", () => {
     expect(keys(collectLimitPools(accounts.toReversed(), now)[0]!)).toEqual(keys(pool!));
   });
 
+  it("leaves no gap for an account that shares no row with the row's accounts", () => {
+    const [pool] = collectLimitPools(
+      [
+        account("a", [window, weekly]),
+        account("b", [
+          { id: "monthly_spend", kind: "monthly", label: "Monthly spend", usedPercent: 3 },
+        ]),
+        {
+          ...account("c", []),
+          limits: { checkedAt: "2026-09-03T11:00:00.000Z", windows: [window], zeroSpendCap: true },
+        },
+      ],
+      now,
+    );
+    expect(keys(pool!)).toEqual([
+      ["a", "c"],
+      ["a", null],
+      [null, "b"],
+    ]);
+  });
+
   it.each([undefined, "invalid", "2026-09-03T11:30:00.000Z"])(
     "keeps blocked sessions empty without predicting a refill from a missing or stale clock (%s)",
     (resetsAt) => {

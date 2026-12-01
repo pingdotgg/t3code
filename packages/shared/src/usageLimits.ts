@@ -691,6 +691,12 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       else byKey.set(key, [member]);
     }
   }
+  // Gaps keep an account in one column across rows; accounts that never share a row have nothing to align.
+  const aligned = new Map(accounts.map((account) => [account.key, new Set([account.key])]));
+  for (const members of byKey.values()) {
+    const linked = new Set(members.flatMap((member) => [...aligned.get(member.account.key)!]));
+    for (const key of linked) aligned.set(key, linked);
+  }
   const pools = [...byKey].map(([key, members]): LimitPoolWindow => {
     const memberByAccount = new Map(members.map((member) => [member.account.key, member]));
     const first = members[0]!.window;
@@ -741,9 +747,14 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       kind: first.kind,
       label: first.label,
       members,
-      columns: accounts.map(
-        (account) => memberByAccount.get(account.key) ?? { account, window: null },
-      ),
+      columns: accounts.flatMap((account): LimitPoolWindow["columns"] => {
+        const member = memberByAccount.get(account.key);
+        if (member) return [member];
+        return aligned.get(members[0]!.account.key)!.has(account.key) ||
+          (first.kind === "monthly" && account.limits.zeroSpendCap)
+          ? [{ account, window: null }]
+          : [];
+      }),
       usedPercent: Math.round(usedPercent),
       remainingPercent: Math.round(100 - usedPercent),
       pace: meanElapsed === null ? null : paceOfShares(timedUsed, meanElapsed),
