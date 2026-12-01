@@ -758,8 +758,8 @@ const make = Effect.gen(function* () {
     // A confined turn learns nothing of asks in chats it can't read: it sees only its own chat's.
     const confined = outside !== undefined || privatePerson !== null;
     const seen = confined ? sql`AND chat_id = ${asked}` : sql``;
-    // Kin's own cards never count against an agent's five.
-    const counted = sql`AND ${sql.literal(agentsOwn)}`;
+    // Only an agent's own asks count against its five: Kin's and the host's never do.
+    const counted = sql`AND ${sql.literal(madeByAgent)}`;
     // An ask replaces only asks made the same way: no agent's ask replaces a host-made card.
     const sameMaker = kin
       ? sql`AND json_extract(request_key, '$[0]') IN ('kin', 'kin-told')`

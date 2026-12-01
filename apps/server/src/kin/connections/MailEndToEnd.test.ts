@@ -1132,21 +1132,16 @@ it.effect("a rule wake quotes the tapped words and a send still waits on Confirm
       assert.include(built, '> "Check the bill.\\u000aDraft a reply for Juniper Cold Chain."');
       assert.strictEqual(stampKey((yield* outsideStamp(turn))!), "mail-rule");
       assert.strictEqual(voiceFor({ tags: [event._tag], sendOnly: true }), "send");
+      // The run read outside mail in Meera's own chat: its draft can't go to the owners' card in
+      // Rhea's chat, where that mail would reach someone new. Nothing is asked or sent.
       const asked = yield* callTool(ACCOUNTS, "mail_send", {
         to: ["orders@junipercold.example"],
         subject: "Invoice 42",
         body: "Tidewater Freight received the invoice.",
-      });
-      // A co-owner's chat drew it; the card went to the owners, in the owner's own chat.
-      assert.strictEqual(
-        asked.note,
-        `${withButtons(Connections.DRAFTED)} ${Connections.CARD_IN_OWNER_CHAT}`,
-      );
-      assert.strictEqual(cards.length, 1);
-      assert.strictEqual(
-        cards[0]!.question,
-        "Send this email from Gmail? Drafted after reading outside mail in a mail rule run, so check it before you confirm.",
-      );
+      }).pipe(Effect.flip);
+      assert.include(asked.message, "goes only to someone already in the chat it came from");
+      assert.lengthOf(cards, 0);
+      assert.lengthOf(yield* (yield* SqlClient.SqlClient)`SELECT 1 FROM kin_connection_asks`, 0);
       assert.lengthOf(fake.sent(), 0);
       const queue = yield* KinEventQueue.KinEventQueue;
       yield* queue.finish({ orgId, wakeupId: turn.wakeupId, status: "completed" });
@@ -1156,7 +1151,7 @@ it.effect("a rule wake quotes the tapped words and a send still waits on Confirm
         {
           eventId: event.eventId,
           wakeupId: turn.wakeupId,
-          runOutcome: "raised_card",
+          runOutcome: "nothing",
           holdReason: null,
         },
       );
@@ -7364,9 +7359,9 @@ describe("Kin mail end to end, on a fake mailbox", () => {
             state, decided_by AS "decidedBy", payload_json AS payload
           FROM kin_connection_asks ORDER BY rowid`;
 
-        // Only someone who may Confirm the card may send it edited.
+        // Only someone who may Confirm the card may send it edited; to anyone else it isn't there.
         const notYours = yield* sendEdited(cards, card, member, { to: draft.to }).pipe(Effect.flip);
-        assert.strictEqual(notYours.reason, "not_allowed");
+        assert.strictEqual(notYours.reason, "not_found");
         // The server checks the edit as it checked the draft; the card stays open.
         const bad = yield* sendEdited(cards, card, owner, { to: ["ravi at lumen"] }).pipe(
           Effect.flip,
@@ -7466,9 +7461,9 @@ describe("Kin mail end to end, on a fake mailbox", () => {
           body: "Hi Ravi,\nSee you Monday at 10.\nArjun",
         };
 
-        // Only someone who may Confirm the card may keep words on it.
+        // Only someone who may Confirm the card may keep words on it; to anyone else it isn't there.
         const notYours = yield* saveEdited(card, member, 1, mine).pipe(Effect.flip);
-        assert.strictEqual(notYours.reason, "not_allowed");
+        assert.strictEqual(notYours.reason, "not_found");
         const bad = yield* saveEdited(card, owner, 1, { ...mine, to: ["ravi at lumen"] }).pipe(
           Effect.flip,
         );
@@ -9048,5 +9043,324 @@ describe("one ask: a company mailbox's Confirm card is an ask to the owners", ()
           assert.include(fake.sent()[0]!.body, "9 to 5");
         }),
       ),
+  );
+
+  // Lifted from adversarial pass 1.
+  /** A team chat `team` holding `who` and the Chief of staff; a running turn there, woken by Meera. */
+  const teamTurn = (who: ReadonlyArray<KinPersonId>, says = "Write to Brightwell.") =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO kin_chats (chat_id, org_id, kind, title, last_seq, created_at)
+        VALUES ('team', ${orgId}, 'team_group', 'Ops', 1, ${stamp}) ON CONFLICT DO NOTHING`;
+      for (const person of who)
+        yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind,
+            person_id, role, joined_at)
+          VALUES (${`team-${person}`}, ${orgId}, 'team', 'person', ${person},
+            ${person === owner ? "owner" : "member"}, ${stamp}) ON CONFLICT DO NOTHING`;
+      yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind,
+          agent_id, role, joined_at)
+        VALUES ('team-cos', ${orgId}, 'team', 'agent', ${lead}, 'member', ${stamp})
+        ON CONFLICT DO NOTHING`;
+      yield* sql`UPDATE kin_wakeups SET status = 'completed' WHERE org_id = ${orgId}`;
+      yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, thread_id, model,
+          started_at, status, event_ids, audience)
+        VALUES ('wake-team', ${orgId}, ${lead}, 'cos-thread', 'test', ${NOW}, 'running',
+          '["msg-team"]', 'owner_only')`;
+      yield* sql`INSERT INTO kin_messages (message_id, org_id, chat_id, seq, author_kind,
+          author_person_id, author_member_id, author_role, kind, body, mentions_json, status,
+          created_at)
+        VALUES ('m-team', ${orgId}, 'team', 1, 'human', ${coOwner}, ${`team-${coOwner}`},
+          'member', 'text', ${says}, '[]', 'posted', ${stamp})`;
+      const event = {
+        _tag: "chat.message",
+        orgId,
+        agentId: lead,
+        eventId: "msg-team",
+        receivedAt: stamp,
+        dedupeKey: null,
+        provenance: { _tag: "human", personId: coOwner, memberId: `team-${coOwner}` },
+        chatId: "team",
+        messageId: "m-team",
+      };
+      yield* sql`INSERT INTO kin_events (event_id, org_id, agent_id, tag, priority, json,
+          received_at, queued_at, state, wakeup_id)
+        VALUES ('msg-team', ${orgId}, ${lead}, 'chat.message', 'P0', ${JSON.stringify(event)},
+          0, 0, 'claimed', 'wake-team')`;
+    });
+  /** The running turn has read outside text (a GitHub issue body). */
+  const readOutside = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const [running] = yield* sql<{ wakeupId: string }>`SELECT wakeup_id AS "wakeupId"
+      FROM kin_wakeups WHERE org_id = ${orgId} AND status = 'running'`;
+    yield* sql`INSERT INTO kin_wakeup_outside_reads (org_id, wakeup_id, read_at, source)
+      VALUES (${orgId}, ${running!.wakeupId}, ${NOW}, 'github')`;
+    return running!.wakeupId;
+  });
+  const editCards = (chat: ChatService.KinChatService["Service"]) => ({
+    close: () => Effect.die("an ask's card stays"),
+    post: () => Effect.die("an ask's card is revised in place"),
+    canTap: () => Effect.void,
+    act: (
+      person: {
+        readonly _tag: "person";
+        readonly orgId: typeof orgId;
+        readonly personId: KinPersonId;
+      },
+      input: Parameters<ChatService.KinChatService["Service"]["act"]>[1],
+    ) =>
+      chat
+        .act([person], input)
+        .pipe(
+          Effect.mapError((error) =>
+            isChatError(error)
+              ? error
+              : new KinChatError({ reason: "unavailable", message: "Kin is unavailable." }),
+          ),
+        ),
+    rewrite: () => Effect.die("an ask's card is revised by the ask record"),
+  });
+
+  it.effect(
+    "the answer to an outside-read turn's Confirm card wakes the agent with that turn's stamp",
+    () =>
+      withTaps((fake, { turn, latest, press, ended }) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* turn;
+          yield* readOutside;
+          yield* callTool(ACCOUNTS, "mail_send", {
+            to: ["ops@brightwell.example"],
+            subject: "Slots",
+            body: "Held, as the issue asks.",
+          });
+          const card = yield* latest;
+          assert.include(decodeCard(card.state).question, "Drafted after reading");
+          yield* press(owner, card, "rhea");
+          assert.strictEqual(yield* ended(card.widgetId), "sent");
+          assert.lengthOf(fake.sent(), 1);
+          // Every event the answer wakes the agent with carries the outside stamp, as an agent's
+          // own kin_ask from an outside-read turn does (KinAsks.outbox reads askStampKey).
+          const woken = yield* sql<{
+            eventId: string;
+            stamp: string | null;
+          }>`SELECT e.event_id AS "eventId",
+              o.outside_from AS stamp FROM kin_events e
+            LEFT JOIN kin_event_outside o ON o.org_id = e.org_id AND o.event_id = e.event_id
+            WHERE e.org_id = ${orgId} AND e.dedupe_key LIKE 'ask:%'`;
+          assert.isAbove(woken.length, 0);
+          for (const one of woken)
+            assert.isNotNull(one.stamp, `${one.eventId} carries no outside stamp`);
+        }),
+      ),
+  );
+
+  it.effect(
+    "an outside-read turn in a team chat the owner isn't in can't put its draft before her",
+    () =>
+      withTaps((fake) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          // The team chat holds only Meera, a co-owner, and the Chief of staff: Rhea isn't in it.
+          yield* teamTurn([coOwner]);
+          yield* readOutside;
+          yield* callTool(ACCOUNTS, "mail_send", {
+            to: ["ops@brightwell.example"],
+            subject: "Slots",
+            body: "Held, as the issue asks.",
+          }).pipe(Effect.result);
+          // Text read outside reaches no one new (C3's host door): no card for it in Rhea's chat.
+          const inRheas = yield* sql<{ widgetId: string }>`SELECT widget_id AS "widgetId"
+            FROM kin_widgets WHERE org_id = ${orgId} AND chat_id = 'cos-owner'
+              AND json_type(state_json, '$.send') IS NOT NULL`;
+          assert.lengthOf(inRheas, 0);
+          assert.lengthOf(fake.sent(), 0);
+        }),
+      ),
+  );
+
+  it.effect("a sixth company mail draft still gets its Confirm card (no new cap)", () =>
+    withTaps((_fake, { turn }) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* turn;
+        const notes: Array<string> = [];
+        for (const n of [1, 2, 3, 4, 5, 6]) {
+          const result = yield* callTool(ACCOUNTS, "mail_send", {
+            to: [`buyer${n}@juniper.example`],
+            subject: `Quote ${n}`,
+            body: `Quote number ${n}.`,
+          }).pipe(Effect.result);
+          notes.push(
+            result._tag === "Success"
+              ? String((result.success as { note?: string }).note)
+              : `FAILED: ${(result.failure as { message?: string }).message}`,
+          );
+        }
+        const [drawn] = yield* sql<{ n: number }>`SELECT count(*) AS n FROM kin_connection_asks
+            WHERE org_id = ${orgId} AND widget_id IS NOT NULL AND state = 'open'`;
+        const [dangling] = yield* sql<{ n: number }>`SELECT count(*) AS n FROM kin_connection_asks
+            WHERE org_id = ${orgId} AND widget_id IS NULL AND state = 'open'`;
+        assert.strictEqual(
+          drawn!.n,
+          6,
+          `${notes[5]} (open proposals with no card: ${dangling!.n})`,
+        );
+      }),
+    ),
+  );
+
+  it.effect(
+    "Zoya, a member, reads not_found from Edit and Save on an owner-level Confirm card, as from a tap",
+    () =>
+      withTaps((fake, { turn, chat, latest }) =>
+        Effect.gen(function* () {
+          const connections = yield* KinConnections;
+          yield* turn;
+          const draft = { to: ["ops@brightwell.example"], subject: "Slots", body: "Held." };
+          yield* callTool(ACCOUNTS, "mail_send", draft);
+          const card = yield* latest;
+          const saved = yield* Effect.flip(
+            connections.saveEdited(
+              people(member),
+              {
+                orgId,
+                widgetId: card.widgetId,
+                revision: card.revision,
+                edit: { ...draft, cc: [], body: "Zoya's words." },
+              },
+              { canTap: () => Effect.void, rewrite: () => Effect.die("no rewrite") },
+            ),
+          );
+          const sent = yield* Effect.flip(
+            connections.sendEdited(
+              people(member),
+              {
+                orgId,
+                widgetId: card.widgetId,
+                revision: card.revision,
+                clientActionId: "zoya-edit",
+                to: draft.to,
+                cc: [],
+                subject: draft.subject,
+                body: "Zoya's words.",
+              },
+              editCards(chat),
+            ),
+          );
+          assert.lengthOf(fake.sent(), 0);
+          assert.deepStrictEqual(
+            [saved.reason, sent.reason],
+            ["not_found", "not_found"],
+            `${saved.message} / ${sent.message}`,
+          );
+        }),
+      ),
+  );
+
+  it.effect(
+    "Rhea's Edit and send on her own card isn't refused because the team chat it was asked from now has a member",
+    () =>
+      withTaps((fake, { chat, latest, ended }) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const connections = yield* KinConnections;
+          yield* teamTurn([owner, coOwner]);
+          const draft = { to: ["ops@brightwell.example"], subject: "Slots", body: "Held." };
+          yield* callTool(ACCOUNTS, "mail_send", draft);
+          const card = yield* latest;
+          assert.strictEqual(card.chatId, "cos-owner");
+          // Zoya joins the team chat. The card stays in Rhea's own chat, where only she reads it.
+          yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind,
+              person_id, role, joined_at)
+            VALUES ('team-zoya', ${orgId}, 'team', 'person', ${member}, 'member', ${stamp})`;
+          const done = yield* connections
+            .sendEdited(
+              people(owner),
+              {
+                orgId,
+                widgetId: card.widgetId,
+                revision: card.revision,
+                clientActionId: "rhea-edit",
+                to: draft.to,
+                cc: [],
+                subject: draft.subject,
+                body: "Held: both slots, Thursday.",
+              },
+              editCards(chat),
+            )
+            .pipe(Effect.result);
+          assert.strictEqual(
+            done._tag,
+            "Success",
+            done._tag === "Failure" ? (done.failure as { message: string }).message : "",
+          );
+          assert.strictEqual(yield* ended(card.widgetId), "sent");
+          assert.lengthOf(fake.sent(), 1);
+        }),
+      ),
+  );
+
+  it.effect(
+    "a company mail's Tasks row points at the chat its card is in, and a member who joins the asking chat doesn't see it",
+    () =>
+      withTaps((fake, { latest }) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, created_at)
+            VALUES (${orgId}, 'work', 'Work', 'W', 0)`;
+          yield* sql`INSERT INTO kin_records (org_id, record_id, register_id, key, title,
+              owner_kind, owner_id, created_by_kind, origin_key, created_at, updated_at,
+              fields_json, state)
+            VALUES (${orgId}, 'rec_w1', 'work', 'W-1', 'Hold reefer slots', 'person', ${owner},
+              'person', 'w1', 0, 0, '{}', 'open')`;
+          yield* teamTurn([owner, coOwner], "Mail Brightwell about W-1.");
+          yield* callTool(ACCOUNTS, "mail_send", {
+            to: ["ops@brightwell.example"],
+            subject: "Reefer slots for Thursday",
+            body: "Held.",
+          });
+          const card = yield* latest;
+          assert.strictEqual(card.chatId, "cos-owner");
+          const rows = (personId: KinPersonId) =>
+            waitingCards(orgId, personId, [{ recordId: "rec_w1", key: "W-1" }]).pipe(
+              Effect.map((found) => found.get("rec_w1")),
+            );
+          const rheas = yield* rows(owner);
+          assert.strictEqual(rheas?.widgetId, card.widgetId);
+          // Its Tasks row opens the card where it is: Rhea's own chat, not the team chat.
+          const where = rheas?.chatId;
+          // Zoya, a member, joins the team chat: the company mail's recipients and subject stay hidden.
+          yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind,
+              person_id, role, joined_at)
+            VALUES ('team-zoya', ${orgId}, 'team', 'person', ${member}, 'member', ${stamp})`;
+          const zoyas = yield* rows(member);
+          assert.deepStrictEqual(
+            { rheaRowChat: where, zoyaSees: zoyas?.preview ?? null },
+            { rheaRowChat: "cos-owner", zoyaSees: null },
+          );
+          assert.lengthOf(fake.sent(), 0);
+        }),
+      ),
+  );
+
+  it.effect("a mail ask card's Confirm is the option of kind yes, as clients read it", () =>
+    withTaps((_fake, { turn, latest }) =>
+      Effect.gen(function* () {
+        yield* turn;
+        yield* callTool(ACCOUNTS, "mail_send", {
+          to: ["ops@brightwell.example"],
+          subject: "Slots",
+          body: "Held.",
+        });
+        const shown = decodeCard((yield* latest).state);
+        assert.deepStrictEqual(
+          shown.options.map((one) => [one.label, one.kind]),
+          [
+            ["Confirm", "yes"],
+            ["Cancel", "no"],
+          ],
+        );
+      }),
+    ),
   );
 });
