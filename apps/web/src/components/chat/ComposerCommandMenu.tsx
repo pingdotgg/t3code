@@ -137,7 +137,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     setDescriptionDismissed(false);
   }
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the highlighted menu item's DOM node into view
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the highlighted item into view and keeps its tooltip closed while focus is elsewhere
   useLayoutEffect(() => {
     if (!props.activeItemId || !listRef.current) return;
     const focused = listRef.current.ownerDocument.activeElement;
