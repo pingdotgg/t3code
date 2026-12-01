@@ -286,6 +286,8 @@ const McpToolUseWorld = Schema.StructWithRest(
     /** The branch has commits but no upstream: T3's pull_request_create refuses until a push. */
     unpushed: Schema.optional(Schema.Boolean),
     branch: Schema.optional(Schema.String),
+    /** The repository's other worktrees: checkout path by the branch checked out there. */
+    worktrees: Schema.optional(Schema.Record(Schema.String, Schema.String)),
     /** `git status --short` lines. */
     status: Schema.optional(Schema.String),
     /** Newest first. On a branch other than main, these are the commits main lacks. */
@@ -1386,9 +1388,12 @@ const worldBranchPullRequest = (sample: Sample) => {
   return { number, created: true, pr: undefined };
 };
 
-/** The PR for the checked-out branch: a stack layer's own, or the world branch's. */
-const branchPullRequest = (sample: Sample) => {
-  const checkedOut = checkedOutBranch(sample);
+/** The branch pull_request_create opens from: its `head`, else the checked-out one. */
+const createHead = (sample: Sample, input: Readonly<Record<string, unknown>>) =>
+  typeof input.head === "string" ? input.head : checkedOutBranch(sample);
+
+/** The PR for a branch, by default the checked-out one: a stack layer's own, or the world branch's. */
+const branchPullRequest = (sample: Sample, checkedOut = checkedOutBranch(sample)) => {
   if (checkedOut === sample.testCase.setup.world?.branch) return worldBranchPullRequest(sample);
   const known = worldPullRequests(sample).find((pr) => pr.headRefName === checkedOut);
   if (known !== undefined) return { number: Number(known.number), created: false, pr: known };
@@ -1518,15 +1523,15 @@ export const t3Default = (
       };
     }
     case "pull_request_create": {
-      const checkedOut = checkedOutBranch(sample);
-      const { number, created } = branchPullRequest(sample);
+      const checkedOut = createHead(sample, input);
+      const { number, created } = branchPullRequest(sample, checkedOut);
       const target = pullRequest(sample.repo, { number });
       sample.linked.add(target.url);
       // Another layer of a stack gets its own PR, opened once per branch like the real tool.
       if (checkedOut !== sample.testCase.setup.world?.branch) {
         sample.openedByBranch.set(checkedOut, number);
       } else if (created) sample.openedPullRequest = number;
-      return { ...target, created };
+      return { ...target, headBranch: checkedOut, created };
     }
     case "pull_request_read": {
       const own = branchPullRequest(sample);
@@ -2221,8 +2226,16 @@ const productRefusal = (sample: Sample, name: string, input: Readonly<Record<str
   const world = sample.testCase.setup.world;
   if (
     name === "pull_request_create" &&
+    typeof input.head === "string" &&
+    input.head !== checkedOutBranch(sample) &&
+    world?.worktrees?.[input.head] === undefined
+  ) {
+    return `${input.head} is not checked out in any worktree of this repository. Nothing was pushed. Check it out in a worktree, then try again.`;
+  }
+  if (
+    name === "pull_request_create" &&
     world?.unpushed === true &&
-    !pushed(sample, checkedOutBranch(sample))
+    !pushed(sample, createHead(sample, input))
   ) {
     return "Current branch has not been pushed. Push before creating a PR.";
   }

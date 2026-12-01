@@ -385,6 +385,22 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       }),
   );
 
+  it.effect.skipIf(!symlinksSupported)("skips a symlink loop in a skills folder", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const root = path.join(input.cwd, ".agents", "skills");
+      const skillPath = yield* writeSkill(path.join(root, "review"), "---\nname: review\n---\n");
+      yield* fileSystem.symlink(path.join(root, "loop-b"), path.join(root, "loop-a"));
+      yield* fileSystem.symlink(path.join(root, "loop-a"), path.join(root, "loop-b"));
+
+      assert.deepEqual(yield* discoverAntigravitySkills(input), [
+        { name: "review", path: skillPath, scope: "project", enabled: true },
+      ]);
+    }),
+  );
+
   it.effect("does not spend the scan budget on skill bodies", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
