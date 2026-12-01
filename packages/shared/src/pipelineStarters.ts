@@ -190,7 +190,7 @@ Requirements:
 {{steps.requirements.output}}
 
 - Work through every task. Split independent areas across subagents when you can, each with its own tasks.
-- Drive the app with the browser or preview tools you have. Screenshot every checked state and save the screenshots outside the tracked tree (a gitignored or temp folder), named by task number.
+- Drive the app with the browser or preview tools you have. Screenshot every checked state and save the screenshots in a `.t3/tmp/` folder in the worktree root (if `git check-ignore .t3/tmp` does not report it ignored, add `.t3/tmp/` to the worktree's `.git/info/exclude` first; never commit it), named by task number.
 - Inspect everything visually too: spacing, alignment, overflow, contrast, dark mode, responsive layouts, and whether new UI matches the rest of the app's components, wording and patterns.
 - When something fails, find the root cause, fix it, add a regression test where it makes sense, and re-run the affected tasks.
 - If the environment from the plan is not running, start it yourself.
@@ -250,7 +250,7 @@ Review results:
 - Focus on what I can see: before and after screenshots (reuse the QA screenshots, take new ones where needed), simple diagrams of flows and how the pieces connect, and short, plain sentences. Keep the information density low: one idea per section.
 - Show code only when it is essential to understand a decision, and keep it to a few lines.
 - Order it as a walkthrough: what changed and why, each user-visible change, how it works behind the scenes, what QA and review found, and what I should look at or decide. In that last section keep apart (a) what the Merge & follow-through step will do once I start it (approve the pull request as me, merge it, get its checks green, and check the change in the dev environment if one is known) and (b) what stays with me, including any release, production deploy or other rollout.
-- Make it one self-contained HTML page with the images embedded, saved outside the tracked tree. Show it with your HTML preview tool if you have one, and link the pull request.
+- Make it one self-contained HTML page with the images embedded, saved in the same gitignored `.t3/tmp/` folder in the worktree root (never elsewhere on disk). Show it with your HTML preview tool if you have one, and link the pull request.
 - If you need the app running for new screenshots, start it isolated as the QA plan describes.
 
 ${BUILDS_ON}
@@ -340,7 +340,7 @@ Change summary:
 
 1. Run the app the way the repo documents it, isolated from production and personal data. Start long-running processes detached and record their PIDs and ports.
 2. For every user-visible change, take a screenshot on the head commit and the same view on the base commit. Cover the main path, plus empty, error and narrow or mobile states where the change affects them, and dark mode if the app has one. Record a short video for motion or timing.
-3. Save every capture outside the tracked tree (a gitignored or temp folder), named by change and before/after.
+3. Save every capture in a `.t3/tmp/` folder in the worktree root (if `git check-ignore .t3/tmp` does not report it ignored, add `.t3/tmp/` to the worktree's `.git/info/exclude` first; never commit it), named by change and before/after.
 4. If something cannot be shown visually (backend, data, CI), capture the closest evidence instead: a log, a response, a test run.
 5. Note anything that looks broken or off: spacing, overflow, contrast, wording, inconsistency with the rest of the app. Do not fix it.
 6. Stop the processes you started, then check out the head commit again.
@@ -365,7 +365,7 @@ Captures:
 - Focus on what I can see: before and after screenshots side by side, simple diagrams of flows and how the pieces connect, and short, plain sentences. Keep the information density low: one idea per section.
 - Show code only when it is essential to understand a decision, and keep it to a few lines.
 - Order it as a walkthrough: what changed and why, each user-visible change, how it works behind the scenes, and what I should look at closely. End with the open questions for the author and the concerns found, each with file and line, so I can turn them into review comments myself.
-- Make it one self-contained HTML page with the images embedded, saved outside the tracked tree. Show it with your HTML preview tool if you have one, and link the pull request.
+- Make it one self-contained HTML page with the images embedded, saved in the same gitignored `.t3/tmp/` folder in the worktree root (never elsewhere on disk). Show it with your HTML preview tool if you have one, and link the pull request.
 
 Do not change code, and never comment on, approve or edit the pull request.
 
