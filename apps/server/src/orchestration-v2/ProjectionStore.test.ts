@@ -12987,13 +12987,15 @@ it.effect("a Bot's snapshot window counts only what its chat shows", () =>
       for (let ordinal = 1; ordinal <= 700; ordinal += 1) {
         const id = `turn-item:${name}:${ordinal}`;
         const message = ordinal === 1;
+        // What the Bot sends the user is a tool call the chat shows as a message.
+        const sent = ordinal === 2;
         yield* sql`
           INSERT INTO orchestration_v2_projection_turn_items (
             turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
             parent_item_id, ordinal, type, status, updated_at, payload_json
           ) VALUES (
             ${id}, ${threadId}, NULL, NULL, NULL, NULL, NULL, ${ordinal},
-            ${message ? "user_message" : "command_execution"}, 'completed', ${nowIso},
+            ${message ? "user_message" : sent ? "dynamic_tool" : "command_execution"}, 'completed', ${nowIso},
             ${encodeUnknownJsonString({
               id,
               threadId,
@@ -13022,7 +13024,14 @@ it.effect("a Bot's snapshot window counts only what its chat shows", () =>
                     text: "Watch my PRs",
                     attachments: [],
                   }
-                : { type: "command_execution" }),
+                : sent
+                  ? {
+                      type: "dynamic_tool",
+                      toolName: "t3-code.send_to_user",
+                      input: {},
+                      output: [{ type: "text", text: JSON.stringify({ sentMessage: "Done." }) }],
+                    }
+                  : { type: "command_execution" }),
             })}
           )
         `;
@@ -13034,7 +13043,9 @@ it.effect("a Bot's snapshot window counts only what its chat shows", () =>
       });
       return snapshot.projection.turnItems.map((item) => item.id);
     });
-    assert.include(yield* seed("bot-window", true), TurnItemId.make("turn-item:bot-window:1"));
+    const botWindow = yield* seed("bot-window", true);
+    assert.include(botWindow, TurnItemId.make("turn-item:bot-window:1"));
+    assert.include(botWindow, TurnItemId.make("turn-item:bot-window:2"));
     assert.notInclude(
       yield* seed("coding-window", false),
       TurnItemId.make("turn-item:coding-window:1"),

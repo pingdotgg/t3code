@@ -5,6 +5,7 @@ import type {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import { isChatToolItem } from "@t3tools/shared/toolOutput";
 import * as Schema from "effect/Schema";
 
 /**
@@ -45,6 +46,11 @@ export const WORK_HISTORY_ITEM_TYPES = [
 
 export function isConversationHistoryItem(item: Pick<OrchestrationV2TurnItem, "type">): boolean {
   return !(WORK_HISTORY_ITEM_TYPES as ReadonlyArray<string>).includes(item.type);
+}
+
+/** What a Bot's chat can show: the conversation, and the tool calls it draws as chat rows. */
+export function isBotChatHistoryItem(item: OrchestrationV2TurnItem): boolean {
+  return isConversationHistoryItem(item) || (item.type === "dynamic_tool" && isChatToolItem(item));
 }
 
 /**

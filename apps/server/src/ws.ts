@@ -185,7 +185,7 @@ import {
   buildBoundedThreadProjection,
   THREAD_HISTORY_PAGE_POLICY,
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
-  WORK_HISTORY_ITEM_TYPES,
+  isBotChatHistoryItem,
 } from "./orchestration-v2/threadHistoryPaging.ts";
 import {
   makeLiveBodyDeduper,
@@ -1052,9 +1052,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       .pipe(Effect.orElseSucceed(() => null));
     const bot = shell?.botConfig != null && shell.lineage.parentThreadId === null;
     const shownToClient = (item: ReturnType<typeof threadStreamEventItem>) =>
-      !bot ||
-      item.event.type !== "turn-item.updated" ||
-      !(WORK_HISTORY_ITEM_TYPES as ReadonlyArray<string>).includes(item.event.payload.type);
+      !bot || item.event.type !== "turn-item.updated" || isBotChatHistoryItem(item.event.payload);
 
     const eventStreamFrom = (afterSequence: number) =>
       threadManagement

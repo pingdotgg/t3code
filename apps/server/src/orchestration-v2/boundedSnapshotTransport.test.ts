@@ -380,12 +380,29 @@ function bodiesLiveTail(): OrchestrationV2StoredEvent[] {
   ].map((event, index) => ({ sequence: 1_000 + index, commandId: null, event }));
 }
 
-// A Bot at work: a tool call its chat never shows, then an interrupt it does.
+// A Bot at work: tool calls its chat never shows, a message it sends, then an interrupt.
 function botLiveTail(): OrchestrationV2StoredEvent[] {
   const at = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
+  const toolCall = (key: string, ordinal: number, toolName: string, output: unknown) => {
+    const shell = itemUpdated(BOT, null, key, ordinal, at);
+    const {
+      input: _input,
+      output: _output,
+      exitCode: _exitCode,
+      ...base
+    } = shell.payload as Extract<OrchestrationV2TurnItem, { type: "command_execution" }>;
+    return {
+      ...shell,
+      payload: { ...base, type: "dynamic_tool", toolName, input: {}, output },
+    } as OrchestrationV2DomainEvent;
+  };
   return [
     itemUpdated(BOT, null, "tool", 1, at),
-    itemUpdated(BOT, null, "stop", 2, at, "run_interrupt_request"),
+    toolCall("read", 2, "t3-code.t3_thread_read", [{ type: "text", text: "{}" }]),
+    toolCall("send", 3, "t3-code.send_to_user", [
+      { type: "text", text: JSON.stringify({ sentMessage: "Build 25 is up." }) },
+    ]),
+    itemUpdated(BOT, null, "stop", 4, at, "run_interrupt_request"),
   ].map((event, index) => ({ sequence: 2_000 + index, commandId: null, event }));
 }
 
@@ -671,14 +688,14 @@ it.layer(TestLayer)("compact bounded snapshot transport", (it) => {
         }),
     );
 
-    it.effect("WS: a Bot's live tail leaves out the tool work its chat never shows", () =>
+    it.effect("WS: a Bot's live tail keeps the messages it sends and drops other tool work", () =>
       Effect.gen(function* () {
         const [, ...tail] = yield* subscribeOrchestrationV2Thread({ threadId: BOT }).pipe(
           Effect.flatMap(Stream.runCollect),
         );
         assert.deepStrictEqual(
           tail.map((item) => (item.kind === "event" ? item.event.id : item.kind)),
-          [EventId.make(`event:${BOT}:stop`)],
+          [EventId.make(`event:${BOT}:send`), EventId.make(`event:${BOT}:stop`)],
         );
       }),
     );

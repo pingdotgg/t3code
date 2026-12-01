@@ -124,6 +124,7 @@ import {
   THREAD_HISTORY_DETACHED_PAGE_POLICY,
   THREAD_HISTORY_DETACHED_TRAILING_ROWS,
   WORK_HISTORY_ITEM_TYPES,
+  isBotChatHistoryItem,
   THREAD_HISTORY_MAX_RAW_TURNS,
   missingInterruptRequests,
   DEFERRED_WORK_ITEM_TYPES,
@@ -3600,6 +3601,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     AND (
                       ${window.conversationOnly ? 1 : 0} = 0
                       OR item.type NOT IN ${sql.in(WORK_HISTORY_ITEM_TYPES)}
+                      -- Tool calls the chat draws: send_to_user, html_render, an MCP app.
+                      -- A superset of isChatToolItem, which the client applies.
+                      OR (
+                        item.type = 'dynamic_tool'
+                        AND (
+                          json_extract(item.payload_json, '$.toolName') LIKE '%send_to_user'
+                          OR json_extract(item.payload_json, '$.toolName') LIKE '%html_render'
+                          OR json_extract(item.payload_json, '$.toolName') = 'execute'
+                          OR instr(item.payload_json, '"t3McpApp"') > 0
+                        )
+                      )
                     )
                     AND item.ordinal <= COALESCE(
                       (
@@ -8409,9 +8421,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     : new ProjectionStoreReadError({ threadId, cause }),
               });
             });
-            // A Bot's chat never shows tool work, so its payloads are never read.
-            const candidates =
-              hasUserTurns || bot
+            const candidates = bot
+              ? // Which tool calls are chat rows shows only in their payloads.
+                page.items.filter(
+                  (row) => row.item.type === "dynamic_tool" || isConversationHistoryItem(row.item),
+                )
+              : hasUserTurns
                 ? page.items.filter((row) => isConversationHistoryItem(row.item))
                 : page.items;
             const projectedBytes = new WeakMap<OrchestrationV2ProjectedTurnItem, number>();
@@ -8505,9 +8520,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ...row,
               position,
             }));
-            const rows = conversationOnly
-              ? pageItems.filter((row) => isConversationHistoryItem(row.item))
-              : pageItems;
+            const rows = bot
+              ? pageItems.filter((row) => isBotChatHistoryItem(row.item))
+              : conversationOnly
+                ? pageItems.filter((row) => isConversationHistoryItem(row.item))
+                : pageItems;
             // A bounded snapshot keeps only recent or active subagents.
             const subagentIds = rows.flatMap(({ sourceThreadId, item }) =>
               item.type === "subagent" && sourceThreadId === threadId ? [item.subagentId] : [],

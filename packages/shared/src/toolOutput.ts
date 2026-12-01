@@ -338,6 +338,18 @@ export function mcpAppFromToolItem(item: {
     : undefined;
 }
 
+/** A tool call clients draw as part of the chat: a message to the user, a page or an app. */
+export function isChatToolItem(item: {
+  readonly toolName: string | null | undefined;
+  readonly output?: unknown;
+}): boolean {
+  return (
+    sentMessageFromToolItem(item) !== undefined ||
+    htmlRenderFromToolItem(item) !== undefined ||
+    mcpAppFromToolItem(item) !== undefined
+  );
+}
+
 // A superset of every needle below, so most outputs are rejected by this single scan.
 const FAILURE_HINT =
   /enoent|no such|no files found|not found|commandnotfound|not recognized|cannot (?:find path|be found)|exit/i;
