@@ -1359,6 +1359,48 @@ describe("MessagesTimeline messages", () => {
     });
   });
 
+  it("wraps long history errors inside the chat lane without horizontal timeline overflow", async () => {
+    setup();
+    const props = baseProps();
+    const longCursor =
+      "eyJ2IjoxLCJzZXEiOjEwMDAyMDEwLCJzdCI6IjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMSIsInNpIjoidHVybi1pdGVtOnByb3ZpZGVyOmV4YW1wbGU6bmF0aXZlLWl0ZW06cHJvdmlkZXItaW5zdGFuY2UlM0FleGFtcGxlJTNBMTIzNDU2NzgtMTIzNC0xMjM0LTEyMzQtMTIzNDU2Nzg5MDEyJTNBdHVybiUzQTg0JTNBam9iJTNBMTcyIiwicCI6Mn0";
+    const error = `Remote environment endpoint http://127.0.0.1:3783/api/orchestration/threads/00000000-0000-4000-8000-000000000001/history?cursor=${longCursor}&deferWork=1&compactIds=1 timed out after 6000ms.`;
+    await using screen = await renderElement(
+      <div
+        data-chat-canvas
+        style={{ display: "flex", flexDirection: "column", height: 420, width: 920 }}
+        className="[--chat-lane-inset-end:240px]"
+      >
+        <MessagesTimeline
+          {...props}
+          timelineEntries={[message("Latest turn")]}
+          historyControls={{
+            hasMoreHistory: true,
+            loading: false,
+            error,
+            onLoadEarlier: () => {},
+          }}
+        />
+      </div>,
+    );
+
+    const status = await vi.waitFor(() => {
+      const node = screen.container.querySelector<HTMLElement>(
+        '.chat-content-lane > p[role="status"]',
+      );
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    const lane = status.closest<HTMLElement>(".chat-content-lane")!;
+    const viewport = props.listRef.current!.getScrollableNode()!;
+
+    await vi.waitFor(() => {
+      expect(getComputedStyle(viewport).overflowX).toBe("hidden");
+      expect(viewport.scrollWidth).toBeLessThanOrEqual(viewport.clientWidth);
+      expect(status.scrollWidth).toBeLessThanOrEqual(lane.clientWidth);
+    });
+  });
+
   it("enables the minimap's next turn button on a thread restored above its bottom", async () => {
     setup();
     const base = baseProps();
@@ -2385,6 +2427,27 @@ describe("MessagesTimeline agent messages", () => {
 });
 
 describe("MessagesTimeline attachments", () => {
+  it("shows an attached image whose file name starts with preview-annotation-", async () => {
+    const name = "preview-annotation-1.png";
+    const src =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    await using screen = await renderTimeline([
+      message("", {
+        attachments: [
+          {
+            type: "image",
+            id: "shot",
+            name,
+            mimeType: "image/png",
+            sizeBytes: 70,
+            previewUrl: src,
+          },
+        ],
+      }),
+    ]);
+    await expect.element(screen.getByRole("img", { name })).toBeVisible();
+  });
+
   it.each(["image", "file"] as const)(
     "copies only matching context records for a wordless %s attachment",
     async (kind) => {
@@ -2858,6 +2921,63 @@ describe("MessagesTimeline thread find", () => {
       await click(button);
     }
     expect(onLoadGap.mock.calls).toEqual([["hidden-row"], ["after-gap"]]);
+  });
+
+  it("reveals the next unloaded find match after loading skipped turns fails", async () => {
+    setup();
+    const base = baseProps();
+    const firstText = "Needle in the loaded turn";
+    const skippedText = "Needle in the skipped turn";
+    const first = message(firstText, {}, "loaded");
+    const skipped = message(skippedText, {}, "skipped");
+    const latest = message("Latest turn", {}, "latest");
+
+    function Timeline() {
+      const [error, setError] = useState<string | null>(null);
+      const [loaded, setLoaded] = useState(false);
+      const [match, setMatch] = useState(first);
+      return (
+        <>
+          <button type="button" onClick={() => setMatch(skipped)}>
+            Next match
+          </button>
+          <MessagesTimeline
+            {...base}
+            timelineEntries={loaded ? [first, skipped, latest] : [first, latest]}
+            liveFollowEnabled={false}
+            findOpen
+            findExpanded
+            findQuery="Needle"
+            findNavigationId={match === first ? 1 : 2}
+            activeFindMatch={{ entryId: match.id, runId: null, occurrence: 0 }}
+            historyControls={{
+              hasMoreHistory: false,
+              loading: false,
+              error,
+              gaps: loaded ? [] : [{ seamItemId: "latest", ordinal: 9 }],
+              onLoadGap: async () => setError("Could not load skipped turns"),
+              onLoadEarlier: (target) => {
+                if (target !== skipped.id) return;
+                setError(null);
+                setLoaded(true);
+              },
+            }}
+          />
+        </>
+      );
+    }
+
+    await using screen = await renderElement(<Timeline />);
+    await expect.element(screen.getByText(firstText, { exact: true })).toBeVisible();
+    await click(screen.button("Load skipped turns"));
+    await expect.element(screen.getByText("Could not load skipped turns")).toBeVisible();
+    await click(screen.button("Next match"));
+
+    await vi.waitFor(() =>
+      expect(screen.getByText(skippedText, { exact: true }).query()?.textContent ?? null).toBe(
+        skippedText,
+      ),
+    );
   });
 
   it("reveals the previous match in a table without scrolling a sibling table", async () => {

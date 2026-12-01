@@ -459,6 +459,20 @@ describe("wordsHast", () => {
     expect(html).toContain('style="white-space:pre"> for </text>');
   });
 
+  it("lays out inline math left to right inside a right-to-left paragraph", () => {
+    const hast = wordsHast("הקבועים הם $e$, $i$ ו-$\\pi$.", { ...ASSISTANT, math: true });
+    const paragraph = hast.children[0] as Element;
+    expect(paragraph.properties.dir).toBe("rtl");
+    const directions: Array<unknown> = [];
+    const visit = (node: Element, ltr: boolean) => {
+      const own = ltr || node.properties.dir === "ltr";
+      if (node.tagName === "svg") return void directions.push(own);
+      for (const child of node.children) if (child.type === "element") visit(child, own);
+    };
+    for (const child of paragraph.children) if (child.type === "element") visit(child, false);
+    expect(directions).toEqual([true, true, true]);
+  });
+
   it("keeps control bytes, blank lines, unclosed blocks, shell vars, and table dollars intact in math", () => {
     const options = { ...ASSISTANT, math: true };
     expect(toHtml(wordsHast("Pasted: $a\u001bb + c$", options))).toContain("<svg ");

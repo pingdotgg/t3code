@@ -869,6 +869,18 @@ Third}`;
     );
   });
 
+  it("keeps bold, italic and underline from ODP character styles", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties fo:font-style="italic" style:text-underline-style="solid" fo:font-weight="bold"/></style:style></office:automatic-styles><office:body><office:presentation><draw:page draw:name="p1"><draw:frame><draw:text-box><text:p>Plain <text:span text:style-name="T1">Marked</text:span> end</text:p></draw:text-box></draw:frame></draw:page></office:presentation></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odp");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p>Plain <span><strong><em><u>Marked</u></em></strong></span> end</p>",
+    );
+  });
+
   it("resets bold inside an ODT span styled at normal weight", async () => {
     const archive = new JSZip().file(
       "content.xml",
@@ -878,6 +890,36 @@ Third}`;
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]!.html).toBe(
       "<p><span><strong>Bold <span data-odf-normal-weight>normal</span> <span><em>inherited</em></span> bold</strong></span></p>",
+    );
+  });
+
+  it("resets italic inside an ODT span styled at normal font style", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="I" style:family="text"><style:text-properties fo:font-style="italic"/></style:style><style:style style:name="N" style:family="text"><style:text-properties fo:font-style="normal"/></style:style></office:automatic-styles><office:body><office:text><text:p><text:span text:style-name="I">Italic <text:span text:style-name="N">upright</text:span> italic</text:span></text:p></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p><span><em>Italic <span data-odf-normal-style>upright</span> italic</em></span></p>",
+    );
+  });
+
+  it("keeps bold, italic and underline set by ODT paragraph styles", async () => {
+    // LibreOffice writes these for a bold Table Heading or Title paragraph, or a paragraph styled in HTML.
+    const archive = new JSZip()
+      .file(
+        "styles.xml",
+        '<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:styles><style:style style:name="Title" style:family="paragraph"><style:text-properties fo:font-weight="bold"/></style:style></office:styles></office:document-styles>',
+      )
+      .file(
+        "content.xml",
+        '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="P1" style:family="paragraph" style:parent-style-name="Title"><style:text-properties fo:font-style="italic" style:text-underline-style="solid"/></style:style></office:automatic-styles><office:body><office:text><text:p text:style-name="Title">Bold</text:p><text:p text:style-name="P1">Both</text:p></office:text></office:body></office:document-content>',
+      );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p><strong>Bold</strong></p><p><strong><em><u>Both</u></em></strong></p>",
     );
   });
 
@@ -1767,6 +1809,57 @@ Third}`;
     const { styles } = await (await openEpub(archive)).page(0);
     expect(styles?.[0]?.css).toContain(`font-family: A; src: url("data:font/otf;base64,${font}")`);
     expect(styles?.[0]?.css).toContain("font-family: B; src: url(about:blank)");
+  });
+
+  it("loads EPUB stylesheet assets whose URLs use CSS escapes", async () => {
+    const png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    const rules = String.raw`.control{background:url("cover art.png")} .quoted{background:url("cover\ art.png")} .bare{background:url(cover\ art.png)} .hex{background:url(cover\20 art.png)}`;
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/><item id="c" href="cover%20art.png" media-type="image/png"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file("cover art.png", png, { base64: true })
+      .file("crlf.css", String.raw`.crlf{background:url(cover\20` + "\r\n" + "art.png)}")
+      .file(
+        "one.xhtml",
+        `<html><head><style>${rules}</style><link rel="stylesheet" href="crlf.css"/></head><body><p class="control">a</p><p class="quoted">b</p><p class="bare">c</p><p class="hex">d</p><p class="crlf">e</p></body></html>`,
+      );
+    const { styles, assets } = await (await openEpub(archive)).page(0);
+    try {
+      expect(assets).toHaveLength(1);
+      const url = `url("${assets[0]}")`;
+      expect(styles?.map((style) => style.css)).toEqual([
+        `.control{background:${url}} .quoted{background:${url}} .bare{background:${url}} .hex{background:${url}}`,
+        `.crlf{background:${url}}`,
+      ]);
+    } finally {
+      for (const asset of assets) URL.revokeObjectURL(asset);
+    }
+  });
+
+  it("follows EPUB stylesheet imports whose URLs use CSS escapes", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file("my style.css", ".imported{color:red}")
+      .file(
+        "one.xhtml",
+        String.raw`<html><head><style>@import "my style.css"; @import "my\ style.css"; @import url(my\ style.css); @import url(my\20 style.css); @import url("my\20 style.css");</style></head><body><p class="imported">a</p></body></html>`,
+      );
+    const { styles } = await (await openEpub(archive)).page(0);
+    expect(styles?.map((style) => style.css)).toEqual(Array(5).fill(".imported{color:red}"));
   });
 
   it("preserves MathML table frames and elementary arithmetic in EPUB chapters", async () => {
