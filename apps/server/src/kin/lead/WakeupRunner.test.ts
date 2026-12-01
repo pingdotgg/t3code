@@ -5478,6 +5478,75 @@ describe("WakeupRunner", () => {
     }).pipe(provideDeterministicTestRuntime),
   );
 
+  it.effect(
+    "a copy that never sent its request does not hold off compaction of the clean parent",
+    () =>
+      Effect.gen(function* () {
+        const f = outsideFixture();
+        let ctx: KinSessionContext["Service"];
+        let reject = false;
+        const offers: string[] = [];
+        yield* Effect.gen(function* () {
+          const sql = yield* seedCarry;
+          f.use(sql);
+          ctx = yield* KinSessionContext;
+          yield* wake("first");
+          yield* wake("work");
+          const [first, work] = yield* carryRows;
+          yield* sql`UPDATE kin_wakeups SET cache_measurement = '{"read":30000,"written":3000}'
+        WHERE wakeup_id = ${first!.wakeupId}`;
+          yield* sql`UPDATE kin_wakeups SET carry_json = json_set(carry_json, '$.missed', json('false'))
+        WHERE kind = 'turn'`;
+          yield* sql`INSERT INTO kin_cache_parts SELECT 'review-part', org_id, 'owner', agent_id,
+        model, last_request_at, last_request_at FROM kin_wakeups WHERE wakeup_id = ${work!.wakeupId}`;
+          yield* sql`UPDATE kin_wakeups SET context_tokens = 46000, cache_part = 'review-part'
+        WHERE wakeup_id = ${work!.wakeupId}`;
+          reject = true;
+          yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside-one"));
+          yield* Fiber.await(yield* run());
+          reject = false;
+          const outside = (yield* carryRows).at(-1)!;
+          assert.isTrue(outside.threadId.startsWith(forkPrefix));
+          assert.include(outside, { status: "failed", sent: "fork", lastRequestAt: null });
+          assert.lengthOf(offers, 2);
+          yield* TestClock.adjust("51 minutes");
+          let requests = 0;
+          const input = {
+            now: Clock.currentTimeMillis,
+            settings: (yield* ServerSettings.ServerSettingsService).getSettings,
+            roster: () => "a".repeat(64),
+            request: (
+              ...[_candidate, _prior, due]: Parameters<
+                Parameters<typeof SessionCompaction.check>[0]["request"]
+              >
+            ) =>
+              Effect.gen(function* () {
+                assert.isTrue(yield* due);
+                requests++;
+                return { status: "completed", summary: "Clean work notes.", usage: null } as const;
+              }),
+          };
+          yield* SessionCompaction.check(input);
+          assert.strictEqual(requests, 1);
+        }).pipe(
+          Effect.provide(
+            carryHarness({
+              prepare: f.prepare,
+              settings: { kinSessionFork: true, kinSessionUpkeep: true },
+              toolOutputs: [{ tool: "memory_search", output: "invented work" }],
+              prepareContent: (input) =>
+                reject ? Effect.die("fixture failed before dispatch") : Effect.succeed(input),
+              beforeTurn: ({ threadId, message }) =>
+                readCarryHook(threadId, ctx).pipe(
+                  Effect.tap(() => Effect.sync(() => offers.push(message?.text ?? ""))),
+                  Effect.asVoid,
+                ),
+            }),
+          ),
+        );
+      }).pipe(provideDeterministicTestRuntime),
+  );
+
   it.effect("with the host's own defaults, an outside wake takes today's road", () => {
     const fixture = outsideFixture();
     return Effect.gen(function* () {
