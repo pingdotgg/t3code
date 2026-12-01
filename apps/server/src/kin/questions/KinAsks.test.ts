@@ -8,6 +8,7 @@ import {
   KIN_CHOICE_DISMISS_ACTION,
   KinChoiceCardState,
   KinAgentId,
+  type KinAskId,
   type KinChatId,
   type KinMessageId,
   KinWakeupId,
@@ -1218,6 +1219,32 @@ it.effect(
       assert.deepStrictEqual(
         lines.map((line) => line.split(":")[0]),
         [own.askId],
+      );
+
+      // Kin's own card waits without ringing; an agent's ask, and the host's for an agent, ring.
+      const forAgent = yield* asks.open({
+        source: "host",
+        orgId,
+        agentId,
+        askerChatId: chatId,
+        to: zoya.personId,
+        about: [],
+        clientId: "host-for-agent",
+        render: () => ({
+          question: "Is the P-9 brief still right?",
+          options: [{ label: "Yes" }, { label: "No" }],
+        }),
+      });
+      const silentOf = (askId: KinAskId) =>
+        Effect.gen(function* () {
+          const { widget: posted } = yield* asks.read(askId, [zoya]);
+          const [row] = yield* sql<{ silent: number }>`SELECT silent FROM kin_messages
+            WHERE org_id = ${orgId} AND message_id = ${posted.messageId}`;
+          return row?.silent;
+        });
+      assert.deepStrictEqual(
+        [yield* silentOf(card.askId), yield* silentOf(own.askId), yield* silentOf(forAgent.askId)],
+        [1, 0, 0],
       );
 
       // Due, a tap, a record moot and an expiry: none of them wakes an agent.

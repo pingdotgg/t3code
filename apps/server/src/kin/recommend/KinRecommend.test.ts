@@ -267,7 +267,7 @@ const NOTICED =
   "Tech lead has been paused since 30 Dec, and 3 things wait for it, 1 of them a message from you.";
 
 it.effect(
-  "the pass posts one card in Needs you, once, and stays silent in a company's first 14 days",
+  "the pass posts one silent card in Needs you, once, and stays silent in a company's first 14 days",
   () =>
     run(({ ctx }) =>
       Effect.gen(function* () {
@@ -288,8 +288,7 @@ it.effect(
         yield* sweep;
         const [card, ...more] = yield* cards(ctx);
         assert.lengthOf(more, 0);
-        // Kin's own ask rings as any ask does, unless she is off.
-        assert.strictEqual(card!.silent, 0);
+        assert.strictEqual(card!.silent, 1);
         assert.strictEqual(card!.state.question, "Resume Tech lead?");
         assert.include(card!.state.detail, NOTICED);
         assert.deepStrictEqual(
@@ -1989,6 +1988,13 @@ it.effect("bill sender: its card is an ask that lives until answered, expiry or 
           FROM kin_waiting w WHERE w.org_id = ${ctx.orgId} AND w.widget_id = ${harbor!.widgetId}
             AND w.person_id = ${ctx.owner.personId} AND w.resolved_at IS NULL`,
         [{ askId: askOf(harbor!) }],
+      );
+      // Kin's own card waits in Needs you without ringing.
+      assert.deepStrictEqual(
+        yield* ctx.sql`SELECT m.silent FROM kin_widgets w JOIN kin_messages m
+          ON m.org_id = w.org_id AND m.message_id = w.message_id
+          WHERE w.org_id = ${ctx.orgId} AND w.widget_id = ${harbor!.widgetId}`,
+        [{ silent: 1 }],
       );
       const endings = ctx.sql<{ ending: string | null }>`SELECT ending FROM kin_asks
         WHERE org_id = ${ctx.orgId} ORDER BY serial`;

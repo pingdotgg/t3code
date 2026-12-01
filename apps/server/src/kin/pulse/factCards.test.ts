@@ -388,6 +388,13 @@ it.effect("fact card: its card is an ask that lives until answered, expiry or mo
           FROM kin_asks WHERE org_id = ${ctx.orgId} AND widget_id = ${widgetId}`;
       const [ask] = yield* askOf(card!.widgetId);
       assert.match(ask?.askId ?? "", /^ASK-[0-9A-Z]{5}$/);
+      // Kin's own card waits in Needs you without ringing.
+      assert.deepStrictEqual(
+        yield* ctx.sql`SELECT m.silent FROM kin_widgets w JOIN kin_messages m
+          ON m.org_id = w.org_id AND m.message_id = w.message_id
+          WHERE w.org_id = ${ctx.orgId} AND w.widget_id = ${card!.widgetId}`,
+        [{ silent: 1 }],
+      );
       assert.deepStrictEqual(
         yield* ctx.sql`SELECT person_id AS "personId" FROM kin_waiting
           WHERE org_id = ${ctx.orgId} AND widget_id = ${card!.widgetId} AND resolved_at IS NULL`,

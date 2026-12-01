@@ -869,6 +869,7 @@ const make = Effect.gen(function* () {
           addressedTo: owner ? { kind: "owner_level" } : { kind: "person", personId },
         },
         clientMessageId: `kin-ask:${askId}`,
+        ...(kin ? { silent: true as const } : {}),
       },
     );
     const buttons = state.options.map((one) => one.label);

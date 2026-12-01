@@ -560,6 +560,8 @@ export class KinChatService extends Context.Service<
         readonly personId: KinPersonId;
         readonly state: KinChoiceCardState;
         readonly clientMessageId: string;
+        /** Kin's own unprompted card: it waits in Needs you but never rings. */
+        readonly silent?: true;
       },
     ) => Effect.Effect<KinWidget, ServiceError>;
     readonly readAsk: (
@@ -5126,8 +5128,10 @@ const make = Effect.gen(function* () {
     postAsk: Effect.fn("KinChatService.postAsk")(function* (identity, input) {
       if (identity.hostPosted !== true) return yield* notAllowed;
       return yield* postCard(identity, {
-        ...input,
+        chatId: input.chatId,
+        clientMessageId: input.clientMessageId,
         askPersonId: input.personId,
+        silent: input.silent,
         type: "choice",
         intent: "question",
         state: validateState("choice", input.state),
