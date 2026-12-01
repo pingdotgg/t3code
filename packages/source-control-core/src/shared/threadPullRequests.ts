@@ -4,6 +4,7 @@ import type {
   ThreadPullRequestKey,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
+import { canonicalRepositoryPath } from "@t3tools/shared/git";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 
 import type { SourceControlDefinitionRegistry } from "./definition.ts";
@@ -73,7 +74,8 @@ export function makeThreadPullRequests(
     const parsed = key.url === undefined ? null : parse(key.url);
     const authority =
       key.authority ??
-      (parsed?.repository === key.repository.trim().toLowerCase() && parsed.number === key.number
+      (parsed?.repository === canonicalRepositoryPath(key.repository.trim()) &&
+      parsed.number === key.number
         ? parsed.authority
         : undefined);
     const canonical = registry.canonicalRepositoryKey(
@@ -326,6 +328,22 @@ export function makeThreadPullRequests(
         ];
   }
 
+  /** Unlinking the branch's own pull request leaves a tombstone, so it no longer stands in. */
+  function isThreadPullRequestDismissed(
+    links: ReadonlyArray<ThreadPullRequestLink>,
+    url: string,
+  ): boolean {
+    const tombstones = links.filter((link) => link.source === "stack-dismissed");
+    if (tombstones.length === 0) return false;
+    const parsed = parse(url);
+    const target = url.toLowerCase();
+    return tombstones.some(
+      (link) =>
+        link.url.toLowerCase() === target ||
+        (parsed !== null && threadPullRequestKeysEqual(link, parsed)),
+    );
+  }
+
   function applyThreadPullRequestLinkUpdate(
     thread: OrchestrationV2AppThread,
     updated: ThreadPullRequestLink,
@@ -348,6 +366,7 @@ export function makeThreadPullRequests(
     resolveThreadPullRequestChains,
     resolveThreadPullRequestBadge,
     threadPullRequestsOf,
+    isThreadPullRequestDismissed,
     applyThreadPullRequestLinkUpdate,
   };
 }

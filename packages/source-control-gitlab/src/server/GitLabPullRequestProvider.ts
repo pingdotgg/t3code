@@ -47,6 +47,7 @@ const CAPABILITIES: PullRequestCapabilities = {
   reviewers: { request: true, listCandidates: true, searchCandidates: true },
   labels: true,
   edit: { changeRequest: true, comment: true, maintainerEdits: true },
+  withheldFileDiff: true,
 };
 
 const UNAVAILABLE_REQUIREMENT = {
@@ -182,6 +183,26 @@ export const make = Effect.gen(function* () {
     readonly repository: string;
     readonly number: number;
   }) => Cache.get(mergeRequestDetails, detailKey(input));
+
+  const forgetChangeRequestReads: NonNullable<
+    PullRequestProviderApi["forgetChangeRequestReads"]
+  > = (scope) =>
+    Cache.keys(mergeRequestDetails).pipe(
+      Effect.flatMap((keys) =>
+        Effect.forEach(
+          Array.from(keys).filter((key) => {
+            if (scope === undefined) return true;
+            const [, repository, number] = JSON.parse(key) as [string, string, number];
+            return (
+              repository.toLowerCase() === scope.repository.toLowerCase() &&
+              (scope.number === undefined || number === scope.number)
+            );
+          }),
+          (key) => Cache.invalidate(mergeRequestDetails, key),
+          { discard: true },
+        ),
+      ),
+    );
 
   // Dropped on both sides, as the service does with its own reads: a read that starts while the
   // write is in flight must not outlive it.
@@ -325,6 +346,17 @@ export const make = Effect.gen(function* () {
         Effect.mapError(fail("getChangeRequestChecks")),
       ),
 
+    getCheckLogs: (input) => cli.readCheckLogs(input).pipe(Effect.mapError(fail("getCheckLogs"))),
+
+    rerunChecks: (input) => {
+      const invalidate = forgetChangeRequestReads({ repository: input.repository });
+      return invalidate.pipe(
+        Effect.andThen(cli.rerunChecks(input)),
+        Effect.ensuring(invalidate),
+        Effect.mapError(fail("rerunChecks")),
+      );
+    },
+
     // Merge settings only affect the detail panel's actions.
     getChangeRequestPreview: (input) =>
       cli
@@ -379,6 +411,11 @@ export const make = Effect.gen(function* () {
             : { behindBy: mergeRequest.divergedCommits }),
         })),
       ),
+
+    getChangeRequestWatchFingerprint: (input) =>
+      cli
+        .getMergeRequestWatchFingerprint(input)
+        .pipe(Effect.mapError(fail("getChangeRequestWatchFingerprint"))),
 
     getChangeRequestActivity: (input) =>
       Effect.all(
@@ -475,23 +512,7 @@ export const make = Effect.gen(function* () {
         .getMergeRequestDetail({ ...input, downstreamChecks: false })
         .pipe(Effect.mapError(fail("getViewerPermissions")), Effect.map(gitLabViewerPermissions)),
 
-    forgetChangeRequestReads: (scope) =>
-      Cache.keys(mergeRequestDetails).pipe(
-        Effect.flatMap((keys) =>
-          Effect.forEach(
-            Array.from(keys).filter((key) => {
-              if (scope === undefined) return true;
-              const [, repository, number] = JSON.parse(key) as [string, string, number];
-              return (
-                repository.toLowerCase() === scope.repository.toLowerCase() &&
-                (scope.number === undefined || number === scope.number)
-              );
-            }),
-            (key) => Cache.invalidate(mergeRequestDetails, key),
-            { discard: true },
-          ),
-        ),
-      ),
+    forgetChangeRequestReads,
 
     getDiff: (input) => cli.getMergeRequestDiff(input).pipe(Effect.mapError(fail("getDiff"))),
 
@@ -593,6 +614,9 @@ export const make = Effect.gen(function* () {
           action: input.action,
           ...(input.mergeMethod === undefined ? {} : { mergeMethod: input.mergeMethod }),
           ...(input.removeAgentCreditsOnMerge === true ? { removeAgentCreditsOnMerge: true } : {}),
+          ...(input.expectedHeadSha === undefined
+            ? {}
+            : { expectedHeadSha: input.expectedHeadSha }),
         })
         .pipe(Effect.mapError(fail("runAction"))),
     ),
