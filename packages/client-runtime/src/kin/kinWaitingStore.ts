@@ -377,8 +377,11 @@ export function createKinWaiting(options: {
       await reload();
     })());
 
-  const dropWhere = (matches: (key: KinWaitingChatKey) => boolean) =>
-    line(() => {
+  // Forgets asked for and not yet done: what they cover is gone already for anything on the line.
+  const forgetting = new Set<(key: KinWaitingChatKey) => boolean>();
+  const dropWhere = (matches: (key: KinWaitingChatKey) => boolean) => {
+    forgetting.add(matches);
+    return line(() => {
       for (const [id, { key }] of chats) {
         if (!matches(key)) continue;
         chats.delete(id);
@@ -386,7 +389,8 @@ export function createKinWaiting(options: {
       }
       notify();
       return persist([{ kind: "drop", matches }]);
-    });
+    }).finally(() => forgetting.delete(matches));
+  };
   const kept = new Map<string, string | null>();
 
   return {
@@ -398,6 +402,8 @@ export function createKinWaiting(options: {
     countAtom: (row: { readonly environmentId: string; readonly chatId: string }) =>
       countAtom(rowKeyOf(row)),
     read,
+    /** Leave, sign-out or a removed host is forgetting this chat: nothing in it may go out. */
+    forgotten: (key: KinWaitingChatKey) => [...forgetting].some((matches) => matches(key)),
     /**
      * Runs an action on waiting messages once every earlier one in this window has ended. Hold,
      * edit, remove, claim, send and settle happen inside one, after reading the message again.

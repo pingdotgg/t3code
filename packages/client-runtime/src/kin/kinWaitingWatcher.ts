@@ -76,6 +76,21 @@ export function createKinWaitingWatcher(options: {
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const hosts = new Map<string, () => void>();
   let foreground = true;
+  // People signing out of a host right now: nothing of theirs goes out until that settles.
+  const leaving = new Set<(key: KinWaitingChatKey) => boolean>();
+
+  /**
+   * The wall, checked after the claim is won and just before the outbox: a forgotten chat's
+   * message goes with the rest; one whose person is leaving, or (sent by itself) whose app left
+   * since it was decided, is held.
+   */
+  const wall = (key: KinWaitingChatKey, decidedIn: number | null) =>
+    store.forgotten(key)
+      ? ("forget" as const)
+      : [...leaving].some((matches) => matches(key)) ||
+          (decidedIn !== null && (!foreground || front !== decidedIn))
+        ? ("hold" as const)
+        : null;
 
   const keyFor = (id: string) => store.chats().find((entry) => idOf(entry.key) === id)?.key;
 
@@ -134,8 +149,10 @@ export function createKinWaitingWatcher(options: {
       });
     }
     if (claim === "lost") return;
+    const stopped = wall(key, decidedIn);
+    if (stopped === "forget") return store.settle(key, item, true);
     // The app left since it decided: nothing goes by itself across a break.
-    if (!foreground || front !== decidedIn) {
+    if (stopped === "hold") {
       const away = { ...item, held: "away" as const };
       const now = store.read(key);
       store.write(key, { ...now, items: [away, ...now.items] });
@@ -306,14 +323,22 @@ export function createKinWaitingWatcher(options: {
      * messages for the host are gone from this device. A failed sign-out changes nothing.
      */
     leave: async (environmentId: string, personId: string | null, signOut: () => Promise<void>) => {
+      const theirs = (key: KinWaitingChatKey) =>
+        key.environmentId === environmentId && (personId === null || key.personId === personId);
+      leaving.add(theirs);
       pause();
       try {
         await signOut();
       } catch (error) {
+        leaving.delete(theirs);
         resume();
         throw error;
       }
-      await store.forgetPerson(environmentId, personId);
+      try {
+        await store.forgetPerson(environmentId, personId);
+      } finally {
+        leaving.delete(theirs);
+      }
     },
     /**
      * Sets a message to wait, then judges it at once against what this window has already seen:
@@ -345,6 +370,20 @@ export function createKinWaitingWatcher(options: {
         const claim = await claimed;
         if (claim === "failed") putBack(key, item, index);
         if (claim !== "won") return false;
+        const stopped = wall(key, null);
+        if (stopped === "forget") {
+          await store.settle(key, item, true);
+          return false;
+        }
+        if (stopped === "hold") {
+          const away = { ...item, held: "away" as const };
+          const now = store.read(key);
+          const items = [...now.items];
+          items.splice(Math.min(index, items.length), 0, away);
+          store.write(key, { ...now, items });
+          await store.settle(key, away, false);
+          return false;
+        }
         const refused = refusal(await options.send(key, item.body));
         if (refused === null) {
           await store.settle(key, item, true);

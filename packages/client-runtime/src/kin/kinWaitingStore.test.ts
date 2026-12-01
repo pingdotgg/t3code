@@ -802,3 +802,141 @@ describe("the phone leaves and comes back", () => {
     expect(held()).toEqual([]);
   });
 });
+
+describe("nothing crosses Leave", () => {
+  const T = (second: number) => `2026-12-01T09:00:${String(second).padStart(2, "0")}.000Z`;
+  const working = {
+    agentId: "agent-finn",
+    wakeupId: "w-1",
+    state: "working",
+    label: null,
+    startedAt: T(10),
+    since: T(10),
+  } as KinPresence;
+  const reply = {
+    messageId: "m-15",
+    status: "posted",
+    author: { _tag: "agent", agentId: "agent-finn" },
+    createdAt: T(15),
+  } as unknown as KinMessage;
+  const direct = { kind: "direct", agentId: "agent-finn" } as const;
+
+  /** One browser tab; `outbox` is every body handed to the ordinary send. */
+  const signedIn = async () => {
+    const shared = browser();
+    const storage = shared.tab();
+    const registry = AtomRegistry.make();
+    const store = createKinWaiting({ registry, storage, session: "s-1", makeId: () => "id" });
+    const outbox: Array<string> = [];
+    const watcher = createKinWaitingWatcher({
+      store,
+      registry,
+      inbox: () =>
+        Atom.make(
+          AsyncResult.success({
+            value: { chats: [], waiting: [] },
+            live: true,
+            savedAt: null,
+          }) as never,
+        ),
+      connected: () => Atom.make(true),
+      send: async (_key, body) => {
+        outbox.push(body);
+        return "queued";
+      },
+    });
+    await store.load();
+    const records = () => JSON.parse(storage.raw() ?? '{"records":[]}').records as Array<unknown>;
+    return { shared, store, watcher, outbox, records };
+  };
+
+  const waiting = async (side: Awaited<ReturnType<typeof signedIn>>) => {
+    side.watcher.show(ada, { chat: direct, live: true, presence: [working], messages: [] });
+    const view = kinWaitingChatView({
+      session: "s-1",
+      live: true,
+      agentId: "agent-finn",
+      presence: [working],
+      messages: [],
+      now: 20_000,
+    });
+    const message = { id: "a", body: "first", createdAt: T(12) };
+    await side.watcher.add(ada, "a", (current) => kinWaitingAdd(current, view, message));
+    await side.store.flushWrites();
+  };
+
+  it("an automatic send waiting for its claim when Leave is confirmed never reaches the outbox", async () => {
+    const side = await signedIn();
+    await waiting(side);
+    const release = side.shared.hold();
+    // The reply lands: the send is decided and waits on storage for its claim.
+    side.watcher.show(ada, { chat: direct, live: true, presence: [], messages: [reply] });
+    await Promise.resolve();
+    const left = side.watcher.leave("env-1", "p-ada", async () => {});
+    release();
+    await left;
+    await side.store.flushWrites();
+    expect(side.outbox).toEqual([]);
+    expect(side.store.read(ada).items).toEqual([]);
+    expect(side.records()).toEqual([]);
+  });
+
+  it("a Send now waiting for its claim when Leave is confirmed never reaches the outbox", async () => {
+    const side = await signedIn();
+    side.store.write(ada, { ...one("a"), items: [{ ...one("a").items[0]!, held: "stopped" }] });
+    await side.store.flushWrites();
+    const release = side.shared.hold();
+    const tapped = side.watcher.sendNow(ada, "a");
+    // Sign-out is slow too: the claim settles while it is under way.
+    let signedOut = () => {};
+    const left = side.watcher.leave(
+      "env-1",
+      "p-ada",
+      () => new Promise<void>((resolve) => (signedOut = resolve)),
+    );
+    release();
+    expect(await tapped).toBe(false);
+    signedOut();
+    await left;
+    await side.store.flushWrites();
+    expect(side.outbox).toEqual([]);
+    expect(side.store.read(ada).items).toEqual([]);
+    expect(side.records()).toEqual([]);
+  });
+
+  it("a Leave whose sign-out fails keeps that Send now's message, held, and sends nothing", async () => {
+    const side = await signedIn();
+    side.store.write(ada, { ...one("a"), items: [{ ...one("a").items[0]!, held: "stopped" }] });
+    await side.store.flushWrites();
+    const release = side.shared.hold();
+    const tapped = side.watcher.sendNow(ada, "a");
+    let refuse = (_error: Error) => {};
+    const left = side.watcher.leave(
+      "env-1",
+      "p-ada",
+      () => new Promise<void>((_resolve, reject) => (refuse = reject)),
+    );
+    release();
+    expect(await tapped).toBe(false);
+    refuse(new Error("offline"));
+    await expect(left).rejects.toThrow("offline");
+    await side.store.flushWrites();
+    expect(side.outbox).toEqual([]);
+    expect(side.store.read(ada).items.map((item) => [item.id, item.held])).toEqual([["a", "away"]]);
+    expect(side.records()).toHaveLength(1);
+  });
+
+  it("the phone removes the host while a send waits for its claim: it never reaches the outbox", async () => {
+    const side = await signedIn();
+    await waiting(side);
+    const release = side.shared.hold();
+    side.watcher.show(ada, { chat: direct, live: true, presence: [], messages: [reply] });
+    await Promise.resolve();
+    const cleared = side.store.clearEnvironment("env-1");
+    release();
+    await cleared;
+    await side.store.flushWrites();
+    expect(side.outbox).toEqual([]);
+    expect(side.records()).toEqual([]);
+  });
+});
