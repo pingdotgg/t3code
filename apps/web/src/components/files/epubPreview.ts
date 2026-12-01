@@ -697,8 +697,9 @@ export async function openEpub(archive: JSZip) {
       styleBytes += css.length;
       if (depth >= 8 || styleBytes > 1024 * 1024 || styles.length >= 64) return;
       css = css.replace(/^\uFEFF/, "").replace(/^\s*@charset\s+["'][^"']+["']\s*;/i, "");
+      // `(?=(x))\1` makes the target and the tail atomic; backtracking into them is quadratic.
       const prelude =
-        /^\s*(?:\/\*[\s\S]*?\*\/\s*)*@import\s+(?:url\(\s*)?(?:"((?:\\[\s\S]|[^"\\])+)"|'((?:\\[\s\S]|[^'\\])+)'|((?:\\(?:[\da-f]{6}|[\da-f]{1,5}(?![\da-f]))(?:\r\n|[ \t\r\n\f])?|\\[^\da-f]|[^\s;)\\])+))\s*\)?\s*([^;]*);/i;
+        /^\s*(?:\/\*[\s\S]*?\*\/\s*)*@import\s+(?:url\(\s*)?(?:"(?=((?:\\[\s\S]|[^"\\])+))\1"|'(?=((?:\\[\s\S]|[^'\\])+))\2'|(?=((?:\\(?:[\da-f]{6}|[\da-f]{1,5}(?![\da-f]))(?:\r\n|[ \t\r\n\f])?|\\[^\da-f]|[^\s;)\\])+))\3)(?=(\s*\)?\s*([^;]*)))\4;/i;
       for (let match = prelude.exec(css); match; match = prelude.exec(css)) {
         css = css.slice(match[0].length);
         const target = localPath(
@@ -706,7 +707,7 @@ export async function openEpub(archive: JSZip) {
           base,
           cssUnescape(match[1] ?? match[2] ?? match[3] ?? ""),
         );
-        const condition = match[4]?.trim() ?? "";
+        const condition = match[5]?.trim() ?? "";
         if (target && !stylePaths.has(target)) {
           stylePaths.add(target);
           const imported = await archive.file(target)!.async("string");
