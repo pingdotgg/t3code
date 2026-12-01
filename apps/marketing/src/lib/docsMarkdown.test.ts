@@ -22,6 +22,19 @@ describe("rewriteDocLink", () => {
     expect(rewriteDocLink("./README.md#quickstart")).toBe("/docs#quickstart");
   });
 
+  it("serves images from docs/user/images/ under /docs/images/", () => {
+    expect(rewriteDocLink("./images/right-panel.png")).toBe("/docs/images/right-panel.png");
+    expect(rewriteDocLink("images/how-it-works.svg")).toBe("/docs/images/how-it-works.svg");
+  });
+
+  it("rewrites image sources in Markdown and inline HTML", () => {
+    expect(
+      preprocessDocMarkdown(
+        '![Panel](./images/a.webp)\n<img src="./images/b.webp" width="300" alt="">',
+      ),
+    ).toBe('![Panel](/docs/images/a.webp)\n<img src="/docs/images/b.webp" width="300" alt="">');
+  });
+
   it("rewrites repo links outside docs/user/ to GitHub", () => {
     expect(rewriteDocLink("../operations/00_development.md#first-checkout")).toBe(
       `${GITHUB_REPOSITORY_URL}/blob/main/docs/operations/00_development.md#first-checkout`,

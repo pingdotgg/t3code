@@ -30,8 +30,8 @@ const stripInlineMarkdown = (input: string): string =>
     .trim();
 
 /**
- * Rewrites repo-relative markdown links from `docs/user/*.md` into `/docs/...` routes
- * (or GitHub blob URLs for links that point outside `docs/user/`).
+ * Rewrites repo-relative markdown links from `docs/user/*.md` into `/docs/...` routes, images in
+ * `docs/user/images/` to `/docs/images/...`, and anything else outside `docs/user/` to GitHub.
  */
 export function rewriteDocLink(href: string): string {
   const trimmed = href.trim();
@@ -52,6 +52,10 @@ export function rewriteDocLink(href: string): string {
 
   const normalized = NodePath.posix.normalize(NodePath.posix.join("docs/user", rawPath));
 
+  if (normalized.startsWith("docs/user/images/")) {
+    return `/docs/images/${normalized.slice("docs/user/images/".length)}`;
+  }
+
   if (normalized.startsWith("docs/user/") && normalized.endsWith(".md")) {
     const filename = normalized.slice("docs/user/".length);
     if (!filename.includes("/")) {
@@ -69,7 +73,7 @@ export function rewriteDocLink(href: string): string {
 /**
  * Prepares a raw `docs/user/*.md` file for web rendering:
  * - Strips the first top-level `# H1` so the page template owns the single `<h1>`.
- * - Rewrites relative Markdown links (outside fenced code blocks and inline code) to `/docs/...`.
+ * - Rewrites relative Markdown links and `<img src>` (outside fenced code blocks and inline code).
  */
 export function preprocessDocMarkdown(markdown: string): string {
   const lines = markdown.split(/\r?\n/);
@@ -89,9 +93,13 @@ export function preprocessDocMarkdown(markdown: string): string {
     return segments
       .map((segment, index) => {
         if (index % 2 === 1) return segment;
-        return segment.replace(/(!?\[[^\]]*\]\()([^)\s]+)([^)]*\))/g, (_m, open, url, close) => {
-          return `${open}${rewriteDocLink(url)}${close}`;
-        });
+        return segment
+          .replace(/(!?\[[^\]]*\]\()([^)\s]+)([^)]*\))/g, (_m, open, url, close) => {
+            return `${open}${rewriteDocLink(url)}${close}`;
+          })
+          .replace(/(<img\b[^>]*\bsrc=")([^"]+)(")/g, (_m, open, url, close) => {
+            return `${open}${rewriteDocLink(url)}${close}`;
+          });
       })
       .join("");
   };
