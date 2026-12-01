@@ -29,7 +29,21 @@ export async function runCliCommand() {
     const databasePath = process.argv[3];
     if (!databasePath || !process.send) throw new Error("OpenCode snapshot workers require IPC.");
     const { readOpenCodeSessions } = await import("./project/OpenCodeSessionDatabase.ts");
-    process.send(readOpenCodeSessions(databasePath));
+    try {
+      process.send({ ok: true, snapshot: readOpenCodeSessions(databasePath) });
+    } catch (error) {
+      const sqliteError =
+        error instanceof Error ? (error as Error & { code?: unknown; errcode?: unknown }) : null;
+      const errorRecord = sqliteError
+        ? {
+            name: sqliteError.name,
+            message: sqliteError.message.slice(0, 512),
+            ...(typeof sqliteError.code === "string" ? { code: sqliteError.code } : {}),
+            ...(typeof sqliteError.errcode === "number" ? { errcode: sqliteError.errcode } : {}),
+          }
+        : { name: "Error", message: String(error).slice(0, 512) };
+      process.send({ ok: false, error: errorRecord });
+    }
   } else if (command === "acp-mcp-bridge" || command === "acp-mcp-call") {
     const { runAcpMcpCliFastPath } = await import("./mcp/AcpMcpStdioBridge.ts");
     await runAcpMcpCliFastPath(command, process.argv.slice(3));

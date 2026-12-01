@@ -91,6 +91,27 @@ function optionalColumn(column: string | null, alias: string): string {
   return column === null ? `NULL AS "${alias}"` : `${quoted(column)} AS "${alias}"`;
 }
 
+const SQL_LEADING_WHITESPACE = "char(9, 10, 11, 12, 13, 32)";
+
+function boundedTrimmedSqlText(expression: string): string {
+  return `substr(ltrim(${expression}, ${SQL_LEADING_WHITESPACE}), 1, ?)`;
+}
+
+function sliceSurrogateSafe(text: string, maxUnits: number): string {
+  if (maxUnits <= 0) return "";
+  if (text.length <= maxUnits) return text;
+  const lastCodeUnit = text.charCodeAt(maxUnits - 1);
+  const nextCodeUnit = text.charCodeAt(maxUnits);
+  const end =
+    lastCodeUnit >= 0xd800 &&
+    lastCodeUnit <= 0xdbff &&
+    nextCodeUnit >= 0xdc00 &&
+    nextCodeUnit <= 0xdfff
+      ? maxUnits - 1
+      : maxUnits;
+  return text.slice(0, end);
+}
+
 function readPartText(
   statement: NodeSqlite.StatementSync | null,
   messageId: string,
@@ -107,7 +128,8 @@ function readPartText(
     const separator = parts.length > 0 ? "\n" : "";
     const available = remaining - separator.length;
     if (available <= 0) break;
-    const retained = text.slice(0, available);
+    const retained = sliceSurrogateSafe(text, available);
+    if (!retained) break;
     parts.push(`${separator}${retained}`);
     remaining -= separator.length + retained.length;
     if (retained.length < text.length) break;
@@ -129,7 +151,7 @@ function readRevision(input: {
   return NodeCrypto.createHash("sha256").update(JSON.stringify(input)).digest("hex");
 }
 
-function readV2(db: NodeSqlite.DatabaseSync): OpenCodeSessionDatabaseResult {
+function readV2(db: NodeSqlite.DatabaseSync): OpenCodeSessionDatabaseResult | null {
   const sessionColumns = columns(db, "session_v2");
   const messageColumns = columns(db, "session_message");
   const partColumns = tableNames(db).has("session_part")
@@ -160,7 +182,7 @@ function readV2(db: NodeSqlite.DatabaseSync): OpenCodeSessionDatabaseResult {
     !messageTypeColumn ||
     !messageIdColumn
   )
-    return { sessions: [], truncated: false };
+    return null;
 
   const sessionRows = db
     .prepare(
@@ -180,10 +202,10 @@ function readV2(db: NodeSqlite.DatabaseSync): OpenCodeSessionDatabaseResult {
     `SELECT ${quoted(messageIdColumn)} AS id, ${quoted(messageTypeColumn)} AS type, ${optionalColumn(messageCreatedColumn, "created")} FROM session_message WHERE ${quoted(messageSessionColumn)} = ? AND ${quoted(messageTypeColumn)} = 'user' ORDER BY ${quoted(messageOrderColumn)} ASC LIMIT 1`,
   );
   const readInlineText = db.prepare(
-    `SELECT CASE WHEN json_valid(${quoted(messageDataColumn)}) THEN json_type(${quoted(messageDataColumn)}, '$.content') END AS contentType, CASE WHEN json_valid(${quoted(messageDataColumn)}) THEN CASE WHEN json_type(${quoted(messageDataColumn)}, '$.content') = 'text' THEN substr(json_extract(${quoted(messageDataColumn)}, '$.content'), 1, ?) END END AS contentText, CASE WHEN json_valid(${quoted(messageDataColumn)}) THEN CASE WHEN json_type(${quoted(messageDataColumn)}, '$.text') = 'text' THEN substr(json_extract(${quoted(messageDataColumn)}, '$.text'), 1, ?) END END AS text FROM session_message WHERE ${quoted(messageIdColumn)} = ?`,
+    `SELECT CASE WHEN json_valid(${quoted(messageDataColumn)}) THEN json_type(${quoted(messageDataColumn)}, '$.content') END AS contentType, CASE WHEN json_valid(${quoted(messageDataColumn)}) THEN CASE WHEN json_type(${quoted(messageDataColumn)}, '$.content') = 'text' THEN ${boundedTrimmedSqlText(`json_extract(${quoted(messageDataColumn)}, '$.content')`)} END END AS contentText, CASE WHEN json_valid(${quoted(messageDataColumn)}) THEN CASE WHEN json_type(${quoted(messageDataColumn)}, '$.text') = 'text' THEN ${boundedTrimmedSqlText(`json_extract(${quoted(messageDataColumn)}, '$.text')`)} END END AS text FROM session_message WHERE ${quoted(messageIdColumn)} = ?`,
   );
   const readInlineParts = db.prepare(
-    `SELECT CASE WHEN json_type(block.value, '$.text') = 'text' THEN substr(json_extract(block.value, '$.text'), 1, ?) END AS text FROM session_message AS message, json_each(CASE WHEN json_valid(message.${quoted(messageDataColumn)}) THEN message.${quoted(messageDataColumn)} ELSE '{}' END, '$.content') AS block WHERE message.${quoted(messageIdColumn)} = ? AND CASE WHEN json_valid(message.${quoted(messageDataColumn)}) THEN json_type(message.${quoted(messageDataColumn)}, '$.content') END = 'array' AND block.type = 'object' AND (json_type(block.value, '$.type') IS NULL OR json_extract(block.value, '$.type') IN ('text', 'input_text', 'output_text'))`,
+    `SELECT CASE WHEN json_type(block.value, '$.text') = 'text' THEN ${boundedTrimmedSqlText(`json_extract(block.value, '$.text')`)} END AS text FROM session_message AS message, json_each(CASE WHEN json_valid(message.${quoted(messageDataColumn)}) THEN message.${quoted(messageDataColumn)} ELSE '{}' END, '$.content') AS block WHERE message.${quoted(messageIdColumn)} = ? AND CASE WHEN json_valid(message.${quoted(messageDataColumn)}) THEN json_type(message.${quoted(messageDataColumn)}, '$.content') END = 'array' AND block.type = 'object' AND (json_type(block.value, '$.type') IS NULL OR json_extract(block.value, '$.type') IN ('text', 'input_text', 'output_text'))`,
   );
   const effectivePartType = partTypeColumn
     ? `COALESCE(${quoted(partTypeColumn)}, CASE WHEN json_valid(${quoted(partDataColumn ?? "data")}) THEN json_extract(${quoted(partDataColumn ?? "data")}, '$.type') END)`
@@ -193,7 +215,7 @@ function readV2(db: NodeSqlite.DatabaseSync): OpenCodeSessionDatabaseResult {
   const readParts =
     partMessageColumn && partDataColumn && effectivePartType
       ? db.prepare(
-          `SELECT CASE WHEN json_valid(${quoted(partDataColumn)}) THEN CASE WHEN json_type(${quoted(partDataColumn)}, '$.text') = 'text' THEN substr(trim(json_extract(${quoted(partDataColumn)}, '$.text')), 1, ?) END END AS text FROM session_part WHERE ${quoted(partMessageColumn)} = ? AND ${effectivePartType} = 'text' ORDER BY ${partOrdinalColumn ? quoted(partOrdinalColumn) : "rowid"} ASC`,
+          `SELECT CASE WHEN json_valid(${quoted(partDataColumn)}) THEN CASE WHEN json_type(${quoted(partDataColumn)}, '$.text') = 'text' THEN ${boundedTrimmedSqlText(`json_extract(${quoted(partDataColumn)}, '$.text')`)} END END AS text FROM session_part WHERE ${quoted(partMessageColumn)} = ? AND ${effectivePartType} = 'text' ORDER BY ${partOrdinalColumn ? quoted(partOrdinalColumn) : "rowid"} ASC`,
         )
       : null;
 
@@ -207,6 +229,7 @@ function readV2(db: NodeSqlite.DatabaseSync): OpenCodeSessionDatabaseResult {
     }
     if (
       typeof session.id !== "string" ||
+      !session.id.trim() ||
       typeof session.directory !== "string" ||
       !session.directory
     )
@@ -249,11 +272,11 @@ function readV2(db: NodeSqlite.DatabaseSync): OpenCodeSessionDatabaseResult {
                   : "";
       }
       if (!text) return [];
-      const retainedText = text.slice(0, charLimit);
+      const retainedText = sliceSurrogateSafe(text, charLimit);
+      if (!retainedText) return [];
       historyCharactersRemaining -= retainedText.length;
       return [{ role, text: retainedText, createdAt: isoTime(row.created, updatedAt) }];
     });
-    // Counts eligible rows skipped by caps. Rows read without displayable text are not omitted.
     // Counts eligible rows skipped by caps. Rows read without displayable text are not omitted.
     const omittedMessageCount = Math.max(0, totalMessages - examinedMessageCount);
     const metadata = {
@@ -324,14 +347,14 @@ function readV1(db: NodeSqlite.DatabaseSync): OpenCodeSessionDatabaseResult {
   const readMessages = db.prepare(
     `SELECT ${quoted(messageIdColumn)} AS id, ${optionalColumn(messageCreatedColumn, "created")} FROM message WHERE ${quoted(messageSessionColumn)} = ? AND ${roleExpression} IN ('user', 'assistant') ORDER BY rowid DESC LIMIT ?`,
   );
-  const readFirstMessage = db.prepare(
-    `SELECT ${quoted(messageIdColumn)} AS id, ${optionalColumn(messageCreatedColumn, "created")} FROM message WHERE ${quoted(messageSessionColumn)} = ? ORDER BY rowid ASC LIMIT 1`,
+  const readFirstUser = db.prepare(
+    `SELECT ${quoted(messageIdColumn)} AS id, ${optionalColumn(messageCreatedColumn, "created")} FROM message WHERE ${quoted(messageSessionColumn)} = ? AND ${roleExpression} = 'user' ORDER BY rowid ASC LIMIT 1`,
   );
   const readMessageFields = db.prepare(
     `SELECT CASE WHEN json_valid(${quoted(messageDataColumn)}) THEN json_extract(${quoted(messageDataColumn)}, '$.role') END AS role, CASE WHEN json_valid(${quoted(messageDataColumn)}) THEN json_extract(${quoted(messageDataColumn)}, '$.time.created') END AS created FROM message WHERE ${quoted(messageIdColumn)} = ?`,
   );
   const readParts = db.prepare(
-    `SELECT CASE WHEN json_valid(${quoted(partDataColumn)}) THEN CASE WHEN json_type(${quoted(partDataColumn)}, '$.text') = 'text' THEN substr(trim(json_extract(${quoted(partDataColumn)}, '$.text')), 1, ?) END END AS text FROM part WHERE ${quoted(partMessageColumn)} = ? AND CASE WHEN json_valid(${quoted(partDataColumn)}) THEN json_extract(${quoted(partDataColumn)}, '$.type') END = 'text' ORDER BY rowid ASC`,
+    `SELECT CASE WHEN json_valid(${quoted(partDataColumn)}) THEN CASE WHEN json_type(${quoted(partDataColumn)}, '$.text') = 'text' THEN ${boundedTrimmedSqlText(`json_extract(${quoted(partDataColumn)}, '$.text')`)} END END AS text FROM part WHERE ${quoted(partMessageColumn)} = ? AND CASE WHEN json_valid(${quoted(partDataColumn)}) THEN json_extract(${quoted(partDataColumn)}, '$.type') END = 'text' ORDER BY rowid ASC`,
   );
 
   let historyCharactersRemaining = MAX_TOTAL_HISTORY_CHARS;
@@ -344,6 +367,7 @@ function readV1(db: NodeSqlite.DatabaseSync): OpenCodeSessionDatabaseResult {
     }
     if (
       typeof session.id !== "string" ||
+      !session.id.trim() ||
       typeof session.directory !== "string" ||
       !session.directory
     )
@@ -353,12 +377,7 @@ function readV1(db: NodeSqlite.DatabaseSync): OpenCodeSessionDatabaseResult {
     const createdAt = isoTime(session.created, EPOCH_ISO);
     const updatedAt = isoTime(session.updated, createdAt);
     const recentRows = (readMessages.all(id, MAX_MESSAGES_PER_SESSION - 1) as Row[]).reverse();
-    const firstRow = readFirstMessage.get(id) as Row | undefined;
-    const firstFields =
-      firstRow === undefined || typeof firstRow.id !== "string"
-        ? null
-        : (readMessageFields.get(firstRow.id) as Row | undefined);
-    const firstUserRow = firstFields?.role === "user" ? firstRow : undefined;
+    const firstUserRow = readFirstUser.get(id) as Row | undefined;
     const messageRows = [
       ...(firstUserRow === undefined ? [] : [firstUserRow]),
       ...recentRows.filter((row) => row.id !== firstUserRow?.id),
@@ -368,20 +387,17 @@ function readV1(db: NodeSqlite.DatabaseSync): OpenCodeSessionDatabaseResult {
     const messages = messageRows.flatMap((row): OpenCodeSessionMessage[] => {
       if (typeof row.id !== "string" || historyCharactersRemaining <= 0) return [];
       examinedMessageCount += 1;
-      const fields =
-        row.id === firstRow?.id && firstFields !== null
-          ? firstFields
-          : (readMessageFields.get(row.id) as Row | undefined);
+      const fields = readMessageFields.get(row.id) as Row | undefined;
       if (!fields || (fields.role !== "user" && fields.role !== "assistant")) return [];
       const charLimit = Math.min(MAX_MESSAGE_CHARS, historyCharactersRemaining);
       const text = readPartText(readParts, row.id, charLimit);
       if (!text) return [];
-      const retainedText = text.slice(0, charLimit);
+      const retainedText = sliceSurrogateSafe(text, charLimit);
+      if (!retainedText) return [];
       historyCharactersRemaining -= retainedText.length;
       const time = fields.created ?? row.created;
       return [{ role: fields.role, text: retainedText, createdAt: isoTime(time, updatedAt) }];
     });
-    // Counts eligible rows skipped by caps. Rows read without displayable text are not omitted.
     // Counts eligible rows skipped by caps. Rows read without displayable text are not omitted.
     const omittedMessageCount = Math.max(0, totalMessages - examinedMessageCount);
     const metadata = {
@@ -418,9 +434,10 @@ export function readOpenCodeSessions(databasePath: string): OpenCodeSessionDatab
     db.exec("PRAGMA busy_timeout = 100");
     db.exec("BEGIN");
     const tables = tableNames(db);
+    const v2 = tables.has("session_v2") && tables.has("session_message") ? readV2(db) : null;
     const result =
-      tables.has("session_v2") && tables.has("session_message")
-        ? readV2(db)
+      v2 !== null
+        ? v2
         : tables.has("session") && tables.has("message") && tables.has("part")
           ? readV1(db)
           : { sessions: [], truncated: false };

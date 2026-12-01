@@ -124,7 +124,11 @@ describe("readOpenCodeSessions", () => {
     db.close();
 
     expect(readOpenCodeSessions(file).sessions[0]?.messages).toMatchObject([
-      { role: "user", text: "Readable" },
+      {
+        role: "user",
+        text: "Readable",
+        createdAt: "2026-11-17T07:20:00.000Z",
+      },
     ]);
   });
 
@@ -156,7 +160,11 @@ describe("readOpenCodeSessions", () => {
     db.close();
 
     expect(readOpenCodeSessions(file).sessions[0]?.messages).toMatchObject([
-      { role: "user", text: "Readable" },
+      {
+        role: "user",
+        text: "Readable",
+        createdAt: "2026-11-17T07:20:00.000Z",
+      },
     ]);
   });
 
@@ -255,5 +263,137 @@ describe("readOpenCodeSessions", () => {
     expect(initial?.messages).toHaveLength(1);
     expect(updated?.messages).toHaveLength(2);
     expect(updated?.revision).not.toBe(initial?.revision);
+  });
+
+  it("falls back to V1 when V2 tables exist with an unsupported schema, but not when V2 is valid and empty", () => {
+    const unsupported = makeDatabase();
+    unsupported.db.exec(`
+      CREATE TABLE session_v2 (
+        id TEXT PRIMARY KEY, directory TEXT, time_created INTEGER, time_updated INTEGER
+      );
+      CREATE TABLE session_message (
+        id TEXT PRIMARY KEY, session_id TEXT, data TEXT
+      );
+      CREATE TABLE session (
+        id TEXT PRIMARY KEY, directory TEXT, title TEXT, model TEXT,
+        time_created INTEGER, time_updated INTEGER
+      );
+      CREATE TABLE message (
+        id TEXT PRIMARY KEY, session_id TEXT, data TEXT
+      );
+      CREATE TABLE part (
+        id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, data TEXT
+      );
+      INSERT INTO session VALUES ('ses_v1_fallback', '/legacy', 'Fallback', NULL, 1794900000000, 1794900300000);
+      INSERT INTO message VALUES ('m1', 'ses_v1_fallback', '{"role":"user"}');
+      INSERT INTO part VALUES ('p1', 'm1', 'ses_v1_fallback', '{"type":"text","text":"From V1"}');
+    `);
+    unsupported.db.close();
+
+    expect(readOpenCodeSessions(unsupported.file).sessions).toMatchObject([
+      { providerSessionId: "ses_v1_fallback", messages: [{ role: "user", text: "From V1" }] },
+    ]);
+
+    const emptyV2 = makeDatabase();
+    emptyV2.db.exec(`
+      CREATE TABLE session_v2 (
+        id TEXT PRIMARY KEY, directory TEXT, title TEXT, model TEXT,
+        time_created INTEGER, time_updated INTEGER
+      );
+      CREATE TABLE session_message (
+        id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER,
+        time_created INTEGER, data TEXT
+      );
+      CREATE TABLE session (
+        id TEXT PRIMARY KEY, directory TEXT, title TEXT, model TEXT,
+        time_created INTEGER, time_updated INTEGER
+      );
+      CREATE TABLE message (
+        id TEXT PRIMARY KEY, session_id TEXT, data TEXT
+      );
+      CREATE TABLE part (
+        id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, data TEXT
+      );
+      INSERT INTO session VALUES ('ses_v1_ignored', '/legacy', 'Ignored', NULL, 1794900000000, 1794900300000);
+      INSERT INTO message VALUES ('m1', 'ses_v1_ignored', '{"role":"user"}');
+      INSERT INTO part VALUES ('p1', 'm1', 'ses_v1_ignored', '{"type":"text","text":"Should not read"}');
+    `);
+    emptyV2.db.close();
+
+    expect(readOpenCodeSessions(emptyV2.file)).toEqual({ sessions: [], truncated: false });
+  });
+
+  it("keeps the earliest V1 user message even when the session starts with an assistant row", () => {
+    const { file, db } = makeDatabase();
+    db.exec(`
+      CREATE TABLE session (
+        id TEXT PRIMARY KEY, directory TEXT, title TEXT, model TEXT,
+        time_created INTEGER, time_updated INTEGER
+      );
+      CREATE TABLE message (
+        id TEXT PRIMARY KEY, session_id TEXT, data TEXT
+      );
+      CREATE TABLE part (
+        id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, data TEXT
+      );
+      INSERT INTO session VALUES ('ses_v1_asst_first', '/legacy', 'Assistant first', NULL, 1794900000000, 1794900300000);
+    `);
+    const insertMessage = db.prepare("INSERT INTO message VALUES (?, 'ses_v1_asst_first', ?)");
+    const insertPart = db.prepare("INSERT INTO part VALUES (?, ?, 'ses_v1_asst_first', ?)");
+    insertMessage.run("m0", JSON.stringify({ role: "assistant" }));
+    insertPart.run("p0", "m0", JSON.stringify({ type: "text", text: "Greeting" }));
+    insertMessage.run("m1", JSON.stringify({ role: "user" }));
+    insertPart.run("p1", "m1", JSON.stringify({ type: "text", text: "Earliest user prompt" }));
+    for (let index = 2; index < 210; index += 1) {
+      const id = `m${index}`;
+      insertMessage.run(id, JSON.stringify({ role: "assistant" }));
+      insertPart.run(`p${index}`, id, JSON.stringify({ type: "text", text: `Reply ${index}` }));
+    }
+    db.close();
+
+    const session = readOpenCodeSessions(file).sessions[0];
+    expect(session?.messages).toHaveLength(200);
+    expect(session?.messages[0]).toMatchObject({ role: "user", text: "Earliest user prompt" });
+    expect(session?.messages.filter((m) => m.text === "Earliest user prompt")).toHaveLength(1);
+  });
+
+  it("trims leading newlines before limiting text, preserves surrogate pairs, and skips blank session IDs", () => {
+    const { file, db } = makeDatabase();
+    db.exec(`
+      CREATE TABLE session_v2 (
+        id TEXT PRIMARY KEY, directory TEXT, title TEXT, model TEXT,
+        time_created INTEGER, time_updated INTEGER
+      );
+      CREATE TABLE session_message (
+        id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER,
+        time_created INTEGER, data TEXT
+      );
+      INSERT INTO session_v2 VALUES
+        ('', '/workspace', 'Blank id', NULL, 1794900000000, 1794900300000),
+        ('ses_text', '/workspace', 'Text limits', NULL, 1794900000000, 1794900300000);
+    `);
+    const insertMessage = db.prepare(
+      "INSERT INTO session_message VALUES (?, ?, 'user', ?, 1794900000000, ?)",
+    );
+    insertMessage.run("m_blank", "", 1, JSON.stringify({ content: "Should skip" }));
+    insertMessage.run(
+      "m_newlines",
+      "ses_text",
+      1,
+      JSON.stringify({ content: `${"\n".repeat(100_005)}Hello` }),
+    );
+    insertMessage.run(
+      "m_emoji",
+      "ses_text",
+      2,
+      JSON.stringify({ content: `${"a".repeat(99_999)}😀` }),
+    );
+    db.close();
+
+    const { sessions } = readOpenCodeSessions(file);
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]?.providerSessionId).toBe("ses_text");
+    expect(sessions[0]?.messages[0]?.text).toBe("Hello");
+    expect(sessions[0]?.messages[1]?.text).toBe("a".repeat(99_999));
   });
 });

@@ -5,6 +5,7 @@ import * as NodeZlib from "node:zlib";
 import {
   AgentSessionImportSource,
   AgentSessionScanError,
+  AgentSessionSource,
   ClaudeSettings,
   CodexSettings,
   ProviderDriverKind,
@@ -13,6 +14,7 @@ import {
   trimAsciiWhitespace,
   type AgentSessionProjectCandidate,
   type AgentSessionProjectGit,
+  type AgentSessionScanInput,
   type AgentSessionScanResult,
   type ProviderInstanceConfig,
 } from "@t3tools/contracts";
@@ -250,6 +252,9 @@ export class AgentSessionScanner extends Context.Service<
   AgentSessionScanner,
   {
     readonly scan: Effect.Effect<AgentSessionScanResult, AgentSessionScanError>;
+    readonly scanForClient: (
+      input: AgentSessionScanInput,
+    ) => Effect.Effect<AgentSessionScanResult, AgentSessionScanError>;
     readonly recentThreads: (
       workspaceRoot: string,
       completedSources?: ReadonlyArray<AgentSessionImportSource>,
@@ -257,7 +262,12 @@ export class AgentSessionScanner extends Context.Service<
   }
 >()("t3/project/AgentSessionScanner") {}
 
-type AgentSessionSource = AgentSessionProjectCandidate["sources"][number];
+// Clients predating OpenCode omit `supportedSources` and reject `"opencode"` in scan results.
+const LEGACY_AGENT_SESSION_SOURCES: ReadonlyArray<AgentSessionSource> = [
+  "claudeAgent",
+  "codex",
+  "pi",
+];
 
 interface RawCandidate {
   readonly cwd: string;
@@ -1851,14 +1861,20 @@ export const make = Effect.gen(function* () {
         return { transcripts: [], truncated: false, operationsUsed: 1 };
       }
       const identity = transcriptIdentity(databasePath, stats.value);
+      let readFailed = false;
       const { sessions, truncated } = yield* readOpenCodeSnapshot(databasePath).pipe(
         Effect.provideService(Path.Path, path),
         openCodeReadLock.withPermits(1),
-        Effect.orElseSucceed(() => ({ sessions: [], truncated: true })),
+        Effect.orElseSucceed(() => {
+          readFailed = true;
+          return { sessions: [], truncated: true };
+        }),
       );
       const transcripts: Array<TranscriptCandidate> = sessions.flatMap((session) => {
         const mtimeMs = Date.parse(session.updatedAt);
-        return Number.isFinite(mtimeMs) && session.messages.length > 0
+        return Number.isFinite(mtimeMs) &&
+          session.providerSessionId.trim().length > 0 &&
+          session.messages.length > 0
           ? [
               {
                 filePath: databasePath,
@@ -1871,7 +1887,7 @@ export const make = Effect.gen(function* () {
             ]
           : [];
       });
-      return { transcripts, truncated, operationsUsed: 1 };
+      return { transcripts, truncated, operationsUsed: 1, failed: readFailed };
     },
   );
 
@@ -1963,6 +1979,7 @@ export const make = Effect.gen(function* () {
     const raw: Array<RawCandidate> = [];
     let truncated = false;
     let metadataTruncated = false;
+    let openCodeReadFailed = false;
 
     for (const source of ["claudeAgent", "codex", "pi", "opencode"] as const) {
       const instances: Array<{
@@ -2076,6 +2093,7 @@ export const make = Effect.gen(function* () {
         readonly transcripts: ReadonlyArray<TranscriptCandidate>;
         readonly truncated: boolean;
         readonly operationsUsed: number;
+        readonly failed?: boolean;
       }> = [];
       for (const [index, home] of homes.entries()) {
         const operationBudget = shares[index] ?? 0;
@@ -2111,6 +2129,7 @@ export const make = Effect.gen(function* () {
       }
       for (const result of discovered) {
         truncated ||= result.truncated;
+        if (result.failed) openCodeReadFailed = true;
         transcriptCandidates.push(...result.transcripts);
       }
 
@@ -2139,14 +2158,24 @@ export const make = Effect.gen(function* () {
       metadataTruncated ||= metadataBudget.truncated;
     }
 
-    return { candidates: raw, truncated: truncated || metadataTruncated, metadataTruncated };
+    return {
+      candidates: raw,
+      truncated: truncated || metadataTruncated,
+      metadataTruncated,
+      openCodeReadFailed,
+    };
   });
 
   let cachedCandidates: Effect.Success<ReturnType<typeof collectCandidates>> | null = null;
 
-  const scan: AgentSessionScanner["Service"]["scan"] = Effect.gen(function* () {
+  const scanWithSources = Effect.fn("AgentSessionScanner.scan")(function* (
+    allowedSources: ReadonlySet<string>,
+  ) {
     cachedCandidates = yield* collectCandidates();
-    const { candidates: raw, truncated } = cachedCandidates;
+    const raw = cachedCandidates.candidates.filter((candidate) =>
+      allowedSources.has(candidate.source),
+    );
+    const { truncated } = cachedCandidates;
 
     const merged = new Map<
       string,
@@ -2242,6 +2271,13 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  const scan: AgentSessionScanner["Service"]["scan"] = scanWithSources(
+    new Set<string>(AgentSessionSource.literals),
+  );
+
+  const scanForClient: AgentSessionScanner["Service"]["scanForClient"] = (input) =>
+    scanWithSources(new Set<string>(input.supportedSources ?? LEGACY_AGENT_SESSION_SOURCES));
+
   const prepareRecentThreads = Effect.fn("AgentSessionScanner.prepareRecentThreads")(function* (
     workspaceRoot: string,
     completedSources: ReadonlyArray<AgentSessionImportSource>,
@@ -2256,7 +2292,11 @@ export const make = Effect.gen(function* () {
     const cutoffMs = nowMs - RECENT_THREAD_WINDOW_MS;
 
     // Imports recorded since a budget-truncated collection can free budget for transcripts it cut off.
-    if (cachedCandidates === null || cachedCandidates.metadataTruncated) {
+    if (
+      cachedCandidates === null ||
+      cachedCandidates.metadataTruncated ||
+      cachedCandidates.openCodeReadFailed
+    ) {
       cachedCandidates = yield* collectCandidates();
     }
     const { candidates } = cachedCandidates;
@@ -2502,19 +2542,21 @@ export const make = Effect.gen(function* () {
                   snapshot.claudeFields,
                   snapshot.droppedMessageCount,
                 )
-              : {
-                  source: candidate.source,
-                  providerInstanceId: candidate.providerInstanceId,
-                  providerSessionId: openCodeSession.providerSessionId,
-                  title: openCodeSession.title,
-                  model: openCodeSession.model,
-                  createdAt: openCodeSession.createdAt,
-                  updatedAt: openCodeSession.updatedAt,
-                  messages: openCodeSession.messages.slice(-MAX_IMPORTED_MESSAGES),
-                  omittedMessageCount:
-                    openCodeSession.omittedMessageCount +
-                    Math.max(0, openCodeSession.messages.length - MAX_IMPORTED_MESSAGES),
-                };
+              : openCodeSession.providerSessionId.trim().length === 0
+                ? "empty"
+                : {
+                    source: candidate.source,
+                    providerInstanceId: candidate.providerInstanceId,
+                    providerSessionId: openCodeSession.providerSessionId,
+                    title: openCodeSession.title,
+                    model: openCodeSession.model,
+                    createdAt: openCodeSession.createdAt,
+                    updatedAt: openCodeSession.updatedAt,
+                    messages: openCodeSession.messages.slice(-MAX_IMPORTED_MESSAGES),
+                    omittedMessageCount:
+                      openCodeSession.omittedMessageCount +
+                      Math.max(0, openCodeSession.messages.length - MAX_IMPORTED_MESSAGES),
+                  };
           if (parsedThread === "empty") {
             // null means an unreadable history base, which may hold the conversation.
             if (candidate.source === "codex" && inheritedRecords === null) {
@@ -2570,7 +2612,7 @@ export const make = Effect.gen(function* () {
     completedSources = [],
   ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources));
 
-  return AgentSessionScanner.of({ scan, recentThreads });
+  return AgentSessionScanner.of({ scan, scanForClient, recentThreads });
 });
 
 export const layer = Layer.effect(AgentSessionScanner, make).pipe(

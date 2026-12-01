@@ -1,11 +1,14 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- The read-only SQLite worker returns its snapshot over Node IPC.
 import * as NodeChildProcess from "node:child_process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import type { OpenCodeSessionDatabaseResult } from "./OpenCodeSessionDatabase.ts";
+
+const OPENCODE_SNAPSHOT_TIMEOUT = Duration.seconds(15);
 
 const OpenCodeSnapshot = Schema.Struct({
   sessions: Schema.Array(
@@ -30,7 +33,23 @@ const OpenCodeSnapshot = Schema.Struct({
   truncated: Schema.Boolean,
 }) satisfies Schema.Codec<OpenCodeSessionDatabaseResult>;
 
-const decodeSnapshot = Schema.decodeUnknownEffect(OpenCodeSnapshot);
+const OpenCodeSnapshotReply = Schema.Union([
+  Schema.Struct({
+    ok: Schema.Literal(true),
+    snapshot: OpenCodeSnapshot,
+  }),
+  Schema.Struct({
+    ok: Schema.Literal(false),
+    error: Schema.Struct({
+      name: Schema.String,
+      message: Schema.String,
+      code: Schema.optionalKey(Schema.String),
+      errcode: Schema.optionalKey(Schema.Number),
+    }),
+  }),
+]);
+
+const decodeSnapshotReply = Schema.decodeUnknownEffect(OpenCodeSnapshotReply);
 
 class OpenCodeSnapshotError extends Schema.TaggedError<
   OpenCodeSnapshotError,
@@ -41,8 +60,26 @@ class OpenCodeSnapshotError extends Schema.TaggedError<
   }
 }
 
+function workerErrorToCause(error: {
+  readonly name: string;
+  readonly message: string;
+  readonly code?: string;
+  readonly errcode?: number;
+}): Error {
+  const cause = new Error(error.message.slice(0, 512));
+  cause.name = error.name || "Error";
+  if (error.code !== undefined) {
+    (cause as Error & { code?: string }).code = error.code;
+  }
+  if (error.errcode !== undefined) {
+    (cause as Error & { errcode?: number }).errcode = error.errcode;
+  }
+  return cause;
+}
+
 export const readOpenCodeSnapshot = Effect.fn("OpenCodeSnapshot.read")(function* (
   databasePath: string,
+  timeout: Duration.Input = OPENCODE_SNAPSHOT_TIMEOUT,
 ) {
   const path = yield* Path.Path;
   const executable = yield* HostProcess.ExecutablePath;
@@ -54,7 +91,7 @@ export const readOpenCodeSnapshot = Effect.fn("OpenCodeSnapshot.read")(function*
           new URL(import.meta.url.endsWith(".ts") ? "../bin.ts" : "./bin.mjs", import.meta.url),
         ),
       ];
-  const snapshot = yield* Effect.tryPromise({
+  const rawReply = yield* Effect.tryPromise({
     try: (signal) =>
       new Promise<unknown>((resolve, reject) => {
         const child = NodeChildProcess.spawn(
@@ -79,8 +116,26 @@ export const readOpenCodeSnapshot = Effect.fn("OpenCodeSnapshot.read")(function*
         );
       }),
     catch: (cause) => new OpenCodeSnapshotError({ databasePath, cause }),
-  });
-  return yield* decodeSnapshot(snapshot).pipe(
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: timeout,
+      orElse: () =>
+        Effect.fail(
+          new OpenCodeSnapshotError({
+            databasePath,
+            cause: new Error("OpenCode snapshot worker timed out."),
+          }),
+        ),
+    }),
+  );
+  const reply = yield* decodeSnapshotReply(rawReply).pipe(
     Effect.mapError((cause) => new OpenCodeSnapshotError({ databasePath, cause })),
   );
+  if (!reply.ok) {
+    return yield* new OpenCodeSnapshotError({
+      databasePath,
+      cause: workerErrorToCause(reply.error),
+    });
+  }
+  return reply.snapshot;
 });
