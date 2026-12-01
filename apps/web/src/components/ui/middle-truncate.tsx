@@ -165,7 +165,10 @@ export function splitForMiddleTruncate(
   const cluster = graphemes.segment(value).containing(offset);
   let boundary = cluster?.index ?? offset;
   const earliest = value.length - chars.slice(-MAX_SEGMENT_TAIL).join("").length;
-  // Keep an oversized cluster in the shrinkable head so it cannot hide the suffix.
-  if (tail === undefined && cluster && boundary < earliest) boundary += cluster.segment.length;
+  if (tail === undefined && cluster && boundary < earliest) {
+    const end = boundary + cluster.segment.length;
+    // Move the cluster into the shrinkable head only if a suffix remains visible.
+    if (end < value.length) boundary = end;
+  }
   return { head: value.slice(0, boundary), tail: value.slice(boundary) };
 }
