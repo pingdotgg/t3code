@@ -62,8 +62,7 @@ const LINE_AFTER_QUOTE_PATTERN = /^", line (\d+)\b/u;
 // The `(line)` that pdb follows with the function name, as in `/a.py(3)f()` or `/a.py(3)f()->None`;
 // the candidate stops at the `>`.
 const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;
-// A URL also drops the `*` of Markdown emphasis such as `**https://example.com**`, as GFM autolinks do.
-const TRAILING_PUNCTUATION_PATTERN = /[.,;!?*]+$/;
+const TRAILING_PUNCTUATION_PATTERN = /[.,;!?]+$/;
 // Paths also drop a trailing colon: compilers end `file:line:col:` with one.
 const TRAILING_PATH_PUNCTUATION_PATTERN = /[.,;:!?]+$/;
 // A question mark is legal in filenames; only exclude query-bearing request targets.
@@ -76,13 +75,18 @@ const SCHEME_URL_PATTERN = /(?<![A-Za-z\d+.-])[+-]?[A-Za-z][A-Za-z\d+.-]+:\/\/[^
 // path wholly inside the tail is dropped, so `src/contact@support.vue:12:3` keeps its link.
 const SCP_REMOTE_PATTERN = /(?<![\w.@-])[\w.-]+@[\w.-]+:[^\s"'`<>]+/gu;
 
-function trimClosingDelimiters(rawValue: string, kind: TerminalLinkKind): string {
+function trimClosingDelimiters(rawValue: string, kind: TerminalLinkKind, emphasis: string): string {
   // A URL or path that is ASCII up to a full-width mark ends there, as the chat renderer ends it.
   const stop = scriptPunctuationAfterAscii(rawValue);
   const value = stop > 0 ? rawValue.slice(0, stop) : rawValue;
   const trailingPunctuation =
     kind === "path" ? TRAILING_PATH_PUNCTUATION_PATTERN : TRAILING_PUNCTUATION_PATTERN;
-  const output = value.replace(trailingPunctuation, "");
+  const unpunctuated = value.replace(trailingPunctuation, "");
+  // Only the marks that close `**https://example.com**` go; `https://example.com/?q=*` keeps its own.
+  const output =
+    emphasis.length > 0 && unpunctuated.endsWith(emphasis)
+      ? unpunctuated.slice(0, -emphasis.length).replace(trailingPunctuation, "")
+      : unpunctuated;
   if (output.length === 0) return output;
   const excess = new Map<string, number>(
     (
@@ -128,7 +132,8 @@ function collectMatches(
     const start = rawMatch.index + (quotedPath === undefined ? 0 : 1);
     if (start < 0 || raw.length === 0) continue;
 
-    const trimmed = quotedPath === undefined ? trimClosingDelimiters(raw, kind) : raw;
+    const emphasis = kind === "url" ? (/\*+$/u.exec(line.slice(0, start))?.[0] ?? "") : "";
+    const trimmed = quotedPath === undefined ? trimClosingDelimiters(raw, kind, emphasis) : raw;
     if (trimmed.length === 0) continue;
     if (kind === "path" && isTerminalUrl(trimmed)) continue;
 
