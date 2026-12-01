@@ -1,5 +1,4 @@
 import type {
-  KinCash,
   KinChartSpec,
   KinListDefinition,
   KinListId,
@@ -105,28 +104,11 @@ export const KIN_MONEY = {
 };
 
 /**
- * Money's blocks, top to bottom: who owes us and what we owe, then this month against last, ahead
- * of what is suggested, the next 30 days and cash; the folded rows last.
+ * Money's home, top to bottom: the bank's own figure, its newest lines, what is owed either way,
+ * partners, one row each for the month, the next 30 days and what to look at, then set-up.
  */
-export const KIN_MONEY_BLOCKS = [
-  "owed",
-  "toPay",
-  "month",
-  "suggested",
-  "outlook",
-  "cash",
-  "folded",
-] as const;
+export const KIN_MONEY_BLOCKS = ["bank", "recent", "owed", "partners", "folds", "setup"] as const;
 export type KinMoneyBlock = (typeof KIN_MONEY_BLOCKS)[number];
-
-/** True when Kin has nothing about the bank to show: Money draws it as `noBank`, one line. */
-export const kinCashEmpty = (cash: KinCash): boolean =>
-  !cash.known &&
-  cash.accounts.length === 0 &&
-  cash.byCurrency.length === 0 &&
-  cash.notOfRecord.length === 0 &&
-  (cash.alertAccounts ?? []).length === 0 &&
-  (cash.bankKnown?.through ?? null) === null;
 
 /** The lists the host's summary is built from. Everything else about a list is its definition. */
 const INVOICES = "invoices";

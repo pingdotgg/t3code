@@ -1,6 +1,7 @@
 import { View } from "react-native";
 
 import { KinHomeScreen } from "../../chats/KinHomeScreen";
+import { KinUpdateScreen, useKinAppScreen } from "../../chats/KinUpdateScreen";
 import { useKinHome } from "../../chats/state/kinHome";
 import { WorkspaceRootScreen } from "./WorkspaceRootScreen";
 
@@ -10,6 +11,18 @@ import { WorkspaceRootScreen } from "./WorkspaceRootScreen";
  */
 export function AppHomeScreen() {
   const home = useKinHome();
-  if (home === "loading") return <View className="flex-1 bg-screen" />;
-  return home === "kin" ? <KinHomeScreen /> : <WorkspaceRootScreen />;
+  if (home === "loading") return <HomeLoading />;
+  return home === "kin" ? <KinAppHome /> : <WorkspaceRootScreen />;
 }
+
+/** Kin's home, unless the host needs a newer app than this one; the coding workspace never is. */
+function KinAppHome() {
+  const screen = useKinAppScreen();
+  return screen._tag === "home" ? (
+    <KinHomeScreen hostOlder={screen.hostOlder} />
+  ) : (
+    <KinUpdateScreen screen={screen} />
+  );
+}
+
+const HomeLoading = () => <View className="flex-1 bg-screen" />;

@@ -1,62 +1,83 @@
-// @effect-diagnostics globalDate:off globalTimers:off - A face's beat timer runs in the browser, outside an Effect runtime.
+// @effect-diagnostics globalDate:off globalTimers:off - A face's gesture timer runs in the client, outside an Effect runtime.
+import { KIN_FACE_DOZE_AFTER_MS } from "./kinFaces.ts";
 import {
-  KIN_FACE_DOZE_AFTER_MS,
-  kinFaceBeat,
-  type KinFaceBeat,
-  type KinFaceClient,
-} from "./kinFaces.ts";
+  KIN_FACE_GESTURES,
+  kinFaceEntryGesture,
+  kinFaceNextGesture,
+  type KinFaceGestureName,
+  type KinFacePose,
+} from "./kinFaceMotion.ts";
 
-/** A beat as it plays: something the face can stop mid-way. */
+/** A gesture as it plays: something the face can stop mid-way. */
 interface KinFacePlaying {
   readonly cancel: () => void;
 }
 
+/** The first gesture after the face starts moving waits about this long. */
+const FIRST_REST_MS = 500;
+
 /**
- * A resting face's beats: one timer while it can move, none while it can't (hidden, off screen,
- * reduced motion, not live), and a beat already playing is cancelled the moment it stops.
+ * A face's gestures: one at a time with a rest after each, and one timer while it can move, none
+ * while it can't (hidden, off screen, reduced motion, not live). A change of pose while moving
+ * plays its entry gesture at once; a gesture in flight is cancelled the moment the face stops.
  */
-export function createKinFaceBeats(
-  client: KinFaceClient,
-  play: (beat: KinFaceBeat) => KinFacePlaying | null,
+export function createKinFaceMotion(
+  seed: number,
+  play: (gesture: KinFaceGestureName) => KinFacePlaying | null,
 ) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let playing: KinFacePlaying | null = null;
   let moving = false;
-  let since = 0;
-  let index = 0;
+  let pose: KinFacePose | null = null;
+  let previous: KinFaceGestureName | null = null;
+  let step = 0;
 
-  const stop = () => {
+  const clear = () => {
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
+  };
+  const cancel = () => {
     playing?.cancel();
     playing = null;
   };
-  const schedule = () => {
-    const { beat, waitMs } = kinFaceBeat(index++, Date.now() - since, client);
+  const run = (gesture: KinFaceGestureName) => {
+    cancel();
+    playing = play(gesture);
+    previous = gesture;
+    return KIN_FACE_GESTURES[gesture].ms;
+  };
+  const schedule = (delayMs: number) => {
     timer = setTimeout(() => {
-      playing?.cancel();
-      playing = play(beat);
-      schedule();
-    }, waitMs);
+      if (pose === null) return;
+      const next = kinFaceNextGesture(pose, step++, seed, previous);
+      schedule(run(next.gesture) + next.restMs);
+    }, delayMs);
   };
 
   return {
-    update(input: { readonly moving: boolean; readonly quietSince: number }) {
+    update(input: { readonly moving: boolean; readonly pose: KinFacePose }) {
+      const from = pose;
+      pose = input.pose;
       if (!input.moving) {
         moving = false;
-        stop();
+        clear();
+        cancel();
         return;
       }
-      if (moving && input.quietSince === since) return;
-      stop();
+      if (moving && from === input.pose) return;
+      clear();
+      const entry = moving || from === null ? kinFaceEntryGesture(from, input.pose) : null;
       moving = true;
-      since = input.quietSince;
-      index = 0;
-      schedule();
+      if (entry !== null) schedule(run(entry) + FIRST_REST_MS);
+      else {
+        cancel();
+        schedule(FIRST_REST_MS);
+      }
     },
     dispose() {
       moving = false;
-      stop();
+      clear();
+      cancel();
     },
   };
 }

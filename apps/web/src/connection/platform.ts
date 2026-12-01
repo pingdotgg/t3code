@@ -52,6 +52,7 @@ import {
 } from "../environments/primary/target";
 import { clearComposerDraftsEnvironment } from "../composerDraftStore";
 import { clearKinDraftsEnvironment } from "../kin/kinDraft";
+import { kinWaiting } from "../kin/kinWaiting";
 import { isHostedStaticApp } from "../hostedPairing";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { randomUUID } from "../lib/utils";
@@ -843,6 +844,7 @@ const layerEnvironmentOwnedDataCleanup = Layer.succeed(
       return Effect.sync(() => {
         clearComposerDraftsEnvironment(environmentId);
         clearKinDraftsEnvironment(environmentId);
+        void kinWaiting.clearEnvironment(environmentId);
       });
     }),
   }),

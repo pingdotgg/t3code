@@ -17,6 +17,10 @@ export const syncKinOutboxIdentity = (
     kin.syncKinOutboxIdentity(environmentId, identity, changed),
   );
 
+/** Drops a removed environment's messages waiting for a reply; lazy for the same reason. */
+export const clearKinWaitingEnvironment = (environmentId: EnvironmentId): Promise<void> =>
+  import("./kinWaiting").then((kin) => kin.kinWaiting.clearEnvironment(environmentId));
+
 /** Drops a removed environment's Kin device cache, from storage and from memory. */
 export const clearKinCacheEnvironment = (environmentId: EnvironmentId): Promise<void> =>
   import("./kinClient").then((kin) => kin.forgetKinCache(environmentId));

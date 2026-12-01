@@ -48,6 +48,7 @@ import { KinPinSwitch } from "./KinPinSwitch";
 import { useKinWorkingAgents } from "./useKinHost";
 import { announceKinClearKept, useKinClearPreview } from "./useKinClearPreview";
 import { useNowMinuteMs } from "./useKinClock";
+import { kinWaiting } from "./kinWaiting";
 
 function Section(props: { readonly title: string; readonly children: React.ReactNode }) {
   return (
@@ -123,6 +124,7 @@ export function KinLeadSheet(props: {
       return setClearState("failed");
     }
     setClearState("idle");
+    void kinWaiting.clearChat(environmentId, props.chatId);
     // The chat behind the sheet is empty; only files a doc kept need saying.
     announceKinClearKept(result.value.keptFiles);
     props.onOpenChange(false);

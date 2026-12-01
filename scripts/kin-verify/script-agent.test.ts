@@ -59,14 +59,16 @@ it("the scripted agent takes the pictures Kin sends every provider, and answers 
   assert.deepStrictEqual(turn.result, { stopReason: "end_turn" });
 });
 
-it("uses the brief fixture once for a pulse check-in, not an ordinary pulse, and runs no chat script in either", async () => {
+it("runs a check-in fixture only for its manual fire and does not replay old chat scripts", async () => {
   using agent = session();
   const { result } = await agent.request("session/new", { cwd: process.cwd(), mcpServers: [] });
   const { sessionId } = result as { sessionId: string };
-  const brief = NodePath.join(agent.dir, "checkin-reply.md");
-  NodeFS.writeFileSync(brief, "Review the Orbit Dental invoice.\n\n## Money\nIt's overdue.");
-  // The owner's scripted message, which a pulse quotes as chat history.
-  NodeFS.mkdirSync(NodePath.join(agent.dir, "turns"));
+  const turns = NodePath.join(agent.dir, "turns");
+  const brief = NodePath.join(turns, "checkin-morning.json");
+  NodeFS.mkdirSync(turns);
+  NodeFS.writeFileSync(brief, '{"reply":"Review the Orbit Dental invoice."}');
+  // A trigger quotes the owner's earlier scripted message.
+
   NodeFS.writeFileSync(NodePath.join(agent.dir, "turns", "seed1234.json"), '{"reply":"Wrote it."}');
   const base = { event: "pulse-a", type: "pulse", factKeys: [] };
   const turn = (event: object) =>
@@ -79,13 +81,17 @@ it("uses the brief fixture once for a pulse check-in, not an ordinary pulse, and
         },
       ],
     });
+  const checkIn = { scheduleId: "checkin-morning", title: "Morning", what: "Review." };
   await turn(base);
+  await turn({ ...base, checkIn: { ...checkIn, slot: "automatic" } });
+  await turn({ ...base, checkIn: { ...checkIn, scheduleId: "checkin-other", slot: "one:manual" } });
   assert.isTrue(NodeFS.existsSync(brief));
-  await turn({
-    ...base,
-    checkIn: { scheduleId: "checkin-morning", title: "Morning", what: "Review.", slot: "now" },
-  });
+  await turn({ ...base, checkIn: { ...checkIn, slot: "two:manual" } });
   assert.isFalse(NodeFS.existsSync(brief));
-  await turn(base);
-  assert.isFalse(NodeFS.existsSync(NodePath.join(agent.dir, "turns", "seed1234.prompt.txt")));
+  const resultPath = NodePath.join(turns, "checkin-morning.result.json");
+  assert.deepStrictEqual(JSON.parse(NodeFS.readFileSync(resultPath, "utf8")), { results: [] });
+  NodeFS.rmSync(resultPath);
+  await turn({ ...base, checkIn: { ...checkIn, slot: "three:manual" } });
+  assert.isFalse(NodeFS.existsSync(resultPath));
+  assert.isFalse(NodeFS.existsSync(NodePath.join(turns, "seed1234.prompt.txt")));
 });

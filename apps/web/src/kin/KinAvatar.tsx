@@ -6,10 +6,11 @@ import {
 } from "@t3tools/client-runtime/kin/kinFaces";
 import type { KinAvatarView } from "@t3tools/client-runtime/kin/kinScreenState";
 
-import { KinAgentFace, type KinFace } from "./KinAgentFace";
+import { KinAgentFace, KinFittedBlobatar, type KinFace } from "./KinAgentFace";
 import { useKinPersonFace } from "./kinPictures";
 
-const PIXELS = { lg: 72, md: 32, sm: 24, xs: 16 } as const;
+// `header` is `md` beside a chat's title, matching its icon buttons; a pebble there fills its box.
+const PIXELS = { lg: 72, header: 32, md: 32, sm: 24, xs: 16 } as const;
 
 /**
  * Who a chat is with. A person is the picture they chose, else their initials; an agent or a
@@ -17,8 +18,8 @@ const PIXELS = { lg: 72, md: 32, sm: 24, xs: 16 } as const;
  */
 export function KinAvatar(props: {
   readonly avatar: KinAvatarView;
-  /** `sm` sits in a header beside the chat's title; `xs` leads an author line; `lg` heads a profile. */
-  readonly size?: "lg" | "md" | "sm" | "xs";
+  /** `header` sits beside a chat's title; `xs` leads an author line; `lg` heads a profile. */
+  readonly size?: keyof typeof PIXELS;
   /** An agent's state on an open chat; without it the face is still, as in every list. */
   readonly face?: KinFace | undefined;
 }) {
@@ -30,6 +31,8 @@ export function KinAvatar(props: {
         <KinPersonAvatar avatar={avatar} size={size} />
       ) : avatar.kind === "agent" && props.face !== undefined ? (
         <KinAgentFace seed={avatar.seed} size={size} face={props.face} />
+      ) : props.size === "header" ? (
+        <KinFittedBlobatar seed={avatar.seed} size={size} />
       ) : (
         <Blobatar name={avatar.seed} size={size} alt="" draggable={false} />
       )}

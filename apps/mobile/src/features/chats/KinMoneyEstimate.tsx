@@ -13,6 +13,7 @@ import {
   type KinRates,
 } from "@t3tools/client-runtime/kin/kinCurrency";
 import { kinListSend } from "@t3tools/client-runtime/kin/kinLists";
+import { kinRatesLine } from "@t3tools/client-runtime/kin/kinMoneyHome";
 import {
   EnvironmentId,
   KinOrgId,
@@ -231,10 +232,20 @@ function KinRatesForm(
           {saved}
         </Text>
       )}
-      <ListSection title={`${KIN_CURRENCY.homeCurrency}: ${kinCurrencyName(profile.homeCurrency)}`}>
+      <ListSection
+        title={`${KIN_CURRENCY.reference} · ${kinCurrencyName(profile.homeCurrency)}`}
+        footer={profile.autoRates ? KIN_CURRENCY.referenceDetail : undefined}
+      >
+        <Text textRole="body" className="bg-grouped-card px-4 py-3 text-foreground-muted">
+          {kinRatesLine(profile, opened, zone)}
+        </Text>
+      </ListSection>
+      <ListSection title={KIN_CURRENCY.ownRates}>
         {profile.rates.length === 0 ? (
-          <Text textRole="body" className="px-4 py-3 text-foreground-muted">
-            {KIN_CURRENCY.noRates}
+          <Text textRole="body" className="bg-grouped-card px-4 py-3 text-foreground-muted">
+            {(profile.referenceRates ?? []).length > 0
+              ? KIN_CURRENCY.noOwnRates
+              : KIN_CURRENCY.noRates}
           </Text>
         ) : (
           profile.rates.map((rate) => (
@@ -269,7 +280,7 @@ function KinRatesForm(
         )}
       </ListSection>
       {canEdit ? (
-        <ListSection title={KIN_CURRENCY.setRate}>
+        <ListSection title={KIN_CURRENCY.setOwn}>
           <KinWorkTextField
             label="Currency"
             value={draft.currency}
@@ -306,6 +317,23 @@ function KinRatesForm(
           onPress={() => void send(draft, false)}
         />
       ) : null}
+      {(profile.referenceRates ?? []).length === 0 ? null : (
+        <ListSection title={KIN_CURRENCY.referenceAll}>
+          {(profile.referenceRates ?? []).map((rate) => (
+            <View
+              key={rate.currency}
+              className="min-h-11 justify-center gap-0.5 bg-grouped-card px-4 py-2"
+            >
+              <Text textRole="body" className="text-foreground">
+                {kinCurrencyName(rate.currency)}
+              </Text>
+              <Text textRole="footnote" className="tabular-nums text-foreground-muted">
+                {kinRateLine({ ...rate, asOf: rate.day }, profile.homeCurrency)}
+              </Text>
+            </View>
+          ))}
+        </ListSection>
+      )}
     </>
   );
 }

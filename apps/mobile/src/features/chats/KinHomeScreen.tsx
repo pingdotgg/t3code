@@ -22,6 +22,7 @@ import {
   type KinDockTab,
 } from "@t3tools/client-runtime/kin/kinJoin";
 import { KinListId, type SessionGrantInput } from "@t3tools/contracts";
+import { KIN_APP_COPY } from "@t3tools/client-runtime/kin/kinAppCopy";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { Activity, useEffect, useState } from "react";
@@ -32,6 +33,7 @@ import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction } from "../../components/ui/AppBar.types";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { Notice } from "../../components/ui/Notice";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { environmentCatalog } from "../../connection/catalog";
@@ -63,7 +65,11 @@ const noSessionAtom = Atom.make(null);
  * Kin as the whole app: Chats, then each place of Work as a tab of the dock the coding workspace
  * uses, with Settings a button on Chats. A teammate, who can't read Work, gets Chats alone.
  */
-export function KinHomeScreen() {
+export function KinHomeScreen(props: {
+  /** The host predates the phone app requirement: one line says so, and nothing is held. */
+  readonly hostOlder?: boolean;
+}) {
+  const hostOlder = props.hostOlder === true;
   const host = useKinHost();
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const session = useAtomValue(
@@ -84,9 +90,11 @@ export function KinHomeScreen() {
     session !== null &&
     kinDockTabs(session, true, { money: false, clients: false, docs: false }).length === 1;
   if (workTarget === null || chatsOnly) {
-    return <KinHomeTabs tabs={["chats"]} known={chatsOnly} workTarget={null} />;
+    return (
+      <KinHomeTabs tabs={["chats"]} known={chatsOnly} workTarget={null} hostOlder={hostOlder} />
+    );
   }
-  return <KinHomeWithWork session={session} workTarget={workTarget} />;
+  return <KinHomeWithWork session={session} workTarget={workTarget} hostOlder={hostOlder} />;
 }
 
 /**
@@ -96,6 +104,7 @@ export function KinHomeScreen() {
 function KinHomeWithWork(props: {
   readonly session: SessionGrantInput | null;
   readonly workTarget: KinWorkTarget;
+  readonly hostOlder: boolean;
 }) {
   const { environmentId } = props.workTarget;
   const places = useAtomValue(kinPlacesAtom(props.workTarget));
@@ -135,7 +144,13 @@ function KinHomeWithWork(props: {
     ...(kinSectionRenamed(shell) ? [["clients", kinSectionName(shell, "clients")]] : []),
   ]);
   return (
-    <KinHomeTabs tabs={tabs} titles={titles} known={dock.known} workTarget={props.workTarget} />
+    <KinHomeTabs
+      tabs={tabs}
+      titles={titles}
+      known={dock.known}
+      workTarget={props.workTarget}
+      hostOlder={props.hostOlder}
+    />
   );
 }
 
@@ -149,6 +164,7 @@ function KinHomeTabs(props: {
   /** The host has said which places these are; a cached or not-yet-known dock moves nobody. */
   readonly known: boolean;
   readonly workTarget: KinWorkTarget | null;
+  readonly hostOlder: boolean;
 }) {
   const navigation = useNavigation();
   const { tabs, workTarget } = props;
@@ -173,6 +189,7 @@ function KinHomeTabs(props: {
   }, [leave]);
   const docked = tabs.length > 1;
   const bottomClearance = docked ? kinDockClearance(insets.bottom) : 0;
+  const [hostOlderDismissed, setHostOlderDismissed] = useState(false);
   const unread = useKinUnreadBadge();
   const select = (next: KinDockTab) => appAtomRegistry.set(kinHomeTabAtom, { tab: next });
   const settings: AppBarAction = {
@@ -232,6 +249,20 @@ function KinHomeTabs(props: {
           </Activity>
         ))}
       </KinTabContext>
+      {props.hostOlder && !hostOlderDismissed ? (
+        <View
+          pointerEvents="box-none"
+          className="absolute inset-x-4"
+          style={{ bottom: (docked ? bottomClearance : insets.bottom) + 12 }}
+        >
+          <Notice
+            floating
+            icon="info.circle"
+            message={KIN_APP_COPY.hostOlder}
+            onDismiss={() => setHostOlderDismissed(true)}
+          />
+        </View>
+      ) : null}
       {!docked ? null : workTarget === null ? (
         <KinDock
           tabs={tabs}

@@ -403,6 +403,8 @@ it.effect(
         [homeWake, claimed[0]!.eventId],
         [KinWakeupId.make("after-receipt"), queued!.eventId],
       ] as const) {
+        // Both the answer and its passive receipt must be accepted by MemoryWriter.session.
+        assert.match(event, /^[a-zA-Z0-9_-]+$/);
         assert.strictEqual(yield* storedStamp(orgId, event), stamp);
         const turn = { orgId, wakeupId: id };
         yield* inheritAskPrivacy(turn, [event]);
@@ -1144,5 +1146,50 @@ it.effect(
         yield* sql`SELECT state FROM kin_deferral_runs WHERE org_id = ${orgId} AND item_id = ${itemId}`,
         [{ state: "heads_up" }],
       );
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "an ended owners' ask is only a receipt to a co-owner outside its chat: who answered and when, never the words",
+  () =>
+    Effect.gen(function* () {
+      const { chat, open, asks } = yield* seed();
+      const teammate = yield* chat.createDirect(zoya, { orgId, agentId });
+      const asked = yield* open({
+        to: { level: "owner" },
+        askerChatId: teammate.chatId,
+        options: [{ label: "Record payment" }, { label: "Send a note" }],
+        plans: [{ plan: payment, label: "Record payment", line: "Record this receipt" }],
+        blocks: {
+          v: 1,
+          show: [],
+          ask: [{ type: "words", id: "words", label: "Note", fallback: "Note" }],
+          buttons: [
+            { id: "option-1", label: "Record payment", does: { action: "money.record_payment" } },
+            { id: "option-2", label: "Send a note", does: "submit" },
+          ],
+        },
+      });
+      // Meera, a co-owner not in Rhea's chat, may see the open card.
+      const { widget } = yield* asks.read(asked.askId, [meera]);
+      assert.isNull(widget.closedAt);
+      const note = "Hold it: Juniper owes us for March too.";
+      yield* chat.act([rhea], {
+        ...tap(widget),
+        actionId: KIN_ASK_SUBMIT_ACTION,
+        value: { button: "option-2", words: note },
+      });
+      assert.strictEqual(
+        decode((yield* asks.read(asked.askId, [rhea])).widget.state).answerWords,
+        note,
+      );
+      const seen = yield* asks.read(asked.askId, [meera]);
+      const state = decode(seen.widget.state);
+      assert.isNotNull(seen.widget.closedAt);
+      assert.notInclude(JSON.stringify(seen.widget.state), "Juniper owes us");
+      assert.isUndefined(state.answerWords);
+      assert.isNull(state.answer);
+      assert.deepStrictEqual(state.decidedBy, { personId: rhea.personId, name: "Rhea" });
+      assert.deepStrictEqual(state.outcome, { title: "Answered", text: "Rhea answered it." });
     }).pipe(Effect.provide(layer)),
 );
