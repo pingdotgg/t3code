@@ -200,6 +200,11 @@ export interface IssueTrackerApi {
     input: IssueTarget,
   ) => Effect.Effect<ReadonlyArray<TrackerAttachmentFile>, IssueTrackerError>;
 
+  /** Returns a verified absolute path to one of the issue's regular attachment files. */
+  readonly attachmentPath?: (
+    input: IssueTarget & { readonly name: string },
+  ) => Effect.Effect<string, IssueTrackerError>;
+
   /**
    * Moves the issue to the state `getIssue` listed under that name, and refuses any other: the
    * name comes from a client, so the tracker is what proves it.

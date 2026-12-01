@@ -770,6 +770,29 @@ export const make = Effect.fn("NotesIssueTracker.make")(function* (
       const files = yield* readAttachmentFiles("listAttachments", root, key);
       return files.map((file) => ({ ...file, mimeType: mimeTypeOf(file.name) }));
     }),
+
+    attachmentPath: Effect.fn("NotesIssueTracker.attachmentPath")(function* ({ key, name }) {
+      const operation = "attachmentPath";
+      yield* requireKey(operation, key);
+      if (name.includes("..") || cleanAttachmentName(name) !== name || isStrayFileName(name)) {
+        return yield* fail(
+          operation,
+          "failed",
+          "An attachment must be named by its plain file name.",
+        );
+      }
+      const root = yield* folderFor(operation);
+      const folder = yield* realSubfolder(root, ATTACHMENTS_FOLDER, key).pipe(failedOn(operation));
+      if (folder === null) {
+        return yield* fail(operation, "failed", "The note's attachment folder is a link.");
+      }
+      const file = path.join(folder, name);
+      const info = yield* fs.lstat(file).pipe(failedOn(operation));
+      if (info.type !== "File") {
+        return yield* fail(operation, "failed", "Only regular attachment files can be read.");
+      }
+      return file;
+    }),
   };
   return api;
 });

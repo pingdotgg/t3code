@@ -281,6 +281,7 @@ export class IssueService extends Context.Service<
   {
     readonly list: (input: IssueListInput) => Effect.Effect<IssueListResult, IssueError>;
     readonly detail: (input: IssueDetailInput) => Effect.Effect<IssueDetail, IssueError>;
+    readonly attachmentFile: (ref: IssueRef, name: string) => Effect.Effect<string, IssueError>;
     readonly linkMetadata: (input: IssueRef) => Effect.Effect<TrackerIssueLink, IssueError>;
     readonly comments: (
       input: IssueCommentsPageInput,
@@ -786,6 +787,26 @@ const make = Effect.gen(function* () {
         );
       }),
     );
+
+  const attachmentFile: IssueService["Service"]["attachmentFile"] = Effect.fn(
+    "IssueService.attachmentFile",
+  )(function* (ref, name) {
+    const project = yield* requireProject(ref);
+    const { attachmentPath } = project.api;
+    if (attachmentPath === undefined || project.api.capabilities.attachments !== true) {
+      return yield* unsupported("attachmentFile", "attachment reads");
+    }
+    const target = {
+      cwd: project.project.workspaceRoot,
+      host: project.host,
+      scope: project.scope,
+      key: ref.key,
+    };
+    yield* project.api.getIssue(target).pipe(Effect.mapError(toIssueError("attachmentFile")));
+    return yield* attachmentPath({ ...target, name }).pipe(
+      Effect.mapError(toIssueError("attachmentFile")),
+    );
+  });
 
   const linkMetadata: IssueService["Service"]["linkMetadata"] = (input) =>
     requireProject(input).pipe(
@@ -1361,6 +1382,7 @@ const make = Effect.gen(function* () {
   return IssueService.of({
     list,
     detail: traced("detail", detail),
+    attachmentFile,
     linkMetadata: traced("linkMetadata", linkMetadata),
     comments: traced("comments", comments),
     templates: traced("templates", templates),

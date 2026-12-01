@@ -6,6 +6,7 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
 } from "./chatAttachment.ts";
+import { IssueRef } from "./issue.ts";
 import { ProjectFaviconPath } from "./project.ts";
 import { ToolActivityNativeAppReference } from "./providerRuntime.ts";
 import { EnvironmentThemeId } from "./server.ts";
@@ -50,6 +51,13 @@ export const AssetResource = Schema.Union([
     /** Defaults to download; viewers may request inline after checking the type is safe. */
     disposition: Schema.optionalKey(Schema.Literals(["inline", "attachment"])),
     renderIntent: Schema.optionalKey(Schema.Literal("mcp-app")),
+  }),
+  Schema.TaggedStruct("issue-attachment", {
+    ...IssueRef.fields,
+    host: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
+    scope: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+    key: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+    name: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
   }),
   Schema.TaggedStruct("tool-output-image", {
     threadId: ThreadId,
