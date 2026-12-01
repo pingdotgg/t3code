@@ -45,6 +45,15 @@ export function updateButtonLabel(link: string): string {
   return STORE_LABELS[host] ?? "Get the update";
 }
 
+/** The host only sets `https` links; anything else in an answer gets no button. */
+function httpsLink(link: string | null): KinAppScreen | null {
+  if (link === null || !URL.canParse(link)) return null;
+  const url = new URL(link);
+  return url.protocol === "https:"
+    ? { _tag: "store", link: url.href, label: updateButtonLabel(url.href) }
+    : null;
+}
+
 /** Where this launch's over-the-air step is: not in this build, under way, or over. */
 export type KinOverTheAir = "unavailable" | "running" | "finished";
 
@@ -72,8 +81,6 @@ export function kinAppScreen(input: {
       return { _tag: "home", hostOlder: false };
     case "updateNeeded":
       if (overTheAir === "running") return { _tag: "updating" };
-      return gate.link === null
-        ? { _tag: "noLink" }
-        : { _tag: "store", link: gate.link, label: updateButtonLabel(gate.link) };
+      return httpsLink(gate.link) ?? { _tag: "noLink" };
   }
 }

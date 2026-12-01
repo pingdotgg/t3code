@@ -95,6 +95,27 @@ describe("kinAppScreen", () => {
       { _tag: "store", link: testflight, label: "Open TestFlight" },
     ],
     ["too old, no link given", "connected", needed(null), "finished", { _tag: "noLink" }],
+    [
+      "too old, a mailto link",
+      "connected",
+      needed("mailto:it@example.com"),
+      "finished",
+      { _tag: "noLink" },
+    ],
+    [
+      "too old, a plain http link",
+      "connected",
+      needed("http://testflight.apple.com/join/EXAMPLE"),
+      "finished",
+      { _tag: "noLink" },
+    ],
+    [
+      "too old, a link that is no address",
+      "connected",
+      needed("testflight"),
+      "finished",
+      { _tag: "noLink" },
+    ],
   ])("%s", (_, link, gate, overTheAir, screen) => {
     expect(kinAppScreen({ link, gate, overTheAir })).toEqual(screen);
   });
