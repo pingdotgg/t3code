@@ -1059,6 +1059,8 @@ const HOLDS_SOMEONE: Record<string, string> = {
   kin_events: "agent_id held_by",
   // Who made a change to a file stays its record, so Activity and Undo stay true after they leave.
   kin_file_changes: "actor_id for_person_id",
+  // A widening plan is its asker's alone and lasts minutes: once they leave, none can be tapped.
+  kin_file_plans: "person_id",
   kin_files: "changed_by_id trashed_by_id",
   kin_floor_grants: "agent_id",
   kin_floor_notices: "agent_id",
