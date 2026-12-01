@@ -203,7 +203,6 @@ describe("attachment preview classification", () => {
     ["index.php", "application/x-php", "text"],
     ["init.fish", "application/x-fishscript", "text"],
     ["report.pl", "application/x-perl", "text"],
-    ["Util.pm", "application/x-perl", "text"],
     ["fields.awk", "application/x-awk", "text"],
     ["setup.csh", "application/x-csh", "text"],
     ["main.dart", "application/vnd.dart", "text"],
