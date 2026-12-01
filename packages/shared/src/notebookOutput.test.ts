@@ -30,6 +30,7 @@ it.each([
   ["A\u001b[31ḿ\u001b[K", "Á"],
   ["界界界\rABC\rX\u001b[KDone", "XDone"],
   ["界界界\rABC\rX\u001b[1K!", " !C 界"],
+  ["\uD83D\0\uDE00\u001b[2G\u001b[K!", "\uD83D!"],
   ["keep\u001b]0;\u009b2K\u0007end", "keepend"],
   ["keep\u001b\0]0;\u009b2K\u0007end\u001b[K", "keepend"],
   ["keep\u001b]0;\u001b[2K\u0007end", "    end"],
