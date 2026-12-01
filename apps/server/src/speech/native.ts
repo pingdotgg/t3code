@@ -260,14 +260,18 @@ function speechWorkerArgs(mode: "discover" | "model", moduleUrl?: string) {
 
 // A native library reports its failures on stderr. Read it through a pipe rather than inheriting
 // the server's stderr, which would make the server's own writes block, and keep a short tail.
+// The tail is the error's cause, never its message: native output stays out of messages.
 const STDERR_TAIL_CHARS = 2000;
-function keepStderrTail(stderr: NodeJS.ReadableStream | null): () => string {
+function keepStderrTail(stderr: NodeJS.ReadableStream | null): () => Error | undefined {
   let tail = "";
   stderr?.setEncoding("utf8");
   stderr?.on("data", (chunk: string) => {
     tail = (tail + chunk).slice(-STDERR_TAIL_CHARS);
   });
-  return () => (tail.trim() === "" ? "" : ` ${tail.trim()}`);
+  return () => {
+    const text = tail.trim();
+    return text === "" ? undefined : new Error(text);
+  };
 }
 
 export async function listNativeSpeechGpuDevices(moduleUrl?: string) {
@@ -307,7 +311,7 @@ export async function listNativeSpeechGpuDevices(moduleUrl?: string) {
     // "close" follows the last stderr chunk; "exit" can come first and drop the final diagnostics.
     child.once("close", (code) => {
       clearTimeout(timer);
-      reject(new Error(`Speech device discovery exited (${code}).${stderrTail()}`));
+      reject(new Error(`Speech device discovery exited (${code}).`, { cause: stderrTail() }));
     });
   });
 }
@@ -359,7 +363,7 @@ async function loadNativeSpeechModelOnce(
   const stderrTail = keepStderrTail(child.stderr);
   // "close" follows the last stderr chunk; "exit" can come first and drop the final diagnostics.
   child.on("close", (code, exitSignal) => {
-    fail(new Error(`Speech process exited (${exitSignal ?? code}).${stderrTail()}`));
+    fail(new Error(`Speech process exited (${exitSignal ?? code}).`, { cause: stderrTail() }));
     signal.removeEventListener("abort", stop);
     exited.resolve();
   });
