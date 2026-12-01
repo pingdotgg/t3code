@@ -11388,12 +11388,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                               { dispatched, released: releasedForSteer },
                             )
                             .pipe(
-                              // The turn ended before it took the steer, so it starts the next prompt.
+                              // The turn ended before it took the steer, so it starts the next
+                              // prompt, unless Stop or a later steer came first.
                               Effect.catchIf(
                                 (error) =>
                                   steerMeta !== undefined &&
                                   error._tag === "AcpRequestError" &&
-                                  error.code === -32600,
+                                  error.code === -32600 &&
+                                  !context.interrupted &&
+                                  !context.finalized &&
+                                  !superseded(),
                                 () =>
                                   runtime.prompt(
                                     { prompt: steerPrompt },
