@@ -51,7 +51,7 @@ const mocks = await vi.hoisted(async () => {
     editQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" | "Failure" }>>(),
     promoteQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" }>>(),
     promoteCommand: {},
-    cancelQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" }>>(),
+    cancelQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" | "Failure" }>>(),
     cancelCommand: {},
     // The projection's runs per thread, written by each test to stand in for the server.
     threadRuns: Atom.family((_key: string) =>
@@ -452,6 +452,24 @@ describe("useQueuedRunEdit", () => {
       environmentId: THREAD_A.environmentId,
       input: { threadId: THREAD_A.threadId, runId: RUN },
     });
+  });
+
+  it("warns when the original queued message could not be cancelled after moving to the stash", async () => {
+    const { hook } = setup();
+    mocks.cancelQueuedRun.mockResolvedValue({ _tag: "Failure" });
+    await using _screen = await render(view(THREAD_A, "queued", hook));
+    using toast = vi.spyOn(toastManager, "add");
+    await beginChangedEdit(hook);
+
+    await act(() => requireHook(hook).removeEditedRun());
+
+    expect(requireHook(hook).isEditing).toBe(false);
+    expect(toast).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        type: "warning",
+        title: "Could not cancel the original queued message",
+      }),
+    );
   });
 
   it("lets an edit move to the stash only when the stash can hold all of the message", async () => {
