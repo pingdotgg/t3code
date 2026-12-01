@@ -169,6 +169,16 @@ export function getReviewParsedDiffSourceCharacterCount(input: {
     : sourceCharacterCount;
 }
 
+/** Sheds memory: keeps only the most recently used diff, which an open review sheet shows. */
+export function trimReviewParsedDiffCache(): void {
+  const cache = appAtomRegistry.get(reviewParsedDiffCacheAtom);
+  for (const [key, entry] of cache.entries) {
+    if (cache.entries.size <= 1) break;
+    cache.entries.delete(key);
+    cache.sourceCharacterCount -= entry.sourceCharacterCount;
+  }
+}
+
 export function getCachedReviewParsedDiff(input: {
   readonly threadKey: string | null;
   readonly sectionId: string | null;

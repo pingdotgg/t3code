@@ -1193,3 +1193,40 @@ export function createEnvironmentRpcCommand<
     permissionAtom: permissions.permissionAtom,
   };
 }
+
+// Effect's registry keeps idle nodes in timer buckets with no public way to end them early.
+interface IdleNodeTimers {
+  readonly timeoutBuckets: Map<
+    number,
+    readonly [nodes: ReadonlySet<unknown>, handle: ReturnType<typeof setTimeout>]
+  >;
+  readonly sweepBucket: (bucket: number) => void;
+}
+
+const hasIdleNodeTimers = (
+  registry: AtomRegistry.AtomRegistry,
+): registry is AtomRegistry.AtomRegistry & IdleNodeTimers =>
+  "timeoutBuckets" in registry &&
+  registry.timeoutBuckets instanceof Map &&
+  "sweepBucket" in registry &&
+  typeof registry.sweepBucket === "function";
+
+/**
+ * Ends every idle atom now instead of when its idle TTL runs out: closed threads' resume
+ * snapshots, unmounted query caches and unwatched subscriptions. Mounted and keep-alive atoms
+ * stay. Mobile calls this to shed memory; the next read rebuilds an atom as after its TTL.
+ * Returns how many nodes left the registry.
+ */
+export function releaseIdleAtoms(registry: AtomRegistry.AtomRegistry): number {
+  if (!hasIdleNodeTimers(registry)) return 0;
+  const before = registry.getNodes().size;
+  // A swept child can leave its parent idle with time left on a longer TTL; sweep that too.
+  for (let pass = 0; pass < 8 && registry.timeoutBuckets.size > 0; pass++) {
+    for (const [bucket, [, handle]] of Array.from(registry.timeoutBuckets)) {
+      if (!registry.timeoutBuckets.has(bucket)) continue;
+      clearTimeout(handle);
+      registry.sweepBucket(bucket);
+    }
+  }
+  return before - registry.getNodes().size;
+}
