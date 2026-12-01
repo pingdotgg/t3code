@@ -48,10 +48,20 @@ export function bootstrapConnPanel(): void {
     });
   }
 
+  // On a cold mount CEF can invoke a tool before it delivers the owning thread.
+  let contextReceived: (() => void) | undefined;
+  const contextReady =
+    bridgeUrl && !ownerKey && window.location.pathname?.startsWith("/panels/api-addon/")
+      ? new Promise<void>((resolve) => {
+          contextReceived = resolve;
+        })
+      : undefined;
+
   // 2. Register window.__connPanel host API
   const api = {
     setContext(context: ConnPanelContext) {
       useApiPanelStore.getState().setContext(context);
+      contextReceived?.();
     },
     setTheme(theme: ConnPanelTheme) {
       applyTheme(theme);
@@ -59,7 +69,8 @@ export function bootstrapConnPanel(): void {
     setBridge(bridge: ConnPanelBridgeConfig) {
       useApiPanelStore.getState().setBridge(bridge);
     },
-    handleToolCall(tool: string, args: unknown) {
+    async handleToolCall(tool: string, args: unknown) {
+      if (contextReady) await contextReady;
       return handleToolCall(tool, args);
     },
   };
@@ -327,4 +338,42 @@ export async function handleToolCall(
     size: outcome.response.size,
     error: outcome.response.error,
   };
+}
+
+/** Sends the active owner's selected draft, read from the store at call time so a draft an
+ * agent just prepared is the one sent. Skips an empty URL and a draft already in flight. */
+export async function sendActiveDraft(): Promise<boolean> {
+  const state = useApiPanelStore.getState();
+  const bucket = state.byOwner[state.activeOwnerKey];
+  const draft = bucket?.tabs.find((tab) => tab.id === bucket.activeTabId) ?? bucket?.tabs[0];
+  if (!draft || draft.url.trim() === "") return false;
+  const previous = state.results[draft.id];
+  if (previous?.sending) return false;
+  state.setResult(draft.id, {
+    response: previous?.response ?? null,
+    sending: true,
+    via: previous?.via ?? null,
+  });
+  const outcome = await sendApiRequest(draft);
+  useApiPanelStore.getState().setResult(draft.id, {
+    response: outcome.response,
+    sending: false,
+    via: outcome.via,
+  });
+  return true;
+}
+
+/** The host's send shortcut (⌘↵ / Ctrl+↵), captured on `target` before any focused control,
+ * so a focused menu row (Delete, a method) never also acts on the keypress. A held key's
+ * repeats are swallowed. Returns the cleanup. */
+export function installSendShortcut(target: EventTarget, send: () => unknown): () => void {
+  const onKeyDown = (event: Event) => {
+    const key = event as KeyboardEvent;
+    if (key.key !== "Enter" || !(key.metaKey || key.ctrlKey) || key.isComposing) return;
+    key.preventDefault();
+    key.stopImmediatePropagation();
+    if (!key.repeat) void send();
+  };
+  target.addEventListener("keydown", onKeyDown, true);
+  return () => target.removeEventListener("keydown", onKeyDown, true);
 }

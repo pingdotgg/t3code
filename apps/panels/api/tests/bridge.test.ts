@@ -170,4 +170,22 @@ describe("window.__connPanel.handleToolCall", () => {
       method: "GET",
     });
   });
+  test("a cold embedded tool prepares the first host owner's visible draft", async () => {
+    (globalThis as { window?: unknown }).window = {
+      location: {
+        pathname: "/panels/api-addon/dist/index.html",
+        search: "?bridge=http://127.0.0.1:41234",
+      },
+    };
+    bootstrapConnPanel();
+    const host = window.__connPanel!;
+    const url = "https://example.test/items";
+    const pending = host.handleToolCall("api_request", { url, send: false });
+    host.setContext({ ownerKey: "env:thread" });
+    await pending;
+    const state = useApiPanelStore.getState();
+    const owner = state.byOwner[state.activeOwnerKey];
+    expect(owner.tabs.find((tab) => tab.id === owner.activeTabId)?.url).toBe(url);
+    expect(state.byOwner[DEFAULT_OWNER_KEY].tabs[0]?.url).toBe("");
+  });
 });

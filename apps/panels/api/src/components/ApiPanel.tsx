@@ -1,19 +1,10 @@
-import {
-  ChevronDown,
-  Copy,
-  Loader2,
-  Plus,
-  SendHorizontal,
-  ShieldCheck,
-  Trash2,
-  X,
-} from "lucide-react";
-import type { FormEvent } from "react";
+import { useEffect, useState } from "react";
 
-import { sendApiRequest } from "@/bridge";
-import { ApiRequestEditor } from "@/components/ApiRequestEditor";
+import { installSendShortcut, sendActiveDraft } from "@/bridge";
+import { IconButton } from "@/components/chrome";
+import { Icon } from "@/components/Icon";
+import { ApiRequestEditor, type EditorTab } from "@/components/ApiRequestEditor";
 import { ApiResponseView } from "@/components/ApiResponseView";
-import { Button } from "@/components/ui/button";
 import {
   Menu,
   MenuItem,
@@ -23,47 +14,22 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "@/components/ui/menu";
-import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { apiRequestLabel, cn, methodColorClass } from "@/lib/utils";
+import { Tooltip, TOOLTIP_DELAY_MS, TooltipProvider } from "@/components/ui/tooltip";
+import { apiRequestLabel } from "@/lib/utils";
 import { useApiPanelStore } from "@/store/apiStore";
 import { API_METHODS, type ApiRequestDraft } from "@/types";
 
-function MethodMenu({ method, onChange }: { method: string; onChange: (method: string) => void }) {
-  return (
-    <Menu>
-      <MenuTrigger
-        render={
-          <button
-            type="button"
-            aria-label="Request method"
-            className="flex h-full cursor-pointer items-center gap-1 rounded-s-[var(--control-radius)] px-2.5 font-mono text-xs font-semibold outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-1 focus-visible:ring-ring"
-          />
-        }
-      >
-        <span className={methodColorClass(method)}>{method}</span>
-        <ChevronDown className="size-3 text-muted-foreground" />
-      </MenuTrigger>
-      <MenuPopup align="start" sideOffset={6} className="min-w-[128px]">
-        <MenuRadioGroup value={method} onValueChange={(value) => onChange(String(value))}>
-          {API_METHODS.map((candidate) => (
-            <MenuRadioItem key={candidate} value={candidate}>
-              <span className={cn("font-mono text-xs font-semibold", methodColorClass(candidate))}>
-                {candidate}
-              </span>
-            </MenuRadioItem>
-          ))}
-        </MenuRadioGroup>
-      </MenuPopup>
-    </Menu>
-  );
-}
+// Layout and behavior follow the native panel, `apps/conn-gpui/crates/conn-panel-api/src/lib.rs`.
 
 export function ApiPanel() {
-  const activeOwnerKey = useApiPanelStore((state) => state.activeOwnerKey);
+  const [editorTab, setEditorTab] = useState<EditorTab>("headers");
+  useEffect(() => installSendShortcut(window, sendActiveDraft), []);
   const bridge = useApiPanelStore((state) => state.bridge);
+  const activeOwnerKey = useApiPanelStore((state) => state.activeOwnerKey);
   const bucket = useApiPanelStore((state) => state.byOwner[state.activeOwnerKey]);
-  const tabs = bucket?.tabs ?? [];
-  const selected = tabs.find((tab) => tab.id === bucket?.activeTabId) ?? tabs[0] ?? null;
+  const requests = bucket?.tabs ?? [];
+  const selected =
+    requests.find((request) => request.id === bucket?.activeTabId) ?? requests[0] ?? null;
   const result = useApiPanelStore((state) => (selected ? state.results[selected.id] : undefined));
 
   const addTab = useApiPanelStore((state) => state.addTab);
@@ -73,203 +39,124 @@ export function ApiPanel() {
   const updateTab = useApiPanelStore((state) => state.updateTab);
   const updateUrl = useApiPanelStore((state) => state.updateUrl);
   const updateParams = useApiPanelStore((state) => state.updateParams);
-  const setResult = useApiPanelStore((state) => state.setResult);
 
   if (!selected) return null;
 
   const sending = result?.sending ?? false;
+  const canSend = selected.url.trim() !== "";
 
   const patchSelected = (patch: Partial<ApiRequestDraft>) => {
     updateTab(activeOwnerKey, selected.id, patch);
   };
 
-  const handleSend = async (event?: FormEvent) => {
-    event?.preventDefault();
-    if (sending || selected.url.trim() === "") return;
-    const targetTabId = selected.id;
-    setResult(targetTabId, {
-      response: result?.response ?? null,
-      sending: true,
-      via: result?.via ?? null,
-    });
-    const outcome = await sendApiRequest(selected);
-    setResult(targetTabId, {
-      response: outcome.response,
-      sending: false,
-      via: outcome.via,
-    });
+  const handleSend = () => {
+    if (!sending && canSend) void sendActiveDraft();
   };
 
   return (
-    <TooltipProvider delay={300}>
-      <div
-        className="flex h-full min-h-0 flex-col bg-background text-foreground"
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-            event.preventDefault();
-            void handleSend();
-          }
-        }}
-      >
-        {/* Multi-request tab strip (per thread/owner) */}
-        <div className="flex h-8 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-shell-divider px-1.5">
-          {tabs.map((tab) => {
-            const active = tab.id === selected.id;
-            return (
-              <div
-                key={tab.id}
-                className={cn(
-                  "group flex h-6 max-w-[180px] shrink-0 items-center gap-1.5 rounded-[var(--control-radius)] ps-2 pe-1 text-xs transition-colors",
-                  active
-                    ? "bg-secondary text-foreground"
-                    : "text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground",
-                )}
-              >
-                <button
-                  type="button"
-                  onClick={() => selectTab(activeOwnerKey, tab.id)}
-                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left outline-none"
-                >
-                  <span
-                    className={cn(
-                      "shrink-0 font-mono text-[10px] font-semibold",
-                      methodColorClass(tab.method),
-                    )}
-                  >
-                    {tab.method}
-                  </span>
-                  <span className="truncate">{apiRequestLabel(tab)}</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label="Close request tab"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    closeTab(activeOwnerKey, tab.id);
-                  }}
-                  className={cn(
-                    "flex size-4 shrink-0 cursor-pointer items-center justify-center rounded transition-opacity hover:bg-foreground/10",
-                    active ? "opacity-65 hover:opacity-100" : "opacity-0 group-hover:opacity-75",
-                  )}
-                >
-                  <X className="size-2.5" />
-                </button>
-              </div>
-            );
-          })}
-
-          <Tooltip>
-            <TooltipTrigger
+    <TooltipProvider delay={TOOLTIP_DELAY_MS}>
+      <div className="flex h-full min-h-0 flex-col bg-background text-ui text-foreground">
+        {/* `render_toolbar`: toolbar_row with p-2 gap-1.5. */}
+        <div className="flex w-full shrink-0 items-center gap-1.5 border-b border-shell-divider p-2">
+          <Menu>
+            <Tooltip
+              label="Saved requests"
               render={
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label="New request tab"
-                  onClick={() => addTab(activeOwnerKey)}
-                />
+                <MenuTrigger render={<IconButton icon="list" label="Saved requests" toolbar />} />
               }
-            >
-              <Plus />
-            </TooltipTrigger>
-            <TooltipPopup>New request tab</TooltipPopup>
-          </Tooltip>
-
-          <div className="ms-auto flex shrink-0 items-center gap-1 ps-2">
-            <Menu>
-              <MenuTrigger
-                render={
-                  <Button variant="ghost" size="xs" aria-label="Tab actions">
-                    <span className="text-[11px] text-muted-foreground">Actions</span>
-                    <ChevronDown className="size-3" />
-                  </Button>
-                }
-              />
-              <MenuPopup align="end">
-                <MenuItem onClick={() => addTab(activeOwnerKey)}>
-                  <Plus className="size-3.5" />
-                  New request
+            />
+            <MenuPopup>
+              {requests.map((request) => (
+                <MenuItem
+                  key={request.id}
+                  checked={request.id === selected.id}
+                  onClick={() => selectTab(activeOwnerKey, request.id)}
+                >
+                  {apiRequestLabel(request)}
                 </MenuItem>
-                <MenuItem onClick={() => duplicateTab(activeOwnerKey, selected.id)}>
-                  <Copy className="size-3.5" />
-                  Duplicate tab
-                </MenuItem>
-                <MenuSeparator />
-                <MenuItem onClick={() => closeTab(activeOwnerKey, selected.id)}>
-                  <Trash2 className="size-3.5" />
-                  Close tab
-                </MenuItem>
-              </MenuPopup>
-            </Menu>
+              ))}
+              <MenuSeparator />
+              <MenuItem onClick={() => addTab(activeOwnerKey)}>New request</MenuItem>
+              <MenuItem onClick={() => duplicateTab(activeOwnerKey, selected.id)}>
+                Duplicate
+              </MenuItem>
+              <MenuItem onClick={() => closeTab(activeOwnerKey, selected.id)}>Delete</MenuItem>
+              <MenuSeparator />
+              <MenuItem onClick={() => setEditorTab("params")}>Query parameters</MenuItem>
+              <MenuItem onClick={() => setEditorTab("auth")}>Authentication</MenuItem>
+            </MenuPopup>
+          </Menu>
 
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <span
-                    className={cn(
-                      "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px]",
-                      bridge ? "text-success-foreground" : "text-muted-foreground",
-                    )}
-                  />
-                }
-              >
-                <ShieldCheck className="size-3" />
-                <span className="hidden sm:inline">{bridge ? "Bridge" : "Browser"}</span>
-              </TooltipTrigger>
-              <TooltipPopup>
-                {bridge
-                  ? `Connected to Conn Rust bridge (${bridge.url})`
-                  : "Standalone mode — using browser fetch() (CORS applies)"}
-              </TooltipPopup>
-            </Tooltip>
-          </div>
-        </div>
-
-        {/* URL & Send bar */}
-        <form
-          onSubmit={(event) => void handleSend(event)}
-          className="flex shrink-0 items-center gap-2 border-b border-shell-divider px-2.5 py-2"
-        >
-          <div className="flex h-8 min-w-0 flex-1 items-center rounded-[var(--control-radius)] border border-border bg-shell-field focus-within:border-ring">
-            <MethodMenu method={selected.method} onChange={(method) => patchSelected({ method })} />
-            <span className="h-4 w-px shrink-0 bg-shell-divider" />
+          {/* `chrome::soft_input_group` holding the method menu and the URL. */}
+          <div className="flex h-8 min-w-0 flex-1 items-center rounded-full border border-shell-divider-header bg-shell-field hover:bg-shell-control">
+            <div className="ps-[3px]">
+              <Menu>
+                <MenuTrigger
+                  aria-label="HTTP method"
+                  className="flex h-6 cursor-pointer items-center gap-1 rounded-full ps-2 pe-1 text-xs text-foreground outline-none hover:bg-shell-highlight focus-visible:ring-1 focus-visible:ring-ring aria-expanded:bg-shell-highlight"
+                >
+                  <span className="font-mono font-semibold">{selected.method}</span>
+                  <Icon name="chevron-down" size={11} className="text-muted-foreground" />
+                </MenuTrigger>
+                <MenuPopup>
+                  <MenuRadioGroup
+                    value={selected.method}
+                    onValueChange={(method) => patchSelected({ method: String(method) })}
+                  >
+                    {API_METHODS.map((method) => (
+                      <MenuRadioItem key={method} value={method} className="font-mono">
+                        {method}
+                      </MenuRadioItem>
+                    ))}
+                  </MenuRadioGroup>
+                </MenuPopup>
+              </Menu>
+            </div>
             <input
               value={selected.url}
               onChange={(event) => updateUrl(activeOwnerKey, selected.id, event.target.value)}
+              onKeyDown={(event) => {
+                if (
+                  event.key === "Enter" &&
+                  !event.metaKey &&
+                  !event.ctrlKey &&
+                  !event.nativeEvent.isComposing
+                ) {
+                  event.preventDefault();
+                  handleSend();
+                }
+              }}
               placeholder="https://app.test/api/users"
               aria-label="Request URL"
               spellCheck={false}
-              className="h-full min-w-0 flex-1 bg-transparent px-2.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/65"
+              autoComplete="off"
+              className="h-full min-w-0 flex-1 bg-transparent ps-[14px] pe-3 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground"
             />
           </div>
 
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="submit"
-                  variant="default"
-                  size="default"
-                  aria-label="Send request"
-                  disabled={sending || selected.url.trim() === ""}
-                />
-              }
-            >
-              {sending ? <Loader2 className="animate-spin" /> : <SendHorizontal />}
-              <span>Send</span>
-            </TooltipTrigger>
-            <TooltipPopup>Send request (⌘↵)</TooltipPopup>
-          </Tooltip>
-        </form>
+          <Tooltip
+            label={bridge ? "Send (⌘↵) via Conn" : "Send (⌘↵) via browser fetch"}
+            render={
+              <IconButton
+                icon={sending ? "spinner" : "send"}
+                label="Send request"
+                toolbar
+                disabled={sending || !canSend}
+                onClick={handleSend}
+              />
+            }
+          />
+        </div>
 
-        {/* Request editor */}
         <ApiRequestEditor
           key={selected.id}
           request={selected}
+          tab={editorTab}
+          setTab={setEditorTab}
           onChange={patchSelected}
           onParamsChange={(params) => updateParams(activeOwnerKey, selected.id, params)}
         />
 
-        {/* Response viewer */}
         <ApiResponseView
           key={`response:${selected.id}`}
           response={result?.response ?? null}

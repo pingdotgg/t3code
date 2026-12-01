@@ -1,17 +1,43 @@
-import { Plus, Wand2, X } from "lucide-react";
-import { useState } from "react";
+import type * as React from "react";
 
-import { ApiTabs } from "@/components/ApiTabs";
-import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
+import { Checkbox, IconButton, SectionTabs, TextButton } from "@/components/chrome";
+import { Icon } from "@/components/Icon";
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "@/components/ui/menu";
+import { Tooltip } from "@/components/ui/tooltip";
+import { formatRequestBody } from "@/lib/jsonFormat";
 import { cn, newRowId } from "@/lib/utils";
 import type { ApiRequestDraft, AuthConfig, AuthType, BodyMode, KeyValueRow } from "@/types";
 
-type EditorTab = "params" | "headers" | "body" | "auth";
+export type EditorTab = "headers" | "body" | "params" | "auth";
 
-const fieldClass =
-  "min-w-0 flex-1 bg-transparent py-2 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/65";
+const BODY_PLACEHOLDER = '{\n  "name": "value"\n}';
 
+const BODY_MODES: ReadonlyArray<{ readonly id: BodyMode; readonly label: string }> = [
+  { id: "json", label: "JSON" },
+  { id: "raw", label: "Raw" },
+  { id: "form", label: "Form" },
+  { id: "none", label: "None" },
+];
+
+const AUTH_TYPES: ReadonlyArray<{ readonly id: AuthType; readonly label: string }> = [
+  { id: "none", label: "No auth" },
+  { id: "bearer", label: "Bearer token" },
+  { id: "basic", label: "Basic auth" },
+  { id: "apikey", label: "API key" },
+];
+
+const rowFieldClass =
+  "h-9 min-w-0 flex-1 bg-transparent px-[10px] font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground";
+
+/** The native header rows: checkbox, name, value, a remove button on hover. */
 function KeyValueRows({
   rows,
   onChange,
@@ -19,81 +45,86 @@ function KeyValueRows({
 }: {
   rows: readonly KeyValueRow[];
   onChange: (rows: readonly KeyValueRow[]) => void;
-  noun: string;
+  noun: "header" | "param";
 }) {
-  const Noun = noun.charAt(0).toUpperCase() + noun.slice(1);
+  const Noun = noun === "header" ? "Header" : "Param";
   const update = (id: string, patch: Partial<KeyValueRow>) =>
     onChange(rows.map((row) => (row.id === id ? { ...row, ...patch } : row)));
 
   return (
     <div className="flex flex-col">
-      {rows.map((row) => (
-        <div
-          key={row.id}
-          className="group flex items-center gap-3 border-b border-shell-divider px-3 transition-colors hover:bg-foreground/[0.03]"
-        >
-          <Checkbox
-            checked={row.enabled}
-            onCheckedChange={(checked) => update(row.id, { enabled: checked })}
-            aria-label={row.enabled ? `Disable ${noun}` : `Enable ${noun}`}
-          />
-          <input
-            value={row.name}
-            onChange={(event) => update(row.id, { name: event.target.value })}
-            placeholder={Noun}
-            aria-label={`${Noun} name`}
-            spellCheck={false}
-            className={cn(fieldClass, !row.enabled && "opacity-50")}
-          />
-          <input
-            value={row.value}
-            onChange={(event) => update(row.id, { value: event.target.value })}
-            placeholder="Value"
-            aria-label={`${Noun} value`}
-            spellCheck={false}
-            className={cn(fieldClass, !row.enabled && "opacity-50")}
-          />
-          <span className="opacity-0 transition-opacity group-hover:opacity-100 has-[:focus-visible]:opacity-100">
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label={`Remove ${noun}`}
-              onClick={() => onChange(rows.filter((candidate) => candidate.id !== row.id))}
-            >
-              <X />
-            </Button>
-          </span>
-        </div>
-      ))}
-      <div className="px-2 pt-1.5 pb-1">
-        <Button
-          variant="ghost"
-          size="xs"
+      {rows.map((row) => {
+        const fieldClass = cn(rowFieldClass, !row.enabled && "text-muted-foreground line-through");
+        return (
+          <div
+            key={row.id}
+            className="group flex w-full items-center gap-3 border-b border-shell-divider ps-4 pe-[11.5px] hover:bg-foreground/4"
+          >
+            <Checkbox
+              checked={row.enabled}
+              onToggle={() => update(row.id, { enabled: !row.enabled })}
+              label={row.enabled ? `Disable ${noun}` : `Enable ${noun}`}
+            />
+            <input
+              value={row.name}
+              onChange={(event) => update(row.id, { name: event.target.value })}
+              placeholder={Noun}
+              aria-label={`${Noun} name`}
+              spellCheck={false}
+              autoComplete="off"
+              className={fieldClass}
+            />
+            <input
+              value={row.value}
+              onChange={(event) => update(row.id, { value: event.target.value })}
+              placeholder="Value"
+              aria-label={`${Noun} value`}
+              spellCheck={false}
+              autoComplete="off"
+              className={fieldClass}
+            />
+            <Tooltip
+              label={`Remove ${noun}`}
+              render={
+                <IconButton
+                  icon="close"
+                  label={`Remove ${noun}`}
+                  className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                  onClick={() => onChange(rows.filter((candidate) => candidate.id !== row.id))}
+                />
+              }
+            />
+          </div>
+        );
+      })}
+      <div className="ps-2.5 pt-1.5">
+        <TextButton
+          icon="add"
           onClick={() =>
             onChange([...rows, { id: newRowId(), name: "", value: "", enabled: true }])
           }
         >
-          <Plus />
           Add {noun}
-        </Button>
+        </TextButton>
       </div>
     </div>
   );
 }
 
-const BODY_MODES: ReadonlyArray<{ readonly id: BodyMode; readonly label: string }> = [
-  { id: "none", label: "None" },
-  { id: "json", label: "JSON" },
-  { id: "raw", label: "Raw" },
-  { id: "form", label: "Form" },
-];
+const authFieldClass =
+  "h-8 w-full min-w-0 rounded-full border border-shell-divider-header bg-shell-field px-3 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground hover:bg-shell-control focus:border-ring";
 
-const AUTH_TYPES: ReadonlyArray<{ readonly id: AuthType; readonly label: string }> = [
-  { id: "none", label: "None" },
-  { id: "bearer", label: "Bearer Token" },
-  { id: "basic", label: "Basic Auth" },
-  { id: "apikey", label: "API Key" },
-];
+function AuthField({
+  label,
+  ...props
+}: React.InputHTMLAttributes<HTMLInputElement> & { label: string }) {
+  return (
+    <label className="flex min-w-0 flex-1 flex-col gap-1">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <input spellCheck={false} autoComplete="off" className={authFieldClass} {...props} />
+    </label>
+  );
+}
 
 function AuthEditor({
   auth,
@@ -103,111 +134,84 @@ function AuthEditor({
   onChange: (auth: AuthConfig) => void;
 }) {
   const patch = (next: Partial<AuthConfig>) => onChange({ ...auth, ...next });
-
   return (
-    <div className="flex flex-col gap-3 px-3 py-2.5">
-      <div className="flex flex-wrap items-center gap-1.5">
-        {AUTH_TYPES.map((option) => (
-          <button
-            key={option.id}
-            type="button"
-            onClick={() => patch({ type: option.id })}
-            className={cn(
-              "cursor-pointer rounded-[var(--control-radius)] px-2.5 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring",
-              auth.type === option.id
-                ? "bg-secondary text-foreground"
-                : "text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground",
-            )}
-          >
-            {option.label}
-          </button>
-        ))}
-      </div>
-
+    <div className="flex flex-col gap-3 px-4 py-3">
       {auth.type === "none" ? (
-        <p className="text-muted-foreground text-ui">
-          This request does not inject an automatic authorization header.
+        <p className="text-ui text-muted-foreground">
+          The request sends no Authorization header of its own.
         </p>
       ) : auth.type === "bearer" ? (
-        <label className="flex flex-col gap-1">
-          <span className="text-xs text-muted-foreground">Token</span>
-          <input
-            value={auth.token}
-            onChange={(event) => patch({ token: event.target.value })}
-            placeholder="Paste bearer token…"
-            spellCheck={false}
-            className="h-8 rounded-[var(--control-radius)] border border-border bg-shell-field px-2.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/65 focus:border-ring"
-          />
-        </label>
+        <AuthField
+          label="Token"
+          value={auth.token}
+          onChange={(event) => patch({ token: event.target.value })}
+          placeholder="Bearer token"
+        />
       ) : auth.type === "basic" ? (
-        <div className="grid grid-cols-2 gap-2.5">
-          <label className="flex flex-col gap-1">
-            <span className="text-xs text-muted-foreground">Username</span>
-            <input
-              value={auth.username}
-              onChange={(event) => patch({ username: event.target.value })}
-              placeholder="Username"
-              spellCheck={false}
-              className="h-8 rounded-[var(--control-radius)] border border-border bg-shell-field px-2.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/65 focus:border-ring"
-            />
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className="text-xs text-muted-foreground">Password</span>
-            <input
-              type="password"
-              value={auth.password}
-              onChange={(event) => patch({ password: event.target.value })}
-              placeholder="Password"
-              spellCheck={false}
-              className="h-8 rounded-[var(--control-radius)] border border-border bg-shell-field px-2.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/65 focus:border-ring"
-            />
-          </label>
+        <div className="flex flex-wrap gap-3">
+          <AuthField
+            label="Username"
+            value={auth.username}
+            onChange={(event) => patch({ username: event.target.value })}
+          />
+          <AuthField
+            label="Password"
+            type="password"
+            value={auth.password}
+            onChange={(event) => patch({ password: event.target.value })}
+          />
         </div>
       ) : (
-        <div className="flex flex-col gap-2.5">
-          <div className="grid grid-cols-2 gap-2.5">
-            <label className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">Key</span>
-              <input
-                value={auth.apiKeyName}
-                onChange={(event) => patch({ apiKeyName: event.target.value })}
-                placeholder="X-API-Key"
-                spellCheck={false}
-                className="h-8 rounded-[var(--control-radius)] border border-border bg-shell-field px-2.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/65 focus:border-ring"
-              />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">Value</span>
-              <input
-                value={auth.apiKeyValue}
-                onChange={(event) => patch({ apiKeyValue: event.target.value })}
-                placeholder="Key value"
-                spellCheck={false}
-                className="h-8 rounded-[var(--control-radius)] border border-border bg-shell-field px-2.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/65 focus:border-ring"
-              />
-            </label>
-          </div>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <span>Add to:</span>
-            {(["header", "query"] as const).map((place) => (
-              <button
-                key={place}
-                type="button"
-                onClick={() => patch({ apiKeyIn: place })}
-                className={cn(
-                  "cursor-pointer rounded-[var(--control-radius)] px-2 py-0.5 font-medium transition-colors",
-                  auth.apiKeyIn === place
-                    ? "bg-secondary text-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {place === "header" ? "Header" : "Query Param"}
-              </button>
-            ))}
-          </div>
+        <div className="flex flex-wrap gap-3">
+          <AuthField
+            label="Key"
+            value={auth.apiKeyName}
+            onChange={(event) => patch({ apiKeyName: event.target.value })}
+            placeholder="X-API-Key"
+          />
+          <AuthField
+            label="Value"
+            value={auth.apiKeyValue}
+            onChange={(event) => patch({ apiKeyValue: event.target.value })}
+          />
         </div>
       )}
     </div>
+  );
+}
+
+/** A trailing `text_button` that opens a radio menu, for the Body and Auth options. */
+function OptionMenu<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  children,
+}: {
+  label: string;
+  value: T;
+  options: ReadonlyArray<{ readonly id: T; readonly label: string }>;
+  onChange: (value: T) => void;
+  children?: React.ReactNode;
+}) {
+  const current = options.find((option) => option.id === value)?.label ?? value;
+  return (
+    <Menu>
+      <MenuTrigger render={<TextButton aria-label={label} />}>
+        {current}
+        <Icon name="chevron-down" size={11} className="text-muted-foreground" />
+      </MenuTrigger>
+      <MenuPopup align="end">
+        <MenuRadioGroup value={value} onValueChange={(next) => onChange(next as T)}>
+          {options.map((option) => (
+            <MenuRadioItem key={option.id} value={option.id}>
+              {option.label}
+            </MenuRadioItem>
+          ))}
+        </MenuRadioGroup>
+        {children}
+      </MenuPopup>
+    </Menu>
   );
 }
 
@@ -215,100 +219,109 @@ export function ApiRequestEditor({
   request,
   onChange,
   onParamsChange,
+  tab,
+  setTab,
 }: {
   request: ApiRequestDraft;
+  tab: EditorTab;
+  setTab: (tab: EditorTab) => void;
   onChange: (patch: Partial<ApiRequestDraft>) => void;
   onParamsChange: (params: readonly KeyValueRow[]) => void;
 }) {
-  const [tab, setTab] = useState<EditorTab>("params");
-  const enabledParams = request.params.filter((row) => row.enabled && row.name.trim()).length;
-  const enabledHeaders = request.headers.filter((row) => row.enabled && row.name.trim()).length;
+  const activeCount = (rows: readonly KeyValueRow[]) =>
+    rows.filter((row) => row.enabled && row.name.trim() !== "").length;
   const bodyless = request.method === "GET" || request.method === "HEAD";
-  const hasBody = !bodyless && request.bodyMode !== "none" && request.body.trim() !== "";
-  const hasAuth = request.auth.type !== "none";
 
   const formatJson = () => {
-    try {
-      const formatted = JSON.stringify(JSON.parse(request.body), null, 2);
-      onChange({ body: formatted });
-    } catch {
-      // Leave invalid JSON untouched.
-    }
+    const formatted = formatRequestBody(request.body);
+    if (formatted !== request.body) onChange({ body: formatted });
   };
 
+  const trailing =
+    tab === "body" && !bodyless ? (
+      <OptionMenu
+        label="Body format"
+        value={request.bodyMode}
+        options={BODY_MODES}
+        onChange={(bodyMode) => onChange({ bodyMode })}
+      >
+        {request.bodyMode === "json" ? (
+          <>
+            <MenuSeparator />
+            <MenuItem disabled={request.body.trim() === ""} onClick={formatJson}>
+              Format JSON
+            </MenuItem>
+          </>
+        ) : null}
+      </OptionMenu>
+    ) : tab === "auth" ? (
+      <OptionMenu
+        label="Auth type"
+        value={request.auth.type}
+        options={AUTH_TYPES}
+        onChange={(type) => onChange({ auth: { ...request.auth, type } })}
+      >
+        {request.auth.type === "apikey" ? (
+          <>
+            <MenuSeparator />
+            <MenuRadioGroup
+              value={request.auth.apiKeyIn}
+              onValueChange={(apiKeyIn) =>
+                onChange({ auth: { ...request.auth, apiKeyIn: apiKeyIn as "header" | "query" } })
+              }
+            >
+              <MenuRadioItem value="header">Send as header</MenuRadioItem>
+              <MenuRadioItem value="query">Send as query param</MenuRadioItem>
+            </MenuRadioGroup>
+          </>
+        ) : null}
+      </OptionMenu>
+    ) : null;
+
   return (
-    <div className="flex max-h-[46%] min-h-[140px] shrink-0 flex-col border-b border-shell-divider">
-      <ApiTabs
+    <div className="flex max-h-[45%] w-full shrink-0 flex-col border-b border-shell-divider">
+      <SectionTabs
+        label="Request"
         value={tab}
         onChange={setTab}
         tabs={[
-          { id: "params", label: "Params", count: enabledParams },
-          { id: "headers", label: "Headers", count: enabledHeaders },
-          { id: "body", label: "Body", dot: hasBody },
-          { id: "auth", label: "Auth", dot: hasAuth },
+          { id: "headers", label: "Headers", count: activeCount(request.headers) },
+          { id: "body", label: "Body" },
+          ...(tab === "params"
+            ? [{ id: tab, label: "Params", count: activeCount(request.params) }]
+            : []),
+          ...(tab === "auth" ? [{ id: tab, label: "Auth" }] : []),
         ]}
-        trailing={
-          tab === "body" && !bodyless && request.bodyMode === "json" && request.body.trim() ? (
-            <Button variant="ghost" size="xs" onClick={formatJson}>
-              <Wand2 />
-              Prettify
-            </Button>
-          ) : null
-        }
+        trailing={trailing}
       />
 
-      <div className="min-h-0 flex-1 overflow-y-auto pb-1.5">
-        {tab === "params" ? (
-          <KeyValueRows rows={request.params} onChange={onParamsChange} noun="param" />
-        ) : tab === "headers" ? (
+      <div className="min-h-0 overflow-y-auto pb-2">
+        {tab === "headers" ? (
           <KeyValueRows
             rows={request.headers}
             onChange={(headers) => onChange({ headers })}
             noun="header"
           />
+        ) : tab === "params" ? (
+          <KeyValueRows rows={request.params} onChange={onParamsChange} noun="param" />
         ) : tab === "auth" ? (
           <AuthEditor auth={request.auth} onChange={(auth) => onChange({ auth })} />
         ) : bodyless ? (
-          <p className="px-3 py-3 text-muted-foreground text-ui">
+          <p className="px-4 py-3 text-ui text-muted-foreground">
             {request.method} requests send no body.
           </p>
+        ) : request.bodyMode === "none" ? (
+          <p className="px-4 py-3 text-ui text-muted-foreground">The request sends no body.</p>
         ) : (
-          <div className="flex h-full flex-col">
-            <div className="flex items-center gap-1.5 border-b border-shell-divider px-3 py-1.5">
-              {BODY_MODES.map((mode) => (
-                <button
-                  key={mode.id}
-                  type="button"
-                  onClick={() => onChange({ bodyMode: mode.id })}
-                  className={cn(
-                    "cursor-pointer rounded-[var(--control-radius)] px-2 py-0.5 text-xs font-medium transition-colors",
-                    request.bodyMode === mode.id
-                      ? "bg-secondary text-foreground"
-                      : "text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground",
-                  )}
-                >
-                  {mode.label}
-                </button>
-              ))}
-            </div>
-            {request.bodyMode === "none" ? (
-              <p className="px-3 py-3 text-muted-foreground text-ui">No request body.</p>
-            ) : (
-              <textarea
-                value={request.body}
-                onChange={(event) => onChange({ body: event.target.value })}
-                placeholder={
-                  request.bodyMode === "json"
-                    ? '{\n  "name": "value"\n}'
-                    : request.bodyMode === "form"
-                      ? "key=value&other=value"
-                      : "Raw request payload…"
-                }
-                aria-label="Request body"
-                spellCheck={false}
-                className="block min-h-[110px] w-full flex-1 resize-none bg-code-background/50 px-3 py-2.5 font-mono text-xs leading-5 text-foreground outline-none placeholder:text-muted-foreground/60"
-              />
-            )}
+          <div className="px-4 py-3">
+            <textarea
+              value={request.body}
+              onChange={(event) => onChange({ body: event.target.value })}
+              placeholder={request.bodyMode === "form" ? "key=value&other=value" : BODY_PLACEHOLDER}
+              aria-label="Request body"
+              spellCheck={false}
+              className="field-sizing-content block max-h-64 min-h-28 w-full resize-none px-[10px] py-2 bg-transparent font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground"
+            />
           </div>
         )}
       </div>

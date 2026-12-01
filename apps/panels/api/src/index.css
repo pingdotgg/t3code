@@ -32,12 +32,20 @@
   --shell-field: #25292d;
   --shell-control: #272b2e;
   --shell-divider: #2b2e32;
+  /* Native tokens the host does not push yet: derived as conn-theme derives them
+     (dark: sidebar 82% / 89% toward foreground; highlight foreground 8%). */
+  --shell-divider-header: color-mix(in oklab, var(--shell-divider) 92%, var(--foreground));
+  --shell-highlight: color-mix(in srgb, var(--foreground) 8%, transparent);
+  --input: color-mix(in oklab, var(--border) 80%, var(--foreground));
   --radius: 0.5rem;
   --control-radius: 0.5rem;
 }
 
 :root[data-appearance="light"] {
   color-scheme: light;
+  --shell-divider-header: color-mix(in oklab, var(--shell-divider) 93%, var(--foreground));
+  --shell-highlight: color-mix(in srgb, var(--foreground) 6%, transparent);
+  --input: color-mix(in oklab, var(--border) 88%, var(--foreground));
 }
 
 @theme inline {
@@ -69,6 +77,9 @@
   --color-shell-field: var(--shell-field);
   --color-shell-control: var(--shell-control);
   --color-shell-divider: var(--shell-divider);
+  --color-shell-divider-header: var(--shell-divider-header);
+  --color-shell-highlight: var(--shell-highlight);
+  --color-input: var(--input);
 
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -77,11 +88,14 @@
 
   --font-sans:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+  /* conn-ui MONO_FONT is JetBrains Mono. */
   --font-mono:
-    "SF Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
   --text-ui: 0.8125rem;
   --text-ui--line-height: 1.25rem;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1rem;
 }
 
 html,
@@ -94,12 +108,22 @@ body,
   background-color: var(--background);
   color: var(--foreground);
   font-family: var(--font-sans);
-  font-size: 13px;
   line-height: 20px;
 }
 
-* {
-  border-color: var(--shell-divider);
+html {
+  font-size: 16px;
+}
+
+body,
+#root {
+  font-size: 13px;
+}
+
+@layer base {
+  * {
+    border-color: var(--shell-divider);
+  }
 }
 
 /* Subtle macOS-like scrollbars */

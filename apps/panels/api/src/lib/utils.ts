@@ -11,48 +11,47 @@ export function newRowId(): string {
   return Math.random().toString(36).slice(2, 10);
 }
 
-export function formatMs(ms: number): string {
-  if (!Number.isFinite(ms) || ms < 0) return "0 ms";
-  if (ms < 1) return `${ms.toFixed(1)} ms`;
-  if (ms < 1000) return `${Math.round(ms)} ms`;
-  return `${(ms / 1000).toFixed(2)} s`;
+function formatNumber(value: number, digits: number): string {
+  return new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(value);
 }
 
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  if (bytes < 1024) return `${bytes} B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${kb.toFixed(kb < 10 ? 1 : 0)} KB`;
-  const mb = kb / 1024;
-  return `${mb.toFixed(mb < 10 ? 2 : 1)} MB`;
+/** Native `format_ms` (`crates/conn-api-client/src/format.rs`): `4.27 ms`, `245 ms`, `30.2 s`. */
+export function formatMs(value: number): string {
+  if (value < 10) return `${formatNumber(value, 2)} ms`;
+  if (value < 100) return `${formatNumber(value, 1)} ms`;
+  if (value < 999.5) return `${formatNumber(value, 0)} ms`;
+  const seconds = value / 1000;
+  if (seconds < 9.995) return `${formatNumber(seconds, 2)} s`;
+  if (seconds < 59.95) return `${formatNumber(seconds, 1)} s`;
+  const rounded = Math.round(seconds);
+  const minutes = Math.floor(rounded / 60);
+  const rest = rounded % 60;
+  return minutes < 60 && rest > 0 ? `${minutes} min ${rest} s` : `${formatNumber(minutes, 0)} min`;
 }
 
+/** Native `format_bytes`: `512 B`, `9.97 KB`, `1.50 MB`. */
+export function formatBytes(value: number): string {
+  const size = Math.abs(value);
+  const sign = value < 0 ? "-" : "";
+  if (size >= 1024 ** 3) return `${sign}${(size / 1024 ** 3).toFixed(2)} GB`;
+  if (size >= 1024 ** 2) return `${sign}${(size / 1024 ** 2).toFixed(2)} MB`;
+  if (size >= 1024) return `${sign}${(size / 1024).toFixed(2)} KB`;
+  return `${sign}${size} B`;
+}
+
+/** Native `api_request_label`: `GET /api/users?page=2`, `GET New request` when empty. */
 export function apiRequestLabel(request: Pick<ApiRequestDraft, "method" | "url">): string {
   let path = request.url.trim();
   try {
     const parsed = new URL(path);
-    const shortPath = `${parsed.pathname}${parsed.search}`;
-    path = shortPath === "/" ? parsed.host : shortPath;
+    path = `${parsed.pathname}${parsed.search}`;
   } catch {
-    // Keep partial URL as typed.
+    // Keep a partial URL as typed.
   }
-  return path || "New request";
-}
-
-export function methodColorClass(method: string): string {
-  switch (method.toUpperCase()) {
-    case "GET":
-      return "text-success-foreground";
-    case "POST":
-      return "text-info-foreground";
-    case "PUT":
-    case "PATCH":
-      return "text-warning-foreground";
-    case "DELETE":
-      return "text-destructive-foreground";
-    default:
-      return "text-muted-foreground";
-  }
+  return `${request.method} ${path || "New request"}`;
 }
 
 export function parseQueryParamsFromUrl(rawUrl: string): KeyValueRow[] {
