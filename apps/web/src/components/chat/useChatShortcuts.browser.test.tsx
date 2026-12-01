@@ -1,9 +1,10 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 import { expect, it } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
+import { dismissContextMenu, showContextMenuFallback } from "~/contextMenuFallback";
 import { isPreviewFocused } from "~/lib/previewFocus";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { render } from "../../../test/render";
@@ -379,20 +380,60 @@ it("runs right panel commands from inside a side chat pane, but not thread comma
   expect(ran).toEqual(["toggle", "close", "toggle"]);
 });
 
-it("leaves keys to a focused video player with controls", async () => {
+it("leaves the right panel alone while a context menu has focus", async () => {
+  const ran: string[] = [];
+  await using _screen = await render(<ChatWithSideChatPane ran={ran} />, options);
+  const menu = showContextMenuFallback([{ id: "close", label: "Close" }]);
+  try {
+    await expect.element(page.getByRole("menu", { name: "Context menu" })).toHaveFocus();
+    await userEvent.keyboard("{Control>}{Alt>}BK{/Alt}{/Control}");
+    await userEvent.keyboard("{Control>}{Shift>}X{/Shift}{/Control}");
+    expect(ran).toEqual(["stop"]);
+  } finally {
+    dismissContextMenu();
+    await menu;
+  }
+});
+
+it.each(["video", "audio"] as const)(
+  "leaves keys to a focused %s player with controls",
+  async (media) => {
+    const composerKeys: string[] = [];
+    await using _screen = await render(
+      <>
+        <Chat composerKeys={composerKeys} />
+        {media === "video" ? (
+          <video ref={focusOnMount} controls />
+        ) : (
+          <audio ref={focusOnMount} controls />
+        )}
+      </>,
+      options,
+    );
+
+    await userEvent.keyboard(" m");
+    expect(composerKeys).toEqual([]);
+
+    (document.activeElement as HTMLElement).blur();
+    await userEvent.keyboard("a");
+    expect(composerKeys).toEqual(["a"]);
+  },
+);
+
+it("leaves keys alone while a fallback context menu is open", async () => {
   const composerKeys: string[] = [];
-  await using _screen = await render(
+  await using screen = await render(
     <>
       <Chat composerKeys={composerKeys} />
-      <video ref={focusOnMount} controls />
+      <div ref={focusOnMount} role="menu" data-context-menu="true" tabIndex={-1} />
     </>,
     options,
   );
 
-  await userEvent.keyboard(" m");
+  await userEvent.keyboard("a");
   expect(composerKeys).toEqual([]);
 
-  (document.activeElement as HTMLElement).blur();
+  await screen.rerender(<Chat composerKeys={composerKeys} />);
   await userEvent.keyboard("a");
   expect(composerKeys).toEqual(["a"]);
 });
