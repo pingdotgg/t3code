@@ -12,7 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
 import { T, useGT, useLocale, useMessages, Var } from "gt-react";
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
@@ -212,9 +212,11 @@ export function UsagePage() {
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
   const [chartRange, setChartRange] = useState<UsageChartRange | null>(null);
-  const hiddenProviders = useMemo(() => new Set(preferences.hiddenProviders), [preferences.hiddenProviders]);
+  const hiddenProviders = new Set(preferences.hiddenProviders);
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
+  const rangeWindow =
+    showingLimits || chartRange === null ? null : usageRangeWindow(window, chartRange);
   const {
     merged: answeredUsage,
     environments,
@@ -223,14 +225,10 @@ export function UsagePage() {
     isPartial,
     refresh,
   } = useUsage(window, selectedEnvironmentIds, hiddenProviders);
+  const rangeUsage = useUsage(rangeWindow, selectedEnvironmentIds, hiddenProviders);
   const merged = shown?.merged ?? answeredUsage;
   const shownWindow = shown?.window ?? window;
   const shownHourly = shownWindow.resolution === "hour";
-  const rangeWindow = useMemo(
-    () => (showingLimits || chartRange === null ? null : usageRangeWindow(window, chartRange)),
-    [showingLimits, chartRange, window],
-  );
-  const rangeUsage = useUsage(rangeWindow, selectedEnvironmentIds, hiddenProviders);
   const report = rangeWindow === null ? merged : (rangeUsage.shown?.merged ?? merged);
   const reportEnvironments =
     rangeWindow === null ? selectedEnvironments : rangeUsage.selectedEnvironments;
