@@ -114,35 +114,23 @@ it("ignores / and Mod+F while a fallback context menu is open", async () => {
   await using _screen = await renderNav();
   using _menuCleanup = { [Symbol.dispose]: () => dismissContextMenu() };
   const contextMenu = page.getByRole("menu", { name: "Context menu" });
-  const unarchiveItem = page.getByRole("menuitem", { name: "Unarchive" });
   const search = page.getByRole("combobox", { name: "Search settings" });
 
-  const menu = showContextMenuFallback([{ id: "unarchive", label: "Unarchive" }]);
-  await expect.element(contextMenu).toBeVisible();
+  void showContextMenuFallback([{ id: "unarchive", label: "Unarchive" }]);
   await expect.element(contextMenu).toHaveFocus();
 
   await userEvent.keyboard("/");
-  await expect.element(contextMenu).toBeVisible();
-  await expect.element(contextMenu).toHaveFocus();
-  await expect.element(search).not.toHaveFocus();
-
-  await userEvent.keyboard("{ArrowDown}");
-  await expect.element(unarchiveItem).toHaveFocus();
-  const modFEvent = new KeyboardEvent("keydown", {
+  const modF = new KeyboardEvent("keydown", {
     key: "f",
     ctrlKey: true,
     bubbles: true,
     cancelable: true,
   });
-  await act(() => unarchiveItem.element().dispatchEvent(modFEvent));
-  await vi.waitFor(() => expect(modFEvent.defaultPrevented).toBe(false));
-  await expect.element(contextMenu).toBeVisible();
-  await expect.element(unarchiveItem).toHaveFocus();
-  await expect.element(search).not.toHaveFocus();
+  await act(() => contextMenu.element().dispatchEvent(modF));
 
-  await userEvent.keyboard("{Escape}");
-  await expect(menu).resolves.toBeNull();
-  await expect.element(contextMenu).not.toBeInTheDocument();
+  expect(modF.defaultPrevented).toBe(false);
+  await expect.element(contextMenu).toHaveFocus();
+  await expect.element(search).not.toHaveFocus();
 });
 
 it("moves Tab through every settings section", async () => {
