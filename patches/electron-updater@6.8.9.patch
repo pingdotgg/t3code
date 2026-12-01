@@ -1,3 +1,17 @@
+diff --git a/out/NsisUpdater.js b/out/NsisUpdater.js
+--- a/out/NsisUpdater.js
++++ b/out/NsisUpdater.js
+@@ -128,7 +128,9 @@ class NsisUpdater extends BaseUpdater_1.BaseUpdater {
+             callUsingElevation();
+             return true;
+         }
+-        this.spawnLog(installerPath, args).catch((e) => {
++        // Only this direct child inherits the app's own token, so only it carries --t3-direct-spawn;
++        // the elevate.exe retry and the ENOENT shell route stay unmarked.
++        this.spawnLog(installerPath, [args[0], "--t3-direct-spawn", ...args.slice(1)]).catch((e) => {
+             // https://github.com/electron-userland/electron-builder/issues/1129
+             // Node 8 sends errors: https://nodejs.org/dist/latest-v8.x/docs/api/errors.html#errors_common_system_errors
+             const errorCode = e.code;
 diff --git a/out/electronHttpExecutor.js b/out/electronHttpExecutor.js
 index 0ae9e1126e1dc136977914ef1bfd46709fc9db1b..e6fb0b8aafda6ae0797d3127b5aa661b0d202ca5 100644
 --- a/out/electronHttpExecutor.js
