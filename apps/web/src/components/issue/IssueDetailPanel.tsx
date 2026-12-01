@@ -6,6 +6,7 @@ import {
   issueAssigneeSearchView,
   issueAssigneesAfterPicks,
   issueLabelsAfterPicks,
+  issueLabelSearchView,
   issuePicksAfterFailedWrite,
   issuePicksFor,
   issueWriteAfterPicks,
@@ -140,15 +141,18 @@ function IssueLabelPicker({
   const candidatesQuery = useEnvironmentQuery(
     open ? issueEnvironment.candidates({ environmentId, input: reference }) : null,
   );
+  const debouncedQuery = useDebouncedValue(query.trim(), 250);
+  const search = useEnvironmentQuery(
+    open && candidatesQuery.data?.labelSearch === true && debouncedQuery
+      ? issueEnvironment.candidates({
+          environmentId,
+          input: { ...reference, labelQuery: debouncedQuery },
+        })
+      : null,
+  );
+  const view = issueLabelSearchView({ data: candidatesQuery.data, query, debouncedQuery, search });
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
   const applied = new Set(detail.labels.map((label) => label.name));
-  const needle = query.trim().toLowerCase();
-  const candidates = (candidatesQuery.data?.labels ?? []).filter(
-    (label) =>
-      needle.length === 0 ||
-      label.name.toLowerCase().includes(needle) ||
-      (label.description ?? "").toLowerCase().includes(needle),
-  );
   const onOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
     if (nextOpen) {
@@ -191,13 +195,13 @@ function IssueLabelPicker({
       query={query}
       onQueryChange={setQuery}
       searchLabel={gt("Search labels")}
-      isPending={candidatesQuery.isPending && candidatesQuery.data === null}
-      error={candidatesQuery.data === null ? candidatesQuery.error : null}
-      candidates={candidates}
+      isPending={(candidatesQuery.isPending && candidatesQuery.data === null) || view.pending}
+      error={candidatesQuery.data === null ? candidatesQuery.error : view.error}
+      candidates={view.candidates}
       emptyLabel={gt("This tracker has no labels.")}
       noMatchLabel={gt("No label matches that.")}
       errorLabel={gt("The labels could not be read.")}
-      truncated={candidatesQuery.data?.truncated === true}
+      truncated={view.truncated}
       truncatedLabel={gt("More labels exist than are listed here.")}
       candidateKey={(candidate) => candidate.name}
       onSelect={(candidate) =>
