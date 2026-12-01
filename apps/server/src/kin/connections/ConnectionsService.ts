@@ -5,6 +5,7 @@ import * as NodeCrypto from "node:crypto";
 import {
   IsoDateTime,
   KinAgentId,
+  type KinAskId,
   type KinCalendarSource,
   KinChatError,
   KinChatId,
@@ -96,6 +97,8 @@ import { KIN_MAIL_FILE_OWNER } from "../chat/KinAttachmentStore.ts";
 import { chatShared } from "../chat/sharing.ts";
 import { peopleBehind, turnChat } from "../lead/Audience.ts";
 import { KinLevelGate } from "../lead/LevelGate.ts";
+import { KinChatService } from "../chat/KinChatService.ts";
+import { KinAsks } from "../questions/KinAsks.ts";
 import { resolveLead } from "../lead/LeadMemory.ts";
 import {
   markOutside,
@@ -251,6 +254,15 @@ export const REPLACED = (cards: number) =>
 /** Added to a new card's result when cards it replaces held people's saved words. */
 export const EDITED_OVER = (names: string, cards = 1) =>
   `${names} had saved their own words on ${cards === 1 ? "the card" : "the cards"} this one replaces: they are quoted below, and your new card doesn't have them. If their changes should stand, draft again starting from their words.`;
+/** Added when the card went to the owners' own chat with the agent, not the chat it was asked in. */
+export const CARD_IN_OWNER_CHAT =
+  "The card is in the owner's own chat with you, not this one: the owner or a co-owner confirms it there.";
+/** The owner's own chat with the agent has someone else in it: no Confirm card can go there. */
+export const OWNER_CHAT_SHARED =
+  "Nothing was sent: the owner's own chat with you has someone else in it now, so its Confirm card can't go there. Tell them in one line; the owner can take the other person out of that chat.";
+/** A turn that read outside text found a card already up for the same mail: it stands. */
+export const KEPT_FOR_OUTSIDE =
+  "Nothing new was drawn: a card for this mail is already waiting, and a turn that read outside text doesn't replace it. Tell them in one short line that it is waiting; they can change its words there with Edit.";
 /** What an identical call is told once its card was answered or closed: nothing new is drawn. */
 export const ASK_CLOSED = {
   sending:
@@ -795,6 +807,8 @@ export type FreshAsk = {
   readonly agent: AgentIdentity;
   readonly card: ReturnType<typeof sendCard>;
   readonly bind: (widgetId: string) => Effect.Effect<void, SqlError.SqlError>;
+  /** A company mailbox's card: opened as an ask and bound in one step, in place of `bind`. */
+  readonly open?: Effect.Effect<void, KinChatError>;
 };
 export type AskOutcome = {
   /** `sending`: another dispatch already claimed it, and this one did nothing. */
@@ -999,6 +1013,8 @@ export class KinConnections extends Context.Service<
     readonly answerAsk: (input: {
       readonly orgId: KinOrgId;
       readonly widgetId: string;
+      /** The proposal a card's sealed plan names: its tap acts on that row alone. */
+      readonly askId?: string;
       readonly personId: string;
       readonly confirmed: boolean;
       readonly via: "tap" | "reaction";
@@ -1014,6 +1030,14 @@ export class KinConnections extends Context.Service<
       stale: StaleAsk,
       now: number,
     ) => Effect.Effect<FreshAsk | undefined, KinChatError>;
+    /**
+     * After a Confirm on an ask's card committed: its proposal to send, or stale with the mail
+     * that comes back; undefined when the tap moved it nowhere.
+     */
+    readonly confirmed: (
+      orgId: KinOrgId,
+      askId: string,
+    ) => Effect.Effect<Exclude<AskAnswer, { readonly _tag: "declined" }> | undefined, KinChatError>;
     /**
      * A person's own To, Cc, Subject and Body on an unanswered mail card, sent in one step: one
      * transaction replaces its ask by an exact ask holding the edit, and its card by one showing
@@ -1143,6 +1167,8 @@ const make = Effect.gen(function* () {
   const secrets = yield* KinConnectionSecrets;
   const gateway = yield* KinMcpGateway;
   const levelGate = yield* KinLevelGate;
+  const asks = yield* KinAsks;
+  const chatService = yield* KinChatService;
   const files = yield* Effect.context<FileSystem.FileSystem | Path.Path | ServerConfig>();
   const http = yield* HttpClient.HttpClient;
   const signInAddress = yield* Config.String("KIN_SIGN_IN_ADDRESS").pipe(
@@ -4045,6 +4071,124 @@ const make = Effect.gen(function* () {
     };
   });
 
+  /** Of these cards, the ones that are open asks, with the agent each is from. */
+  const asksOn = Effect.fnUntraced(function* (orgId: KinOrgId, widgetIds: ReadonlyArray<string>) {
+    if (widgetIds.length === 0) return new Map<string, string>();
+    const rows = yield* sql<{ widgetId: string; agentId: string }>`SELECT widget_id AS "widgetId",
+        agent_id AS "agentId" FROM kin_asks
+      WHERE org_id = ${orgId} AND ending IS NULL AND widget_id IN ${sql.in(widgetIds)}`;
+    return new Map(rows.map((one) => [one.widgetId, one.agentId] as const));
+  });
+  /** The ask on a card, while the card is an ask's: its id, and whether it still takes a tap. */
+  const askOnCard = Effect.fnUntraced(function* (orgId: KinOrgId, widgetId: string) {
+    const [ask] = yield* sql<{
+      askId: KinAskId;
+      ending: string | null;
+      expiresAt: number;
+      clientActionId: string | null;
+      answer: string | null;
+    }>`SELECT ask_id AS "askId", ending, expires_at AS "expiresAt",
+        client_action_id AS "clientActionId", answer_json AS answer
+      FROM kin_asks WHERE org_id = ${orgId} AND widget_id = ${widgetId}`;
+    return ask;
+  });
+  /** Whether an ask still takes a tap: not ended, not past its expiry. */
+  const askTakesTap = (
+    ask: { readonly ending: string | null; readonly expiresAt: number },
+    now: number,
+  ) => ask.ending === null && now < ask.expiresAt;
+  /** A company mailbox card's Confirm and Cancel, sealed by Kin on the one proposal they act on. */
+  const sendPlans = Effect.fnUntraced(function* (orgId: KinOrgId, connectionAskId: string) {
+    const catalogue = yield* Effect.promise(() => import("../widgets/actionCatalogue.ts"));
+    const host = { by: "host", orgId } as const;
+    return yield* Effect.forEach(["mail.send", "mail.cancel"] as const, (name) =>
+      catalogue.prepare(name, { connectionAskId }, host).pipe(
+        provideSql,
+        Effect.map((one) => ({ plan: one.plan, label: one.button, line: one.line })),
+      ),
+    );
+  });
+  const sendCardContent = (
+    card: { readonly question: string; readonly detail: string; readonly send: KinSendCard },
+    plans: Effect.Success<ReturnType<typeof sendPlans>>,
+  ) => ({
+    question: card.question,
+    detail: card.detail,
+    options: sendOptions,
+    plans,
+    extras: { send: card.send },
+  });
+  /**
+   * A company mailbox's Confirm card: an ask to the owners, in the owner's chat with the agent,
+   * that only an owner's or co-owner's tap answers. The ask record owns its life; the proposal
+   * row stays the send's own record and learns its card here, in the card's transaction.
+   */
+  const openSendCard = Effect.fn("KinConnections.openSendCard")(function* (input: {
+    readonly orgId: KinOrgId;
+    readonly agentId: KinAgentId;
+    readonly askerChatId: KinChatId;
+    readonly connectionAskId: string;
+    /** Older proposals for the same mail whose cards this one replaces. */
+    readonly about: ReadonlyArray<string>;
+    readonly card: {
+      readonly question: string;
+      readonly detail: string;
+      readonly send: KinSendCard;
+    };
+  }) {
+    // The ask record posts only into one person's own chat with the agent.
+    const [shared] = yield* sql<{ people: number }>`SELECT count(*) AS people
+      FROM kin_chats c JOIN kin_agents a ON a.org_id = c.org_id AND a.agent_id = ${input.agentId}
+      JOIN kin_chat_members m ON m.org_id = c.org_id AND m.chat_id = c.chat_id
+        AND m.person_id IS NOT NULL AND m.left_at IS NULL
+      WHERE c.org_id = ${input.orgId} AND c.kind = 'direct' AND c.archived_at IS NULL
+        AND c.direct_key = a.owner_person_id || ':' || a.agent_id`;
+    if ((shared?.people ?? 0) > 1) return yield* fail("not_allowed", OWNER_CHAT_SHARED);
+    const plans = yield* sendPlans(input.orgId, input.connectionAskId);
+    const opened = yield* asks
+      .open({
+        source: "host",
+        orgId: input.orgId,
+        agentId: input.agentId,
+        askerChatId: input.askerChatId,
+        to: { level: "owner" },
+        about: [input.connectionAskId, ...input.about],
+        clientId: `kin-connection-ask:${input.connectionAskId}`,
+        render: () => sendCardContent(input.card, plans),
+      })
+      .pipe(Effect.provideService(KinChatService, chatService));
+    const [posted] = yield* sql<{ widgetId: KinWidgetId; chatId: KinChatId }>`SELECT
+        widget_id AS "widgetId", chat_id AS "chatId"
+      FROM kin_asks WHERE org_id = ${input.orgId} AND ask_id = ${opened.askId}`;
+    if (posted === undefined) return yield* unavailable;
+    yield* sql`UPDATE kin_connection_asks SET widget_id = ${posted.widgetId}
+      WHERE org_id = ${input.orgId} AND ask_id = ${input.connectionAskId} AND widget_id IS NULL`;
+    return { askId: opened.askId, ...posted };
+  });
+  /**
+   * A company card redrawn in place as its ask: what it shows and what its Confirm and Cancel do
+   * change together, and a tap on the earlier revision does nothing.
+   */
+  const reviseSendCard = Effect.fn("KinConnections.reviseSendCard")(function* (input: {
+    readonly orgId: KinOrgId;
+    readonly askId: KinAskId;
+    readonly revision: number;
+    readonly connectionAskId: string;
+    readonly card: {
+      readonly question: string;
+      readonly detail: string;
+      readonly send: KinSendCard;
+    };
+  }) {
+    const plans = yield* sendPlans(input.orgId, input.connectionAskId);
+    return yield* asks.revise({
+      orgId: input.orgId,
+      askId: input.askId,
+      expectedRevision: input.revision,
+      render: () => sendCardContent(input.card, plans),
+    });
+  });
+
   /**
    * An "Ask me" call runs nothing: what it would send is fixed, stored and shown whole on a card
    * in the owner's chat. Only the owner's tap on that card sends it (`answerAsk`, `sendAsk`).
@@ -4162,18 +4306,23 @@ const make = Effect.gen(function* () {
       readonly widgetId: string | null;
     }) {
       if (ask.state !== "open" || ask.chatId !== chat.chatId || ask.widgetId === null) return;
-      const [posted] = yield* sql<{ state: string; name: string; at: string }>`SELECT
-          w.state_json AS state, COALESCE(c.title, CASE WHEN c.kind = 'direct' THEN a.display_name ELSE 'Chat' END) AS name, m.created_at AS at
+      // A company card is an ask in the owner's chat with the agent; a person's own, in this chat.
+      const [posted] = yield* sql<{ state: string; name: string; at: string; here: number }>`SELECT
+          w.state_json AS state, COALESCE(c.title, CASE WHEN c.kind = 'direct' THEN a.display_name ELSE 'Chat' END) AS name, m.created_at AS at,
+          (w.chat_id = ${chat.chatId}) AS here
         FROM kin_widgets w
         JOIN kin_messages m ON m.org_id = w.org_id AND m.chat_id = w.chat_id
           AND m.message_id = w.message_id
         JOIN kin_chats c ON c.org_id = w.org_id AND c.chat_id = w.chat_id
         JOIN kin_agents a ON a.org_id = w.org_id AND a.agent_id = ${turn.agentId}
-        WHERE w.org_id = ${turn.orgId} AND w.chat_id = ${chat.chatId}
-          AND w.widget_id = ${ask.widgetId} AND w.type = 'choice' AND w.closed_at IS NULL`;
+        WHERE w.org_id = ${turn.orgId} AND w.widget_id = ${ask.widgetId} AND w.type = 'choice'
+          AND w.closed_at IS NULL`;
       if (posted === undefined) return;
       const card = Option.getOrUndefined(decodeChoice(stored(posted.state)));
       if (card === undefined || card.answer !== null) return;
+      if (card.askId !== undefined)
+        return `That card is already up, unchanged: ${posted.here === 1 ? `in ${posted.name}` : "in the owner's own chat with you"}. ${buttonsOn(card.options, card.send)} Tell them where it is in one line; don't draw another.`;
+      if (posted.here !== 1) return;
       const time = formatKinWhen(Date.parse(posted.at), "time", {
         zone: yield* ownerZone(turn.orgId).pipe(provideSql),
         locale: yield* textLocale(turn.orgId).pipe(provideSql),
@@ -4299,7 +4448,9 @@ const make = Effect.gen(function* () {
           const twin = yield* persisted(twinId);
           const told = twin === undefined ? undefined : yield* toldFor(twin);
           if (told !== undefined) return done(told);
-          if (twin !== undefined) yield* replace([twin]);
+          // A turn that read outside text replaces no card: the one up for this action stands.
+          const up = twin === undefined ? undefined : yield* openNote(twin);
+          if (up !== undefined) return done(undefined, up);
         }
         yield* sql`INSERT INTO kin_connection_asks (org_id, ask_id, connection_id, tool_name,
             pin_digest, payload_json, agent_id, wakeup_id, chat_id, entry_record_id, proposed_at,
@@ -4346,8 +4497,8 @@ const make = Effect.gen(function* () {
     });
     // A newer card for the same document, or the same thread and people, replaces the older,
     // in the card's own transaction: no Confirm lands on the older once the newer shows.
-    const replaceOlder = Effect.fnUntraced(function* () {
-      const older = (yield* sql<{
+    const olderCards = Effect.fnUntraced(function* () {
+      return (yield* sql<{
         askId: string;
         widgetId: string;
         payload: string;
@@ -4355,37 +4506,80 @@ const make = Effect.gen(function* () {
         agentId: string;
         chatId: string;
       }>`
-        SELECT ask_id AS "askId", widget_id AS "widgetId", payload_json AS payload,
-          entry_record_id AS entry, agent_id AS "agentId", chat_id AS "chatId"
-        FROM kin_connection_asks
-        WHERE org_id = ${turn.orgId} AND ask_id <> ${askId} AND state = 'open'
-          AND widget_id IS NOT NULL
+        SELECT k.ask_id AS "askId", k.widget_id AS "widgetId", k.payload_json AS payload,
+          k.entry_record_id AS entry, k.agent_id AS "agentId", k.chat_id AS "chatId"
+        FROM kin_connection_asks k
+        LEFT JOIN kin_widgets w ON w.org_id = k.org_id AND w.widget_id = k.widget_id
+        WHERE k.org_id = ${turn.orgId} AND k.ask_id <> ${askId} AND k.state = 'open'
+          AND k.widget_id IS NOT NULL AND w.closed_at IS NULL
           AND ${maybeSameMail({ payload, entry: entryRecordId }, row.personId ?? null)}
-        ORDER BY proposed_at`).filter((row) => sameMail({ payload, entry: entryRecordId }, row));
-      yield* replace(older);
+        ORDER BY k.proposed_at`).filter((one) => sameMail({ payload, entry: entryRecordId }, one));
     });
     const gone =
       prepared._tag === "email"
         ? yield* earlierGone(turn.orgId, { askId, payload, entry: entryRecordId, after: null })
         : undefined;
-    yield* levelGate.ask(
-      { ...turn, wakeupId: KinWakeupId.make(turn.wakeupId) },
-      {
-        chatId: KinChatId.make(chat.chatId),
-        clientMessageId: `kin-connection-ask:${askId}`,
-        question: card.question,
-        detail: card.detail,
-        options: sendOptions,
-        send: { ...card.send, ...goneOn(gone) },
-      },
-      (widget) =>
-        sql`UPDATE kin_connection_asks SET widget_id = ${widget.widgetId}
-          WHERE org_id = ${turn.orgId} AND ask_id = ${askId} AND widget_id IS NULL`.pipe(
-          Effect.andThen(replaceOlder()),
-          Effect.tap(() => Effect.sync(() => (newer = widget.widgetId))),
-        ),
+    const send = { ...card.send, ...goneOn(gone) };
+    // Older cards that were asks: the new ask's `about` or the ask record closes them.
+    const askReplaced = new Set<string>();
+    const posted = yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const older = yield* olderCards();
+        // Outside text never displaces a card the owner may be reading or has edited.
+        if (outside !== undefined && older.length > 0) {
+          yield* sql`UPDATE kin_connection_asks SET state = 'stale', reason = ${KEPT_FOR_OUTSIDE},
+              decided_at = ${now}
+            WHERE org_id = ${turn.orgId} AND ask_id = ${askId} AND state = 'open'`;
+          return "kept" as const;
+        }
+        if (row.personId != null) {
+          // A person's own mailbox: theirs alone to confirm, on today's card in their own chat.
+          yield* levelGate.ask(
+            { ...turn, wakeupId: KinWakeupId.make(turn.wakeupId) },
+            {
+              chatId: KinChatId.make(chat.chatId),
+              clientMessageId: `kin-connection-ask:${askId}`,
+              question: card.question,
+              detail: card.detail,
+              options: sendOptions,
+              send,
+            },
+            (widget) =>
+              sql`UPDATE kin_connection_asks SET widget_id = ${widget.widgetId}
+                WHERE org_id = ${turn.orgId} AND ask_id = ${askId} AND widget_id IS NULL`.pipe(
+                Effect.andThen(replace(older)),
+                Effect.tap(() => Effect.sync(() => (newer = widget.widgetId))),
+              ),
+          );
+          return "here" as const;
+        }
+        yield* replace(older);
+        const askCards = yield* asksOn(turn.orgId, replaced);
+        const elsewhere = older.filter((one) => askCards.get(one.widgetId) !== turn.agentId);
+        // Another agent's card for the mail: the ask record closes it, as no newer card of its own.
+        for (const one of elsewhere)
+          if (askCards.has(one.widgetId))
+            yield* asks.moot({
+              orgId: turn.orgId,
+              reason: { kind: "record", key: one.askId, state: "replaced by a newer card" },
+            });
+        const opened = yield* openSendCard({
+          orgId: turn.orgId,
+          agentId: KinAgentId.make(turn.agentId),
+          askerChatId: KinChatId.make(chat.chatId),
+          connectionAskId: askId,
+          about: older.filter((one) => !elsewhere.includes(one)).map((one) => one.askId),
+          card: { question: card.question, detail: card.detail, send },
+        });
+        newer = opened.widgetId;
+        for (const widgetId of askCards.keys()) askReplaced.add(widgetId);
+        return opened.chatId === chat.chatId ? ("here" as const) : ("elsewhere" as const);
+      }),
     );
-    if (replaced.length > 0) yield* levelGate.closeReplaced(turn, replaced, newer);
+    if (posted === "kept") return yield* answered({ note: KEPT_FOR_OUTSIDE });
+    // Today's cards for the mail, made before cards were asks, close as they always did.
+    const legacy = replaced.filter((widgetId) => !askReplaced.has(widgetId));
+    if (legacy.length > 0) yield* levelGate.closeReplaced(turn, legacy, newer);
     // A mail filed under an entry shows on its Tasks row, in place of any card this replaced.
     if (entryRecordId !== null)
       yield* sql.afterCommit(
@@ -4407,8 +4601,9 @@ const make = Effect.gen(function* () {
             ? ASKED
             : DRAFTED;
     const older = new Set(replaced).size;
-    const posted = `${asked} ${buttonsOn(sendOptions, card.send)}`;
-    const note = older === 0 ? posted : `${posted} ${REPLACED(older)}`;
+    const where = posted === "elsewhere" ? ` ${CARD_IN_OWNER_CHAT}` : "";
+    const note0 = `${asked} ${buttonsOn(sendOptions, card.send)}${where}`;
+    const note = older === 0 ? note0 : `${note0} ${REPLACED(older)}`;
     const names = [...new Set(savedOver.map((one) => one.name))].join(" and ");
     return savedOver.length === 0
       ? { note }
@@ -4520,16 +4715,31 @@ const make = Effect.gen(function* () {
           prepared: shownMail(next, was),
           choices: choices.map((one) => one.choice),
         });
-        const done = yield* rewrite({
-          widgetId: input.widgetId,
-          revision: input.revision,
-          detail: card.detail,
-          send: {
-            ...card.send,
-            ...(was?.mayHaveGone === undefined ? {} : { mayHaveGone: was.mayHaveGone }),
-            ...(was?.edited === undefined ? {} : { edited: was.edited }),
-          },
-        });
+        const send = {
+          ...card.send,
+          ...(was?.mayHaveGone === undefined ? {} : { mayHaveGone: was.mayHaveGone }),
+          ...(was?.edited === undefined ? {} : { edited: was.edited }),
+        };
+        const asked = yield* askOnCard(input.orgId, input.widgetId);
+        const done =
+          asked === undefined
+            ? yield* rewrite({
+                widgetId: input.widgetId,
+                revision: input.revision,
+                detail: card.detail,
+                send,
+              })
+            : yield* reviseSendCard({
+                orgId: input.orgId,
+                askId: asked.askId,
+                revision: input.revision,
+                connectionAskId: ask.askId,
+                card: {
+                  question: yield* shownQuestion(input.orgId, input.widgetId),
+                  detail: card.detail,
+                  send,
+                },
+              });
         yield* touched(input.orgId);
         return { revision: done.revision } satisfies KinConnectionSetSendFrom;
       }),
@@ -4559,6 +4769,8 @@ const make = Effect.gen(function* () {
     function* (input: {
       readonly orgId: KinOrgId;
       readonly widgetId: string;
+      /** The proposal a card's sealed plan names: its tap acts on that row alone. */
+      readonly askId?: string;
       readonly personId: string;
       readonly confirmed: boolean;
       readonly via: "tap" | "reaction";
@@ -4566,8 +4778,8 @@ const make = Effect.gen(function* () {
       readonly checkedSent?: KinSendTry;
     }) {
       const tx = yield* SqlClient.SqlClient;
-      const [row] =
-        yield* tx<AskRow>`${askRow(tx, input.orgId)} AND k.widget_id = ${input.widgetId}`;
+      const [row] = yield* tx<AskRow>`${askRow(tx, input.orgId)} AND k.widget_id = ${input.widgetId}
+        ${input.askId === undefined ? tx`` : tx`AND k.ask_id = ${input.askId}`}`;
       if (row === undefined) return undefined;
       const mailbox = yield* connectionEverById(input.orgId, row.connectionId);
       const refused = yield* confirmRefusal(
@@ -4663,6 +4875,17 @@ const make = Effect.gen(function* () {
           )?.send,
       ),
     );
+  /** The question a card shows now: a redraw keeps it, outside mark and all. */
+  const shownQuestion = (orgId: KinOrgId, widgetId: string) =>
+    sql<{ state: string }>`SELECT state_json AS state FROM kin_widgets
+      WHERE org_id = ${orgId} AND widget_id = ${widgetId}`.pipe(
+      Effect.map(
+        ([widget]) =>
+          Option.getOrUndefined(
+            decodeChoice(widget === undefined ? undefined : stored(widget.state)),
+          )?.question ?? "",
+      ),
+    );
   /** The Confirm a send card offers. */
   const confirmOf = (card: Option.Option<KinChoiceCardState>) =>
     Option.getOrUndefined(card)?.options.find((option) => option.kind === "yes")?.optionId;
@@ -4726,7 +4949,14 @@ const make = Effect.gen(function* () {
           .digest("hex")
           .slice(0, 24)}`;
         const editedAs = toJson({ editedAs: askId });
+        const asked = yield* askOnCard(input.orgId, input.widgetId);
         // A retry of a press that went through answers as it did.
+        if (
+          asked?.ending === "answered" &&
+          asked.clientActionId === input.clientActionId &&
+          row.decidedBy === person.personId
+        )
+          return { widgetId: input.widgetId };
         if (row.state === "stale" && row.result === editedAs && row.decidedBy === person.personId) {
           const [done] = yield* sql<{ widgetId: string | null }>`SELECT widget_id AS "widgetId"
             FROM kin_connection_asks WHERE org_id = ${input.orgId} AND ask_id = ${askId}`;
@@ -4745,21 +4975,27 @@ const make = Effect.gen(function* () {
         if (widget === undefined) return yield* fail("not_found", "Kin couldn't find that card.");
         if (widget.revision !== input.revision)
           return yield* cardChanged("This card changed or was answered. Look at it again.");
-        // What the Confirm below refuses, refused before any card moves.
+        // What the Confirm below refuses, refused before any card moves. An ask's card waits on
+        // the owners, which the Confirm itself checks.
         if (
+          asked === undefined &&
           !Option.exists(decodeAwaiting(widget.awaiting), (awaiting) =>
             awaiting.includes(person.personId),
           )
         )
           return yield* fail("not_allowed", "This card isn't waiting on you, so nothing was sent.");
         const card = decodeChoice(fromJson(widget.state).pipe(Option.getOrUndefined));
-        const confirm = confirmOf(card);
+        // An ask's Confirm runs a sealed plan, so it has no yes to read: it is the first button.
+        const confirm =
+          asked === undefined ? confirmOf(card) : Option.getOrUndefined(card)?.options[0]?.optionId;
         const now = yield* Clock.currentTimeMillis;
         if (
           Option.isNone(card) ||
           confirm === undefined ||
           widget.closedAt !== null ||
-          choiceExpired({ updatedAt: widget.updatedAt, state: card.value }, now)
+          (asked === undefined
+            ? choiceExpired({ updatedAt: widget.updatedAt, state: card.value }, now)
+            : !askTakesTap(asked, now))
         )
           return yield* fail("invalid_state", "This question expired.");
         const signedOut = yield* connectionById(input.orgId, row.connectionId).pipe(provideSql);
@@ -4768,7 +5004,7 @@ const make = Effect.gen(function* () {
             "unavailable",
             `${signedOut.accountLabel ?? signedOut.label} needs signing in again in Settings › Connections. Nothing was sent; send it again once it's back.`,
           );
-        yield* cards.canTap(person, input.widgetId);
+        if (asked === undefined) yield* cards.canTap(person, input.widgetId);
         // The outcome write's own test: a mail's card only goes where no one below owner level
         // reads, or, from a person's own mailbox, where they alone do.
         if (
@@ -4808,6 +5044,46 @@ const make = Effect.gen(function* () {
         // The card's Confirm sends what it shows, which may be a saved edit.
         if (sameWords(shownMail(prepared, card.value.send), edited)) {
           yield* tap(input.widgetId, input.revision, confirm);
+          return { widgetId: input.widgetId };
+        }
+        // An ask's card shows the person's words in place, then takes their Confirm on them.
+        if (asked !== undefined && card.value.send !== undefined) {
+          const connection = yield* connectionEverById(input.orgId, row.connectionId).pipe(
+            provideSql,
+          );
+          const mail = connection === undefined ? undefined : mailProviderOf(connection);
+          const drawn = sendCard({
+            clock: {
+              zone: yield* ownerZone(input.orgId).pipe(provideSql),
+              locale: yield* textLocale(input.orgId).pipe(provideSql),
+            },
+            service: connection?.label ?? row.toolName,
+            ...(mail === undefined ? {} : { mail }),
+            account: row.account,
+            tool: row.toolName,
+            prepared: edited,
+          });
+          const { fromChoices } = card.value.send;
+          const revised = yield* reviseSendCard({
+            orgId: input.orgId,
+            askId: asked.askId,
+            revision: input.revision,
+            connectionAskId: row.askId,
+            card: {
+              question: card.value.question,
+              detail: drawn.detail,
+              send: {
+                ...drawn.send,
+                ...(fromChoices === undefined ? {} : { fromChoices }),
+                ...goneOn(unchecked),
+                ...(sameWords(prepared, edited)
+                  ? {}
+                  : { edited: yield* editorOf(input.orgId, person.personId) }),
+              },
+            },
+          });
+          yield* tap(input.widgetId, revised.revision, confirm);
+          yield* touched(input.orgId);
           return { widgetId: input.widgetId };
         }
         // The new ask is the old one, the agent's draft included, with the person's words over it
@@ -4926,7 +5202,10 @@ const make = Effect.gen(function* () {
         if (widget === undefined) return yield* fail("not_found", "Kin couldn't find that card.");
         if (widget.revision !== input.revision)
           return yield* cardChanged("This card changed or was answered. Look at it again.");
+        // An ask's card waits on the owners: whoever may Confirm it may change its words.
+        const asked = yield* askOnCard(input.orgId, input.widgetId);
         if (
+          asked === undefined &&
           !Option.exists(decodeAwaiting(widget.awaiting), (awaiting) =>
             awaiting.includes(person.personId),
           )
@@ -4941,10 +5220,12 @@ const make = Effect.gen(function* () {
           Option.isNone(card) ||
           card.value.send === undefined ||
           widget.closedAt !== null ||
-          choiceExpired({ updatedAt: widget.updatedAt, state: card.value }, now)
+          (asked === undefined
+            ? choiceExpired({ updatedAt: widget.updatedAt, state: card.value }, now)
+            : !askTakesTap(asked, now))
         )
           return yield* fail("invalid_state", "This question expired.");
-        yield* cards.canTap(person, input.widgetId);
+        if (asked === undefined) yield* cards.canTap(person, input.widgetId);
         const edited = input.edit === null ? prepared : editedMail(prepared, input.edit);
         if (typeof edited === "string") return yield* fail("invalid_state", edited);
         const connection = yield* connectionEverById(input.orgId, row.connectionId).pipe(
@@ -4971,22 +5252,58 @@ const make = Effect.gen(function* () {
           after: afterOf(row.result),
           mail: edited,
         });
-        const done = yield* cards.rewrite({
-          widgetId: input.widgetId,
-          revision: input.revision,
-          detail: drawn.detail,
-          send: {
-            ...drawn.send,
-            ...(fromChoices === undefined ? {} : { fromChoices }),
-            ...goneOn(gone),
-            ...(sameWords(prepared, edited)
-              ? {}
-              : { edited: yield* editorOf(input.orgId, person.personId) }),
-          },
-        });
+        const send = {
+          ...drawn.send,
+          ...(fromChoices === undefined ? {} : { fromChoices }),
+          ...goneOn(gone),
+          ...(sameWords(prepared, edited)
+            ? {}
+            : { edited: yield* editorOf(input.orgId, person.personId) }),
+        };
+        const done =
+          asked === undefined
+            ? yield* cards.rewrite({
+                widgetId: input.widgetId,
+                revision: input.revision,
+                detail: drawn.detail,
+                send,
+              })
+            : yield* reviseSendCard({
+                orgId: input.orgId,
+                askId: asked.askId,
+                revision: input.revision,
+                connectionAskId: row.askId,
+                card: { question: card.value.question, detail: drawn.detail, send },
+              });
         return { revision: done.revision } satisfies KinConnectionSaveEdited;
       }),
     );
+  }, settle);
+
+  const confirmed = Effect.fn("KinConnections.confirmed")(function* (
+    orgId: KinOrgId,
+    askId: string,
+  ) {
+    const [row] = yield* sql<
+      AskRow & { readonly reason: string | null }
+    >`${askRow(sql, orgId)} AND k.ask_id = ${askId}`;
+    if (row === undefined) return undefined;
+    if (row.state === "sending" && row.dispatchedAt === null)
+      return { _tag: "send" as const, askId };
+    if (row.state !== "stale" || row.decidedBy === null) return undefined;
+    const [owed] = yield* sql<{ owes: number }>`SELECT owes_card AS owes FROM kin_connection_asks
+      WHERE org_id = ${orgId} AND ask_id = ${askId}`;
+    const prepared = Option.getOrUndefined(decodePrepared(row.payload));
+    const connection = yield* connectionById(orgId, row.connectionId).pipe(provideSql);
+    return {
+      _tag: "stale" as const,
+      askId,
+      reason: row.reason ?? "Nothing was sent.",
+      fresh:
+        owed?.owes === 1 && prepared?._tag === "email" && connection !== undefined
+          ? { prepared, row, label: connection.label, account: connection.accountLabel }
+          : undefined,
+    };
   }, settle);
 
   /** A failed ask whose mail now stands on a card again owes none. */
@@ -5112,6 +5429,19 @@ const make = Effect.gen(function* () {
           Effect.andThen(settled(orgId, stale.row.askId)),
           sql.withTransaction,
         ),
+      // A company mailbox's mail comes back as an ask to the owners, as it was first drawn.
+      ...(named?.personId != null
+        ? {}
+        : {
+            open: openSendCard({
+              orgId,
+              agentId: KinAgentId.make(stale.row.agentId),
+              askerChatId: KinChatId.make(stale.row.chatId),
+              connectionAskId: askId,
+              about: [],
+              card,
+            }).pipe(Effect.andThen(settled(orgId, stale.row.askId)), sql.withTransaction, settle),
+          }),
     };
   }, settle);
 
@@ -5934,6 +6264,7 @@ const make = Effect.gen(function* () {
     offer,
     note,
     answerAsk,
+    confirmed,
     sendEdited,
     saveEdited,
     freshAsk,
