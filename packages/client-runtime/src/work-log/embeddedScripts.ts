@@ -1,3 +1,6 @@
+// The lookup below reads the assembly mapping. A client that defers its imports can call this
+// module before anything else has loaded the mapping.
+import "../assemblyHighlighting.ts";
 import { getFiletypeFromFileName } from "@pierre/diffs/utils/getFiletypeFromFileName";
 import {
   parse,

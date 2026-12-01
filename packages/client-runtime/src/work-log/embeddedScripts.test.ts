@@ -241,6 +241,8 @@ describe("embeddedScripts", () => {
     ["psql reading stdin with --file=-", `psql --file=- <<'EOF'\nselect 1;\nEOF`, "sql"],
     ["psql reading stdin with attached -f-", `psql -Atf- <<'EOF'\nselect 1;\nEOF`, "sql"],
     ["psql mixing a file and -f -", `psql -f schema.sql -f - <<'EOF'\nselect 1;\nEOF`, "sql"],
+    // Nothing else in this file loads the assembly mapping: the lookup must bring its own.
+    ["an assembly file written by cat", `cat > boot.s <<'EOF'\nmov eax, 1\nEOF`, "asm"],
   ])("takes a heredoc's language from %s", (_source, command, language) => {
     expect(scriptsOf(command).map(([lang]) => lang)).toEqual([language]);
   });
