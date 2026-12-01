@@ -404,6 +404,24 @@ it.each(["video", "audio"] as const)(
   },
 );
 
+it("leaves keys alone while a fallback context menu is open", async () => {
+  const composerKeys: string[] = [];
+  await using screen = await render(
+    <>
+      <Chat composerKeys={composerKeys} />
+      <div ref={focusOnMount} role="menu" data-context-menu="true" tabIndex={-1} />
+    </>,
+    options,
+  );
+
+  await userEvent.keyboard("a");
+  expect(composerKeys).toEqual([]);
+
+  await screen.rerender(<Chat composerKeys={composerKeys} />);
+  await userEvent.keyboard("a");
+  expect(composerKeys).toEqual(["a"]);
+});
+
 it("leaves project-script shortcuts alone inside a keybinding capture field", async () => {
   const scriptsRan: string[] = [];
   const prevented: boolean[] = [];
