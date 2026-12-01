@@ -720,6 +720,32 @@ describe("decodeMergeRequestDiffsJson", () => {
     expect(result.patch).toContain("+++ /dev/null");
   });
 
+  it("keeps a mode change on a file with no text change", () => {
+    const result = expectSuccess(
+      decodeMergeRequestDiffsJson(
+        JSON.stringify([
+          {
+            old_path: "script.sh",
+            new_path: "script.sh",
+            a_mode: "100644",
+            b_mode: "100755",
+            diff: "",
+          },
+        ]),
+      ),
+    );
+
+    expect(result.patch).toBe(
+      [
+        "diff --git a/script.sh b/script.sh",
+        "old mode 100644",
+        "new mode 100755",
+        "--- a/script.sh",
+        "+++ b/script.sh",
+      ].join("\n"),
+    );
+  });
+
   it("reports truncation for a file GitLab refused to inline", () => {
     const result = expectSuccess(
       decodeMergeRequestDiffsJson(

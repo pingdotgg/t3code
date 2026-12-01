@@ -12731,6 +12731,7 @@
   "8eeb9cb07d7c59e1": "Rodzaj pytania",
   "e4d1316c85ed7066": "Żadne pytania tego rodzaju nie czekają na Ciebie.",
   "e2131cbec8accfe3": "Wszystkie rodzaje",
+  "38705c4188d2be27": "Pytania według rodzaju",
   "46d614fa7b4bf1e5": "Uruchomienia workflowów",
   "1c635faa2fb45b8b": "Jeszcze się nie uruchomiło.",
   "156ff7b625287a1e": "Ukryj pominięte",
@@ -13289,5 +13290,6 @@
   "bd9130b2a7ca2500": "{count, plural, =1 {Podjęto próbę wyszukania pull requestów} few {Podjęto {count} próby wyszukania pull requestów} other {Podjęto {count} prób wyszukania pull requestów}}",
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}",
   "0ab16faca23d31b4": "Załącz do czatu",
-  "5fa1bf9356566f49": "Otwórz czat, z którego pochodzi ten zrzut ekranu lub nagranie, i spróbuj ponownie."
+  "5fa1bf9356566f49": "Otwórz czat, z którego pochodzi ten zrzut ekranu lub nagranie, i spróbuj ponownie.",
+  "fe58cbefbe807434": "Ponów albo usuń nieudane przesyłanie plików przed odłożeniem tego promptu"
 }
