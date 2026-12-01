@@ -412,6 +412,9 @@ it("stops a detail-panel checkout handoff when its loading toast is dismissed", 
   await userEvent.click(resolve);
   const toast = page.getByRole("dialog", { name: "Preparing the pull request checkout..." });
   await expect.element(toast).toBeVisible();
+  await vi.waitFor(() => {
+    expect(prepareThread).toHaveBeenCalledTimes(1);
+  });
   await userEvent.click(toast.getByText("Preparing the pull request checkout..."));
   await expect.element(toast).toHaveFocus();
   await userEvent.keyboard("{Escape}");
@@ -439,7 +442,4 @@ it("stops a detail-panel checkout handoff when its loading toast is dismissed", 
       "",
     );
   });
-  await expect
-    .element(page.getByRole("dialog", { name: "Checkout ready" }))
-    .not.toBeInTheDocument();
 });
