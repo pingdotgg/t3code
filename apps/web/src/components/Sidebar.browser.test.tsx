@@ -853,7 +853,7 @@ describe("sidebar pinned placement and section dividers", () => {
       pinnedRow.querySelector('[data-testid="sidebar-row-card"]')?.className ?? "";
     expect(pinnedCardClass).toContain("sidebar-pinned-card");
     expect(pinnedCardClass).toContain("rounded-2xl");
-    expect(searchHeader.element().className).not.toContain("sidebar-section-cap");
+    expect(searchHeader.element().className).toContain("sidebar-section-cap");
   });
 });
 
