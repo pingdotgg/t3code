@@ -27,6 +27,7 @@ import {
   type PullRequestListInput,
   type PullRequestFilterOptionsInput,
   type PullRequestListStatsInput,
+  type PullRequestDetail,
   type PullRequestListEntry,
   type PullRequestRef,
   type PullRequestSummary,
@@ -640,6 +641,13 @@ function restoreSharedPullRequestDetail(
 
   const provider = sourceControlClients.get(identity.provider);
   const hosted = { ...observationReference, host: observationReference.host };
+  // A hostless cache entry can predate a change to the checkout's remote, so share only its own.
+  const matches = (cached: PullRequestDetail | null): cached is PullRequestDetail => {
+    const link =
+      cached === null ? undefined : sourceControlClients.parseChangeRequestUrl(cached.url)?.link;
+    return link !== undefined && threadPullRequestKeyOf(link) === threadPullRequestKeyOf(hosted);
+  };
+  if (!matches(detail)) detail = null;
   const [projectHost, ...projectPath] = identity.canonicalKey.split("/");
   if (!projectHost || projectPath.length === 0) return detail;
   const ownKey = threadPullRequestKeyOf({
@@ -654,16 +662,10 @@ function restoreSharedPullRequestDetail(
     host: provider.checkoutChangeRequestHost(identity) ?? undefined,
     repository: sourceControlClients.repositorySelector(identity) ?? hosted.repository,
   };
-  // Each cache key still uses the original RPC selector. Verify the URL before sharing
-  // a snapshot, since a hostless cache entry can predate a change to the checkout's remote.
+  // Each cache key still uses the original RPC selector.
   for (const alternate of [hosted, checkout]) {
     const cached = readPullRequestDetailSnapshot(storage, environmentId, alternate);
-    const link =
-      cached === null ? undefined : sourceControlClients.parseChangeRequestUrl(cached.url)?.link;
-    if (link !== undefined && threadPullRequestKeyOf(link) === ownKey) {
-      const newest = newestPullRequestSummary(detail, cached);
-      if (newest === cached) detail = cached;
-    }
+    if (matches(cached) && newestPullRequestSummary(detail, cached) === cached) detail = cached;
   }
   return detail;
 }

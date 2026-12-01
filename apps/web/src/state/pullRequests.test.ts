@@ -463,6 +463,27 @@ describe("pull request list answers across a reload", () => {
     },
   );
 
+  it("ignores a hostless cached detail left by the checkout's previous remote", () => {
+    const environmentId = EnvironmentId.make("gitlab-remote-changed");
+    const storage = makeStorage();
+    writePullRequestDetailSnapshot(storage, environmentId, checkout, {
+      ...mergedMergeRequest,
+      url: "https://gitlab.com/someone-else/fork/-/merge_requests/7",
+    });
+    const projectLookup = vi
+      .spyOn(environmentProjects, "projectAtom")
+      .mockReturnValue(Atom.make(project));
+    vi.stubGlobal("window", { localStorage: storage });
+    try {
+      expect(
+        useSharedPullRequestSummary(environmentId, checkout, { restoreDetail: true }),
+      ).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+      projectLookup.mockRestore();
+    }
+  });
+
   effectIt.effect("shares live observations between GitLab checkout and hosted references", () =>
     Effect.gen(function* () {
       const projectLookup = vi
