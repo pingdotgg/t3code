@@ -78,6 +78,12 @@ describe("splitMarkdown", () => {
     const htmlBlock = ["<div>", "x".repeat(4100), "\u00a0", "# literal", "</div>"].join("\n");
     expect(splitLargeMarkdown(htmlBlock)).toHaveLength(1);
 
+    const rawTag = ["<pre\u00a0>", "", "x".repeat(4100), "", "# heading"].join("\n");
+    expect(splitLargeMarkdown(rawTag).map((chunk) => chunk.text.split("\n")[0])).toEqual([
+      "<pre\u00a0>",
+      "# heading",
+    ]);
+
     const listFence = "- ~~~md\n\u00a0\n\n  [real]: /right\n\n[real]";
     expect(splitMarkdown(listFence, 1).definitions).toBe("[real]: /right");
   });
