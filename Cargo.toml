@@ -1,5 +1,5 @@
 # The shared Rust core: the GPUI-free crates that conn-gpui (macOS) and the SwiftUI iPhone app
-# (through conn-ffi) both build on. apps/conn-gpui and apps/conn-server stay separate workspaces
+# (through conn-ffi) both build on. apps/gpui and apps/server stay separate workspaces
 # and depend on these crates by path, so the server's Linux and musl builds never pull in GPUI
 # or conn-gpui's [patch.crates-io].
 [workspace]
@@ -29,12 +29,12 @@ conn-state = { path = "crates/conn-state" }
 conn-theme = { path = "crates/conn-theme" }
 
 # The wire and contract crates, still in the conn-server workspace.
-conn-wire = { path = "apps/conn-server/crates/conn-wire" }
-conn-contract = { path = "apps/conn-server/crates/conn-contract" }
+conn-wire = { path = "apps/server/crates/conn-wire" }
+conn-contract = { path = "apps/server/crates/conn-contract" }
 # Typed Orbit Gateway operations generated from OpenAPI (nckrtl/conn#227); no crate uses it yet.
-conn-gateway-api = { path = "apps/conn-server/crates/conn-gateway-api" }
+conn-gateway-api = { path = "apps/server/crates/conn-gateway-api" }
 
-# Same pins as apps/conn-gpui, so both builds resolve the same versions.
+# Same pins as apps/gpui, so both builds resolve the same versions.
 reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls", "json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
@@ -49,7 +49,7 @@ yawc = { version = "0.5", default-features = false, features = ["rustls-ring"] }
 tracing = "=0.1.44"
 url = "2"
 
-# The same lint set as apps/conn-gpui. `unsafe_code` is forbidden per crate (conn-client,
+# The same lint set as apps/gpui. `unsafe_code` is forbidden per crate (conn-client,
 # conn-state, conn-theme, conn-orbit); conn-ffi allows only UniFFI's generated FFI code.
 [workspace.lints.rust]
 missing_debug_implementations = "warn"

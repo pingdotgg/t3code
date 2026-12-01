@@ -21,12 +21,12 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # Same as `channel` in apps/conn-server/rust-toolchain.toml; tools/check.sh fails when they differ.
+  # Same as `channel` in apps/server/rust-toolchain.toml; tools/check.sh fails when they differ.
   RUST_TOOLCHAIN: "1.99.1"
 
 defaults:
   run:
-    working-directory: apps/conn-server
+    working-directory: apps/server
 
 jobs:
   changes:
@@ -83,7 +83,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           sparse-checkout: |
-            /apps/conn-server/
+            /apps/server/
           sparse-checkout-cone-mode: false
 
       - name: Setup Rust
@@ -104,9 +104,9 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            apps/conn-server/target
-          key: conn-server-musl-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('apps/conn-server/Cargo.lock') }}
-          restore-keys: conn-server-musl-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-
+            apps/server/target
+          key: conn-server-musl-v2-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('apps/server/Cargo.lock') }}
+          restore-keys: conn-server-musl-v2-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-
 
       - name: Build
         run: cargo build-musl-release
@@ -126,7 +126,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: conn-server-x86_64-unknown-linux-musl
-          path: apps/conn-server/target/x86_64-unknown-linux-musl/release/conn-server
+          path: apps/server/target/x86_64-unknown-linux-musl/release/conn-server
           retention-days: 1
       - name: Save Cargo on main
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
@@ -136,5 +136,5 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            apps/conn-server/target
-          key: conn-server-musl-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('apps/conn-server/Cargo.lock') }}
+            apps/server/target
+          key: conn-server-musl-v2-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('apps/server/Cargo.lock') }}

@@ -1,0 +1,178 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = [".refs", "vendor"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+rust-version = "1.95"
+
+[workspace.dependencies]
+# Local workspace crates; the shared GPUI-free core lives in the repo-root crates/ workspace.
+conn-api-client = { path = "../../crates/conn-api-client" }
+conn-client = { path = "../../crates/conn-client" }
+conn-database = { path = "../../crates/conn-database", default-features = false }
+conn-desktop = { path = "crates/conn-desktop" }
+conn-laravel-toolbar = { path = "crates/conn-laravel-toolbar" }
+conn-mcp-client = { path = "../../crates/conn-mcp-client" }
+conn-orbit = { path = "../../crates/conn-orbit" }
+conn-panel-api = { path = "crates/conn-panel-api" }
+conn-panel-database = { path = "crates/conn-panel-database" }
+conn-panel-diff = { path = "crates/conn-panel-diff" }
+conn-panel-files = { path = "crates/conn-panel-files", default-features = false }
+conn-panel-laravel-toolbar = { path = "crates/conn-panel-laravel-toolbar" }
+conn-panel-mcp = { path = "crates/conn-panel-mcp" }
+conn-panel-proto = { path = "../../crates/conn-panel-proto" }
+conn-panel-terminal = { path = "crates/conn-panel-terminal" }
+conn-preview-driver = { path = "crates/conn-preview-driver" }
+conn-process = { path = "../../crates/conn-process" }
+conn-state = { path = "../../crates/conn-state" }
+conn-theme = { path = "../../crates/conn-theme" }
+conn-ui = { path = "crates/conn-ui" }
+conn-web = { path = "crates/conn-web" }
+
+# Shared wire and contract crates from the sibling conn-server app in this monorepo.
+conn-wire = { path = "../server/crates/conn-wire" }
+conn-contract = { path = "../server/crates/conn-contract" }
+# Typed Orbit Gateway operations generated from OpenAPI (nckrtl/conn#227); no crate uses it yet.
+conn-gateway-api = { path = "../server/crates/conn-gateway-api" }
+
+# GPUI + UI component kit (pinned to match .refs/threadbear/desktop/gpui/Cargo.toml)
+# Note: if macOS polish patches are needed, vendor into vendor/ and add [patch.crates-io]
+# following .refs/threadbear/desktop/Cargo.toml.
+gpui-kit = { version = "=0.9.0", features = ["syntect"] }
+rust-embed = { version = "=8.11.0", features = ["debug-embed"] }
+markdown = "=1.0.0"
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif", "ico"] }
+alacritty_terminal = { version = "=0.26.0", default-features = false }
+raw-window-handle = "=0.6.2"
+
+# Async, networking, serialization, errors
+reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+tempfile = "=3.27.0"
+thiserror = "2"
+futures = "=0.3.34"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "macros"] }
+tokio-tungstenite = "0.29"
+tracing = "=0.1.44"
+url = "2"
+
+# Embedded Chromium (CEF-on-demand, feature-gated in conn-web; pinned to match .refs/threadbear)
+bzip2 = "=0.6.1"
+cc = "=1.11.3"
+cef = { version = "=156.4.0", default-features = false }
+cef-dll-sys = { version = "=156.4.0", features = ["dox"] }
+libc = "=0.2.191"
+sha1 = "=0.10.7"
+sha2 = "=0.10.9"
+tar = { version = "=0.4.46", default-features = false }
+ureq = { version = "=3.5.1", default-features = false, features = ["rustls"] }
+
+# BeautifulRust + Threadbear lint set.
+# `unsafe_code` is forbidden per-crate in conn-client, conn-state, and conn-theme;
+# conn-app (AppKit shims) and conn-web (CEF FFI) require `// SAFETY:` on every block.
+[workspace.lints.rust]
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+rc_mutex = "deny"
+redundant_clone = "warn"
+allow_attributes = "warn"
+allow_attributes_without_reason = "deny"
+undocumented_unsafe_blocks = "deny"
+unwrap_used = "warn"
+expect_used = "warn"
+panic_in_result_fn = "warn"
+string_add = "warn"
+missing_assert_message = "warn"
+rc_buffer = "warn"
+large_futures = "warn"
+# GPUI callback types and enum variants follow Zed/Threadbear conventions.
+type_complexity = "allow"
+large_enum_variant = "allow"
+
+[profile.dev]
+# Keep GPUI + dependencies snappy while iterating on workspace crates.
+opt-level = 0
+
+[profile.dev.package."*"]
+opt-level = 2
+# Full debuginfo for every dependency made `target` grow past 140 GB. Line tables keep
+# backtraces and file:line in the debugger; workspace crates keep full debuginfo.
+debug = "line-tables-only"
+
+# Optimize wire decoding and state reducers even in dev/hot-reload builds so large
+# thread snapshots decode at full speed while conn-app stays opt-level = 0 for fast hot-patches.
+[profile.dev.package.conn-client]
+opt-level = 2
+
+[profile.dev.package.conn-state]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "thin"
+strip = true
+
+[patch.crates-io]
+# gpui-pre-macos 0.3.11 as published, plus Threadbear's patch (vendor/gpui-pre-macos/src/window.rs,
+# another_view_has_the_keyboard): with a native view holding the keyboard (an embedded web page),
+# keys without Cmd or Control go to that view rather than a hidden GPUI text box.
+# conn-gpui also paces frames with CVDisplayLink instead of CAMetalDisplayLink (window.rs, at
+# `metal_frames`): under the Metal link, frames drawn during key dispatch stayed off screen until
+# the next mouse event (2026-11-21, reproduced in nick-vm). CONN_GPUI_METAL_DISPLAY_LINK=1 opts back in.
+# `start_window_move` also moves the window itself when macOS 27.2 refuses the native drag
+# (window.rs, `ManualWindowMove`).
+gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
+# gpui-pre-apple 0.3.11 as published, plus conn-gpui's variable-font weights
+# (vendor/gpui-pre-apple/src/text_system.rs, `weight_variation`): GPUI picks the best-matching loaded
+# face and never applies a variation axis, so a variable font drew at its default weight whatever
+# was asked. A face with a `wght` axis now gets one CoreText variation per requested weight; static
+# faces are untouched.
+# The shadow fragment also dithers its 8-bit output (vendor/gpui-pre-apple/src/shaders.metal,
+# `interleaved_gradient_noise`), so a soft shadow over a dark background shows no grey bands.
+gpui-pre-apple = { path = "vendor/gpui-pre-apple" }
+
+# Unify `tree_sitter_language::LanguageFn` between crates.io grammar crates and
+# the git tree-sitter above; two instances of the crate would make grammar
+# constants type-incompatible with `tree_sitter::Language`.
+tree-sitter-language = { git = "https://github.com/tree-sitter/tree-sitter", rev = "803c6ebaac27d69e1808b45058482e868d073ceb" }
+async-process = { git = "https://github.com/zed-industries/async-process.git", rev = "0b6d6713570af61806e1e5cb40e0f757cb93fd9d" }
+async-task = { git = "https://github.com/zed-industries/async-task.git", rev = "015845a19fc31752c02367567d3b8900a406f9da" }
+windows-capture = { git = "https://github.com/zed-industries/windows-capture.git", rev = "f0d6c1b6691db75461b732f6d5ff56eed002eeb9" }
+calloop = { git = "https://github.com/zed-industries/calloop", rev = "3759371fee14c40066d64777e2a36b6ffcc22590" }
+notify = { git = "https://github.com/zed-industries/notify", rev = "d842f16b2716bd60f09caf3ae3a894237ab38f54" }
+notify-types = { git = "https://github.com/zed-industries/notify", rev = "d842f16b2716bd60f09caf3ae3a894237ab38f54" }
+# Avoid panicking when a failed EGL call reports EGL_SUCCESS.
+# https://github.com/timothee-haudebourg/khronos-egl/pull/37
+khronos-egl = { git = "https://github.com/zed-industries/khronos-egl", rev = "42214b36347b108fd9630ca6254b96dde59e04fe" }
+
+# Zed and GPUI Kit must use the same Window, App and shared-string types.
+[patch."https://github.com/zed-industries/zed"]
+gpui = { path = "vendor/zed-compat/gpui" }
+gpui_shared_string = { path = "vendor/zed-compat/gpui_shared_string" }
+refineable = { path = "vendor/zed-compat/refineable" }
+http_client = { path = "vendor/zed-compat/http_client" }
+path = { path = "vendor/zed-compat/path" }
+
+# macOS rustc needs the unstripped sqlez procedural macro when loading the editor dependency.
+[profile.release.package.sqlez_macros]
+strip = "none"
+debug = 1
+
+[profile.dev.package.sqlez_macros]
+strip = "none"
+debug = 1

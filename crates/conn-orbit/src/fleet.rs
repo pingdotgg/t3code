@@ -380,11 +380,11 @@ fn deterministic_node_order<'a>(
 ///    name and `GET /api/v1/conn/environments` ([`OrbitFleetClient::list_fleet`]), mirroring
 ///    `packages/client-runtime/src/orbitGateway/client.ts` (`me`, `environments`),
 ///    `apps/mobile/src/features/orbit/orbitGatewayStore.ts` (`refreshOrbitGateway`), and
-///    `apps/conn-gpui/crates/conn-app/src/orbit_sync.rs` (`fetch_orbit_profile`).
+///    `apps/gpui/crates/conn-app/src/orbit_sync.rs` (`fetch_orbit_profile`).
 /// 2. **Reuse a cached bearer token when already paired:** If the client already persisted a
 ///    bearer token for `target.server_id` (macOS: `conn_desktop::orbit::OrbitSessionStore`; iOS:
 ///    Keychain / SecureStore), connect directly to `target.url` with that bearer token (see
-///    `apps/conn-gpui/crates/conn-app/src/app.rs` `connect_orbit_target` and
+///    `apps/gpui/crates/conn-app/src/app.rs` `connect_orbit_target` and
 ///    `apps/mobile/src/features/orbit/orbitGatewayStore.ts` `reconcileEnvironments`).
 /// 3. **Mint a one-time pairing URL from Orbit Gateway:** Call
 ///    [`OrbitFleetClient::mint_pairing`] with `target.server_id`, which sends
@@ -403,8 +403,8 @@ fn deterministic_node_order<'a>(
 ///    `subject_token=<code>`, `subject_token_type=urn:t3:params:oauth:token-type:environment-bootstrap`,
 ///    `requested_token_type=urn:t3:params:oauth:token-type:access_token`). In Rust, passing
 ///    `conn_client::Credential::PairingCode(code)` does this exchange automatically (see
-///    `apps/conn-gpui/crates/conn-client/src/auth.rs` `exchange_pairing_code` and
-///    `apps/conn-gpui/crates/conn-client/src/driver.rs`); in TypeScript/Expo, see
+///    `crates/conn-client/src/auth.rs` `exchange_pairing_code` and
+///    `crates/conn-client/src/driver.rs`); in TypeScript/Expo, see
 ///    `packages/client-runtime/src/connection/onboarding.ts` (`registerPairingConnection`) and
 ///    `apps/mobile/src/connection/onboarding.ts` (`connectPairingUrl`). Persist the returned
 ///    `access_token` per `server_id` and open `/ws?orchestrationProtocol=2` with

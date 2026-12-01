@@ -1,4 +1,4 @@
-# Pinned to match apps/conn-server and apps/conn-gpui so the shared crates build, lint and
+# Pinned to match apps/server and apps/gpui so the shared crates build, lint and
 # format the same everywhere.
 [toolchain]
 channel = "1.99.1"

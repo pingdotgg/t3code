@@ -1,4 +1,4 @@
-# BeautifulRust clippy configuration for the shared crates (same as apps/conn-gpui and apps/conn-server).
+# BeautifulRust clippy configuration for the shared crates (same as apps/gpui and apps/server).
 
 # Prefer two-variant enums or explicit methods over bare bool parameters.
 max-fn-params-bools = 0
