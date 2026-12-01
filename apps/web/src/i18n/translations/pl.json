@@ -13291,5 +13291,10 @@
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}",
   "0ab16faca23d31b4": "Załącz do czatu",
   "5fa1bf9356566f49": "Otwórz czat, z którego pochodzi ten zrzut ekranu lub nagranie, i spróbuj ponownie.",
-  "fe58cbefbe807434": "Ponów albo usuń nieudane przesyłanie plików przed odłożeniem tego promptu"
+  "fe58cbefbe807434": "Ponów albo usuń nieudane przesyłanie plików przed odłożeniem tego promptu",
+  "7a73cfdff2d36528": "Repozytorium prywatne",
+  "0dcc4139d0a64a47": "Repozytorium publiczne",
+  "99e0f614982890b9": "Ładowanie repozytoriów…",
+  "51af09a996d986cd": "Nie znaleziono repozytoriów.",
+  "08a43c4121c721c8": "Repozytoria GitHub"
 }

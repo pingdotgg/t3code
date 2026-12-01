@@ -4,7 +4,7 @@ import { resolveEnvironmentMachineKind, type ScopedProjectRef } from "@t3tools/c
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { T, useGT, Var } from "gt-react";
-import { FolderPlusIcon } from "lucide-react";
+import { FolderPlusIcon, GlobeIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 
@@ -49,6 +49,7 @@ import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
 import { TriageDraftHero } from "./TriageDraftHero";
 
 const ADD_PROJECT_VALUE = "add-project";
+const GITHUB_REPOSITORIES_VALUE = "github-repositories";
 
 interface PickerItem {
   readonly value: string;
@@ -139,6 +140,7 @@ export function DraftHeroHeadline({
   const pickerItems: readonly PickerItem[] = useOrderWhileOpen(
     [
       ...menuEntries.map(({ group }) => ({ value: group.projectKey, label: group.displayName })),
+      { value: GITHUB_REPOSITORIES_VALUE, label: gt("GitHub repositories") },
       { value: ADD_PROJECT_VALUE, label: gt("Add project") },
     ],
     (item) => item.value,
@@ -214,6 +216,10 @@ export function DraftHeroHeadline({
           openAddProject();
           return;
         }
+        if (item.value === GITHUB_REPOSITORIES_VALUE) {
+          openCommandPalette({ open: "add-project-github" });
+          return;
+        }
         const entry = projectEntryByKey.get(item.value);
         if (!entry || item.value === activeProjectKey) {
           return;
@@ -273,6 +279,8 @@ export function DraftHeroHeadline({
               <ComboboxItem key={item.value} hideIndicator value={item}>
                 {item.value === ADD_PROJECT_VALUE ? (
                   <FolderPlusIcon className="size-4 shrink-0" />
+                ) : item.value === GITHUB_REPOSITORIES_VALUE ? (
+                  <GlobeIcon className="size-4 shrink-0" />
                 ) : entry ? (
                   <ProjectFavicon
                     project={entry.group}

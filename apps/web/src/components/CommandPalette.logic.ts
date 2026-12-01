@@ -83,7 +83,7 @@ export type SearchOverlayMode = "command" | "files" | "content";
 export type CommandPaletteOpenIntent =
   | { readonly kind: "new-thread-in" | "change-theme" }
   | {
-      readonly kind: "add-project";
+      readonly kind: "add-project" | "add-project-github";
       /** The draft a project is being picked for; one with user content moves to it. */
       readonly draftId?: DraftId;
     }
@@ -113,6 +113,7 @@ export type CommandPaletteUiAction =
       readonly linkedThreads?: CommandPaletteLinkedThreads;
     }
   | { readonly _tag: "OpenAddProject"; readonly draftId?: DraftId }
+  | { readonly _tag: "OpenAddProjectGithub"; readonly draftId?: DraftId }
   | { readonly _tag: "OpenNewThreadIn" }
   | { readonly _tag: "OpenChangeTheme" }
   | {
@@ -174,6 +175,11 @@ export function reduceCommandPaletteUiState(
     case "OpenAddProject":
       return openWithIntent({
         kind: "add-project",
+        ...(action.draftId ? { draftId: action.draftId } : {}),
+      });
+    case "OpenAddProjectGithub":
+      return openWithIntent({
+        kind: "add-project-github",
         ...(action.draftId ? { draftId: action.draftId } : {}),
       });
     case "OpenNewThreadIn":

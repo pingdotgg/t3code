@@ -23,6 +23,7 @@ import {
   type ChangeRequest,
   type SourceControlProviderDiscoveryItem,
   type SourceControlRepositoryCloneUrls,
+  type SourceControlRepositorySummary,
 } from "@t3tools/contracts";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -442,6 +443,30 @@ function repositoryCloneUrls(
   raw: Schema.Schema.Type<typeof RawRepositorySchema>,
 ): SourceControlRepositoryCloneUrls {
   return { nameWithOwner: raw.full_name, url: raw.html_url, sshUrl: raw.ssh_url };
+}
+
+const RawListedRepositorySchema = Schema.Struct({
+  full_name: TrimmedNonEmptyString,
+  html_url: TrimmedNonEmptyString,
+  ssh_url: TrimmedNonEmptyString,
+  private: Schema.optional(Schema.Boolean),
+  description: Schema.optional(Schema.NullOr(Schema.String)),
+  updated_at: Schema.optional(Schema.NullOr(Schema.String)),
+});
+const decodeListedRepositories = decodeJsonResult(Schema.Array(RawListedRepositorySchema));
+
+function toRepositorySummary(
+  raw: Schema.Schema.Type<typeof RawListedRepositorySchema>,
+): SourceControlRepositorySummary {
+  return {
+    provider: SourceControlProviderKind.make("github"),
+    nameWithOwner: raw.full_name,
+    url: raw.html_url,
+    sshUrl: raw.ssh_url,
+    visibility: raw.private === true ? "private" : "public",
+    description: raw.description ?? null,
+    updatedAt: raw.updated_at ?? null,
+  };
 }
 
 const decodeViewerLogin = decodeJsonResult(Schema.Struct({ login: TrimmedNonEmptyString }));
@@ -1252,6 +1277,29 @@ export const make = Effect.gen(function* () {
             }),
           ),
         ),
+    ),
+    listRepositories: Effect.fn("GitHubSourceControlProvider.listRepositories")(
+      function* (input) {
+        const host = (input.host ?? environment.GH_HOST ?? "github.com").toLowerCase();
+        const limit = Math.min(Math.max(Math.trunc(input.limit ?? 100), 1), 100);
+        const search = new URLSearchParams({
+          per_page: String(limit),
+          sort: "updated",
+          affiliation: "owner,collaborator,organization_member",
+        });
+        const response = yield* rest({
+          host,
+          operation: "listRepositories",
+          path: `user/repos?${search.toString()}`,
+          allowReserve: true,
+        });
+        const decoded = decodeListedRepositories(response.body);
+        if (Result.isFailure(decoded)) {
+          return yield* failure("GitHub returned an invalid repository list.", decoded.failure);
+        }
+        return decoded.success.map(toRepositorySummary);
+      },
+      (effect, input) => effect.pipe(Effect.mapError(providerError("listRepositories", input.cwd))),
     ),
     createRepository: Effect.fn("GitHubSourceControlProvider.createRepository")(
       function* (input) {
