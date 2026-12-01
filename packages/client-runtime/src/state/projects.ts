@@ -1,6 +1,5 @@
 import {
   isExplicitRelativePath,
-  isNetworkPath,
   isUncPath,
   isWindowsAbsolutePath,
   isWindowsDrivePath,
@@ -58,7 +57,7 @@ function splitAbsolutePath(value: string): {
     const segments = splitPathSegments(value.slice(root.length), "\\");
     return { root, separator: "\\", segments };
   }
-  if (isNetworkPath(value)) {
+  if (isUncPath(value) || /^\/\/(?!\/)/.test(value)) {
     const separator = isUncPath(value) ? "\\" : "/";
     const [server, share, ...segments] = splitPathSegments(value, separator);
     if (!server || !share) return null;
