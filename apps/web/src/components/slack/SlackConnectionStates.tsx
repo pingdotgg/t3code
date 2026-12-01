@@ -10,6 +10,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { ComposerBanner } from "../chat/ComposerBanner";
 import { Button } from "../ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia } from "../ui/empty";
+import { slackSettingsLink } from "./page/slackPage.logic";
 import { SlackNotConnectedSentence } from "./SlackNotConnectedSentence";
 
 export function SlackNotConnectedState({
@@ -51,7 +52,7 @@ export function SlackNotConnectedState({
           <Button
             size="sm"
             variant="outline"
-            onClick={() => void navigate({ to: "/settings/source-control", hash: "slack" })}
+            onClick={() => void navigate(slackSettingsLink(environmentId))}
           >
             {gt("Connect Slack")}
           </Button>

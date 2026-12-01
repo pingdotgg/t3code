@@ -31,6 +31,7 @@ export interface BoardCard {
   readonly activityAt: string | null;
   readonly partsMerged: number;
   readonly partsTotal: number;
+  readonly partsFailing: number;
   readonly waitingDecisions: number;
   readonly running: number;
   readonly pairState: PluginRunPairState | null;
@@ -185,6 +186,7 @@ function openCards(
       activityAt,
       partsMerged: initiative.parts.filter(({ status }) => status === "merged").length,
       partsTotal: initiative.parts.length,
+      partsFailing: initiative.parts.filter(({ status }) => status === "gate-fail").length,
       waitingDecisions,
       running: initiative.running,
       pairState: run?.state ?? null,
@@ -221,6 +223,7 @@ function closedCards(
       activityAt: closed.closedAt,
       partsMerged: 0,
       partsTotal: 0,
+      partsFailing: 0,
       waitingDecisions: 0,
       running: 0,
       pairState: null,

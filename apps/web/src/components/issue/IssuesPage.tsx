@@ -1199,8 +1199,12 @@ function NotesGroupActions({
           ? readableError(outcome.error)
           : outcome.status === "timed-out"
             ? m(msg("The server did not answer."))
-            : m(msg("Pick a project first.")),
-      actionProps: { children: m(msg("Retry")), onClick: () => void start() },
+            : outcome.status === "mixed-environments"
+              ? m(msg("These notes are on different machines. Select notes from one machine."))
+              : m(msg("Pick a project first.")),
+      ...(outcome.status === "mixed-environments"
+        ? {}
+        : { actionProps: { children: m(msg("Retry")), onClick: () => void start() } }),
     });
   };
   return (

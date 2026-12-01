@@ -777,7 +777,7 @@ it.each([
       status: "running",
       phases: [{ id: "phase-a", name: "Account access", state: "failed", attempt: 1 }],
     },
-    "Phase 1 of 1 · Account access",
+    "Phase 1 of 1 · Account access failed",
   ],
 ] satisfies ReadonlyArray<readonly [string, Partial<PluginInitiativePart>, string]>)(
   "shows %s as an error badge carrying the status words",
@@ -1037,7 +1037,7 @@ function sheetBoard(
 it("opens the selected row's sheet with details, phases, attempts and gate check summaries", async () => {
   await using screen = await render(sheetBoard([part("part-b"), partDetails()]));
   const row = screen.getByRole("button", {
-    name: "Checkout retries, Phase 2 of 6 · Payment retries. Open details",
+    name: "Checkout retries, Phase 2 of 6 · Payment retries · phase 6 failed. Open details",
     exact: true,
   });
   const dialog = page.getByRole("dialog", { name: "Checkout retries" });
@@ -1045,7 +1045,9 @@ it("opens the selected row's sheet with details, phases, attempts and gate check
   await row.click();
   await expect
     .element(dialog)
-    .toHaveAccessibleDescription("Wave 2 · Checkout · Phase 2 of 6 · Payment retries");
+    .toHaveAccessibleDescription(
+      "Wave 2 · Checkout · Phase 2 of 6 · Payment retries · phase 6 failed",
+    );
   for (const [label, value] of [
     ["Branch", "checkout-retries"],
     ["Merge request", "!12"],
@@ -1840,6 +1842,150 @@ it("shows a gate failure as an error badge", async () => {
   await using screen = await render(screenFor(board({ waves: [failing] })));
   await expect.element(screen.getByText("Gate failed")).toBeVisible();
   expect(isBadge(badgeWithText(screen.container, "Gate failed"), "error")).toBe(true);
+});
+
+const failedThenRunning = [
+  { id: "phase-a", name: "Schema", state: "failed", attempt: 2 },
+  { id: "phase-b", name: "Parser", state: "done", attempt: null },
+  { id: "phase-c", name: "Watcher", state: "running", attempt: null },
+] as const satisfies PluginInitiativePart["phases"];
+
+it("names the running phase in the part row and the recomputed headline when an earlier phase failed", async () => {
+  await page.viewport(1000, 700);
+  const running = part("part-a", {
+    title: "Retry checkout",
+    status: "running",
+    phases: failedThenRunning,
+  });
+  await using screen = await render(
+    screenFor(
+      board({
+        waves: [wave(1, "Payment retries", "active", [running])],
+        headline: { kind: "needs-you", decisions: 1, part: "part-a" },
+      }),
+    ),
+  );
+  await expect
+    .element(screen.getByText("Retry checkout is on phase 3 of 3.", { exact: true }))
+    .toBeVisible();
+  await expect.element(screen.getByText(/^Phase 3 of 3 · Watcher/, { exact: false })).toBeVisible();
+  await expect.element(screen.getByText(/Phase 1 of 3/)).not.toBeInTheDocument();
+});
+
+it("shows a phase's own number once in the part status", async () => {
+  await page.viewport(1000, 700);
+  const running = part("part-a", {
+    status: "running",
+    phases: [
+      { id: "phase-a", name: "Phase 1 — Schema", state: "done", attempt: null },
+      { id: "phase-b", name: "Phase 2 — Parser", state: "running", attempt: null },
+    ],
+  });
+  await using screen = await render(
+    screenFor(board({ waves: [wave(1, "Payment retries", "active", [running])] })),
+  );
+  await expect.element(screen.getByText("Phase 2 of 2 · Parser", { exact: true })).toBeVisible();
+  expect(screen.container.textContent).not.toMatch(/Phase 2 of 2 · Phase 2/);
+});
+
+it("keeps a differing number in a phase name", async () => {
+  await page.viewport(1000, 700);
+  const running = part("part-a", {
+    status: "running",
+    phases: [{ id: "phase-a", name: "Phase 2 — Parser", state: "running", attempt: null }],
+  });
+  await using screen = await render(
+    screenFor(board({ waves: [wave(1, "Payment retries", "active", [running])] })),
+  );
+  await expect
+    .element(screen.getByText("Phase 1 of 1 · Phase 2 — Parser", { exact: true }))
+    .toBeVisible();
+});
+
+it("says a running part's earlier phase failed, in visible text and in its accessible name, at mobile width", async () => {
+  await page.viewport(390, 844);
+  try {
+    const running = part("part-a", {
+      title: "Retry checkout",
+      status: "running",
+      phases: failedThenRunning,
+    });
+    await using screen = await render(
+      screenFor(board({ waves: [wave(1, "Payment retries", "active", [running])] })),
+    );
+    const row = screen.getByRole("group", { name: /^Retry checkout, .*failed/ });
+    await expect.element(row).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: /^Retry checkout, .*failed.*Open details$/ }))
+      .toBeVisible();
+    await expect.element(row.getByText("Failed", { exact: true })).toBeVisible();
+  } finally {
+    await page.viewport(1000, 700);
+  }
+});
+
+it("says a running part's earlier phase failed in the status text at desktop width", async () => {
+  await page.viewport(1000, 700);
+  const running = part("part-a", {
+    title: "Retry checkout",
+    status: "running",
+    phases: failedThenRunning,
+  });
+  await using screen = await render(
+    screenFor(board({ waves: [wave(1, "Payment retries", "active", [running])] })),
+  );
+  await expect
+    .element(screen.getByText("Phase 3 of 3 · Watcher · phase 1 failed", { exact: true }))
+    .toBeVisible();
+  expect(
+    isBadge(badgeWithText(screen.container, "Phase 3 of 3 · Watcher · phase 1 failed"), "error"),
+  ).toBe(true);
+});
+
+it("says a running part is on its failed phase when no phase is running", async () => {
+  await page.viewport(1000, 700);
+  const stuck = part("part-a", {
+    status: "running",
+    phases: [
+      { id: "phase-a", name: "Schema", state: "done", attempt: null },
+      { id: "phase-b", name: "Parser", state: "failed", attempt: 2 },
+    ],
+  });
+  await using screen = await render(
+    screenFor(board({ waves: [wave(1, "Payment retries", "active", [stuck])] })),
+  );
+  await expect
+    .element(screen.getByText("Phase 2 of 2 · Parser failed", { exact: true }))
+    .toBeVisible();
+});
+
+it("starts a list row's meta with the count of failing parts", async () => {
+  using _connected = connectOnly(environmentId);
+  const alpha = liveInitiative("alpha", "Alpha");
+  using _list = vi.spyOn(liveAtoms, "useBoardEnvironments").mockReturnValue([
+    readyEnvironment(environmentId, [
+      {
+        ...alpha,
+        parts: [
+          { id: "part-a", title: null, wave: 1, status: "gate-fail", threadIds: [] },
+          { id: "part-b", title: null, wave: 1, status: "gate-fail", threadIds: [] },
+          { id: "part-c", title: null, wave: 2, status: "merged", threadIds: [] },
+        ],
+      },
+      liveInitiative("bravo", "Bravo"),
+    ]),
+  ]);
+  const router = boardRouter("/board");
+  // This fixture supplies the board route.
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  const count = screen.getByText("2 parts failing", { exact: true });
+  await expect.element(count).toBeVisible();
+  expect(count.element().previousElementSibling).toBeNull();
+  expect(count.element().querySelector("svg")).not.toBeNull();
+  expect(count.element().nextElementSibling?.textContent).toBe("·");
+  const bravo = screen.getByRole("link", { name: /^Bravo/ });
+  await expect.element(bravo).toBeVisible();
+  expect(bravo.element().textContent).not.toContain("failing");
 });
 
 it("offers no review view on the empty page", async () => {

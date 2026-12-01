@@ -98,22 +98,18 @@ describe("SlackDirectory.person", () => {
     }),
   );
 
-  it.effect("caches a failed profile for five minutes and retries at the boundary", () =>
+  it.effect("does not cache a profile lookup that failed with a transient error", () =>
     Effect.gen(function* () {
       let calls = 0;
       const directory = yield* makeDirectory({
         slack_get_user_profile: () =>
           Effect.suspend(() =>
             ++calls === 1
-              ? Effect.fail(new SlackError({ reason: "unavailable", message: "Offline" }))
+              ? Effect.fail(new SlackError({ reason: "unavailable", message: "Timed out" }))
               : Effect.succeed({ profile: { real_name: "Ada Park" } }),
           ),
       });
       expect(yield* directory.person(ada)).toStrictEqual({ id: ada, name: null, isBot: false });
-      yield* TestClock.adjust("299999 millis");
-      expect(yield* directory.person(ada)).toStrictEqual({ id: ada, name: null, isBot: false });
-      expect(calls).toBe(1);
-      yield* TestClock.adjust("1 millis");
       expect(yield* directory.person(ada)).toStrictEqual({
         id: ada,
         name: "Ada Park",
@@ -121,6 +117,33 @@ describe("SlackDirectory.person", () => {
       });
       expect(calls).toBe(2);
     }),
+  );
+
+  it.effect.each(["not-found", "missing-scope"] as const)(
+    "caches a profile Slack refused with %s for five minutes and retries at the boundary",
+    (reason) =>
+      Effect.gen(function* () {
+        let calls = 0;
+        const directory = yield* makeDirectory({
+          slack_get_user_profile: () =>
+            Effect.suspend(() =>
+              ++calls === 1
+                ? Effect.fail(new SlackError({ reason, message: "Refused" }))
+                : Effect.succeed({ profile: { real_name: "Ada Park" } }),
+            ),
+        });
+        expect(yield* directory.person(ada)).toStrictEqual({ id: ada, name: null, isBot: false });
+        yield* TestClock.adjust("299999 millis");
+        expect(yield* directory.person(ada)).toStrictEqual({ id: ada, name: null, isBot: false });
+        expect(calls).toBe(1);
+        yield* TestClock.adjust("1 millis");
+        expect(yield* directory.person(ada)).toStrictEqual({
+          id: ada,
+          name: "Ada Park",
+          isBot: false,
+        });
+        expect(calls).toBe(2);
+      }),
   );
 
   it.effect("bounds the cache at 2000 profiles", () =>

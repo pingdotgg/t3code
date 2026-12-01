@@ -396,6 +396,71 @@ describe("SlackActivity live triggers", () => {
     }),
   );
 
+  it.effect("retries a trigger's message read that failed with a transient error", () =>
+    Effect.gen(function* () {
+      const firstFailed = yield* Deferred.make<void>();
+      let reads = 0;
+      const slack = yield* start({
+        handlers: {
+          slack_get_channel_history: () =>
+            Effect.suspend(() =>
+              ++reads === 1
+                ? Deferred.succeed(firstFailed, undefined).pipe(
+                    Effect.andThen(
+                      Effect.fail(new SlackError({ reason: "unavailable", message: "Timed out" })),
+                    ),
+                  )
+                : Effect.succeed(history([{ ts: TS_A, user: ADA, text: "hello" }])),
+            ),
+        },
+      });
+      const subscription = yield* slack.subscribe();
+      yield* slack.play(yield* slack.nextConnection, [
+        snapshotFrame,
+        trigger("Ev1", { channel: DEPLOYS, ts: TS_A, reasons: ["mention"] }),
+      ]);
+      yield* Deferred.await(firstFailed);
+      yield* TestClock.adjust("30 seconds");
+      const state = yield* subscription.until((current) => current.rows.length === 1);
+
+      expect(state.rows[0]).toMatchObject({ key: `${DEPLOYS}@${TS_A}`, preview: "hello" });
+      expect(reads).toBe(2);
+    }),
+  );
+
+  it.effect("gives up on a trigger's message read after three retries", () =>
+    Effect.gen(function* () {
+      let reads = 0;
+      const slack = yield* start({
+        handlers: {
+          slack_get_channel_history: ({ channel_id }) =>
+            channel_id === INCIDENTS
+              ? Effect.succeed(history([{ ts: TS_B, user: ADA, text: "later" }]))
+              : Effect.suspend(() => {
+                  reads++;
+                  return Effect.fail(new SlackError({ reason: "unavailable", message: "Down" }));
+                }),
+        },
+      });
+      const subscription = yield* slack.subscribe();
+      yield* slack.play(
+        yield* slack.nextConnection,
+        [
+          snapshotFrame,
+          trigger("Ev1", { channel: DEPLOYS, ts: TS_A, reasons: ["mention"] }),
+          trigger("Ev2", { channel: INCIDENTS, ts: TS_B, reasons: ["mention"] }),
+        ],
+        "open",
+      );
+      yield* subscription.until((current) => current.rows.length === 1);
+      yield* TestClock.adjust("1 minute");
+      const state = yield* subscription.until((current) => current.rows.length >= 1);
+
+      expect(reads).toBe(4);
+      expect(state.rows.map((row) => row.ref.channelId)).toStrictEqual([INCIDENTS]);
+    }),
+  );
+
   it.effect("ignores an edit of a message that has no row", () =>
     Effect.gen(function* () {
       const slack = yield* start({
@@ -1264,6 +1329,24 @@ describe("SlackActivity catch-up", () => {
     }),
   );
 
+  it.effect("catches up on the first connect when a recent stored cursor leaves no rows", () =>
+    Effect.gen(function* () {
+      const slack = yield* start({
+        cursor: { lastEventId: "e1", lastFrameAt: NOW - 5 * 60_000 },
+        handlers: {
+          slack_search: () =>
+            Effect.succeed({ results: { messages: [searchMessage(DEPLOYS, TS_A)] } }),
+        },
+      });
+      const subscription = yield* slack.subscribe();
+      yield* slack.play(yield* slack.nextConnection, [snapshotFrame]);
+      const state = yield* subscription.until((current) => current.rows.length === 1);
+
+      expect(state.rows[0]?.ref.channelId).toBe(DEPLOYS);
+      expect(slack.callsTo("slack_search")).toHaveLength(1);
+    }),
+  );
+
   it.effect("skips the catch-up without failing when the search budget refuses", () =>
     Effect.gen(function* () {
       const slack = yield* start({
@@ -1293,6 +1376,7 @@ describe("SlackActivity catch-up", () => {
     "keeps a row that is already present when the catch-up search finds the same message",
     () =>
       Effect.gen(function* () {
+        let searches = 0;
         const slack = yield* start({
           handlers: {
             slack_get_channel_history: () =>
@@ -1300,10 +1384,13 @@ describe("SlackActivity catch-up", () => {
             slack_search: () =>
               Effect.succeed({
                 results: {
-                  messages: [
-                    { ...searchMessage(DEPLOYS, TS_A), content: "search text" },
-                    searchMessage(INCIDENTS, TS_B),
-                  ],
+                  messages:
+                    ++searches === 1
+                      ? []
+                      : [
+                          { ...searchMessage(DEPLOYS, TS_A), content: "search text" },
+                          searchMessage(INCIDENTS, TS_B),
+                        ],
                 },
               }),
           },
@@ -1322,7 +1409,7 @@ describe("SlackActivity catch-up", () => {
         yield* slack.play(yield* slack.nextConnection, [snapshotFrame]);
         const state = yield* subscription.until((current) => current.rows.length === 2);
 
-        expect(slack.callsTo("slack_search")).toHaveLength(1);
+        expect(slack.callsTo("slack_search")).toHaveLength(2);
         expect(state.rows.find((row) => row.ref.channelId === DEPLOYS)?.preview).toBe("live text");
         expect(
           subscription.received.filter(

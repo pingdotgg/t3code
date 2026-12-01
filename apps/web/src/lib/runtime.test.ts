@@ -57,11 +57,11 @@ describe("web runtime relay telemetry policy", () => {
       exports: true,
     },
     {
-      // The hosted app is served by no RuCode server, so nothing can answer for it.
-      surface: "hosted app",
+      // No RuCode server serves the hosted app, so no one has opted in on its behalf.
+      surface: "hosted app until the user opts in",
       desktopBridge: undefined,
       location: new URL("https://app.example.test/"),
-      exports: true,
+      exports: false,
     },
   ])("applies $surface before the first relay span", async (surface) => {
     const { desktopBridge, exports } = surface;

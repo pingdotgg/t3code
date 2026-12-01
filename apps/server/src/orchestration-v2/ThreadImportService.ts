@@ -32,7 +32,10 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
+import { liveDispatchRunIn } from "../peer/handoff/checkoutInUse.ts";
 import * as HandoffImport from "../peer/handoff/HandoffImport.ts";
+import { dispatchInitiativesRoot } from "../pluginCards/dispatch/liveRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ImportedHistory from "./importedHistory.ts";
@@ -258,8 +261,15 @@ const returnMessageText = (input: {
 
 type ReturnOutcome =
   | { readonly _tag: "NotReturning" }
-  | { readonly _tag: "Returned"; readonly created: boolean; readonly text: string }
+  | {
+      readonly _tag: "Returned";
+      readonly created: boolean;
+      readonly text: string;
+      readonly modelSelection: OrchestrationV2ThreadShell["modelSelection"];
+    }
   | { readonly _tag: "Fallback"; readonly branch: string; readonly reason: string };
+
+const HOLDS_CHECKOUT = new Set(["running", "starting", "waiting", "queued", "preparing"]);
 
 const make = Effect.gen(function* () {
   const sink = yield* EventSink.EventSinkV2;
@@ -268,6 +278,7 @@ const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const initiativesDir = yield* dispatchInitiativesRoot;
   const imports = yield* KeyedLock.make<ThreadId>();
 
   const sourceDigest = (source: OrchestratorMcpThreadImportInput["source"]) =>
@@ -365,6 +376,55 @@ const make = Effect.gen(function* () {
     },
   );
 
+  /**
+   * Why `checkout`, which `returning` left, is in use here: another thread's live run, or a
+   * dispatch run. Failed reads count as free, as they do for a thread leaving.
+   */
+  const checkoutInUse = Effect.fn("ThreadImportService.checkoutInUse")(function* (
+    returning: OrchestrationV2ThreadShell,
+    checkout: string,
+  ) {
+    const canonical = (target: string) =>
+      fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
+    const here = yield* canonical(checkout);
+    const shells = yield* threads.getShellSnapshot({ projectId: returning.projectId }).pipe(
+      Effect.map((snapshot) => snapshot.threads),
+      Effect.orElseSucceed(() => []),
+    );
+    for (const shell of shells) {
+      if (shell.id === returning.id || shell.archivedAt !== null || shell.deletedAt !== null) {
+        continue;
+      }
+      // A thread without a worktree works in the project root, as the returning one did if it had none.
+      const its = shell.worktreePath ?? (returning.worktreePath === null ? checkout : null);
+      if (its === null || (yield* canonical(its)) !== here) continue;
+      const { runs } = yield* threads
+        .getThreadRecords(shell.id, ["runs"], { messageRoles: [] })
+        .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
+      if (runs.some((run) => HOLDS_CHECKOUT.has(run.status))) {
+        return `Another thread here, "${shell.title}", is running in the checkout at ${checkout}`;
+      }
+    }
+    const dispatch = yield* liveDispatchRunIn({ checkout: here, initiativesDir }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+    return dispatch === null ? undefined : `A dispatch run is live in the checkout at ${checkout}`;
+  });
+
+  /** The model it came back with, or the thread's own when this server lacks that provider instance. */
+  const returnModel = Effect.fn("ThreadImportService.returnModel")(function* (
+    returning: OrchestrationV2ThreadShell,
+    incoming: OrchestrationV2ThreadShell["modelSelection"],
+  ) {
+    const registry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+    if (Option.isNone(registry)) return incoming;
+    const providers = yield* registry.value.getProviders;
+    return providers.some((provider) => provider.instanceId === incoming.instanceId)
+      ? incoming
+      : returning.modelSelection;
+  });
+
   const clearDeparted = Effect.fn("ThreadImportService.clearDeparted")(function* (
     threadId: ThreadId,
     handoffId: string,
@@ -422,6 +482,7 @@ const make = Effect.gen(function* () {
           messages: writtenSinceDeparture(messages, input.messages),
           continuationPrompt: input.continuationPrompt,
         }),
+        modelSelection: yield* returnModel(shell, input.modelSelection),
       };
     }
     const handoff = shell.handoff;
@@ -470,6 +531,8 @@ const make = Effect.gen(function* () {
         handoffId: handoff.handoffId,
       });
       if (departure._tag === "Missing") return changed(departure.checkout, departure.reason);
+      const inUse = yield* checkoutInUse(shell, departure.checkout);
+      if (inUse !== undefined) return fallback(inUse);
       inPlace = { checkout: departure.checkout };
     }
     const messages = yield* conversationAtDeparture(threadId, input.source.handoffId);
@@ -478,6 +541,7 @@ const make = Effect.gen(function* () {
       messages: writtenSinceDeparture(messages, input.messages),
       continuationPrompt: input.continuationPrompt,
     });
+    const modelSelection = yield* returnModel(shell, input.modelSelection);
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         let workspace: ImportedWorkspace | undefined;
@@ -516,7 +580,7 @@ const make = Effect.gen(function* () {
             ),
           ),
         );
-        return { _tag: "Returned", created: true, text } satisfies ReturnOutcome;
+        return { _tag: "Returned", created: true, text, modelSelection } satisfies ReturnOutcome;
       }),
     );
   });
@@ -536,13 +600,17 @@ const make = Effect.gen(function* () {
       );
       if (outcome._tag === "Returned") {
         yield* withinLink(returning, input);
-        const runId = yield* startRun(returning, input, {
-          commandId: CommandId.make(
-            `command:thread-import:${returning}:return:${input.source.handoffId}`,
-          ),
-          messageId: returnMessageId(returning, input.source.handoffId),
-          text: outcome.text,
-        }).pipe(
+        const runId = yield* startRun(
+          returning,
+          { ...input, modelSelection: outcome.modelSelection },
+          {
+            commandId: CommandId.make(
+              `command:thread-import:${returning}:return:${input.source.handoffId}`,
+            ),
+            messageId: returnMessageId(returning, input.source.handoffId),
+            text: outcome.text,
+          },
+        ).pipe(
           Effect.tapError((cause) =>
             Effect.logWarning("thread-import.return-message-failed", {
               threadId: returning,

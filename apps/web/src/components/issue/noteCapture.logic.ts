@@ -28,10 +28,15 @@ export interface NoteCaptureTarget {
   readonly projectId: ProjectId;
 }
 
+export type NoteCaptureResolution =
+  | { readonly status: "ready"; readonly target: NoteCaptureTarget }
+  | { readonly status: "unavailable"; readonly environmentId: EnvironmentId | null };
+
 /**
- * The current thread's project when its environment can hold notes; otherwise the first
- * project of the first environment that can. Every project carries the notes tracker, so the
- * project only names where the request is routed.
+ * The current thread's project when its environment can hold notes; a known environment that
+ * cannot is reported, not replaced, so the note never lands on a machine the user did not mean.
+ * Without a current thread (or on an unknown environment) it is the first project of the first
+ * environment that can. Every project carries the notes tracker, so the project only routes.
  */
 export function resolveNoteCaptureTarget(input: {
   readonly current: NoteCaptureTarget | null;
@@ -40,19 +45,29 @@ export function resolveNoteCaptureTarget(input: {
     readonly supportsIssues: boolean;
   }>;
   readonly projects: ReadonlyArray<NoteCaptureTarget>;
-}): NoteCaptureTarget | null {
-  const supporting = new Set(
-    input.environments.filter((env) => env.supportsIssues).map((env) => env.environmentId),
-  );
-  if (input.current && supporting.has(input.current.environmentId)) return input.current;
+}): NoteCaptureResolution {
+  const currentEnvironment =
+    input.current === null
+      ? undefined
+      : input.environments.find((env) => env.environmentId === input.current?.environmentId);
+  if (input.current && currentEnvironment) {
+    return currentEnvironment.supportsIssues
+      ? { status: "ready", target: input.current }
+      : { status: "unavailable", environmentId: currentEnvironment.environmentId };
+  }
   for (const environment of input.environments) {
     if (!environment.supportsIssues) continue;
     const project = input.projects.find(
       (entry) => entry.environmentId === environment.environmentId,
     );
-    if (project) return { environmentId: project.environmentId, projectId: project.projectId };
+    if (project) {
+      return {
+        status: "ready",
+        target: { environmentId: project.environmentId, projectId: project.projectId },
+      };
+    }
   }
-  return null;
+  return { status: "unavailable", environmentId: null };
 }
 
 export type NoteFileStatus = "uploading" | "ready" | "failed";
@@ -189,9 +204,10 @@ export interface ListedNote {
   readonly repository?: string | undefined;
 }
 
-/** The notes that existed before the first create was sent. */
+/** The notes that existed before the first create was sent, and the body that create carried. */
 export interface NoteSaveAttempt {
   readonly knownKeys: ReadonlySet<string>;
+  readonly sentBody: string;
 }
 
 export type NoteSaveOutcome =
@@ -214,21 +230,25 @@ function raceSignal<A>(promise: Promise<A>, signal: AbortSignal | undefined): Pr
 /**
  * Saves a note so a retry can never duplicate it. The first try lists the notes before it
  * creates; a retry lists again and, if a note that was not there before matches the one being
- * saved, takes it as the earlier try's answer instead of creating another. The signal bounds
- * every call, since a dropped connection may never answer.
+ * saved, takes it as the earlier try's answer instead of creating another, writing onto it a body
+ * edited since. The signal bounds every call, since a dropped connection may never answer.
  */
 export async function runNoteSave(input: {
   readonly create: IssueCreateInput;
   readonly attempt: NoteSaveAttempt | null;
   readonly listNotes: () => Promise<ReadonlyArray<ListedNote>>;
   readonly createNote: (create: IssueCreateInput) => Promise<{ readonly key: string }>;
+  readonly updateNote: (key: string, body: string) => Promise<void>;
   readonly signal?: AbortSignal;
 }): Promise<NoteSaveOutcome> {
   let attempt = input.attempt;
   try {
     const listed = await raceSignal(input.listNotes(), input.signal);
     if (attempt === null) {
-      attempt = { knownKeys: new Set(listed.map((note) => note.key)) };
+      attempt = {
+        knownKeys: new Set(listed.map((note) => note.key)),
+        sentBody: input.create.body ?? "",
+      };
     } else {
       const known = attempt.knownKeys;
       const repository = input.create.repository ?? "";
@@ -238,7 +258,13 @@ export async function runNoteSave(input: {
           note.title.trim() === input.create.title &&
           (note.repository ?? "") === repository,
       );
-      if (existing) return { kind: "created", key: existing.key };
+      if (existing) {
+        const body = input.create.body ?? "";
+        if (body !== attempt.sentBody) {
+          await raceSignal(input.updateNote(existing.key, body), input.signal);
+        }
+        return { kind: "created", key: existing.key };
+      }
     }
     const created = await raceSignal(input.createNote(input.create), input.signal);
     return { kind: "created", key: created.key };

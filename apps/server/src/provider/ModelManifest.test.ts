@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind, ServerSettingsError } from "@t3tools/contracts";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -428,6 +428,50 @@ describe("ModelManifest service", () => {
           prefix: "model-manifest-optout-test",
           response: () => Response.json(REMOTE_MANIFEST),
           settings: { enableProviderUpdateChecks: false },
+        }),
+      ),
+    ),
+  );
+
+  it.effect("does not fetch and keeps the cached manifest when settings cannot be read", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const config = yield* ServerConfig.ServerConfig;
+      yield* fs.writeFileString(
+        path.join(config.stateDir, "model-manifest.json"),
+        yield* ModelManifest.encodeManifestCache({ fetchedAtMs: 0, manifest: REMOTE_MANIFEST }),
+      );
+      yield* TestClock.adjust("2 hours");
+
+      let fetchCount = 0;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const service = yield* ModelManifest.make.pipe(
+        Effect.provideService(ServerSettings.ServerSettingsService, {
+          ...settings,
+          getSettings: Effect.fail(
+            new ServerSettingsError({ settingsPath: "settings.json", operation: "read-secret" }),
+          ),
+        }),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) => {
+            fetchCount += 1;
+            return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({})));
+          }),
+        ),
+      );
+
+      assert.deepStrictEqual(yield* service.refresh, REMOTE_MANIFEST);
+      assert.deepStrictEqual(yield* service.forceRefresh, REMOTE_MANIFEST);
+      assert.deepStrictEqual(yield* service.refreshOnDemand, REMOTE_MANIFEST);
+      assert.strictEqual(fetchCount, 0);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerService({
+          prefix: "model-manifest-unreadable-settings-test",
+          response: () => Response.json(REMOTE_MANIFEST),
         }),
       ),
     ),

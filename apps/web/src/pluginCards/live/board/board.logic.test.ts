@@ -34,12 +34,14 @@ import {
   reviewCards,
   reviewCloseKind,
   failedCheckCount,
+  failedPhase,
   formatCost,
   headlineWithoutDecisions,
   mergeRequestLabel,
   minutesUntil,
   optionsPrimaryLast,
   partTitle,
+  phaseNameWithoutNumber,
   type PhaseSummary,
   phaseSummary,
   previousWave,
@@ -206,9 +208,19 @@ describe("phaseSummary", () => {
       { done: 1, total: 4, current: { index: 2, phase: build }, next: check, attempt: 1 },
     ],
     [
-      "picks a failed phase before a running phase and a stale phase before a pending one",
+      "picks the running phase over an earlier failed one and a stale phase before a pending one",
       [prepare, failed, build, publish, check],
-      { done: 1, total: 5, current: { index: 2, phase: failed }, next: publish, attempt: 2 },
+      { done: 1, total: 5, current: { index: 3, phase: build }, next: publish, attempt: 2 },
+    ],
+    [
+      "names the running phase 3 when the phases are failed, done and running",
+      [failed, prepare, build],
+      { done: 1, total: 3, current: { index: 3, phase: build }, next: null, attempt: 2 },
+    ],
+    [
+      "falls back to the failed phase when no phase is running",
+      [prepare, failed, check],
+      { done: 1, total: 3, current: { index: 2, phase: failed }, next: check, attempt: 2 },
     ],
     [
       "keeps the first running phase when a later phase failed",
@@ -254,6 +266,37 @@ describe("phaseSummary", () => {
     readonly [string, ReadonlyArray<PluginInitiativePhase>, PhaseSummary]
   >)("%s", (_name, phases, expected) => {
     expect(phaseSummary(phases)).toStrictEqual(expected);
+  });
+});
+
+describe("failedPhase", () => {
+  const prepare = { id: "prepare", name: "Prepare", state: "done", attempt: 1 } as const;
+  const build = { id: "build", name: "Build", state: "running", attempt: 1 } as const;
+  const failed = { ...build, id: "lint", name: "Lint", state: "failed", attempt: 2 } as const;
+
+  it("reports the first failed phase even when a later phase is current", () => {
+    expect(failedPhase([failed, prepare, build])).toStrictEqual({ index: 1, phase: failed });
+    expect(phaseSummary([failed, prepare, build]).current?.index).toBe(3);
+  });
+
+  it("reports nothing when no phase failed", () => {
+    expect(failedPhase([prepare, build])).toBeNull();
+    expect(failedPhase([])).toBeNull();
+  });
+});
+
+describe("phaseNameWithoutNumber", () => {
+  it.each([
+    ["drops the number and an em dash", "Phase 1 — Schema", 1, "Schema"],
+    ["drops the number and a hyphen", "Phase 3 - Watcher", 3, "Watcher"],
+    ["drops the number and a colon", "phase 2: Parser", 2, "Parser"],
+    ["drops the number alone", "Phase 4", 4, ""],
+    ["keeps a different number", "Phase 2 — Parser", 1, "Phase 2 — Parser"],
+    ["keeps a longer number sharing its first digit", "Phase 12 — Docs", 1, "Phase 12 — Docs"],
+    ["keeps a name that merely mentions the number later", "Schema, phase 1", 1, "Schema, phase 1"],
+    ["keeps a name without a number", "Schema", 1, "Schema"],
+  ] as const)("%s", (_name, name, index, expected) => {
+    expect(phaseNameWithoutNumber(name, index)).toBe(expected);
   });
 });
 
@@ -632,6 +675,22 @@ describe("board wave helpers", () => {
         { kind: "running", part: "part-a", phase: null, nextPart: "part-q" },
       ],
       [
+        "names the running phase when an earlier phase failed",
+        [
+          wave(3, [
+            {
+              ...running,
+              phases: [
+                { id: "1", name: "Schema", state: "failed", attempt: 2 },
+                { id: "2", name: "Parser", state: "done", attempt: null },
+                { id: "3", name: "Watcher", state: "running", attempt: null },
+              ],
+            },
+          ]),
+        ],
+        { kind: "running", part: "part-a", phase: { index: 3, total: 3 }, nextPart: null },
+      ],
+      [
         "reports done when every part is settled",
         [wave(3, [part("part-m", "M", 3, "merged"), part("part-g", "G", 3, "gate-pass")])],
         { kind: "done" },
@@ -670,6 +729,7 @@ function boardCard(overrides: Partial<BoardCard> = {}): BoardCard {
     activityAt: "2026-11-20T09:00:00Z",
     partsMerged: 1,
     partsTotal: 3,
+    partsFailing: 0,
     waitingDecisions: 0,
     running: 0,
     pairState: null,

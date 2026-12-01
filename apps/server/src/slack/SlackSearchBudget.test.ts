@@ -178,19 +178,19 @@ it.effect("admits only one concurrent search when one daily slot remains", () =>
   }),
 );
 
-it.effect("reports each next deadline while the minute, day, and pause overlap", () =>
+it.effect("reports the latest deadline while the minute, day, and pause overlap", () =>
   Effect.gen(function* () {
     const { acquire, reportRateLimited } = yield* SlackSearchBudget.make;
     yield* use499Searches(acquire);
     yield* acquire;
     yield* reportRateLimited(30);
 
-    yield* expectRateLimited(acquire, 30);
+    yield* expectRateLimited(acquire, 660);
     yield* TestClock.adjust("30 seconds");
-    yield* expectRateLimited(acquire, 30);
+    yield* expectRateLimited(acquire, 630);
     yield* TestClock.adjust("450 seconds");
     yield* reportRateLimited(300);
-    yield* expectRateLimited(acquire, 180);
+    yield* expectRateLimited(acquire, 300);
     yield* TestClock.adjust("3 minutes");
     yield* expectRateLimited(acquire, 120);
     yield* TestClock.adjust("120 seconds");
@@ -198,19 +198,46 @@ it.effect("reports each next deadline while the minute, day, and pause overlap",
   }),
 );
 
-it.effect("reports UTC midnight first when all three limits extend past the attempt", () =>
+it.effect("reports the upstream pause when it outlasts the minute quota", () =>
   Effect.gen(function* () {
     const { acquire, reportRateLimited } = yield* SlackSearchBudget.make;
-    yield* use499Searches(acquire, Date.UTC(2026, 0, 1, 23, 59, 45));
-    yield* acquire;
-    yield* reportRateLimited(90);
+    yield* Effect.replicateEffect(acquire, 10, { discard: true });
+    yield* TestClock.adjust("30 seconds");
+    yield* reportRateLimited(120);
 
-    yield* expectRateLimited(acquire, 15);
-    yield* TestClock.adjust("15 seconds");
-    yield* expectRateLimited(acquire, 45);
-    yield* TestClock.adjust("45 seconds");
+    yield* expectRateLimited(acquire, 120);
+    yield* TestClock.adjust("90 seconds");
     yield* expectRateLimited(acquire, 30);
+    yield* TestClock.adjust("30 seconds");
+    yield* acquire;
   }),
+);
+
+it.effect("reports the minute quota when it outlasts the upstream pause", () =>
+  Effect.gen(function* () {
+    const { acquire, reportRateLimited } = yield* SlackSearchBudget.make;
+    yield* Effect.replicateEffect(acquire, 10, { discard: true });
+    yield* reportRateLimited(20);
+
+    yield* expectRateLimited(acquire, 60);
+  }),
+);
+
+it.effect(
+  "reports the latest deadline when the day, minute, and pause all extend past UTC midnight",
+  () =>
+    Effect.gen(function* () {
+      const { acquire, reportRateLimited } = yield* SlackSearchBudget.make;
+      yield* use499Searches(acquire, Date.UTC(2026, 0, 1, 23, 59, 45));
+      yield* acquire;
+      yield* reportRateLimited(90);
+
+      yield* expectRateLimited(acquire, 90);
+      yield* TestClock.adjust("15 seconds");
+      yield* expectRateLimited(acquire, 75);
+      yield* TestClock.adjust("75 seconds");
+      yield* acquire;
+    }),
 );
 
 it.effect("starts a fresh budget on construction", () =>
@@ -219,7 +246,7 @@ it.effect("starts a fresh budget on construction", () =>
     yield* use499Searches(spent.acquire);
     yield* spent.acquire;
     yield* spent.reportRateLimited(30);
-    yield* expectRateLimited(spent.acquire, 30);
+    yield* expectRateLimited(spent.acquire, 660);
 
     const fresh = yield* SlackSearchBudget.make;
     yield* Effect.replicateEffect(fresh.acquire, 10, { discard: true });

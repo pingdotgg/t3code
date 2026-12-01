@@ -5,7 +5,9 @@ import * as NodePath from "node:path";
 
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as ByteSize from "effect/ByteSize";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -116,22 +118,27 @@ const randomSpelling = (...digits: number[]) => {
 type NotesApi = IssueTrackerApi &
   Required<Pick<IssueTrackerApi, "create" | "update" | "setState" | "listAttachments">>;
 
-function setup(input: { readonly random?: () => number; readonly directory?: string } = {}) {
+function setup(
+  input: {
+    readonly random?: () => number;
+    readonly directory?: string;
+    readonly fileSystem?: (node: FileSystem.FileSystem) => FileSystem.FileSystem;
+  } = {},
+) {
   const root = NodeFS.realpathSync(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notes-tracker-")),
   );
   roots.push(root);
   const notes = NodePath.join(root, "nested", "notes");
   const clock = { current: new Date(T0) };
+  const fileSystem = (input.fileSystem ?? ((node) => node))(nodeFileSystem(clock));
   const tracker = NotesIssueTracker.make({
     directory: Effect.succeed(input.directory ?? notes),
     now: () => clock.current,
     random: input.random ?? (() => 0),
   }).pipe(
     Effect.map((api) => api as NotesApi),
-    Effect.provide(
-      Layer.merge(Layer.succeed(FileSystem.FileSystem, nodeFileSystem(clock)), Path.layer),
-    ),
+    Effect.provide(Layer.merge(Layer.succeed(FileSystem.FileSystem, fileSystem), Path.layer)),
   );
   return { root, notes, clock, tracker };
 }
@@ -149,6 +156,27 @@ const createInput = { ...target, body: "", labels: [], assignees: [] };
 const KEY_A = "2026-11-30-00000000";
 const KEY_B = "2026-11-30-11111111";
 const KEY_C = "2026-11-30-22222222";
+
+/** Once armed, holds the next file write until `release` completes, after completing `held`. */
+const holdNextWrite = () => {
+  const hold = {
+    armed: false,
+    held: Deferred.makeUnsafe<void>(),
+    release: Deferred.makeUnsafe<void>(),
+    fileSystem: (node: FileSystem.FileSystem): FileSystem.FileSystem => ({
+      ...node,
+      writeFileString: (path, data, options) => {
+        if (!hold.armed) return node.writeFileString(path, data, options);
+        hold.armed = false;
+        return Deferred.succeed(hold.held, undefined).pipe(
+          Effect.andThen(Deferred.await(hold.release)),
+          Effect.andThen(node.writeFileString(path, data, options)),
+        );
+      },
+    }),
+  };
+  return hold;
+};
 
 const writeNote = (notes: string, name: string, text: string) => {
   NodeFS.mkdirSync(notes, { recursive: true });
@@ -394,6 +422,63 @@ describe("NotesIssueTracker", () => {
         closedAt: null,
       });
       expect(NodeFS.readFileSync(file, "utf8")).toContain("state: open\n");
+    }),
+  );
+
+  it.effect("keeps both a new title and a new state set on one note at the same time", () =>
+    Effect.gen(function* () {
+      const hold = holdNextWrite();
+      const { notes, tracker } = setup({ fileSystem: hold.fileSystem });
+      const api = yield* tracker;
+      yield* api.create({ ...createInput, title: "Before" });
+
+      hold.armed = true;
+      const rename = yield* api
+        .update({ ...target, key: KEY_A, title: "After" })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(hold.held);
+      const close = yield* api
+        .setState({ ...target, key: KEY_A, state: "Done" })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.succeed(hold.release, undefined);
+      yield* Fiber.join(rename);
+      yield* Fiber.join(close);
+
+      const text = NodeFS.readFileSync(NodePath.join(notes, `${KEY_A}.md`), "utf8");
+      expect(text).toContain("title: After\n");
+      expect(text).toContain("state: done\n");
+      expect(yield* api.getIssue({ ...target, key: KEY_A })).toMatchObject({
+        title: "After",
+        state: { category: "closed", name: "Done" },
+      });
+    }),
+  );
+
+  it.effect("edits another note while a write to one note is still in flight", () =>
+    Effect.gen(function* () {
+      const hold = holdNextWrite();
+      const { notes, tracker } = setup({
+        random: randomSpelling(0, 1),
+        fileSystem: hold.fileSystem,
+      });
+      const api = yield* tracker;
+      yield* api.create({ ...createInput, title: "First" });
+      yield* api.create({ ...createInput, title: "Second" });
+
+      hold.armed = true;
+      const rename = yield* api
+        .update({ ...target, key: KEY_A, title: "Renamed" })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(hold.held);
+      yield* api.setState({ ...target, key: KEY_B, state: "Done" });
+      expect(NodeFS.readFileSync(NodePath.join(notes, `${KEY_B}.md`), "utf8")).toContain(
+        "state: done\n",
+      );
+      yield* Deferred.succeed(hold.release, undefined);
+      yield* Fiber.join(rename);
+      expect(NodeFS.readFileSync(NodePath.join(notes, `${KEY_A}.md`), "utf8")).toContain(
+        "title: Renamed\n",
+      );
     }),
   );
 
@@ -739,6 +824,29 @@ describe("NotesIssueTracker", () => {
       }
       const files = yield* api.listAttachments({ ...target, key: KEY_A });
       expect(files.map((file) => file.name)).toEqual(["report.docx"]);
+    }),
+  );
+
+  it.effect("lists an upload whose name holds a tilde or starts its extension with tmp", () =>
+    Effect.gen(function* () {
+      const { root, notes, tracker } = setup();
+      const api = yield* tracker;
+      const upload = NodePath.join(root, "upload");
+      NodeFS.writeFileSync(upload, "x");
+      yield* api.create({
+        ...createInput,
+        title: "Uploads",
+        attachments: [
+          { name: "x~1.png", mimeType: "image/png", path: upload },
+          { name: "layout.tmpl", mimeType: "application/octet-stream", path: upload },
+        ],
+      });
+      const folder = NodePath.join(notes, "attachments", KEY_A);
+      for (const name of ["x.png~", "~$x.docx", ".x.png.k3.tmp", "x.tmp"]) {
+        NodeFS.writeFileSync(NodePath.join(folder, name), "x");
+      }
+      const files = yield* api.listAttachments({ ...target, key: KEY_A });
+      expect(files.map((file) => file.name)).toEqual(["layout.tmpl", "x~1.png"]);
     }),
   );
 

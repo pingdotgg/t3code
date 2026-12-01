@@ -652,7 +652,9 @@ const make = Effect.gen(function* () {
           const nowTree = yield* workingTree(checkout, input.handoffId, {
             requirePortable: false,
           });
-          if (nowTree !== leftTree) {
+          // `workingTree` builds in a private index, so staging is checked here.
+          const staged = !(yield* ok(checkout, ["diff", "--cached", "--quiet", "HEAD", "--"]));
+          if (nowTree !== leftTree || staged) {
             return yield* new HandoffCheckoutChangedError({
               reason: "uncommitted changes since the thread left",
             });

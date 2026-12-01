@@ -9,6 +9,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Random from "effect/Random";
+import * as Semaphore from "effect/Semaphore";
 import type * as PlatformError from "effect/PlatformError";
 import {
   IssueTrackerKind,
@@ -220,6 +221,7 @@ export const make = Effect.fn("NotesIssueTracker.make")(function* (
 
   const parsed = new Map<string, CachedNote>();
   const warned = new Map<string, string>();
+  const writing = new Map<string, Semaphore.Semaphore>();
 
   // A relative setting would resolve against the server's working directory, which nobody chose.
   const folderFor = (operation: string) =>
@@ -414,24 +416,31 @@ export const make = Effect.fn("NotesIssueTracker.make")(function* (
   ) {
     const key = yield* requireKey(operation, rawKey);
     const file = notePath(yield* folderFor(operation), key);
-    const read = yield* readNoteText(operation, file);
-    if (read === null) return yield* notFound(operation);
-    if (hasBrokenFrontMatter(read.text)) {
-      return yield* fail(
-        operation,
-        "failed",
-        "The front matter at the top of this note is not valid YAML. Fix it in the file, then try again.",
-      );
+    let lock = writing.get(file);
+    if (lock === undefined) {
+      lock = Semaphore.makeUnsafe(1);
+      writing.set(file, lock);
     }
-    const doc = parseNoteFile(read.text, {
-      key,
-      modified: Option.getOrElse(read.info.mtime, () => new Date(0)),
-    });
-    yield* writeAtomically(
-      operation,
-      file,
-      rewriteNote(doc, { ...changes, updated: now().toISOString() }),
-    );
+    yield* Effect.gen(function* () {
+      const read = yield* readNoteText(operation, file);
+      if (read === null) return yield* notFound(operation);
+      if (hasBrokenFrontMatter(read.text)) {
+        return yield* fail(
+          operation,
+          "failed",
+          "The front matter at the top of this note is not valid YAML. Fix it in the file, then try again.",
+        );
+      }
+      const doc = parseNoteFile(read.text, {
+        key,
+        modified: Option.getOrElse(read.info.mtime, () => new Date(0)),
+      });
+      yield* writeAtomically(
+        operation,
+        file,
+        rewriteNote(doc, { ...changes, updated: now().toISOString() }),
+      );
+    }).pipe(Semaphore.withPermit(lock));
   });
 
   const freshKey = Effect.fn("NotesIssueTracker.freshKey")(function* (folder: string) {

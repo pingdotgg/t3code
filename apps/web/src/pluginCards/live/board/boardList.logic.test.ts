@@ -481,6 +481,31 @@ describe("card fields", () => {
     });
   });
 
+  it("counts the parts whose gate failed, apart from the merged ones", () => {
+    const [card] = boardWith([
+      initiative({
+        parts: [
+          { id: "a", title: null, wave: 1, status: "gate-fail", threadIds: [] },
+          { id: "b", title: null, wave: 1, status: "gate-fail", threadIds: [] },
+          { id: "c", title: null, wave: 1, status: "merged", threadIds: [] },
+          { id: "d", title: null, wave: 2, status: "running", threadIds: [] },
+        ],
+      }),
+    ]);
+    expect(card).toMatchObject({ partsFailing: 2, partsMerged: 1, partsTotal: 4 });
+  });
+
+  it("counts no failing parts when none failed and for a closed initiative", () => {
+    expect(
+      boardWith([
+        initiative({
+          parts: [{ id: "a", title: null, wave: 1, status: "running", threadIds: [] }],
+        }),
+      ])[0]?.partsFailing,
+    ).toBe(0);
+    expect(boardWith([], { closedInitiatives: [closedInitiative()] })[0]?.partsFailing).toBe(0);
+  });
+
   it("has no pair when no run matches or the server sends none", () => {
     expect(boardWith([initiative()])[0]).toMatchObject({ pairState: null, pairFlags: [] });
   });

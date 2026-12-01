@@ -29,6 +29,7 @@ import {
   resolveMarkdownImageDisplaySize,
   resolveSvgImageSize,
 } from "./markdownImageSize";
+import { markdownImageLoad } from "./markdownImageLoad";
 
 /** Use known feed width immediately; later image measurement would move already-positioned rows. */
 export const MarkdownImageAvailableWidthContext = createContext(0);
@@ -216,6 +217,53 @@ export function ThreadMarkdownImageView(props: {
           </MediaActionsMenu>
         </PresentationSource>
       )}
+      {props.alt ? (
+        <Text selectable className="text-xs text-foreground-muted">
+          {props.alt}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+type ThreadMarkdownImageViewProps = Parameters<typeof ThreadMarkdownImageView>[0];
+
+/** Fetches a remote source only after a tap; `approvedRemoteUris` outlives row remounts, not the thread screen. */
+export function ThreadDirectMarkdownImage(
+  props: ThreadMarkdownImageViewProps & {
+    readonly uri: string;
+    readonly approvedRemoteUris: Set<string>;
+  },
+) {
+  const gt = useGT();
+  const availableWidth = useContext(MarkdownImageAvailableWidthContext);
+  const [tappedUri, setTappedUri] = useState<string | null>(null);
+  const { approvedRemoteUris, ...viewProps } = props;
+  const load = markdownImageLoad(props.uri);
+  if (load.kind === "unavailable") {
+    return <ThreadMarkdownImageView {...viewProps} uri={null} unavailable />;
+  }
+  if (load.kind === "immediate" || approvedRemoteUris.has(props.uri) || tappedUri === props.uri) {
+    return <ThreadMarkdownImageView {...viewProps} />;
+  }
+  const frameWidth: ViewStyle["width"] =
+    availableWidth > 0 ? Math.min(availableWidth, MARKDOWN_IMAGE_MAX_WIDTH) : "100%";
+  return (
+    <View style={{ alignSelf: "stretch", gap: 6 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt("Load image from {host}", { host: load.hostname })}
+        onPress={() => {
+          approvedRemoteUris.add(props.uri);
+          setTappedUri(props.uri);
+        }}
+        className="items-center justify-center rounded-[10px] bg-md-code-bg"
+        style={{ width: frameWidth, aspectRatio: 16 / 9 }}
+      >
+        <Text className="px-3 text-center text-xs text-foreground-muted">
+          {gt("Tap to load image from {host}", { host: load.hostname })}
+        </Text>
+      </Pressable>
       {props.alt ? (
         <Text selectable className="text-xs text-foreground-muted">
           {props.alt}

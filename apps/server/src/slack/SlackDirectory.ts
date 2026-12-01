@@ -69,9 +69,11 @@ export const make = Effect.gen(function* () {
   const people = yield* Cache.make({
     capacity: 2000,
     lookup: (userId: SlackUserId) =>
-      Effect.cachedWithTTL(fetchPerson(userId), (exit) =>
-        Exit.isSuccess(exit) ? "24 hours" : "5 minutes",
-      ),
+      Effect.cachedWithTTL(fetchPerson(userId), (exit) => {
+        if (Exit.isSuccess(exit)) return "24 hours";
+        const reason = Option.getOrUndefined(Cause.findErrorOption(exit.cause))?.reason;
+        return reason === "missing-scope" || reason === "not-found" ? "5 minutes" : 0;
+      }),
   });
   const person = Effect.fn("SlackDirectory.person")(function* (userId: SlackUserId) {
     return yield* Effect.flatten(Cache.get(people, userId)).pipe(
