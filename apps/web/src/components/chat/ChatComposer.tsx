@@ -2483,6 +2483,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       reviewComments: latestDraft.reviewComments,
                       threadContexts: latestDraft.threadContexts,
                       environmentContexts: latestDraft.environmentContexts,
+                      slackContexts: latestDraft.slackContexts,
                     }
                   : {}),
                 prompt: transcribedText,

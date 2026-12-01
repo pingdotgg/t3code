@@ -65,14 +65,14 @@ export interface ThreadDetailsUsageInput {
 export type UsageTone = "error" | "warning" | null;
 
 function threadUsageAccount(
-  { providerInstanceId, providers, sources }: Omit<ThreadDetailsUsageInput, "contextWindow">,
+  { providerInstanceId, model, providers, sources }: Omit<ThreadDetailsUsageInput, "contextWindow">,
   now: number,
 ) {
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   const report =
     providerInstanceId === null
       ? null
-      : collectProviderUsageLimits(providerInstanceId, providers, sources, now);
+      : collectProviderUsageLimits(providerInstanceId, providers, sources, now, model);
   // A deduplicated report may omit this instance. Its native snapshot still belongs to this thread.
   const account = report?.accounts.find((entry) => entry.instanceId === providerInstanceId);
   return { provider, account, limits: account?.limits ?? provider?.usageLimits };

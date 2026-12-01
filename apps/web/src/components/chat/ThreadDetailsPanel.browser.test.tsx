@@ -8,6 +8,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
+  UsageLimitSourceId,
   type AuthSessionState,
   type OrchestrationV2ThreadShell,
   type PluginLiveInitiative,
@@ -19,6 +20,7 @@ import {
   type VcsRef,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { collectProviderUsageLimits } from "@t3tools/shared/usageLimits";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
@@ -630,6 +632,73 @@ it.each([
     await expect.element(trigger.getByText("42%", { exact: true })).toBeVisible();
   },
 );
+
+it("uses the model-filtered account selection in the usage meter", async () => {
+  using fixture = setupUsage();
+  const endpoint = "http://127.0.0.1:8317";
+  const model = "claude-opus-5-5";
+  const workEmail = "work@example.com";
+  const usage: ThreadDetailsUsageInput = {
+    ...usageReading(liveReading),
+    model,
+    providers: [
+      {
+        ...claude,
+        auth: { ...claude.auth, type: "customEndpoint", endpoint, email: workEmail },
+        usageLimits: liveReading,
+      },
+    ],
+    sources: [
+      {
+        id: UsageLimitSourceId.make("proxy"),
+        kind: "cliproxy",
+        label: "Proxy",
+        origin: endpoint,
+        checkedAt: liveReading.checkedAt,
+        accounts: [
+          {
+            id: "work",
+            driver: claude.driver,
+            email: workEmail,
+            models: ["claude-sonnet-5"],
+            usageLimits: liveReading,
+          },
+          {
+            id: "opus",
+            driver: claude.driver,
+            models: [model],
+            usageLimits: liveReading,
+          },
+        ],
+      },
+    ],
+  };
+  const { providers, sources } = usage;
+  const now = Date.parse(liveReading.checkedAt);
+  expect(
+    collectProviderUsageLimits(claude.instanceId, providers, sources, now, model)?.accounts.map(
+      (account) => account.id,
+    ),
+  ).toEqual(["proxy:opus"]);
+  expect(
+    collectProviderUsageLimits(claude.instanceId, providers, sources, now, null)?.accounts.map(
+      (account) => account.id,
+    ),
+  ).toEqual(["claude-work", "proxy:opus"]);
+
+  await using screen = await render(<Panel fixture={fixture} usage={{ ...usage, model: null }} />);
+  await tabToUsageTrigger();
+  const popup = usagePopover();
+  await expect
+    .element(popup.getByText("Remote devbox · Claude · Work account · Max"))
+    .toBeVisible();
+
+  await screen.rerender(<Panel fixture={fixture} usage={usage} />);
+  await expect
+    .element(popup.getByText("Remote devbox · Work account · Max", { exact: true }))
+    .toBeVisible();
+  await expect.element(usageTrigger().getByText("42%", { exact: true })).toBeVisible();
+});
 
 it("keeps the usage fill and pace tick aligned in a right-to-left panel", async () => {
   using fixture = setupUsage();
