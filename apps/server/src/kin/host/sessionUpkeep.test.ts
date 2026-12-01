@@ -1108,6 +1108,10 @@ it.effect.each([
   ["a copy that sent its request", "a host restart"],
   ["today's wake on the parent", "a cold small parent"],
   ["a copy that sent its request", "a cold small parent"],
+  // Kin's tool list changed since the parent's turn (a host update): carrying refuses, so the
+  // outside wake opens fresh under the new list, on the parent today and on a throwaway here.
+  ["today's wake on the parent", "a changed tool list"],
+  ["a copy that sent its request", "a changed tool list"],
 ] as const)("after %s following %s, keep-warm pings once", ([road, condition]) =>
   Effect.gen(function* () {
     yield* seed([]);
@@ -1162,6 +1166,7 @@ it.effect.each([
       wakeupId: string,
       thread: ThreadId,
       kind: "fresh" | "resume" | "copy",
+      rosterSha = "fixture-roster",
     ) {
       const identity =
         kind === "fresh"
@@ -1227,7 +1232,7 @@ it.effect.each([
           },
         },
         "Bearer invented-fixture",
-        "fixture-roster",
+        rosterSha,
       );
       const at = yield* Clock.currentTimeMillis;
       yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, model, started_at, ended_at,
@@ -1249,6 +1254,8 @@ it.effect.each([
       });
       return { at, read };
     });
+    const changed = condition === "a changed tool list";
+    const wakeRoster = changed ? "new-roster" : "fixture-roster";
     yield* launch(before, "parent-turn", threadId, "fresh");
     const [parent] = yield* sql<{ fingerprint: string }>`SELECT cache_part AS fingerprint
       FROM kin_wakeups WHERE wakeup_id = 'parent-turn'`;
@@ -1265,11 +1272,17 @@ it.effect.each([
     const gap = condition === "a host restart" ? 30 : 70;
     yield* TestClock.adjust(`${gap} minutes`);
     if (road === "today's wake on the parent")
-      yield* launch(cache, "outside-wake", threadId, "resume");
+      yield* launch(cache, "outside-wake", threadId, changed ? "fresh" : "resume", wakeRoster);
     else {
       // As WakeupRunner.capture records a copy whose request went out.
       const fork = ThreadId.make("kin:owner-fork:probe");
-      const { at, read } = yield* launch(cache, "outside-wake", fork, "copy");
+      const { at, read } = yield* launch(
+        cache,
+        "outside-wake",
+        fork,
+        changed ? "fresh" : "copy",
+        wakeRoster,
+      );
       yield* recordCopyRequest(
         { ...part, fingerprint: parent!.fingerprint },
         { wakeupId: KinWakeupId.make("outside-wake"), startedAt: at, lastRequestAt: at, read },
@@ -1277,9 +1290,19 @@ it.effect.each([
         { scope: parentScope, sha: "fixture-roster" },
       ).pipe(Effect.provideService(KinCacheSessions, cache));
     }
+    // The wake counts on the opening it read: the parent's, or its own under a newer tool list.
+    const [wake] = yield* sql<{ fingerprint: string }>`SELECT cache_part AS fingerprint
+      FROM kin_wakeups WHERE wakeup_id = 'outside-wake'`;
+    assert.equal(wake!.fingerprint !== parent!.fingerprint, changed, `${road}: the part it read`);
     assert.deepEqual(
-      yield* sql`SELECT last_request_at AS at FROM kin_cache_parts WHERE fingerprint = ${parent!.fingerprint}`,
+      yield* sql`SELECT last_request_at AS at FROM kin_cache_parts WHERE fingerprint = ${wake!.fingerprint}`,
       [{ at: now + gap * minute }],
+    );
+    // Keep-warm leases the tool list the wake opened with, as today's wake does.
+    assert.equal(
+      cache.current(part, "{}", DEFAULT_SERVER_SETTINGS)?.sha,
+      wakeRoster,
+      `${road}: the template's tool list`,
     );
     for (let i = 0; i < 13; i++) {
       yield* tick;

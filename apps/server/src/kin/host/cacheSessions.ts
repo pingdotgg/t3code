@@ -109,7 +109,10 @@ const make = () => {
   // A copy's own launch, kept from its turn's record until its request counts on the parent part.
   const copies = new Map<
     ThreadId,
-    Omit<WarmSession, "part" | "modelsJson" | "totals" | keyof ObservedList>
+    Omit<WarmSession, "part" | "modelsJson" | "totals" | keyof ObservedList> & {
+      /** A throwaway launched fresh wrote its own opening, under the tool list it listed. */
+      readonly own: { readonly part: CachePart; readonly sha: string } | undefined;
+    }
   >();
   const leases = new Map<string, Lease>();
 
@@ -240,6 +243,23 @@ const make = () => {
       readonly lastRequestAt: number | null;
     }) {
       const entry = prepared.get(row.threadId);
+      const partOf = (launch: Prepared, block: LeadingBlock, sha: string) =>
+        ({
+          orgId: row.orgId,
+          agentId: row.agentId,
+          seat: launch.seat,
+          model: launch.model,
+          fingerprint: hashJson([
+            row.orgId,
+            row.agentId,
+            launch.seat,
+            sha,
+            instructionVersion,
+            launch.model,
+            "leadingBlock",
+            block,
+          ]),
+        }) satisfies CachePart;
       if (row.threadId.startsWith(OWNER_FORK_THREAD_PREFIX)) {
         const roster = lists.get(row.threadId);
         // The copy opened with its parent's opening: its launch can stand in for the parent's.
@@ -250,6 +270,10 @@ const make = () => {
           roster.authHash === entry.authHash
         )
           copies.set(row.threadId, {
+            own:
+              entry.options.resume === undefined
+                ? { part: partOf(entry, entry.block, roster.sha), sha: roster.sha }
+                : undefined,
             options: entry.options,
             block: entry.block,
             configHash: entry.configHash,
@@ -274,22 +298,7 @@ const make = () => {
       const [lead] = yield* sql<{ modelsJson: string }>`SELECT models_json AS "modelsJson"
         FROM kin_leads WHERE org_id = ${row.orgId} AND agent_id = ${row.agentId}`;
       if (lead === undefined) return;
-      const part = {
-        orgId: row.orgId,
-        agentId: row.agentId,
-        seat: entry.seat,
-        model: entry.model,
-        fingerprint: hashJson([
-          row.orgId,
-          row.agentId,
-          entry.seat,
-          roster.sha,
-          instructionVersion,
-          entry.model,
-          "leadingBlock",
-          entry.block,
-        ]),
-      } satisfies CachePart;
+      const part = partOf(entry, entry.block, roster.sha);
       yield* recordUse(part, {
         wakeupId: row.wakeupId,
         startedAt: observation.startedAt,
@@ -329,10 +338,10 @@ const make = () => {
         sessions.set(key, { ...session, expiresAt: at + CACHE_LIFETIME_MS });
     },
     /**
-     * A copy's answered request read this part's opening, as the same wake run on the parent would
-     * today. Its template lives as long as that request's cache; with none (a restart, a template
-     * past its life), the copy's launch stands in under the parent's own saved roster: the copy's
-     * thread ends with its wake, so keep-warm could never lease it.
+     * An answered copy read this part's opening, as the same wake on the parent would today. With
+     * no template, its launch stands in under the parent's saved roster: the copy's thread ends
+     * with its wake, so keep-warm could never lease it. A throwaway launched fresh wrote its own
+     * opening instead: that part is kept warm, under the parent's scope and its own tool list.
      */
     recordCopy: Effect.fn("KinCacheSessions.recordCopy")(function* (
       part: CachePart,
@@ -344,13 +353,15 @@ const make = () => {
       copyThread: ThreadId,
       parent: ObservedList | undefined,
     ) {
-      yield* recordUse(part, turn);
       const launch = copies.get(copyThread);
       copies.delete(copyThread);
-      const key = slot(part);
+      const own = parent === undefined ? undefined : launch?.own;
+      const read = own?.part ?? part;
+      yield* recordUse(read, turn);
+      const key = slot(read);
       const current = sessions.get(key);
       const expiresAt = turn.lastRequestAt + CACHE_LIFETIME_MS;
-      if (current?.part.fingerprint === part.fingerprint) {
+      if (current?.part.fingerprint === read.fingerprint) {
         sessions.set(key, { ...current, expiresAt: Math.max(current.expiresAt, expiresAt) });
         return;
       }
@@ -359,7 +370,16 @@ const make = () => {
       const [lead] = yield* sql<{ modelsJson: string }>`SELECT models_json AS "modelsJson"
         FROM kin_leads WHERE org_id = ${part.orgId} AND agent_id = ${part.agentId}`;
       if (lead !== undefined)
-        sessions.set(key, { ...launch, ...parent, part, modelsJson: lead.modelsJson, expiresAt });
+        sessions.set(key, {
+          options: launch.options,
+          block: launch.block,
+          configHash: launch.configHash,
+          scope: parent.scope,
+          sha: own?.sha ?? parent.sha,
+          part: read,
+          modelsJson: lead.modelsJson,
+          expiresAt,
+        });
     }),
     lease: (session: ObservedList) =>
       Effect.acquireRelease(
