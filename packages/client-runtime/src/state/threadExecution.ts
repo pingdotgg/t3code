@@ -458,8 +458,10 @@ export function deriveResumableRunId(
     (failedRunIsResumable(failure) &&
       (failure?.class !== "usage_limit" || runtime?.lastErrorClass === "usage_limit"));
   if (run === null || !resumable) return null;
-  // Without native resume the server can only resend a message the provider never received.
+  // A failed turn resumes with a prompt. Otherwise, without native resume the server can only
+  // resend a message the provider never received.
   if (
+    (failure === null || failure.class === "usage_limit") &&
     runProviderSession(projection, run)?.capabilities.turns.supportsNativeResume === false &&
     unsentManualContinuationSource({ manualContinuationOfRunId: run.id }, projection) === undefined
   ) {

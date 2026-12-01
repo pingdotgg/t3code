@@ -78,6 +78,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import {
   ContextHandoffBackgroundWorkError,
@@ -807,6 +808,15 @@ export const layer: Layer.Layer<
       const resumeSource = manualResume
         ? unsentManualContinuationSource(run, projection)
         : undefined;
+      // A turn that failed mid-stream left the provider nothing to continue natively, so resuming it
+      // takes a prompt. A usage-limited turn ended cleanly and resumes natively.
+      const resumedFailure = manualResume
+        ? latestRootProviderFailure(
+            projection.runs.find((source) => source.id === run.manualContinuationOfRunId) ?? null,
+            projection.turnItems,
+          )
+        : null;
+      const resumesFailedTurn = resumedFailure !== null && resumedFailure.class !== "usage_limit";
       const unsentResumeMessage =
         resumeSource !== undefined
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
@@ -2281,7 +2291,8 @@ export const layer: Layer.Layer<
         retryHandoff.attachments.length > 0 ||
         sideChatHandoff !== undefined ||
         restartNote !== "" ||
-        noteContinuation;
+        noteContinuation ||
+        resumesFailedTurn;
       // Pending context turns the resume into a prompted turn, which needs no native resume.
       if (
         manualResume &&
@@ -2534,7 +2545,7 @@ export const layer: Layer.Layer<
                     !turnInput.message.attachments.some((current) => current.id === missed.id),
                 );
           // Like pending history, pending images need a prompt; native resume carries none.
-          const prompted = context !== "" || missedAttachments.length > 0;
+          const prompted = context !== "" || missedAttachments.length > 0 || resumesFailedTurn;
           // A resume that must be prompted still needs a request, or the agent has nothing to do.
           const requestText =
             turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;

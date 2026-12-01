@@ -505,6 +505,8 @@ function makeLocalCommandHarness(input: {
   readonly failReadsAfterRunning?: boolean;
   readonly missingProviderSession?: boolean;
   readonly recoveryReadFailure?: string;
+  /** The manually continued run failed at its root with this failure class. */
+  readonly resumedFailure?: "usage_limit" | "unknown";
   readonly previousTurn?: {
     readonly runStatus: "failed" | "completed" | "interrupted";
     readonly turnStatus: "running" | "completed" | "interrupted";
@@ -908,6 +910,49 @@ function makeLocalCommandHarness(input: {
       messages: [
         { ...message, id: originalMessageId, text: "Original request" },
         ...projection.messages,
+      ],
+    };
+  }
+  if (input.resumedFailure !== undefined) {
+    const failedRunId = RunId.make("stopped-run");
+    projection = {
+      ...projection,
+      runs: [
+        {
+          ...run,
+          id: failedRunId,
+          manualContinuationOfRunId: undefined,
+          status: "failed",
+          ordinal: 1,
+          completedAt: now,
+        },
+        ...projection.runs,
+      ],
+      turnItems: [
+        ...projection.turnItems,
+        {
+          id: TurnItemId.make("stopped-run-error"),
+          threadId,
+          runId: failedRunId,
+          nodeId: rootNodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          type: "error",
+          status: "failed",
+          title: "Provider error",
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          failure: {
+            class: input.resumedFailure,
+            message: "The provider event stream closed unexpectedly.",
+            code: null,
+            retryable: null,
+          },
+        },
       ],
     };
   }
@@ -2508,6 +2553,27 @@ effectIt.effect("refuses unsupported resume instead of manufacturing a user prom
       ]),
     );
   }),
+);
+
+effectIt.effect.each([
+  { resumedFailure: "unknown", prompt: true },
+  { resumedFailure: "usage_limit", prompt: false },
+] as const)(
+  "resumes a turn that failed mid-stream with a prompt: %j",
+  ({ resumedFailure, prompt }) =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "",
+        manualContinuation: true,
+        nativeResumeUnsupported: true,
+        resumedFailure,
+        sideChat: { contextRun: "delivered", acceptedResume: true },
+      });
+      yield* harness.start;
+      expect(harness.startTurn.mock.calls.map(([turn]) => turn.message.text)).toEqual(
+        prompt ? ["Continue where you left off."] : [],
+      );
+    }),
 );
 
 effectIt.effect.each([

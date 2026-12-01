@@ -8532,18 +8532,20 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }
             // A bare objective gets echoed back, and "start this goal" gets a
             // create_goal call that Codex rejects because the goal already exists.
+            // A goal still active after its turn failed has nothing paused to reactivate, and Codex
+            // rejects an empty turn for it.
+            const prompt =
+              command.type === "set"
+                ? `This thread's goal is already set. Do not call create_goal. Start working on it now: ${command.objective}`
+                : current?.status === "active"
+                  ? "Continue working on this thread's goal."
+                  : undefined;
             yield* activateGoal(
               turnInput,
               threadId,
-              command.type === "set"
-                ? toCodexInput({
-                    ...turnInput,
-                    message: {
-                      ...turnInput.message,
-                      text: `This thread's goal is already set. Do not call create_goal. Start working on it now: ${command.objective}`,
-                    },
-                  })
-                : Effect.succeed([]),
+              prompt === undefined
+                ? Effect.succeed([])
+                : toCodexInput({ ...turnInput, message: { ...turnInput.message, text: prompt } }),
             );
           },
           (effect, turnInput) =>
