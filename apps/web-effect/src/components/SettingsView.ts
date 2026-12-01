@@ -635,11 +635,12 @@ const SettingsViewBase = SettingsDef.make({
           ),
         )
       : null,
-    // "/" and Cmd/Ctrl+F jump to the settings search, as SettingsSidebarNav does.
+    // "/" and Cmd/Ctrl+F jump to the settings search, as SettingsSidebarNav does, but not from
+    // behind an open dialog or menu, such as an archived thread's context menu.
     HtmlSubscription.onDocument(
       "keydown",
-      ({ key, meta, ctrl, alt, shift, editable, defaultPrevented }) => {
-        if (defaultPrevented) return undefined;
+      ({ key, meta, ctrl, alt, shift, editable, defaultPrevented, modal }) => {
+        if (defaultPrevented || modal) return undefined;
         const find = key.toLowerCase() === "f" && (meta || ctrl) && !alt && !shift;
         const slash = key === "/" && !meta && !ctrl && !alt && !editable;
         return find || slash ? SettingsMessage.PressedSearchShortcut() : undefined;

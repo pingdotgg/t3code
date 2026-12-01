@@ -84,6 +84,17 @@ it.effect("search finds a setting on another page; settings there save and reset
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("ignores / and Mod+F while a context menu is open", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, props("archived"));
+
+    yield* play.keydown("document", "/", { modal: true });
+    yield* play.expectIgnored();
+    yield* play.keydown("document", "f", { ctrl: true, modal: true });
+    yield* play.expectIgnored();
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("keybindings record a shortcut, build a when clause, and reset to default", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(SettingsHarness, props("keybindings"));
