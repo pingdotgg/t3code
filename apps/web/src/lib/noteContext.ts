@@ -4,15 +4,19 @@ import {
   ProjectId,
   TrimmedNonEmptyString,
   type ComposerContextId,
+  type ComposerContextRecord,
   type FileContextRecord,
   type ImageContextRecord,
   type IssueSnapshotResult,
+  type IssueState,
+  type ThreadIssueLink,
   type UnknownContextRecord,
 } from "@t3tools/contracts";
 import {
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import {
@@ -39,6 +43,45 @@ export const NoteChipRef = Schema.Struct({
 export type NoteChipRef = typeof NoteChipRef.Type;
 export const isNoteChipRef = Schema.is(NoteChipRef);
 
+export interface SentNote {
+  readonly key: string;
+  readonly title: string;
+  readonly state: string;
+  readonly repository: string | null;
+  readonly text: string;
+  readonly truncated: boolean;
+}
+
+const decodeSentNotePayload = Schema.decodeUnknownOption(
+  Schema.Struct({
+    key: Schema.String,
+    title: Schema.String,
+    state: Schema.String,
+    repository: Schema.NullOr(Schema.String),
+    text: Schema.String,
+    truncated: Schema.Boolean,
+  }),
+);
+
+export function decodeSentNote(record: ComposerContextRecord | undefined): SentNote | undefined {
+  try {
+    if (record?.kind !== NOTE_CONTEXT_KIND || !("payload" in record)) return undefined;
+    return Option.getOrUndefined(decodeSentNotePayload(record.payload));
+  } catch {
+    return undefined;
+  }
+}
+
+export function noteIssueState(stateName: string): IssueState {
+  return stateName === "Done"
+    ? { category: "closed", name: stateName, closeReason: "completed" }
+    : { category: "open", name: stateName };
+}
+
+export function isNoteIssueLink(link: ThreadIssueLink): boolean {
+  return link.tracker === "notes";
+}
+
 /** The same note keeps one chip, whichever project it was picked from. */
 export function noteContextId(ref: NoteChipRef): ComposerContextId {
   return toKindScopedComposerContextId(
@@ -47,8 +90,17 @@ export function noteContextId(ref: NoteChipRef): ComposerContextId {
   );
 }
 
+export function noteContextLabel(title: string, key: string): string {
+  // The sanitizer uses the kind as its fallback, which can also be a real title.
+  return sanitizeComposerContextLabel(/^[\s[\]\\]*$/u.test(title) ? key : title, NOTE_CONTEXT_KIND);
+}
+
 export function noteContextReference(ref: NoteChipRef): ComposerContextReference {
-  return { kind: NOTE_CONTEXT_KIND, contextId: noteContextId(ref), label: ref.title };
+  return {
+    kind: NOTE_CONTEXT_KIND,
+    contextId: noteContextId(ref),
+    label: noteContextLabel(ref.title, ref.key),
+  };
 }
 
 export function noteChipRefsEqual(left: NoteChipRef, right: NoteChipRef): boolean {
@@ -95,7 +147,7 @@ export function noteSnapshotRecords(
       version: 1,
       kind: NOTE_CONTEXT_KIND,
       contextId,
-      label: sanitizeComposerContextLabel(snapshot.title, NOTE_CONTEXT_KIND),
+      label: noteContextLabel(snapshot.title, ref.key),
       payload: payloadFor(text),
     },
     files: snapshot.attachments.map((attachment) => {
