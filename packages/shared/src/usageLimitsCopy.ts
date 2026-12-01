@@ -79,8 +79,7 @@ export function limitsNotice(
   if (limits.unavailable?.reason === "probeFailed") {
     return limits.unavailable.message ?? resolve(msg("Could not read limits."));
   }
-  // A provider without a quota probe reports nothing; that is not a fault.
-  return null;
+  return limits.windows.length === 0 ? resolve(msg("No limits reported.")) : null;
 }
 
 /** @public */
@@ -101,6 +100,15 @@ export function collectLimitNotices(
       if (
         limits?.unavailable?.reason === "unsupported" &&
         (!limits.unavailable.message || limits.externalUsage)
+      ) {
+        continue;
+      }
+      // A provider with no quota probe reports no windows and no reason; that is not a fault.
+      if (
+        limits &&
+        !limits.unavailable &&
+        !limits.needsUsageAccess &&
+        limits.windows.length === 0
       ) {
         continue;
       }
