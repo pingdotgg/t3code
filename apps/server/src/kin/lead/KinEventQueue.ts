@@ -38,6 +38,7 @@ import { ownerLevelSql } from "../people/KinAccess.ts";
 import { fillAskedChats, settleReviews, settleTriage } from "../github/askedFor.ts";
 import { PREPARE_EVENT_SQL, PREPARES_PER_TURN } from "../pulse/prepareSenses.ts";
 import * as Reach from "./Reach.ts";
+import { passiveAsk } from "./passiveAsk.ts";
 
 const EventJson = Schema.fromJsonString(KinEvent);
 const encodeEvent = Schema.encodeEffect(EventJson);
@@ -98,11 +99,6 @@ const SteerInput = Schema.Struct({
  * (`reviewWake.ts`), Kin's head starts and each group of bills to read get their own lanes:
  * nothing else mixes in.
  */
-const passiveAsk = (alias: string) => `COALESCE(${alias}.tag = 'deferral.due'
-  AND json_extract(${alias}.json, '$.subject.type') = 'ask'
-  AND (json_extract(${alias}.json, '$.subject.receipt') = 1
-    OR json_extract(${alias}.json, '$.subject.ending') IN ('withdrawn', 'replaced')), 0)`;
-
 const LANE_OF = `CASE WHEN e.tag = 'bills.read' THEN 'bills:' || e.event_id
   WHEN e.tag = 'github' AND json_extract(e.json, '$.trigger.key') IS NOT NULL
   THEN 'github:' || json_extract(e.json, '$.trigger.key')

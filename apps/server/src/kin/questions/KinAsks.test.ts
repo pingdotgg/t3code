@@ -403,6 +403,8 @@ it.effect(
         [homeWake, claimed[0]!.eventId],
         [KinWakeupId.make("after-receipt"), queued!.eventId],
       ] as const) {
+        // Both the answer and its passive receipt must be accepted by MemoryWriter.session.
+        assert.match(event, /^[a-zA-Z0-9_-]+$/);
         assert.strictEqual(yield* storedStamp(orgId, event), stamp);
         const turn = { orgId, wakeupId: id };
         yield* inheritAskPrivacy(turn, [event]);
