@@ -52,7 +52,7 @@ export const makeKeyedCoalescingWorker = Effect.fn(
         queuedKeys.delete(key);
 
         const value = state.latestByKey.get(key);
-        if (value === undefined) {
+        if (!state.latestByKey.has(key)) {
           return [null, { ...state, queuedKeys }] as const;
         }
 
@@ -62,7 +62,7 @@ export const makeKeyedCoalescingWorker = Effect.fn(
         activeKeys.add(key);
 
         return [
-          { key, value } as const,
+          { key, value: value! } as const,
           { ...state, latestByKey, queuedKeys, activeKeys },
         ] as const;
       }).pipe(Effect.tx),

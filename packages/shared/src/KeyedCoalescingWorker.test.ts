@@ -204,4 +204,19 @@ describe("makeKeyedCoalescingWorker", () => {
         }),
       ),
   );
+
+  it.effect("processes undefined values and drains the key", () =>
+    Effect.gen(function* () {
+      const processed: unknown[] = [];
+      const worker = yield* makeKeyedCoalescingWorker<string, undefined, never, never>({
+        merge: (_current, next) => next,
+        process: (_key, value) => Effect.sync(() => processed.push(value)),
+      });
+
+      yield* worker.enqueue("key", undefined);
+      yield* worker.drainKey("key");
+
+      expect(processed).toEqual([undefined]);
+    }),
+  );
 });
