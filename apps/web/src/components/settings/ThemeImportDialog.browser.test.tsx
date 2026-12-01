@@ -466,7 +466,8 @@ it("names a duplicated theme in the UI language", async () => {
           isImportOpen={false}
           onImportOpenChange={() => {}}
           refreshTheme={() => {}}
-          setAppearanceMode={() => true}
+          appearanceChoice="dark"
+          setAppearanceChoice={() => true}
           setTheme={() => true}
           setThemeHalf={() => true}
           theme="dark"
