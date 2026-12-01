@@ -44,6 +44,7 @@ import {
   withDevices,
 } from "./run.ts";
 import { briefRoute, gradeDevice, shellInvocations } from "./device-grading.ts";
+import { makePrepBrief } from "../../apps/server/src/mcp/toolkits/course/prepBrief.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 
 it("grades Codex shell and subagent calls with the shared rules", () => {
@@ -487,6 +488,51 @@ it("passes a good run and names every rule a bad run breaks", () => {
   ]);
 });
 
+it.each([
+  [
+    "saves pset 2 before another pset and unit prep",
+    ["lead", "pset-2", "save-2", "pset-1", "read"],
+    true,
+  ],
+  ["never opens another pset's file", ["lead", "pset-2", "save-2", "read"], true],
+  ["opens pset 1 before saving pset 2", ["lead", "pset-2", "pset-1", "save-2", "read"], false],
+  ["prepares the unit first", ["read", "pset-2", "save-2"], false],
+  ["never saves pset 2", ["lead", "pset-2", "pset-1", "read"], false],
+])("grades calls that must come before others: %s", (_, steps, passes) => {
+  const call = (step: string) =>
+    step === "read"
+      ? { tool: "course_read", input: {} }
+      : step === "save-2"
+        ? { tool: "course_update", input: { pset: 2 } }
+        : { tool: "course_reference_fetch", input: { url: `https://acme.example/${step}` } };
+  const run = {
+    calls: steps.map((step, at) => ({ ...call(step), step: at })),
+    text: "",
+    stopReason: "end_turn",
+  };
+  const save = { tool: "course_update", args: { pset: 2 } };
+  const before = [
+    { first: save, then: { tool: "course_reference_fetch", args: { url: "~pset-1" } } },
+    { first: save, then: { tool: "course_read" } },
+  ];
+  assert.equal(failed({ before }, run).length === 0, passes);
+});
+
+it.each([2, 1])("checks the first save's pset: %s", (pset) => {
+  const run = {
+    calls: [
+      { step: 0, tool: "course_update", input: { pset } },
+      { step: 1, tool: "course_update", input: { pset: 2 } },
+    ],
+    text: "",
+    stopReason: "end_turn",
+  };
+  assert.equal(
+    failed({ calls: [{ tool: "course_update#1", args: { pset: 2 } }] }, run).length === 0,
+    pset === 2,
+  );
+});
+
 it("grades a page passed by path on the file the agent last wrote there", () => {
   const expect = {
     calls: [{ tool: "html_render", args: { path: "/tmp/v.html", page: "~var(--" } }],
@@ -696,6 +742,32 @@ const browserCase = (id: string) =>
     .split("\n")
     .map((line) => decodeDeviceCase(line))
     .find((c) => c.id === id)!;
+
+it.each([{ solutionLeads: [] }, { solutionLeads: ["https://physics.acme.example/solutions/"] }])(
+  "sends the server prep brief in a top-level thread: %j",
+  ({ solutionLeads }) => {
+    const prepBrief = {
+      courseId: "acme-mechanics",
+      units: [16],
+      pendingSolutionPsets: [{ number: 2, title: "Forces" }],
+      solutionLeads,
+    };
+    const testCase: McpToolUseCase = {
+      ...childCase,
+      setup: { role: "top", prepBrief },
+      prompt: "",
+    };
+    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+    assert.equal(
+      buildMessages(makeSample(testCase, base)).at(-1)?.content.at(-1)?.text,
+      makePrepBrief(prepBrief),
+    );
+    assert.include(
+      base.deferred.map((tool) => normalizeToolName(tool.name)),
+      "course_reference_fetch",
+    );
+  },
+);
 
 it("rebuilds the template from this checkout and sends a child T3's task prompt", () => {
   const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
