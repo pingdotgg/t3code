@@ -39,6 +39,7 @@ import {
 } from "./WorkflowForge.ts";
 import { subjectSet } from "./runReferences.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
+import { END_STEP } from "./WorkflowStore.ts";
 import { withoutRoutineSpans } from "@t3tools/shared/observability";
 
 /** A step that could not be completed. Its run is paused until someone resumes it. */
@@ -69,8 +70,8 @@ export class RunContext extends Context.Service<
     readonly runId: string;
     readonly workflow: string;
     readonly store: WorkflowStore.WorkflowStore["Service"];
-    /** Names used so far in this pass, with the stage each was claimed in: two steps with one name would share a result. */
-    readonly names: Map<string, string | null>;
+    /** Names used so far in this pass: two steps with one name would share a result. */
+    readonly names: Set<string>;
     /** What the code of the step `name` may use. */
     readonly forStep: (name: string) => Context.Context<InStep>;
     /** The steps running now, which a cancelled run's cleanup waits for. */
@@ -99,7 +100,7 @@ const CurrentStage = Context.Reference<string | null>("t3/workflows/workflow/Cur
 
 /** Takes `name` for one step of the run. Step results and the step list are both kept by name. */
 export const claim = (name: string, internal = false) =>
-  Effect.flatMap(Effect.all([RunContext, CurrentStage]), ([run, stage]) => {
+  Effect.flatMap(RunContext, (run) => {
     // The cleanup step's name is its own, or a body step would take it and cleanup never run.
     if (name === END_STEP && !internal) {
       return Effect.die(
@@ -123,22 +124,18 @@ export const claim = (name: string, internal = false) =>
         ),
       );
     }
-    run.names.set(name, stage);
+    run.names.add(name);
     return Effect.succeed(run);
   });
 
-/** Marks the step `name` running, in the stage it was claimed in. */
 export const stepStarted = (
   run: RunContext["Service"],
   name: string,
   kind: Parameters<RunContext["Service"]["store"]["stepStarted"]>[2],
 ) =>
-  run.store.stepStarted(
-    run.runId,
-    name,
-    kind,
-    name === END_STEP ? undefined : (run.names.get(name) ?? null),
-  );
+  name === END_STEP
+    ? run.store.stepStarted(run.runId, name, kind, undefined)
+    : Effect.flatMap(CurrentStage, (stage) => run.store.stepStarted(run.runId, name, kind, stage));
 
 /** An error as one line for a person, with what caused it when the error only wraps something. */
 export const text = (error: unknown): string => {
@@ -397,7 +394,7 @@ export const sleep = Effect.fn("workflow.sleep")(function* (
       const wakes = DateTime.addDuration(yield* DateTime.now, length);
       yield* stepStarted(run, name, "sleep");
       yield* run.store.stepDetail(run.runId, name, DateTime.formatIso(wakes));
-      yield* run.store.runStatus(run.runId, "waiting", `sleep ${name}`);
+      yield* run.store.runWaiting(run.runId, name, `sleep ${name}`);
     }),
   });
   // Effect keeps a short sleep in memory, where a restart would start it over.
@@ -633,9 +630,9 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
         yield* run.store.stepDetail(run.runId, name, options.pool.name);
         yield* run.placeAsked(name, options.pool.name, options.pool.size);
       }
-      yield* run.store.runStatus(
+      yield* run.store.runWaiting(
         run.runId,
-        "waiting",
+        name,
         options.pool === undefined ? name : `queue ${options.pool.name}`,
       );
       // Only the pool lets a queued step in, so no signal kept for its name is delivered.
@@ -1004,8 +1001,6 @@ const invokeAs = Effect.fn("workflow.invoke")(function* <P, A>(
 
 /** Starts the name of every step that waits for a place in a pool, and of no step of a body. */
 const PLACE_PREFIX = "@pool:";
-/** The step `onEnd` runs as. */
-export const END_STEP = "onEnd";
 const END_RETRY: StepRetry = { times: 3, schedule: Schedule.exponential("2 seconds") };
 
 const DEFAULT_RESUME_AFTER: ReadonlyArray<Duration.Input> = [
@@ -1195,7 +1190,7 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
             runId,
             workflow: definition.name,
             store,
-            names: new Map(),
+            names: new Set(),
             forStep: (name) => forStep(store, keyValues, link, forge, runId, name),
             inFlight: link.inFlight,
             watchTurn: Effect.fn("RunContext.watchTurn")(function* (wait: string) {

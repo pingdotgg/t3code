@@ -70,7 +70,7 @@ t3 workflow store set <key> '<json>'
 
 ## Stages
 
-Wrap a part of a run in `stage("Fix 1", …)` to group its steps under that name. Every step started inside, parallel branches and `within` included, belongs to the stage, and a stage inside a stage uses the inner name. Stages do not change step names, so you can add them to a workflow without bumping its `version`; steps that already ran keep no stage.
+Wrap a part of a run in `stage("Fix 1", …)` to record that stage on the steps it starts, including parallel branches and steps inside `within`. Nested stages use the innermost name. You can add stages at the same workflow `version` because step names stay the same. Replaying a checkpointed attempt keeps its recorded stage. Each new attempt, including a retry, records the stage it starts in.
 
 ## Concurrency limits
 

@@ -255,7 +255,7 @@ A paused or cancelled run gives its place back at once, so anything of it still 
 
 ## Stages
 
-`stage(name, body)` groups what `body` does under a stage the run view shows, such as `stage("Fix 1", …)`, and returns what `body` returns. Every step, agent, question, wait, sleep, `invoke` and pool queue started inside it records the stage, in parallel branches (`Effect.all`) and inside `within` too. A stage inside a stage gives its steps the inner name. The run's own stage is that of the step that started last. A stage changes no names: step names are still unique across the whole run, and wrapping existing steps in `stage` needs no new `version`. The name must be non-empty text.
+`stage(name, body)` records the stage on every step, agent, question, wait, sleep, `invoke` and pool queue started inside `body`, including parallel branches (`Effect.all`) and `within`. It returns what `body` returns. Use a non-empty name such as `"Fix 1"`. Nested stages use the innermost name. An active run reports the stage of its selected wait while waiting and otherwise tracks its latest body step. The `onEnd` cleanup is ungrouped and leaves the run's stage intact. Step names stay unique across the whole run, and you can wrap existing steps in `stage` at the same `version`.
 
 ```ts
 for (let round = 1; round <= 3; round++) {

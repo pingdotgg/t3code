@@ -86,36 +86,48 @@ it.effect("a run still waits while one of the things it started side by side is 
           assert.equal(yield* PubSub.remaining(told), 0);
         }),
       );
-      const now = Effect.map(store.run("r1"), (run) => [run?.status, run?.detail]);
-      yield* store.stepStarted("r1", "left", "agent", null);
+      const now = Effect.map(store.run("r1"), (run) => [run?.status, run?.detail, run?.stage]);
+      yield* store.stepStarted("r1", "left", "agent", "Build");
       yield* store.stepStarted("r1", "right", "agent", null);
-      yield* store.stepStarted("r1", "approve", "ask", null);
-      yield* store.runStatus("r1", "waiting", "agent left");
+      yield* store.stepStarted("r1", "approve", "ask", "Review");
+      yield* store.runWaiting("r1", "left", "agent left");
+      assert.deepStrictEqual(yield* now, ["waiting", "agent left", "Build"]);
 
       yield* store.stepEnded("r1", "left", "completed", null);
       yield* store.runResumed("r1");
-      assert.deepStrictEqual(yield* now, ["waiting", "agent right"]);
+      assert.deepStrictEqual(yield* now, ["waiting", "agent right", null]);
 
       yield* store.stepEnded("r1", "right", "completed", null);
       yield* store.runResumed("r1");
-      assert.deepStrictEqual(yield* now, ["waiting", "approve"]);
+      assert.deepStrictEqual(yield* now, ["waiting", "approve", "Review"]);
+
+      yield* store.stepStarted("r1", "log", "step", null);
+      yield* store.stepEnded("r1", "log", "completed", null);
+      assert.deepStrictEqual(yield* now, ["waiting", "approve", "Review"]);
 
       yield* store.stepEnded("r1", "approve", "completed", null);
       yield* store.runResumed("r1");
-      assert.deepStrictEqual(yield* now, ["running", null]);
+      assert.deepStrictEqual(yield* now, ["running", null, null]);
 
       // One of them failed and paused the run: the others ending do not take that back.
+      yield* store.stepStarted("r1", "later", "wait", "Review");
+      yield* store.runWaiting("r1", "later", "later");
       yield* store.stepStarted("r1", "again", "agent", null);
-      yield* store.stepStarted("r1", "beside", "agent", null);
-      yield* store.stepStarted("r1", "later", "wait", null);
+      yield* store.stepStarted("r1", "beside", "agent", "Build");
       yield* store.runPaused("r1", "again gave up", true);
       yield* store.stepEnded("r1", "beside", "completed", null);
       yield* store.runResumed("r1");
-      yield* store.runStatus("r1", "waiting", "later");
+      yield* store.runWaiting("r1", "later", "later");
       const paused = yield* store.run("r1");
       assert.deepStrictEqual(
-        [paused?.status, paused?.detail, Number(paused?.pauses), Number(paused?.held)],
-        ["paused", "again gave up", 1, 1],
+        [
+          paused?.status,
+          paused?.detail,
+          paused?.stage,
+          Number(paused?.pauses),
+          Number(paused?.held),
+        ],
+        ["paused", "again gave up", "Build", 1, 1],
       );
       // The sweep's resume is for the pause it read, not for one that came after it.
       assert.isTrue(yield* store.runUnpaused("r1"));
@@ -124,6 +136,27 @@ it.effect("a run still waits while one of the things it started side by side is 
         yield* store.runUnpaused("r1", { pauses: 1, updatedAt: paused?.updated_at ?? "" }),
       );
       assert.equal((yield* store.run("r1"))?.status, "paused");
+    }),
+  ),
+);
+
+it.effect("a step starting after cancellation leaves the cancelled run's stage intact", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      yield* store.runStarted({
+        runId: "r1",
+        workflow: "cancelled",
+        version: 1,
+        engineTag: "cancelled@1",
+        idempotencyKey: "k",
+        input: {},
+      });
+      yield* store.stepStarted("r1", "build", "step", "Build");
+      yield* store.runEnded("r1", "cancelled", null, null);
+      yield* store.stepStarted("r1", "build", "step", "Retry");
+      const run = yield* store.run("r1");
+      assert.deepStrictEqual([run?.status, run?.stage], ["cancelled", "Build"]);
     }),
   ),
 );
@@ -990,7 +1023,7 @@ it.effect("a run waiting on you is listed however many runs started after it", (
           input: {},
         });
       yield* start("old");
-      yield* store.runStatus("old", "waiting", "waiting on you");
+      yield* store.runWaiting("old", "approve", "waiting on you");
       yield* store.waitOpened({
         runId: "old",
         name: "approve",
@@ -1182,18 +1215,26 @@ it.effect("resumed runs show queue positions in the order they get their places 
         ["b", "shared", 2, "shared"],
         ["a", "shared", 2, "shared"],
       ] as const) {
-        yield* store.stepStarted(runId, name, "queue", null);
+        yield* store.stepStarted(runId, name, "queue", name);
         assert.isTrue(yield* ask(runId, name, size, pool));
         yield* store.stepEnded(runId, name, "completed", null);
       }
+      yield* store.stepStarted("b", "build", "step", "Build");
       yield* pause("a");
       yield* pause("b");
       assert.isTrue(yield* ask("blocker", "shared", 1, "shared"));
       assert.deepStrictEqual(yield* resume("a"), []);
       assert.deepStrictEqual(yield* resume("b"), []);
+      const queued = yield* store.run("b");
+      assert.deepStrictEqual(
+        [queued?.status, queued?.detail, queued?.stage],
+        ["waiting", "queue shared", "shared"],
+      );
       const ahead = (runId: string) =>
         Effect.map(store.steps(runId), (steps) =>
-          steps.map((step) => `${runId}/${step.name}:${Number(step.ahead)}`),
+          steps
+            .filter((step) => step.kind === "queue")
+            .map((step) => `${runId}/${step.name}:${Number(step.ahead)}`),
         );
       assert.deepStrictEqual(
         [...(yield* ahead("a")), ...(yield* ahead("b"))],
