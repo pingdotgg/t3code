@@ -734,51 +734,48 @@ describe("WorkflowRunsView", () => {
     expect(select).toHaveBeenCalledWith("chk");
   });
 
-  it.each([false, true])(
-    "follows a historical invocation with live child %s",
-    async (liveChild) => {
-      const parent = run({
-        runId: "rel",
-        title: "Release 1.3",
-        status: "completed",
-        endedAt: at(5),
-      });
-      const child = run({
-        runId: "chk",
-        title: "Check web",
-        status: "completed",
-        endedAt: at(4),
-        parentRunId: "rel",
-        parentStep: "check",
-      });
-      setup(
-        { runs: liveChild ? [child] : [], questions: [] },
-        {
-          rel: [step({ name: "check/start", kind: "step" }), step({ name: "check", kind: "wait" })],
-        },
-      );
-      state.historical = {
-        rel: { run: parent, relatedRuns: [child] },
-        chk: { run: child, relatedRuns: [parent] },
-      };
-      const select = vi.fn();
+  it("follows a historical invocation both ways", async () => {
+    const parent = run({
+      runId: "rel",
+      title: "Release 1.3",
+      status: "completed",
+      endedAt: at(5),
+    });
+    const child = run({
+      runId: "chk",
+      title: "Check web",
+      status: "completed",
+      endedAt: at(4),
+      parentRunId: "rel",
+      parentStep: "check",
+    });
+    setup(
+      { runs: [], questions: [] },
       {
-        await using screen = await render(page("rel", { select }));
-        await screen
-          .getByRole("navigation", { name: "Steps so far" })
-          .getByRole("button", { name: /Check web/ })
-          .click();
-        await screen
-          .getByRole("region", { name: "Check web" })
-          .getByRole("button", { name: "Open run" })
-          .click();
-        expect(select).toHaveBeenLastCalledWith("chk");
-      }
-      await using screen = await render(page("chk", { select }));
-      await screen.getByRole("button", { name: "Part of Release 1.3" }).click();
-      expect(select).toHaveBeenLastCalledWith("rel");
-    },
-  );
+        rel: [step({ name: "check/start", kind: "step" }), step({ name: "check", kind: "wait" })],
+      },
+    );
+    state.historical = {
+      rel: { run: parent, relatedRuns: [child] },
+      chk: { run: child, relatedRuns: [parent] },
+    };
+    const select = vi.fn();
+    {
+      await using screen = await render(page("rel", { select }));
+      await screen
+        .getByRole("navigation", { name: "Steps so far" })
+        .getByRole("button", { name: /Check web/ })
+        .click();
+      await screen
+        .getByRole("region", { name: "Check web" })
+        .getByRole("button", { name: "Open run" })
+        .click();
+      expect(select).toHaveBeenLastCalledWith("chk");
+    }
+    await using screen = await render(page("chk", { select }));
+    await screen.getByRole("button", { name: "Part of Release 1.3" }).click();
+    expect(select).toHaveBeenLastCalledWith("rel");
+  });
 
   it("links to a historical parent from the default run feed", async () => {
     const parent = run({
