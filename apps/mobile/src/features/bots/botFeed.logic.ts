@@ -1,5 +1,6 @@
 import {
   isBotChatMessage,
+  isCompactionCommandMessage,
   MessageId,
   type OrchestrationV2TurnItem,
   type ThreadId,
@@ -49,6 +50,8 @@ const BOT_EVENT_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
   "secret_request",
   "feedback_request",
   "link_request",
+  // The thread's own divider: the Bot's context was compacted here.
+  "compaction",
   "subagent",
 ]);
 
@@ -264,11 +267,24 @@ export function createBotFeedDeriver() {
         rows.push(entry);
       }
     }
-    // A private turn types nothing to the user; the avatar still shows the Bot thinking.
+    // A private turn types nothing to the user; the avatar still shows the Bot thinking. A
+    // compaction shows its own divider instead.
     if (
       !running ||
       input.awaitingUser ||
-      (activeRunId !== null && privateRunIds.has(activeRunId))
+      (activeRunId !== null &&
+        (privateRunIds.has(activeRunId) ||
+          feed.some(
+            (entry) =>
+              (entry.type === "message" &&
+                entry.message.runId === activeRunId &&
+                isCompactionCommandMessage(entry.message)) ||
+              (entry.type === "activity-group" &&
+                entry.runId === activeRunId &&
+                entry.activities.some(
+                  (activity) => activity.projectedItem.item.type === "compaction",
+                )),
+          )))
     ) {
       return { rows, typing: null };
     }

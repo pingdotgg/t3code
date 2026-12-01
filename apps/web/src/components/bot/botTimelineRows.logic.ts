@@ -1,4 +1,19 @@
-import { isBotChatMessage, MessageId } from "@t3tools/contracts";
+import { contextCompactionTokenCounts } from "@t3tools/client-runtime/work-log/presentation";
+import {
+  IDLE_COMPACTING_LABELS,
+  IDLE_COMPACTION_TITLES,
+} from "@t3tools/client-runtime/user-message";
+import {
+  idleCompactionOf,
+  isBotChatMessage,
+  isCompactionCommandMessage,
+  isOrchestrationV2WorkActive,
+  MessageId,
+  type OrchestrationV2IdleCompaction,
+} from "@t3tools/contracts";
+import { msg } from "gt-react";
+
+import { m } from "../../i18n/messages";
 
 import type { TimelineEntry } from "../../session-logic";
 import {
@@ -81,6 +96,7 @@ export function deriveBotTimelineRows(
     if (server !== undefined) latestSignInByServer.set(server, entry.id);
   }
   const signInIds = new Set(latestSignInByServer.values());
+  const compactions = botCompactions(input.timelineEntries, activeRunId);
   const rows: MessagesTimelineRow[] = greeting === null ? [] : [greetingRow(greeting)];
   for (const entry of input.timelineEntries) {
     if (entry.id === setupPromptId) continue;
@@ -97,13 +113,18 @@ export function deriveBotTimelineRows(
       activeRunId,
       input.pendingApprovalRequestIds,
       signInIds,
+      compactions,
     );
     if (row !== null) rows.push(row);
   }
   // A private turn types nothing to the user; the avatar still shows the Bot thinking.
+  // A running compaction shows its own divider instead.
   if (
     running &&
-    !(activeRunId !== null && privateRunIds.has(activeRunId)) &&
+    !(
+      activeRunId !== null &&
+      (privateRunIds.has(activeRunId) || compactions.runs.has(activeRunId))
+    ) &&
     !input.pendingApprovalRequestIds?.size
   ) {
     const detail = progressLine(input.timelineEntries, activeRunId);
@@ -167,9 +188,13 @@ function botRow(
   activeRunId: string | null,
   pendingApprovalRequestIds: MessagesTimelineRowsInput["pendingApprovalRequestIds"],
   signInIds: ReadonlySet<string>,
+  compactions: BotCompactions,
 ): MessagesTimelineRow | null {
   switch (entry.kind) {
     case "message": {
+      if (entry.message.runId !== null && isCompactionCommandMessage(entry.message)) {
+        return compactionPromptRow(entry, entry.message.runId, compactions);
+      }
       // A chat has no steering: a message sent while the Bot works is just the next message.
       const { inputIntent: _inputIntent, ...message } = entry.message;
       const reply = message.role === "assistant";
@@ -194,6 +219,8 @@ function botRow(
     }
     case "work": {
       const work = entry.entry;
+      if (work.sourceActivityKind === "context-compaction")
+        return compactionRow(entry, compactions);
       const item = work.projectedItem?.item;
       const shown =
         work.questionAnswer !== undefined ||
@@ -255,6 +282,89 @@ function botRow(
         mcpApp: entry.mcpApp,
       };
   }
+}
+
+interface BotCompactions {
+  /** Runs a bare `/compact` started, with T3 Code's reason when it sent one itself. */
+  readonly runs: ReadonlyMap<string, OrchestrationV2IdleCompaction | undefined>;
+  /** Runs whose compaction the provider has reported. */
+  readonly reported: ReadonlySet<string>;
+  readonly activeRunId: string | null;
+}
+
+function botCompactions(
+  entries: ReadonlyArray<TimelineEntry>,
+  activeRunId: string | null,
+): BotCompactions {
+  const runs = new Map<string, OrchestrationV2IdleCompaction | undefined>();
+  const reported = new Set<string>();
+  for (const entry of entries) {
+    if (entry.kind === "message" && entry.message.runId !== null) {
+      if (isCompactionCommandMessage(entry.message)) {
+        runs.set(entry.message.runId, idleCompactionOf(entry.message));
+      }
+    } else if (
+      entry.kind === "work" &&
+      entry.entry.sourceActivityKind === "context-compaction" &&
+      entry.entry.runId
+    ) {
+      reported.add(entry.entry.runId);
+    }
+  }
+  return { runs, reported, activeRunId };
+}
+
+/** A bare `/compact` stands in for its compaction until the provider reports it, as in a thread. */
+function compactionPromptRow(
+  entry: Extract<TimelineEntry, { kind: "message" }>,
+  runId: string,
+  compactions: BotCompactions,
+): MessagesTimelineRow | null {
+  if (compactions.reported.has(runId)) return null;
+  const active = runId === compactions.activeRunId;
+  const reason = compactions.runs.get(runId);
+  return {
+    kind: "context-compaction",
+    id: `compaction:${runId}`,
+    createdAt: entry.createdAt,
+    label: active
+      ? m(reason ? IDLE_COMPACTING_LABELS[reason] : msg("Compacting context"))
+      : m(msg("Context compaction")),
+    tokenCounts: null,
+    active,
+  };
+}
+
+function compactionRow(
+  entry: Extract<TimelineEntry, { kind: "work" }>,
+  compactions: BotCompactions,
+): MessagesTimelineRow {
+  const work = entry.entry;
+  const compaction = work.structuredPayload;
+  const reason = work.runId ? compactions.runs.get(work.runId) : undefined;
+  const status = compaction?.type === "compaction" ? compaction.status : undefined;
+  const failed = status === "failed";
+  const failure = failed && compaction?.type === "compaction" ? compaction.summary?.trim() : "";
+  const active = status !== undefined && isOrchestrationV2WorkActive(status);
+  const compacted =
+    status !== undefined &&
+    !active &&
+    status !== "failed" &&
+    status !== "cancelled" &&
+    status !== "interrupted";
+  return {
+    kind: "context-compaction",
+    id: entry.id,
+    ...(reason ? { title: m(IDLE_COMPACTION_TITLES[reason]) } : {}),
+    ...(compacted ? { compacted: true } : {}),
+    ...(failed ? { failed: true } : {}),
+    ...(failure ? { failure } : {}),
+    createdAt: entry.createdAt,
+    label: active && reason ? m(IDLE_COMPACTING_LABELS[reason]) : work.label,
+    tokenCounts:
+      compaction?.type === "compaction" ? contextCompactionTokenCounts(compaction) : null,
+    active,
+  };
 }
 
 /** The MCP server a "Sign in" notice is for: only the user can sign the Bot's session in. */

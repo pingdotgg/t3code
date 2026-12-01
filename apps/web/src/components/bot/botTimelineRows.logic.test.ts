@@ -166,6 +166,31 @@ describe("deriveBotTimelineRows", () => {
     expect(rows.map((row) => row.id)).toEqual(["ask", "axiom-1", "gmail-2"]);
   });
 
+  it("marks where the Bot's context was compacted, in place of the /compact prompt", () => {
+    const compactRun = RunId.make("turn-2");
+    const rows = deriveBotTimelineRows({
+      timelineEntries: [
+        message("setup", "user", 0),
+        message("ask", "user", 1),
+        message("reply", "assistant", 2),
+        message("compact", "user", 3, "/compact", compactRun),
+        {
+          ...work("compacted", 4, {
+            runId: compactRun,
+            sourceActivityKind: "context-compaction",
+            structuredPayload: { type: "compaction", status: "completed" } as never,
+          }),
+        },
+      ],
+      isWorking: false,
+    });
+    expect(rows.map((row) => [row.id, row.kind])).toEqual([
+      ["ask", "message"],
+      ["reply", "message"],
+      ["compacted", "context-compaction"],
+    ]);
+  });
+
   it("keeps a running turn's progress on the typing row, never in the chat", () => {
     const toolsOnly = deriveBotTimelineRows({
       timelineEntries: [
