@@ -1,3 +1,5 @@
+> **Riparian fork:** Read [RIPARIAN.md](RIPARIAN.md) first for fork-specific rules (always target `RiparianDev/t3code`, never `upstream`).
+
 # T3 Code
 
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
