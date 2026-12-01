@@ -332,7 +332,9 @@ const make = Effect.gen(function* () {
       ],
       { concurrency: "unbounded" },
     );
-    return Number(exitCode) === 0 && stdout.length <= LISTENER_OUTPUT_MAX_CHARS ? stdout : null;
+    if (Number(exitCode) !== 0) return { stdout: null, cause: "exit", exitCode: Number(exitCode) };
+    if (stdout.length > LISTENER_OUTPUT_MAX_CHARS) return { stdout: null, cause: "oversized" };
+    return { stdout, cause: "no-listener" };
   }, Effect.scoped);
 
   // A remote sshd with GatewayPorts yes binds the -R listener on every interface despite the
@@ -345,14 +347,27 @@ const make = Effect.gen(function* () {
     const output = yield* remoteListenersOutput(target).pipe(
       Effect.timeoutOrElse({
         duration: LISTENER_CHECK_TIMEOUT,
-        orElse: () => Effect.succeed(null),
+        orElse: () => Effect.succeed({ stdout: null, cause: "timeout" }),
       }),
-      Effect.orElseSucceed(() => null),
+      Effect.catch((error) =>
+        Effect.succeed({
+          stdout: null,
+          cause: "error",
+          error: error._tag,
+          code: error._tag === "PlatformError" ? error.reason._tag : null,
+        }),
+      ),
     );
-    const binds = output === null ? "unknown" : remoteListenerBinds(output, remotePort);
+    const binds =
+      output.stdout === null ? "unknown" : remoteListenerBinds(output.stdout, remotePort);
     if (binds === "private") return null;
     const failure: ListenerFailure = binds === "exposed" ? "exposed" : "unverified";
-    yield* Effect.logWarning(`ssh.linkRoute.${failure}`, { routeKey: key, remotePort });
+    const { stdout: _stdout, ...diagnostics } = output;
+    yield* Effect.logWarning(`ssh.linkRoute.${failure}`, {
+      routeKey: key,
+      remotePort,
+      ...(failure === "unverified" ? diagnostics : {}),
+    });
     return failure;
   });
 

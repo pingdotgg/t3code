@@ -532,13 +532,23 @@ describe("SshLinkRoutes", () => {
   );
 
   it.effect.each([
-    { listeners: "wildcard", outcome: "unavailable", reason: "exposed" },
-    { listeners: "loopback", outcome: "ready", reason: null },
-    { listeners: "other ports", outcome: "unavailable", reason: "unverified" },
-    { listeners: "exec failed", outcome: "unavailable", reason: "unverified" },
+    { listeners: "wildcard", outcome: "unavailable", reason: "exposed", diagnostics: {} },
+    { listeners: "loopback", outcome: "ready", reason: null, diagnostics: {} },
+    {
+      listeners: "other ports",
+      outcome: "unavailable",
+      reason: "unverified",
+      diagnostics: { cause: "no-listener" },
+    },
+    {
+      listeners: "exec failed",
+      outcome: "unavailable",
+      reason: "unverified",
+      diagnostics: { cause: "exit", exitCode: 255 },
+    },
   ] as const)(
     "checks the remote host's listeners before ready ($listeners: $outcome $reason)",
-    ({ listeners, outcome, reason }) =>
+    ({ listeners, outcome, reason, diagnostics }) =>
       Effect.gen(function* () {
         const harness = yield* makeHarness({
           remoteListeners: (remotePort) =>
@@ -583,7 +593,11 @@ describe("SshLinkRoutes", () => {
                   Array.isArray(message) &&
                   message[0] === `ssh.linkRoute.${reason}` &&
                   JSON.stringify(message[1]) ===
-                    JSON.stringify({ routeKey: ROUTE_KEY, remotePort: REMOTE_PORT }),
+                    JSON.stringify({
+                      routeKey: ROUTE_KEY,
+                      remotePort: REMOTE_PORT,
+                      ...diagnostics,
+                    }),
               ),
             );
 
