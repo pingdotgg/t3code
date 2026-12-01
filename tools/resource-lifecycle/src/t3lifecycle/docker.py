@@ -154,6 +154,9 @@ class DockerClient:
 
     def inventory(self, measure_volumes: bool = True) -> DockerInventory:
         inv = DockerInventory()
+        # Warnings must not leak between inventory calls; a transient failure in
+        # one sweep must not permanently mark every later inventory incomplete.
+        self.warnings = []
         version = self.runner.run(["docker", "version", "--format", "{{.Server.Version}}"])
         if not version.ok:
             inv.errors.append(f"Docker is unavailable: {version.stderr.strip() or version.stdout.strip()}")
@@ -161,6 +164,11 @@ class DockerClient:
 
         containers: list[DockerContainer] = []
         ids_result = self.runner.run(["docker", "ps", "-aq", "--no-trunc"])
+        if not ids_result.ok:
+            inv.errors.append(
+                "could not list containers (docker ps -aq): "
+                f"{ids_result.stderr.strip() or ids_result.stdout.strip()}"
+            )
         ids = [line.strip() for line in ids_result.stdout.splitlines() if line.strip()]
         for raw in self._inspect("container", ids):
             config = raw.get("Config") or {}
@@ -190,6 +198,11 @@ class DockerClient:
                 in_use_images.setdefault(container.image, []).append(container.name)
 
         volume_names_result = self.runner.run(["docker", "volume", "ls", "-q"])
+        if not volume_names_result.ok:
+            inv.errors.append(
+                "could not list volumes (docker volume ls -q): "
+                f"{volume_names_result.stderr.strip() or volume_names_result.stdout.strip()}"
+            )
         volume_names = [line.strip() for line in volume_names_result.stdout.splitlines() if line.strip()]
         volumes: list[DockerVolume] = []
         for raw in self._inspect("volume", volume_names):
@@ -218,6 +231,11 @@ class DockerClient:
 
         networks: list[DockerNetwork] = []
         network_ids_result = self.runner.run(["docker", "network", "ls", "-q"])
+        if not network_ids_result.ok:
+            inv.errors.append(
+                "could not list networks (docker network ls -q): "
+                f"{network_ids_result.stderr.strip() or network_ids_result.stdout.strip()}"
+            )
         network_ids = [line.strip() for line in network_ids_result.stdout.splitlines() if line.strip()]
         for raw in self._inspect("network", network_ids):
             attached: list[str] = []
@@ -238,6 +256,11 @@ class DockerClient:
 
         images: list[DockerImage] = []
         image_ids_result = self.runner.run(["docker", "image", "ls", "-aq", "--no-trunc"])
+        if not image_ids_result.ok:
+            inv.errors.append(
+                "could not list images (docker image ls -aq): "
+                f"{image_ids_result.stderr.strip() or image_ids_result.stdout.strip()}"
+            )
         image_ids = sorted({line.strip() for line in image_ids_result.stdout.splitlines() if line.strip()})
         for raw in self._inspect("image", image_ids):
             repo_tags = raw.get("RepoTags") or []

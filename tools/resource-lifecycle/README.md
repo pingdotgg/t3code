@@ -39,7 +39,14 @@ These are enforced in code, not just documented:
   running containers, and attached networks.
 - **Fail closed.** If the T3 state database is missing, unreadable, or only
   partially read, the snapshot is marked unavailable and no T3-owned destructive
-  action runs. There is no fallback to a stale snapshot.
+  action runs. There is no fallback to a stale snapshot. Likewise, if any Docker
+  listing command fails or any inspect call is incomplete, the inventory is
+  treated as incomplete and every Docker removal and prune action is disabled for
+  that sweep.
+- **Unknown volume content is data.** A volume whose payload cannot be classified
+  is treated like a database volume: longer retention plus the explicit
+  `safety.allow_data_volume_removal` opt-in. Adoption with an empty role therefore
+  cannot downgrade an unknown volume to ordinary seven-day retention.
 - **Stopped does not mean disposable.** A database volume is not deleted because
   its container is stopped, and a missing worktree does not make its data
   disposable. Database/cache volumes also require
@@ -48,7 +55,8 @@ These are enforced in code, not just documented:
   immediately before each destructive action, then revalidates the resource
   identity, ownership record, task retirement, volume attachment/classification,
   retention, and worktree reference/session state. A resource that changed or
-  became active after planning is skipped.
+  became active after planning is skipped. A running container that is stopped is
+  re-inventoried and revalidated again before removal.
 - **One sweep at a time.** An advisory file lock covers cleanup, `adopt`, and
   `release`, so registry updates cannot race a sweep.
 - **Dry-run by default.** `safety.dry_run = true` ships on. `audit` never writes.
@@ -63,7 +71,7 @@ These are enforced in code, not just documented:
 | Scratch folders | Reported only by default; orphan removal is opt-in. |
 | Containers | Managed, stopped, past retention, task retired, worktree clean. Running containers are kept unless `safety.stop_retired_running_containers = true`, which stops and re-checks before removal. |
 | Networks | Managed, unused, past retention, task retired. |
-| Volumes | Managed, unattached, task retired, past retention. DB/cache volumes need an extra opt-in. |
+| Volumes | Managed, unattached, task retired, past retention. DB/cache and unclassifiable volumes need the data-volume retention and extra opt-in. |
 | Images | Managed, unused, past retention; removal only at aggressive/critical. |
 | BuildKit cache | Native `docker builder prune` with an age filter and a keep-storage floor; routine and above. |
 | npm | `npm cache verify` (native GC); `cache clean --force` is opt-in. |

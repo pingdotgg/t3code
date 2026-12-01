@@ -26,13 +26,13 @@ from .model import (
     utcnow,
 )
 from .policy import (
-    DATA_ROLES,
     CleanupContext,
     plan_build_cache,
     plan_containers,
     plan_images,
     plan_networks,
     plan_volumes,
+    is_data_volume,
     resolve_ownership,
 )
 from .registry import Registry
@@ -63,6 +63,7 @@ class Plan:
     decisions: list[Decision] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     inventory: dict[str, Any] = field(default_factory=dict)
+    docker_ok: bool = True
 
 
 @dataclass(slots=True)
@@ -129,11 +130,20 @@ def build_plan(
         client = DockerClient(runner)
         inventory = client.inventory(measure_volumes=include_sizes)
         plan.warnings.extend(inventory.errors)
-        plan.decisions.extend(plan_containers(ctx, inventory))
-        plan.decisions.extend(plan_networks(ctx, inventory))
-        plan.decisions.extend(plan_volumes(ctx, inventory))
-        plan.decisions.extend(plan_images(ctx, inventory))
-        plan.decisions.extend(plan_build_cache(ctx))
+        plan.docker_ok = not inventory.errors
+        if inventory.errors:
+            # An incomplete listing can make attached volumes look unused. Disable
+            # every Docker action for this sweep rather than acting on partial data.
+            plan.warnings.append(
+                "Docker inventory is incomplete; all Docker removal and prune "
+                "actions are disabled for this sweep"
+            )
+        else:
+            plan.decisions.extend(plan_containers(ctx, inventory))
+            plan.decisions.extend(plan_networks(ctx, inventory))
+            plan.decisions.extend(plan_volumes(ctx, inventory))
+            plan.decisions.extend(plan_images(ctx, inventory))
+            plan.decisions.extend(plan_build_cache(ctx))
         inventory_summary = _inventory_summary(inventory, registry)
     plan.inventory = {
         "threshold": plan.threshold,
@@ -270,8 +280,17 @@ def _refresh_snapshot(config: Config, plan: Plan | None = None) -> T3Snapshot | 
 
 
 def _execute(config: Config, runner: CommandRunner, plan: Plan, report: Report) -> None:
+    docker_kinds = {"container", "volume", "network", "image", "build-cache"}
     for decision in report.decisions:
         if decision.outcome != "planned":
+            continue
+        if decision.kind in docker_kinds and not plan.docker_ok:
+            decision.outcome = "kept"
+            decision.bytes = 0
+            decision.reason = (
+                "Docker inventory was incomplete; Docker actions are disabled "
+                "for this sweep"
+            )
             continue
         try:
             _execute_one(config, runner, plan, report, decision)
@@ -584,6 +603,52 @@ def _execute_container(
         ):
             _keep(decision, "task became active while stopping the container; not removing")
             return
+        # Stopping is a state change; revalidate Docker identity and ownership
+        # again immediately before removal.
+        post_inventory = client.inventory(measure_volumes=False)
+        if post_inventory.errors:
+            _keep(
+                decision,
+                "Docker inventory became incomplete while stopping the container; "
+                "not removing",
+            )
+            return
+        container_after = next(
+            (c for c in post_inventory.containers if c.name == container.name), None
+        )
+        if container_after is None:
+            _keep(decision, "container is already absent after stopping")
+            return
+        identity_after = resource_identity(
+            "container",
+            container_after.name,
+            docker_id=container_after.id,
+            created_at=container_after.created_at,
+        )
+        if identity_after != planned_identity:
+            _keep(
+                decision,
+                "container identity changed while stopping; a new container reused the name",
+            )
+            return
+        ownership_after, problem = _live_ownership(
+            config, "container", container_after.name, container_after.labels, identity_after
+        )
+        if ownership_after is None:
+            _keep(
+                decision,
+                problem or "ownership could not be verified after stopping the container",
+            )
+            return
+        changed = _ownership_changed(decision, ownership_after)
+        if changed:
+            _keep(decision, changed)
+            return
+        if container_after.state == "running":
+            _keep(decision, "container restarted while stopping; not removing")
+            return
+        ownership = ownership_after
+        container = container_after
     too_young = _age_too_young(
         ownership.created_at or container.created_at,
         retention_seconds=config.retention.stopped_container_hours * 3600,
@@ -628,10 +693,7 @@ def _execute_volume(
     if volume.in_use_by:
         _keep(decision, f"volume became attached to {', '.join(volume.in_use_by)}")
         return
-    data_volume = (
-        ownership.role.lower() in DATA_ROLES
-        or volume.content_kind.startswith(("postgres", "redis", "mysql", "leveldb"))
-    )
+    data_volume = is_data_volume(volume, ownership)
     if data_volume and not config.safety.allow_data_volume_removal:
         _keep(decision, "data volume requires safety.allow_data_volume_removal=true")
         return

@@ -345,8 +345,13 @@ def plan_networks(ctx: CleanupContext, inventory: DockerInventory) -> list[Decis
     return decisions
 
 
-def _is_data_volume(volume: DockerVolume, ownership: Ownership) -> bool:
+def is_data_volume(volume: DockerVolume, ownership: Ownership) -> bool:
     if ownership.role.lower() in DATA_ROLES:
+        return True
+    # Unknown content is treated as data. An adopted volume with no role and no
+    # recognizable payload must not fall back to the shorter ordinary retention
+    # and skip the explicit data-volume opt-in.
+    if not volume.content_kind or volume.content_kind == "unknown":
         return True
     return volume.content_kind.startswith(DATA_CONTENT_PREFIXES)
 
@@ -386,7 +391,7 @@ def plan_volumes(ctx: CleanupContext, inventory: DockerInventory) -> list[Decisi
                 )
             )
             continue
-        data_volume = _is_data_volume(volume, ownership)
+        data_volume = is_data_volume(volume, ownership)
         retention_days = (
             ctx.config.retention.data_volume_days if data_volume else ctx.config.retention.volume_days
         )

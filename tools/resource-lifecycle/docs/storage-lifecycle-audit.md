@@ -123,7 +123,10 @@ Decision pipeline:
    and skips every T3-owned destructive action; there is no stale fallback.
 3. Audit worktrees and scratch folders. Referenced worktrees are always reported,
    never deleted. Dirty orphan worktrees are kept. Orphan deletion is opt-in.
-4. Inventory Docker. Classify volume contents from the mountpoint.
+4. Inventory Docker. Any failed listing or inspect marks the inventory
+   incomplete and disables every Docker removal/prune action for the sweep.
+   Classify volume contents from the mountpoint; unknown content is treated as
+   data.
 5. Resolve ownership: an explicit adoption record is authoritative; otherwise
    complete `io.t3code.*` labels. Anything else is unowned and kept.
 6. Validate ownership metadata (managed flag, owner, resource type, existing task
@@ -131,7 +134,8 @@ Decision pipeline:
    attachment, and level gates.
 7. Execute only at routine or above, re-reading Docker and T3 state immediately
    before each destructive action and revalidating identity, ownership, task
-   retirement, attachment/classification, retention, and references.
+   retirement, attachment/classification, retention, and references. A container
+   that was just stopped is re-inventoried and revalidated again before removal.
 8. Write the report, action journal, history, and alert. Individual failures are
    recorded and never abort the sweep.
 
@@ -220,7 +224,7 @@ The audit is read-only. It did not create reports or modify the registry.
 python3 -m unittest discover -s tests -v
 ```
 
-51 tests, all passing. Coverage:
+57 tests, all passing. Coverage:
 
 - Ownership label round trip; malformed schema label; registry persistence and
   locking; config rejection of `allow_unowned`.
@@ -235,6 +239,10 @@ python3 -m unittest discover -s tests -v
 - Stopped container of a retired task is removable; running container is kept by
   default and stop-removed only with explicit opt-in.
 - Recreated same-name volumes are not removed.
+- Incomplete Docker listings disable all Docker actions.
+- Unknown or unclassifiable volumes use data-volume retention and opt-in.
+- Container identity and ownership are revalidated after a stop and before
+  removal.
 - Worktree deletion requires a linked, clean worktree; scratch deletion rechecks
   references and path containment.
 - Postgres and Redis volumes are kept without opt-in and planned with it.

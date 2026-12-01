@@ -29,7 +29,7 @@ from t3lifecycle.config import (
     StorageConfig,
 )
 from t3lifecycle.cli import cmd_adopt
-from t3lifecycle.docker import CommandResult, CommandRunner
+from t3lifecycle.docker import CommandResult, CommandRunner, DockerClient
 from t3lifecycle.executor import _execute_docker, _remove_scratch, _remove_worktree, run_cleanup
 from t3lifecycle.model import (
     Decision,
@@ -188,7 +188,7 @@ def volume(
     labels=None,
     created=OLD,
     in_use=(),
-    content_kind="unknown",
+    content_kind="config",
     anonymous=False,
     size=1024,
 ):
@@ -205,12 +205,13 @@ def volume(
     )
 
 
-def inventory(containers=(), volumes=(), networks=(), images=()) -> DockerInventory:
+def inventory(containers=(), volumes=(), networks=(), images=(), errors=()) -> DockerInventory:
     return DockerInventory(
         containers=list(containers),
         volumes=list(volumes),
         networks=list(networks),
         images=list(images),
+        errors=list(errors),
     )
 
 
@@ -273,6 +274,34 @@ class OwnershipTests(unittest.TestCase):
 
             with self.assertRaises(ConfigError):
                 load_config(path)
+
+
+class DockerInventoryTests(unittest.TestCase):
+    def test_failed_listing_marks_inventory_incomplete(self):
+        cases = [
+            ("containers", ("docker", "ps", "-aq", "--no-trunc"), "could not list containers"),
+            ("volumes", ("docker", "volume", "ls", "-q"), "could not list volumes"),
+            ("networks", ("docker", "network", "ls", "-q"), "could not list networks"),
+            ("images", ("docker", "image", "ls", "-aq", "--no-trunc"), "could not list images"),
+        ]
+        for name, command, expected in cases:
+            with self.subTest(name):
+                client = DockerClient(StubRunner([command]))
+                inv = client.inventory()
+                self.assertTrue(inv.errors)
+                self.assertTrue(any(expected in error for error in inv.errors))
+
+    def test_warnings_do_not_leak_between_inventory_calls(self):
+        runner = StubRunner([("docker", "volume", "inspect", "v1")])
+        runner.run = lambda args, timeout=None, check=False: (  # type: ignore[assignment]
+            CommandResult([str(a) for a in args], 1, "", "inspect failed")
+            if list(args)[:2] == ["docker", "volume"]
+            else CommandResult([str(a) for a in args], 0, "", "")
+        )
+        client = DockerClient(runner)
+        self.assertTrue(client.inventory().errors)
+        client.runner = StubRunner()
+        self.assertEqual(client.inventory().errors, [])
 
 
 class PlanningTests(unittest.TestCase):
@@ -406,6 +435,23 @@ class PlanningTests(unittest.TestCase):
             config.safety.allow_data_volume_removal = True
             decisions = plan_volumes(context(config, snapshot, registry), inv)
             self.assertTrue(all(decision.outcome == "planned" for decision in decisions))
+
+    def test_unknown_volume_uses_data_volume_protection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(Path(tmp))
+            thread = make_thread(deleted=True)
+            snapshot = make_snapshot([thread])
+            labels = managed_labels(**{"io.t3code.task": thread.id})
+            inv = inventory(
+                volumes=[volume("v1", labels=labels, content_kind="unknown")]
+            )
+            decisions = plan_volumes(context(config, snapshot), inv)
+            self.assertEqual(decisions[0].outcome, "kept")
+            self.assertIn("allow_data_volume_removal", decisions[0].reason)
+            config.safety.allow_data_volume_removal = True
+            decisions = plan_volumes(context(config, snapshot), inv)
+            self.assertEqual(decisions[0].outcome, "planned")
+            self.assertIn("data volume", decisions[0].reason)
 
     def test_data_volume_retention_is_longer_than_ordinary_volume(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -645,10 +691,28 @@ class ThresholdTests(unittest.TestCase):
                 )
 
 
+class StubRunner:
+    """Minimal Docker CLI stub that can fail selected commands."""
+
+    def __init__(self, fail_commands=()):
+        self.fail_commands = {tuple(command) for command in fail_commands}
+        self.commands: list[list[str]] = []
+
+    def run(self, args, timeout=None, check=False):
+        argv = [str(a) for a in args]
+        self.commands.append(argv)
+        if tuple(argv) in self.fail_commands:
+            return CommandResult(argv, 1, "", "simulated listing failure")
+        if argv[:2] == ["docker", "version"]:
+            return CommandResult(argv, 0, "24.0.0\n", "")
+        return CommandResult(argv, 0, "", "")
+
+
 class FakeDockerClient:
     """Test double matched to the DockerClient surface used by the executor."""
 
     inventory_data = DockerInventory()
+    after_stop_inventory = None
     calls: list[tuple[str, str]] = []
     fail: set[str] = set()
 
@@ -667,7 +731,15 @@ class FakeDockerClient:
         return CommandResult(["docker", action], 0, target, "")
 
     def stop_container(self, target, timeout=15):
-        return self._result("stop", target)
+        result = self._result("stop", target)
+        if self.after_stop_inventory is not None:
+            self.inventory_data = self.after_stop_inventory
+        else:
+            for container in self.inventory_data.containers:
+                if container.id == target or container.name == target:
+                    container.state = "exited"
+                    container.status = "exited"
+        return result
 
     def remove_container(self, target):
         return self._result("rm", target)
@@ -695,6 +767,7 @@ class ExecutorTests(unittest.TestCase):
         self.config.storage.min_free_gib = 0.0
         self.client = FakeDockerClient
         self.client.inventory_data = inventory()
+        self.client.after_stop_inventory = None
         self.client.calls = []
         self.client.fail = set()
 
@@ -877,7 +950,7 @@ class ExecutorTests(unittest.TestCase):
         registry.save()
         ctx = context(self.config, load_t3_snapshot(self.config))
         decision = plan_volumes(
-            ctx, inventory(volumes=[volume("v1", content_kind="unknown")])
+            ctx, inventory(volumes=[volume("v1", content_kind="config")])
         )[0]
         self.assertEqual(decision.outcome, "planned")
         self.client.inventory_data = inventory(
@@ -915,6 +988,65 @@ class ExecutorTests(unittest.TestCase):
         )
         self.assertEqual(decisions[0].outcome, "kept")
         self.assertIn("linked git worktree", decisions[0].reason)
+
+    def test_incomplete_docker_inventory_disables_all_docker_actions(self):
+        self._state_file()
+        thread_id = "thread-1"
+        registry = Registry.load(self.config.registry_path)
+        registry.put("volume", "v1", volume_ownership("v1", thread_id))
+        registry.save()
+        self.client.inventory_data = inventory(
+            volumes=[volume("v1")],
+            errors=["could not list containers (docker ps -aq): boom"],
+        )
+        result = self._run(dry_run=False)
+        self.assertFalse(
+            any(d.kind in {"container", "volume", "network", "image"} for d in result.report.decisions)
+        )
+        self.assertTrue(
+            any("Docker inventory is incomplete" in warning for warning in result.report.warnings)
+        )
+        self.assertEqual(self.client.calls, [])
+
+    def test_post_stop_revalidates_container_identity(self):
+        self._state_file()
+        thread_id = "thread-1"
+        self.config.safety.stop_retired_running_containers = True
+        labels = managed_labels(kind="container", **{"io.t3code.task": thread_id})
+        self.client.inventory_data = inventory(
+            containers=[container("c1", state="running", labels=labels)]
+        )
+        self.client.after_stop_inventory = inventory(
+            containers=[container("c1", state="exited", labels=labels, created=NOW)]
+        )
+        result = self._run(dry_run=False)
+        self.assertIn(("stop", "id-c1"), self.client.calls)
+        self.assertNotIn(("rm", "id-c1"), self.client.calls)
+        entry = next(d for d in result.report.decisions if d.kind == "container")
+        self.assertEqual(entry.outcome, "kept")
+        self.assertIn("identity changed", entry.reason)
+
+    def test_post_stop_revalidates_container_ownership(self):
+        self._state_file()
+        thread_id = "thread-1"
+        self.config.safety.stop_retired_running_containers = True
+        labels = managed_labels(kind="container", **{"io.t3code.task": thread_id})
+        changed = managed_labels(
+            kind="container",
+            **{"io.t3code.task": thread_id, "io.t3code.state": "active"},
+        )
+        self.client.inventory_data = inventory(
+            containers=[container("c1", state="running", labels=labels)]
+        )
+        self.client.after_stop_inventory = inventory(
+            containers=[container("c1", state="exited", labels=changed)]
+        )
+        result = self._run(dry_run=False)
+        self.assertIn(("stop", "id-c1"), self.client.calls)
+        self.assertNotIn(("rm", "id-c1"), self.client.calls)
+        entry = next(d for d in result.report.decisions if d.kind == "container")
+        self.assertEqual(entry.outcome, "kept")
+        self.assertIn("ownership is no longer valid", entry.reason)
 
     def test_below_threshold_does_not_execute_planned_actions(self):
         self._state_file()
