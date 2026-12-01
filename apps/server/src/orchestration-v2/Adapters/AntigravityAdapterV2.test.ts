@@ -4379,7 +4379,7 @@ describe("AntigravityAdapterV2 forwarded child tool calls", () => {
       );
       assert.deepEqual(
         parentItems
-          .filter((item) => item.nativeItemRef?.nativeId.startsWith(childConversationId) === true)
+          .filter((item) => item.nativeItemRef?.nativeId?.startsWith(childConversationId) === true)
           .map((item) => item.type),
         [],
       );

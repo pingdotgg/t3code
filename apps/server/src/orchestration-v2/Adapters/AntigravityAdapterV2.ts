@@ -44,6 +44,7 @@ import {
   antigravityApprovalOptions,
   antigravitySwarmAddChildSessionId,
   antigravitySwarmAddModel,
+  isAntigravityForwardedChildToolUpdate,
   antigravityToolOutlivesPrompt,
   antigravityCommandOutlivesPrompt,
   antigravitySubagentOutput,
@@ -202,9 +203,15 @@ export function makeAntigravityAcpAdapterFlavor(
         prompt: (payload, promptOptions) =>
           Effect.sync(reads.reset).pipe(Effect.andThen(runtime.prompt(payload, promptOptions))),
         handleSessionUpdate: (handler) => {
-          projectUpdate = handler;
+          // Read repair still sees the child's calls so their file reads keep their own pairing.
+          projectUpdate = (notification) =>
+            isAntigravityForwardedChildToolUpdate(notification)
+              ? Effect.void
+              : handler(notification);
           return runtime.handleSessionUpdate((notification) => {
-            const update = plans(reads.repair(notification));
+            const repaired = reads.repair(notification);
+            if (isAntigravityForwardedChildToolUpdate(repaired)) return Effect.void;
+            const update = plans(repaired);
             return update === undefined ? Effect.void : updates.withPermit(handler(update));
           });
         },
