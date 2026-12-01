@@ -7581,15 +7581,24 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       for (const lookup of stopRequestLookups) {
         assert.include(lookup, "orchestration_v2_projection_turn_items_stop_request_idx");
       }
-      // The active, activity, and pending-secret lookups; walking the ordinal index instead
-      // reads every run of an idle thread.
+      // The active, activity, pending-secret, and task-progress lookups; walking the ordinal
+      // index instead reads every run of an idle thread.
       const activeRunLookups = plan.filter(
         (detail) => detail.startsWith("SEARCH r ") && detail.includes("(thread_id=?"),
       );
-      assert.lengthOf(activeRunLookups, 4);
+      assert.lengthOf(activeRunLookups, 5);
       for (const lookup of activeRunLookups) {
         assert.include(lookup, "orchestration_v2_projection_runs_thread_status_idx");
       }
+      // Task progress reads only a live run's plans, not every plan the thread had.
+      assert.isTrue(
+        plan.some(
+          (detail) =>
+            detail.startsWith("SEARCH plan ") &&
+            detail.includes("orchestration_v2_projection_plans_run_idx"),
+        ),
+        plan.join("\n"),
+      );
       const lastExecutedIndex = plan.findIndex((detail) =>
         detail.includes("orchestration_v2_projection_runs_last_executed_idx"),
       );
@@ -8530,6 +8539,134 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         })).subagents,
         [],
       );
+    }),
+  );
+
+  it.effect("shells carry the live run's task-list progress and drop it once the run ends", () =>
+    Effect.gen(function* () {
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:projection-shell-task-progress");
+      const nodeId = NodeId.make("node:projection-shell-task-progress");
+      yield* projectionStore.apply({
+        id: EventId.make("event:projection-shell-task-progress:thread"),
+        type: "thread.created",
+        threadId,
+        occurredAt: now,
+        payload: {
+          createdBy: "user",
+          creationSource: "web",
+          id: threadId,
+          projectId: ProjectId.make("project:projection-shell-task-progress"),
+          title: "Task progress",
+          providerInstanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+      const applyRun = (ordinal: number, status: "running" | "completed") => {
+        const runId = RunId.make(`run:projection-shell-task-progress:${ordinal}`);
+        return projectionStore.apply({
+          id: EventId.make(`event:projection-shell-task-progress:run:${ordinal}:${status}`),
+          type: "run.updated",
+          threadId,
+          runId,
+          occurredAt: now,
+          payload: {
+            id: runId,
+            threadId,
+            ordinal,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId: MessageId.make(`message:projection-shell-task-progress:${ordinal}`),
+            rootNodeId: null,
+            activeAttemptId: null,
+            status,
+            requestedAt: now,
+            startedAt: now,
+            completedAt: status === "completed" ? now : null,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        });
+      };
+      const applyList = (
+        ordinal: number,
+        name: string,
+        status: "active" | "superseded",
+        stepStatuses: ReadonlyArray<"pending" | "running" | "completed">,
+      ) => {
+        const runId = RunId.make(`run:projection-shell-task-progress:${ordinal}`);
+        return projectionStore.apply({
+          id: EventId.make(`event:projection-shell-task-progress:plan:${name}:${status}`),
+          type: "plan.updated",
+          threadId,
+          runId,
+          nodeId,
+          driver,
+          occurredAt: now,
+          payload: {
+            id: PlanId.make(`plan:projection-shell-task-progress:${name}`),
+            threadId,
+            runId,
+            nodeId,
+            status,
+            kind: "todo_list",
+            steps: stepStatuses.map((stepStatus, index) => ({
+              id: `step-${index}`,
+              text: `Step ${index}`,
+              status: stepStatus,
+            })),
+          },
+        });
+      };
+      const taskProgress = Effect.gen(function* () {
+        const sqlShell = (yield* projectionStore.getShellSnapshot()).threads.find(
+          (thread) => thread.id === threadId,
+        );
+        const memoryShell = ProjectionStore.threadShellFromProjection(
+          yield* projectionStore.getThreadProjection(threadId),
+        );
+        return [sqlShell?.taskProgress ?? null, memoryShell.taskProgress ?? null];
+      });
+
+      yield* applyRun(1, "running");
+      yield* applyList(1, "first", "active", ["completed", "running", "pending"]);
+      assert.deepStrictEqual(yield* taskProgress, [
+        { completed: 1, total: 3 },
+        { completed: 1, total: 3 },
+      ]);
+
+      // A replacement list supersedes the first; an empty list shows no bar.
+      yield* applyList(1, "first", "superseded", ["completed", "running", "pending"]);
+      yield* applyList(1, "second", "active", ["completed", "completed"]);
+      assert.deepStrictEqual(yield* taskProgress, [
+        { completed: 2, total: 2 },
+        { completed: 2, total: 2 },
+      ]);
+
+      yield* applyRun(1, "completed");
+      assert.deepStrictEqual(yield* taskProgress, [null, null]);
+
+      // A follow-up turn without its own list does not inherit the finished one.
+      yield* applyRun(2, "running");
+      assert.deepStrictEqual(yield* taskProgress, [null, null]);
+      yield* applyList(2, "empty", "active", []);
+      assert.deepStrictEqual(yield* taskProgress, [null, null]);
     }),
   );
 

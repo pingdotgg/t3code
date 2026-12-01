@@ -33,6 +33,7 @@ import type {
   OrchestrationV2CheckpointScope,
   OrchestrationV2ExecutionNode,
   OrchestrationV2PlanArtifact,
+  OrchestrationV2PlanStep,
   OrchestrationV2PendingRuntimeRequestSummary,
   PlanId,
   OrchestrationV2ConversationMessage,
@@ -68,6 +69,7 @@ import {
   OrchestrationV2ConversationMessageJson as OrchestrationV2ConversationMessageJsonSchema,
   OrchestrationV2ExecutionNodeJson as OrchestrationV2ExecutionNodeJsonSchema,
   OrchestrationV2PlanArtifact as OrchestrationV2PlanArtifactSchema,
+  OrchestrationV2PlanStep as OrchestrationV2PlanStepSchema,
   OrchestrationV2ProviderSessionJson as OrchestrationV2ProviderSessionJsonSchema,
   OrchestrationV2ProviderThreadJson as OrchestrationV2ProviderThreadJsonSchema,
   OrchestrationV2ProviderTurnJson as OrchestrationV2ProviderTurnJsonSchema,
@@ -1321,6 +1323,7 @@ type ShellThreadRow = {
   readonly latest_user_message_at: string | null;
   readonly latest_user_authored_message_at: string | null;
   readonly has_actionable_proposed_plan: number;
+  readonly live_task_steps_json: string | null;
 };
 
 type ShellRunRow = {
@@ -1482,6 +1485,11 @@ const decodePullRequestThread = Schema.decodeUnknownEffect(
 
 const forkRunIdsJson = Schema.fromJsonString(Schema.Array(RunId));
 const decodeForkRunIds = Schema.decodeUnknownEffect(forkRunIdsJson);
+const decodeTaskStepStatuses = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Array(Schema.Struct({ status: OrchestrationV2PlanStepSchema.fields.status })),
+  ),
+);
 const encodeForkRunIds = Schema.encodeEffect(forkRunIdsJson);
 
 const decodeThreadPayload = Schema.decodeUnknownEffect(
@@ -2063,6 +2071,7 @@ export function threadShellFromProjection(
     hasActionableProposedPlan: projection.plans.some(
       (plan) => plan.kind === "proposed_plan" && plan.status === "active",
     ),
+    taskProgress: liveTaskProgress(projection, runs),
     pendingBackgroundTasks: [...pendingBackgroundTasks],
     providerInstanceHistory: providerInstanceHistoryForShell({
       threadId: projection.thread.id,
@@ -2097,6 +2106,37 @@ export function threadShellFromProjection(
     limitRecovery: projection.thread.limitRecovery ?? null,
     deletedAt: projection.thread.deletedAt,
   };
+}
+
+function taskProgressOf(
+  steps: ReadonlyArray<{ readonly status: OrchestrationV2PlanStep["status"] }>,
+): OrchestrationV2ThreadShell["taskProgress"] {
+  return steps.length === 0
+    ? null
+    : {
+        completed: steps.filter((step) => step.status === "completed").length,
+        total: steps.length,
+      };
+}
+
+// Mirrors live_task_steps_json: the newest live run that keeps a task list.
+function liveTaskProgress(
+  projection: OrchestrationV2ThreadProjection,
+  runs: OrchestrationV2ThreadProjection["runs"],
+): OrchestrationV2ThreadShell["taskProgress"] {
+  const liveRuns = runs
+    .filter(isActivityRunForShell)
+    .toSorted((left, right) => right.ordinal - left.ordinal || (right.id < left.id ? -1 : 1));
+  for (const run of liveRuns) {
+    const list = projection.plans
+      .filter(
+        (plan) =>
+          plan.runId === run.id && plan.kind === "todo_list" && plan.status !== "superseded",
+      )
+      .toSorted((left, right) => (right.id < left.id ? -1 : 1))[0];
+    if (list?.kind === "todo_list") return taskProgressOf(list.steps);
+  }
+  return null;
 }
 
 function providerInstanceHistoryForShell(input: {
@@ -2196,6 +2236,7 @@ type ShellThreadState = {
   readonly latestUserMessageAt: DateTime.Utc | null;
   readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
   readonly hasActionableProposedPlan: boolean;
+  readonly taskProgress: OrchestrationV2ThreadShell["taskProgress"];
   readonly pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"];
   readonly providerInstanceHistory: OrchestrationV2ThreadShell["providerInstanceHistory"];
   readonly goal: OrchestrationV2ThreadShell["goal"];
@@ -2378,6 +2419,7 @@ function shellFromState(input: {
     latestUserMessageAt: input.state.latestUserMessageAt,
     latestUserAuthoredMessageAt: input.state.latestUserAuthoredMessageAt,
     hasActionableProposedPlan: input.state.hasActionableProposedPlan,
+    taskProgress: input.state.taskProgress,
     pendingBackgroundTasks: input.state.pendingBackgroundTasks,
     providerInstanceHistory: input.state.providerInstanceHistory,
     goal: input.state.goal,
@@ -8959,7 +9001,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE plan.thread_id = t.thread_id
                   AND plan.kind = 'proposed_plan'
                   AND plan.status = 'active'
-              ) AS has_actionable_proposed_plan
+              ) AS has_actionable_proposed_plan,
+              (
+                SELECT json_extract(plan.payload_json, '$.steps')
+                FROM orchestration_v2_projection_runs r
+                  INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+                CROSS JOIN orchestration_v2_projection_plans plan
+                  INDEXED BY orchestration_v2_projection_plans_run_idx
+                WHERE r.thread_id = t.thread_id
+                  AND r.status IN ('preparing', 'starting', 'running', 'waiting')
+                  AND NOT ${isSilentShellRun("r")}
+                  AND plan.run_id = r.run_id AND plan.thread_id = t.thread_id
+                  AND plan.kind = 'todo_list' AND plan.status <> 'superseded'
+                ORDER BY r.ordinal DESC, r.run_id DESC, plan.plan_id DESC
+                LIMIT 1
+              ) AS live_task_steps_json
             FROM orchestration_v2_projection_threads t
             LEFT JOIN orchestration_v2_projection_runs active ON active.run_id = (
               SELECT r.run_id
@@ -9742,6 +9798,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               : DateTime.makeUnsafe(row.latest_user_message_at),
           latestUserAuthoredMessageAt,
           hasActionableProposedPlan: row.has_actionable_proposed_plan === 1,
+          taskProgress:
+            row.live_task_steps_json === null
+              ? null
+              : taskProgressOf(yield* decodeTaskStepStatuses(row.live_task_steps_json)),
           pendingBackgroundTasks,
           providerInstanceHistory: providerInstanceHistoryForShell({
             threadId: thread.id,
