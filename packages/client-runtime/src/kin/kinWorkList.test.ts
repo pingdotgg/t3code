@@ -34,9 +34,11 @@ import {
   createKinPickerSearchSlot,
   kinPickerSearchView,
   createKinListEntries,
+  createKinPagedList,
   createKinListKeeper,
   kinListShown,
   createKinWorkList,
+  type KinPage,
   type KinWorkList,
   type KinWorkListState,
   KIN_PEOPLE_PICKER,
@@ -351,6 +353,100 @@ describe("createKinWorkList", () => {
     await h.answer(null);
     expect(h.state()).toMatchObject({ stale: true, failed: null });
     expect(h.state().records.map((held) => held.key)).toEqual(["W-1", "W-2", "W-3", "W-4"]);
+  });
+});
+
+describe("createKinPagedList recovering from a list that moved", () => {
+  type Row = { key: string; rev: number };
+  type Fact = KinPage<Row> & { fact: string };
+  const top = (seq: number, total = 101): Fact => ({
+    rows: Array.from({ length: 50 }, (_, i) => ({ key: `INV-${i + 1}`, rev: seq })),
+    nextCursor: total > 50 ? "o:50" : null,
+    seq,
+    total,
+    fact: seq === 10 ? "paidOn:2026-11-02" : "credited",
+  });
+  const next = (from: number, length: number, seq: number, total: number): Fact => ({
+    rows: Array.from({ length }, (_, i) => ({ key: `INV-${from + i}`, rev: seq })),
+    nextCursor: from + length - 1 < total ? `o:${from + length - 1}` : null,
+    seq,
+    total,
+    fact: "continuation",
+  });
+
+  /** 100 rows held; Show more meets a repeat, and every read from the top after it moves again or fails. */
+  async function moving(mode: "keeps-moving" | "unavailable") {
+    const cursors: Array<string | undefined> = [];
+    const took: Array<string> = [];
+    const ready = Promise.withResolvers<void>();
+    const settled = Promise.withResolvers<void>();
+    let rounds = 0;
+    let rejected = false;
+    const list = createKinPagedList<{ text: string }, Row, Fact>({
+      initial: { text: "" },
+      sameFilter: (a, b) => a.text === b.text,
+      idOf: (row) => row.key,
+      schedule: () => () => {},
+      took: (_filter, _cursor, value) => {
+        if (value !== null) took.push(value.fact);
+      },
+      onChange: (state) => {
+        if (state.seq === 10 && !state.loading) ready.resolve();
+        if (rejected && (!state.refreshing || state.stale)) settled.resolve();
+      },
+      read: async (_filter, { cursor }) => {
+        cursors.push(cursor);
+        if (cursors.length === 1) return AsyncResult.success(top(10));
+        if (!rejected && cursor === "o:100") {
+          rejected = true;
+          return AsyncResult.success({ ...next(100, 1, 11, 101), fact: "rejected-credit" });
+        }
+        if (!rejected) return AsyncResult.success(next(51, 50, 10, 101));
+        if (mode === "unavailable")
+          return AsyncResult.failure(
+            Cause.fail(new KinChatError({ reason: "unavailable", message: "Invented outage" })),
+          );
+        if (cursor === undefined) return AsyncResult.success(top(11 + 2 * ++rounds));
+        return AsyncResult.success(next(50, 50, 12 + 2 * rounds, 101));
+      },
+    });
+    list.start();
+    await ready.promise;
+    await list.loadMore();
+    await list.loadMore();
+    await settled.promise;
+    return { list, took, cursors: cursors.map((one) => one ?? "top") };
+  }
+
+  it("restarts from the top at most twice for one Show more, then keeps what was shown, stale", async () => {
+    const { list, took, cursors } = await moving("keeps-moving");
+    expect(cursors).toEqual(["top", "o:50", "o:100", "top", "o:50", "top", "o:50"]);
+    const state = list.getState();
+    expect([state.records.length, state.records.at(-1), state.total, state.seq, took]).toEqual([
+      100,
+      { key: "INV-100", rev: 10 },
+      101,
+      10,
+      ["paidOn:2026-11-02", "continuation"],
+    ]);
+    expect(state).toMatchObject({ stale: true, refreshing: false, loadingMore: false, more: true });
+    list.dispose();
+  });
+
+  it("leaves Show more usable when the read again after a repeat fails", async () => {
+    const { list, took } = await moving("unavailable");
+    expect(list.getState()).toMatchObject({
+      seq: 10,
+      stale: true,
+      refreshing: false,
+      loadingMore: false,
+      more: true,
+    });
+    expect([list.getState().records.length, took]).toEqual([
+      100,
+      ["paidOn:2026-11-02", "continuation"],
+    ]);
+    list.dispose();
   });
 });
 

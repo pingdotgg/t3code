@@ -116,6 +116,9 @@ export interface KinPage<Row> {
   readonly seq: number;
 }
 
+/** Reads from the top one owner's action may make on its own when the list moves under it. */
+const KIN_LIST_RESTARTS = 2;
+
 /**
  * A list's reads: one filter at a time, a page at a time, read again when the host's change
  * number passes the one the rows were read at. Only one read runs at once; a change that
@@ -201,8 +204,11 @@ export function createKinPagedList<
     if (seen !== null) changed(seen, force);
   };
 
-  /** Reads from the top: one page, or as many as it takes to cover the rows already shown. */
-  const load = async (want: number) => {
+  /**
+   * Reads from the top: one page, or as many as it takes to cover the rows already shown.
+   * `restarts` counts the reads from the top this caller's action already made on its own.
+   */
+  const load = async (want: number, restarts = 0) => {
     const mine = ++generation;
     running = true;
     const { filter } = state;
@@ -224,11 +230,16 @@ export function createKinPagedList<
         // Rows read for other words can't stand in for these, so only the same filter's stay up,
         // with what came beside them, and only through a failure that may pass.
         if (shownFor !== null && sameFilter(shownFor, state.filter) && !kinWorkDenied(failed))
-          set({ refreshing: false, stale: true });
+          set({ refreshing: false, loadingMore: false, stale: true });
         else refused(filter, from, failed);
         return afterRead();
       }
-      if (repeats(records, result.value.rows)) return load(want);
+      if (repeats(records, result.value.rows)) {
+        if (restarts < KIN_LIST_RESTARTS) return load(want, restarts + 1);
+        // Still moving after both restarts: what is shown stays, said to be behind, for a retry.
+        set({ refreshing: false, loadingMore: false, stale: true });
+        return afterRead();
+      }
       pages.push([from, result.value]);
       records.push(...result.value.rows);
       next = result.value.nextCursor;
@@ -256,10 +267,10 @@ export function createKinPagedList<
     afterRead();
   };
 
-  const reread = () => {
-    if (state.seq !== null) set({ refreshing: true });
-    else set({ loading: true, failed: null });
-    void load(Math.max(state.records.length, KIN_WORK_PAGE));
+  const reread = (restarts = 0) => {
+    if (state.seq !== null) set({ refreshing: true, loadingMore: false });
+    else set({ loading: true, failed: null, loadingMore: false });
+    void load(Math.max(state.records.length, KIN_WORK_PAGE), restarts);
   };
 
   /** The host announced change number `seq`; `force` reads again whatever the number. */
@@ -339,7 +350,7 @@ export function createKinPagedList<
       if (mine !== generation) return;
       if (AsyncResult.isSuccess(result) && repeats(state.records, result.value.rows)) {
         running = false;
-        return reread();
+        return reread(1);
       }
       if (AsyncResult.isSuccess(result)) {
         options.took?.(state.filter, from, result.value);
