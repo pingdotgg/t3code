@@ -94,7 +94,7 @@ describe("buildThreadActionMenuItems", () => {
       canTurnIntoProject: true,
       grouping: { isBot: true, isGrouped: false, hasWorkers: true },
     }).map((item) => item.id);
-    expect(items).toEqual(["rename", "pin", "mark-unread", "ungroup", "copy", "archive", "delete"]);
+    expect(items).toEqual(["rename", "pin", "mark-unread", "copy", "archive", "delete"]);
   });
 
   it("disables only rename where no inline title editor exists", () => {

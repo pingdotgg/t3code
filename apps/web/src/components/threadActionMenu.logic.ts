@@ -213,9 +213,6 @@ function buildBotActionMenuItems(
           },
         ]
       : []),
-    ...(state.grouping?.hasWorkers
-      ? [{ id: "ungroup" as const, label: resolve(msg("Release workers")), icon: "layers" }]
-      : []),
     {
       id: "copy",
       label: resolve(msg({ context: "submenu of things to copy" })`Copy`),
