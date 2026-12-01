@@ -1286,7 +1286,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
       } else if (esc) {
         if (replayEdits && introducer === "7") savedCol = col;
         else if (replayEdits && introducer === "8" && savedCol !== undefined) moveTo(savedCol);
-        const escapeStart = introducer === "[" ? introducerIndex - 1 : index;
+        const escapeStart = introducerIndex - 1;
         const size = escapeLength(line, escapeStart);
         index = size === -1 ? line.length : escapeStart + size;
       } else index += 1;
