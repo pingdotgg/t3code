@@ -273,6 +273,7 @@ function NoteCaptureForm({
         repository,
         labels,
         attachmentIds: summary.attachmentIds,
+        attachmentNames: summary.attachmentNames,
       }),
       attempt: attempt.current,
       signal: AbortSignal.timeout(SAVE_TIMEOUT_MS),

@@ -6,6 +6,7 @@ import {
   ISSUE_CREATE_MAX_ATTACHMENTS,
   IssueCapabilities,
   IssueCreateInput,
+  IssueDetail,
   IssueSnapshotInput,
   IssueSnapshotResult,
   IssueSummary,
@@ -46,6 +47,22 @@ const capabilities = {
   linkedPullRequests: true,
   events: true,
   search: true,
+};
+
+const detailFields = {
+  ...summary,
+  projectId: "project-1",
+  projectTitle: "Project",
+  writable: true,
+  capabilities,
+  viewerPermissions: { setState: true, comment: true, edit: true, labels: true, assignees: true },
+  states: [],
+  viewer: null,
+  body: "",
+  comments: [],
+  commentsCursor: null,
+  events: [],
+  linkedPullRequests: [],
 };
 
 const scopeRef = { projectId: "project-1", tracker: "notes", scope: "notes" };
@@ -151,6 +168,41 @@ describe("issue contract fields added for notes", () => {
     });
   });
 
+  describe("attachmentNames on create", () => {
+    it("keeps the names as sent, and decodes a create with none", () => {
+      const names = ["design-spec.pdf", "Screenshot 2026-12-01.png"];
+      expect(
+        decode(IssueCreateInput, { ...create, attachmentNames: names }).attachmentNames,
+      ).toStrictEqual(names);
+      expect("attachmentNames" in decode(IssueCreateInput, create)).toBe(false);
+    });
+
+    it("rejects 21 names, an empty name and a name over 255 characters", () => {
+      expect(decodes(IssueCreateInput, { ...create, attachmentNames: ids(21) })).toBe(false);
+      expect(decodes(IssueCreateInput, { ...create, attachmentNames: [""] })).toBe(false);
+      expect(decodes(IssueCreateInput, { ...create, attachmentNames: ["a".repeat(255)] })).toBe(
+        true,
+      );
+      expect(decodes(IssueCreateInput, { ...create, attachmentNames: ["a".repeat(256)] })).toBe(
+        false,
+      );
+    });
+  });
+
+  describe("detail attachments", () => {
+    it("lists names and sizes, and a zero-byte file is still listed", () => {
+      const file = { name: "empty.log", mimeType: "text/plain", sizeBytes: 0 };
+      expect(decodes(IssueDetail, { ...detailFields, attachments: [file] })).toBe(true);
+      expect(
+        decodes(IssueDetail, { ...detailFields, attachments: [{ ...file, sizeBytes: -1 }] }),
+      ).toBe(false);
+    });
+
+    it("decodes a detail from a tracker that lists no files", () => {
+      expect("attachments" in decode(IssueDetail, detailFields)).toBe(false);
+    });
+  });
+
   describe("capabilities.attachments", () => {
     it("keeps true and false as sent", () => {
       expect(decode(IssueCapabilities, { ...capabilities, attachments: true }).attachments).toBe(
@@ -220,6 +272,17 @@ describe("issue contract fields added for notes", () => {
           decodes(IssueSnapshotResult, { ...result, attachments: [{ ...attachment, ...patch }] }),
         ).toBe(false);
       }
+    });
+
+    it("carries the files left out of a message with the reason, and none on an older server", () => {
+      const skipped = [
+        { name: "movie.mov", sizeBytes: 60 * 1024 * 1024, reason: "file-too-large" },
+      ];
+      expect(decode(IssueSnapshotResult, { ...result, skipped }).skipped).toStrictEqual(skipped);
+      expect("skipped" in decode(IssueSnapshotResult, result)).toBe(false);
+      expect(
+        decodes(IssueSnapshotResult, { ...result, skipped: [{ ...skipped[0], reason: "huge" }] }),
+      ).toBe(false);
     });
 
     it("rejects an empty title and an unknown state category", () => {

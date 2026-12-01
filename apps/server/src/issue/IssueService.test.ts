@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -1391,6 +1392,357 @@ describe("IssueService notes", () => {
         });
         // An empty list is not an attachment request, and the refused create never reached the tracker.
         expect(created).toBe(1);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("names a note's files as the user named the uploads", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { fs, path, notesDir, notes, service, stageUpload } = yield* notesFixture;
+        const pdfId = yield* stageUpload({
+          id: createPendingAttachmentId(".pdf"),
+          extension: ".pdf",
+          contents: textBytes,
+        });
+        const pngId = yield* stageUpload({
+          id: createPendingAttachmentId(),
+          extension: ".png",
+          contents: pngBytes,
+        });
+
+        const created = yield* service.create({
+          ...notesScope("p"),
+          ...newNote,
+          attachmentIds: [pdfId, pngId],
+          attachmentNames: ["design-spec.pdf", "Screenshot 2026-12-01.png"],
+        });
+
+        const folder = path.join(notesDir, "attachments", created.key);
+        expect((yield* fs.readDirectory(folder)).sort()).toEqual([
+          "Screenshot 2026-12-01.png",
+          "design-spec.pdf",
+        ]);
+        expect(
+          (yield* notes.listAttachments!({
+            cwd: "/w/p",
+            host: "notes",
+            scope: "notes",
+            key: created.key,
+          })).map((file) => [file.name, file.mimeType]),
+        ).toEqual([
+          ["Screenshot 2026-12-01.png", "image/png"],
+          ["design-spec.pdf", "application/pdf"],
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("keeps an upload's name to one plain file name inside the note's folder", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { fs, path, notesDir, service, stageUpload } = yield* notesFixture;
+        const stage = () =>
+          stageUpload({
+            id: createPendingAttachmentId(".txt"),
+            extension: ".txt",
+            contents: textBytes,
+          });
+        const ids = [yield* stage(), yield* stage(), yield* stage(), yield* stage()];
+
+        const created = yield* service.create({
+          ...notesScope("p"),
+          ...newNote,
+          attachmentIds: ids,
+          attachmentNames: ["../../evil.sh", ".bashrc", "same.txt", "same.txt"],
+        });
+
+        const folder = path.join(notesDir, "attachments", created.key);
+        const stored = (yield* fs.readDirectory(folder)).sort();
+        expect(stored).toHaveLength(4);
+        expect(stored).toContain("evil.sh");
+        expect(stored).toContain("bashrc");
+        expect(stored.filter((name) => /^same.*\.txt$/u.test(name))).toHaveLength(2);
+        expect(stored.some((name) => name.startsWith(".") || /[/\\]/u.test(name))).toBe(false);
+        expect(yield* fs.exists(path.join(notesDir, "evil.sh"))).toBe(false);
+        expect(yield* fs.exists(path.join(notesDir, "attachments", "evil.sh"))).toBe(false);
+      }),
+    ),
+  );
+
+  it.effect("refuses a create whose names do not match its uploads, and writes no note", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { fs, notesDir, service, stageUpload } = yield* notesFixture;
+        const id = yield* stageUpload({
+          id: createPendingAttachmentId(".txt"),
+          extension: ".txt",
+          contents: textBytes,
+        });
+
+        const refused = yield* service
+          .create({
+            ...notesScope("p"),
+            ...newNote,
+            attachmentIds: [id],
+            attachmentNames: ["a.txt", "b.txt"],
+          })
+          .pipe(Effect.result);
+
+        expect(refused).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "IssueOperationError", operation: "create" },
+        });
+        expect(yield* fs.exists(notesDir)).toBe(false);
+      }),
+    ),
+  );
+
+  it.effect("lists a note's files in its detail without copying them", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { fs, attachmentsDir, service, stageUpload } = yield* notesFixture;
+        const fileId = yield* stageUpload({
+          id: createPendingAttachmentId(".txt"),
+          extension: ".txt",
+          contents: textBytes,
+        });
+        const imageId = yield* stageUpload({
+          id: createPendingAttachmentId(),
+          extension: ".png",
+          contents: pngBytes,
+        });
+        const created = yield* service.create({
+          ...notesScope("p"),
+          ...newNote,
+          attachmentIds: [fileId, imageId],
+          attachmentNames: ["trace.txt", "shot.png"],
+        });
+        const before = (yield* fs.readDirectory(attachmentsDir)).sort();
+
+        const detail = yield* service.detail({ ...notesScope("p"), key: created.key });
+        yield* service.detail({ ...notesScope("p"), key: created.key });
+
+        expect(detail.attachments).toEqual([
+          { name: "shot.png", mimeType: "image/png", sizeBytes: 4 },
+          { name: "trace.txt", mimeType: "text/plain", sizeBytes: 5 },
+        ]);
+        expect((yield* fs.readDirectory(attachmentsDir)).sort()).toEqual(before);
+      }),
+    ),
+  );
+
+  it.effect("serves a note's text as the file has it now, not as it was read before", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { notes, service } = yield* notesFixture;
+        const created = yield* service.create({ ...notesScope("p"), ...newNote });
+        const ref = { ...notesScope("p"), key: created.key };
+        expect((yield* service.detail(ref)).body).toBe("Two litres");
+
+        yield* notes.update!({
+          cwd: "/w/p",
+          host: "notes",
+          scope: "notes",
+          key: created.key,
+          body: "Fixed in an editor, a moment later",
+        });
+
+        expect((yield* service.detail(ref)).body).toBe("Fixed in an editor, a moment later");
+      }),
+    ),
+  );
+
+  it.effect("keeps notes whose keys differ only in case apart", () =>
+    Effect.gen(function* () {
+      const service = yield* makeService({
+        projects: [project({ id: "p" })],
+        trackers: [
+          fakeTracker({
+            kind: NOTES,
+            getIssue: (input) =>
+              Effect.succeed({ ...issue(input.key), title: `Note ${input.key}` }),
+          }),
+        ],
+      });
+
+      const upper = yield* service.detail({ ...notesScope("p"), key: "TODO" });
+      const lower = yield* service.detail({ ...notesScope("p"), key: "todo" });
+
+      expect([upper.title, lower.title]).toEqual(["Note TODO", "Note todo"]);
+    }),
+  );
+
+  it.effect("sends only the files a message can carry, and copies nothing else", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "t3-notes-limits-" }),
+        );
+        const { attachmentsDir } = yield* ServerConfig.deriveServerPaths(baseDir, undefined);
+        const real = path.join(baseDir, "real.bin");
+        yield* fs.writeFile(real, textBytes);
+        const MiB = 1024 * 1024;
+        // A skipped file has no bytes on disk: copying it would fail the snapshot.
+        const missing = (name: string) => path.join(baseDir, "missing", name);
+        const file = (name: string, mimeType: string, sizeBytes: number, onDisk = false) => ({
+          name,
+          mimeType,
+          sizeBytes,
+          path: onDisk ? real : missing(name),
+        });
+        const images = Array.from({ length: 9 }, (_, index) =>
+          file(`img${index + 1}.png`, "image/png", 10 * MiB, index < 8),
+        );
+        const service = yield* makeService({
+          baseDir,
+          projects: [project({ id: "p" })],
+          trackers: [
+            fakeTracker({
+              kind: NOTES,
+              capabilities: { ...fakeTracker().capabilities, attachments: true },
+              listAttachments: () =>
+                Effect.succeed([
+                  file("empty.txt", "text/plain", 0),
+                  file("huge.png", "image/png", 10 * MiB + 1),
+                  file("huge.zip", "application/zip", 50 * MiB + 1),
+                  ...images,
+                  file("ok.txt", "text/plain", 5, true),
+                  file("limit.zip", "application/zip", 50 * MiB, true),
+                ]),
+            }),
+          ],
+        });
+
+        const first = yield* service.snapshot({ ...notesScope("p"), key: "n" });
+
+        expect(first.attachments.map((entry) => entry.name).sort()).toEqual(
+          [...images.slice(0, 8).map((entry) => entry.name), "limit.zip", "ok.txt"].sort(),
+        );
+        expect(first.skipped).toEqual([
+          { name: "empty.txt", sizeBytes: 0, reason: "empty" },
+          { name: "huge.png", sizeBytes: 10 * MiB + 1, reason: "image-too-large" },
+          { name: "huge.zip", sizeBytes: 50 * MiB + 1, reason: "file-too-large" },
+          { name: "img9.png", sizeBytes: 10 * MiB, reason: "images-total-too-large" },
+        ]);
+        expect(yield* fs.readDirectory(attachmentsDir)).toHaveLength(10);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("leaves skipped out of a snapshot where every file can be sent", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { service } = yield* notesFixture;
+        const created = yield* service.create({ ...notesScope("p"), ...newNote });
+
+        const result = yield* service.snapshot({ ...notesScope("p"), key: created.key });
+
+        expect("skipped" in result).toBe(false);
+      }),
+    ),
+  );
+
+  it.effect("finds a note by its key or its file URL in a project that also has a git host", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "t3-notes-key-" }),
+        );
+        const folderNotes = yield* NotesDriver.make({
+          directory: Effect.succeed(path.join(baseDir, "notes")),
+        });
+        const service = yield* makeService({
+          baseDir,
+          projects: [project({ id: "web", repository: "acme/web" })],
+          trackers: [fakeTracker(), folderNotes],
+        });
+        const web = "web" as ProjectId;
+        const created = yield* service.create({
+          projectId: web,
+          tracker: NOTES,
+          host: "notes",
+          scope: "notes",
+          ...newNote,
+        });
+
+        expect(yield* service.projectScope(web, { key: created.key })).toMatchObject({
+          tracker: "notes",
+          host: "notes",
+          scope: "notes",
+        });
+        expect(yield* service.projectScope(web, { key: "42" })).toMatchObject({
+          tracker: "github",
+          scope: "acme/web",
+        });
+        expect(yield* service.resolveUrl(created.url, web)).toMatchObject({
+          projectId: "web",
+          tracker: "notes",
+          host: "notes",
+          scope: "notes",
+          key: created.key,
+          writable: true,
+          issue: { title: "Buy milk", body: "Two litres" },
+        });
+        expect(yield* service.resolveUrl(created.url)).toMatchObject({ key: created.key });
+        const elsewhere = new URL(created.url);
+        elsewhere.pathname = elsewhere.pathname.replace("/notes/", "/other/");
+        expect(yield* service.resolveUrl(elsewhere.href, web).pipe(Effect.flip)).toMatchObject({
+          _tag: "IssueOperationError",
+        });
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("finds a note beyond the 200 most recent by the word typed", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "t3-notes-search-" }),
+        );
+        let tick = 0;
+        const notes = yield* NotesDriver.make({
+          directory: Effect.succeed(path.join(baseDir, "notes")),
+          now: () =>
+            DateTime.toDateUtc(DateTime.makeUnsafe(Date.UTC(2026, 0, 1) + (tick += 1) * 1000)),
+        });
+        const service = yield* makeService({
+          baseDir,
+          projects: [project({ id: "p" })],
+          trackers: [notes],
+        });
+        const file = (title: string) =>
+          notes.create!({
+            cwd: "/w/p",
+            host: "notes",
+            scope: "notes",
+            title,
+            body: "",
+            labels: [],
+            assignees: [],
+          });
+        yield* file("March invoice for Acme");
+        for (let index = 0; index < 250; index += 1) yield* file(`Meeting notes ${index}`);
+
+        const firstPage = yield* service.list({ state: "all", host: "notes", limit: 200 });
+        const searched = yield* service.list({
+          state: "all",
+          host: "notes",
+          limit: 200,
+          query: "invoice",
+        });
+
+        expect(firstPage.entries).toHaveLength(200);
+        expect(firstPage.entries.map((entry) => entry.title)).not.toContain(
+          "March invoice for Acme",
+        );
+        expect(searched.entries.map((entry) => entry.title)).toEqual(["March invoice for Acme"]);
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );

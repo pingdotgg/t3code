@@ -9,3 +9,4 @@ export {
   NOTES_TRACKER_KIND,
   type NotesTrackerOptions,
 } from "./NotesIssueTracker.ts";
+export { isGeneratedNoteKey } from "./noteFile.ts";

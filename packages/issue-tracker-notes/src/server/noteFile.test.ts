@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from "@effect/vitest";
 
 import {
+  isGeneratedNoteKey,
   isNoteFileName,
   newNoteKey,
   parseNoteFile,
@@ -366,5 +367,28 @@ describe("newNoteKey", () => {
     expect(newNoteKey(new Date("2026-11-30T00:00:00Z"), Math.random)).toMatch(
       /^2026-11-30-[0-9a-z]{8}$/,
     );
+  });
+});
+
+describe("isGeneratedNoteKey", () => {
+  it("accepts a key newNoteKey wrote", () => {
+    expect(isGeneratedNoteKey(newNoteKey(new Date("2026-11-30T00:00:00Z"), Math.random))).toBe(
+      true,
+    );
+    expect(isGeneratedNoteKey("2026-12-01-ab12cd34")).toBe(true);
+  });
+
+  it.each([
+    "TODO",
+    "42",
+    "ENG-123",
+    "acme/web#7",
+    "2026-12-01-ab12cd3",
+    "2026-12-01-ab12cd345",
+    "2026-12-01-AB12CD34",
+    "2026-12-01-ab12cd34.md",
+    "x2026-12-01-ab12cd34",
+  ])("rejects %s", (key) => {
+    expect(isGeneratedNoteKey(key)).toBe(false);
   });
 });

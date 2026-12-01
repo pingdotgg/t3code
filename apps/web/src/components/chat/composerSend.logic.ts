@@ -4,6 +4,7 @@ import {
   type ChatImageAttachment,
   type EnvironmentId,
   type IssueSnapshotResult,
+  type IssueSnapshotSkippedFile,
   type ProjectId,
   type ThreadContextRecord,
   type ThreadId,
@@ -70,12 +71,19 @@ export interface SentNote {
   readonly records: ReturnType<typeof noteSnapshotRecords>;
 }
 
+export interface SkippedNoteFile {
+  readonly note: NoteChipRef;
+  readonly file: IssueSnapshotSkippedFile;
+}
+
 export type NoteSendPreparation =
   | {
       readonly status: "ready";
       readonly notes: ReadonlyArray<SentNote>;
       /** The notes' files as the turn sends them: pending uploads the server already holds. */
       readonly attachments: ReadonlyArray<ChatImageAttachment | ChatFileAttachment>;
+      /** Files the server left out because a message cannot carry them; the send goes on without. */
+      readonly skippedFiles: ReadonlyArray<SkippedNoteFile>;
     }
   | { readonly status: "elsewhere"; readonly note: NoteChipRef }
   | { readonly status: "failed"; readonly note: NoteChipRef; readonly error: unknown }
@@ -128,7 +136,41 @@ export async function prepareNoteSend(input: {
   if (count > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
     return { status: "too-many-files", count, max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS };
   }
-  return { status: "ready", notes, attachments };
+  const skippedFiles = notes.flatMap(({ ref, snapshot }) =>
+    (snapshot.skipped ?? []).map((file) => ({ note: ref, file })),
+  );
+  return { status: "ready", notes, attachments, skippedFiles };
+}
+
+export function skippedNoteFilesCopy(
+  skippedFiles: ReadonlyArray<SkippedNoteFile>,
+  resolve: MessageResolver = m,
+): { readonly title: string; readonly description: string } {
+  const reasonOf = (file: IssueSnapshotSkippedFile) => {
+    switch (file.reason) {
+      case "empty":
+        return resolve(msg("it is empty"));
+      case "image-too-large":
+        return resolve(msg("images can be up to 10 MiB"));
+      case "file-too-large":
+        return resolve(msg("files can be up to 50 MiB"));
+      case "images-total-too-large":
+        return resolve(msg("images can total up to 80 MiB"));
+    }
+  };
+  return {
+    title: resolve(
+      msg(
+        "{count, plural, one {A note's file wasn't attached} other {# note files weren't attached}}",
+        { count: skippedFiles.length },
+      ),
+    ),
+    description: skippedFiles
+      .map(({ file }) =>
+        resolve(msg("{name}: {reason}", { name: file.name, reason: reasonOf(file) })),
+      )
+      .join("; "),
+  };
 }
 
 export function noteSendFailureCopy(

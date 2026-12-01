@@ -7,7 +7,11 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import { composerSuggestionOptionId } from "./ComposerCommandMenu";
-import { matchComposerNoteItems } from "./useComposerMenuItems";
+import {
+  composerNoteListInput,
+  composerNoteSearchWord,
+  matchComposerNoteItems,
+} from "./useComposerMenuItems";
 
 describe("composerSuggestionOptionId", () => {
   it("keeps whitespace, escape-like paths, and malformed UTF-16 distinct", () => {
@@ -170,5 +174,44 @@ describe("matchComposerNoteItems", () => {
     expect(
       match([noteEntry("a", "Fix login", { tracker: IssueTrackerKind.make("github") })], "login"),
     ).toEqual([]);
+  });
+});
+
+describe("finding a note past the server's first page", () => {
+  // The list contract: matches by title or body, newest update first, at most `limit` rows.
+  const serve = (
+    folder: ReadonlyArray<IssueListEntry>,
+    input: { readonly limit?: number | undefined; readonly query?: string | undefined },
+  ) =>
+    folder
+      .filter((entry) => entry.title.toLowerCase().includes(input.query?.toLowerCase() ?? ""))
+      .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))
+      .slice(0, input.limit ?? 50);
+
+  const folder = Array.from({ length: 350 }, (_, index) =>
+    noteEntry(
+      `note-${index}`,
+      index === 259 ? "March invoice for Acme" : `Meeting notes ${index}`,
+      {
+        updatedAt: new Date(Date.UTC(2026, 0, 1) + (350 - index) * 60_000).toISOString(),
+      },
+    ),
+  );
+
+  it("passes the typed word to the server, so the 260th note of 350 is among the answer", () => {
+    const query = "invoice";
+    const input = composerNoteListInput(ProjectId.make("project-1"), composerNoteSearchWord(query));
+
+    expect(input).toMatchObject({ state: "all", host: "notes", limit: 200, query: "invoice" });
+    expect(match(serve(folder, input), query).map((item) => item.label)).toEqual([
+      "March invoice for Acme",
+    ]);
+    expect(match(serve(folder, { limit: 200 }), query)).toEqual([]);
+  });
+
+  it("asks for the longest typed word, which every note holding all the words also holds", () => {
+    expect(composerNoteSearchWord("  inv  march ")).toBe("march");
+    expect(composerNoteSearchWord("invoice")).toBe("invoice");
+    expect(composerNoteSearchWord("   ")).toBe("");
   });
 });

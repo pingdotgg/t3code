@@ -28,6 +28,7 @@ import {
   type NoteSendPreparation,
   noteSendFailureCopy,
   prepareNoteSend,
+  skippedNoteFilesCopy,
   referencedNoteContexts,
   referencedThreadContexts,
 } from "./composerSend.logic";
@@ -493,6 +494,45 @@ describe("note chips at send", () => {
         sizeBytes: 12,
       },
     ]);
+  });
+
+  it("sends the files the server kept and names each one it left out, with the reason", async () => {
+    const skipped = [
+      { name: "recording.mov", sizeBytes: 60 * 1024 * 1024, reason: "file-too-large" as const },
+      { name: "placeholder.txt", sizeBytes: 0, reason: "empty" as const },
+    ];
+    const preparation = await prepareNoteSend({
+      notes: [alpha, beta],
+      environmentId: local,
+      draftAttachmentCount: 0,
+      fetchSnapshot: async (note) =>
+        note === alpha
+          ? noteSnapshot({ attachments: snapshotFiles("kept", 1), skipped })
+          : noteSnapshot(),
+      deadline: neverExpires(),
+    });
+
+    expect(preparation.status).toBe("ready");
+    if (preparation.status !== "ready") return;
+    expect(preparation.attachments.map(({ id }) => id)).toEqual(["kept-0"]);
+    expect(preparation.skippedFiles).toEqual(skipped.map((file) => ({ note: alpha, file })));
+    const copy = skippedNoteFilesCopy(preparation.skippedFiles);
+    expect(copy.title).toContain("2");
+    expect(copy.description).toContain("recording.mov");
+    expect(copy.description).toContain("50 MiB");
+    expect(copy.description).toContain("placeholder.txt");
+    expect(copy.description).toContain("empty");
+  });
+
+  it("reports nothing skipped when the snapshot left nothing out", async () => {
+    const preparation = await prepareNoteSend({
+      notes: [alpha],
+      environmentId: local,
+      draftAttachmentCount: 0,
+      fetchSnapshot: async () => noteSnapshot({ attachments: snapshotFiles("kept", 1) }),
+      deadline: neverExpires(),
+    });
+    expect(preparation.status === "ready" && preparation.skippedFiles).toEqual([]);
   });
 
   it("puts note chips back with the rest of a failed send", () => {

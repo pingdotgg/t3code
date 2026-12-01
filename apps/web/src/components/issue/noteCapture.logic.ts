@@ -70,24 +70,30 @@ export interface NoteUploadSummary {
   readonly uploading: number;
   readonly failedIds: ReadonlyArray<string>;
   readonly attachmentIds: ReadonlyArray<string>;
+  /** The files' own names, in the order of `attachmentIds`. */
+  readonly attachmentNames: ReadonlyArray<string>;
 }
 
 export function summarizeNoteUploads(
-  files: ReadonlyArray<{ readonly id: string }>,
+  files: ReadonlyArray<{ readonly id: string; readonly name: string }>,
   uploads: Readonly<Record<string, AttachmentUploadState | undefined>>,
   environmentId: EnvironmentId,
 ): NoteUploadSummary {
   let uploading = 0;
   const failedIds: string[] = [];
   const attachmentIds: string[] = [];
+  const attachmentNames: string[] = [];
   for (const file of files) {
     const upload = uploads[file.id];
     const status = noteFileStatus(upload, environmentId);
     if (status === "failed") failedIds.push(file.id);
     else if (status === "uploading") uploading += 1;
-    else if (upload?.status === "ready") attachmentIds.push(upload.attachmentId);
+    else if (upload?.status === "ready") {
+      attachmentIds.push(upload.attachmentId);
+      attachmentNames.push(file.name);
+    }
   }
-  return { uploading, failedIds, attachmentIds };
+  return { uploading, failedIds, attachmentIds, attachmentNames };
 }
 
 export type NoteSaveBlock =
@@ -146,6 +152,7 @@ export function buildNoteCreateInput(input: {
   readonly repository: string;
   readonly labels: ReadonlyArray<string>;
   readonly attachmentIds: ReadonlyArray<string>;
+  readonly attachmentNames: ReadonlyArray<string>;
 }): IssueCreateInput {
   const repository = input.repository.trim();
   return {
@@ -158,7 +165,9 @@ export function buildNoteCreateInput(input: {
     labels: input.labels,
     assignees: [],
     ...(repository.length > 0 ? { repository } : {}),
-    ...(input.attachmentIds.length > 0 ? { attachmentIds: input.attachmentIds } : {}),
+    ...(input.attachmentIds.length > 0
+      ? { attachmentIds: input.attachmentIds, attachmentNames: input.attachmentNames }
+      : {}),
   };
 }
 
