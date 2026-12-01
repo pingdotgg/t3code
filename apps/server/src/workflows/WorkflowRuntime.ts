@@ -23,6 +23,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -32,6 +33,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { watchDirectoryPath } from "../watchDirectoryReplacements.ts";
 import { engineTag, text, type WorkflowDefinition } from "./workflow.ts";
 import type * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
@@ -340,14 +342,18 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     }));
   });
 
+  const directoryMissing = yield* Ref.make(false);
   /** Every name in the folder, or the one file. */
   const entries = Effect.gen(function* () {
+    // A folder that is not there yet is empty. One that cannot be read just now is not: it
+    // fails, and what was loaded stays.
+    if (!(yield* fileSystem.exists(directory))) {
+      yield* Ref.set(directoryMissing, true);
+      return [];
+    }
     if (single) {
       return (yield* fileSystem.exists(target)) ? [path.basename(target)] : [];
     }
-    // A folder that is not there yet is empty. One that cannot be read just now is not: it
-    // fails, and what was loaded stays.
-    if (!(yield* fileSystem.exists(directory))) return [];
     return (yield* fileSystem.readDirectory(directory)).toSorted();
   });
   const definitionNames = (all: ReadonlyArray<string>) =>
@@ -561,7 +567,31 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   if (!(yield* Deferred.isDone(ready))) yield* boot([]);
 
   // The folder, not a file: an editor that saves by renaming replaces the file it was watching.
-  yield* fileSystem.watch(directory).pipe(
+  // A watch that fails ends; `watchDirectoryPath` opens it again, and its first event rescans
+  // for edits made while nothing was watching.
+  const watchFolder = Stream.unwrap(
+    Effect.gen(function* () {
+      const watching = yield* Deferred.make<void>();
+      const onReady = () => Deferred.doneUnsafe(watching, Exit.void);
+      return Stream.merge(
+        fileSystem.watch(directory, { onReady }).pipe(Stream.as(undefined)),
+        Stream.fromEffect(Deferred.await(watching)),
+        { haltStrategy: "left" },
+      );
+    }),
+  ).pipe(
+    Stream.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Stream.empty
+        : Stream.fromEffectDrain(
+            Effect.logWarning(
+              "Workflow definitions are not watched for changes",
+              Cause.pretty(cause),
+            ),
+          ),
+    ),
+  );
+  yield* watchDirectoryPath(directory, watchFolder, Ref.getAndSet(directoryMissing, false)).pipe(
     Stream.debounce(RELOAD_SETTLE),
     Stream.runForEach(() =>
       lock
@@ -571,9 +601,6 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
             Effect.logWarning("Reloading workflow definitions failed", Cause.pretty(cause)),
           ),
         ),
-    ),
-    Effect.catchCause((cause) =>
-      Effect.logWarning("Workflow definitions are not watched for changes", Cause.pretty(cause)),
     ),
     Effect.forkIn(outer),
   );
