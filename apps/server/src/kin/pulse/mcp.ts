@@ -1,4 +1,5 @@
 import {
+  KIN_TEXT_LOCALE,
   KinChatError,
   KinDay,
   KinPulseFact,
@@ -31,6 +32,7 @@ import { mailboxPerson } from "../connections/turnMailbox.ts";
 import { KinServer } from "../KinServer.ts";
 import { agentServices } from "../mcp/KinChatToolkit.ts";
 import { isHeld } from "../lead/LevelGate.ts";
+import { theirTime } from "../triggers/quietHold.ts";
 import { SHARED_REFUSAL, effectiveAudience, turnAsker, turnPeople } from "../lead/Audience.ts";
 import { KinChatRepository } from "../chat/KinChatRepository.ts";
 import { accessOf, accessSql } from "../people/KinAccess.ts";
@@ -387,7 +389,7 @@ const runNudge = Effect.fnUntraced(function* (lead: Lead, input: typeof PulseNud
   return {
     person: sent.person,
     day: sent.day,
-    note: `${sent.held === undefined ? "Sent" : "Not delivered yet: Kin delivers it when they're free,"} in ${sent.person}'s chat with you. Their answer arrives there; if none comes, replan or tell the owner rather than nudging again.`,
+    note: `${sent.held === undefined ? "Sent" : `Held until they start: Kin delivers it at ${theirTime(sent.held.at, sent.held.zone, KIN_TEXT_LOCALE)},`} in ${sent.person}'s chat with you. Their answer arrives there; if none comes, replan or tell the owner rather than nudging again.`,
   };
 });
 

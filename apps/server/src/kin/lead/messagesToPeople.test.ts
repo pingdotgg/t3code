@@ -451,8 +451,8 @@ const routes = (phase: Phase) =>
         const note = result.value.note;
         if (waiting === undefined || (yield* copies(chatId, expected)) > 0)
           return outcomes.push([route, `missing: ${JSON.stringify(last)}`]);
-        if (typeof note === "string" && /\d:\d\d|their time|when they.re back/.test(note))
-          return outcomes.push([route, `held, but the agent was given a time: ${note}`]);
+        if (typeof note === "string" && !note.includes(`${WAKE[phase].clock} their time`))
+          return outcomes.push([route, `held, but the agent was told: ${note}`]);
         held.push({ route, chatId, ...expected });
         return outcomes.push([route, "held"]);
       });
@@ -1053,9 +1053,9 @@ it.effect("a held message follows its reader's changed clock", () =>
         text: "The client signed.",
         sourceEventId: signed,
       });
-      assert.strictEqual(
-        away.value.note,
-        "Not delivered yet: Kin delivers it in Zoya Sheikh's chat with you when they're free. Tell the asker it is passed on, not that Zoya Sheikh has it. Their answer arrives there.",
+      assert.include(
+        String(away.value.note),
+        "Zoya Sheikh is away until 10:00 their time (Thu 19 Nov)",
       );
       const [arrives] = yield* sql<{ body: string; when: string }>`SELECT body, when_json AS "when"
         FROM kin_messages WHERE org_id = ${orgId} AND chat_id = ${ownerChat}
@@ -1347,10 +1347,10 @@ it.effect(
           tasks: [{ key: prices, to: "Zoya Sheikh", reason: "She knows the client" }],
         });
         assert.isTrue(given.ok, JSON.stringify(given.value));
-        // The giver reads that Kin tells her, with no time, not that she knows.
+        // The giver reads that she waits, and until when on the owner's calendar, not that she knows.
         assert.deepStrictEqual(given.value, {
           toldLater: [
-            "Zoya Sheikh isn't told yet: Kin tells them in their chat with you when they're free.",
+            "Zoya Sheikh is away until Thu 19 Nov, so they'll be told when they're back.",
           ],
           tasks: [{ key: prices, to: "Zoya Sheikh" }],
         });
@@ -1367,9 +1367,9 @@ it.effect(
           text: "The client signed.",
           sourceEventId: signed,
         });
-        assert.strictEqual(
-          relayed.value.note,
-          "Not delivered yet: Kin delivers it in Zoya Sheikh's chat with you when they're free. Tell the asker it is passed on, not that Zoya Sheikh has it. Their answer arrives there.",
+        assert.include(
+          String(relayed.value.note),
+          "Zoya Sheikh is away until 10:00 their time (Thu 19 Nov)",
         );
         yield* startAgentWakeup({
           orgId,
@@ -1621,9 +1621,7 @@ const awayThenBack = (how: "date" | "early" | "restart") =>
         ],
       });
       assert.deepStrictEqual(given.value, {
-        toldLater: [
-          "Arjun Rao isn't told yet: Kin tells them in their chat with you when they're free.",
-        ],
+        toldLater: ["Arjun Rao is away until Mon 23 Nov, so they'll be told when they're back."],
         tasks: [
           { key: optOut, to: "Arjun Rao" },
           { key: phone, to: "Arjun Rao" },
