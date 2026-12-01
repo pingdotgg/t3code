@@ -1031,11 +1031,26 @@ export const openAskLines = Effect.fn("KinAsks.openLines")(function* (input: {
     WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId}
       AND ending IS NULL AND (asker_chat_id = ${input.chatId} OR chat_id = ${input.chatId})
     ORDER BY asked_at DESC, serial DESC LIMIT 8`;
-  return rows.map((row) =>
+  const lines = rows.map((row) =>
     row.personId === target && row.chatId === input.chatId
       ? `${row.askId}: "${row.question}" is waiting on ${row.personName}; expires ${day(row.expiresAt)}.`
       : `${row.askId}: asked ${row.personName} a question; the card is still open.`,
   );
+  // In a co-owner's own chat, an ask to the owner level waits on her too, though its card is not here.
+  if (target === undefined || !(yield* ownerLevel(input.orgId, target))) return lines;
+  const owners = yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
+    WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId} AND ending IS NULL
+      AND recipient = 'owner_level' AND asker_chat_id <> ${input.chatId}
+      AND chat_id <> ${input.chatId}
+    ORDER BY asked_at DESC, serial DESC LIMIT 8`;
+  const name = owners.length === 0 ? undefined : yield* personName(input.orgId, target);
+  return [
+    ...lines,
+    ...owners.map(
+      (row) =>
+        `${row.askId}: "${row.question}" is waiting on ${name ?? row.personName}; expires ${day(row.expiresAt)}.`,
+    ),
+  ];
 });
 
 export const askTurnText = Effect.fn("KinAsks.turnText")(function* (input: {

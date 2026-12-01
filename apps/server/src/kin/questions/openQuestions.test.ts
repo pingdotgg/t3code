@@ -74,7 +74,7 @@ import * as ChatWake from "../lead/ChatWake.ts";
 import { KinRecords } from "../work/KinRecords.ts";
 import { presetDefinition } from "../work/registers.ts";
 import { KinLevelGate } from "../lead/LevelGate.ts";
-import { KinAsks } from "./KinAsks.ts";
+import { KinAsks, openAskLines } from "./KinAsks.ts";
 import { TAP_ONLY_REFUSAL } from "./answerFromWords.ts";
 import * as Provision from "../lead/KinLeadProvision.ts";
 import * as Reach from "../lead/Reach.ts";
@@ -5524,6 +5524,83 @@ const countedReads = () => {
       names.map((name) => reads.get(`KinChatRepository.${name}`) ?? 0),
   };
 };
+
+// The owners' question is Meera's to answer too: her turn hears it as hers, and nothing waits on
+// Rhea alone.
+it.effect("a co-owner's turn hears an owner-level ask as hers, not as the owner's alone", () =>
+  Effect.andThen(
+    TestClock.setTime(IST_MON_1130),
+    Effect.gen(function* () {
+      const team = yield* askingTeam;
+      const { orgId, services, chatOf, chiefChat, wakeOn } = team;
+      const chief = KinAgentId.make("chief");
+      const asked = yield* Context.get(services, KinAsks).open({
+        source: "host",
+        render: () => ({
+          question: "Record the Nimbus Hosting payment?",
+          options: [{ label: "Record it" }, { label: "Not now" }],
+          plans: [
+            {
+              plan: {
+                kind: "record_payment",
+                recordId: "invoice",
+                key: "INV-1",
+                title: "Nimbus Hosting",
+                number: "1",
+                client: null,
+                seen: "0",
+                bankRecordId: "bank",
+                bankKey: "BNK-1",
+                rev: 1,
+                amountMinor: 1_840_000,
+                currency: "INR",
+                day: "2026-11-16",
+                withheldMinor: null,
+                owedAfterMinor: 0,
+                draw: {
+                  agentId: chief,
+                  wakeupId: "fixture-wake",
+                  ceiling: "owner",
+                  people: [team.owner.personId],
+                  askers: [team.owner.personId],
+                },
+              },
+              label: "Record it",
+              line: "Record ₹18,400 against INV-1",
+            },
+          ],
+        }),
+        orgId: KinOrgId.make(orgId),
+        agentId: chief,
+        askerChatId: chatOf("chief"),
+        to: { level: "owner" },
+        about: [],
+        clientId: "nimbus-bill",
+      });
+      const meeraChat = yield* chiefChat("meera");
+      yield* wakeOn("chief", "meera", meeraChat, "What needs a yes?");
+      const read = yield* callAs("chief", "pulse_read", {});
+      assert.isTrue(read.ok, JSON.stringify(read.value));
+      assert.deepStrictEqual(read.value.waitsFor, {
+        person: "Rhea Rao",
+        note: "Nothing waits for Rhea Rao alone now.",
+        items: [],
+      });
+      const lines = yield* openAskLines({
+        orgId: KinOrgId.make(orgId),
+        agentId: chief,
+        chatId: meeraChat,
+      });
+      assert.lengthOf(lines, 1);
+      assert.match(
+        lines[0]!,
+        new RegExp(
+          `^${asked.askId}: "Record the Nimbus Hosting payment\\?" is waiting on Meera Shah; expires \\d{4}-\\d{2}-\\d{2}\\.$`,
+        ),
+      );
+    }).pipe(Effect.provide(layer)),
+  ),
+);
 
 // Meera, a co-owner, sees what waits on Rhea, the owner, marked as Rhea's, live; Dev, a teammate,
 // sees none of it. Every one of them stays Rhea's alone: each of Meera's taps is refused as before.
