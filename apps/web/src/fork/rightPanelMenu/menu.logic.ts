@@ -55,12 +55,28 @@ export interface MenuAction {
 /** The action with its letter decided here, so no longer the literal it was built with. */
 export type ArrangedAction<A> = { [K in keyof A]: K extends "shortcut" ? string : A[K] };
 
+// Menu items hidden by default on a board host unless the machine config or browser shows them.
+const HIDDEN_BY_DEFAULT: ReadonlySet<RightPanelMenuItemId> = new Set([
+  "diff",
+  "pull-request",
+  "pull-requests",
+  "device",
+]);
+
+/**
+ * Returns true if an item is hidden when this browser sets no override. Reads the machine config
+ * first, then falls back to `HIDDEN_BY_DEFAULT`.
+ */
+export const hiddenByDefault = (id: RightPanelMenuItemId, machine: MenuLayer): boolean =>
+  machine[id]?.hidden ?? HIDDEN_BY_DEFAULT.has(id);
+
 const BUILT_IN = 0;
 const MACHINE = 1;
 const BROWSER = 2;
 
 /**
- * Per item and field: browser, else machine, else the action's own letter. Hidden items drop out.
+ * Per item and field: browser, else machine, else the built-in default (`hiddenByDefault`, the
+ * action's own letter). Hidden items drop out.
  * A letter goes to available items before disabled ones; within each, the layer that set it wins,
  * then menu order. Items that lose show no letter.
  */
@@ -70,7 +86,7 @@ export function arrangeSurfaceActions<A extends MenuAction>(
   browser: MenuLayer,
 ): Array<ArrangedAction<A>> {
   const shown = actions.flatMap((action, order) => {
-    if (browser[action.id]?.hidden ?? machine[action.id]?.hidden ?? false) return [];
+    if (browser[action.id]?.hidden ?? hiddenByDefault(action.id, machine)) return [];
     const browserKey = browser[action.id]?.key;
     const machineKey = machine[action.id]?.key;
     const [key, layer] =
