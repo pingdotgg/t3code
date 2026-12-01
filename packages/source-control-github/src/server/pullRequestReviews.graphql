@@ -1,11 +1,11 @@
 # The review conversation: threads, their comments, and what the people on the review said.
 
 # A reaction group as every reactable node reports it. `reactors` is bounded rather than paged: a
-# hover says who reacted, and a hundred and forty names is a count, not a sentence.
+# hover says who reacted, and a hundred and forty names is a count, not a sentence. Whether the
+# reader is among them is decided locally, so a read App may answer for any reader.
 fragment Reactions on Reactable {
   reactionGroups {
     content
-    viewerHasReacted
     reactors(first: 10) {
       totalCount
       nodes {
@@ -79,26 +79,18 @@ fragment ReviewThreadPage on PullRequestReviewThreadConnection {
 # come from `ReviewThreadPages`, so a pull request with more threads than one page holds is walked
 # rather than cut off.
 #
-# `viewer` rides along: GitHub names who reacted but never says whether that is the reader, so the
-# comparison is made locally rather than paid for with a request of its own.
+# Nothing here depends on who reads it, so a read App answers it; the reader's login and what they
+# may do with the pull request come from `PullRequestViewerStanding`.
 #
 # Reviewers come from here because `reviewRequests` holds only requests still outstanding, so
 # anyone who has already reviewed drops off it; `latestReviews` adds them back. A reviewer can be a
 # person or an app, and both are asked for by name because they are different GraphQL types.
-#
-# `viewerCanUpdate` and `viewerDidAuthor` belong to the pull request this query is already
-# standing on, so what the reader may do with it arrives with the conversation.
 query ReviewThreads($owner: String!, $name: String!, $number: Int!, $requestedReviewers: Int!) {
-  viewer {
-    login
-  }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       reviewThreads(first: 100) {
         ...ReviewThreadPage
       }
-      viewerCanUpdate
-      viewerDidAuthor
       author {
         __typename
         login
@@ -118,7 +110,8 @@ query ReviewThreads($owner: String!, $name: String!, $number: Int!, $requestedRe
         }
       }
       # For their reactions and edit times: the words and the verdict arrive with the activity read.
-      reviews(first: 100) {
+      # A pending review is its author's alone, and nothing shows one.
+      reviews(first: 100, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) {
         nodes {
           id
           lastEditedAt
@@ -205,9 +198,6 @@ query ReviewThreads($owner: String!, $name: String!, $number: Int!, $requestedRe
 # The review threads past the first page. Everything else `ReviewThreads` asks for describes the
 # whole pull request and arrived with that page, so later pages carry the threads alone.
 query ReviewThreadPages($owner: String!, $name: String!, $number: Int!, $after: String!) {
-  viewer {
-    login
-  }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       reviewThreads(first: 100, after: $after) {
@@ -227,9 +217,6 @@ query ReviewThreadComments(
   $threadId: ID!
   $after: String
 ) {
-  viewer {
-    login
-  }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       id

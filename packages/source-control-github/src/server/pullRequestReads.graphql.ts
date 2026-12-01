@@ -131,13 +131,13 @@ export const ReferenceCandidate = Schema.Union([
 export type ReferenceCandidate = typeof ReferenceCandidate.Type
 
 /** A user is an individual's account on GitHub that owns repositories and can make new content. */
-export const ViewerUser = Schema.Struct({
+export const RoutingIdentityViewerViewerUser = Schema.Struct({
   /** Identifies the primary key from the database. */
   databaseId: Schema.NullOr(Shared.Int),
   /** The username used to login. */
   login: Schema.String
 })
-export interface ViewerUser extends Schema.Struct.Type<typeof ViewerUser.fields> {}
+export interface RoutingIdentityViewerViewerUser extends Schema.Struct.Type<typeof RoutingIdentityViewerViewerUser.fields> {}
 
 /** `query RoutingIdentityViewer` */
 export const RoutingIdentityViewer = GraphQL.query("RoutingIdentityViewer", {
@@ -150,7 +150,7 @@ export const RoutingIdentityViewer = GraphQL.query("RoutingIdentityViewer", {
   },
   result: Schema.Struct({
     /** The currently authenticated user. */
-    viewer: ViewerUser
+    viewer: RoutingIdentityViewerViewerUser
   })
 })
 export declare namespace RoutingIdentityViewer {
@@ -212,6 +212,13 @@ export declare namespace ActorAvatars {
   export type Result = typeof ActorAvatars.result.Type
 }
 
+/** A user is an individual's account on GitHub that owns repositories and can make new content. */
+export const PullRequestViewerStandingViewerUser = Schema.Struct({
+  /** The username used to login. */
+  login: Schema.String
+})
+export interface PullRequestViewerStandingViewerUser extends Schema.Struct.Type<typeof PullRequestViewerStandingViewerUser.fields> {}
+
 /** A repository contains the content for a project. */
 export const PullRequestViewerStandingRepositoryPullRequestHeadRepositoryRepository = Schema.Struct({
   /** The users permission level on the repository. Will return null if authenticated as an GitHub App. */
@@ -253,6 +260,7 @@ export const PullRequestViewerStanding = GraphQL.query("PullRequestViewerStandin
       { name: "number", body: "Int!" }
     ],
     selections: [
+      { name: "viewer", body: ["{login}"] },
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){viewerPermission pullRequest(number:$", "number", "){viewerCanUpdate viewerDidAuthor viewerCanUpdateBranch headRepository{viewerPermission}}}"] }
     ],
     fragments: []
@@ -263,6 +271,8 @@ export const PullRequestViewerStanding = GraphQL.query("PullRequestViewerStandin
     number: Shared.Int
   },
   result: Schema.Struct({
+    /** The currently authenticated user. */
+    viewer: PullRequestViewerStandingViewerUser,
     /** Lookup a given repository by the owner and repository name. */
     repository: Schema.NullOr(PullRequestViewerStandingRepositoryRepository)
   })
@@ -754,13 +764,6 @@ export const CommitConnection = Schema.Struct({
 })
 export interface CommitConnection extends Schema.Struct.Type<typeof CommitConnection.fields> {}
 
-/** A user is an individual's account on GitHub that owns repositories and can make new content. */
-export const UserUser = Schema.Struct({
-  /** The username used to login. */
-  login: Schema.String
-})
-export interface UserUser extends Schema.Struct.Type<typeof UserUser.fields> {}
-
 /** Represents an actor in a Git commit (ie. an author or committer). */
 export const GitActor = Schema.Struct({
   /** The name in the Git commit. */
@@ -768,7 +771,7 @@ export const GitActor = Schema.Struct({
   /** The email in the Git commit. */
   email: Schema.NullOr(Schema.String),
   /** The GitHub user corresponding to the email field. Null if no such user exists. */
-  user: Schema.NullOr(UserUser)
+  user: Schema.NullOr(PullRequestViewerStandingViewerUser)
 })
 export interface GitActor extends Schema.Struct.Type<typeof GitActor.fields> {}
 
@@ -914,7 +917,7 @@ export const PullRequestActivity = GraphQL.query("PullRequestActivity", {
       { name: "reviewsAfter", body: "String" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){author@include(if:$", "head", "){__typename login avatarUrl...on User{name}}commits(last:100)@include(if:$", "head", "){nodes{commit{id oid messageHeadline committedDate parents(first:1){totalCount}authors(first:10){nodes{name email user{login}}}}}}comments(first:100 after:$", "commentsAfter", ")@include(if:$", "withComments", "){pageInfo{hasNextPage endCursor}nodes{id body createdAt lastEditedAt url isMinimized author{__typename login avatarUrl...on User{name}}}}reviews(first:100 after:$", "reviewsAfter", ")@include(if:$", "withReviews", "){pageInfo{hasNextPage endCursor}nodes{id body state submittedAt lastEditedAt url isMinimized author{__typename login avatarUrl...on User{name}}}}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){author@include(if:$", "head", "){__typename login avatarUrl...on User{name}}commits(last:100)@include(if:$", "head", "){nodes{commit{id oid messageHeadline committedDate parents(first:1){totalCount}authors(first:10){nodes{name email user{login}}}}}}comments(first:100 after:$", "commentsAfter", ")@include(if:$", "withComments", "){pageInfo{hasNextPage endCursor}nodes{id body createdAt lastEditedAt url isMinimized author{__typename login avatarUrl...on User{name}}}}reviews(first:100 after:$", "reviewsAfter", " states:[APPROVED CHANGES_REQUESTED COMMENTED DISMISSED])@include(if:$", "withReviews", "){pageInfo{hasNextPage endCursor}nodes{id body state submittedAt lastEditedAt url isMinimized author{__typename login avatarUrl...on User{name}}}}}}"] }
     ],
     fragments: []
   },

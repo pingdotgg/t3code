@@ -53,9 +53,13 @@ fragment CheckContext on StatusCheckRollupContext {
   }
 }
 
-# The reader's own standing on a pull request: what `PullRequestCore` leaves out so a read App may
-# answer it. A repository missing here is one the reader cannot see, whatever the App answered.
+# The reader's own standing on a pull request: what `PullRequestCore` and the review reads leave out
+# so a read App may answer them. A repository missing here is one the reader cannot see, whatever
+# the App answered.
 query PullRequestViewerStanding($owner: String!, $name: String!, $number: Int!) {
+  viewer {
+    login
+  }
   repository(owner: $owner, name: $name) {
     viewerPermission
     pullRequest(number: $number) {
@@ -323,7 +327,13 @@ query PullRequestActivity(
           }
         }
       }
-      reviews(first: 100, after: $reviewsAfter) @include(if: $withReviews) {
+      # A pending review is its author's alone and is never shown, so it is not asked for and a
+      # read App may answer.
+      reviews(
+        first: 100
+        after: $reviewsAfter
+        states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]
+      ) @include(if: $withReviews) {
         pageInfo {
           hasNextPage
           endCursor

@@ -18,11 +18,13 @@ import {
   toPullRequestCore,
   toPullRequestFilesViewedPage,
   toPullRequestRows,
+  toReactions,
   toReviewerCandidates,
   toReviewThreadCommentsPage,
   toCanWrite,
   toReviewThreadPage,
   toViewerPermissions,
+  type PullRequestViewerStandingFields,
 } from "./gitHubPullRequestJson.ts";
 import { PullRequestWatchFingerprint } from "./pullRequestBatches.graphql.ts";
 import {
@@ -92,11 +94,12 @@ const decodePullRequestActivityJson = through(
 // Fixtures carry the reader's standing beside the detail, as the two reads together do.
 const decodeViewerStanding = Schema.decodeUnknownSync(PullRequestViewerStanding.result);
 const decodePullRequestCoreJson = (raw: string) => {
-  const { repository: standing } = decodeViewerStanding(
-    (JSON.parse(raw) as { readonly data: unknown }).data,
-  );
+  const { viewer, repository } = decodeViewerStanding({
+    viewer: { login: "viewer" },
+    ...(JSON.parse(raw) as { readonly data: Json }).data,
+  });
   return through(PullRequestCore.result, (result) =>
-    standing == null ? null : toPullRequestCore(result, standing),
+    repository == null ? null : toPullRequestCore(result, { ...repository, viewer }),
   )(raw);
 };
 type Json = Record<string, any>;
@@ -215,10 +218,34 @@ const withReviewDefaults = (raw: string): string => {
   data["viewer"] ??= { login: "viewer" };
   return JSON.stringify({ data });
 };
-const decodeReviewThreadsJson = (raw: string) =>
-  through(ReviewThreads.result, toReviewThreadPage)(withReviewDefaults(raw));
-const decodeReviewThreadCommentsJson = (raw: string) =>
-  through(ReviewThreadComments.result, toReviewThreadCommentsPage)(withReviewDefaults(raw));
+// The review reads leave the reader out; fixtures name the reader and what they may do where the
+// reads used to carry them, and the standing read beside them supplies those here.
+const standingOf = (raw: string): PullRequestViewerStandingFields => {
+  const { data } = JSON.parse(raw) as { data: Json };
+  const pr = data["repository"]?.["pullRequest"];
+  return {
+    viewer: data["viewer"],
+    viewerPermission: "WRITE",
+    pullRequest: {
+      viewerCanUpdate: pr?.["viewerCanUpdate"] ?? true,
+      viewerDidAuthor: pr?.["viewerDidAuthor"] ?? false,
+      viewerCanUpdateBranch: false,
+      headRepository: null,
+    },
+  };
+};
+const decodeReviewThreadsJson = (raw: string) => {
+  const full = withReviewDefaults(raw);
+  return through(ReviewThreads.result, (result) => toReviewThreadPage(result, standingOf(full)))(
+    full,
+  );
+};
+const decodeReviewThreadCommentsJson = (raw: string) => {
+  const full = withReviewDefaults(raw);
+  return through(ReviewThreadComments.result, (result) =>
+    toReviewThreadCommentsPage(result, standingOf(full).viewer.login),
+  )(full);
+};
 const decodeViewerPermissionsJson = through(ViewerPermissions.result, toViewerPermissions);
 const decodeLabelCandidatesJson = through(LabelCandidates.result, toLabelCandidates);
 const decodeReviewerCandidatesJson = through(ReviewerCandidates.result, toReviewerCandidates);
@@ -1207,8 +1234,10 @@ describe("reaction decoding", () => {
         commentWithGroups([
           {
             content: "THUMBS_UP",
-            viewerHasReacted: true,
-            reactors: { totalCount: 2, nodes: [{ login: "julius" }, { login: "bilal" }] },
+            reactors: {
+              totalCount: 3,
+              nodes: [{ login: "julius" }, { login: "Viewer" }, { login: "bilal" }],
+            },
           },
           {
             content: "PARTY_PARROT",
@@ -1224,9 +1253,26 @@ describe("reaction decoding", () => {
     );
 
     expect(decoded.comments[0]?.reactions).toEqual([
-      { content: "thumbs-up", count: 2, actors: ["julius", "bilal"], viewerHasReacted: true },
+      { content: "thumbs-up", count: 3, actors: ["julius", "bilal"], viewerHasReacted: true },
       { content: "rocket", count: 140, actors: ["a", "b", "c"], viewerHasReacted: false },
     ]);
+  });
+
+  it("takes GitHub's word on whether the viewer reacted where it gives one, as an issue read does", () => {
+    const group = (viewerHasReacted?: boolean) => ({
+      content: "HEART" as const,
+      ...(viewerHasReacted === undefined ? {} : { viewerHasReacted }),
+      reactors: {
+        totalCount: 11,
+        nodes: Array.from({ length: 10 }, (_, index) => ({
+          __typename: "User" as const,
+          login: `reactor${index}`,
+        })),
+      },
+    });
+    // Ten reactors are read; a viewer who is the eleventh reads as not having reacted.
+    expect(toReactions([group()], "viewer")[0]?.viewerHasReacted).toBe(false);
+    expect(toReactions([group(true)], "viewer")[0]?.viewerHasReacted).toBe(true);
   });
 });
 

@@ -17,6 +17,7 @@ import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubQuota from "./GitHubQuota.ts";
+import * as GitHubReadToken from "./GitHubReadToken.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
@@ -33,6 +34,10 @@ const appSignedOut = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
 const mockedAppToken = vi.fn<(host: string) => Effect.Effect<Option.Option<string>>>(
   () => Effect.succeedNone,
 );
+// The read App's installation token; none unless a test configures one.
+const mockedReadToken = vi.fn<
+  (host: string) => Effect.Effect<Option.Option<Redacted.Redacted<string>>>
+>(() => Effect.succeedNone);
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -57,6 +62,8 @@ const refusedReviewerResponse = () =>
 
 const coreResponse = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({
   data: {
+    // Read by the standing beside the detail; the detail itself leaves the viewer out.
+    viewer: { login: "viewer" },
     repository: {
       mergeCommitAllowed: true,
       squashMergeAllowed: false,
@@ -138,6 +145,8 @@ const mockedCredential =
 const mockedStanding = vi.fn<(call: ApiCall) => ApiAnswer>(() =>
   Effect.succeed(output(encodeJson(coreResponse()))),
 );
+// What the reader's own standing read finds for a pull request they cannot see.
+const hiddenStanding = { data: { viewer: { login: "viewer" }, repository: null } };
 const mockedStackMemberships = vi.fn<(call: ApiCall) => ApiAnswer>(() =>
   Effect.succeed(output('{"data":{}}')),
 );
@@ -208,6 +217,13 @@ const layer = it.layer(
     Layer.provideMerge(GitHubAppAccess.layer),
     Layer.provideMerge(mockApi),
     Layer.provideMerge(GitHubRequestPolicy.layer),
+    Layer.provideMerge(
+      Layer.succeed(GitHubReadToken.GitHubReadToken, {
+        get: (host) => mockedReadToken(host),
+        invalidate: () => Effect.void,
+        spent: () => Effect.void,
+      }),
+    ),
     Layer.provideMerge(
       Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
         enabled: false,
@@ -395,7 +411,6 @@ function reviewThreadsPage(
 ): string {
   return encodeJson({
     data: {
-      viewer: { login: "viewer" },
       repository: {
         pullRequest: {
           reviewThreads: {
@@ -403,8 +418,6 @@ function reviewThreadsPage(
             pageInfo: { hasNextPage: endCursor !== null, endCursor },
             nodes,
           },
-          viewerCanUpdate: true,
-          viewerDidAuthor: false,
           author: null,
           reactionGroups: [],
           comments: { nodes: [] },
@@ -429,7 +442,6 @@ function threadCommentsPage(
 ): string {
   return encodeJson({
     data: {
-      viewer: { login: "viewer" },
       repository: { pullRequest: { id: "PR_7" } },
       node: {
         __typename: "PullRequestReviewThread",
@@ -664,6 +676,7 @@ afterEach(() => {
   mockedStanding.mockReset();
   mockedCredential.mockReset();
   mockedAppToken.mockReset();
+  mockedReadToken.mockReset();
   credentialEpoch++;
   mockedCredential.mockImplementation(defaultCredential);
 });
@@ -2709,9 +2722,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
       mockedExecute.mockReturnValue(behind);
       yield* cli.getPullRequestDetail(pullRequestInput);
       mockedExecute.mockReturnValue(current);
-      mockedStanding.mockReturnValue(
-        Effect.succeed(output(encodeJson({ data: { repository: null } }))),
-      );
+      mockedStanding.mockReturnValue(Effect.succeed(output(encodeJson(hiddenStanding))));
       expect((yield* Effect.flip(cli.getPullRequestDetail(pullRequestInput)))._tag).toBe(
         "GitHubApiNotFoundError",
       );
@@ -2728,14 +2739,205 @@ layer("GitHubPullRequestApi.layer", (it) => {
     () =>
       Effect.gen(function* () {
         mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(coreResponse()))));
-        mockedStanding.mockReturnValue(
-          Effect.succeed(output(encodeJson({ data: { repository: null } }))),
-        );
+        mockedStanding.mockReturnValue(Effect.succeed(output(encodeJson(hiddenStanding))));
         const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
         const error = yield* Effect.flip(cli.getPullRequestDetail(pullRequestInput));
         expect(error._tag).toBe("GitHubApiNotFoundError");
         yield* Effect.flip(cli.getPullRequestDetail(pullRequestInput));
         expect(mockedStanding).toHaveBeenCalledTimes(2);
+      }),
+  );
+
+  const activityAnswer = {
+    data: {
+      repository: {
+        pullRequest: {
+          author: null,
+          commits: { nodes: [] },
+          comments: { nodes: [], pageInfo: lastPage },
+          reviews: { nodes: [], pageInfo: lastPage },
+        },
+      },
+    },
+  };
+
+  it.effect("reads activity and review threads beside one standing read, and keeps it", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockImplementation((call) =>
+        Effect.succeed(
+          output(
+            matches(call, "PullRequestActivity")
+              ? encodeJson(activityAnswer)
+              : matches(call, "PullRequestCore")
+                ? encodeJson(coreResponse())
+                : reviewThreadsPage([thread("PRRT_1", "c1")], null),
+          ),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const load = Effect.all(
+        [
+          cli.getPullRequestActivity(pullRequestInput),
+          cli.listReviewThreadComments(pullRequestInput),
+        ],
+        { concurrency: 2 },
+      );
+      yield* load;
+      expect(mockedStanding).toHaveBeenCalledTimes(1);
+      const [, threads] = yield* load;
+      expect(threads.comments.map((comment) => comment.id)).toEqual(["c1"]);
+      expect(mockedStanding).toHaveBeenCalledTimes(1);
+      // The review reads saw no branch state, so the detail reads the standing for its own.
+      yield* cli.getPullRequestDetail(pullRequestInput);
+      expect(mockedStanding).toHaveBeenCalledTimes(2);
+    }),
+  );
+
+  it.effect(
+    "sends activity and review thread pages to the read App despite a pin, and only the standing to the pinned credential",
+    () =>
+      Effect.gen(function* () {
+        mockedReadToken.mockReturnValue(Effect.succeedSome(Redacted.make("installation-token")));
+        const activityPage = (head: boolean) => ({
+          data: {
+            repository: {
+              pullRequest: {
+                ...(head ? { author: null, commits: { nodes: [] } } : {}),
+                comments: {
+                  nodes: [],
+                  pageInfo: head ? { hasNextPage: true, endCursor: "c1" } : lastPage,
+                },
+                reviews: { nodes: [], pageInfo: lastPage },
+              },
+            },
+          },
+        });
+        mockedExecute.mockImplementation((call) =>
+          Effect.succeed(
+            output(
+              matches(call, "PullRequestActivity")
+                ? encodeJson(
+                    activityPage(call.kind === "graphql" && call.variables?.["head"] === true),
+                  )
+                : matches(call, "ReviewThreadPages")
+                  ? reviewThreadsPage([thread("PRRT_2", "c2")], null)
+                  : reviewThreadsPage([thread("PRRT_1", "c1")], "Y3Vyc29yOjE"),
+            ),
+          ),
+        );
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        yield* cli.getPullRequestActivity(pullRequestInput);
+        const threads = yield* cli.listReviewThreadComments(pullRequestInput);
+        expect(threads.comments.map((comment) => comment.id)).toEqual(["c1", "c2"]);
+        const sent = mockedExecute.mock.calls.map(([call]) =>
+          call.kind === "graphql" ? [call.operationName, call.authorization] : [],
+        );
+        expect(sent).toEqual([
+          ["PullRequestActivity", "Bearer installation-token"],
+          ["PullRequestActivity", "Bearer installation-token"],
+          ["ReviewThreads", "Bearer installation-token"],
+          ["ReviewThreadPages", "Bearer installation-token"],
+        ]);
+        expect(
+          mockedStanding.mock.calls.map(([call]) =>
+            call.kind === "graphql" ? call.authorization : undefined,
+          ),
+        ).toEqual(["Bearer pinned"]);
+      }).pipe(
+        Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
+          host: "github.com",
+          token: Redacted.make("pinned"),
+          credentialFingerprint: "github.com:pinned",
+        }),
+      ),
+  );
+
+  it.effect(
+    "reads activity and review threads the reader cannot see as missing, whatever the App answered",
+    () =>
+      Effect.gen(function* () {
+        mockedExecute.mockImplementation((call) =>
+          Effect.succeed(
+            output(
+              matches(call, "PullRequestActivity")
+                ? encodeJson(activityAnswer)
+                : matches(call, "ReviewThreadComments")
+                  ? threadCommentsPage(["c1"], null, 1)
+                  : reviewThreadsPage([thread("PRRT_1", "c1")], null),
+            ),
+          ),
+        );
+        mockedStanding.mockReturnValue(Effect.succeed(output(encodeJson(hiddenStanding))));
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const errors = yield* Effect.all([
+          Effect.flip(cli.getPullRequestActivity(pullRequestInput)),
+          Effect.flip(cli.listReviewThreadComments(pullRequestInput)),
+          Effect.flip(
+            cli.getReviewThreadComments({ ...pullRequestInput, threadId: "PRRT_1", cursor: "c" }),
+          ),
+        ]);
+        expect(errors.map((error) => error._tag)).toEqual([
+          "GitHubApiNotFoundError",
+          "GitHubApiNotFoundError",
+          "GitHubApiNotFoundError",
+        ]);
+      }),
+  );
+
+  it.effect(
+    "takes the reader's login and what they may do from their standing, not the shared read",
+    () =>
+      Effect.gen(function* () {
+        const reacted = {
+          reactionGroups: [
+            {
+              content: "HEART",
+              reactors: {
+                totalCount: 2,
+                nodes: [
+                  { __typename: "User", login: "Bilal" },
+                  { __typename: "User", login: "julius" },
+                ],
+              },
+            },
+          ],
+        };
+        const page = JSON.parse(
+          reviewThreadsPage(
+            [{ ...thread("PRRT_1"), comments: threadComments(["c1"], null) }],
+            null,
+          ),
+        ) as { data: { repository: { pullRequest: Record<string, any> } } };
+        const pr = page.data.repository.pullRequest;
+        Object.assign(pr, reacted);
+        Object.assign(pr["reviewThreads"].nodes[0].comments.nodes[0], reacted);
+        mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(page))));
+        mockedStanding.mockReturnValue(
+          Effect.succeed(
+            output(
+              encodeJson({
+                data: {
+                  viewer: { login: "bilal" },
+                  repository: {
+                    viewerPermission: "READ",
+                    pullRequest: {
+                      viewerCanUpdate: false,
+                      viewerDidAuthor: true,
+                      viewerCanUpdateBranch: false,
+                      headRepository: null,
+                    },
+                  },
+                },
+              }),
+            ),
+          ),
+        );
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const conversation = yield* cli.listReviewThreadComments(pullRequestInput);
+        const heart = { content: "heart", count: 2, actors: ["julius"], viewerHasReacted: true };
+        expect(conversation.viewer).toEqual({ canUpdate: false, didAuthor: true });
+        expect(conversation.reactions).toEqual([heart]);
+        expect(conversation.reviewThreads[0]?.comments[0]?.reactions).toEqual([heart]);
       }),
   );
 

@@ -1,3 +1,12 @@
+# `Reactions` with GitHub's own word on whether the reader reacted: an issue read is the reader's
+# own anyway, so it need not be decided locally.
+fragment IssueReactions on Reactable {
+  ...Reactions
+  reactionGroups {
+    viewerHasReacted
+  }
+}
+
 fragment IssueRow on Issue {
   number
   title
@@ -73,7 +82,7 @@ fragment IssueDetailFields on Issue {
   viewerCanUpdate
   viewerCanClose
   viewerCanReopen
-  ...Reactions
+  ...IssueReactions
   comments(last: 100) {
     totalCount
     pageInfo {
@@ -89,7 +98,7 @@ fragment IssueDetailFields on Issue {
       body
       createdAt
       url
-      ...Reactions
+      ...IssueReactions
     }
   }
   closedByPullRequestsReferences(first: 20, includeClosedPrs: true) {
@@ -268,7 +277,7 @@ query IssueComments($owner: String!, $name: String!, $number: Int!, $cursor: Str
           body
           createdAt
           url
-          ...Reactions
+          ...IssueReactions
         }
       }
     }
