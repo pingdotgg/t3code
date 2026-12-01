@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  areNativeLayoutMetricsEqual,
   deriveBottomControlInsets,
   deriveContentSideInsets,
   deriveSharedTopBand,
@@ -205,5 +206,34 @@ describe("Duo workspace sizing", () => {
         auxiliaryPanePreferredVisible: false,
       }).contentPaneWidth,
     ).toBe(960);
+  });
+});
+
+describe("areNativeLayoutMetricsEqual", () => {
+  const folded: NativeLayoutMetrics = {
+    ...innerDisplay,
+    reservedRegions: [{ kind: "division", x: 456, y: 0, width: 48, height: 560 }],
+  };
+
+  it("compares nested safe areas and reserved regions by value", () => {
+    expect(
+      areNativeLayoutMetricsEqual(folded, {
+        ...folded,
+        safeArea: { ...folded.safeArea },
+        reservedRegions: [{ ...folded.reservedRegions[0]! }],
+      }),
+    ).toBe(true);
+    expect(
+      areNativeLayoutMetricsEqual(folded, {
+        ...folded,
+        safeArea: { ...folded.safeArea, right: 0 },
+      }),
+    ).toBe(false);
+    expect(
+      areNativeLayoutMetricsEqual(folded, {
+        ...folded,
+        reservedRegions: [{ ...folded.reservedRegions[0]!, x: 400 }],
+      }),
+    ).toBe(false);
   });
 });

@@ -20,7 +20,15 @@ import {
   type NativeStackNavigatorProps,
   type NativeStackTypeBag,
 } from "@react-navigation/native-stack";
-import { Fragment, use, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  Fragment,
+  use,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { withKnownPullRequestSummary } from "../../state/use-thread-pr";
 import {
   currentWorkspaceSelections,
@@ -47,7 +55,11 @@ import { setNativelyPoppingWorkspaceRoute } from "./workspace/workspace-detail-s
 import { useCollapsedSplitColumn } from "./useCollapsedSplitColumn";
 import { useDeviceType, useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 
-import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "./AdaptiveWorkspaceLayout";
+import {
+  useAdaptiveWorkspaceLayout,
+  useNativeInspectorWidth,
+  useWorkspacePaneState,
+} from "./AdaptiveWorkspaceLayout";
 import { WorkspacePaneDivider } from "./workspace-pane-divider";
 import { WorkspaceEmptyDetail } from "./WorkspaceEmptyDetail";
 import { NativeColumnContent as ColumnContent } from "../../native/NativeColumnContent.ios";
@@ -73,6 +85,7 @@ import {
   isPresentedRoute,
 } from "../../native/workspace-stack-projection";
 import {
+  NativeInspectorDragPreviewContext,
   NativePrimaryColumnContext,
   NativeWorkspaceInspectorContext,
   NativeWorkspaceModeContext,
@@ -220,13 +233,16 @@ function WorkspaceColumns(
     toggleAuxiliaryPane,
     startNewTask,
     openWorkspaceTab,
-    nativeInspectorWidth,
     setNativeInspectorWidth,
   } = useAdaptiveWorkspaceLayout();
+  const {
+    width: inspectorWidth,
+    minWidth: inspectorMinWidth,
+    maxWidth: inspectorMaxWidth,
+  } = useNativeInspectorWidth();
+  const dragPreview = use(NativeInspectorDragPreviewContext);
   const { panes, sidebarByOrientation } = useWorkspacePaneState();
   const deviceType = useDeviceType();
-  const inspectorWidth = nativeInspectorWidth;
-  const resizeStartWidth = useRef(inspectorWidth);
   const settingsDetailIn = (detail: readonly Route[]) =>
     layout.usesSplitView && detail[0] && isSettingsRoute(detail[0].name) ? detail[0] : undefined;
   // Split screens must remain mounted while UIKit animates a detached route away.
@@ -331,8 +347,34 @@ function WorkspaceColumns(
   };
 
   const primary = props.descriptors[props.primary.key];
-  if (!primary) return null;
   const primaryColumnWidth = nativeSidebarColumnWidth(layout);
+  const columnMetrics = useMemo(
+    () => ({
+      minimumPrimaryColumnWidth: layout.variant === "medium" ? primaryColumnWidth : 280,
+      maximumPrimaryColumnWidth:
+        layout.variant === "medium" ? primaryColumnWidth : Math.max(380, primaryColumnWidth),
+      preferredPrimaryColumnWidthOrFraction: primaryColumnWidth,
+      minimumSecondaryColumnWidth: INSPECTOR_MIN_MAIN_WIDTH,
+      // UIKit can retain its automatic width despite a new preference; constrain both edges.
+      minimumInspectorColumnWidth: inspectorWidth,
+      maximumInspectorColumnWidth: inspectorWidth,
+      preferredInspectorColumnWidthOrFraction: inspectorWidth,
+    }),
+    [inspectorWidth, layout.variant, primaryColumnWidth],
+  );
+  const dividerPreview = useMemo(
+    () =>
+      dragPreview
+        ? {
+            active: dragPreview.active,
+            width: dragPreview.width,
+            minWidth: inspectorMinWidth,
+            maxWidth: inspectorMaxWidth,
+          }
+        : undefined,
+    [dragPreview, inspectorMaxWidth, inspectorMinWidth],
+  );
+  if (!primary) return null;
   return (
     <Split.Host
       ref={hostRef}
@@ -381,17 +423,7 @@ function WorkspaceColumns(
       presentsWithGesture
       showInspector={inspector.visible}
       onInspectorHide={hideInspector}
-      columnMetrics={{
-        minimumPrimaryColumnWidth: layout.variant === "medium" ? primaryColumnWidth : 280,
-        maximumPrimaryColumnWidth:
-          layout.variant === "medium" ? primaryColumnWidth : Math.max(380, primaryColumnWidth),
-        preferredPrimaryColumnWidthOrFraction: primaryColumnWidth,
-        minimumSecondaryColumnWidth: INSPECTOR_MIN_MAIN_WIDTH,
-        // UIKit can retain its automatic width despite a new preference; constrain both edges.
-        minimumInspectorColumnWidth: inspectorWidth,
-        maximumInspectorColumnWidth: inspectorWidth,
-        preferredInspectorColumnWidthOrFraction: inspectorWidth,
-      }}
+      columnMetrics={columnMetrics}
     >
       <Split.Column>
         <Stack.Host>
@@ -467,12 +499,8 @@ function WorkspaceColumns(
                       accessibilityLabel={gt("Resize inspector")}
                       currentWidth={inspectorWidth}
                       resizeDirection={-1}
-                      onResizeStart={() => {
-                        resizeStartWidth.current = inspectorWidth;
-                      }}
-                      onResizeBy={(delta) =>
-                        setNativeInspectorWidth(resizeStartWidth.current + delta)
-                      }
+                      preview={dividerPreview}
+                      onResizeCommit={setNativeInspectorWidth}
                     />
                   </View>
                 </View>

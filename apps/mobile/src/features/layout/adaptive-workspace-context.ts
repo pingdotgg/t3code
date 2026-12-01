@@ -38,10 +38,9 @@ export interface AdaptiveWorkspaceActions {
   readonly setNativeInspectorWidth: (width: number) => void;
 }
 
-/** Changes only with the window (size, fold, hinge), never with a pane toggle or the keyboard. */
+/** Changes only with the window (size, fold, hinge), never with a pane toggle, a resize or the keyboard. */
 interface AdaptiveWorkspaceLayoutValue extends AdaptiveWorkspaceActions {
   readonly layout: Layout;
-  readonly nativeInspectorWidth: number;
   /** Android split: the width a workspace page (Usage) opens at; null without columns. */
   readonly workspacePageWidth?: number | null;
 }
@@ -86,8 +85,18 @@ export const AdaptiveWorkspaceContext = createContext<AdaptiveWorkspaceLayoutVal
   setPrimarySidebarVisible: () => undefined,
   openWorkspaceTab: () => undefined,
   setAuxiliaryPaneWidth: () => undefined,
-  nativeInspectorWidth: 0,
   setNativeInspectorWidth: () => undefined,
+});
+interface NativeInspectorWidthValue {
+  readonly width: number;
+  readonly minWidth: number;
+  readonly maxWidth: number;
+}
+/** Kept out of the layout context, which most workspace screens read, so a resize skips them. */
+export const NativeInspectorWidthContext = createContext<NativeInspectorWidthValue>({
+  width: 0,
+  minWidth: 0,
+  maxWidth: 0,
 });
 export const WorkspacePaneStateContext = createContext<WorkspacePaneStateValue>({
   panes: compactPanes,
@@ -105,4 +114,8 @@ export function useAdaptiveWorkspaceLayout(): AdaptiveWorkspaceLayoutValue {
 /** Which panes show, and the keyboard's hold on them. Re-renders on every pane toggle. */
 export function useWorkspacePaneState(): WorkspacePaneStateValue {
   return use(WorkspacePaneStateContext);
+}
+
+export function useNativeInspectorWidth(): NativeInspectorWidthValue {
+  return use(NativeInspectorWidthContext);
 }

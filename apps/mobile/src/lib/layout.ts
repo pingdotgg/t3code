@@ -273,17 +273,29 @@ export function deriveWorkspacePaneLayout(input: {
  * UIKit drops the inspector column, and refuses to show it again, once the page beside it would
  * fall under its minimum inside the safe area (the Duo's system bar takes width from the window).
  */
+export function nativeInspectorWidthBounds(input: {
+  readonly viewportWidth: number;
+  readonly horizontalSafeArea: number;
+}) {
+  const { viewportWidth } = input;
+  const minWidth = 260;
+  const maxWidth = Math.max(
+    minWidth,
+    Math.min(
+      viewportWidth * 0.6,
+      viewportWidth - input.horizontalSafeArea - INSPECTOR_MIN_MAIN_WIDTH,
+    ),
+  );
+  return { minWidth, maxWidth };
+}
+
 export function nativeInspectorColumnWidth(input: {
   readonly viewportWidth: number;
   readonly horizontalSafeArea: number;
   readonly fraction: number;
 }) {
-  const { viewportWidth } = input;
-  const maxWidth = Math.min(
-    viewportWidth * 0.6,
-    viewportWidth - input.horizontalSafeArea - INSPECTOR_MIN_MAIN_WIDTH,
-  );
-  return Math.max(260, Math.min(maxWidth, viewportWidth * input.fraction));
+  const { minWidth, maxWidth } = nativeInspectorWidthBounds(input);
+  return Math.max(minWidth, Math.min(maxWidth, input.viewportWidth * input.fraction));
 }
 
 export function deriveFileInspectorPaneLayout(input: {
