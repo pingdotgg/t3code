@@ -3295,7 +3295,7 @@ export const make = Effect.gen(function* () {
       return yield* opened.pipe(
         notOpenedAfter({
           cwd: input.cwd,
-          branch: status.branch,
+          branch: push?.status === "pushed" && push.branch ? push.branch : status.branch,
           push:
             push?.status === "pushed" ? "pushed" : push === null ? "not_needed" : "already_pushed",
           pushedTo: push?.status === "pushed" ? push.upstreamBranch : undefined,
