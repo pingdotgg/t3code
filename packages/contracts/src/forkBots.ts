@@ -35,6 +35,25 @@ export const ForkBotsListResult = Schema.Struct({
 });
 export type ForkBotsListResult = typeof ForkBotsListResult.Type;
 
+/** How many inbox messages a bot thread holds, and how long each may be. */
+export const FORK_BOT_INBOX_MAX_MESSAGES = 20;
+export const FORK_BOT_INBOX_MESSAGE_MAX_LENGTH = 8_000;
+
+/** A message left for a bot thread's next run, as sent; the server stamps `sentAt`. */
+export const ForkBotInboxAdd = Schema.Struct({
+  messageId: TrimmedNonEmptyString,
+  text: Schema.String,
+  /** The thread that left it. */
+  senderThreadId: Schema.optional(TrimmedNonEmptyString),
+});
+
+/** A message waiting in a bot thread for its next run, sent without starting one. */
+export const ForkBotInboxMessage = Schema.Struct({
+  ...ForkBotInboxAdd.fields,
+  sentAt: IsoDateTime,
+});
+export type ForkBotInboxMessage = typeof ForkBotInboxMessage.Type;
+
 /** The longest status line a bot keeps; the server cuts a longer one. */
 const FORK_BOT_STATUS_MAX_LENGTH = 80;
 
@@ -42,9 +61,11 @@ const FORK_BOT_STATUS_MAX_LENGTH = 80;
 export const ForkBotReport = Schema.Struct({
   /** Open questions or decisions waiting on the user. */
   asks: NonNegativeInt,
+  /** Messages and acts only the user can do, such as replies and important letters; not asks. */
+  owed: Schema.optional(NonNegativeInt),
   /** One line, at most `FORK_BOT_STATUS_MAX_LENGTH` characters. */
   status: Schema.String,
-  /** Something is due within 48 hours. */
+  /** An ask or owed item is due within 48 hours. */
   due: Schema.Boolean,
   reportedAt: IsoDateTime,
 });
@@ -52,12 +73,13 @@ export type ForkBotReport = typeof ForkBotReport.Type;
 
 /** A bot's report as stored: the status flattened to one line and cut to fit. */
 export function forkBotReport(
-  input: Pick<ForkBotReport, "asks" | "status" | "due">,
+  input: Pick<ForkBotReport, "asks" | "owed" | "status" | "due">,
   now: DateTime.Utc,
 ): ForkBotReport {
   const line = Array.from(input.status.replace(/\s+/g, " ").trim());
   return {
     asks: input.asks,
+    ...(input.owed ? { owed: input.owed } : {}),
     status:
       line.length > FORK_BOT_STATUS_MAX_LENGTH
         ? `${line
@@ -68,4 +90,22 @@ export function forkBotReport(
     due: input.due,
     reportedAt: DateTime.formatIso(now),
   };
+}
+
+/** The inbox after one `thread.bot.inbox` command: delivered messages out, a new one in once. */
+export function forkBotInbox(
+  inbox: ReadonlyArray<ForkBotInboxMessage> | undefined,
+  change: {
+    readonly add?: typeof ForkBotInboxAdd.Type | undefined;
+    readonly delivered?: ReadonlyArray<string> | undefined;
+  },
+  now: DateTime.Utc,
+): ReadonlyArray<ForkBotInboxMessage> {
+  const delivered = new Set(change.delivered);
+  const kept = (inbox ?? []).filter((message) => !delivered.has(message.messageId));
+  const { add } = change;
+  if (add === undefined || kept.some((message) => message.messageId === add.messageId)) {
+    return kept;
+  }
+  return [...kept, { ...add, sentAt: DateTime.formatIso(now) }];
 }

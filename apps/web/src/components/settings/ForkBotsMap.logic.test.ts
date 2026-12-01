@@ -126,6 +126,7 @@ it("shows what the bot reported: its asks, whether one is due, and its status li
   );
   expect(map.nodes.get("cfo")).toMatchObject({
     count: 5,
+    owed: 0,
     due: true,
     status: "Chase tie-out off by $212",
   });

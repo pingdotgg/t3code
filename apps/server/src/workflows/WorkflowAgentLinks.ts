@@ -210,6 +210,12 @@ export const make = Effect.gen(function* () {
         ...outputSchema,
         clientRequestId: requestId,
       });
+      // fork: bots. A queued send always names its run; only an inbox send has none.
+      if (sent.runId === undefined) {
+        return yield* new WorkflowAgentError({
+          reason: `${environment} queued the message to ${sent.threadId} without naming its turn.`,
+        });
+      }
       return { threadId: sent.threadId, turnId: sent.runId, environment };
     }
     if (input.project === undefined) {

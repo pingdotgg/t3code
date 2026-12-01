@@ -10,7 +10,10 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   type BotThread,
   botAsks,
+  botAsksDue,
   botNotice,
+  botOwed,
+  botRowOwed,
   resolveBotsSection,
   botRowAsks,
   botRowState,
@@ -133,6 +136,31 @@ describe("botRowState", () => {
     expect(botRowState(bot("S", { settledOverride: "settled", latestRun: failedRun }))).toBe(
       "quiet",
     );
+  });
+});
+
+describe("owed", () => {
+  const owing = bot("Inbox Watch", { botReport: { ...report(0, true), owed: 5 } });
+
+  it("asks for the user with only owed items, and shows them apart from asks", () => {
+    expect(botRowState(owing)).toBe("asks");
+    expect(botRowAsks("asks", owing)).toBe(0);
+    expect(botRowOwed("asks", owing)).toBe(5);
+    expect(botAsksDue(owing)).toBe(true);
+  });
+
+  it("shows nothing owed while another state holds the row, or once settled", () => {
+    expect(botRowOwed("working", owing)).toBe(0);
+    expect(botOwed({ ...owing, settledOverride: "settled" })).toBe(0);
+  });
+
+  it("sums a collapsed group's owed apart from its asks", () => {
+    const section = resolveBotsSection([owing, bot("Bookings", { botReport: report(2) })], {
+      ...closed,
+      grouping: () => ({ group: "Ops" }),
+    });
+    const header = section.entries.find((entry) => entry.kind === "group-header");
+    expect(header).toMatchObject({ group: { asks: 2, owed: 5, due: true } });
   });
 });
 

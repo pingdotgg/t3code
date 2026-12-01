@@ -146,6 +146,7 @@ import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlTo
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import { forkBotInboxSend } from "./forkBotInbox.ts"; // fork: bots
 
 // Return recoverable handles before common MCP client timeouts expire.
 const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
@@ -3837,6 +3838,17 @@ const make = Effect.gen(function* () {
         requestKey: key,
         operation: "thread-send",
       });
+      // fork: bots
+      if (mode === "inbox") {
+        return yield* forkBotInboxSend(threadManagement, {
+          target: target.thread,
+          senderThreadId: parent?.thread.id,
+          commandId: stableCommandId({ scope, requestKey: key, operation: "thread-send" }),
+          messageId,
+          text: input.message,
+          link: threadLinkFor(scope, input.threadId, target.thread.title),
+        });
+      }
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,

@@ -52,7 +52,7 @@ import { AuthClientMetadataDeviceType, AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
-import { ForkBotId, ForkBotReport } from "./forkBots.ts"; // fork: bots
+import { ForkBotId, ForkBotInboxAdd, ForkBotInboxMessage, ForkBotReport } from "./forkBots.ts"; // fork: bots
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
 import {
@@ -603,6 +603,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   toolOverrides: Schema.optional(ThreadToolOverrides),
   botId: Schema.optional(Schema.NullOr(Schema.String)), // fork: bots
   botReport: Schema.optional(Schema.NullOr(ForkBotReport)), // fork: bots
+  botInbox: Schema.optional(Schema.Array(ForkBotInboxMessage)), // fork: bots
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtc).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
@@ -3597,8 +3598,17 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     asks: NonNegativeInt,
+    owed: Schema.optional(NonNegativeInt),
     status: Schema.String,
     due: Schema.Boolean,
+  }),
+  // fork: bots. Leaves a message for the bot's next run, and drops the ones a run took.
+  Schema.Struct({
+    type: Schema.Literal("thread.bot.inbox"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    add: Schema.optional(ForkBotInboxAdd),
+    delivered: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   }),
   Schema.Struct({
     /** Replaces the thread's tool switches; the next turn starts a session with them. */

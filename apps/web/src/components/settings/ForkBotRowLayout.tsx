@@ -12,6 +12,7 @@ import { SidebarThreadRow } from "../sidebar/SidebarThreadRow";
 import {
   FORK_BOT_DEFAULT_STORED_LAYOUT,
   FORK_BOT_ROW_ITEMS,
+  forkBotStoredLayout,
   type SidebarRowItemId,
   type SidebarRowLayout,
   isDefaultSidebarRowLayout,
@@ -51,7 +52,7 @@ const botItemLabel = (id: SidebarRowItemId) =>
 export function ForkBotRowLayoutRow() {
   const gt = useGT();
   const setting = useSearchableSetting();
-  const stored = useClientSettings((settings) => settings.forkBotRowLayoutV2);
+  const stored = forkBotStoredLayout(useClientSettings((settings) => settings.forkBotRowLayoutV2));
   const isDefault = isDefaultSidebarRowLayout(
     resolveSidebarRowLayout(stored, FORK_BOT_DEFAULT_STORED_LAYOUT),
     FORK_BOT_DEFAULT_STORED_LAYOUT,
