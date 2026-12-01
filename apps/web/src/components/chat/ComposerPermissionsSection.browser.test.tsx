@@ -287,6 +287,6 @@ it("closes the nested Permissions menu when composer.effort moves focus to effor
   markOpenToEffort(triggerElement);
   triggerElement.click();
 
-  await expect.element(page.getByRole("radio", { name: "Medium" })).toHaveFocus();
   await expect.element(fullAccess).not.toBeInTheDocument();
+  await expect.element(page.getByRole("radio", { name: "Medium" })).toHaveFocus();
 });
