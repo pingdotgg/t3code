@@ -4586,13 +4586,22 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           event("session.execution.started", { sessionID: CHILD }),
           kind === "form" ? event("form.created", { form }) : event("permission.asked", permission),
         ]);
-        const requested = yield* requestOf(runtime).pipe(Effect.forkScoped);
+        const requested = yield* runtime.events.pipe(
+          Stream.filter((event) => event.type === "runtime_request.updated"),
+          Stream.runHead,
+          Effect.map(Option.getOrUndefined),
+          Effect.forkScoped,
+        );
         yield* runtime.startTurn(withLineage(thread));
-        const request = yield* Fiber.join(requested);
+        const requestEvent = yield* Fiber.join(requested);
+        assert(requestEvent?.type === "runtime_request.updated");
         assert.equal(
-          request?.nativeRequestRef?.nativeId,
+          requestEvent.runtimeRequest.nativeRequestRef?.nativeId,
           kind === "form" ? form.id : permission.id,
         );
+        // The subagent's own pane is read-only, and no run is left to carry the request.
+        assert.equal(requestEvent.threadId, threadId);
+        assert.equal(requestEvent.runtimeRequest.providerTurnId, null);
       }),
   );
 

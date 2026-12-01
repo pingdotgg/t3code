@@ -1047,13 +1047,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const background = callsAbove(sessionId).findLast((call) => call.background);
       if (background !== undefined) {
         if (isOrchestrationV2WorkActive(background.status)) {
-          return { state, turn: background.turn };
+          return { state, turn: background.turn, detached: false };
         }
-        // A finished background child can start turns of its own (a shell's end note); they hold its requests.
-        const child = background.child;
-        return child?.active === undefined ? undefined : { state: child, turn: child.active };
+        // A finished background child can start turns of its own (a shell's end note). No run owns
+        // them, so its requests go to the parent thread outside any run.
+        return background.child?.active === undefined
+          ? undefined
+          : { state, turn: background.turn, detached: true };
       }
-      return state.active === undefined ? undefined : { state, turn: state.active };
+      return state.active === undefined
+        ? undefined
+        : { state, turn: state.active, detached: false };
     };
 
     const shellInfo = new Map<string, Shell.Info>();
@@ -2107,7 +2111,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               state.sessionScopedBackground = true;
               delete state.publishedBackgroundWork;
             }
-            const target = requestTurn(owner.sessionId);
+            const request = requestTurn(owner.sessionId);
+            const target = request?.detached === false ? request : undefined;
             shells.set(info.id, {
               state: owner,
               ...(target === undefined
@@ -2719,6 +2724,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (target === undefined) return;
       const { state, turn } = target;
       if ([...pending.values()].some((entry) => entry.native.id === native.id)) return;
+      const providerTurnId = target.detached ? null : turn.providerTurn.id;
+      const runId = target.detached ? null : turn.input.runId;
       const now = yield* DateTime.now;
       const requestId = yield* idAllocator.allocate.runtimeRequest({
         driver,
@@ -2729,7 +2736,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const request: OrchestrationV2RuntimeRequest = {
         id: requestId,
         nodeId,
-        providerTurnId: turn.providerTurn.id,
+        providerTurnId,
         nativeRequestRef: ref(native.id),
         kind: body.type === "approval_request" ? body.requestKind : "user_input",
         status: "pending",
@@ -2740,14 +2747,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const node: OrchestrationV2ExecutionNode = {
         id: nodeId,
         threadId: turn.input.threadId,
-        runId: turn.input.runId,
+        runId,
         parentNodeId: turn.input.rootNodeId,
         rootNodeId: turn.input.rootNodeId,
         kind: body.type,
         status: "waiting",
         countsForRun: false,
         providerThreadId: state.providerThread.id,
-        providerTurnId: turn.providerTurn.id,
+        providerTurnId,
         nativeItemRef: ref(native.id),
         runtimeRequestId: requestId,
         checkpointScopeId: null,
@@ -2757,10 +2764,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const base = {
         id: idAllocator.derive.approvalTurnItem({ requestId }),
         threadId: turn.input.threadId,
-        runId: turn.input.runId,
+        runId,
         nodeId,
         providerThreadId: state.providerThread.id,
-        providerTurnId: turn.providerTurn.id,
+        providerTurnId,
         nativeItemRef: ref(native.id),
         parentItemId: null,
         ordinal: ordinalOf(turn, native.id),
