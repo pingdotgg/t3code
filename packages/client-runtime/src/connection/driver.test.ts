@@ -5,6 +5,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -45,7 +46,7 @@ const described = (prepared: PreparedConnection) => ({
 
 /** Connects one route whose host refuses upgrade headers and takes tickets. */
 const connectBehindHeaderStrippingHost = Effect.fn("TestDriver.connectBehindHeaderStrippingHost")(
-  function* (tokens: ReadonlyArray<string>) {
+  function* (tokens: ReadonlyArray<string>, ticketFailure?: ConnectionTransientError) {
     const refusing = new Set<string>();
     const opened: Array<PreparedConnection> = [];
     const driver = yield* ConnectionDriver.make.pipe(
@@ -53,19 +54,24 @@ const connectBehindHeaderStrippingHost = Effect.fn("TestDriver.connectBehindHead
         Layer.mergeAll(
           Layer.mock(ConnectionResolver.ConnectionResolver)({
             prepareConnect: (entry) =>
-              Effect.sync(() => {
+              Effect.suspend(() => {
+                if (refusing.has(HOST) && ticketFailure !== undefined) {
+                  return Effect.fail(ticketFailure);
+                }
                 const token = tokens[Math.min(opened.length, tokens.length - 1)]!;
-                return described({
-                  environmentId: entry.target.environmentId,
-                  label: entry.target.label,
-                  httpBaseUrl: HOST,
-                  socketUrl: "wss://host.example.test/ws",
-                  ...(refusing.has(HOST)
-                    ? {}
-                    : { socketHeaders: { authorization: `Bearer ${token}` } }),
-                  httpAuthorization: { _tag: "Bearer", token },
-                  target: entry.target,
-                });
+                return Effect.succeed(
+                  described({
+                    environmentId: entry.target.environmentId,
+                    label: entry.target.label,
+                    httpBaseUrl: HOST,
+                    socketUrl: "wss://host.example.test/ws",
+                    ...(refusing.has(HOST)
+                      ? {}
+                      : { socketHeaders: { authorization: `Bearer ${token}` } }),
+                    httpAuthorization: { _tag: "Bearer", token },
+                    target: entry.target,
+                  }),
+                );
               }),
           }),
           Layer.mock(RpcSession.RpcSessionFactory)({
@@ -98,13 +104,13 @@ const connectBehindHeaderStrippingHost = Effect.fn("TestDriver.connectBehindHead
         ),
       ),
     );
-    const lease = yield* driver
+    const attempt = yield* driver
       .connect(
         { target: sshTarget("only"), profile: Option.none(), enabled: true },
         () => Effect.void,
       )
-      .pipe(Effect.scoped);
-    return { lease, opened, refusing };
+      .pipe(Effect.scoped, Effect.result);
+    return { attempt, opened, refusing };
   },
 );
 
@@ -221,7 +227,8 @@ describe("ConnectionDriver", () => {
 
   it.effect("retries a refused header upgrade with a ticket and keeps tickets for that host", () =>
     Effect.gen(function* () {
-      const { lease, opened, refusing } = yield* connectBehindHeaderStrippingHost(["token"]);
+      const { attempt, opened, refusing } = yield* connectBehindHeaderStrippingHost(["token"]);
+      const lease = Result.getOrThrow(attempt);
 
       expect(opened.map((prepared) => prepared.socketHeaders !== undefined)).toEqual([true, false]);
       expect(lease.prepared.socketHeaders).toBeUndefined();
@@ -231,9 +238,25 @@ describe("ConnectionDriver", () => {
 
   it.effect("goes back to header upgrades when the ticket retry renewed the credential", () =>
     Effect.gen(function* () {
-      const { lease, refusing } = yield* connectBehindHeaderStrippingHost(["revoked", "renewed"]);
+      const { attempt, refusing } = yield* connectBehindHeaderStrippingHost(["revoked", "renewed"]);
 
-      expect(lease.prepared.httpAuthorization).toEqual({ _tag: "Bearer", token: "renewed" });
+      expect(Result.getOrThrow(attempt).prepared.httpAuthorization).toEqual({
+        _tag: "Bearer",
+        token: "renewed",
+      });
+      expect(refusing.size).toBe(0);
+    }),
+  );
+
+  it.effect("goes back to header upgrades when the ticket retry fails", () =>
+    Effect.gen(function* () {
+      const unreachable = new ConnectionTransientError({
+        reason: "network",
+        detail: "The ticket request did not reach the host.",
+      });
+      const { attempt, refusing } = yield* connectBehindHeaderStrippingHost(["token"], unreachable);
+
+      expect(Result.isFailure(attempt) ? attempt.failure : undefined).toBe(unreachable);
       expect(refusing.size).toBe(0);
     }),
   );

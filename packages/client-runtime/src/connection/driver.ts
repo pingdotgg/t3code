@@ -308,14 +308,17 @@ export const make = Effect.gen(function* () {
         if (Result.isFailure(opened) && isUpgradeRefusal(prepared, opened.failure)) {
           const refused = prepared;
           yield* remote.setUpgradeHeadersRefused(refused.httpBaseUrl, true);
-          ({ prepared, opened } = yield* openRoute(route));
           // Only the same credential accepted by ticket shows the headers were the problem.
-          if (
-            Result.isFailure(opened) ||
-            socketCredential(prepared) !== socketCredential(refused)
-          ) {
-            yield* remote.setUpgradeHeadersRefused(refused.httpBaseUrl, false);
-          }
+          // A retry that fails or is interrupted shows nothing, so headers stay on.
+          ({ prepared, opened } = yield* openRoute(route).pipe(
+            Effect.onExit((exit) =>
+              Exit.isSuccess(exit) &&
+              Result.isSuccess(exit.value.opened) &&
+              socketCredential(exit.value.prepared) === socketCredential(refused)
+                ? Effect.void
+                : remote.setUpgradeHeadersRefused(refused.httpBaseUrl, false),
+            ),
+          ));
         }
         if (Result.isFailure(opened)) return yield* opened.failure;
         const connection: RouteConnection = opened.success;
