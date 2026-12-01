@@ -521,7 +521,7 @@ function AssistantForkButton(props: {
             sourceThreadId: props.projectedItem.sourceThreadId,
             targetThreadId,
             runId,
-            title: `${props.sourceTitle} fork`,
+            title: gt("{title} fork", { title: props.sourceTitle }),
             creationSource: "mobile",
           },
         })
