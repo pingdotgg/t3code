@@ -593,7 +593,7 @@ const restoredPullRequestDetailAtom = Atom.family((key: string) =>
 export function useSharedPullRequestSummary(
   environmentId: EnvironmentId | null,
   reference: PullRequestRef | null,
-  restoreDetail = false,
+  options: { readonly restoreDetail?: boolean; readonly storedHost?: string | undefined } = {},
 ): PullRequestSummary | null {
   const key =
     environmentId === null || reference === null
@@ -602,17 +602,21 @@ export function useSharedPullRequestSummary(
   // Selected, so a reread that changes no field leaves its readers alone.
   const observed = useAtomValue(pullRequestObservationsAtom(key), observedPullRequestSummary);
   const edits = useAtomValue(pullRequestPendingEditsFor(environmentId, reference));
+  const storedReference =
+    reference !== null && reference.host === undefined && options.storedHost !== undefined
+      ? { ...reference, host: options.storedHost }
+      : reference;
   const saved = useAtomValue(
     savedPullRequestSummaryAtom(
-      environmentId === null || reference === null
+      environmentId === null || storedReference === null
         ? ""
-        : savedPullRequestKey(environmentId, reference),
+        : savedPullRequestKey(environmentId, storedReference),
     ),
   );
   const cached = useAtomValue(
     restoredPullRequestDetailAtom(
-      restoreDetail && environmentId !== null && reference !== null
-        ? JSON.stringify([environmentId, reference])
+      options.restoreDetail && environmentId !== null && storedReference !== null
+        ? JSON.stringify([environmentId, storedReference])
         : "",
     ),
   );

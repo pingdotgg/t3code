@@ -1,6 +1,7 @@
 import { msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { m, type MessageResolver } from "../i18n/messages";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   threadRuntimeIsActive,
@@ -881,10 +882,17 @@ function PullRequestSurfaceIcon({
     },
     capabilities === undefined ? undefined : project?.repositoryIdentity,
   );
+  const identity = project?.repositoryIdentity;
+  // Legacy targets can query through the checkout while their saved links carry a host.
+  const storedHost =
+    reference.host ??
+    (capabilities !== undefined && identity?.provider
+      ? sourceControlClients.changeRequestHost(identity, identity.provider)
+      : undefined);
   const linkedSnapshot = resolvePullRequestTabLink(
     threads,
     resolvedEnvironmentId,
-    reference.host ?? null,
+    storedHost ?? null,
     reference,
   )?.snapshot;
   useEnvironmentQuery(
@@ -898,7 +906,7 @@ function PullRequestSurfaceIcon({
   const summary = useSharedPullRequestSummary(
     resolvedEnvironmentId,
     capabilities === undefined ? null : reference,
-    true,
+    { restoreDetail: true, storedHost },
   );
   const status = summary ?? seed ?? null;
   if (status === null) {

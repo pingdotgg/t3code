@@ -128,7 +128,9 @@ function LinkRowImpl({
     projectId === null
       ? null
       : { projectId, host: link.host, repository: link.repository, number: link.number };
-  const summary = useSharedPullRequestSummary(threadRef.environmentId, reference, true);
+  const summary = useSharedPullRequestSummary(threadRef.environmentId, reference, {
+    restoreDetail: true,
+  });
   const status = summary ?? snapshot;
   const isDraft = status?.isDraft ?? snapshot?.isDraft ?? false;
   const open = status === null || status.state === "open";
