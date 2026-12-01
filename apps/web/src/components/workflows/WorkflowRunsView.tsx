@@ -8,6 +8,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { isElectron } from "../../env";
+import { observeResize } from "../../lib/observeResize";
 import { isTerminalFocused } from "../../lib/terminalFocus";
 import {
   selectThreadRightPanelState,
@@ -71,6 +72,8 @@ const EVERY_WORKFLOW = "";
 // Never a kind: the questions of no kind are filtered by the empty kind.
 const EVERY_KIND = "*";
 const QUESTION_KIND_KEY = "t3code:workflows:question-kind";
+// At this width the run panel's inline sizing can leave 360px for the list.
+const RUN_LIST_AND_PANEL_MIN_WIDTH = 720;
 const TABS: ReadonlyArray<{ readonly value: WorkflowListTab; readonly label: string }> = [
   {
     value: "needs-you",
@@ -120,7 +123,7 @@ export function WorkflowRunsView({
 }: {
   readonly environmentId: EnvironmentId;
   readonly selectedRunId: string | null;
-  /** Something is open beside the run, so the list makes room below `xl`. */
+  /** Something is open beside the run, so the list may need to make room. */
   readonly paneOpen: boolean;
   /** What shows beside the run, so what opened it can say so. */
   readonly shownTab: WorkflowPaneTab | null;
@@ -137,8 +140,15 @@ export function WorkflowRunsView({
   const m = useMessages();
   const [showSkipped, setShowSkipped] = useState(false);
   const wide = useMediaQuery("md");
-  // Mirrors the list's own breakpoints below: where it shows, the run sits beside it.
-  const listBeside = useMediaQuery(paneOpen ? "xl" : "md");
+  const extraWide = useMediaQuery("xl");
+  const [hasRoomBesideReference, setHasRoomBesideReference] = useState(false);
+  const observeRunsRow = (row: HTMLDivElement) => {
+    const measure = () =>
+      setHasRoomBesideReference(row.clientWidth >= RUN_LIST_AND_PANEL_MIN_WIDTH);
+    measure();
+    return observeResize(row, measure);
+  };
+  const listBeside = paneOpen ? extraWide && hasRoomBesideReference : wide;
   const panelOpen = useRightPanelStore(
     (state) => selectThreadRightPanelState(state.byThreadKey, WORKFLOWS_PANEL_REF).isOpen,
   );
@@ -319,18 +329,16 @@ export function WorkflowRunsView({
     onSelect((row === undefined ? null : askingKind([row], kind)?.run.runId) ?? runId);
   };
   const currentRunId = listedFor(shown);
+  const showList =
+    listBeside || !panelOpen || (selectedRunId === null && (!paneOpen || shown === null));
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {problemAlert}
-      <div className="flex min-h-0 min-w-0 flex-1">
-        {/* Below md there is room for one of the two: the list, or the run picked from it. */}
-        <div
-          className={cn(
-            "min-h-0 min-w-0 flex-1 flex-col",
-            selectedRunId === null || !panelOpen ? "flex" : "hidden",
-            paneOpen ? "xl:flex" : "md:flex",
-          )}
-        >
+      <div
+        ref={paneOpen && extraWide ? observeRunsRow : undefined}
+        className="flex min-h-0 min-w-0 flex-1"
+      >
+        <div className={cn("min-h-0 min-w-0 flex-1 flex-col", showList ? "flex" : "hidden")}>
           <div className="space-y-2 p-2 pb-1">
             <ToggleGroup
               aria-label={gt("Which runs")}
@@ -475,7 +483,7 @@ export function WorkflowRunsView({
             environmentId={environmentId}
             runId={shown?.run.runId ?? selectedRunId ?? ""}
             title={shown?.run.title ?? gt("Workflow run")}
-            mode={selectedRunId === null || listBeside ? "inline" : "embedded"}
+            mode={listBeside || (!paneOpen && selectedRunId === null) ? "inline" : "embedded"}
             named={selectedRunId !== null}
             onClose={() => onSelect(null)}
           >
