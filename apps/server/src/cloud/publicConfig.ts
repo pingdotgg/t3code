@@ -218,8 +218,58 @@ export function makeCloudCliOAuthConfig({
 
 export const cloudCliOAuthConfig = makeCloudCliOAuthConfig();
 
-export const hasCloudPublicConfig = Boolean(
-  (normalizeSecureRelayUrl(process.env.T3CODE_RELAY_URL ?? "") ?? buildTimeRelayUrl) &&
-  (process.env.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() || buildTimeClerkPublishableKey) &&
-  (process.env.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID?.trim() || buildTimeClerkCliOAuthClientId),
-);
+export function isSelfHostedRelayEnabled(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): boolean {
+  const raw = env.T3CODE_SELF_HOSTED_RELAY?.trim().toLowerCase();
+  return raw === "1" || raw === "true";
+}
+
+export function resolveConnectEndpointUrl(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string | null {
+  return normalizeConnectEndpointUrl(env.T3CODE_CONNECT_ENDPOINT_URL);
+}
+
+export function normalizeConnectEndpointUrl(value: string | undefined): string | null {
+  const raw = value?.trim();
+  if (!raw) return null;
+  try {
+    const url = new URL(raw);
+    if (
+      (url.protocol !== "http:" && url.protocol !== "https:") ||
+      url.username.length > 0 ||
+      url.password.length > 0 ||
+      url.search.length > 0 ||
+      url.hash.length > 0 ||
+      !/^\/+$/u.test(url.pathname)
+    ) {
+      return null;
+    }
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
+export const connectEndpointUrlRawConfig = Config.NonEmptyString(
+  "T3CODE_CONNECT_ENDPOINT_URL",
+).pipe(Config.withDefault(""));
+
+export function computeHasCloudPublicConfig(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): boolean {
+  const relayUrl = normalizeSecureRelayUrl(env.T3CODE_RELAY_URL ?? "") ?? buildTimeRelayUrl;
+  if (!relayUrl) {
+    return false;
+  }
+  if (isSelfHostedRelayEnabled(env)) {
+    return true;
+  }
+  return Boolean(
+    (env.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() || buildTimeClerkPublishableKey) &&
+    (env.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID?.trim() || buildTimeClerkCliOAuthClientId),
+  );
+}
+
+export const hasCloudPublicConfig = computeHasCloudPublicConfig();

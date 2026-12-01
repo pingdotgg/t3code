@@ -4,9 +4,11 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
 import {
+  computeHasCloudPublicConfig,
   hostedAppUrlConfig,
   makeCloudCliOAuthConfig,
   makeRelayUrlConfig,
+  resolveConnectEndpointUrl,
   resolveRelayClientTracingConfig,
 } from "./publicConfig.ts";
 
@@ -77,6 +79,44 @@ it("product opt-out disables relay tracing with either built-in or runtime crede
       },
       fallback,
     ),
+    null,
+  );
+});
+
+it("allows self-hosted relay cloud config without Clerk credentials when T3CODE_SELF_HOSTED_RELAY=1", () => {
+  assert.equal(
+    computeHasCloudPublicConfig({
+      T3CODE_RELAY_URL: "http://192.168.1.50:8787",
+      T3CODE_SELF_HOSTED_RELAY: "1",
+    }),
+    true,
+  );
+  assert.equal(
+    computeHasCloudPublicConfig({
+      T3CODE_RELAY_URL: "http://192.168.1.50:8787",
+    }),
+    false,
+  );
+  assert.equal(
+    computeHasCloudPublicConfig({
+      T3CODE_RELAY_URL: "http://public.example.com",
+      T3CODE_SELF_HOSTED_RELAY: "1",
+    }),
+    false,
+  );
+});
+
+it("resolves T3CODE_CONNECT_ENDPOINT_URL direct LAN/VPN origin", () => {
+  assert.equal(
+    resolveConnectEndpointUrl({ T3CODE_CONNECT_ENDPOINT_URL: "http://192.168.1.10:3773/" }),
+    "http://192.168.1.10:3773",
+  );
+  assert.equal(
+    resolveConnectEndpointUrl({ T3CODE_CONNECT_ENDPOINT_URL: "https://devbox.ts.net:3773" }),
+    "https://devbox.ts.net:3773",
+  );
+  assert.equal(
+    resolveConnectEndpointUrl({ T3CODE_CONNECT_ENDPOINT_URL: "http://192.168.1.10:3773/path" }),
     null,
   );
 });

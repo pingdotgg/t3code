@@ -1,5 +1,6 @@
 import { T } from "gt-react";
 import { cn } from "~/lib/utils";
+import { resolveRiparianInstallCommands } from "~/riparian/riparianConfig";
 
 import { CommandBlock } from "./CommandBlock";
 
@@ -14,16 +15,17 @@ export function InstallT3Commands({
   readonly command: string;
   readonly className?: string;
 }) {
+  const resolved = resolveRiparianInstallCommands(command);
   return (
     <div className={cn("space-y-2", className)}>
       <p className="text-xs text-muted-foreground">macOS, Linux</p>
-      <CommandBlock command="curl -fsSL https://t3.codes/install.sh | sh" />
+      <CommandBlock command={resolved.unixInstall} />
       <p className="text-xs text-muted-foreground">Windows (PowerShell)</p>
-      <CommandBlock command="irm https://t3.codes/install.ps1 | iex" />
+      <CommandBlock command={resolved.windowsInstall} />
       <p className="text-xs text-muted-foreground">
         <T>Then</T>
       </p>
-      <CommandBlock command={command} />
+      <CommandBlock command={resolved.command} />
       <p className="text-xs text-muted-foreground">
         <T>
           Skip the install if you already have <code className="font-mono">t3</code>. If{" "}
