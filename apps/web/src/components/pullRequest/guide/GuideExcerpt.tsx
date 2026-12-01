@@ -300,14 +300,14 @@ function ExcerptDiff({
             <span className="tabular-nums">
               {excerpt.side === "old"
                 ? gt(
-                    "{total, plural, one {removed code, showing {shown} of {total} diff lines} other {removed code, showing {shown} of {total} diff lines}}",
+                    "{total, plural, one {removed code, showing {shown} of {total} diff line} other {removed code, showing {shown} of {total} diff lines}}",
                     {
                       shown: slice.shown,
                       total: slice.total,
                     },
                   )
                 : gt(
-                    "{total, plural, one {showing {shown} of {total} diff lines} other {showing {shown} of {total} diff lines}}",
+                    "{total, plural, one {showing {shown} of {total} diff line} other {showing {shown} of {total} diff lines}}",
                     {
                       shown: slice.shown,
                       total: slice.total,
