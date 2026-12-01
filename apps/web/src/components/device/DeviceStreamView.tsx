@@ -331,7 +331,7 @@ export function DeviceStreamView(props: {
           props.platform === "ios" ? gt("iOS Simulator screen") : gt("Android Emulator screen")
         }
         onKeyDown={(event) => {
-          if (event.target !== event.currentTarget) return;
+          if (event.target !== event.currentTarget || !client || !inputState.connected) return;
           if (event.metaKey && !["r", "R"].includes(event.key)) return;
           // Let browser paste chords fire the paste event.
           if (

@@ -185,6 +185,7 @@ export function start(configuration: DeviceStreamConfiguration) {
   frame.addEventListener("pointercancel", endTouch);
   frame.addEventListener("lostpointercapture", endTouch);
   frame.addEventListener("keydown", (event) => {
+    if (!inputConnected) return;
     event.preventDefault();
     client.sendKey(event, "down");
   });

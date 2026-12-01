@@ -3,6 +3,7 @@ import { AtomRegistry } from "effect/reactivity";
 import "~/index.css";
 import { EnvironmentId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import { act, render, stubGlobal } from "../../../test/render";
 
@@ -205,4 +206,30 @@ it("releases flat pointer ownership when input disconnects", async () => {
     { type: "begin", x: 0.5, y: 0.5 },
     { type: "end", x: 0.75, y: 0.75 },
   ]);
+});
+
+it.each([
+  ["while connecting", false],
+  ["while input is unavailable", true],
+])("lets Tab and Shift+Tab leave the screen %s", async (_, disconnect) => {
+  using input = setup();
+  await using screen = await render(
+    <>
+      <button type="button">Before</button>
+      {input.view()}
+      <button type="button">After</button>
+    </>,
+    options,
+  );
+  if (disconnect) {
+    await act(() => input.configure(true));
+    await expect.element(screen.getByText("Input disconnected", { exact: true })).toBeVisible();
+  }
+  const deviceScreen = screen.getByRole("application");
+  deviceScreen.element().focus();
+  await userEvent.tab();
+  await expect.element(screen.getByRole("button", { name: "After" })).toHaveFocus();
+  deviceScreen.element().focus();
+  await userEvent.tab({ shift: true });
+  await expect.element(screen.getByRole("button", { name: "Before" })).toHaveFocus();
 });
