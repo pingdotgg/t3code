@@ -75,8 +75,14 @@ export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
   };
 
 export function layerWithOptions(options: ConnectionLayerOptions) {
-  const layerDriver = ConnectionDriver.layerWithRouteOrder(options.routeOrder ?? "responsive").pipe(
-    Layer.provide(Layer.mergeAll(ConnectionResolver.layer, RpcSession.layer(options))),
+  const layerDriver = ConnectionDriver.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        ConnectionResolver.layer,
+        RpcSession.layer(options),
+        Layer.succeed(ConnectionDriver.ConnectionRouteOrder, options.routeOrder ?? "responsive"),
+      ),
+    ),
   );
   const layerRegistry = EnvironmentRegistry.layer.pipe(Layer.provide(layerDriver));
   const layerOnboarding = ConnectionOnboarding.layer.pipe(Layer.provide(layerRegistry));

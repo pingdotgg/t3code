@@ -61,6 +61,15 @@ export type RoutePreflight = "ready" | "refused" | "unprepared" | "silent" | "un
 
 export type RouteOrder = "responsive" | "saved";
 
+/**
+ * "saved" waits for each route's check in saved order instead of giving direct
+ * routes a shared head start, trading slower relay fallback for saved priority.
+ */
+export const ConnectionRouteOrder = Context.Reference<RouteOrder>(
+  "@t3tools/client-runtime/connection/driver/ConnectionRouteOrder",
+  { defaultValue: () => "responsive" },
+);
+
 const ROUTE_CHECK_TIMEOUT_MS = 2_500;
 // Preferred direct routes share one head start, so a relay connection does not
 // wait the full probe timeout for a LAN the device has already left. A route
@@ -209,10 +218,12 @@ export const preflightRoute = (
     ),
   );
 
-const makeWithRouteOrder = Effect.fnUntraced(function* (routeOrder: RouteOrder) {
+/** @public */
+export const make = Effect.gen(function* () {
   const resolver = yield* ConnectionResolver.ConnectionResolver;
   const sessions = yield* RpcSession.RpcSessionFactory;
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+  const routeOrder = yield* ConnectionRouteOrder;
   const httpClient = yield* HttpClient.HttpClient;
 
   // The descriptor is public, so this sends no credential to whatever
@@ -314,7 +325,4 @@ const makeWithRouteOrder = Effect.fnUntraced(function* (routeOrder: RouteOrder) 
   return ConnectionDriver.of({ connect, preflight, checkHost });
 });
 
-/** @public */
-export const make = makeWithRouteOrder("responsive");
-export const layerWithRouteOrder = (routeOrder: RouteOrder) =>
-  Layer.effect(ConnectionDriver, makeWithRouteOrder(routeOrder));
+export const layer = Layer.effect(ConnectionDriver, make);
