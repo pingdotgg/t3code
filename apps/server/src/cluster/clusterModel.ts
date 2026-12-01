@@ -80,8 +80,8 @@ const isWorking = (thread: OrchestrationV2ThreadShell) =>
   ["preparing", "queued", "starting", "running", "waiting"].includes(thread.status);
 
 /**
- * The threads a host reports: listed, unarchived ones, working first. Working threads carry their
- * task, so a survivor can resume them without reaching this host.
+ * The threads a host reports: listed, unarchived ones, working first, then the latest changed.
+ * Working threads carry their task, so a survivor can resume them without reaching this host.
  */
 export function threadReports(input: {
   readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
@@ -89,37 +89,44 @@ export function threadReports(input: {
   readonly taskOf: (threadId: string) => string | null;
 }): ReadonlyArray<ClusterThreadReport> {
   const projects = new Map(input.projects.map((project) => [project.id, project]));
-  return input.threads
-    .filter((thread) => thread.archivedAt === null && isListedThreadLineage(thread.lineage))
-    .map((thread) => ({ thread, working: isWorking(thread) }))
-    .toSorted((a, b) => Number(b.working) - Number(a.working))
-    .slice(0, MAX_THREADS)
-    .map(({ thread, working }): ClusterThreadReport => {
-      const project = projects.get(thread.projectId);
-      const pullRequest = thread.linkedPullRequest ?? thread.branchPullRequest ?? null;
-      const task = working ? input.taskOf(thread.id) : null;
-      return {
-        threadId: thread.id,
-        title: thread.title,
-        projectTitle: project?.title ?? "",
-        repository: project?.repositoryIdentity?.canonicalKey ?? null,
-        working,
-        status: thread.status,
-        branch: thread.branch,
-        inWorktree: thread.worktreePath !== null,
-        pullRequestUrl: pullRequest?.url ?? null,
-        modelSelection: thread.modelSelection,
-        runtimeMode: thread.runtimeMode,
-        interactionMode: thread.interactionMode,
-        task: task === null ? null : cut(task, TASK_CHARS),
-        latestMessage:
-          working && thread.latestVisibleMessage
-            ? cut(thread.latestVisibleMessage.text, LATEST_CHARS)
-            : null,
-        updatedAt: DateTime.formatIso(thread.updatedAt),
-        ...(thread.delegatedFrom ? { delegatedFrom: thread.delegatedFrom } : {}),
-      };
-    });
+  return (
+    input.threads
+      .filter((thread) => thread.archivedAt === null && isListedThreadLineage(thread.lineage))
+      .map((thread) => ({ thread, working: isWorking(thread) }))
+      // Other hosts keep copies of what is listed here, so the threads cut off are the oldest.
+      .toSorted(
+        (a, b) =>
+          Number(b.working) - Number(a.working) ||
+          DateTime.toEpochMillis(b.thread.updatedAt) - DateTime.toEpochMillis(a.thread.updatedAt),
+      )
+      .slice(0, MAX_THREADS)
+      .map(({ thread, working }): ClusterThreadReport => {
+        const project = projects.get(thread.projectId);
+        const pullRequest = thread.linkedPullRequest ?? thread.branchPullRequest ?? null;
+        const task = working ? input.taskOf(thread.id) : null;
+        return {
+          threadId: thread.id,
+          title: thread.title,
+          projectTitle: project?.title ?? "",
+          repository: project?.repositoryIdentity?.canonicalKey ?? null,
+          working,
+          status: thread.status,
+          branch: thread.branch,
+          inWorktree: thread.worktreePath !== null,
+          pullRequestUrl: pullRequest?.url ?? null,
+          modelSelection: thread.modelSelection,
+          runtimeMode: thread.runtimeMode,
+          interactionMode: thread.interactionMode,
+          task: task === null ? null : cut(task, TASK_CHARS),
+          latestMessage:
+            working && thread.latestVisibleMessage
+              ? cut(thread.latestVisibleMessage.text, LATEST_CHARS)
+              : null,
+          updatedAt: DateTime.formatIso(thread.updatedAt),
+          ...(thread.delegatedFrom ? { delegatedFrom: thread.delegatedFrom } : {}),
+        };
+      })
+  );
 }
 
 const decodeReport = Schema.decodeUnknownOption(ClusterHostReport);
