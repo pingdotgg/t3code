@@ -1,9 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  type EnvironmentId,
-  type HostPressureLevel,
-  worstHostPressureLevel,
-} from "@t3tools/contracts";
+import { type EnvironmentId, worstHostPressureLevel } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useState } from "react";
 
@@ -12,14 +8,11 @@ import { useServerConfigs } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
-import { UsageRow, type UsageTone } from "./ThreadDetailsUsage";
-
-const toneOf = (level: HostPressureLevel | undefined): UsageTone =>
-  level === "severe" ? "error" : level === "elevated" ? "warning" : null;
+import { UsageRow, usedTone } from "./ThreadDetailsUsage";
 
 const percent = (fraction: number) => Math.round(Math.max(0, Math.min(1, fraction)) * 100);
 
-/** CPU, memory and disk on the machine the thread runs on, colored by whether work there stalls. */
+/** CPU, memory and disk on the machine the thread runs on, colored by how full each is. */
 export function ThreadDetailsMachineLoad({
   environmentId,
 }: {
@@ -42,11 +35,17 @@ export function ThreadDetailsMachineLoad({
   const usedMemory = snapshot.totalMemoryBytes - snapshot.availableMemoryBytes;
   const diskFree = snapshot.diskFreeBytes ?? null;
   const diskTotal = snapshot.diskTotalBytes ?? null;
-  // CPU and storage stalls both slow work down, so the CPU row carries the worse of the two.
-  const cpuTone =
-    pressure === undefined
-      ? null
-      : toneOf(worstHostPressureLevel({ ...pressure, memory: "none", disk: "none" }));
+  const disk =
+    diskFree !== null && diskTotal !== null && diskTotal > 0
+      ? { free: diskFree, used: percent((diskTotal - diskFree) / diskTotal) }
+      : null;
+  const cpuUsed = snapshot.cpuUtilization === null ? null : percent(snapshot.cpuUtilization);
+  const memoryUsed =
+    snapshot.totalMemoryBytes > 0 ? percent(usedMemory / snapshot.totalMemoryBytes) : null;
+  // CPU and storage stalls both slow work down, so the CPU row explains the worse of the two.
+  const cpuStalled =
+    pressure !== undefined &&
+    worstHostPressureLevel({ ...pressure, memory: "none", disk: "none" }) !== "none";
   return (
     <ThreadDetailsSection
       headingId="thread-details-machine-load-heading"
@@ -56,30 +55,24 @@ export function ThreadDetailsMachineLoad({
       <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
         <UsageRow
           label={gt("CPU", { $context: "machine load row label" })}
-          fill={snapshot.cpuUtilization === null ? null : percent(snapshot.cpuUtilization)}
-          tone={cpuTone}
+          fill={cpuUsed}
+          tone={usedTone(cpuUsed)}
           muted
-          value={
-            snapshot.cpuUtilization === null
-              ? gt("Unavailable")
-              : `${percent(snapshot.cpuUtilization)}%`
-          }
+          value={cpuUsed === null ? gt("Unavailable") : `${cpuUsed}%`}
           tooltip={
             <span className="text-foreground">
-              {cpuTone === null
-                ? gt("{count, plural, one {{count} CPU} other {{count} CPUs}}", {
+              {cpuStalled
+                ? gt("Work waits for a free CPU or for the disk, so agents run slowly.")
+                : gt("{count, plural, one {{count} CPU} other {{count} CPUs}}", {
                     count: snapshot.cpuCount,
-                  })
-                : gt("Work waits for a free CPU or for the disk, so agents run slowly.")}
+                  })}
             </span>
           }
         />
         <UsageRow
           label={gt("Memory", { $context: "machine load row label" })}
-          fill={
-            snapshot.totalMemoryBytes > 0 ? percent(usedMemory / snapshot.totalMemoryBytes) : null
-          }
-          tone={toneOf(pressure?.memory)}
+          fill={memoryUsed}
+          tone={usedTone(memoryUsed)}
           muted
           value={`${formatBytes(usedMemory)} / ${formatBytes(snapshot.totalMemoryBytes)}`}
           tooltip={
@@ -92,13 +85,13 @@ export function ThreadDetailsMachineLoad({
             </span>
           }
         />
-        {diskFree !== null && diskTotal !== null && diskTotal > 0 ? (
+        {disk !== null ? (
           <UsageRow
             label={gt("Disk", { $context: "machine load row label" })}
-            fill={percent((diskTotal - diskFree) / diskTotal)}
-            tone={toneOf(pressure?.disk)}
+            fill={disk.used}
+            tone={usedTone(disk.used)}
             muted
-            value={gt("{free} free", { free: formatBytes(diskFree) })}
+            value={gt("{free} free", { free: formatBytes(disk.free) })}
             tooltip={
               <span className="text-foreground">
                 {gt("Where T3 Code keeps its data and worktrees")}

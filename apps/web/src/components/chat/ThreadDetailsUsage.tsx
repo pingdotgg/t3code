@@ -54,10 +54,11 @@ export interface ThreadDetailsUsageInput {
 
 export type UsageTone = "error" | "warning" | null;
 
-function limitTone(left: number): UsageTone {
-  if (left <= 10) return "error";
-  if (left <= 20) return "warning";
-  return null;
+/** Amber from 80% used, red from 90%. */
+export function usedTone(used: number | null): UsageTone {
+  if (used === null) return null;
+  if (used >= 90) return "error";
+  return used >= 80 ? "warning" : null;
 }
 
 /** The selected provider's limit windows. Each row reads as room left and opens the usage page. */
@@ -203,7 +204,7 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
         <UsageRow
           label={gt("Context", { $context: "context window row label" })}
           fill={used}
-          tone={used === null ? null : used >= 90 ? "error" : used >= 80 ? "warning" : null}
+          tone={usedTone(used)}
           tick={tick}
           muted
           value={
@@ -264,7 +265,7 @@ function LimitRow({
     <UsageRow
       label={window.label}
       fill={left}
-      tone={limitTone(left)}
+      tone={usedTone(100 - left)}
       tick={timeLeft}
       value={`${left}%`}
       ariaValue={gt("{left}% left", { left })}
@@ -315,7 +316,7 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
     <UsageRow
       label={window.label}
       fill={left}
-      tone={limitTone(left)}
+      tone={usedTone(100 - left)}
       tick={window.paceRemainingPercent}
       value={`${left}%`}
       ariaValue={gt("{left}% left", { left })}
