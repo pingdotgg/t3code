@@ -505,7 +505,12 @@ export interface ChatComposerProps {
   onRemoveEditingQueuedAttachment: (attachmentId: string) => void;
   onRestoreEditingQueuedAttachment?: ((attachment: ContractChatAttachment) => void) | undefined;
   canMoveEditingQueuedMessageToStash?: boolean | undefined;
-  onMoveEditingQueuedMessageToStash?: (() => Promise<boolean>) | undefined;
+  onMoveEditingQueuedMessageToStash?:
+    | ((move: {
+        readonly stash: () => boolean;
+        readonly clearComposer: () => void;
+      }) => Promise<boolean>)
+    | undefined;
 
   onCompactContext: () => void;
   onSend: (
