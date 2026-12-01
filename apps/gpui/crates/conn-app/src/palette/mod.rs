@@ -66,7 +66,7 @@ impl PaletteItems {
             .iter()
             .map(|thread| {
                 let project_title = shell
-                    .project(&thread.project_id)
+                    .project_for_thread(&thread.id, &thread.project_id)
                     .map_or_else(|| thread.project_id.clone(), |p| p.title.clone());
                 PaletteThread {
                     id: thread.id.clone(),

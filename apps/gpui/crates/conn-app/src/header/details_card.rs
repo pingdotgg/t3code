@@ -578,7 +578,9 @@ fn render_workspace_section(
         "superhero/folder.svg"
     };
     let has_workspace = !path.is_empty();
-    let project = props.shell.project(thread.project_id());
+    let project = props
+        .shell
+        .project_for_thread(thread.id(), thread.project_id());
     let copy_path = path.clone();
     let workspace_label = if path.is_empty() {
         "No workspace path".to_owned()
@@ -758,7 +760,10 @@ fn render_workspace_section(
     rows = rows.child(split);
 
     // Project scripts (`ProjectScriptsControl displayMode="panel"`).
-    if let Some(project) = props.shell.project(thread.project_id()) {
+    if let Some(project) = props
+        .shell
+        .project_for_thread(thread.id(), thread.project_id())
+    {
         if let Some(primary) = project.scripts.first() {
             let group = SharedString::from("details-scripts");
             let scripts_open = props.state.scripts_menu_open;

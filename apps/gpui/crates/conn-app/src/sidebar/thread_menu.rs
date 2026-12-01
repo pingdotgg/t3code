@@ -152,7 +152,7 @@ impl ThreadMenuState {
             .map(|p| &p.slug)
             .or_else(|| {
                 shell
-                    .project(&thread.project_id)
+                    .project_for_thread(&thread.id, &thread.project_id)
                     .filter(|p| p.archived_at.as_ref().is_none_or(Option::is_none))
                     .map(|p| &p.title)
             });

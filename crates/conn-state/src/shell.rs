@@ -473,6 +473,9 @@ pub struct ShellState {
     foreign: Vec<ForeignOlder>,
     /// Which of `foreign` a merged-in thread belongs to, by thread id.
     foreign_of: HashMap<String, usize>,
+    /// Projects of merged-in environments, keyed by `(environment_id, project_id)` so two
+    /// environments with the same project id (e.g. `/srv/workspace`) never collide.
+    foreign_projects: HashMap<(String, String), ProjectShell>,
     /// Merged environments whose threads are not the user's list: a machine connected only for
     /// work or a look (an Orbit Instance the user did not link). Their delegated children still
     /// merge, for their parents' Subagents and approvals; their own threads are never rows.
@@ -720,6 +723,12 @@ impl ShellState {
             }
         }
         self.projects.extend(projects.into_iter().cloned());
+        for (env_id, other) in environment_ids.iter().zip(&others) {
+            for project in &other.projects {
+                self.foreign_projects
+                    .insert(((*env_id).to_owned(), project.id.clone()), project.clone());
+            }
+        }
         let base = self.foreign.len();
         self.foreign.extend(
             environment_ids
@@ -858,10 +867,11 @@ impl ShellState {
         }
     }
 
-    /// Forgets the Settled paging of the environments merged in, before they are merged again.
+    /// Forgets the projects and Settled paging of merged environments before merging again.
     pub(crate) fn clear_foreign(&mut self) {
         self.foreign.clear();
         self.foreign_of.clear();
+        self.foreign_projects.clear();
     }
 
     /// Active threads of `project_id`, newest activity first.
@@ -1080,7 +1090,8 @@ impl ShellState {
 
     /// [`Self::find_thread`] with the environment of the row it found. An id listed in more than
     /// one environment's older pages has one `foreign_of` entry, so the row decides.
-    pub(crate) fn find_thread_with_environment(
+    #[must_use]
+    pub fn find_thread_with_environment(
         &self,
         thread_id: &str,
     ) -> Option<(&ThreadShell, Option<&str>)> {
@@ -1474,10 +1485,63 @@ impl ShellState {
         self.older.generation += 1;
     }
 
+    /// Sidebar group labels keyed by environment and project, including colliding project ids.
+    #[must_use]
+    pub fn project_group_labels<'a>(
+        &'a self,
+        origins: Option<&'a crate::environments::Origins>,
+    ) -> HashMap<(&'a str, &'a str), String> {
+        let mut projects: Vec<_> = self
+            .projects
+            .iter()
+            .map(|p| {
+                let env = origins.map_or_else(
+                    || self.environment_id.as_deref().unwrap_or(""),
+                    |origins| origins.environment_of_project(&p.id),
+                );
+                (env, p)
+            })
+            .collect();
+        let mut foreign: Vec<_> = self.foreign_projects.iter().collect();
+        foreign.sort_unstable_by_key(|(key, _)| *key);
+        projects.extend(foreign.into_iter().filter_map(|((env, id), project)| {
+            let listed_env = origins.map(|origins| origins.environment_of_project(id));
+            (listed_env != Some(env.as_str())).then_some((env.as_str(), project))
+        }));
+        crate::project_groups::scoped_project_group_labels(&projects)
+    }
+
     /// Finds a project by id.
     #[must_use]
     pub fn project(&self, project_id: &str) -> Option<&ProjectShell> {
         self.projects.iter().find(|p| p.id == project_id)
+    }
+
+    /// Finds a project by `(environment_id, project_id)`, falling back to `self.project`
+    /// when no environment-specific entry is recorded.
+    #[must_use]
+    pub fn project_in_environment(
+        &self,
+        environment_id: Option<&str>,
+        project_id: &str,
+    ) -> Option<&ProjectShell> {
+        if let Some(env) = environment_id
+            && let Some(project) = self
+                .foreign_projects
+                .get(&(env.to_owned(), project_id.to_owned()))
+        {
+            return Some(project);
+        }
+        self.project(project_id)
+    }
+
+    /// Finds the project for `thread_id`, scoped to the environment that owns `thread_id`.
+    #[must_use]
+    pub fn project_for_thread(&self, thread_id: &str, project_id: &str) -> Option<&ProjectShell> {
+        let env = self
+            .find_thread_with_environment(thread_id)
+            .and_then(|(_, env)| env);
+        self.project_in_environment(env, project_id)
     }
 
     /// Run state for the sidebar indicator.
@@ -2037,5 +2101,58 @@ mod tests {
         assert!(state.next_older_page(0, 10).is_none());
         state.retry_older_page();
         assert!(state.next_older_page(0, 10).is_some());
+    }
+
+    #[test]
+    fn project_for_thread_scopes_colliding_project_ids_by_environment() {
+        let mut primary = ShellState::default();
+        primary.name_environment("env-primary");
+
+        let shared_pid = "project:697001a97dde0d09";
+        let dlf_project: ProjectShell = from_json(json!({
+            "id": shared_pid,
+            "title": "dlf-leden",
+            "workspaceRoot": "/srv/workspace",
+            "scripts": [],
+            "createdAt": "2026-11-30T15:06:47.684Z",
+            "updatedAt": "2026-11-30T15:06:47.684Z"
+        }))
+        .expect("dlf project");
+        let orbit_project: ProjectShell = from_json(json!({
+            "id": shared_pid,
+            "title": "Orbit Panel",
+            "workspaceRoot": "/srv/workspace",
+            "scripts": [],
+            "createdAt": "2026-11-30T10:31:11.006Z",
+            "updatedAt": "2026-11-30T10:31:11.006Z"
+        }))
+        .expect("orbit project");
+
+        let mut dlf_raw = settled("thread-dlf", "2026-12-01T10:00:00Z");
+        dlf_raw["projectId"] = json!(shared_pid);
+        let dlf_thread: ThreadShell = from_json(dlf_raw).expect("dlf thread");
+        let mut orbit_raw = settled("thread-orbit", "2026-12-01T11:00:00Z");
+        orbit_raw["projectId"] = json!(shared_pid);
+        let orbit_thread: ThreadShell = from_json(orbit_raw).expect("orbit thread");
+
+        let dlf_shell =
+            ShellState::from_parts(vec![dlf_project], vec![dlf_thread], vec![], Some(1));
+        let orbit_shell =
+            ShellState::from_parts(vec![orbit_project], vec![orbit_thread], vec![], Some(1));
+
+        primary.extend_with_environments([("env-dlf", &dlf_shell), ("env-orbit", &orbit_shell)]);
+
+        assert_eq!(
+            primary
+                .project_for_thread("thread-dlf", shared_pid)
+                .map(|p| p.title.as_str()),
+            Some("dlf-leden")
+        );
+        assert_eq!(
+            primary
+                .project_for_thread("thread-orbit", shared_pid)
+                .map(|p| p.title.as_str()),
+            Some("Orbit Panel")
+        );
     }
 }

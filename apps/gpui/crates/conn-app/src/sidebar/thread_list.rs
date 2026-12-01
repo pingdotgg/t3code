@@ -484,16 +484,7 @@ pub(crate) fn render_thread_sidebar(
 
     // Projects group by repository across every listed environment; a folder is one project only
     // within its environment (`derivePhysicalProjectKey`).
-    let project_labels = match hover
-        .origins
-        .filter(|o| !o.linked_environments().is_empty())
-    {
-        Some(origins) => conn_state::project_groups::project_group_labels_across_environments(
-            &shell.projects,
-            |id| origins.environment_of_project(id).to_owned(),
-        ),
-        None => conn_state::project_groups::project_group_labels(&shell.projects),
-    };
+    let project_labels = shell.project_group_labels(hover.origins);
     let mut thread_rows: Vec<gpui_kit::AnyElement> =
         Vec::with_capacity(pinned.len() + active.len() + drafts.rows.len() + 2);
     // The row of `thread`, whatever list it is in.
@@ -502,10 +493,10 @@ pub(crate) fn render_thread_sidebar(
         RowCtx {
             row_key,
             thread,
-            project: shell.project(&thread.project_id),
+            project: shell.project_for_thread(&thread.id, &thread.project_id),
             project_label: filing(thread)
                 .map(|p| p.slug.as_str())
-                .or_else(|| project_labels.get(&thread.project_id).map(String::as_str)),
+                .or_else(|| thread_project_label(shell, &project_labels, thread)),
             selected,
             picked: marks.selection.contains(&thread.id),
             jump_hint: jump_hint_number(marks.jump_order, &thread.id).map(jump_hint_label),
@@ -568,7 +559,7 @@ pub(crate) fn render_thread_sidebar(
             let result = SearchResultRow {
                 row_key: idx,
                 thread,
-                project: shell.project(&thread.project_id),
+                project: shell.project_for_thread(&thread.id, &thread.project_id),
                 settled: settled_ids.contains(thread.id.as_str()),
                 open: selected_id == Some(thread.id.as_str()),
                 highlighted: highlighted_id == Some(thread.id.as_str()),
@@ -2853,7 +2844,11 @@ pub(crate) fn sidebar_lists<'a>(
     let in_scope =
         |thread: &&ThreadShell| thread_in_scope(shell, workspaces, active_workspace, thread);
     let title_match = |thread: &&ThreadShell| {
-        thread_matches_search(thread, shell.project(&thread.project_id), query)
+        thread_matches_search(
+            thread,
+            shell.project_for_thread(&thread.id, &thread.project_id),
+            query,
+        )
     };
     let held_out = pending.map(|(drop, _)| drop.id.as_str());
     // `filterSidebarV2VisibleThreads`: an archived thread is on no list of the sidebar, the
@@ -3035,9 +3030,70 @@ fn thread_fields_match_search(
     })
 }
 
+fn thread_project_label<'a>(
+    shell: &'a ShellState,
+    labels: &'a HashMap<(&str, &str), String>,
+    thread: &'a ThreadShell,
+) -> Option<&'a str> {
+    let environment = shell
+        .find_thread_with_environment(&thread.id)
+        .and_then(|(_, env)| env)
+        .unwrap_or("");
+    labels
+        .get(&(environment, thread.project_id.as_str()))
+        .map(String::as_str)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unfiled_threads_with_colliding_project_ids_keep_their_environment_labels() {
+        let fixture = crate::fixture::demo_shell_state();
+        let shell = |env: &str, title: &str| {
+            let mut project = fixture.projects[0].clone();
+            project.id = "project:shared".to_owned();
+            project.workspace_root = "/srv/workspace".to_owned();
+            project.title = title.to_owned();
+            project.repository_identity = None;
+            let mut thread = fixture.threads[0].clone();
+            thread.id = format!("thread-{env}");
+            thread.project_id = project.id.clone();
+            thread.orbit_project = None;
+            ShellState::from_parts(vec![project], vec![thread], vec![], Some(1))
+        };
+        let primary = shell("primary", "Primary");
+        let mut linked = conn_state::environments::LinkedShells::default();
+        for (env, title) in [("dlf", "dlf-leden"), ("orbit", "Orbit Panel")] {
+            linked.ensure(env, env);
+            linked.restore(env, shell(env, title));
+        }
+        let merged = linked.merged("primary", "Primary", &primary);
+        let labels = merged.shell.project_group_labels(Some(&merged.origins));
+        for (env, title) in [
+            ("primary", "Primary"),
+            ("dlf", "dlf-leden"),
+            ("orbit", "Orbit Panel"),
+        ] {
+            let thread = merged
+                .shell
+                .find_thread(&format!("thread-{env}"))
+                .expect("thread");
+            assert!(filing(thread).is_none());
+            assert_eq!(
+                thread_project_label(&merged.shell, &labels, thread),
+                Some(title)
+            );
+            assert_eq!(
+                merged
+                    .shell
+                    .project_for_thread(&thread.id, &thread.project_id)
+                    .map(|p| p.title.as_str()),
+                Some(title)
+            );
+        }
+    }
 
     #[test]
     fn thread_search_matches_title_project_and_branch() {

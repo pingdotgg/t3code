@@ -1007,6 +1007,70 @@ mod tests {
     }
 
     #[test]
+    fn remerging_drops_removed_foreign_projects_and_environments() {
+        let mut shell = ShellState::default();
+        let mut linked = LinkedShells::default();
+        for env in ["one", "two"] {
+            linked.ensure(env, env);
+            linked.apply(
+                env,
+                snapshot(
+                    vec![project_json("shared", env, "/srv/workspace", None)],
+                    vec![thread_json(env, "shared", |_| {})],
+                    vec![],
+                ),
+            );
+        }
+        let first = linked.merge_into("primary", "Primary", &mut shell, &Origins::default());
+        assert_eq!(
+            shell
+                .project_in_environment(Some("two"), "shared")
+                .map(|p| p.title.as_str()),
+            Some("two")
+        );
+
+        // The project disappears from one server and the other server is disconnected.
+        linked.apply("one", snapshot(vec![], vec![], vec![]));
+        assert!(linked.remove("two"));
+        let second = linked.merge_into("primary", "Primary", &mut shell, &first);
+        for env in ["one", "two"] {
+            assert!(
+                shell.project_in_environment(Some(env), "shared").is_none(),
+                "{env}'s project was removed"
+            );
+        }
+        assert!(shell.project_group_labels(Some(&second)).is_empty());
+
+        linked.apply(
+            "one",
+            snapshot(
+                vec![project_json(
+                    "shared",
+                    "Replacement",
+                    "/srv/workspace",
+                    None,
+                )],
+                vec![thread_json("replacement", "shared", |_| {})],
+                vec![],
+            ),
+        );
+        linked.merge_into("primary", "Primary", &mut shell, &second);
+        assert_eq!(
+            shell
+                .project_for_thread("replacement", "shared")
+                .map(|p| p.title.as_str()),
+            Some("Replacement")
+        );
+        assert_eq!(
+            shell
+                .project_in_environment(Some("two"), "shared")
+                .map(|p| p.title.as_str()),
+            Some("Replacement"),
+            "removed environment uses the current fallback, never its cached project"
+        );
+    }
+
+    #[test]
     fn the_primary_snapshot_replacing_its_threads_does_not_lose_the_linked_ones_after_a_merge() {
         let mut shell = primary_shell();
         let linked = linked();

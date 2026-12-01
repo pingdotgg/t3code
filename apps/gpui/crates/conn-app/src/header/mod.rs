@@ -93,7 +93,7 @@ pub(crate) fn render_chat_header(
         .selected_thread_id
         .as_deref()
         .and_then(|id| shell.find_thread(id));
-    let active_project = active_thread.and_then(|t| shell.project(&t.project_id));
+    let active_project = active_thread.and_then(|t| shell.project_for_thread(&t.id, &t.project_id));
 
     let thread_title = if draft_project_id.is_some() {
         "New thread"

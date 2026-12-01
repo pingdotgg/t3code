@@ -100,7 +100,7 @@ impl ConnApp {
         let thread = selected.and_then(|id| self.shell.find_thread(id))?;
         let root = self
             .shell
-            .project(&thread.project_id)?
+            .project_for_thread(&thread.id, &thread.project_id)?
             .workspace_root
             .clone();
         let working = self.thread(&thread.id).is_some_and(|t| t.working);

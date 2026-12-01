@@ -545,12 +545,15 @@ impl ConnApp {
             )
         });
         let draft_rows = self.sidebar_draft_rows(cx);
+        let draft_environment_id = self.environment_id();
         let draft_sidebar = DraftSidebar {
             rows: draft_rows
                 .iter()
                 .map(|row| DraftRowView {
                     row,
-                    project: self.shell.project(&row.project_id),
+                    project: self
+                        .shell
+                        .project_in_environment(Some(&draft_environment_id), &row.project_id),
                 })
                 .collect(),
             undo: self

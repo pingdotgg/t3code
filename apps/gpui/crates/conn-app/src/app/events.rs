@@ -63,7 +63,7 @@ impl ConnApp {
             .and_then(|t| {
                 t.worktree_path.clone().or_else(|| {
                     self.shell
-                        .project(&t.project_id)
+                        .project_for_thread(&t.id, &t.project_id)
                         .map(|p| p.workspace_root.clone())
                 })
             })

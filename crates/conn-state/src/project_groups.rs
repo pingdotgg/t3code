@@ -126,9 +126,10 @@ fn group_label(
 /// The label each project's threads carry in the sidebar, by project id.
 #[must_use]
 pub fn project_group_labels(projects: &[ProjectShell]) -> HashMap<String, String> {
-    group_labels(projects, |project| {
-        normalize_path(&project.workspace_root).to_owned()
-    })
+    scoped_project_group_labels(&projects.iter().map(|p| ("", p)).collect::<Vec<_>>())
+        .into_iter()
+        .map(|((_, id), label)| (id.to_owned(), label))
+        .collect()
 }
 
 /// [`project_group_labels`] for projects of several environments listed together
@@ -140,13 +141,19 @@ pub fn project_group_labels_across_environments(
     projects: &[ProjectShell],
     environment_of: impl Fn(&str) -> String,
 ) -> HashMap<String, String> {
-    group_labels(projects, |project| {
-        format!(
-            "{}:{}",
-            environment_of(&project.id),
-            normalize_path(&project.workspace_root)
-        )
-    })
+    let scoped: Vec<_> = projects
+        .iter()
+        .map(|p| (environment_of(&p.id), p))
+        .collect();
+    scoped_project_group_labels(
+        &scoped
+            .iter()
+            .map(|(env, p)| (env.as_str(), *p))
+            .collect::<Vec<_>>(),
+    )
+    .into_iter()
+    .map(|((_, id), label)| (id.to_owned(), label))
+    .collect()
 }
 
 /// The key for data shared by a logical project's threads. Git clones share the repository key.
@@ -174,15 +181,17 @@ fn repository_key<'a>(candidates: impl Iterator<Item = &'a ProjectShell>) -> Opt
         .filter(|key| !key.contains('\0'))
 }
 
-fn group_labels(
-    projects: &[ProjectShell],
-    physical_key_of: impl Fn(&ProjectShell) -> String,
-) -> HashMap<String, String> {
+pub(crate) fn scoped_project_group_labels<'a>(
+    projects: &[(&'a str, &'a ProjectShell)],
+) -> HashMap<(&'a str, &'a str), String> {
+    let physical_key_of = |env: &str, project: &ProjectShell| {
+        format!("{env}:{}", normalize_path(&project.workspace_root))
+    };
     // Projects on one folder are one physical project; the freshest represents it.
     let mut physical_order: Vec<String> = Vec::new();
     let mut by_physical: HashMap<String, Vec<&ProjectShell>> = HashMap::new();
-    for project in projects {
-        let key = physical_key_of(project);
+    for &(env, project) in projects {
+        let key = physical_key_of(env, project);
         by_physical
             .entry(key.clone())
             .or_insert_with(|| {
@@ -229,10 +238,10 @@ fn group_labels(
 
     projects
         .iter()
-        .filter_map(|project| {
-            let group = group_of_physical.get(physical_key_of(project).as_str())?;
+        .filter_map(|&(env, project)| {
+            let group = group_of_physical.get(physical_key_of(env, project).as_str())?;
             Some((
-                project.id.clone(),
+                (env, project.id.as_str()),
                 label_of_group.get(group.as_str())?.clone(),
             ))
         })
@@ -286,6 +295,17 @@ mod tests {
         assert_eq!(key(3, None), None);
         assert_eq!(key(3, Some("one")).as_deref(), Some("one:/w/c"));
         assert_ne!(key(3, Some("one")), key(3, Some("two")));
+    }
+
+    #[test]
+    fn scoped_labels_keep_colliding_ids_separate_and_group_repository_clones() {
+        let a = project("shared", "Conn dev", "/srv/workspace", Some(conn()));
+        let b = project("shared", "Orbit", "/srv/workspace", None);
+        let c = project("shared", "Conn clone", "/srv/workspace", Some(conn()));
+        let labels = scoped_project_group_labels(&[("a", &a), ("b", &b), ("c", &c)]);
+        assert_eq!(labels[&("a", "shared")], "nckrtl/conn");
+        assert_eq!(labels[&("b", "shared")], "Orbit");
+        assert_eq!(labels[&("c", "shared")], "nckrtl/conn");
     }
 
     #[test]

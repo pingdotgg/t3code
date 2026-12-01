@@ -19,11 +19,11 @@ impl ConnApp {
                 conn.unsubscribe_annotations(&old);
             }
             self.annotations.clear();
-            if let Some(next) = project_id {
+            if let Some(next) = project_id
+                && let Some(conn) = &self.connection
+            {
                 self.subscribed_annotation_project = Some(next.to_owned());
-                if let Some(conn) = &self.connection {
-                    conn.subscribe_annotations(next);
-                }
+                conn.subscribe_annotations(next);
             }
         }
 

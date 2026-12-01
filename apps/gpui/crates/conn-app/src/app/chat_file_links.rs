@@ -124,7 +124,7 @@ impl ConnApp {
             .find_thread(self.layout.selected_thread_id.as_deref()?)?;
         Some(
             self.shell
-                .project(&thread.project_id)?
+                .project_for_thread(&thread.id, &thread.project_id)?
                 .workspace_root
                 .clone(),
         )
