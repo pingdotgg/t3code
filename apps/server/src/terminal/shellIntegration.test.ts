@@ -162,9 +162,11 @@ describe("terminal shell integration", () => {
         const { home, paths } = yield* bashFixture;
         for (const prompt of ['$(printf "sub\\nst")\\$ ', 'q`printf "sub\\nst"`\\$ ']) {
           const { stderr } = runBash({ paths, home, login: false, commands: `PS1='${prompt}'\n` });
-          // Only the host's first prompt, drawn before PS1 changes, is marked.
-          expect.soft(stderr, prompt).toContain("sub\r\nst$ ");
-          expect.soft(stderr.split(PROMPT_LINE_START), prompt).toHaveLength(2);
+          const drawnAt = stderr.indexOf("sub\r\nst$ ");
+          expect.soft(drawnAt, prompt).toBeGreaterThan(0);
+          const drawn = stderr.slice(stderr.lastIndexOf("\n", drawnAt - 1));
+          expect.soft(drawn, prompt).not.toContain(PROMPT_LINE_START);
+          expect.soft(drawn, prompt).not.toContain(INPUT_START);
         }
         // A substitution that closes before the last \n still gets the marks.
         const marked = runBash({

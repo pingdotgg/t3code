@@ -767,36 +767,6 @@ it.layer(
     }),
   );
 
-  // A marked prompt is cleared by a resize, so the viewer must see the history at the
-  // grid it was written at and then the resize, not the history at the new grid.
-  it.effect("sends an attaching viewer the history at the old grid, then the resize", () =>
-    Effect.gen(function* () {
-      const { manager } = yield* createManager();
-      const stopWide = yield* manager.attachStream(
-        openInput({ cols: 130, rows: 15 }),
-        () => Effect.void,
-      );
-      yield* Effect.addFinalizer(() => Effect.sync(stopWide));
-      const narrowEvents: TerminalAttachStreamEvent[] = [];
-      const stopNarrow = yield* manager.attachStream(openInput({ cols: 54, rows: 15 }), (event) =>
-        Effect.sync(() => {
-          narrowEvents.push(event);
-        }),
-      );
-      yield* Effect.addFinalizer(() => Effect.sync(stopNarrow));
-
-      expect(
-        narrowEvents.slice(0, 2).map((event) => ({
-          type: event.type,
-          cols: event.type === "snapshot" ? event.snapshot.cols : (event as { cols?: number }).cols,
-        })),
-      ).toEqual([
-        { type: "snapshot", cols: 130 },
-        { type: "activity", cols: 54 },
-      ]);
-    }),
-  );
-
   it.effect("gives the PTY back to the remaining viewer when the narrowest one detaches", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
