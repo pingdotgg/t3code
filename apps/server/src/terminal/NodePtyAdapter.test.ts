@@ -183,6 +183,21 @@ it.effect.each([2048, 8])(
     }).pipe(Effect.provide(layerTest)),
 );
 
+// node-pty closes the pseudoconsole on every Windows kill; a second close before the shell exits
+// corrupts the heap and crashes the server.
+it.effect(
+  "closes the Windows pseudoconsole once when the manager escalates SIGTERM to SIGKILL",
+  () =>
+    Effect.gen(function* () {
+      const adapter = yield* PtyAdapter.PtyAdapter;
+      const process = yield* adapter.spawn(spawnInput);
+      const nativeProcess = spawn.mock.results.at(-1)!.value;
+      process.kill("SIGTERM");
+      process.kill("SIGKILL");
+      assert.equal(nativeProcess.kill.mock.calls.length, 1);
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("replays an exit to late subscribers and respects unsubscription", () =>
   Effect.gen(function* () {
     const adapter = yield* PtyAdapter.PtyAdapter;
