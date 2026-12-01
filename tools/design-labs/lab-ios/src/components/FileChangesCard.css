@@ -35,13 +35,13 @@
   mask: var(--change-icon) center / contain no-repeat;
 }
 .m-change-all {
-  --change-icon: url("../../../../../apps/conn-gpui/crates/conn-app/assets/icons/superhero/16/solid/chevrons-up-down.svg");
+  --change-icon: url("../../../../../apps/gpui/crates/conn-app/assets/icons/superhero/16/solid/chevrons-up-down.svg");
 }
 .m-change-all[data-collapse="true"] {
-  --change-icon: url("../../../../../apps/conn-gpui/crates/conn-app/assets/icons/superhero/16/solid/chevrons-down-up.svg");
+  --change-icon: url("../../../../../apps/gpui/crates/conn-app/assets/icons/superhero/16/solid/chevrons-down-up.svg");
 }
 .m-change-diff-icon {
-  --change-icon: url("../../../../../apps/conn-gpui/crates/conn-app/assets/icons/superhero/16/solid/file-diff.svg");
+  --change-icon: url("../../../../../apps/gpui/crates/conn-app/assets/icons/superhero/16/solid/file-diff.svg");
 }
 .m-change-stats {
   display: inline-flex;

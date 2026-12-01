@@ -33,7 +33,7 @@ test("every path the checks job checks out is selected", () => {
 });
 
 test("the workflows tools/check.sh reads the toolchain pin from are selected", () => {
-  const check = fs.readFileSync(path.join(root, "apps/conn-server/tools/check.sh"), "utf8");
+  const check = fs.readFileSync(path.join(root, "apps/server/tools/check.sh"), "utf8");
   const names = /conn-server-\{([^}]+)\}\.yml/.exec(check)?.[1].split(",") ?? [];
   assert.ok(names.length > 0, "tools/check.sh names its workflows");
   for (const name of names) {
@@ -44,13 +44,13 @@ test("the workflows tools/check.sh reads the toolchain pin from are selected", (
 test("client and tooling changes do not start server checks", () => {
   for (const file of [
     "apps/ios/project.yml",
-    "apps/conn-gpui/panels/api/package.json",
+    "apps/gpui/panels/api/package.json",
     "tools/orbit-task-check.sh",
     "crates/conn-state/src/lib.rs",
-    "apps/conn-gpui/Cargo.toml",
+    "apps/gpui/Cargo.toml",
     "Cargo.lock",
   ]) {
     assert.equal(matches(file), false, file);
   }
-  assert.ok(matches("apps/conn-server/crates/conn-server/src/serve.rs"));
+  assert.ok(matches("apps/server/crates/conn-server/src/serve.rs"));
 });

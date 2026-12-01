@@ -1,21 +1,21 @@
 name: Conn GPUI checks
 
 # Linux only. GitHub-hosted macOS runners queued for hours and blocked every GPUI PR,
-# so the desktop app and the Swift bridge are checked locally (apps/conn-gpui/scripts/check.sh).
+# so the desktop app and the Swift bridge are checked locally (apps/gpui/scripts/check.sh).
 
 on:
   pull_request:
     paths: &paths
-      - apps/conn-gpui/**
+      - apps/gpui/**
       - crates/**
       - Cargo.toml
       - Cargo.lock
       - rust-toolchain.toml
       - clippy.toml
       - rustfmt.toml
-      - apps/conn-server/Cargo.toml
-      - apps/conn-server/crates/conn-wire/**
-      - apps/conn-server/crates/conn-contract/**
+      - apps/server/Cargo.toml
+      - apps/server/crates/conn-wire/**
+      - apps/server/crates/conn-contract/**
       - .github/workflows/conn-gpui-checks.yml
   push:
     branches:
@@ -32,7 +32,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # Same as `channel` in rust-toolchain.toml and apps/conn-gpui/rust-toolchain.toml.
+  # Same as `channel` in rust-toolchain.toml and apps/gpui/rust-toolchain.toml.
   RUST_TOOLCHAIN: "1.99.1"
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
@@ -69,8 +69,8 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             ./target
-          key: conn-native-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: conn-native-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_TOOLCHAIN }}-
+          key: conn-native-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: conn-native-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_TOOLCHAIN }}-
 
       - name: Format
         run: cargo fmt --all -- --check

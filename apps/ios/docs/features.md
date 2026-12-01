@@ -2,7 +2,7 @@
 
 This historical porting inventory refers to the [archived mobile client](https://github.com/nckrtl/conn/tree/6a1f49065cd0d27d6806525b80e785b5e90f14e2/apps/mobile). Use the iOS lab in `tools/design-labs/lab-ios` for the current design and `apps/ios/Conn` for shipped behavior.
 
-- Scope filter: aligned with [apps/conn-gpui/docs/scope.md](../../conn-gpui/docs/scope.md) (Orbit owns nodes/profiles/workspaces/projects/tasks; `conn-server` is GitHub-only + Operator voice; drop Clerk/T3 Connect, usage scrapers, GitLab, AI PR guides, guest share, side chats, snooze, EAS/Simlock, Android).
+- Scope filter: aligned with [apps/gpui/docs/scope.md](../../gpui/docs/scope.md) (Orbit owns nodes/profiles/workspaces/projects/tasks; `conn-server` is GitHub-only + Operator voice; drop Clerk/T3 Connect, usage scrapers, GitLab, AI PR guides, guest share, side chats, snooze, EAS/Simlock, Android).
 - Push notifications are deferred (`Later`).
 - Rows marked `Keep` start with `[ ]` so this document doubles as a porting checklist.
 
@@ -258,7 +258,7 @@ Line counts report production code (`+tests` where unit tests exist inside the m
 
 ## 20. Build Order (Orbit + Conn first)
 
-Parity is scoped like `conn-gpui` (Nick, 2026-11-22): not every Expo feature 1:1. Orbit + Conn synergy comes first, following `apps/conn-gpui/docs/scope.md`. The UX and structure follow the Expo app; styling is polished later.
+Parity is scoped like `conn-gpui` (Nick, 2026-11-22): not every Expo feature 1:1. Orbit + Conn synergy comes first, following `apps/gpui/docs/scope.md`. The UX and structure follow the Expo app; styling is polished later.
 
 1. **Orbit connection:** reach the Orbit Gateway (WireGuard identity, no credentials), auto-select the primary `agent`-role node and connect `conn-server` to it; manual pairing URL stays as a fallback. Needs the GPUI-free `conn-orbit` crate through `conn-ffi`.
 2. **Inbox with Orbit workspaces:** shell subscription, Orbit profile workspaces as filters, General threads, settle/pin/rename/delete actions, search.

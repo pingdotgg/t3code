@@ -39,7 +39,7 @@ describe("conn-panel.json", () => {
     }
   });
 
-  // Each row mirrors a rule in `load_addon_dir` (apps/conn-gpui/.../panels/addons.rs).
+  // Each row mirrors a rule in `load_addon_dir` (apps/gpui/.../panels/addons.rs).
   const base = { id: "x", name: "x", entry: "dist/index.html" };
   test.each([
     [{ ...base, id: "Bad_Id" }, "id must match"],

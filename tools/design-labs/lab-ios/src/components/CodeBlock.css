@@ -25,11 +25,11 @@
   font: 11px/16px var(--thread-mono);
 }
 .m-code-label:is([data-lang="rs"], [data-lang="rust"]) {
-  --file-icon: url("../../../../../apps/conn-gpui/crates/conn-app/assets/icons/files/lang-rust-color.svg");
+  --file-icon: url("../../../../../apps/gpui/crates/conn-app/assets/icons/files/lang-rust-color.svg");
   --icon-color: #ffa359;
 }
 .m-code-label:is([data-lang="typescript"], [data-lang="ts"], [data-lang="tsx"]) {
-  --file-icon: url("../../../../../apps/conn-gpui/crates/conn-app/assets/icons/files/lang-typescript-solid.svg");
+  --file-icon: url("../../../../../apps/gpui/crates/conn-app/assets/icons/files/lang-typescript-solid.svg");
   --icon-color: #69b1ff;
 }
 .m-code-label:is(

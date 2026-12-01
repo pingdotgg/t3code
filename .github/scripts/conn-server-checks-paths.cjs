@@ -8,7 +8,7 @@ const fs = require("node:fs");
 // rustfmt.toml that rustfmt finds above it, the toolchain pin in all three workflows that
 // tools/check.sh compares, and this selector.
 const PATHS = [
-  "apps/conn-server/**",
+  "apps/server/**",
   "rustfmt.toml",
   ".github/workflows/conn-server-checks.yml",
   ".github/workflows/conn-server-ci.yml",

@@ -23,4 +23,4 @@ To add one, add its `.symbolset` and list its SF name in `ConnSymbolNames.swift`
 
 The feature inventory, ported from the legacy mobile app: [docs/features.md](docs/features.md).
 
-Conn’s superheroicons are distributed under their [MIT license](../conn-gpui/crates/conn-app/assets/icons/superhero/LICENSE).
+Conn’s superheroicons are distributed under their [MIT license](../gpui/crates/conn-app/assets/icons/superhero/LICENSE).

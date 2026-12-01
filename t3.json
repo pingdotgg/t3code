@@ -1,5 +1,5 @@
 {
-  "iconPath": "apps/conn-gpui/crates/conn-app/assets/icons/brand/conn-mark.svg",
+  "iconPath": "apps/gpui/crates/conn-app/assets/icons/brand/conn-mark.svg",
   "scripts": [
     {
       "name": "Test shared core",
@@ -8,7 +8,7 @@
     },
     {
       "name": "Check Conn Server",
-      "command": "apps/conn-server/tools/check.sh",
+      "command": "apps/server/tools/check.sh",
       "icon": "build"
     }
   ]

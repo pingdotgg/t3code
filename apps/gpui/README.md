@@ -1,0 +1,54 @@
+# conn-gpui
+
+Conn’s native macOS client uses GPUI and connects directly to Conn Server over its Rust wire protocol.
+
+> **Status:** See [`docs/status.md`](docs/status.md) and [`docs/scope.md`](docs/scope.md).
+
+## Architecture at a glance
+
+```text
+shared core (repo-root crates/, also used by apps/ios)
+  ├── crates/conn-client  ──► WebSocket /ws (Effect RPC via apps/server/crates/{conn-wire,conn-contract})
+  ├── crates/conn-state   ──► Pure Rust reducers, workspace/thread/panel state (zero GPUI deps)
+  ├── crates/conn-theme   ──► Conn theme palettes + color-mix shell tokens
+  ├── crates/conn-orbit   ──► Orbit Gateway client
+  └── crates/conn-ffi     ──► UniFFI bridge for the iPhone app
+conn-gpui (Rust + GPUI desktop app, apps/gpui/crates/)
+  ├── conn-desktop        ──► desktop-only panel backends (API, Database, MCP, Operator, Vault)
+  ├── conn-web            ──► Embedded Chromium browser via CEF-on-demand (modeled on Threadbear)
+  └── conn-app            ──► GPUI binary: frosted shell, workspace rail, sidebar, chat, composer, right panels
+```
+
+## Reference repositories
+
+The desktop design lab lives in [tools/design-labs](../../tools/design-labs/lab-gpui/README.md). Third-party references are pinned in [`references.pin`](references.pin) and synced into gitignored `.refs/` via `scripts/sync-refs.sh`:
+
+- **`.refs/threadbear`** — Read-only shallow clone of [`mikecann/threadbear`](https://github.com/mikecann/threadbear). Primary reference for GPUI + `gpui-kit = "=0.9.0"`, macOS AppKit hooks, `alacritty_terminal`, and `cef-rs` on-demand embedding.
+- **`.refs/rune`** — Read-only shallow clone of [`anomalyco/rune`](https://github.com/anomalyco/rune). Secondary inspiration reference (rendering/text/perf research notes, frosted-glass & motion ideas, agent visual-verification patterns).
+
+## Prerequisites & commands
+
+Run these commands from `apps/gpui` in your own checkout on `nick-vm`.
+
+```sh
+# 1. Populate read-only references (.refs/threadbear, .refs/rune)
+scripts/sync-refs.sh
+
+# 2. Run formatting, clippy (-D warnings), and workspace tests
+scripts/check.sh
+
+# 3. Run the desktop app against a disposable conn-server
+scripts/run-app.sh
+```
+
+## Native Files editor
+
+Files uses the read-only Zed editor for PHP previews by default. Settings → Editor controls the font, size, line height and syntax colors. Set `CONN_FILES_EDITOR=kit` to use the GPUI Kit viewer, or build with `cargo build -p conn-app --no-default-features` for a Kit-only binary. The default build links [Zed’s editor crate](https://github.com/zed-industries/zed/blob/f816e1f9263e3a8ef63c4baaa02e1441ce1c6038/crates/editor/Cargo.toml).
+
+## Docs
+
+- [`AGENTS.md`](AGENTS.md) — Agent rules, VM workflow, crate boundaries, visual parity checklist.
+- [`docs/stack.md`](docs/stack.md) — Why the desktop, server and iPhone app use their stacks, what we rejected, and the costs we accept.
+- [`docs/architecture.md`](docs/architecture.md) — Detailed technical mapping from Conn + Threadbear into `conn-gpui`.
+- [`docs/design-spec.md`](docs/design-spec.md) — Pixel-for-pixel Conn visual specification (shell, tokens, icons, typography, panels).
+- [`docs/status.md`](docs/status.md) — Live progress ledger.

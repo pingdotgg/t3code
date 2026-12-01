@@ -14,6 +14,6 @@ dist/
 __pycache__/
 target/
 build/
-!/apps/conn-server/helpers/sdk-host/build/
+!/apps/server/helpers/sdk-host/build/
 DerivedData/
 xcuserdata/

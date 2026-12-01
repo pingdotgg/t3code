@@ -70,7 +70,7 @@ Available schema builders: `t.string` (`minLength`, `maxLength`, `nonBlank`), `t
 `t.object`, `t.optional`, `t.default`.
 
 `validateManifest` accepts and rejects what Conn's loader does (`load_addon_dir` in
-`apps/conn-gpui/crates/conn-app/src/panels/addons.rs`). The one check it cannot make is the
+`apps/gpui/crates/conn-app/src/panels/addons.rs`). The one check it cannot make is the
 loader's on-disk one: with no `devUrl` or `url`, Conn also needs the `entry` file to exist, so
 run `bun run build` before installing.
 

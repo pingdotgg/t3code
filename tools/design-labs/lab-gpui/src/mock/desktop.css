@@ -1601,7 +1601,7 @@ dt {
 }
 @font-face {
   font-family: "JetBrains Mono";
-  src: url("../../../../../apps/conn-gpui/crates/conn-app/assets/fonts/jetbrains-mono/JetBrainsMono[wght].ttf")
+  src: url("../../../../../apps/gpui/crates/conn-app/assets/fonts/jetbrains-mono/JetBrainsMono[wght].ttf")
     format("truetype");
   font-weight: 100 800;
   font-display: swap;

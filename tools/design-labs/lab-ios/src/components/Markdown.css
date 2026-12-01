@@ -61,7 +61,7 @@
   font-family: "Conn Thread Mono";
   src:
     local("JetBrains Mono"),
-    url("../../../../../apps/conn-gpui/crates/conn-app/assets/fonts/jetbrains-mono/JetBrainsMono[wght].ttf")
+    url("../../../../../apps/gpui/crates/conn-app/assets/fonts/jetbrains-mono/JetBrainsMono[wght].ttf")
       format("truetype");
   font-weight: 100 800;
   font-display: swap;

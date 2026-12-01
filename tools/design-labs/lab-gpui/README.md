@@ -23,7 +23,7 @@ thread to update the link, or pass its fixture ID in `?thread=`.
 
 ## Live GPUI states
 
-These fixtures mirror states in the live GPUI app (`apps/conn-gpui`). Their values come from its
+These fixtures mirror states in the live GPUI app (`apps/gpui`). Their values come from its
 Rust code; each file names its GPUI source.
 
 - [Queue tray](http://127.0.0.1:5800/?thread=queued-follow-ups). `?queue=N` sets the number of
@@ -40,4 +40,4 @@ Rust code; each file names its GPUI source.
   "What should we work on?" draft.
 - The Database connection menu has a search field: type to filter, arrows and Enter to pick.
 
-The labs use [superheroicons](../../../apps/conn-gpui/crates/conn-app/assets/icons/superhero/PROVENANCE.md). The 24px checklist and file labels are copies of the solid set.
+The labs use [superheroicons](../../../apps/gpui/crates/conn-app/assets/icons/superhero/PROVENANCE.md). The 24px checklist and file labels are copies of the solid set.

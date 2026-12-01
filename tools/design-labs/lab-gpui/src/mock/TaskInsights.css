@@ -157,11 +157,11 @@
   width: 12px;
   height: 12px;
   background: currentColor;
-  mask: url("../../../../../apps/conn-gpui/crates/conn-app/assets/icons/superhero/16/solid/trend-up.svg")
+  mask: url("../../../../../apps/gpui/crates/conn-app/assets/icons/superhero/16/solid/trend-up.svg")
     center / contain no-repeat;
 }
 .board-metric-change [data-direction="down"] {
-  mask-image: url("../../../../../apps/conn-gpui/crates/conn-app/assets/icons/superhero/16/solid/trend-down.svg");
+  mask-image: url("../../../../../apps/gpui/crates/conn-app/assets/icons/superhero/16/solid/trend-down.svg");
 }
 .board-chart-axis {
   display: flex;

@@ -52,7 +52,7 @@
   width: 14px;
   height: 14px;
   background: currentColor;
-  mask: url("../../../../../apps/conn-gpui/crates/conn-app/assets/icons/brand/mcp.svg") center / contain
+  mask: url("../../../../../apps/gpui/crates/conn-app/assets/icons/brand/mcp.svg") center / contain
     no-repeat;
 }
 .m-worktree-status {
@@ -231,19 +231,19 @@
   mask: var(--file-glyph) center / contain no-repeat;
 }
 .m-gallery-file-icon[data-extension="docx"] {
-  --file-glyph: url("../../../../../apps/conn-gpui/crates/conn-app/assets/icons/files/file-text-solid.svg");
+  --file-glyph: url("../../../../../apps/gpui/crates/conn-app/assets/icons/files/file-text-solid.svg");
 }
 .m-gallery-file-icon[data-extension="xlsx"] {
-  --file-glyph: url("../../../../../apps/conn-gpui/crates/conn-app/assets/icons/files/file-table-solid.svg");
+  --file-glyph: url("../../../../../apps/gpui/crates/conn-app/assets/icons/files/file-table-solid.svg");
 }
 .m-gallery-file-icon[data-extension="pdf"] {
-  --file-glyph: url("../../../../../apps/conn-gpui/crates/conn-app/assets/icons/files/file-text-solid.svg");
+  --file-glyph: url("../../../../../apps/gpui/crates/conn-app/assets/icons/files/file-text-solid.svg");
 }
 .m-gallery-file-icon[data-extension="md"] {
-  --file-glyph: url("../../../../../apps/conn-gpui/crates/conn-app/assets/icons/files/lang-markdown.svg");
+  --file-glyph: url("../../../../../apps/gpui/crates/conn-app/assets/icons/files/lang-markdown.svg");
 }
 .m-gallery-file-icon[data-extension="zip"] {
-  --file-glyph: url("../../../../../apps/conn-gpui/crates/conn-app/assets/icons/files/file-zip-solid.svg");
+  --file-glyph: url("../../../../../apps/gpui/crates/conn-app/assets/icons/files/file-zip-solid.svg");
 }
 .m-user-bubble.m-gallery-video-bubble {
   padding: var(--thread-card-inset);

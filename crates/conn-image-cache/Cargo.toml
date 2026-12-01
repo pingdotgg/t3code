@@ -8,7 +8,7 @@ publish = false
 rust-version.workspace = true
 
 [dependencies]
-# Same pin as apps/conn-gpui. Only the pixel buffer and resize code; formats come from the app.
+# Same pin as apps/gpui. Only the pixel buffer and resize code; formats come from the app.
 image = { version = "=0.25.10", default-features = false }
 
 [dev-dependencies]

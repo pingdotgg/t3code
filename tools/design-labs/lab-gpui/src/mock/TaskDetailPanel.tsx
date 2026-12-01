@@ -22,9 +22,9 @@ function parseSection(section: string | undefined): TaskDetailSection {
   return TASK_DETAIL_SECTIONS.find((candidate) => candidate === value) ?? "brief";
 }
 
-const glyphPath = "../../../../../apps/conn-gpui/crates/conn-app/assets/icons/superhero/16/solid/";
+const glyphPath = "../../../../../apps/gpui/crates/conn-app/assets/icons/superhero/16/solid/";
 const glyphs = import.meta.glob<string>(
-  "../../../../../apps/conn-gpui/crates/conn-app/assets/icons/superhero/16/solid/{chevron-left,chevron-right,chevron-down,server,branch,pull-request,pull-request-closed,merge,usage,file-diff,check,circle,circle-dashed,close,question,agent,unplug}.svg",
+  "../../../../../apps/gpui/crates/conn-app/assets/icons/superhero/16/solid/{chevron-left,chevron-right,chevron-down,server,branch,pull-request,pull-request-closed,merge,usage,file-diff,check,circle,circle-dashed,close,question,agent,unplug}.svg",
   { eager: true, import: "default", query: "?url" },
 );
 

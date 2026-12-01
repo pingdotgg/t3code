@@ -1,6 +1,6 @@
 // The exact JavaScript Conn's host runs inside the panel's page, copied from
 // `build_panel_call_js` and `build_tool_call_js` in
-// apps/conn-gpui/crates/conn-app/src/panels/web_panel.rs. Tests drive the panel through these
+// apps/gpui/crates/conn-app/src/panels/web_panel.rs. Tests drive the panel through these
 // strings so they exercise the same contract, queueing, and ready timing as the real host.
 
 export function hostPanelCallJs(kind: "theme" | "context" | "bridge", payload: unknown): string {

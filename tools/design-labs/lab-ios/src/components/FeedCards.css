@@ -108,17 +108,17 @@
   mask: var(--agent-glyph) center / contain no-repeat;
 }
 .m-agent-row::before {
-  --agent-glyph: url("../../../../../apps/conn-gpui/crates/conn-app/assets/icons/superhero/16/solid/agent.svg");
+  --agent-glyph: url("../../../../../apps/gpui/crates/conn-app/assets/icons/superhero/16/solid/agent.svg");
   width: 14px;
   height: 14px;
 }
 .m-agent-row::after {
-  --agent-glyph: url("../../../../../apps/conn-gpui/crates/conn-app/assets/icons/superhero/16/solid/chevron-right.svg");
+  --agent-glyph: url("../../../../../apps/gpui/crates/conn-app/assets/icons/superhero/16/solid/chevron-right.svg");
   width: 13px;
   height: 13px;
 }
 .m-agent-row[aria-expanded="true"]::after {
-  --agent-glyph: url("../../../../../apps/conn-gpui/crates/conn-app/assets/icons/superhero/16/solid/chevron-down.svg");
+  --agent-glyph: url("../../../../../apps/gpui/crates/conn-app/assets/icons/superhero/16/solid/chevron-down.svg");
 }
 .m-agent-row strong {
   flex-shrink: 0;
@@ -280,7 +280,7 @@
   mask: var(--checklist-icon) center / contain no-repeat;
 }
 [data-code-cards="true"] .m-card-task-icon {
-  --checklist-icon: url("../../../../../apps/conn-gpui/crates/conn-app/assets/icons/superhero/16/solid/checklist.svg");
+  --checklist-icon: url("../../../../../apps/gpui/crates/conn-app/assets/icons/superhero/16/solid/checklist.svg");
   mask-size: 16px;
 }
 [data-code-cards="true"] .m-feed-card-header .m-dot {

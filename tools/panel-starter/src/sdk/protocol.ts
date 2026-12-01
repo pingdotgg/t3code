@@ -1,5 +1,5 @@
 // The contract Conn's web-panel host speaks: see
-// apps/conn-gpui/crates/conn-app/src/panels/web_panel.rs in the Conn repository.
+// apps/gpui/crates/conn-app/src/panels/web_panel.rs in the Conn repository.
 
 /** Pushed by `setContext` after each page load and whenever the shown thread changes. */
 export interface ConnPanelContext {
