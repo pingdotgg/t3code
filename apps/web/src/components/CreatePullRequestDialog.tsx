@@ -1,5 +1,5 @@
 import type { EnvironmentId, ProjectId, PullRequestLabel } from "@t3tools/contracts";
-import { CheckIcon, TagIcon } from "lucide-react";
+import { CheckIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
@@ -15,7 +15,8 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 
-import { PullRequestCandidatePicker } from "./pullRequest/PullRequestCandidatePicker";
+import { Command, CommandInput, CommandItem, CommandList } from "./ui/command";
+import { PullRequestPeopleGhost } from "./pullRequest/PullRequestGhosts";
 import { PullRequestLabelChip } from "./pullRequest/pullRequestPresentation";
 import { pullRequestLabelColor } from "./pullRequest/pullRequestList.logic";
 
@@ -41,7 +42,6 @@ export function CreatePullRequestDialog({
   onSubmit: (labels: ReadonlyArray<string>) => void;
 }) {
   const gt = useGT();
-  const [pickerOpen, setPickerOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<ReadonlyArray<PullRequestLabel>>([]);
 
@@ -59,6 +59,12 @@ export function CreatePullRequestDialog({
     `${label.name} ${label.description ?? ""}`.toLowerCase().includes(needle),
   );
   const isSelected = (name: string) => selected.some((label) => label.name === name);
+  const toggle = (label: PullRequestLabel) =>
+    setSelected((current) =>
+      isSelected(label.name)
+        ? current.filter((entry) => entry.name !== label.name)
+        : [...current, label],
+    );
 
   const handleOpenChange = (nextOpen: boolean) => {
     onOpenChange(nextOpen);
@@ -74,63 +80,61 @@ export function CreatePullRequestDialog({
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
         <DialogPanel>
-          <div className="flex min-w-0 flex-wrap items-center gap-1 text-sm">
-            <span className="mr-1 inline-flex items-center gap-1.5 text-muted-foreground">
-              <TagIcon aria-hidden className="size-3.5" />
-              <T>Labels</T>
-            </span>
-            {selected.map((label) => (
-              <PullRequestLabelChip key={label.name} label={label} size="default" />
-            ))}
-            <PullRequestCandidatePicker
-              icon={<TagIcon className="size-3.5" />}
-              label={gt("Change labels")}
-              allowed
-              disabledReason=""
-              open={pickerOpen}
-              onOpenChange={setPickerOpen}
-              query={query}
-              onQueryChange={setQuery}
-              searchLabel={gt("Search labels")}
-              isPending={labelsQuery.isPending && labelsQuery.data === null}
-              error={labelsQuery.data === null ? labelsQuery.error : null}
-              candidates={candidates}
-              emptyLabel={gt("This repository has no labels.")}
-              noMatchLabel={gt("No label matches that.")}
-              errorLabel={gt("The labels could not be read.")}
-              truncated={labelsQuery.data?.truncated === true}
-              truncatedLabel={gt(
-                "This repository has more labels than are listed here. Apply the rest on the host.",
-              )}
-              candidateKey={(label) => label.name}
-              onSelect={(label) =>
-                setSelected((current) =>
-                  isSelected(label.name)
-                    ? current.filter((entry) => entry.name !== label.name)
-                    : [...current, label],
-                )
-              }
-            >
-              {(label) => {
-                const dot = pullRequestLabelColor(label.color);
-                return (
-                  <>
-                    <span
-                      aria-hidden
-                      className="size-2 shrink-0 rounded-full bg-muted-foreground"
-                      {...(dot ? { style: { backgroundColor: dot } } : {})}
-                    />
-                    <span className="min-w-0 flex-1 truncate">{label.name}</span>
-                    {isSelected(label.name) ? (
-                      <CheckIcon
-                        aria-label={gt("Applied", { $context: "label is applied" })}
-                        className="size-3.5 shrink-0"
-                      />
-                    ) : null}
-                  </>
-                );
-              }}
-            </PullRequestCandidatePicker>
+          {selected.length > 0 ? (
+            <div className="flex min-w-0 flex-wrap items-center gap-1">
+              {selected.map((label) => (
+                <PullRequestLabelChip key={label.name} label={label} size="default" />
+              ))}
+            </div>
+          ) : null}
+          <div className="rounded-xl ring-1 ring-black/5 dark:ring-white/5">
+            <Command mode="none" value={query} onValueChange={setQuery} aria-label={gt("Labels")}>
+              <CommandInput placeholder={gt("Search labels")} />
+              <CommandList className="max-h-60 overflow-y-auto">
+                {labelsQuery.isPending && labelsQuery.data === null ? (
+                  <PullRequestPeopleGhost rows={4} />
+                ) : labelsQuery.data === null && labelsQuery.error !== null ? (
+                  <p className="p-2 text-xs text-muted-foreground">
+                    {gt("The labels could not be read.")} {labelsQuery.error}
+                  </p>
+                ) : candidates.length === 0 ? (
+                  <p className="p-2 text-xs text-muted-foreground">
+                    {needle ? gt("No label matches that.") : gt("This repository has no labels.")}
+                  </p>
+                ) : (
+                  candidates.map((label) => {
+                    const dot = pullRequestLabelColor(label.color);
+                    return (
+                      <CommandItem
+                        key={label.name}
+                        value={label.name}
+                        onClick={() => toggle(label)}
+                      >
+                        <span
+                          aria-hidden
+                          className="size-2 shrink-0 rounded-full bg-muted-foreground"
+                          {...(dot ? { style: { backgroundColor: dot } } : {})}
+                        />
+                        <span className="min-w-0 flex-1 truncate">{label.name}</span>
+                        {isSelected(label.name) ? (
+                          <CheckIcon
+                            aria-label={gt("Applied", { $context: "label is applied" })}
+                            className="size-3.5 shrink-0"
+                          />
+                        ) : null}
+                      </CommandItem>
+                    );
+                  })
+                )}
+                {labelsQuery.data?.truncated ? (
+                  <p className="px-2 py-1.5 text-xs text-muted-foreground">
+                    {gt(
+                      "This repository has more labels than are listed here. Apply the rest on the host.",
+                    )}
+                  </p>
+                ) : null}
+              </CommandList>
+            </Command>
           </div>
         </DialogPanel>
         <DialogFooter variant="bare">

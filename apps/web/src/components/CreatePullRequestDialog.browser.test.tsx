@@ -10,7 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
 import { GitActionsControl } from "./GitActionsControl";
@@ -127,14 +127,12 @@ it("creates the PR with the labels picked in its dialog", async () => {
 
   await page.getByRole("button", { name: "Push & create PR" }).click();
   const dialog = page.getByRole("dialog", { name: "Create pull request" });
-  await dialog.getByRole("combobox", { name: "Change labels" }).click();
   await page.getByRole("option", { name: "no-greptile" }).click();
   await page.getByRole("option", { name: "bug" }).click();
   await page.getByRole("option", { name: "bug Applied" }).click();
-  await page.getByRole("combobox", { name: "Search labels" }).fill("enh");
+  await page.getByPlaceholder("Search labels").fill("enh");
   await expect.element(page.getByRole("option", { name: "no-greptile" })).not.toBeInTheDocument();
   await page.getByRole("option", { name: "enhancement" }).click();
-  await userEvent.keyboard("{Escape}");
   await dialog.getByRole("button", { name: "Push & create PR" }).click();
 
   expect(state.run).toHaveBeenCalledWith(
@@ -149,9 +147,7 @@ it("preserves selected labels across the default-branch confirmation dialog", as
 
   await page.getByRole("button", { name: "Git action options" }).click();
   await page.getByRole("menuitem", { name: "Create PR", exact: true }).click();
-  await page.getByRole("combobox", { name: "Change labels" }).click();
   await page.getByRole("option", { name: "no-greptile" }).click();
-  await userEvent.keyboard("{Escape}");
   await page
     .getByRole("dialog", { name: "Create pull request" })
     .getByRole("button", { name: "Create PR" })
