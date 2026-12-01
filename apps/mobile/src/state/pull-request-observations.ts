@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
+  comparePullRequestSummaries,
   reconcileThreadPullRequestSnapshots,
   type ObservedPullRequestStatus,
 } from "@t3tools/client-runtime/state/pull-requests";
@@ -30,15 +31,15 @@ export function observePullRequestSummary(
 ): void {
   const link = sourceControlClients.parseChangeRequestUrl(summary.url)?.link;
   if (link === undefined) return;
+  const key = observationKey(environmentId, link);
   const { state, isDraft, title, updatedAt } = summary;
-  registry.update(pullRequestObservationsAtom, (current) =>
-    rememberBounded(
-      current,
-      observationKey(environmentId, link),
-      { state, isDraft, title, updatedAt },
-      MAX_OBSERVATIONS,
-    ),
-  );
+  registry.update(pullRequestObservationsAtom, (current) => {
+    const previous = current.get(key);
+    // A late answer read before a merge must not reopen it.
+    return previous !== undefined && comparePullRequestSummaries(previous, summary) < 0
+      ? current
+      : rememberBounded(current, key, { state, isDraft, title, updatedAt }, MAX_OBSERVATIONS);
+  });
 }
 
 /** The thread's links with each saved snapshot overlaid by any newer host answer. */
