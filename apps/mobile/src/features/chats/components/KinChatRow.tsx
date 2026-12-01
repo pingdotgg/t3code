@@ -29,6 +29,8 @@ export function KinChatRow(props: {
   readonly roomLine?: string | null;
   /** Pin or unpin from a long press; unset on the rows that are always on top. */
   readonly pin?: { readonly pinned: boolean; readonly onToggle: () => void };
+  /** Messages this phone keeps to send after the agent's reply: "2 waiting" or "2 held". */
+  readonly waiting?: string | null;
 }) {
   const { row } = props;
   const { view } = row;
@@ -80,6 +82,14 @@ export function KinChatRow(props: {
               className="min-w-0 flex-1 text-foreground-muted"
             >
               {KIN_RETIRED_LABEL}
+            </Text>
+          ) : props.waiting != null ? (
+            <Text
+              textRole="footnote"
+              numberOfLines={1}
+              className="min-w-0 flex-1 text-foreground-muted"
+            >
+              {props.waiting}
             </Text>
           ) : row.working ? (
             <Text

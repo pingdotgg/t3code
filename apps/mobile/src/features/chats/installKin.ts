@@ -6,6 +6,7 @@ import { rootNavigationRef, whenRootNavigationReady } from "../../lib/rootNaviga
 import { installKinAccessEnded, installKinChatOnlyMemory } from "./state/kinChatOnly";
 import { installKinShellReset, readKinIsHome } from "./state/kinHome";
 import { startKinOutbox } from "./state/kinOutboxDelivery";
+import { startKinWaiting } from "./state/kinWaitingWatcher";
 
 const resetToHome = () =>
   whenRootNavigationReady(() =>
@@ -19,6 +20,7 @@ const resetToHome = () =>
 export function installKin(navigate: (href: string) => void): () => void {
   const disposers = [
     startKinOutbox(),
+    startKinWaiting(),
     installKinNotifications(navigate),
     installKinNotificationSync(),
     installKinChatOnlyMemory(),

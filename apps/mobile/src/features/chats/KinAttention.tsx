@@ -271,6 +271,14 @@ function KinAttentionHandled(props: {
 }
 
 /** "Needs attention" on a project, a client or Money: only what is about it; absent when nothing is open or set aside. */
+/** How many money facts are open for this person: Money's "To look at" row counts them. */
+export function useKinMoneyFacts(target: KinWorkTarget, names: KinWorkNames) {
+  const read = useKinAttention(target, true, false, { type: "money" });
+  const now = new Date(useNowMinuteMs());
+  return kinAttention(read, { scope: { type: "money" }, names: kinAttentionNames(names), now }).open
+    .length;
+}
+
 export function KinAttentionSection(
   props: KinWorkTarget & {
     readonly scope: KinAttentionScope;

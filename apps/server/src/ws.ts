@@ -116,6 +116,7 @@ import {
   type PullRequestRef,
   WS_METHODS,
   WsRpcGroup,
+  parseKinAppLevel,
 } from "@t3tools/contracts";
 import {
   HttpRouter,
@@ -846,7 +847,6 @@ const isClientWebDeployment = Schema.is(ClientWebDeployment);
 const MAX_CLIENT_APP_VERSION_LENGTH = 64;
 const MAX_CLIENT_BROWSER_LENGTH = 64;
 const MAX_CLIENT_DEVICE_MODEL_LENGTH = 80;
-const MAX_CLIENT_KIN_LEVEL = 1_000_000;
 
 function hasCompatibleOrchestrationProtocol(url: URL): boolean {
   return (
@@ -918,8 +918,7 @@ function readClientKinLevel(request: HttpServerRequest.HttpServerRequest): numbe
     onNone: () => "",
     onSome: (url) => url.searchParams.get("clientKinLevel") ?? "",
   });
-  const level = Number(raw);
-  return /^\d{1,7}$/.test(raw) && level >= 1 && level <= MAX_CLIENT_KIN_LEVEL ? level : undefined;
+  return parseKinAppLevel(raw) ?? undefined;
 }
 
 /**

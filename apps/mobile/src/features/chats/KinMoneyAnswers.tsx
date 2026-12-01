@@ -3,17 +3,12 @@ import { useNavigation, type StaticScreenProps } from "@react-navigation/native"
 import type { KinRates } from "@t3tools/client-runtime/kin/kinCurrency";
 import { kinHostLink } from "@t3tools/client-runtime/kin/kinHost";
 import { KIN_INVOICES, kinConfirmTotal } from "@t3tools/client-runtime/kin/kinInvoices";
-import {
-  KIN_BANK,
-  KIN_LIST_DEFAULT_FILTER,
-  kinCategoryLabel,
-} from "@t3tools/client-runtime/kin/kinLists";
+import { KIN_LIST_DEFAULT_FILTER, kinCategoryLabel } from "@t3tools/client-runtime/kin/kinLists";
 import type { KinListOpen } from "@t3tools/client-runtime/kin/kinMoney";
 import { kinWorkReadUnreachable } from "@t3tools/client-runtime/kin/kinWorkForms";
 import { kinListShown } from "@t3tools/client-runtime/kin/kinWorkList";
 import {
   KIN_BUDGETS,
-  KIN_CASH,
   KIN_EMPTY_LINE,
   KIN_LINES,
   KIN_OUTLOOK,
@@ -25,7 +20,6 @@ import {
   kinBudgetInput,
   kinBudgetRemoval,
   kinBudgetsView,
-  kinCashView,
   kinOutlookView,
   type KinOutlookView,
   kinQuoteActions,
@@ -73,7 +67,6 @@ import { KinFoldSection, KinWorkFrame, KinWorkTextField } from "./components/Kin
 import { kinClient } from "./state/kinClient";
 import {
   kinListsOf,
-  useKinAskAgent,
   useKinListEntries,
   useKinLists,
   useKinMoneyActions,
@@ -82,7 +75,6 @@ import {
 import {
   useKinBudgets,
   useKinBudgetSet,
-  useKinCash,
   useKinInvoiceFromQuote,
   useKinMatchPartner,
   useKinOutlook,
@@ -173,128 +165,6 @@ const useOpenEntry = (target: KinWorkTarget) => {
   return (task: KinRecordKey) => navigation.navigate("KinWorkItem", { ...target, task });
 };
 
-/** Bank balances of record, one line each; why a figure is held back sits behind Why. */
-export function KinCashSection(props: Section) {
-  const now = new Date(useNowMinuteMs());
-  const { state, refresh } = useKinCash(props, true);
-  const agent = useKinAskAgent(props, "money");
-  const [why, setWhy] = useState<string | null>(null);
-  const [details, setDetails] = useState(false);
-  const link = kinHostLink(useKinHostAt(props.environmentId));
-  if (state._tag === "refused" || state._tag === "gone") return null;
-  if (kinWorkReadUnreachable(state, link)) return null;
-  const view = state._tag === "ready" ? kinCashView(state.value, props.rates, now) : null;
-  return (
-    <ListSection title={KIN_CASH.title}>
-      {state._tag === "loading" ? (
-        <Plain>Loading…</Plain>
-      ) : view === null ? (
-        <KinLoadFailedRow
-          title={KIN_CASH.loadFailed}
-          cause={state._tag === "failed" ? state.cause : null}
-          onRetry={refresh}
-        />
-      ) : (
-        <>
-          {view.known ? null : <Plain>{KIN_CASH.none}</Plain>}
-          {view.accounts.map((one) => (
-            <Row
-              key={one.id}
-              label={one.label}
-              note={[one.when, one.flag].filter((part) => part !== null).join(" · ")}
-              late={one.stale || one.flag !== null}
-              amount={one.amount}
-              estimate={one.estimate}
-              extra={why === one.id ? one.notes : []}
-            >
-              {one.notes.length === 0 ? null : (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => setWhy(why === one.id ? null : one.id)}
-                  hitSlop={8}
-                  className="self-start active:opacity-60"
-                >
-                  <Text textRole="footnote" className="font-t3-medium text-primary">
-                    {why === one.id ? KIN_CASH.hideWhy : KIN_CASH.why}
-                  </Text>
-                </Pressable>
-              )}
-            </Row>
-          ))}
-          {agent !== null ? (
-            <ListActionRow
-              label={KIN_BANK.upload}
-              {...(view.bank === null ? {} : { description: view.bank })}
-              onPress={() => agent.ask(KIN_BANK.uploadMessage)}
-            />
-          ) : view.bank === null ? null : (
-            <Plain>{view.bank}</Plain>
-          )}
-          {view.currencies.map((one) => (
-            <View key={one.currency} className="gap-1 bg-grouped-card px-4 py-2.5">
-              <View className="flex-row justify-between gap-3">
-                <Text textRole="footnote" className="text-foreground-muted">
-                  {one.totalLabel}
-                </Text>
-                <View className="min-w-0 flex-1 items-end">
-                  <Text textRole="body" className="text-right tabular-nums text-foreground">
-                    {one.total ?? KIN_CASH.withheld}
-                  </Text>
-                  {one.totalEstimate === null ? null : (
-                    <Text textRole="footnote" className="text-foreground-muted">
-                      {one.totalEstimate}
-                    </Text>
-                  )}
-                </View>
-              </View>
-              {one.estimate === null ? null : (
-                <View className="flex-row justify-between gap-3">
-                  <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                    {`${KIN_CASH.estimate} (estimate)`}
-                  </Text>
-                  <View className="items-end">
-                    <Text textRole="body" className="tabular-nums text-foreground">
-                      {one.estimate}
-                    </Text>
-                    {one.estimateAbout === null ? null : (
-                      <Text textRole="footnote" className="text-foreground-muted">
-                        {one.estimateAbout}
-                      </Text>
-                    )}
-                  </View>
-                </View>
-              )}
-              {details ? (
-                <>
-                  <Text textRole="footnote" className="text-foreground-muted">
-                    {`${one.recordedLabel}: ${KIN_CASH.in} ${one.received}, ${KIN_CASH.out} ${one.spent}`}
-                  </Text>
-                  {one.estimate === null ? null : (
-                    <Text textRole="footnote" className="text-foreground-muted">
-                      {KIN_CASH.estimateNote}
-                    </Text>
-                  )}
-                </>
-              ) : null}
-            </View>
-          ))}
-          {details
-            ? view.notCounted.map((one) => (
-                <Plain key={one.id}>{`${KIN_CASH.notCounted}: ${one.text}`}</Plain>
-              ))
-            : null}
-          {view.currencies.length + view.notCounted.length === 0 ? null : (
-            <ListActionRow
-              label={details ? KIN_CASH.hideWhy : KIN_CASH.details}
-              onPress={() => setDetails(!details)}
-            />
-          )}
-        </>
-      )}
-    </ListSection>
-  );
-}
-
 function OutlookRows(props: {
   readonly title: string;
   readonly rows: ReadonlyArray<KinOutlookRowView>;
@@ -327,7 +197,7 @@ function OutlookRows(props: {
 }
 
 /** Who the company owes back; one no teammate is matched to yet gets a person picked. */
-function PartnersOwed(
+export function KinPartnersToName(
   props: Section & {
     readonly rows: KinOutlookView["partners"];
     readonly unsaid: KinOutlookView["unsaid"];
@@ -438,7 +308,12 @@ function PartnersOwed(
 }
 
 /** What is expected in and out over the next 30 days, by currency, and runway. */
-export function KinOutlookSection(props: Section) {
+export function KinOutlookSection(
+  props: Section & {
+    /** False where Money's Partners section already names who is owed. */
+    readonly partners?: boolean;
+  },
+) {
   const now = new Date(useNowMinuteMs());
   const navigation = useNavigation();
   const open = useOpenEntry(props);
@@ -515,7 +390,9 @@ export function KinOutlookSection(props: Section) {
             onOpen={open}
             onMore={() => openMore(KIN_OUTLOOK_MORE.outgoing)}
           />
-          <PartnersOwed {...props} rows={view.partners} unsaid={view.unsaid} />
+          {props.partners === false ? null : (
+            <KinPartnersToName {...props} rows={view.partners} unsaid={view.unsaid} />
+          )}
           {view.notes.length + view.runway.length === 0 ? null : (
             <Text textRole="footnote" className="bg-grouped-card px-4 py-2 text-foreground-muted">
               {[...view.notes, ...view.runway.map((one) => one.text)].join(" ")}

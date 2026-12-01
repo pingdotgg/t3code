@@ -1,8 +1,10 @@
 import {
   formatKinWhen,
   type KinMoney,
+  type KinFigureEntry,
   type KinNamedFigure,
   type KinOrgId,
+  KinPersonId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -110,13 +112,14 @@ const recordedMoney = Effect.fn("KinMoneyAnswers.recorded")(function* (
   const sql = yield* SqlClient.SqlClient;
   const received = yield* sql<{
     key: string;
+    title: string;
     minor: number;
     currency: string;
     cashMinor: number;
     cashCurrency: string;
     day: string;
   }>`
-    SELECT r.key, p.amount_minor AS minor, p.currency, ${arrived(sql)}, p.paid_on AS day
+    SELECT r.key, r.title, p.amount_minor AS minor, p.currency, ${arrived(sql)}, p.paid_on AS day
     FROM kin_record_payments p
     JOIN kin_records r ON r.org_id = p.org_id AND r.record_id = p.record_id
     WHERE p.org_id = ${orgId} AND ${countedPayment(sql)} AND p.withheld = 0
@@ -126,12 +129,13 @@ const recordedMoney = Effect.fn("KinMoneyAnswers.recorded")(function* (
   // A partner's expense leaves the company's accounts on the day it is paid back, if ever.
   const spent = yield* sql<{
     key: string;
+    title: string;
     minor: number;
     currency: string;
     at: number;
     repaid: string | null;
   }>`
-    SELECT r.key, r.amount_minor AS minor, r.currency, ${moneyDay(sql)} AS at,
+    SELECT r.key, r.title, r.amount_minor AS minor, r.currency, ${moneyDay(sql)} AS at,
       ${partnerRepaidDay(sql)} AS repaid
     FROM kin_records r
     WHERE r.org_id = ${orgId} AND r.register_id = 'expenses' AND r.state = 'done'
@@ -141,6 +145,7 @@ const recordedMoney = Effect.fn("KinMoneyAnswers.recorded")(function* (
   return {
     received: received.map((one) => ({
       key: one.key,
+      title: one.title,
       minor: one.minor,
       currency: one.currency,
       cash: { minor: one.cashMinor, currency: one.cashCurrency },
@@ -149,6 +154,7 @@ const recordedMoney = Effect.fn("KinMoneyAnswers.recorded")(function* (
     spent: spent
       .map((one) => ({
         key: one.key,
+        title: one.title,
         minor: one.minor,
         currency: one.currency,
         cash: { minor: one.minor, currency: one.currency },
@@ -396,7 +402,10 @@ export const cashPosition = Effect.fn("KinMoneyAnswers.cash")(function* (
             day,
             received,
             spent,
-            entries: [...inSince, ...outSince].toSorted((a, b) =>
+            entries: [
+              ...inSince.map((one) => entryOf(one, one.cash)),
+              ...outSince.map((one) => entryOf(one, { ...one.cash, minor: -one.cash.minor })),
+            ].toSorted((a, b) =>
               a.day === b.day ? (a.key < b.key ? 1 : -1) : a.day < b.day ? 1 : -1,
             ),
           },
@@ -420,6 +429,11 @@ export const cashPosition = Effect.fn("KinMoneyAnswers.cash")(function* (
   };
 });
 export type CashPosition = Effect.Success<ReturnType<typeof cashPosition>>;
+
+const entryOf = (
+  one: { readonly key: string; readonly title: string; readonly day: string },
+  money: KinMoney,
+): KinFigureEntry => ({ key: one.key, title: one.title, day: one.day, money });
 
 /** One account's newest bank figure: an alert from after its statement's day, else its closing. */
 type BankPart = {
@@ -459,7 +473,7 @@ type BankTotal = {
     readonly day: string;
     readonly received: bigint;
     readonly spent: bigint;
-    readonly entries: ReadonlyArray<{ readonly key: string }>;
+    readonly entries: ReadonlyArray<KinFigureEntry>;
   };
   /** Balance plus moved, only when the balance is a week-old statement figure. */
   readonly estimate: bigint | null;
@@ -589,14 +603,16 @@ export const cashAnswer = (cash: CashPosition) => {
   };
 };
 
-const FIGURE_KEYS = 20;
-/** What a figure is made of: its first entries' keys and how many more. */
-const entriesBehind = (keys: ReadonlyArray<string>) => {
-  const distinct = [...new Set(keys)];
+const FIGURE_ROWS = 20;
+/** What a figure is made of: its first entries' keys, each in a person's words, and how many more. */
+const entriesBehind = (entries: ReadonlyArray<KinFigureEntry>) => {
+  const distinct = [...new Set(entries.map((one) => one.key))];
+  const rows = entries.slice(0, FIGURE_ROWS);
   return {
     _tag: "entries" as const,
-    keys: distinct.slice(0, FIGURE_KEYS),
-    more: Math.max(distinct.length - FIGURE_KEYS, 0),
+    keys: distinct.slice(0, FIGURE_ROWS),
+    more: entries.length - rows.length,
+    rows,
   };
 };
 /** `2 Oct`: a day in the company's own words. */
@@ -664,7 +680,7 @@ export const bankFiguresShown = (
               basis: "recorded" as const,
               source: "recorded in Kin",
               parts: movedParts,
-              behind: entriesBehind(moved.entries.map((one) => one.key)),
+              behind: entriesBehind(moved.entries),
             },
           ]),
       ...(estimate === null
@@ -686,8 +702,8 @@ export const bankFiguresShown = (
 
 /**
  * Each named partner's balance as figures of its own, read as the outlook reads them: one for
- * what they are owed back, one for refunds paid to them they hold. Never netted across partners;
- * an address no person matches waits in the outlook for the owner's word.
+ * what a partner is owed back, one for refunds received personally that the partner holds. Never
+ * netted across partners; an address no person matches waits in the outlook for the owner's word.
  */
 export const partnerFiguresShown = (
   partners: PartnersOwed,
@@ -697,6 +713,7 @@ export const partnerFiguresShown = (
 ) =>
   partners.flatMap((partner) => {
     if (partner.personId === null) return [];
+    const partnerPersonId = KinPersonId.make(partner.personId);
     const side = (owed: boolean) => {
       // Signed as the outlook signs them: what a partner holds is negative.
       const values = partner.owed.filter((money) => (owed ? money.minor > 0 : money.minor < 0));
@@ -706,9 +723,11 @@ export const partnerFiguresShown = (
       const paid = entries.filter((one) => one.money.minor > 0);
       const refunds = entries.filter((one) => one.money.minor < 0);
       const expenses =
-        paid.length === 1 ? "1 expense they paid" : `${paid.length} expenses they paid`;
+        paid.length === 1 ? "1 expense paid personally" : `${paid.length} expenses paid personally`;
       const refunded =
-        refunds.length === 1 ? "a refund paid to them" : `${refunds.length} refunds paid to them`;
+        refunds.length === 1
+          ? "a refund received personally"
+          : `${refunds.length} refunds received personally`;
       const line = owed
         ? `${expenses}, since ${shortDay(dayIn(paid[0]!.at, zone), locale)}${refunds.length === 0 ? "" : `, less ${refunded}`}`
         : `holds ${shown(values.map((one) => ({ minor: -one.minor, currency: one.currency })))}: ${refunded}${paid.length === 0 ? "" : `, less ${expenses}`}`;
@@ -716,12 +735,20 @@ export const partnerFiguresShown = (
         {
           name: owed ? "partners.owed" : "partners.holds",
           label: partner.name,
+          partnerPersonId,
           values,
           asOf: iso(asOf),
           basis: "recorded" as const,
           source: "recorded in Kin",
           line,
-          behind: entriesBehind(entries.map((one) => one.key)),
+          behind: entriesBehind(
+            entries.map((one) => ({
+              key: one.key,
+              title: one.title,
+              day: dayIn(one.at, zone),
+              money: one.money,
+            })),
+          ),
         },
       ];
     };
