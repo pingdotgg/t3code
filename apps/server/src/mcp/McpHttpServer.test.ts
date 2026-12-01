@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- the stdio bridge reads a Node stream, as from process.stdin.
+import * as NodeStream from "node:stream";
+
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -21,6 +24,7 @@ import {
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -54,6 +58,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerHttp from "../http.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import { runAcpMcpStdioBridge } from "./AcpMcpStdioBridge.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
@@ -1068,52 +1073,57 @@ it.effect("terminates HTTP MCP sessions with DELETE", () =>
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+/** Serves one `probe` tool to the provider credential `token` on the test HTTP server. */
+const serveProbeToolkit = Effect.fnUntraced(function* (token: string) {
+  const scope: McpInvocationContext.McpInvocationScope = {
+    environmentId,
+    requestNamespace: "provider-session",
+    thread: {
+      threadId: ThreadId.make("thread-provider"),
+      providerSessionId: "provider-session",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+    },
+    client: undefined,
+    capabilities: new Set(["orchestration"]),
+    issuedAt: 1,
+  };
+  const ProbeToolkit = Toolkit.make(
+    Tool.make("probe", {
+      description: "Reports success.",
+      success: Schema.Struct({ ok: Schema.Boolean }),
+    }),
+  );
+  const layerServer = McpHttpServer.layerMcpTransport(
+    McpHttpServer.toolkitRegistration(
+      ProbeToolkit,
+      McpToolAccess.toLayer(ProbeToolkit, {
+        probe: McpToolAccess.reads(() => Effect.succeed({ ok: true })),
+      }),
+    ),
+  ).pipe(
+    Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(
+      Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+        resolve: (presented) =>
+          Effect.succeed(
+            presented === token
+              ? (scope as McpInvocationContext.McpThreadInvocationScope)
+              : undefined,
+          ),
+      }),
+    ),
+  );
+  yield* HttpRouter.serve(layerServer, {
+    disableListenLog: true,
+    disableLogger: true,
+  }).pipe(Layer.build);
+});
+
 it.effect("answers 2026-07-28 discovery and keeps 2025-06-18 as the initialize fallback", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const token = "providerTokenWithoutDots";
-      const scope: McpInvocationContext.McpInvocationScope = {
-        environmentId,
-        requestNamespace: "provider-session",
-        thread: {
-          threadId: ThreadId.make("thread-provider"),
-          providerSessionId: "provider-session",
-          providerInstanceId: ProviderInstanceId.make("codex"),
-        },
-        client: undefined,
-        capabilities: new Set(["orchestration"]),
-        issuedAt: 1,
-      };
-      const ProbeToolkit = Toolkit.make(
-        Tool.make("probe", {
-          description: "Reports success.",
-          success: Schema.Struct({ ok: Schema.Boolean }),
-        }),
-      );
-      const layerServer = McpHttpServer.layerMcpTransport(
-        McpHttpServer.toolkitRegistration(
-          ProbeToolkit,
-          McpToolAccess.toLayer(ProbeToolkit, {
-            probe: McpToolAccess.reads(() => Effect.succeed({ ok: true })),
-          }),
-        ),
-      ).pipe(
-        Layer.provide(ServerSettings.layerTest()),
-        Layer.provide(
-          Layer.mock(McpSessionRegistry.McpSessionRegistry)({
-            resolve: (presented) =>
-              Effect.succeed(
-                presented === token
-                  ? (scope as McpInvocationContext.McpThreadInvocationScope)
-                  : undefined,
-              ),
-          }),
-        ),
-      );
-      yield* HttpRouter.serve(layerServer, {
-        disableListenLog: true,
-        disableLogger: true,
-      }).pipe(Layer.build);
+      yield* serveProbeToolkit(token);
       const httpClient = (yield* HttpClient.HttpClient).pipe(
         HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
       );
@@ -1213,6 +1223,57 @@ it.effect("answers 2026-07-28 discovery and keeps 2025-06-18 as the initialize f
         result: { protocolVersion: string };
       };
       expect(initialized.result.protocolVersion).toBe("2025-06-18");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+// jcode and other ACP agents start the stdio bridge for an initialize-based client that may offer
+// a revision this server does not list.
+it.effect("bridges an older-revision stdio client to the 2025-06-18 fallback", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const token = "providerTokenWithoutDots";
+      yield* serveProbeToolkit(token);
+      const { address } = yield* HttpServer.HttpServer;
+      if (!NetAddress.isInetAddress(address)) throw new Error("Expected a TCP test server");
+      const input = new NodeStream.PassThrough();
+      const written: Array<string> = [];
+      const bridge = yield* Effect.forkChild(
+        runAcpMcpStdioBridge({
+          endpoint: `http://127.0.0.1:${address.port}/mcp`,
+          authorization: `Bearer ${token}`,
+          input,
+          output: { write: (chunk: string) => written.push(chunk) },
+        }),
+      );
+      input.end(
+        [
+          {
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+            params: {
+              protocolVersion: "2025-03-26",
+              capabilities: {},
+              clientInfo: { name: "older-client", version: "1.0.0" },
+            },
+          },
+          { jsonrpc: "2.0", method: "notifications/initialized" },
+          { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
+          { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "probe", arguments: {} } },
+        ]
+          .map((message) => `${JSON.stringify(message)}\n`)
+          .join(""),
+      );
+      yield* Fiber.join(bridge);
+      const replies = new Map(
+        written
+          .map((line) => decodeJsonText(line) as { id: number; result?: Record<string, unknown> })
+          .map((reply) => [reply.id, reply.result]),
+      );
+      expect(replies.get(1)).toMatchObject({ protocolVersion: "2025-06-18" });
+      expect(replies.get(2)).toMatchObject({ tools: [expect.objectContaining({ name: "probe" })] });
+      expect(replies.get(3)).toMatchObject({ structuredContent: { ok: true } });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

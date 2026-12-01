@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
@@ -84,7 +85,12 @@ describe("T3 device instructions", () => {
   });
 
   it("reach ACP agents again when device access changes mid-thread", () => {
-    const state = { interactionMode: "default", hasT3Mcp: true, hasDeviceTools: false } as const;
+    const state = {
+      interactionMode: "default",
+      hasT3Mcp: true,
+      hasBrowserTools: true,
+      hasDeviceTools: false,
+    } as const;
     const withDevices = t3AcpPromptWithInstructions({
       prompt: "Check the login screen.",
       state: { ...state, hasDeviceTools: true },
@@ -96,5 +102,25 @@ describe("T3 device instructions", () => {
       "Again.",
     );
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "## T3 Code devices");
+  });
+
+  it("leave the browser section out for ACP agents denied browser access, and resend on change", () => {
+    const state = {
+      interactionMode: "default",
+      hasT3Mcp: true,
+      hasBrowserTools: false,
+      hasDeviceTools: false,
+    } as const;
+    const withoutBrowser = t3AcpPromptWithInstructions({ prompt: "Hi.", state });
+    assert.notInclude(withoutBrowser, T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim());
+    assert.include(withoutBrowser, T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim());
+    assert.include(
+      t3AcpPromptWithInstructions({
+        prompt: "Open the page.",
+        state: { ...state, hasBrowserTools: true },
+        previousState: state,
+      }),
+      T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
+    );
   });
 });
