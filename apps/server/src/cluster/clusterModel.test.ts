@@ -6,6 +6,8 @@ import {
   type ClusterHost,
   CLUSTER_ALIVE_MS,
   clusterHosts,
+  fleetReachesHost,
+  REGISTRY_RECOVERY_MS,
   nextPlacement,
   RESUME_FALLBACK_DELAY_MS,
   RESUME_MIN_GONE_MS,
@@ -92,6 +94,7 @@ describe("resumeCandidates", () => {
         leases: [],
         handled: new Set(),
         now: NOW,
+        registryBackAt: null,
       }).map((candidate) => candidate.thread.threadId);
     expect(ids("pc")).toEqual(["a"]);
     expect(ids("laptop")).toEqual([]);
@@ -107,6 +110,7 @@ describe("resumeCandidates", () => {
         leases: [],
         handled: new Set(),
         now: NOW,
+        registryBackAt: null,
       }),
     ).toHaveLength(1);
   });
@@ -120,6 +124,7 @@ describe("resumeCandidates", () => {
         leases: [],
         handled: new Set(),
         now: NOW,
+        registryBackAt: null,
         ...input,
       });
     expect(
@@ -144,9 +149,26 @@ describe("resumeCandidates", () => {
           leases: [],
           handled: new Set(),
           now: NOW,
+          registryBackAt: null,
         }),
       ).toEqual([]);
     }
+  });
+
+  it("waits after the registry itself failed: the others may still be backing off", () => {
+    // A paused registry made pop-os take over five threads of a working gerrit-pc (2026-11-30).
+    const run = (registryBackAt: number | null) =>
+      resumeCandidates({
+        hosts: [lost, host("pc", { freeGiB: 12 })],
+        selfEnvironmentId: "pc",
+        leases: [],
+        handled: new Set(),
+        now: NOW,
+        registryBackAt,
+      });
+    expect(run(NOW - 60_000)).toEqual([]);
+    expect(run(NOW - REGISTRY_RECOVERY_MS + 1)).toEqual([]);
+    expect(run(NOW - REGISTRY_RECOVERY_MS)).toHaveLength(1);
   });
 
   it("leaves hosts lost long ago alone", () => {
@@ -158,6 +180,7 @@ describe("resumeCandidates", () => {
         leases: [],
         handled: new Set(),
         now: NOW,
+        registryBackAt: null,
       }),
     ).toEqual([]);
   });
@@ -254,5 +277,36 @@ describe("settling threads another host resumed", () => {
         latestUserMessageAt: null,
       }),
     ).toBe(false);
+  });
+});
+
+describe("fleetReachesHost", () => {
+  const lost = host("2f1971e9", { alive: false });
+  const withNode = (fleetNode: string | undefined, label: string): ClusterHost => ({
+    ...lost,
+    report: {
+      ...lost.report,
+      label,
+      resources: { ...lost.report.resources!, ...(fleetNode ? { fleetNode } : {}) },
+    },
+  });
+  const fleet = (nodes: ReadonlyArray<object>) => JSON.stringify({ nodes, phones: [] });
+
+  it("asks for the host's own fleet node, else the node named like its label", () => {
+    const nodes = fleet([
+      { name: "pc", host: "gerrit-pc", ok: true },
+      { name: "pop-os", ok: false, error: "ssh: connect timed out" },
+    ]);
+    expect(fleetReachesHost(nodes, withNode("pc", "gerrit-pc"))).toBe(true);
+    expect(fleetReachesHost(nodes, withNode(undefined, "gerrit-pc"))).toBe(true);
+    expect(fleetReachesHost(nodes, withNode(undefined, "Pop-OS"))).toBe(false);
+  });
+
+  it("knows nothing about machines outside the fleet or without an answer", () => {
+    expect(fleetReachesHost(fleet([{ name: "pc", ok: true }]), withNode(undefined, "x"))).toBe(
+      null,
+    );
+    expect(fleetReachesHost("not json", withNode("pc", "gerrit-pc"))).toBe(null);
+    expect(fleetReachesHost("{}", withNode("pc", "gerrit-pc"))).toBe(null);
   });
 });

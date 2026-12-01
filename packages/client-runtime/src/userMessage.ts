@@ -7,6 +7,7 @@ import {
   type OrchestrationV2CreationSource,
   type OrchestrationV2IdleCompaction,
   type OrchestrationV2UserMessageInputIntent,
+  parseClusterResumeMessageId,
   ScheduledTaskId,
 } from "@t3tools/contracts";
 import {
@@ -48,6 +49,16 @@ export const voiceMessagePrefix = (speaker?: string | null) =>
 
 /** Tells the agent who typed the message; people see the name under it instead. */
 const typedMessagePrefix = (author: string) => `[Message from ${author}]\n\n`;
+
+/** The resumed thread's first line, written by the server's cluster failover. */
+const RESUMED_HEADER = /^\[Resumed: ([^\]\r\n]+) stopped answering\]\r?\n*/;
+
+/** A thread that a surviving host resumed for a lost one: where it came from. */
+export interface HostSwitch {
+  readonly fromLabel: string;
+  readonly fromEnvironmentId: string | null;
+  readonly fromThreadId: string;
+}
 
 export const stripMessageMarker = (text: string) =>
   text.slice(parseMessageMarker(text)?.length ?? 0);
@@ -112,7 +123,7 @@ export function resolveUserMessagePresentation(message: {
   readonly context?: { readonly guest?: GuestMessageAttribution | undefined } | undefined;
 }): {
   readonly text: string;
-  readonly attribution: "automation" | "agent" | "t3code" | "guest" | null;
+  readonly attribution: "automation" | "agent" | "t3code" | "guest" | "host-switch" | null;
   readonly scheduledTaskId: ScheduledTaskId | undefined;
   /** Set when `attribution` is "guest". */
   readonly guestName?: string;
@@ -120,9 +131,22 @@ export function resolveUserMessagePresentation(message: {
   readonly voice?: boolean;
   /** Who wrote or dictated it, from its marker. */
   readonly author?: string;
+  /** Set when `attribution` is "host-switch"; `text` is then the handoff the agent got. */
+  readonly hostSwitch?: HostSwitch;
 } {
   if (message.role !== "user") {
     return { text: message.text, attribution: null, scheduledTaskId: undefined };
+  }
+  const origin =
+    message.createdBy === "agent" ? null : parseClusterResumeMessageId(message.id ?? "");
+  const resumed = origin === null ? null : RESUMED_HEADER.exec(message.text);
+  if (origin !== null && resumed !== null) {
+    return {
+      text: message.text.slice(resumed[0].length),
+      attribution: "host-switch",
+      scheduledTaskId: undefined,
+      hostSwitch: { ...origin, fromLabel: resumed[1]!.trim() },
+    };
   }
   // The stored text names the guest for the agent; people see the guest's own words.
   const guest = message.context?.guest;
