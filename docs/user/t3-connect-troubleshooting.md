@@ -1,9 +1,9 @@
-# T3 Connect troubleshooting
+# Cove Connect troubleshooting
 
 A connection through Cove’s control panel has four steps.
 
-1. **This device** reaches T3 Connect over the internet.
-2. **T3 Connect** checks your sign-in and the host's link.
+1. **This device** reaches Cove Connect over the internet.
+2. **Cove Connect** checks your sign-in and the host's link.
 3. **Your device** checks the host’s peer ID and opens an encrypted libp2p connection, directly or through the relay.
 4. **T3 Code on the host** answers.
 
@@ -12,14 +12,14 @@ and select **Details**. The first part marked as failed is the cause. Find its
 section below.
 
 To see the host's side, run `t3 connect status` on the host, or open
-**Settings > Sharing & access** on the host. Both check the host's T3 Connect
+**Settings > Sharing & access** on the host. Both check the host's Cove Connect
 address from the host, and say why it fails. `t3 connect` runs the same check
 when it finishes setup. This check cannot test another device's network. For a
 problem on one device, use **Details** on that device.
 
 ## The host's tunnel is offline
 
-T3 Connect could not reach the host's tunnel. This means one of these:
+Cove Connect could not reach the host's tunnel. This means one of these:
 
 - The host is asleep, turned off, or offline.
 - T3 Code is not running on the host.
@@ -51,7 +51,7 @@ Common causes:
 - **A firewall or strict network.** Allow the advertised TCP and WebSocket
   listeners. Browser clients need a secure WebSocket relay.
 
-If you cannot unblock the port, you can connect without T3 Connect. When the
+If you cannot unblock the port, you can connect without Cove Connect. When the
 host and this device are on the same Tailscale network, add the host's
 Tailscale address as a direct route. See
 [Reach one machine several ways](./remote-access.md#reach-one-machine-several-ways).
@@ -69,9 +69,9 @@ The host's tunnel is up, but it cannot reach T3 Code on the host. Common causes:
 Fix: restart T3 Code on the host. For the background service, run
 `t3 service restart`. Then run `t3 connect status` on the host.
 
-## The T3 Connect address does not resolve or answer
+## The Cove Connect address does not resolve or answer
 
-The host's T3 Connect address did not resolve, refused the connection, failed a
+The host's Cove Connect address did not resolve, refused the connection, failed a
 secure (TLS) connection, or did not answer in time.
 
 Fix:
@@ -82,14 +82,14 @@ Fix:
    If it says the host's network has an old cached answer, wait: it usually
    clears within about 30 minutes.
 4. If it says the address no longer points to this machine's tunnel, the
-   environment was likely removed from T3 Connect. Link it again: on a desktop
-   host, turn **T3 Connect** off and on in **Settings > Sharing & access**. On a
+   environment was likely removed from Cove Connect. Link it again: on a desktop
+   host, turn **Cove Connect** off and on in **Settings > Sharing & access**. On a
    command-line host, run `t3 connect link`, then restart T3 Code.
 
-## This device can't reach T3 Connect
+## This device can't reach Cove Connect
 
 The problem is on this device's network, not on the host. This device could
-not reach T3 Connect, or it reached T3 Connect but not the host's tunnel
+not reach Cove Connect, or it reached Cove Connect but not the host's tunnel
 address.
 
 Fix:
@@ -98,7 +98,7 @@ Fix:
    the device can look online but cannot reach anything.
 2. A VPN, firewall, ad blocker, or DNS filter on this device can block T3
    Connect. Turn it off for a moment to test.
-3. On iPhone, Connectivity Assist in the Wi-Fi settings can break T3 Connect.
+3. On iPhone, Connectivity Assist in the Wi-Fi settings can break Cove Connect.
    Turn it off to test.
 4. Try another network, or add a direct route to the host, such as its
    Tailscale address. See
@@ -106,21 +106,21 @@ Fix:
 
 ## Sign-in, account, or link problems
 
-This device's T3 Connect sign-in is not ready yet, or T3 Connect does not have
+This device's Cove Connect sign-in is not ready yet, or Cove Connect does not have
 an active link between your account and the host.
 
-- **The host is linked to a different account.** Sign in to the same T3 Connect
+- **The host is linked to a different account.** Sign in to the same Cove Connect
   account on this device and on the host. On the host, run `t3 connect logout`,
   then `t3 connect`.
-- **T3 Connect is off on the host, or the host only publishes agent activity.**
-  On the host, open **Settings > Sharing & access** and turn **T3 Connect** on, or
+- **Cove Connect is off on the host, or the host only publishes agent activity.**
+  On the host, open **Settings > Sharing & access** and turn **Cove Connect** on, or
   run `t3 connect`.
 - **The host was linked, but the server did not apply the link yet.** Restart
   the server on the host: quit and reopen the T3 Code desktop app, run
   `t3 service restart`, or stop `t3 serve` and run it again.
 - **This device's sign-in expired, or the host no longer accepts this
-  device.** Sign out of T3 Connect and sign in again.
-- **This device is still loading its T3 Connect sign-in.** Wait a moment;
+  device.** Sign out of Cove Connect and sign in again.
+- **This device is still loading its Cove Connect sign-in.** Wait a moment;
   T3 Code retries on its own. If it keeps waiting, reload or restart T3 Code on
   this device.
 - **The host is waiting for you to approve this device.** The host requires
@@ -128,14 +128,14 @@ an active link between your account and the host.
   that is already connected, or run `t3 auth connect-device approve <code>` on
   the host. See [Approve new devices](./remote-access.md#approve-new-devices).
 - **Your account reached its tunnel limit.** Remove an environment you do not
-  use from your T3 account's T3 Connect page, or
+  use from your T3 account's Cove Connect page, or
   [link a paid T3 Chat account](./remote-access.md#more-machines-with-t3-chat)
   for a higher limit. Then restart T3 Code on the host.
 
 ## The clock is off
 
-T3 Connect signs requests with short-lived proofs. When the clock on this
-device or the host is a few minutes wrong, T3 Connect rejects them. Turn on
+Cove Connect signs requests with short-lived proofs. When the clock on this
+device or the host is a few minutes wrong, Cove Connect rejects them. Turn on
 automatic date and time on both devices, then retry.
 
 ## The host runs an older T3 Code
@@ -143,7 +143,7 @@ automatic date and time on both devices, then retry.
 This app needs a newer T3 Code on the host. Update T3 Code on the host. See
 [Updating T3 Code](./updating.md).
 
-## T3 Connect returned an error
+## Cove Connect returned an error
 
 | Error                                                     | Fix                                                                                                                                                                                                    |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

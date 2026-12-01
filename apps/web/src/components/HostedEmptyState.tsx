@@ -58,7 +58,7 @@ export function HostedEmptyState() {
             ) : (
               <>
                 <ol className="w-full space-y-4 text-left">
-                  {cloudEnabled ? <T3ConnectSteps /> : <PairingSteps />}
+                  {cloudEnabled ? <CoveConnectSteps /> : <PairingSteps />}
                 </ol>
                 {!cloudEnabled && (
                   <Button variant="outline" onClick={openAuthPrompt}>
@@ -74,7 +74,7 @@ export function HostedEmptyState() {
   );
 }
 
-function T3ConnectSteps() {
+function CoveConnectSteps() {
   const { isLoaded, isSignedIn, loadFailed, retry: retryCloudAuth } = useCloudAuth();
   const { openAuthPrompt } = useCloudAuthPrompt();
   // Adding the first computer unmounts this screen. Wait for all health checks

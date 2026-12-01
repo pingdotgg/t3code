@@ -173,7 +173,6 @@ function makeAllocations(
     hostname: "env.example.test",
     tunnelId: "tunnel-id",
     tunnelName: "tunnel-name",
-    dnsRecordId: "dns-record-id",
     readyAt: "2026-05-25T00:00:00.000Z",
     origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
     updatedAt: "2026-05-25T00:00:00.000Z",
@@ -186,7 +185,6 @@ function makeAllocations(
     get: () => Effect.succeed(allocation),
     reserve: () => Effect.die("unused"),
     recordTunnel: () => Effect.die("unused"),
-    recordDns: () => Effect.die("unused"),
     markReady: () => Effect.die("unused"),
     enableRecovery: () => Effect.die("unused"),
     listByTunnelNames: () => Effect.die("unused"),
@@ -246,7 +244,7 @@ describe("EnvironmentConnector", () => {
         environmentId: "env-connector-test",
       });
 
-      expect(seenUrls).toEqual(["https://env.example.test/api/t3-connect/health"]);
+      expect(seenUrls).toEqual(["https://env.example.test/api/cove-connect/health"]);
       expect(seenProofs[0]).toMatchObject({
         iss: "https://relay.example.test",
         aud: "t3-env:env-connector-test",
@@ -351,7 +349,6 @@ describe("EnvironmentConnector", () => {
         "relay.authorization.allocation_hostname": "env.example.test",
         "relay.authorization.allocation_has_ready_at": true,
         "relay.authorization.allocation_has_tunnel_id": true,
-        "relay.authorization.allocation_has_dns_record_id": true,
         "relay.authorization.linked_http_base_url": "https://attacker.example.test/",
         "relay.authorization.linked_ws_base_url": "wss://attacker.example.test/ws",
         "relay.authorization.resolved_http_base_url": "https://env.example.test/",
@@ -411,7 +408,6 @@ describe("EnvironmentConnector", () => {
             hostname: "env.example.test",
             tunnelId: "tunnel-id",
             tunnelName: "tunnel-name",
-            dnsRecordId: "dns-record-id",
             readyAt: null,
             origin: null,
             updatedAt: "2026-05-25T00:00:00.000Z",
@@ -462,7 +458,10 @@ describe("EnvironmentConnector", () => {
   it.effect("reports a released tunnel as the reason an environment is offline", () => {
     const execute = (request: HttpClientRequest.HttpClientRequest) =>
       Effect.succeed(
-        HttpClientResponse.fromWeb(request, new Response("tunnel not found", { status: 530 })),
+        HttpClientResponse.fromWeb(
+          request,
+          Response.json({ error: "tunnel_unavailable" }, { status: 502 }),
+        ),
       );
     const allocations = makeAllocations({
       userId: "user_123",
@@ -470,7 +469,6 @@ describe("EnvironmentConnector", () => {
       hostname: "env.example.test",
       tunnelId: "tunnel-id",
       tunnelName: "tunnel-name",
-      dnsRecordId: "dns-record-id",
       readyAt: "2026-05-25T00:00:00.000Z",
       origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
       updatedAt: "2026-05-25T00:00:00.000Z",
@@ -613,7 +611,7 @@ describe("EnvironmentConnector", () => {
         deviceId: "device-123",
       });
 
-      expect(seenUrls).toEqual(["https://env.example.test/api/t3-connect/mint-credential"]);
+      expect(seenUrls).toEqual(["https://env.example.test/api/cove-connect/mint-credential"]);
       expect(seenProofs[0]).toMatchObject({
         iss: "https://relay.example.test",
         aud: "t3-env:env-connector-test",

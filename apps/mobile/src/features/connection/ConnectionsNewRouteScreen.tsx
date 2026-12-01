@@ -302,7 +302,7 @@ function PairingForm({
             </Text>
           </View>
 
-          <T3ConnectSection />
+          <CoveConnectSection />
         </View>
       </ScrollView>
     </SettingsScreen>
@@ -404,7 +404,7 @@ function PairingScanCard(props: {
   );
 }
 
-function T3ConnectSection() {
+function CoveConnectSection() {
   const gt = useGT();
   const { isLoaded, isSignedIn } = useMobileCloudAuth();
   const navigation = useNavigation();

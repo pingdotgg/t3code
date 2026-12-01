@@ -10,7 +10,7 @@ import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import { resolveCloudPublicConfig } from "../cloud/publicConfig";
 import { useMobileCloudAuth } from "../cloud/useMobileCloudAuth";
-import { T3ConnectProfilePage } from "../cloud/T3ConnectProfilePage";
+import { CoveConnectProfilePage } from "../cloud/CoveConnectProfilePage";
 import { SettingsScreen } from "./components/SettingsScreen";
 
 export function SettingsAuthRouteScreen() {
@@ -39,7 +39,7 @@ export function SettingsAuthRouteScreen() {
           {user?.email ? (
             <Text className="px-6 pt-3 pb-1 text-sm text-foreground-muted">{user.email}</Text>
           ) : null}
-          <T3ConnectProfilePage />
+          <CoveConnectProfilePage />
           <View className="px-6 py-4">
             <Button label={gt("Sign out")} tone="danger" fullWidth onPress={() => void signOut()} />
           </View>

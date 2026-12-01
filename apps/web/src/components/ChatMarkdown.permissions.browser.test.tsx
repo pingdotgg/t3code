@@ -204,8 +204,12 @@ it.each(["[Docs](https://example.com/docs)", "[Readme](docs/readme.md)"])(
     using _setup = setup();
     await using screen = await renderMarkdown(text);
     screen.anchor().focus();
-    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
-    await vi.waitFor(() => expect(state.choose.mock.lastCall?.[2]).toBe("keyboard"));
+    for (const shortcut of ["{Shift>}{F10}{/Shift}", "{ContextMenu}"]) {
+      state.choose.mockClear();
+      await userEvent.keyboard(shortcut);
+      await vi.waitFor(() => expect(state.choose.mock.lastCall?.[2]).toBe("keyboard"));
+      expect(state.choose).toHaveBeenCalledTimes(1);
+    }
     await userEvent.click(screen.anchor(), { button: "right" });
     await vi.waitFor(() => expect(state.choose.mock.lastCall?.[2]).toBe("mouse"));
   },

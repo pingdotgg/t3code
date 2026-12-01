@@ -395,7 +395,6 @@ describe("EnvironmentLinker", () => {
                 hostname: "managed.example.test",
                 tunnelId: "left-behind-tunnel",
                 tunnelName: "left-behind",
-                dnsRecordId: null,
                 readyAt: null,
                 origin: null,
                 updatedAt: "2026-01-01T00:00:00.000Z",

@@ -111,7 +111,7 @@ const WHOLE_TEXT_NAMES = new Set([
 const PROPER_NOUNS = [
   "Cove Code",
   "T3 Code",
-  "T3 Connect",
+  "Cove Connect",
   "T3 Chat",
   "GitHub",
   "GitLab",

@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
-import { RelayDeviceRegistrationRequest } from "./relay.ts";
+import {
+  RelayDeviceRegistrationRequest,
+  RelayManagedEndpointProviderKind,
+  RelayManagedEndpointRuntimeConfig,
+} from "./relay.ts";
 
 const decodeDevice = Schema.decodeUnknownExit(RelayDeviceRegistrationRequest);
+const decodeProvider = Schema.decodeUnknownExit(RelayManagedEndpointProviderKind);
+const decodeRuntime = Schema.decodeUnknownExit(RelayManagedEndpointRuntimeConfig);
 const device = {
   deviceId: "device",
   label: "Phone",
@@ -30,5 +36,18 @@ describe("mobile device platforms", () => {
         pushToStartToken: "apple-token",
       })._tag,
     ).toBe("Failure");
+  });
+});
+
+describe("managed endpoint providers", () => {
+  it("accepts only libp2p managed runtimes and keeps manual endpoints activity-only", () => {
+    for (const providerKind of ["libp2p_tunnel", "manual", "cloudflare_tunnel", "t3_relay"]) {
+      expect(decodeProvider(providerKind)._tag).toBe(
+        providerKind === "libp2p_tunnel" || providerKind === "manual" ? "Success" : "Failure",
+      );
+      expect(decodeRuntime({ providerKind, connectorToken: "token" })._tag).toBe(
+        providerKind === "libp2p_tunnel" ? "Success" : "Failure",
+      );
+    }
   });
 });

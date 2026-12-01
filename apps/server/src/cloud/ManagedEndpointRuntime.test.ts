@@ -16,7 +16,6 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
@@ -257,7 +256,7 @@ describe("CloudManagedEndpointRuntime (libp2p)", () => {
       expect(status).toMatchObject({
         status: "failed",
         providerKind: "libp2p_tunnel",
-        failure: "spawn-failed",
+        failure: "connection-failed",
       });
       expect(Option.getOrNull(yield* Fiber.join(recovery))).toEqual(sampleConfig);
     }),
@@ -299,29 +298,8 @@ describe("CloudManagedEndpointRuntime (libp2p)", () => {
     }),
   );
 
-  it.effect("returns unsupported for non-libp2p providers and disables when policy refuses", () =>
+  it.effect("disables the connector when policy refuses", () =>
     Effect.gen(function* () {
-      const events = yield* Queue.unbounded<string>();
-      const runtime = yield* buildRuntime({
-        createTunnel: async () => {
-          Queue.offerUnsafe(events, "started");
-          return {
-            peerId: "peer",
-            getCircuitMultiaddrs: () => [],
-            isConnected: () => true,
-            waitForRelayReservation: async () => [],
-            stop: async () => {},
-          };
-        },
-      });
-
-      const unsupported = yield* runtime.applyConfig({
-        providerKind: "manual",
-        connectorToken: "token",
-      });
-      expect(unsupported).toEqual({ status: "unsupported", providerKind: "manual" });
-      expect(yield* Queue.size(events)).toBe(0);
-
       const refusedRuntime = yield* buildRuntime({
         policy: { schemaVersion: 1, organization: "Acme", limits: { connect: false } },
         createTunnel: async () => {

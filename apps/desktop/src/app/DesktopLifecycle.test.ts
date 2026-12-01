@@ -264,7 +264,7 @@ describe("DesktopLifecycle", () => {
         Effect.provideService(HostProcess.Arguments, [
           "/opt/Cove Code/t3code",
           "--no-sandbox",
-          "T3CODE://pair?token=spent",
+          "COVECODE://pair?token=spent",
           "covecode://new?prompt=hello",
         ]),
       );

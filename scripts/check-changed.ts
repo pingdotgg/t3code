@@ -471,6 +471,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       });
       yield* copy("package.json");
       yield* copy("pnpm-workspace.yaml");
+      if (yield* fs.exists(inRoot("pnpm-lock.yaml"))) yield* copy("pnpm-lock.yaml");
       for (const pkg of packages) yield* copy(`${pkg.dir}/package.json`);
       const modulesDir = "apps/mobile/modules";
       if (yield* fs.exists(inRoot(modulesDir))) {

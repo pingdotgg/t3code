@@ -784,7 +784,7 @@ export async function startControlPlaneServer(
       const path = (req.url ?? "").split("?", 1)[0]?.slice(match?.stripPathPrefix?.length ?? 0);
       const control =
         req.method === "POST" &&
-        (path === "/api/t3-connect/health" || path === "/api/t3-connect/mint-credential");
+        (path === "/api/cove-connect/health" || path === "/api/cove-connect/mint-credential");
       const hook =
         path !== undefined &&
         ["GET", "POST", "PUT", "PATCH"].includes(req.method ?? "") &&

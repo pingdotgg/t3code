@@ -57,7 +57,6 @@ function makeHarness(options: AllocationHarnessOptions = {}) {
           hostname: input.hostname,
           tunnelId: allocation?.tunnelId ?? null,
           tunnelName: input.tunnelName,
-          dnsRecordId: allocation?.dnsRecordId ?? null,
           readyAt: allocation?.readyAt ?? null,
           origin: allocation?.origin ?? null,
           updatedAt: now,
@@ -74,17 +73,6 @@ function makeHarness(options: AllocationHarnessOptions = {}) {
           ...allocation,
           tunnelId: input.tunnelId,
           tunnelReleasedAt: null,
-          generation: allocation.generation + 1,
-        };
-        return allocation.generation;
-      }),
-    recordDns: (input) =>
-      Effect.sync(() => {
-        calls.push("recordDns");
-        if (!allocation || allocation.generation !== input.generation) return null;
-        allocation = {
-          ...allocation,
-          dnsRecordId: input.dnsRecordId,
           generation: allocation.generation + 1,
         };
         return allocation.generation;
@@ -189,7 +177,6 @@ describe("ManagedEndpointProvider", () => {
       const allocation = h.getAllocation();
       expect(allocation).not.toBeNull();
       expect(allocation?.readyAt).not.toBeNull();
-      expect(allocation?.dnsRecordId).toBe("libp2p");
       expect(allocation?.tunnelId).toMatch(/^libp2p-/);
 
       const endpointKey = result.runtime.endpointKey!;

@@ -1,6 +1,6 @@
-# T3 Connect
+# Cove Connect
 
-T3 Connect uses a self-hosted Node.js control plane with PostgreSQL and standard
+Cove Connect uses a self-hosted Node.js control plane with PostgreSQL and standard
 OIDC identity. The control plane brokers authorization and discovers libp2p
 addresses; it is not a plaintext application proxy. Deployment requirements
 live in the [Connect setup runbook](../operations/connect-setup.md).

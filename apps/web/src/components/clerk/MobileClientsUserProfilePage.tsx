@@ -107,8 +107,8 @@ function EmptyMobileClients() {
         </EmptyTitle>
         <EmptyDescription>
           <T>
-            Install Cove Code on your phone and sign in to T3 Connect to get push notifications and
-            Live Activities.
+            Install Cove Code on your phone and sign in to Cove Connect to get push notifications
+            and Live Activities.
           </T>
         </EmptyDescription>
       </EmptyHeader>

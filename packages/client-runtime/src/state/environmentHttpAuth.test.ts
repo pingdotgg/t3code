@@ -483,8 +483,8 @@ describe("authenticated environment HTTP requests", () => {
       errorTag: "EnvironmentAuthInvalidError",
     },
     {
-      name: "Cloudflare 530",
-      reply: () => new Response("error code: 1033", { status: 530 }),
+      name: "unexpected server response",
+      reply: () => new Response("Not implemented", { status: 501 }),
       errorTag: "RemoteEnvironmentAuthUndeclaredStatusError",
     },
     {

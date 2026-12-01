@@ -24,7 +24,6 @@ export interface ManagedEndpointAllocation {
   readonly hostname: string;
   readonly tunnelId: string | null;
   readonly tunnelName: string;
-  readonly dnsRecordId: string | null;
   readonly readyAt: string | null;
   readonly origin: RelayManagedEndpointOrigin | null;
   readonly updatedAt: string;
@@ -43,11 +42,7 @@ export function resolveReadyManagedEndpoint(input: {
   readonly baseDomain: string | undefined;
   readonly relayIssuer?: string | undefined;
 }): RelayManagedEndpoint | null {
-  if (
-    input.allocation.readyAt === null ||
-    input.allocation.tunnelId === null ||
-    input.allocation.dnsRecordId === null
-  ) {
+  if (input.allocation.readyAt === null || input.allocation.tunnelId === null) {
     return null;
   }
   if (isManagedEndpointPathKey(input.allocation.hostname) && input.relayIssuer) {
@@ -78,7 +73,6 @@ export class ManagedEndpointAllocationPersistenceError extends Schema.TaggedErro
       "get",
       "reserve",
       "record-tunnel",
-      "record-dns",
       "mark-ready",
       "enable-recovery",
       "list-tunnels",
@@ -94,7 +88,6 @@ export class ManagedEndpointAllocationPersistenceError extends Schema.TaggedErro
     hostname: Schema.optionalKey(Schema.String),
     tunnelName: Schema.optionalKey(Schema.String),
     tunnelId: Schema.optionalKey(Schema.String),
-    dnsRecordId: Schema.optionalKey(Schema.String),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -114,12 +107,6 @@ interface ReserveManagedEndpointAllocationInput extends ManagedEndpointAllocatio
 }
 
 interface RecordManagedEndpointTunnelInput extends ManagedEndpointAllocationKey {
-  readonly tunnelId: string;
-  readonly generation: number;
-}
-
-interface RecordManagedEndpointDnsInput extends ManagedEndpointAllocationKey {
-  readonly dnsRecordId: string;
   readonly tunnelId: string;
   readonly generation: number;
 }
@@ -165,9 +152,6 @@ export class ManagedEndpointAllocations extends Context.Service<
     readonly recordTunnel: (
       input: RecordManagedEndpointTunnelInput,
     ) => Effect.Effect<number | null, ManagedEndpointAllocationPersistenceError>;
-    readonly recordDns: (
-      input: RecordManagedEndpointDnsInput,
-    ) => Effect.Effect<number | null, ManagedEndpointAllocationPersistenceError>;
     readonly markReady: (
       input: MarkManagedEndpointReadyInput,
     ) => Effect.Effect<boolean, ManagedEndpointAllocationPersistenceError>;
@@ -204,7 +188,6 @@ const allocationSelection = {
   hostname: relayManagedEndpointAllocations.hostname,
   tunnelId: relayManagedEndpointAllocations.tunnelId,
   tunnelName: relayManagedEndpointAllocations.tunnelName,
-  dnsRecordId: relayManagedEndpointAllocations.dnsRecordId,
   readyAt: relayManagedEndpointAllocations.readyAt,
   origin: relayManagedEndpointAllocations.origin,
   updatedAt: relayManagedEndpointAllocations.updatedAt,
@@ -338,37 +321,6 @@ const make = Effect.gen(function* () {
             (cause) =>
               new ManagedEndpointAllocationPersistenceError({
                 operation: "record-tunnel",
-                stage: "database-request",
-                ...input,
-                cause,
-              }),
-          ),
-        );
-    }),
-    recordDns: Effect.fn("relay.managed_endpoint_allocations.record_dns")(function* (
-      input: RecordManagedEndpointDnsInput,
-    ) {
-      return yield* db
-        .update(relayManagedEndpointAllocations)
-        .set({
-          dnsRecordId: input.dnsRecordId,
-          updatedAt: DateTime.formatIso(yield* DateTime.now),
-          generation: sql`${relayManagedEndpointAllocations.generation} + 1`,
-        })
-        .where(
-          and(
-            whereAllocation(input),
-            eq(relayManagedEndpointAllocations.tunnelId, input.tunnelId),
-            eq(relayManagedEndpointAllocations.generation, input.generation),
-          ),
-        )
-        .returning({ generation: relayManagedEndpointAllocations.generation })
-        .pipe(
-          Effect.map((rows) => rows[0]?.generation ?? null),
-          Effect.mapError(
-            (cause) =>
-              new ManagedEndpointAllocationPersistenceError({
-                operation: "record-dns",
                 stage: "database-request",
                 ...input,
                 cause,

@@ -322,7 +322,6 @@ export function validateManagedEndpoint(input: {
     "relay.authorization.allocation_hostname": allocation.hostname,
     "relay.authorization.allocation_has_ready_at": allocation.readyAt !== null,
     "relay.authorization.allocation_has_tunnel_id": allocation.tunnelId !== null,
-    "relay.authorization.allocation_has_dns_record_id": allocation.dnsRecordId !== null,
   };
   if (!isPathEndpoint && !baseDomain) {
     return Result.fail({
@@ -330,11 +329,7 @@ export function validateManagedEndpoint(input: {
       attributes: allocationAttributes,
     });
   }
-  if (
-    allocation.readyAt === null ||
-    allocation.tunnelId === null ||
-    allocation.dnsRecordId === null
-  ) {
+  if (allocation.readyAt === null || allocation.tunnelId === null) {
     return Result.fail({
       reason: "managed_endpoint_allocation_not_ready",
       attributes: allocationAttributes,
@@ -712,7 +707,7 @@ const make = Effect.gen(function* () {
         resolveInternalRequestUrl(endpoint, allocation),
       );
       const decoded = yield* environmentClient.connect
-        .t3MintCredential({ payload: { proof } })
+        .coveMintCredential({ payload: { proof } })
         .pipe(
           withoutRedirects,
           Effect.catch((cause) =>

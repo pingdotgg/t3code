@@ -7,7 +7,7 @@ const reachable = {
   status: "reachable",
   checkedAt: "2026-11-08T00:00:00.000Z",
   readyConnections: 4,
-  protocol: "quic",
+  protocol: "libp2p",
 } as const;
 
 const tunnel: EnvironmentCloudLinkStateResult = {
@@ -17,13 +17,12 @@ const tunnel: EnvironmentCloudLinkStateResult = {
   relayIssuer: "https://relay.example.test",
   managedTunnelActive: true,
   publishAgentActivity: true,
-  tunnelHostname: "prod-a1.t3coderelay.com",
 };
 
 const savedTunnel = {
   httpBaseUrl: "https://prod-b2.t3coderelay.com",
   wsBaseUrl: "wss://prod-b2.t3coderelay.com",
-  providerKind: "cloudflare_tunnel",
+  providerKind: "libp2p_tunnel",
 } as const;
 
 const open = {
@@ -45,22 +44,20 @@ const saved = {
 } satisfies Parameters<typeof resolveMcpGate>[0];
 
 describe("resolveMcpGate", () => {
-  it("opens on a fresh reachable check, at the tunnel's MCP URL", () => {
+  it("does not expose a public MCP URL for an encrypted environment connection", () => {
     expect(resolveMcpGate(open)).toEqual({
-      kind: "open",
-      mcpUrl: "https://prod-a1.t3coderelay.com/mcp",
+      kind: "unsupported",
     });
-    // A saved machine's address comes from T3 Connect, not from what it reports itself.
+    // A saved machine's address comes from Cove Connect, not from what it reports itself.
     expect(resolveMcpGate(saved)).toEqual({
-      kind: "open",
-      mcpUrl: "https://prod-b2.t3coderelay.com/mcp",
+      kind: "unsupported",
     });
-    // A disconnected saved machine follows T3 Connect's list. Offline or an unreadable list keeps
+    // A disconnected saved machine follows Cove Connect's list. Offline or an unreadable list keeps
     // a retry; only a list showing nothing wrong asks to reconnect.
     const away = { ...saved, connected: false };
     const listed = (
       availability: "checking" | "online" | "offline" | "error",
-      providerKind: "cloudflare_tunnel" | "manual" = "cloudflare_tunnel",
+      providerKind: "libp2p_tunnel" | "manual" = "libp2p_tunnel",
     ) => ({
       ...away,
       relay: {
@@ -72,7 +69,7 @@ describe("resolveMcpGate", () => {
     expect(resolveMcpGate(listed("checking")).kind).toBe("checking");
     expect(resolveMcpGate(listed("offline"))).toEqual({ kind: "disconnected", relay: "offline" });
     expect(resolveMcpGate(listed("error"))).toEqual({ kind: "disconnected", relay: "failed" });
-    // T3 Connect refuses to check a publish-only link, so that failure says nothing.
+    // Cove Connect refuses to check a publish-only link, so that failure says nothing.
     expect(resolveMcpGate(listed("error", "manual"))).toEqual({
       kind: "disconnected",
       relay: null,
@@ -88,12 +85,12 @@ describe("resolveMcpGate", () => {
         ...open,
         relay: { status: "listed", endpoint: { ...savedTunnel, providerKind: "manual" } },
       }).kind,
-    ).toBe("open");
+    ).toBe("unsupported");
   });
 
   it.each([
-    ["no T3 Connect sign-in", { ...open, signedIn: false }, "sign-in"],
-    ["no permission to read T3 Connect", { ...open, canReadRelay: false }, "no-relay-read"],
+    ["no Cove Connect sign-in", { ...open, signedIn: false }, "sign-in"],
+    ["no permission to read Cove Connect", { ...open, canReadRelay: false }, "no-relay-read"],
     ["a server without approval codes", { ...open, approvalCodes: false }, "update"],
     ["no tunnel", { ...open, linkState: { ...tunnel, managedTunnelActive: false } }, "turn-on"],
     ["a removed link", { ...open, linkState: { ...tunnel, linkRevoked: true } }, "turn-on"],
@@ -113,18 +110,18 @@ describe("resolveMcpGate", () => {
       "turn-on",
     ],
     [
-      "a saved machine T3 Connect does not list",
+      "a saved machine Cove Connect does not list",
       { ...saved, relay: { status: "listed", endpoint: undefined } },
       "turn-on",
     ],
-    ["T3 Connect's list still loading", { ...saved, relay: { status: "loading" } }, "checking"],
+    ["Cove Connect's list still loading", { ...saved, relay: { status: "loading" } }, "checking"],
     [
-      "a disconnected saved machine while T3 Connect's list refreshes",
+      "a disconnected saved machine while Cove Connect's list refreshes",
       { ...saved, connected: false, relay: { status: "loading" } },
       "checking",
     ],
     [
-      "no tunnel, before T3 Connect's list loads",
+      "no tunnel, before Cove Connect's list loads",
       {
         ...saved,
         linkState: { ...tunnel, managedTunnelActive: false },
@@ -141,7 +138,7 @@ describe("resolveMcpGate", () => {
           status: "unreachable",
           checkedAt: "2026-11-08T00:00:00.000Z",
           cause: "no_connector",
-          reason: "Cloudflare has no live connection from this machine for the tunnel.",
+          reason: "The relay has no live connection from this machine.",
           hint: null,
           fix: "Restart Cove Code.",
         },
@@ -149,16 +146,6 @@ describe("resolveMcpGate", () => {
       "offline",
     ],
     ["a failed check", { ...open, reachability: null }, "offline"],
-    [
-      "no tunnel address yet",
-      { ...open, linkState: { ...tunnel, tunnelHostname: undefined } },
-      "offline",
-    ],
-    [
-      "a hostname that is not a plain DNS name",
-      { ...open, linkState: { ...tunnel, tunnelHostname: "a.com;touch$IFS/tmp/x" } },
-      "offline",
-    ],
   ] as const)("stays closed with %s", (_, input, kind) => {
     expect(resolveMcpGate(input).kind).toBe(kind);
   });

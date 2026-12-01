@@ -52,7 +52,7 @@ export type CloudManagedEndpointRuntimeStatus =
   | {
       readonly status: "failed";
       readonly providerKind: RelayManagedEndpointRuntimeConfig["providerKind"];
-      readonly failure: "unsupported-platform" | "not-installed" | "spawn-failed";
+      readonly failure: "connection-failed";
       readonly reason: string;
       readonly tunnelId?: string;
       readonly tunnelName?: string;
@@ -64,10 +64,6 @@ export type CloudManagedEndpointRuntimeStatus =
       readonly tunnelId?: string;
       readonly tunnelName?: string;
       readonly peerId?: string;
-    }
-  | {
-      readonly status: "unsupported";
-      readonly providerKind: RelayManagedEndpointRuntimeConfig["providerKind"];
     };
 
 /** Facts reported about the active in-process libp2p tunnel connector. `null` fields are not known yet. */
@@ -133,7 +129,7 @@ export function isRetryableManagedEndpointRuntimeStatus(status: unknown): boolea
   if (status.status !== "failed" || !("failure" in status)) {
     return false;
   }
-  return status.failure === "not-installed" || status.failure === "spawn-failed";
+  return status.failure === "connection-failed";
 }
 
 function formatOriginUrl(origin: RelayManagedEndpointOrigin): string {
@@ -355,14 +351,9 @@ export const make = Effect.fn("CloudManagedEndpointRuntime.make")(function* (fac
     config: RelayManagedEndpointRuntimeConfig | null,
     options?: { readonly origin?: RelayManagedEndpointOrigin },
   ) {
-    if (!connectAllowed || !config || config.providerKind !== "libp2p_tunnel") {
+    if (!connectAllowed || !config) {
       yield* stopActive;
-      return !connectAllowed || !config
-        ? ({ status: "disabled" } satisfies CloudManagedEndpointRuntimeStatus)
-        : ({
-            status: "unsupported",
-            providerKind: config.providerKind,
-          } satisfies CloudManagedEndpointRuntimeStatus);
+      return { status: "disabled" } satisfies CloudManagedEndpointRuntimeStatus;
     }
 
     const origin = yield* resolveEffectiveOrigin(options?.origin);
@@ -400,7 +391,7 @@ export const make = Effect.fn("CloudManagedEndpointRuntime.make")(function* (fac
       return {
         status: "failed",
         providerKind: "libp2p_tunnel",
-        failure: "spawn-failed",
+        failure: "connection-failed",
         reason,
         ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
         ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
@@ -477,7 +468,7 @@ export const make = Effect.fn("CloudManagedEndpointRuntime.make")(function* (fac
       return {
         status: "failed",
         providerKind: "libp2p_tunnel",
-        failure: "spawn-failed",
+        failure: "connection-failed",
         reason,
         ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
         ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
@@ -588,7 +579,7 @@ export const make = Effect.fn("CloudManagedEndpointRuntime.make")(function* (fac
     );
     yield* stopActive;
     const desired = yield* Ref.get(desiredConfigRef);
-    if (!desired || desired.providerKind !== "libp2p_tunnel") return false;
+    if (!desired) return false;
     yield* reconcileConfig(desired);
     return true;
   }, reconcileSemaphore.withPermits(1));

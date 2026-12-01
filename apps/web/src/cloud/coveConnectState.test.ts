@@ -1,7 +1,7 @@
 import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { cloudChangeReplacesLink } from "./t3ConnectState";
+import { cloudChangeReplacesLink, isManagedTunnelActive } from "./coveConnectState";
 
 function linkState(input: {
   readonly linked: boolean;
@@ -71,8 +71,14 @@ describe("cloudChangeReplacesLink", () => {
       expected: false,
     },
   ])("$name → $expected", ({ state, tunnel, publish, expected }) => {
-    expect(
-      cloudChangeReplacesLink(linkState(state), undefined, { managedTunnel: tunnel, publish }),
-    ).toBe(expected);
+    for (const providerKind of [undefined, "libp2p_tunnel"] as const) {
+      expect(
+        cloudChangeReplacesLink(linkState(state), providerKind, { managedTunnel: tunnel, publish }),
+      ).toBe(expected);
+    }
+  });
+
+  it("does not treat an activity-only endpoint as a managed tunnel", () => {
+    expect(isManagedTunnelActive(linkState({ linked: true, tunnel: true }), "manual")).toBe(false);
   });
 });

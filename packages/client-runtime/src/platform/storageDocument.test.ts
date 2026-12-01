@@ -65,7 +65,7 @@ const REMOTE_TOKEN = new TokenStore.RemoteDpopAccessToken({
   endpoint: {
     httpBaseUrl: "https://remote.example.test",
     wsBaseUrl: "wss://remote.example.test",
-    providerKind: "cloudflare_tunnel",
+    providerKind: "libp2p_tunnel",
   },
   accessToken: "dpop-token",
   expiresAtEpochMs: 1_000_000,

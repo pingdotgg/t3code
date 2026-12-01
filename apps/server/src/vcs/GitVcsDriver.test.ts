@@ -203,7 +203,7 @@ it.effect.each(["interrupt", "timeout", "success"] as const)(
       yield* git(["config", "core.bigFileThreshold", "1m"]);
       const crypto = yield* SecureRandom.SecureRandom;
       const payload = yield* crypto.randomBytes(2 * 1024 * 1024);
-      yield* fs.writeFile(path.join(cwd, "a-media.bin"), payload);
+      yield* fs.writeFile(path.join(cwd, "file.txt"), payload);
 
       // Git keeps bulk-checkin's pack open while the next path's clean filter runs.
       // The socket is a barrier, not a race against the speed of compression.
@@ -326,14 +326,14 @@ it.effect.each(["interrupt", "timeout", "success"] as const)(
         assert.strictEqual((yield* git(["rev-parse", checkpointRef])).stdout, originalCheckpoint);
       assert.deepEqual(yield* fs.readFile(path.join(cwd, ".git/index")), originalIndex);
       assert.strictEqual((yield* git(["rev-parse", "HEAD"])).stdout, originalHead);
-      assert.deepEqual(yield* fs.readFile(path.join(cwd, "a-media.bin")), payload);
+      assert.deepEqual(yield* fs.readFile(path.join(cwd, "file.txt")), payload);
 
       yield* git(["config", "filter.barrier.clean", "cat"]);
       yield* captureDriver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
       assert.isFalse(yield* fs.exists(objectDirectory));
-      const blob = (yield* git(["hash-object", "a-media.bin"])).stdout.trim();
+      const blob = (yield* git(["hash-object", "file.txt"])).stdout.trim();
       assert.strictEqual(
-        (yield* git(["rev-parse", `${checkpointRef}:a-media.bin`])).stdout.trim(),
+        (yield* git(["rev-parse", `${checkpointRef}:file.txt`])).stdout.trim(),
         blob,
       );
       yield* fs.remove(sharedPack);

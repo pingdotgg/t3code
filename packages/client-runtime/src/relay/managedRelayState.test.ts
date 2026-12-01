@@ -30,7 +30,7 @@ const environment = {
   endpoint: {
     httpBaseUrl: "https://environment.example.test",
     wsBaseUrl: "wss://environment.example.test",
-    providerKind: "cloudflare_tunnel",
+    providerKind: "libp2p_tunnel",
   },
   linkedAt: "2026-06-01T00:00:00.000Z",
 } satisfies RelayClientEnvironmentRecord;
@@ -222,7 +222,7 @@ describe("createManagedRelayQueryManager", () => {
       yield* TestClock.adjust("12 seconds");
 
       expect((yield* Fiber.join(readFiber)).message).toBe(
-        "Timed out obtaining the T3 Connect session token.",
+        "Timed out obtaining the Cove Connect session token.",
       );
       expect(readClerkToken).toHaveBeenCalledTimes(3);
     }),

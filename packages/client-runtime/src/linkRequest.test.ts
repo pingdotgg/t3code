@@ -160,7 +160,7 @@ const discovered = (
     endpoint: {
       httpBaseUrl: `https://${id}.t3.example`,
       wsBaseUrl: `wss://${id}.t3.example`,
-      providerKind: "cloudflare_tunnel",
+      providerKind: "libp2p_tunnel",
     },
     linkedAt: "2026-10-01T00:00:00.000Z",
   },
@@ -173,7 +173,7 @@ const discovered = (
           endpoint: {
             httpBaseUrl: `https://${id}.t3.example`,
             wsBaseUrl: `wss://${id}.t3.example`,
-            providerKind: "cloudflare_tunnel",
+            providerKind: "libp2p_tunnel",
           },
           status: "online",
           checkedAt: "2026-10-01T00:00:00.000Z",
@@ -226,7 +226,7 @@ describe("linkableMachines", () => {
     ]);
   });
 
-  it("reaches a machine saved only over T3 Connect at its Connect address", () => {
+  it("reaches a machine saved only over Cove Connect at its Connect address", () => {
     const here = presentation("environment-here", "Here", { saved: ["http://localhost:3773"] });
     const box = presentation("environment-box", "Box");
     const [listed] = linkableMachines({
@@ -287,7 +287,7 @@ describe("linkableMachines", () => {
     ]);
   });
 
-  it("offers machines only on T3 Connect after the saved ones, at their Connect address", () => {
+  it("offers machines only on Cove Connect after the saved ones, at their Connect address", () => {
     const here = presentation("environment-here", "Here", { saved: ["http://localhost:3773"] });
     const vps = presentation("environment-vps", "VPS", { saved: ["https://vps.ts.net"] });
     const listed = linkableMachines({

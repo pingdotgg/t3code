@@ -141,7 +141,6 @@ const makePgliteRelayDb = () =>
             DEFAULT_MANAGED_ENDPOINT_NAMESPACE,
             input.endpointKey,
           ),
-          dnsRecordId: "libp2p",
           readyAt: input.nowIso,
           recoveryEnabledAt: null,
           recoveryEnvironmentPublicKey: null,

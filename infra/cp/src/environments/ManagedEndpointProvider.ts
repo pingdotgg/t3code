@@ -367,42 +367,6 @@ const make = Effect.gen(function* () {
         generation = nextGeneration;
       }
 
-      if (allocation.dnsRecordId !== "libp2p") {
-        const dnsGeneration = yield* allocations
-          .recordDns({
-            userId: input.userId,
-            environmentId: input.environmentId,
-            tunnelId,
-            dnsRecordId: "libp2p",
-            generation,
-          })
-          .pipe(
-            Effect.mapError((cause) =>
-              failProvisioning({
-                stage: "mark-allocation-ready",
-                userId: input.userId,
-                environmentId: input.environmentId,
-                hostname: urls.hostname,
-                tunnelName,
-                tunnelId,
-                cause,
-              }),
-            ),
-          );
-        if (dnsGeneration === null) {
-          return yield* failProvisioning({
-            stage: "mark-allocation-ready",
-            userId: input.userId,
-            environmentId: input.environmentId,
-            hostname: urls.hostname,
-            tunnelName,
-            tunnelId,
-            cause: "dns-generation-mismatch",
-          });
-        }
-        generation = dnsGeneration;
-      }
-
       const ready = yield* allocations
         .markReady({
           userId: input.userId,

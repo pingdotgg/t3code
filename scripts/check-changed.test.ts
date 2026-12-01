@@ -408,7 +408,8 @@ function launcherFixture() {
     import fs from 'node:fs';
     import path from 'node:path';
     const args = process.argv.slice(2);
-    fs.writeFileSync(path.join(process.env.RECORDS, process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd() }));
+    const lockFile = path.join(process.cwd(), 'pnpm-lock.yaml');
+    fs.writeFileSync(path.join(process.env.RECORDS, process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd(), ...(args[0] === 'install' ? { lockFile: fs.existsSync(lockFile) ? fs.readFileSync(lockFile, 'utf8') : null } : {}) }));
     console.log('fixture stdout: ' + args[0]);
     console.error('fixture stderr: ' + args[0]);
     process.exit(args[0] === process.env.FAIL_STEP ? 23 : 0);
@@ -461,7 +462,7 @@ function launcherFixture() {
         env: { ...env, TEMP: NodeOS.tmpdir(), RECORDS: records, FAIL_STEP: failStep },
       });
     },
-    calls: (): Array<{ args: Array<string>; cwd: string }> =>
+    calls: (): Array<{ args: Array<string>; cwd: string; lockFile?: string | null }> =>
       NodeFS.readdirSync(records).map((file) =>
         JSON.parse(NodeFS.readFileSync(NodePath.join(records, file), "utf8")),
       ),
@@ -512,6 +513,8 @@ it.each(["install", "lint"])("reports a failing %s step with its output", (step)
     "packages/example/package.json",
     JSON.stringify({ name: "example", version: "1.0.1" }),
   );
+  const lockFile = "lockfileVersion: '9.0'\nimporters: {}\n";
+  project.write("pnpm-lock.yaml", lockFile);
   const result = project.run(step);
   expect(result.status, result.stdout + result.stderr).toBe(1);
   const install = project.calls().find(({ args }) => args[0] === "install");
@@ -521,6 +524,7 @@ it.each(["install", "lint"])("reports a failing %s step with its output", (step)
     "--ignore-scripts",
   ]);
   expect(install?.cwd).not.toBe(project.root);
+  expect(install?.lockFile).toBe(lockFile);
   expect(result.stdout + result.stderr).toContain(`fixture stdout: ${step}`);
   expect(result.stdout + result.stderr).toContain(`fixture stderr: ${step}`);
   expect(result.stdout).toContain(step === "install" ? "FAIL  unused patches" : "FAIL  lint");

@@ -28,7 +28,6 @@ const allocationFor = (
   hostname: `${key}.example.test`,
   tunnelId: `tunnel-${key}`,
   tunnelName: `t3coderelay-managedendpoint-dev-${key}`,
-  dnsRecordId: "dns-record-id",
   readyAt: ready ? "2026-05-25T00:00:00.000Z" : null,
   tunnelReleasedAt: null,
   origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },

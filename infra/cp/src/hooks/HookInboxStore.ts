@@ -25,7 +25,6 @@ const MAX_RETRY_DELAY = Duration.minutes(10);
 
 const MAX_COUNTED_FAILURES = 25;
 
-/** Cloudflare can take minutes to route a new tunnel; retry every 10 s for three minutes before backing off. */
 const retrySchedule = Schedule.spaced("10 seconds").pipe(
   Schedule.upTo({ times: 18 }),
   Schedule.concat(

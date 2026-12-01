@@ -1,6 +1,6 @@
-# T3 Connect setup
+# Cove Connect setup
 
-T3 Connect uses the self-hosted `cove-cp` control plane, PostgreSQL, and a
+Cove Connect uses the self-hosted `cove-cp` control plane, PostgreSQL, and a
 standard OIDC provider. It does not require Clerk, Cloudflare tunnels, or
 `cloudflared`. The [architecture note](../internals/t3-connect.md) explains the
 trust boundaries; the [control-plane deployment guide](../../infra/cp/README.md#docker-compose-deployment)

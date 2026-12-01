@@ -29,14 +29,14 @@ function cloudEnvironment(environmentId: string): RelayClientEnvironmentRecord {
     endpoint: {
       httpBaseUrl: `https://${environmentId}.cloud.example.test/`,
       wsBaseUrl: `wss://${environmentId}.cloud.example.test/ws`,
-      providerKind: "cloudflare_tunnel",
+      providerKind: "libp2p_tunnel",
     },
     linkedAt: "2026-01-01T00:00:00.000Z",
   };
 }
 
 describe("mobile environment settings sections", () => {
-  it("keeps saved relay-managed connections under T3 Connect", () => {
+  it("keeps saved relay-managed connections under Cove Connect", () => {
     const local = connectedEnvironment({
       environmentId: "environment-local",
       isRelayManaged: false,

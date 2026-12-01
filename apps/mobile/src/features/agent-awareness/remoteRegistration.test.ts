@@ -98,6 +98,12 @@ vi.mock("expo-constants", () => ({
   },
 }));
 
+vi.mock("../cloud/publicConfig", () => ({
+  resolveCloudPublicConfig: () => ({
+    relay: { url: Constants.expoConfig?.extra?.relay?.url ?? null },
+  }),
+}));
+
 vi.mock("expo-widgets", () => ({
   addPushToStartTokenListener: vi.fn(() => ({ remove: vi.fn() })),
 }));

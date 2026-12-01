@@ -66,7 +66,7 @@ const DROPPED_REQUEST_HEADERS = new Set([
   "dpop",
   "content-length",
   "accept-encoding",
-  // The client's HTTPS hop makes the hub reject our loopback Origin over T3 Connect.
+  // The client's HTTPS hop makes the hub reject our loopback Origin over Cove Connect.
   "x-forwarded-proto",
 ]);
 

@@ -155,12 +155,7 @@ export type RelayAgentActivityAggregateState = typeof RelayAgentActivityAggregat
 export const RelayTunnelTransportMode = Schema.Literals(["p2p", "relay"]);
 export type RelayTunnelTransportMode = typeof RelayTunnelTransportMode.Type;
 
-export const RelayManagedEndpointProviderKind = Schema.Literals([
-  "manual",
-  "cloudflare_tunnel",
-  "libp2p_tunnel",
-  "t3_relay",
-]);
+export const RelayManagedEndpointProviderKind = Schema.Literals(["manual", "libp2p_tunnel"]);
 export type RelayManagedEndpointProviderKind = typeof RelayManagedEndpointProviderKind.Type;
 
 export const RelayManagedEndpoint = Schema.Struct({
@@ -184,7 +179,7 @@ export const RelayManagedEndpointOrigin = Schema.Struct({
 export type RelayManagedEndpointOrigin = typeof RelayManagedEndpointOrigin.Type;
 
 export const RelayManagedEndpointRuntimeConfig = Schema.Struct({
-  providerKind: RelayManagedEndpointProviderKind,
+  providerKind: Schema.Literal("libp2p_tunnel"),
   connectorToken: TrimmedNonEmptyString,
   tunnelId: Schema.optional(TrimmedNonEmptyString),
   tunnelName: Schema.optional(TrimmedNonEmptyString),
@@ -393,9 +388,8 @@ export type RelayEnvironmentEndpointUnavailableReason =
 
 /**
  * Which part of the path from the relay to the environment failed. `tunnel_down`
- * means Cloudflare has no live connector for the tunnel; `origin_unreachable`
- * means the tunnel answered but Cove Code behind it did not. Optional on the wire
- * so old relays and old clients keep working.
+ * means no encrypted tunnel route is available; `origin_unreachable` means the
+ * tunnel answered but Cove Code behind it did not.
  */
 export const RelayEnvironmentEndpointFailure = Schema.Literals([
   "tunnel_down",
@@ -684,7 +678,7 @@ export class RelayEnvironmentPrincipal extends Context.Service<
 const RelayClientBearerAuthorization = HttpApiSecurity.http({ scheme: "bearer" }).pipe(
   HttpApiSecurity.annotate(
     OpenApi.Description,
-    "Clerk session or OAuth bearer token for the signed-in T3 Connect user.",
+    "Clerk session or OAuth bearer token for the signed-in Cove Connect user.",
   ),
 );
 
@@ -1172,7 +1166,7 @@ const RelayClientGroup = HttpApiGroup.make("client")
       .annotate(OpenApi.Summary, "Release an environment's managed tunnel")
       .annotate(
         OpenApi.Description,
-        "Deletes the provisioned Cloudflare tunnel while keeping the environment link and its hostname reservation, so a later link re-provisions the tunnel under the same URL. Environments call this when they shut down; Cloudflare bills per provisioned tunnel, so idle tunnels should not outlive their environment.",
+        "Releases the managed libp2p endpoint while keeping the environment link and allocation, so a later link can register the endpoint again. Environments call this when they shut down.",
       ),
     HttpApiEndpoint.get("getT3ChatLink", "/v1/client/t3chat-link", {
       headers: RelayBearerRequestHeaders,

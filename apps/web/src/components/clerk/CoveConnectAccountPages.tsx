@@ -8,9 +8,9 @@ import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { MobileClientsUserProfilePage } from "./MobileClientsUserProfilePage";
 import { T3ChatUserProfilePage } from "./T3ChatUserProfilePage";
-import { T3ConnectUserProfilePage } from "./T3ConnectUserProfilePage";
+import { CoveConnectUserProfilePage } from "./CoveConnectUserProfilePage";
 
-const T3_CONNECT_ACCOUNT_PAGES = [
+const COVE_CONNECT_ACCOUNT_PAGES = [
   {
     label: msg("Mobile clients"),
     url: "mobile-clients",
@@ -18,10 +18,10 @@ const T3_CONNECT_ACCOUNT_PAGES = [
     content: <MobileClientsUserProfilePage />,
   },
   {
-    label: "T3 Connect",
-    url: "t3-connect",
+    label: "Cove Connect",
+    url: "cove-connect",
     icon: <ServerIcon className="size-4" />,
-    content: <T3ConnectUserProfilePage />,
+    content: <CoveConnectUserProfilePage />,
   },
   {
     label: "T3 Chat",
@@ -31,23 +31,23 @@ const T3_CONNECT_ACCOUNT_PAGES = [
   },
 ] as const;
 
-export type T3ConnectAccountPageUrl = (typeof T3_CONNECT_ACCOUNT_PAGES)[number]["url"];
+export type CoveConnectAccountPageUrl = (typeof COVE_CONNECT_ACCOUNT_PAGES)[number]["url"];
 
 /**
  * Opens the account dialog. `portals` stays in the return value so callers that
  * rendered Clerk's custom-page portals keep working unchanged.
  */
-export function useT3ConnectAccountPage(): {
-  readonly open: ((page?: T3ConnectAccountPageUrl) => void) | null;
+export function useCoveConnectAccountPage(): {
+  readonly open: ((page?: CoveConnectAccountPageUrl) => void) | null;
   readonly portals: ReactNode;
 } {
   const { isSignedIn, signOut, user } = useCloudAuth();
   const m = useMessages();
-  const [page, setPage] = useState<T3ConnectAccountPageUrl | null>(null);
-  const current = T3_CONNECT_ACCOUNT_PAGES.find((candidate) => candidate.url === page);
+  const [page, setPage] = useState<CoveConnectAccountPageUrl | null>(null);
+  const current = COVE_CONNECT_ACCOUNT_PAGES.find((candidate) => candidate.url === page);
 
   return {
-    open: isSignedIn ? (next: T3ConnectAccountPageUrl = "t3-connect") => setPage(next) : null,
+    open: isSignedIn ? (next: CoveConnectAccountPageUrl = "cove-connect") => setPage(next) : null,
     portals: (
       <Dialog
         open={page !== null}
@@ -64,7 +64,7 @@ export function useT3ConnectAccountPage(): {
           </div>
           <div className="flex min-h-80 flex-col sm:flex-row">
             <nav className="flex shrink-0 flex-row gap-1 border-b p-2 sm:w-44 sm:flex-col sm:border-r sm:border-b-0">
-              {T3_CONNECT_ACCOUNT_PAGES.map((candidate) => (
+              {COVE_CONNECT_ACCOUNT_PAGES.map((candidate) => (
                 <button
                   key={candidate.url}
                   type="button"

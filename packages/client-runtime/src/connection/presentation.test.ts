@@ -56,7 +56,7 @@ function supervisorState(overrides: Partial<SupervisorConnectionState>): Supervi
 }
 
 describe("connection presentation", () => {
-  it("copies the T3 Connect MCP address first, then the route this device is connected over", () => {
+  it("copies only a direct MCP address, never the control-plane address", () => {
     const route = (connectionId: string, httpBaseUrl: string): ConnectionRoute => {
       const target = new BearerConnectionTarget({ ...TARGET, connectionId });
       return {
@@ -90,9 +90,8 @@ describe("connection presentation", () => {
       environmentMcpUrl({
         entry,
         connectedTarget: lan.target,
-        relayHttpBaseUrl: "https://tunnel.example.test",
       }),
-    ).toBe("https://tunnel.example.test/mcp");
+    ).toBe("http://192.168.4.53:3773/mcp");
   });
 
   // regression: #16909 Copy MCP URL falls back to an alternate route when the relay route has no address
@@ -115,9 +114,31 @@ describe("connection presentation", () => {
       environmentMcpUrl({
         entry,
         connectedTarget: relay,
-        relayHttpBaseUrl: "https://tunnel.example.test",
       }),
-    ).toBe("https://tunnel.example.test/mcp");
+    ).toBe("https://environment.example.test/mcp");
+    expect(
+      environmentMcpUrl({
+        entry: { ...entry, alternateRoutes: [] },
+        connectedTarget: relay,
+      }),
+    ).toBeNull();
+    expect(
+      environmentMcpUrl({
+        entry: {
+          ...ENTRY,
+          profile: Option.some(
+            new BearerConnectionProfile({
+              connectionId: TARGET.connectionId,
+              environmentId: TARGET.environmentId,
+              label: TARGET.label,
+              httpBaseUrl: "https://environment.example.test",
+              wsBaseUrl: "wss://environment.example.test",
+              authorization: "t3-connect",
+            }),
+          ),
+        },
+      }),
+    ).toBeNull();
   });
 
   it("distinguishes initial connection, reconnect, and retry errors", () => {

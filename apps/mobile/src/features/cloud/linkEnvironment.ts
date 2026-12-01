@@ -215,7 +215,6 @@ export const updateLinkedEnvironmentLiveActivityPreference = Effect.fn(
   );
 });
 
-// Linking can install the relay client and start a managed tunnel before it answers.
 const CLOUD_LINK_REQUEST_TIMEOUT_MS = 60_000;
 
 /** Links the supervised environment, signing its requests with this device's own credential. */

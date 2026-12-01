@@ -72,7 +72,7 @@ export function classifyReachability(
   if (!facts.managedTunnelConfigured) {
     return fail(
       "not_linked",
-      "The server has not set up a T3 Connect tunnel.",
+      "The server has not set up a Cove Connect tunnel.",
       "Run `t3 connect`, then restart Cove Code so it applies the link.",
     );
   }
@@ -100,10 +100,10 @@ export function classifyReachability(
   ) {
     return fail(
       "edge_unreachable",
-      "The T3 Connect relay server is unreachable from this machine.",
+      "The Cove Connect relay server is unreachable from this machine.",
       exitNode
         ? "tailscale set --exit-node=   (or allow outbound connections to the control plane)"
-        : "Check that this machine can reach the T3 Connect control plane, and check any VPN, proxy, or firewall.",
+        : "Check that this machine can reach the Cove Connect control plane, and check any VPN, proxy, or firewall.",
       exitNodeHint(exitNode) ?? "A VPN, proxy, or firewall may block it.",
     );
   }
@@ -115,7 +115,7 @@ export function classifyReachability(
   ) {
     return fail(
       "no_connector",
-      "The T3 Connect relay has no live libp2p tunnel connection from this machine.",
+      "The Cove Connect relay has no live libp2p tunnel connection from this machine.",
       restart,
     );
   }
@@ -137,21 +137,21 @@ export function classifyReachability(
     const code = relayErrorCode === undefined ? "" : ` (${relayErrorCode})`;
     return fail(
       "unexpected_response",
-      `The T3 Connect address answered with HTTP ${status}${code}.`,
+      `The Cove Connect address answered with HTTP ${status}${code}.`,
       restart,
     );
   }
   if (endpoint.kind === "dns_failed") {
     return fail(
       "dns_failed",
-      "The T3 Connect address does not resolve from this machine.",
+      "The Cove Connect address does not resolve from this machine.",
       "Check the DNS settings on this machine or its VPN.",
       exitNodeHint(exitNode),
     );
   }
   return fail(
     "timeout",
-    "The T3 Connect address did not answer from this machine.",
+    "The Cove Connect address did not answer from this machine.",
     "Check the network, VPN, or proxy on this machine.",
     exitNodeHint(exitNode),
   );
@@ -160,7 +160,7 @@ export function classifyReachability(
 /** The loud diagnosis the CLI prints and the server logs. */
 export function formatReachabilityFailure(result: Unreachable): string {
   return [
-    "✕ T3 Connect is NOT reachable from other devices",
+    "✕ Cove Connect is NOT reachable from other devices",
     `  ${result.reason}`,
     ...(result.hint ? [`  ${result.hint}`] : []),
     `  Fix: ${result.fix}`,
@@ -436,7 +436,7 @@ const make = Effect.gen(function* () {
       );
     } else {
       yield* Effect.logInfo(
-        `T3 Connect is reachable from other devices. ${formatConnectReachable(result)}`,
+        `Cove Connect is reachable from other devices. ${formatConnectReachable(result)}`,
       );
     }
     return result;

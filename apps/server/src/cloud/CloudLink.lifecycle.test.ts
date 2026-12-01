@@ -1262,8 +1262,6 @@ describe("releaseManagedTunnelOnShutdown", () => {
       expect(state.reachability?.status === "unreachable" && state.reachability.cause).not.toBe(
         "not_linked",
       );
-      // The address shows before any check passes.
-      expect(state.tunnelHostname).toBe("prod-abc.t3coderelay.com");
     }).pipe(
       provideReleaseHarness({
         store,

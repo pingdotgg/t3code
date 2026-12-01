@@ -35,7 +35,9 @@ const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const ENDPOINT = {
   httpBaseUrl: "https://environment.example.test",
   wsBaseUrl: "wss://environment.example.test",
-  providerKind: "cloudflare_tunnel" as const,
+  providerKind: "libp2p_tunnel" as const,
+  libp2pPeerId: "pinned",
+  libp2pRelayMultiaddrs: ["relay"],
 };
 const DESCRIPTOR = {
   environmentId: ENVIRONMENT_ID,
@@ -189,7 +191,13 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
   });
   const unexpected = () => Effect.die("Unexpected relay request");
   const relay = ManagedRelay.ManagedRelayClient.of({
-    ...(input.tunnels ? { tunnels: input.tunnels } : {}),
+    tunnels: input.tunnels ?? {
+      prepare: async (_, endpoint) => ({
+        httpBaseUrl: endpoint.httpBaseUrl,
+        wsBaseUrl: endpoint.wsBaseUrl,
+      }),
+      clear: () => {},
+    },
     relayUrl: "https://relay.example.test",
     listEnvironments: unexpected,
     listDevices: unexpected,
@@ -615,7 +623,7 @@ describe("RemoteEnvironmentAuthorization", () => {
   );
 
   it.effect(
-    "opens the verified tunnel before credential exchange and ignores a learned plaintext route",
+    "opens the verified tunnel before credential exchange and rejects non-encrypted endpoints",
     () =>
       Effect.gen(function* () {
         const endpoint = {
@@ -629,7 +637,7 @@ describe("RemoteEnvironmentAuthorization", () => {
           wsBaseUrl: "wss://verified.invalid/ws",
         };
         const harness = yield* makeHarness({
-          initialToken: persistedToken(),
+          initialToken: persistedToken({ expiresAtEpochMs: 0 }),
           bootstrap: { ...BOOTSTRAP, endpoint },
           tunnels: {
             prepare: async (_, received) => {
@@ -650,7 +658,6 @@ describe("RemoteEnvironmentAuthorization", () => {
           for (const ticket of ["private-ticket", "cached-ticket"]) {
             const connection = yield* remote.authorizeDpop({
               expectedEnvironmentId: ENVIRONMENT_ID,
-              directEndpoint: ENDPOINT,
             });
             expect(connection.socketUrl).toContain(route.wsBaseUrl + "?wsTicket=" + ticket);
           }
@@ -680,6 +687,16 @@ describe("RemoteEnvironmentAuthorization", () => {
         }).pipe(Effect.provide(blockedHarness.layer), Effect.flip);
         expect(blocked).toBe(unavailable);
         expect(blockedHarness.fetch.calls).toHaveLength(0);
+        const manualHarness = yield* makeHarness({
+          responses: [],
+          bootstrap: { ...BOOTSTRAP, endpoint: { ...ENDPOINT, providerKind: "manual" } },
+        });
+        const manual = yield* Effect.gen(function* () {
+          const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+          return yield* remote.authorizeDpop({ expectedEnvironmentId: ENVIRONMENT_ID });
+        }).pipe(Effect.provide(manualHarness.layer), Effect.flip);
+        expect(manual).toMatchObject({ _tag: "ConnectionBlockedError", reason: "configuration" });
+        expect(manualHarness.fetch.calls).toHaveLength(0);
       }),
   );
 
@@ -717,76 +734,6 @@ describe("RemoteEnvironmentAuthorization", () => {
         "https://environment.example.test/.well-known/t3/environment",
         "https://environment.example.test/api/auth/websocket-ticket/rpc",
       ]);
-    }),
-  );
-
-  it.effect("uses the T3 Connect token on a learned direct address without the relay", () =>
-    Effect.gen(function* () {
-      const cached = new TokenStore.RemoteDpopAccessToken({
-        controlPlaneUrl: "https://relay.example.test",
-        environmentId: ENVIRONMENT_ID,
-        accountId: "account-1",
-        label: DESCRIPTOR.label,
-        endpoint: ENDPOINT,
-        accessToken: "cached-access-token",
-        expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
-        dpopThumbprint: "thumbprint-1",
-      });
-      const harness = yield* makeHarness({
-        initialToken: cached,
-        responses: [Response.json(DESCRIPTOR), websocketTicket("lan-ticket")],
-      });
-
-      const authorized = yield* Effect.gen(function* () {
-        const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
-        return yield* remote.authorizeDpop({
-          expectedEnvironmentId: ENVIRONMENT_ID,
-          directEndpoint: {
-            httpBaseUrl: "http://192.168.1.10:3773/",
-            wsBaseUrl: "ws://192.168.1.10:3773/",
-          },
-        });
-      }).pipe(Effect.provide(harness.layer));
-
-      expect(authorized.httpBaseUrl).toBe("http://192.168.1.10:3773/");
-      expect(authorized.socketUrl).toMatch(/^ws:\/\/192\.168\.1\.10:3773\/ws\?/);
-      expect(yield* Ref.get(harness.bootstrapCalls)).toBe(0);
-      expect(harness.fetch.calls.map(([url]) => String(url))).toEqual([
-        "http://192.168.1.10:3773/.well-known/t3/environment",
-        "http://192.168.1.10:3773/api/auth/websocket-ticket/rpc",
-      ]);
-    }),
-  );
-
-  it.effect("sends no token to a direct address that answers as another machine", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({
-        initialToken: persistedToken({ accessToken: "cached-access-token" }),
-        responses: [
-          Response.json({ ...DESCRIPTOR, environmentId: EnvironmentId.make("someone-else") }),
-        ],
-      });
-
-      const error = yield* Effect.gen(function* () {
-        const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
-        return yield* remote
-          .authorizeDpop({
-            expectedEnvironmentId: ENVIRONMENT_ID,
-            directEndpoint: {
-              httpBaseUrl: "http://192.168.1.10:3773/",
-              wsBaseUrl: "ws://192.168.1.10:3773/",
-            },
-          })
-          .pipe(Effect.flip);
-      }).pipe(Effect.provide(harness.layer));
-
-      expect(error).toMatchObject({ _tag: "ConnectionBlockedError", reason: "configuration" });
-      expect(harness.fetch.calls.map(([url]) => String(url))).toEqual([
-        "http://192.168.1.10:3773/.well-known/t3/environment",
-      ]);
-      expect((yield* Ref.get(harness.tokens)).get(ENVIRONMENT_ID)?.accessToken).toBe(
-        "cached-access-token",
-      );
     }),
   );
 

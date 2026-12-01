@@ -109,7 +109,7 @@ describe("ManagedRelayClient", () => {
           endpoint: {
             httpBaseUrl: "https://desktop.example.test/",
             wsBaseUrl: "wss://desktop.example.test/ws",
-            providerKind: "cloudflare_tunnel",
+            providerKind: "libp2p_tunnel",
           },
           status: "online",
           checkedAt: "2026-09-04T00:00:00.000Z",
@@ -191,7 +191,7 @@ describe("ManagedRelayClient", () => {
           endpoint: {
             httpBaseUrl: "https://desktop.example.test/",
             wsBaseUrl: "wss://desktop.example.test/ws",
-            providerKind: "cloudflare_tunnel",
+            providerKind: "libp2p_tunnel",
           },
           status: "online",
           checkedAt: "2026-06-05T20:00:00.000Z",
@@ -290,7 +290,7 @@ describe("ManagedRelayClient", () => {
           endpoint: {
             httpBaseUrl: "https://desktop.example.test/",
             wsBaseUrl: "wss://desktop.example.test/ws",
-            providerKind: "cloudflare_tunnel",
+            providerKind: "libp2p_tunnel",
           },
           status: "online",
           checkedAt: "2026-06-05T20:00:00.000Z",
@@ -353,7 +353,7 @@ describe("ManagedRelayClient", () => {
           endpoint: {
             httpBaseUrl: "https://desktop.example.test/",
             wsBaseUrl: "wss://desktop.example.test/ws",
-            providerKind: "cloudflare_tunnel",
+            providerKind: "libp2p_tunnel",
           },
           status: "online",
           checkedAt: "2026-06-05T20:00:00.000Z",

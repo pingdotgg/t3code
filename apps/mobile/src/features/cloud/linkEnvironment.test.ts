@@ -35,6 +35,10 @@ vi.mock("expo-constants", () => ({
   },
 }));
 
+vi.mock("./publicConfig", () => ({
+  resolveCloudPublicConfig: () => ({ relay: { url: "https://relay.example.test" } }),
+}));
+
 vi.mock("expo-device", () => ({
   deviceType: 1,
   DeviceType: {
@@ -272,7 +276,7 @@ describe("mobile cloud link environment client", () => {
             ...validLinkResponse(),
             endpoint: {
               ...validLinkResponse().endpoint,
-              providerKind: "cloudflare_tunnel",
+              providerKind: "libp2p_tunnel",
             },
           }),
         );

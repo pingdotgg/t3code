@@ -56,7 +56,6 @@ const readyAllocation: ManagedEndpointAllocations.ManagedEndpointAllocation = {
   hostname: "env.example.test",
   tunnelId: "tunnel-id",
   tunnelName: `t3coderelay-managedendpoint-dev-${endpointKey}`,
-  dnsRecordId: "dns-record-id",
   readyAt: "2026-05-25T00:00:00.000Z",
   tunnelReleasedAt: null,
   origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
@@ -372,7 +371,7 @@ describe("HookForwarder", () => {
     Effect.gen(function* () {
       const offline = makeHarness({
         execute: (request) =>
-          Effect.succeed(HttpClientResponse.fromWeb(request, new Response("", { status: 530 }))),
+          Effect.succeed(HttpClientResponse.fromWeb(request, new Response("", { status: 503 }))),
       });
       const offlineResponse = yield* offline.send(new Request(hookUrl(), { method: "POST" }));
       expect(offlineResponse.status).toBe(503);
@@ -513,8 +512,8 @@ describe("HookForwarder", () => {
           const response = yield* harness.send(
             new Request(hookUrl(), { method: "POST", body: "{}" }),
           );
-          expect(response.status).toBe(202);
-          expect(harness.held).toHaveLength(1);
+          expect(response.status).toBe(status === 530 ? 530 : 202);
+          expect(harness.held).toHaveLength(status === 530 ? 0 : 1);
         }
       }),
     );

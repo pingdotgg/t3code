@@ -1124,19 +1124,43 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       );
       return new Map(read.flatMap(Option.toArray));
     }
-    const result = yield* processRunner
-      .run({
-        command: "ps",
-        args: ["-E", "-ww", "-o", "pid=,command=", "-p", pids.join(",")],
-        timeout: Duration.millis(PS_TIMEOUT_MS),
-        maxOutputBytes: PS_MAX_OUTPUT_BYTES,
-      })
-      .pipe(Effect.option);
+    const read = (includeEnvironment: boolean) =>
+      processRunner
+        .run({
+          command: "ps",
+          args: [
+            ...(includeEnvironment ? ["-E"] : []),
+            "-ww",
+            "-o",
+            "pid=,command=",
+            "-p",
+            pids.join(","),
+          ],
+          timeout: Duration.millis(PS_TIMEOUT_MS),
+          maxOutputBytes: PS_MAX_OUTPUT_BYTES,
+        })
+        .pipe(Effect.option);
+    const { result, commandResult } = yield* Effect.all(
+      { result: read(true), commandResult: read(false) },
+      { concurrency: "unbounded" },
+    );
+    const commands = new Map<number, string>();
+    for (const line of Option.isSome(commandResult) ? commandResult.value.stdout.split("\n") : []) {
+      const match = /^\s*(\d+)\s(.*)$/.exec(line);
+      if (match) commands.set(Number(match[1]), match[2]!);
+    }
     const variables = new Map<number, ReadonlyMap<string, string>>();
     for (const line of Option.isSome(result) ? result.value.stdout.split("\n") : []) {
       const match = /^\s*(\d+)\s(.*)$/.exec(line);
       if (match) {
-        variables.set(Number(match[1]), parseEnvironmentVariables(match[2]!, /\s+/, names));
+        const pid = Number(match[1]);
+        const command = commands.get(pid);
+        if (command !== undefined && match[2]!.startsWith(command)) {
+          variables.set(
+            pid,
+            parseEnvironmentVariables(match[2]!.slice(command.length), /\s+/, names),
+          );
+        }
       }
     }
     return variables;

@@ -8,3 +8,7 @@ for (const name of Object.keys(
 )) {
   delete process.env[name];
 }
+
+process.env.GIT_CONFIG_GLOBAL =
+  HostProcess.Platform.defaultValue() === "win32" ? "NUL" : "/dev/null";
+process.env.GIT_CONFIG_NOSYSTEM = "1";

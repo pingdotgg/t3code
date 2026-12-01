@@ -1,9 +1,4 @@
-import {
-  type DesktopBridge,
-  EnvironmentId,
-  type RelayClientInstallProgressEvent,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { type DesktopBridge, EnvironmentId } from "@t3tools/contracts";
 import { RelayWebClientId } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -42,18 +37,6 @@ const SAVED_SERVICE_TARGET = {
   wsBaseUrl: "ws://127.0.0.1:3773",
 };
 
-const relayClientInstallDialog = vi.hoisted(() => ({
-  requestConfirmation: vi.fn(),
-  reportProgress: vi.fn(),
-  finish: vi.fn(),
-}));
-
-vi.mock("./relayClientInstallDialog", () => ({
-  requestRelayClientInstallConfirmation: relayClientInstallDialog.requestConfirmation,
-  reportRelayClientInstallProgress: relayClientInstallDialog.reportProgress,
-  finishRelayClientInstall: relayClientInstallDialog.finish,
-}));
-
 const createProof = vi.fn(() => Effect.succeed("dpop-proof"));
 const layerDpopSigner = Layer.succeed(
   ManagedRelay.ManagedRelayDpopSigner,
@@ -74,19 +57,11 @@ function layerRelay() {
   );
 }
 
-function layerRegistry(options?: {
-  readonly status?: { readonly status: "available"; readonly version: string };
-  readonly installEvents?: ReadonlyArray<RelayClientInstallProgressEvent>;
-}) {
+function layerRegistry() {
   return Layer.effect(
     EnvironmentRegistry.EnvironmentRegistry,
     Effect.gen(function* () {
-      const client = {
-        [WS_METHODS.cloudGetRelayClientStatus]: () =>
-          Effect.succeed(options?.status ?? { status: "available", version: "2026.6.0" }),
-        [WS_METHODS.cloudInstallRelayClient]: () =>
-          Stream.fromIterable(options?.installEvents ?? []),
-      } as unknown as RpcSession["client"];
+      const client = {} as RpcSession["client"];
       const session: RpcSession = {
         client,
         initialConfig: Effect.never,
@@ -169,8 +144,8 @@ function layerRegistry(options?: {
   );
 }
 
-function layerServices(options?: Parameters<typeof layerRegistry>[0]) {
-  return Layer.mergeAll(layerRelay(), layerRegistry(options));
+function layerServices() {
+  return Layer.mergeAll(layerRelay(), layerRegistry());
 }
 
 function withServices<A, E>(
@@ -181,15 +156,13 @@ function withServices<A, E>(
     | ManagedRelay.ManagedRelayClient
     | EnvironmentRegistry.EnvironmentRegistry
   >,
-  options?: Parameters<typeof layerRegistry>[0],
 ) {
-  return effect.pipe(Effect.provide(layerServices(options)));
+  return effect.pipe(Effect.provide(layerServices()));
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubEnv("VITE_T3CODE_RELAY_URL", "https://relay.example.test");
-  relayClientInstallDialog.requestConfirmation.mockResolvedValue(true);
 });
 
 afterEach(() => {
@@ -279,7 +252,7 @@ describe("web cloud link environment client", () => {
       expect(error).toMatchObject({
         _tag: "CloudEnvironmentLinkError",
         message:
-          "Disconnected locally, but T3 Connect did not confirm it removed this environment: Relay encountered an internal error (upstream_unavailable).",
+          "Disconnected locally, but Cove Connect did not confirm it removed this environment: Relay encountered an internal error (upstream_unavailable).",
         traceId: "trace-unlink",
       });
     }),

@@ -15,7 +15,6 @@ describe("ManagedEndpointAllocations", () => {
       userId: "user-1",
       hostname: "environment.example.test",
       tunnelName: "managed-tunnel",
-      dnsRecordId: "dns-1",
       readyAt: "2026-08-25T12:00:00.000Z",
       updatedAt: "2026-08-25T12:00:00.000Z",
       generation: 1,

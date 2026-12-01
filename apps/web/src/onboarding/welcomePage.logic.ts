@@ -138,13 +138,13 @@ export function codexNeedsSetup(
 }
 
 /**
- * The phone joins by signing in to T3 Connect, which shares the primary computer. Another
- * computer, a build without T3 Connect, or a policy that turns it off gets no Phone section.
+ * The phone joins by signing in to Cove Connect, which shares the primary computer. Another
+ * computer, a build without Cove Connect, or a policy that turns it off gets no Phone section.
  */
 export function welcomeOffersPhone(input: {
   readonly isPrimary: boolean;
   readonly cloud: boolean;
-  // Relay read and write access, which sharing this computer through T3 Connect needs.
+  // Relay read and write access, which sharing this computer through Cove Connect needs.
   readonly canShare: boolean;
   readonly policy: ManagedPolicySummary | undefined;
 }) {

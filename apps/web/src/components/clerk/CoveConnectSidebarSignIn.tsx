@@ -5,17 +5,17 @@ import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { useCloudAuth } from "../../cloud/oidcAuth";
 import { useCloudAuthPrompt } from "../../cloud/useCloudAuthPrompt";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
-import { useT3ConnectAccountPage } from "./T3ConnectAccountPages";
+import { useCoveConnectAccountPage } from "./CoveConnectAccountPages";
 
-export function T3ConnectSidebarAvatar() {
+export function CoveConnectSidebarAvatar() {
   if (!hasCloudPublicConfig()) return null;
 
-  return <ConfiguredT3ConnectSidebarAvatar />;
+  return <ConfiguredCoveConnectSidebarAvatar />;
 }
 
-function ConfiguredT3ConnectSidebarAvatar() {
+function ConfiguredCoveConnectSidebarAvatar() {
   const { isLoaded, isSignedIn, user } = useCloudAuth();
-  const accountPage = useT3ConnectAccountPage();
+  const accountPage = useCoveConnectAccountPage();
 
   if (!isLoaded || !isSignedIn) return null;
 
@@ -34,7 +34,7 @@ function ConfiguredT3ConnectSidebarAvatar() {
   );
 }
 
-export function T3ConnectSidebarSignIn() {
+export function CoveConnectSidebarSignIn() {
   const { isLoaded, isSignedIn, loadFailed } = useCloudAuth();
   const { openAuthPrompt } = useCloudAuthPrompt();
 

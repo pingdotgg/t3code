@@ -22,24 +22,12 @@ export function classifyEndpointResponse(
   if (body.includes('"tunnel_upstream_failed"')) {
     return "origin_unreachable";
   }
-  if (status === 530 && body.includes("1016")) {
-    return "dns";
-  }
   switch (status) {
-    case 530:
-      return "tunnel_down";
     case 502:
     case 503:
       return "origin_unreachable";
-    case 521:
-      return "refused";
     case 504:
-    case 522:
-    case 524:
       return "timeout";
-    case 525:
-    case 526:
-      return "tls";
     default:
       return "invalid_response";
   }
@@ -78,7 +66,7 @@ export const diagnoseEndpointFailure = Effect.fnUntraced(function* (cause: unkno
     } satisfies EndpointFailureDiagnosis;
   }
   const body =
-    response.status === 502 || response.status === 530
+    response.status === 502
       ? Option.getOrElse(
           yield* response.text.pipe(
             Effect.timeoutOption(ERROR_BODY_READ_TIMEOUT),
