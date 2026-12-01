@@ -13,6 +13,7 @@ const native = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({
+  Platform: { OS: "ios" },
   AppState: {
     get currentState() {
       return native.state;
@@ -26,7 +27,9 @@ vi.mock("react-native", () => ({
   },
 }));
 vi.mock("react-native-worklets", () => ({ scheduleOnUI: native.collectUiRuntime }));
-vi.mock("expo-image", () => ({ Image: { clearMemoryCache: native.clearImageMemory } }));
+vi.mock("expo-image", () => ({
+  Image: { clearMemoryCache: native.clearImageMemory, configureCache: vi.fn() },
+}));
 vi.mock("@t3tools/client-runtime/state/runtime", () => ({
   releaseIdleAtoms: native.releaseIdleAtoms,
 }));

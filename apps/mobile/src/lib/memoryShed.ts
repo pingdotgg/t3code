@@ -1,6 +1,6 @@
 import { releaseIdleAtoms } from "@t3tools/client-runtime/state/runtime";
 import { Image } from "expo-image";
-import { AppState } from "react-native";
+import { AppState, Platform } from "react-native";
 import { scheduleOnUI } from "react-native-worklets";
 
 import { perfProbe } from "../features/development/perf-probe-hooks";
@@ -18,6 +18,10 @@ const LATE_TIMER_MS = BACKGROUND_GRACE_MS + 4_000;
 const COLLECT_DELAY_MS = 250;
 // Memory warnings come in bursts; one shed covers the burst.
 const MIN_SHED_INTERVAL_MS = 5_000;
+
+// SDWebImage's memory cache has no limit by default and evicts only under system pressure, so
+// decoded images pile up while the app runs. Images that views still show stay in its weak cache.
+const IMAGE_MEMORY_CACHE_BYTES = 64 * 1024 * 1024;
 
 type ShedReason = "background" | "memory-warning-background" | "memory-warning-foreground";
 
@@ -64,6 +68,8 @@ function shed(reason: ShedReason): boolean {
  * warning, so iOS keeps the app alive longer. Android sends no memory warnings to JS.
  */
 export function installMemoryShed(): () => void {
+  // Glide sizes its Android memory cache from the screen on its own.
+  if (Platform.OS === "ios") Image.configureCache({ maxMemoryCost: IMAGE_MEMORY_CACHE_BYTES });
   let backgroundTimer: ReturnType<typeof setTimeout> | null = null;
   const cancelBackgroundShed = () => {
     if (backgroundTimer !== null) clearTimeout(backgroundTimer);
