@@ -24,10 +24,11 @@ function makeConfig(
     readonly driver: string;
     readonly displayName?: string;
     readonly accentColor?: string;
+    readonly models?: ReadonlyArray<{ slug: string; name: string; shortName?: string }>;
   }>,
 ): ServerConfig {
   return {
-    providers: providers.map((provider) => ({ enabled: true, ...provider })),
+    providers: providers.map((provider) => ({ enabled: true, models: [], ...provider })),
     environment: { capabilities: {}, platform: { machine: "laptop" } },
     settings: {},
   } as unknown as ServerConfig;
@@ -59,6 +60,50 @@ function makeThread(environmentId: EnvironmentId, instanceId: string): Environme
 }
 
 describe("resolveThreadProviderInstance", () => {
+  it("names the thread's model from the provider's catalog", () => {
+    const environmentId = EnvironmentId.make("environment-a");
+    const thread = makeThread(environmentId, "codex");
+    const resolve = (models: ReadonlyArray<{ slug: string; name: string; shortName?: string }>) =>
+      resolveThreadProviderInstance(
+        makeConfig([{ instanceId: "codex", driver: "codex", models }]).providers,
+        thread,
+      )?.modelLabel;
+
+    expect(resolve([{ slug: "gpt-5.4", name: "GPT-5.4 Codex", shortName: "5.4" }])).toBe("5.4");
+    expect(resolve([{ slug: "gpt-5.4", name: "Some Model" }])).toBe("Some Model");
+    expect(resolve([])).toBe("gpt-5.4");
+  });
+
+  it("resolves a model change on the same provider instance", () => {
+    const environmentId = EnvironmentId.make("environment-a");
+    const resolve = createThreadRowProviderInstanceResolver(
+      new Map([
+        [
+          environmentId,
+          makeConfig([
+            {
+              instanceId: "codex",
+              driver: "codex",
+              models: [
+                { slug: "gpt-5.4", name: "Model A" },
+                { slug: "other", name: "Model B" },
+              ],
+            },
+          ]).providers,
+        ],
+      ]),
+    );
+    const thread = makeThread(environmentId, "codex");
+
+    expect(resolve(thread)?.modelLabel).toBe("Model A");
+    expect(
+      resolve({
+        ...thread,
+        modelSelection: { ...thread.modelSelection, model: "other" },
+      })?.modelLabel,
+    ).toBe("Model B");
+  });
+
   it("resolves two environments with the same default instance id independently", () => {
     const environmentA = EnvironmentId.make("environment-a");
     const environmentB = EnvironmentId.make("environment-b");
