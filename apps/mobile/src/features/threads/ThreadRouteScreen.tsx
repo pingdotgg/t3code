@@ -55,6 +55,7 @@ import { LoadingScreen } from "../../components/LoadingScreen";
 import { PerfMark } from "../../components/PerfMark";
 import { perfProbe } from "../development/perf-probe-hooks";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { useThreadFeedLanded } from "./thread-feed-landing";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { connectionRetryLabel } from "./floating-working-status";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -381,6 +382,12 @@ function ThreadRouteContent(
     selectedEnvironmentConnection,
   } = useThreadSelection();
   useRememberThreadProject(selectedThreadProject);
+  // A hidden inspector pane mounted during launch competes with the feed's first rows.
+  const feedLanded = useThreadFeedLanded(
+    selectedThread === null
+      ? null
+      : scopedThreadKey(selectedThread.environmentId, selectedThread.id),
+  );
   const canOperateThread = useEnvironmentScope(
     selectedThread?.environmentId ?? null,
     AuthOrchestrationOperateScope,
@@ -681,8 +688,8 @@ function ThreadRouteContent(
                   },
                 ]
               : []),
-            { key: "files", render: renderFilesInspector, prewarm: true },
-            { key: "git", render: renderGitInspector, prewarm: true },
+            { key: "files", render: renderFilesInspector, prewarm: feedLanded },
+            { key: "git", render: renderGitInspector, prewarm: feedLanded },
             ...(props.renderInspector ? [{ key: "route", render: props.renderInspector }] : []),
           ],
         };

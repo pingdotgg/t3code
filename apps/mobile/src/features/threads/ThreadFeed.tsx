@@ -282,6 +282,7 @@ import {
   type ThreadFeedRow,
 } from "./pending-thread-feed";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
+import { markThreadFeedLanded } from "./thread-feed-landing";
 import {
   estimateThreadFeedMessageSize,
   resolveThreadFeedFixedItemSize,
@@ -3916,6 +3917,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       for (const stop of stops) stop();
     };
   }, [listRef, handleMetricsChange]);
+  const feedHasLanded = props.feed.length > 0 && !settling;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases launch work that waits for the feed's rows to be on screen
+  useEffect(() => {
+    if (feedHasLanded) markThreadFeedLanded(feedThreadKey);
+  }, [feedHasLanded, feedThreadKey]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the landing fallback timer when the feed unmounts
   useEffect(
     () => () => {
