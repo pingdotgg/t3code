@@ -822,14 +822,18 @@ describe("plugin card RPC methods", () => {
     WS_METHODS.pluginCardsCancelRunMessage,
     WS_METHODS.pluginCardsRetryRunMessage,
     WS_METHODS.pluginCardsDropInitiative,
+    WS_METHODS.pluginCardsCloseInitiative,
+    WS_METHODS.pluginCardsMoveBoardInitiative,
   ];
 
   it("names every method on the wire", () => {
     expect([...readMethods, ...operateMethods].toSorted()).toEqual([
       "pluginCards.answerDecision",
       "pluginCards.cancelRunMessage",
+      "pluginCards.closeInitiative",
       "pluginCards.dropInitiative",
       "pluginCards.listRunSessions",
+      "pluginCards.moveBoardInitiative",
       "pluginCards.readAsset",
       "pluginCards.refreshDispatchReadiness",
       "pluginCards.retryRunMessage",

@@ -43,13 +43,66 @@ fi
 
 forbid_digest "$@"
 
+# Unscripted close flow outcomes, with dp's real exit codes: FAKE_DP_INITIATIVE (open, closed or
+# missing), FAKE_DP_PAIR (none, not_found or a pair state), FAKE_DP_PAIR_CLOSE (closed or refused)
+# and FAKE_DP_CLOSE (success, consult_missing or design_sweep_open).
 case "$1 $2" in
-  "pair status") cat "$here/pair-status.json" ;;
+  "pair status")
+    case "${FAKE_DP_PAIR:-}" in
+      '') cat "$here/pair-status.json" ;;
+      none) printf '%s\n' '{"v":1,"type":"pair-status","pairs":null}' ;;
+      not_found)
+        printf 'dp: no pair record for %s\nERROR_CODE=pair_not_found\n' "$3" >&2
+        exit 2
+        ;;
+      *) printf '{"v":1,"type":"pair-status","pairs":[{"initiative":"%s","state":"%s"}]}\n' "$3" "$FAKE_DP_PAIR" ;;
+    esac
+    ;;
+  "pair close")
+    case "${FAKE_DP_PAIR_CLOSE:-}" in
+      closed)
+        printf '{"v":1,"type":"pair-close","ok":true,"record":{"initiative":"%s","state":"closed","roles":{"supervisor":{"session_id":"","incarnation":1}}},"next":[]}\n' "$3"
+        ;;
+      refused)
+        printf 'dp: pair %s refused to close: supervisor lease held\nERROR_CODE=pair_refused\n' "$3" >&2
+        exit 21
+        ;;
+      *)
+        printf 'dp: unknown command: %s\nERROR_CODE=usage\n' "$*" >&2
+        exit 2
+        ;;
+    esac
+    ;;
+  "initiative close")
+    case "${FAKE_DP_CLOSE:-}" in
+      success) printf 'Initiative %s closed.\n' "$3" ;;
+      consult_missing)
+        printf 'dp: no consult covers HEAD of the checkout; run a consult or pass --consult-skip\nERROR_CODE=consult_missing\n' >&2
+        exit 7
+        ;;
+      design_sweep_open)
+        printf 'dp: design sweep for %s is still open\nERROR_CODE=design_sweep_open\n' "$3" >&2
+        exit 4
+        ;;
+      *)
+        printf 'dp: unknown command: %s\nERROR_CODE=usage\n' "$*" >&2
+        exit 2
+        ;;
+    esac
+    ;;
   "tab caps")
     printf '%s\n' '{"v":1,"type":"tab-caps","available":true,"reason":"ok","tmux_version":"3.8","socket":"/tmp/tmux-1000/default","inside_tmux":true,"caller_pane":"%54","session_id":"$17","session_name":"main","session_group":"main","claude_found":true,"claude_path":"/home/user/.local/bin/claude","claude_version":"2.1.332","messaging":{"usable":false,"reason":"probe_not_passed"}}'
     ;;
   "initiative show")
-    printf '{"initiative":{"slug":"%s","title":null,"repos":null},"parts":null,"waves":null,"closed":false}\n' "$3"
+    case "${FAKE_DP_INITIATIVE:-open}" in
+      missing)
+        printf 'dp: initiative %s does not exist\nERROR_CODE=not_found\n' "$3" >&2
+        exit 2
+        ;;
+      closed) closed=true ;;
+      *) closed=false ;;
+    esac
+    printf '{"initiative":{"slug":"%s","title":null,"repos":null},"parts":null,"waves":null,"closed":%s}\n' "$3" "$closed"
     ;;
   catalog*) printf '%s\n' '{"version":"0.81.0","nouns":[]}' ;;
   *)

@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  DEFAULT_SERVER_SETTINGS,
   type PluginCard,
   type PluginCardAction,
   type PluginCardError,
@@ -9,10 +10,12 @@ import {
   type PluginLiveInitiative,
   type PluginLiveState,
   type PluginThreadCards,
+  type ServerSettings,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
@@ -72,6 +75,7 @@ const makeHarness = Effect.fnUntraced(function* (options?: {
   readonly decisionSource?: DispatchDecisionSource;
   readonly cliSessions?: CliSessionsLiveValue;
   readonly liveSources?: ReadonlyArray<Effect.Effect<PluginLiveSource>>;
+  readonly board?: NonNullable<Parameters<typeof PluginCards.make>[0]>["board"];
 }) {
   const cards = new Map<string, ResolvedPluginCard | null>();
   const resolves = yield* Queue.unbounded<string>();
@@ -105,6 +109,7 @@ const makeHarness = Effect.fnUntraced(function* (options?: {
     ],
     decisionSource:
       options?.decisionSource === undefined ? null : Effect.succeed(options.decisionSource),
+    board: options?.board ?? null,
   }).pipe(
     options?.cliSessions === undefined
       ? (effect) => effect
@@ -671,8 +676,8 @@ it.effect("leaves closures and read health out when no source reports them", () 
     const { service } = yield* makeHarness({ decisionSource: decisions.source });
     const first = yield* Queue.take(yield* subscribeStates(service));
     assert.deepStrictEqual(
-      [first.closedInitiatives, first.readAt, first.readFailure],
-      [undefined, undefined, undefined],
+      [first.closedInitiatives, first.readAt, first.readFailure, first.board],
+      [undefined, undefined, undefined, undefined],
     );
   }),
 );
@@ -706,6 +711,152 @@ it.effect("gives each initiative its latest decision activity from the decision 
         ["alpha", "2026-11-21T09:30:00.000Z"],
         ["beta", null],
       ],
+    );
+  }),
+);
+
+/**
+ * A board persisted in a scratch directory. Its settings serve `sidebarAutoSettleAfterDays`, and
+ * `setQuietAfterDays` changes it and waits until the change reaches the live refresh.
+ */
+const makeBoard = Effect.fnUntraced(function* (
+  quietAfterDays: number | null,
+  placementFile?: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-plugin-cards-board-" });
+  const placementPath = `${dir}/board.json`;
+  if (placementFile !== undefined) yield* fs.writeFileString(placementPath, placementFile);
+  const current = {
+    settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: quietAfterDays },
+  };
+  const changes = yield* Queue.unbounded<ServerSettings>();
+  const consumed = yield* Queue.unbounded<void>();
+  const setQuietAfterDays = Effect.fnUntraced(function* (days: number | null) {
+    current.settings = { ...current.settings, sidebarAutoSettleAfterDays: days };
+    yield* Queue.offer(changes, current.settings);
+    yield* Queue.take(consumed);
+    yield* TestClock.adjust(DEBOUNCE);
+  });
+  return {
+    option: {
+      placementPath,
+      settings: {
+        getSettings: Effect.sync(() => current.settings),
+        subscribeChanges: Effect.succeed(
+          Stream.fromQueue(changes).pipe(Stream.tap(() => Queue.offer(consumed, undefined))),
+        ),
+      },
+    },
+    setQuietAfterDays,
+  };
+});
+
+const MOVED_AT = "2026-11-30T12:00:00.000Z";
+
+it.effect("publishes the board's placements and the environment's quiet window", () =>
+  Effect.gen(function* () {
+    const board = yield* makeBoard(
+      14,
+      JSON.stringify({
+        version: 1,
+        revision: 3,
+        placements: {
+          beta: { column: "later", movedAt: MOVED_AT },
+          alpha: { column: "now", movedAt: MOVED_AT },
+        },
+      }),
+    );
+    const { service } = yield* makeHarness({ board: board.option });
+    const first = yield* Queue.take(yield* subscribeStates(service));
+    assert.deepStrictEqual(first.board, {
+      revision: 3,
+      placements: [
+        { slug: "alpha", column: "now", movedAt: MOVED_AT },
+        { slug: "beta", column: "later", movedAt: MOVED_AT },
+      ],
+      quietAfterDays: 14,
+    });
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("publishes the new board revision before a move answers, and refuses a stale one", () =>
+  Effect.gen(function* () {
+    const board = yield* makeBoard(7);
+    const { service } = yield* makeHarness({ board: board.option });
+    const states = yield* subscribeStates(service);
+    assert.deepStrictEqual((yield* Queue.take(states)).board, {
+      revision: 0,
+      placements: [],
+      quietAfterDays: 7,
+    });
+
+    yield* TestClock.setTime(Date.parse(MOVED_AT));
+    assert.deepStrictEqual(
+      yield* service.moveBoardInitiative({ slug: "alpha", column: "now", expectedRevision: 0 }),
+      { revision: 1 },
+    );
+    assert.deepStrictEqual((yield* Queue.take(states)).board, {
+      revision: 1,
+      placements: [{ slug: "alpha", column: "now", movedAt: MOVED_AT }],
+      quietAfterDays: 7,
+    });
+
+    assert.strictEqual(
+      yield* failureReason(
+        service.moveBoardInitiative({ slug: "alpha", column: "later", expectedRevision: 0 }),
+      ),
+      "placement-conflict",
+    );
+    assert.strictEqual(yield* Queue.size(states), 0);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("publishes the new quiet window when the auto-settle setting changes", () =>
+  Effect.gen(function* () {
+    const board = yield* makeBoard(7);
+    const { service } = yield* makeHarness({ board: board.option });
+    const states = yield* subscribeStates(service);
+    assert.strictEqual((yield* Queue.take(states)).board?.quietAfterDays, 7);
+
+    yield* board.setQuietAfterDays(null);
+    assert.strictEqual((yield* Queue.take(states)).board?.quietAfterDays, null);
+    yield* board.setQuietAfterDays(3);
+    assert.strictEqual((yield* Queue.take(states)).board?.quietAfterDays, 3);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("reports an unreadable placement file and refuses moves while it stays", () =>
+  Effect.gen(function* () {
+    const board = yield* makeBoard(7, "{");
+    const { service } = yield* makeHarness({ board: board.option });
+    const first = yield* Queue.take(yield* subscribeStates(service));
+    assert.strictEqual(first.board?.revision, 0);
+    assert.deepStrictEqual(first.board?.placements, []);
+    assert.isString(first.board?.unreadable);
+    assert.strictEqual(
+      yield* failureReason(
+        service.moveBoardInitiative({ slug: "alpha", column: "now", expectedRevision: 0 }),
+      ),
+      "placement-unreadable",
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("closes and moves nothing when the server runs without runs or a board", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    assert.strictEqual(
+      yield* failureReason(
+        service.closeInitiative({ slug: "alpha", outcome: "dropped", note: "moot", dir: null }),
+      ),
+      "unavailable",
+    );
+    assert.strictEqual(
+      yield* failureReason(
+        service.moveBoardInitiative({ slug: "alpha", column: "now", expectedRevision: 0 }),
+      ),
+      "unavailable",
     );
   }),
 );

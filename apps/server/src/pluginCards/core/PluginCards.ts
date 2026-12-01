@@ -4,9 +4,14 @@ import {
   type PluginCardAsset,
   type PluginCardAssetInput,
   PluginCardError,
+  type PluginBoardMoveInput,
+  type PluginBoardMoveResult,
+  type PluginBoardState,
   type PluginDecisionAnswerInput,
   type PluginDecisionAnswerResult,
   type PluginDispatchReadiness,
+  type PluginInitiativeCloseInput,
+  type PluginInitiativeCloseResult,
   type PluginInitiativeDropInput,
   type PluginInitiativeDropResult,
   type PluginPairCloseInput,
@@ -37,6 +42,8 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../../config.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import { boardPlacementPath, makeBoardPlacementStore } from "../board/BoardPlacementStore.ts";
 import {
   type DispatchDecisionLive,
   type DispatchDecisionSource,
@@ -45,6 +52,7 @@ import {
 import { dispatchInitiativesRoot } from "../dispatch/liveRegistry.ts";
 import { ExternalSessionHolds } from "../../orchestration-v2/ExternalSessionHolds.ts";
 import { pluginLiveSources } from "../live/index.ts";
+import { makeInitiativeClose } from "../runs/initiativeClose.ts";
 import { makeInitiativeDrop } from "../runs/initiativeDrop.ts";
 import { makePairClose } from "../runs/pairClose.ts";
 import { makeDispatchReadiness } from "../runs/readiness.ts";
@@ -116,6 +124,12 @@ export class PluginCards extends Context.Service<
     readonly closePair: (
       input: PluginPairCloseInput,
     ) => Effect.Effect<PluginPairCloseResult, PluginCardError>;
+    readonly closeInitiative: (
+      input: PluginInitiativeCloseInput,
+    ) => Effect.Effect<PluginInitiativeCloseResult, PluginCardError>;
+    readonly moveBoardInitiative: (
+      input: PluginBoardMoveInput,
+    ) => Effect.Effect<PluginBoardMoveResult, PluginCardError>;
     readonly refreshDispatchReadiness: Effect.Effect<PluginDispatchReadiness, PluginCardError>;
     readonly listRunSessions: (
       input: PluginRunSessionsInput,
@@ -142,6 +156,8 @@ export const unavailable: PluginCards["Service"] = {
   retryRunMessage: () => Effect.fail(unavailableError),
   dropInitiative: () => Effect.fail(unavailableError),
   closePair: () => Effect.fail(unavailableError),
+  closeInitiative: () => Effect.fail(unavailableError),
+  moveBoardInitiative: () => Effect.fail(unavailableError),
   refreshDispatchReadiness: Effect.fail(unavailableError),
   listRunSessions: () => Effect.fail(unavailableError),
   runAttention: Stream.empty,
@@ -196,6 +212,14 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
   > | null;
   /** Where the steering queue persists and which dispatch root it reads; omitted leaves runs out. */
   readonly runs?: { readonly stateDir: string; readonly initiativesRoot: string } | null;
+  /** Where the board's placements persist, and the settings its quiet window follows. */
+  readonly board?: {
+    readonly placementPath: string;
+    readonly settings: Pick<
+      ServerSettings.ServerSettingsService["Service"],
+      "getSettings" | "subscribeChanges"
+    >;
+  } | null;
 }) {
   const threadCommands = yield* ThreadCommands.ThreadCommands;
   const services = yield* Effect.context<PluginCardSourceServices>();
@@ -442,21 +466,52 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
             initiativesRoot: runsOptions.initiativesRoot,
           });
           const { drop } = yield* makeInitiativeDrop;
-          const { close } = yield* makePairClose({ readiness });
+          const pairClose = yield* makePairClose({ readiness });
+          const { close: closeInitiative } = yield* makeInitiativeClose({ pairClose });
           const source = yield* makeRunsSource({
             initiativesRoot: runsOptions.initiativesRoot,
             queue,
             readiness,
           });
-          return { readiness, queue, drop, close, source };
+          return { readiness, queue, drop, close: pairClose.close, closeInitiative, source };
         });
+
+  const boardOptions = options?.board ?? null;
+  const board =
+    boardOptions === null
+      ? null
+      : {
+          store: yield* makeBoardPlacementStore(boardOptions.placementPath),
+          quietAfterDays: boardOptions.settings.getSettings.pipe(
+            Effect.map((settings) => settings.sidebarAutoSettleAfterDays),
+            // Unknown settings must not tuck anything away as quiet.
+            Effect.orElseSucceed(() => null),
+          ),
+          settingsChanges: (yield* boardOptions.settings.subscribeChanges).pipe(
+            Stream.map((settings) => settings.sidebarAutoSettleAfterDays),
+            Stream.changes,
+            Stream.as(undefined),
+          ),
+        };
+
+  const readBoard = (current: NonNullable<typeof board>) =>
+    Effect.all([current.store.read, current.quietAfterDays]).pipe(
+      Effect.map(
+        ([{ revision, placements, unreadable }, quietAfterDays]): PluginBoardState => ({
+          revision,
+          placements: placements.toSorted(byId((placement) => placement.slug)),
+          quietAfterDays,
+          ...(unreadable === null ? {} : { unreadable }),
+        }),
+      ),
+    );
 
   const live = yield* SubscriptionRef.make<PluginLiveState | null>(null);
   const liveRefreshPermit = yield* Semaphore.make(1);
   const refreshLive = liveRefreshPermit
     .withPermits(1)(
       Effect.gen(function* () {
-        const [fragments, decisionFragment, runsFragment] = yield* Effect.all(
+        const [fragments, decisionFragment, runsFragment, boardState] = yield* Effect.all(
           [
             Effect.forEach(
               liveSources,
@@ -473,6 +528,7 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
                   null,
                   "runs",
                 ),
+            board === null ? Effect.succeed(null) : guard(readBoard(board), null, "board"),
           ],
           { concurrency: "unbounded" },
         );
@@ -518,6 +574,7 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
                 closedInitiatives: closedFragments.flat().toSorted(byId((closed) => closed.slug)),
               }),
           ...(readFailure === undefined ? {} : { readFailure }),
+          ...(boardState === null ? {} : { board: boardState }),
         };
         const current = yield* SubscriptionRef.get(live);
         if (current !== null) {
@@ -540,6 +597,7 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
       ...liveSources.map((source) => source.changes),
       ...(decisionSource === null ? [] : [decisionSource.changes]),
       ...(runs === null ? [] : [runs.source.changes]),
+      ...(board === null ? [] : [board.settingsChanges]),
     ],
     { concurrency: "unbounded" },
   ).pipe(
@@ -548,6 +606,11 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
     (run) => guard(Effect.andThen(refreshLive, run), undefined, "live"),
     Effect.forkScoped,
   );
+
+  // A close or move answers only after the live state reflects it, so the client that made the
+  // change never sees the state from before it.
+  const refreshAfter = <A, E>(effect: Effect.Effect<A, E>) =>
+    effect.pipe(Effect.tap(() => refreshLive.pipe(Effect.ignoreCause({ log: true }))));
 
   const subscribeLive: Stream.Stream<PluginLiveState, PluginCardError> = SubscriptionRef.changes(
     live,
@@ -600,6 +663,14 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
     retryRunMessage: runs === null ? unavailable.retryRunMessage : runs.queue.retry,
     dropInitiative: runs === null ? unavailable.dropInitiative : runs.drop,
     closePair: runs === null ? unavailable.closePair : runs.close,
+    closeInitiative:
+      runs === null
+        ? unavailable.closeInitiative
+        : (input) => refreshAfter(runs.closeInitiative(input)),
+    moveBoardInitiative:
+      board === null
+        ? unavailable.moveBoardInitiative
+        : (input) => refreshAfter(board.store.move(input)),
     refreshDispatchReadiness:
       runs === null ? unavailable.refreshDispatchReadiness : runs.readiness.refresh,
     listRunSessions: runs === null ? unavailable.listRunSessions : runs.source.sessions,
@@ -611,6 +682,12 @@ export const layer = Layer.effect(
   PluginCards,
   Effect.gen(function* () {
     const { stateDir } = yield* ServerConfig.ServerConfig;
-    return yield* make({ runs: { stateDir, initiativesRoot: yield* dispatchInitiativesRoot } });
+    return yield* make({
+      runs: { stateDir, initiativesRoot: yield* dispatchInitiativesRoot },
+      board: {
+        placementPath: boardPlacementPath(stateDir),
+        settings: yield* ServerSettings.ServerSettingsService,
+      },
+    });
   }),
 ).pipe(Layer.provide(Layer.mergeAll(PluginThreadIndex.layer, ThreadCommands.layer)));
