@@ -242,6 +242,7 @@ export const tlsProxy = Effect.fn("route.tlsProxy")(function* (
                 Object.entries(reply.headers).filter(([name]) => !HOP_BY_HOP.has(name)),
               );
               response.writeHead(reply.statusCode ?? 502, headers);
+              reply.on("error", () => response.destroy());
               reply.pipe(response);
             },
           );

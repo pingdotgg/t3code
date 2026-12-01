@@ -41,12 +41,15 @@ export const layer = Connectivity.layer({
     Effect.acquireRelease(
       Effect.sync(() => {
         let active = true;
+        let heardChange = false;
         // A subscriber may have read "unknown" before the launch read answered, and the
         // listener below reports only later changes, so each one starts with the status now.
+        // A change heard first is newer than this read's answer.
         void (bootStatus === undefined ? bootStatusRead : readNetworkStatus()).then((status) => {
-          if (active) Queue.offerUnsafe(queue, status);
+          if (active && !heardChange) Queue.offerUnsafe(queue, status);
         });
         const networkSubscription = Network.addNetworkStateListener((state) => {
+          heardChange = true;
           Queue.offerUnsafe(queue, networkStatus(state));
         });
         const appStateSubscription = AppState.addEventListener("change", (state) => {
