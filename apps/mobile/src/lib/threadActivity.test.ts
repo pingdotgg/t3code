@@ -145,8 +145,13 @@ it("keeps a completed quiz card as its own feed entry", () => {
     projected(question, 4),
   ]);
   expect(feed.filter((entry) => entry.type === "quiz-card")).toMatchObject([
-    { type: "quiz-card", id: item.id, quizCard: { answer: "A" } },
-    { type: "quiz-card", id: question.id, quizCard: { question: "Why?" } },
+    { type: "quiz-card", id: item.id, historyEndOrdinal: item.ordinal, quizCard: { answer: "A" } },
+    {
+      type: "quiz-card",
+      id: question.id,
+      historyEndOrdinal: question.ordinal,
+      quizCard: { question: "Why?" },
+    },
   ]);
   expect(feed).toContainEqual(
     expect.objectContaining({

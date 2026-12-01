@@ -749,7 +749,14 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         createdAt,
         updatedAt: DateTime.formatIso(item.updatedAt),
       };
-      entries.push({ id: message.id, kind: "message", createdAt, message, ...attemptMetadata });
+      entries.push({
+        id: message.id,
+        kind: "message",
+        createdAt,
+        historyOrdinal: item.ordinal,
+        message,
+        ...attemptMetadata,
+      });
       continue;
     }
 
@@ -785,12 +792,20 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
           createdAt,
           updatedAt: DateTime.formatIso(item.updatedAt),
         };
-        entries.push({ id: message.id, kind: "message", createdAt, message, ...attemptMetadata });
+        entries.push({
+          id: message.id,
+          kind: "message",
+          createdAt,
+          historyOrdinal: item.ordinal,
+          message,
+          ...attemptMetadata,
+        });
       }
       entries.push({
         id: item.id,
         kind: "quiz-card",
         createdAt,
+        historyOrdinal: item.ordinal,
         runId: item.runId,
         quizCard,
         ...attemptMetadata,

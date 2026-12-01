@@ -2827,6 +2827,7 @@ export function buildThreadFeed(
       const entry: RawThreadFeedEntry = {
         type: "quiz-card",
         id: item.id,
+        historyEndOrdinal: item.ordinal,
         createdAt,
         runId: item.runId,
         quizCard,

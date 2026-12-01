@@ -309,12 +309,15 @@ const make = Effect.gen(function* () {
       let attemptBytes = 0;
       const attempts: Array<{
         readonly bytes: number;
-        readonly status: number;
+        readonly status: number | null;
         readonly contentType: string | null;
         readonly hops: ReadonlyArray<DownloadAuditHop>;
       }> = [];
       let lastHops: DownloadAuditHop[] = [];
       return yield* Effect.gen(function* () {
+        // Bytes an earlier, interrupted download left in the partial file are audited once verified.
+        const held = Number((yield* statFile(partialPath))?.size ?? 0);
+        if (held > 0) attempts.push({ bytes: held, status: null, contentType: null, hops: [] });
         // Transport and disk failures resume from the partial file; a bad response does not.
         // Only attempts that receive nothing count against the budget.
         for (let failures = 0; ;) {
@@ -355,6 +358,8 @@ const make = Effect.gen(function* () {
           );
           if ("downloaded" in result) {
             attemptBytes = result.bytes;
+            // A server that ignored the range rewrote the file, so earlier bytes are gone.
+            if (result.bytes === result.downloaded) attempts.length = 0;
             attempts.push({ ...result, hops });
             if (result.downloaded === model.size) break;
           }

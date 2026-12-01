@@ -1618,6 +1618,7 @@ describe("HTML renders in the timeline", () => {
       expect.objectContaining({
         kind: "message",
         id: courseOutlineMessageId(item.id),
+        historyOrdinal: item.ordinal,
         message: expect.objectContaining({
           role: "assistant",
           text: "**Circuits**: 2 units\n\n- Foundations: units 1–2",

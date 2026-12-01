@@ -39,6 +39,7 @@ import {
   resolveAssistantMessageCopyState,
   resolveTimelineMinimapHitStrip,
   type MessagesTimelineRow,
+  timelineRowHistoryEndOrdinal,
   workEntryDisplayLabel,
   workEntryReadOutput,
 } from "./MessagesTimeline.logic";
@@ -1378,6 +1379,7 @@ describe("deriveMessagesTimelineRows", () => {
       kind: "quiz-card" as const,
       id: "card-entry",
       createdAt: "2026-01-01T00:00:07Z",
+      historyOrdinal: 7,
       runId: RunId.make("turn-1"),
       quizCard: { question: "Explain it." },
     };
@@ -1386,6 +1388,7 @@ describe("deriveMessagesTimelineRows", () => {
       kind: "message" as const,
       id: "card-entry:reply",
       createdAt: "2026-01-01T00:00:07Z",
+      historyOrdinal: 7,
       message: {
         id: lessonCardReplyMessageId("card-entry"),
         role: "assistant" as const,
@@ -1418,6 +1421,12 @@ describe("deriveMessagesTimelineRows", () => {
       "card-entry",
       "assistant-final-entry",
     ]);
+    // History gaps place their controls by these ordinals.
+    expect(
+      withCard
+        .filter((row) => row.id.startsWith("card-entry"))
+        .map((row) => timelineRowHistoryEndOrdinal(row)),
+    ).toEqual([7, 7]);
 
     const lessonRows = deriveMessagesTimelineRows({
       timelineEntries,

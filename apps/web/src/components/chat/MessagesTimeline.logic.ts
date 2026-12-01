@@ -540,7 +540,7 @@ export type MessagesTimelineRow = MessagesTimelineRowContent & {
 export function timelineRowHistoryEndOrdinal(row: MessagesTimelineRow): number | undefined {
   switch (row.kind) {
     case "message":
-      return row.projectedItem?.item.ordinal;
+      return row.projectedItem?.item.ordinal ?? row.historyEndOrdinal;
     case "event":
       return row.subagents?.at(-1)?.item.ordinal ?? row.projectedItem.item.ordinal;
     case "work":
@@ -555,7 +555,7 @@ export function timelineRowHistoryEndOrdinal(row: MessagesTimelineRow): number |
 function timelineEntryHistoryOrdinal(entry: TimelineEntry | undefined): number | undefined {
   if (entry?.kind === "work") return entry.entry.projectedItem?.item.ordinal;
   if (entry?.kind === "message" || entry?.kind === "event") {
-    return entry.projectedItem?.item.ordinal;
+    return entry.projectedItem?.item.ordinal ?? entry.historyOrdinal;
   }
   return entry?.historyOrdinal;
 }
@@ -2430,6 +2430,7 @@ export function deriveMessagesTimelineRows(
       nextRows.push({
         kind: "quiz-card",
         id: timelineEntry.id,
+        historyEndOrdinal: timelineEntry.historyOrdinal,
         createdAt: timelineEntry.createdAt,
         quizCard: timelineEntry.quizCard,
         answered,
@@ -2544,6 +2545,9 @@ export function deriveMessagesTimelineRows(
       ...(timelineEntry.projectedItem === undefined
         ? {}
         : { projectedItem: timelineEntry.projectedItem }),
+      ...(timelineEntry.historyOrdinal === undefined
+        ? {}
+        : { historyEndOrdinal: timelineEntry.historyOrdinal }),
       showAssistantMeta,
       suppressEmptyResponse:
         timelineEntry.message.role === "assistant" &&

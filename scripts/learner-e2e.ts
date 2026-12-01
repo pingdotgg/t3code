@@ -28,7 +28,6 @@ const BUILT_IN_DRIVERS = [
   "codex",
   "claudeAgent",
   "cursor",
-  "grok",
   "fx",
   "opencode",
   "antigravity",

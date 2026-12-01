@@ -41,6 +41,7 @@ const harness = Effect.gen(function* () {
     new HttpClientError.HttpClientError({
       reason: new HttpClientError.TransportError({ request, cause: new Error("reset") }),
     });
+  const ranges = { honored: true };
   const bodies = {
     current: (
       request: HttpClientRequest.HttpClientRequest,
@@ -52,7 +53,7 @@ const harness = Effect.gen(function* () {
       requests.push(request);
       const body = bodies.current(request);
       const from = Number(/^bytes=(\d+)-$/.exec(request.headers["range"] ?? "")?.[1] ?? 0);
-      const resumed = from > 0;
+      const resumed = ranges.honored && from > 0;
       return Object.defineProperty(
         HttpClientResponse.fromWeb(
           request,
@@ -83,6 +84,7 @@ const harness = Effect.gen(function* () {
     stale,
     fs,
     requests,
+    ranges,
     bodies,
     transportFailure,
     store,
@@ -220,7 +222,36 @@ it.effect(
       const resumedFrom = h.requests.length;
       expect([...(yield* h.fs.readFile(yield* store.download(h.model)))]).toEqual([...bytes]);
       expect(h.requests[resumedFrom]?.headers["range"]).toBe(`bytes=${SPLIT}-`);
+      // The bytes held over from the cancelled run are audited with the resumed ones.
+      const auditFiles = yield* h.fs.readDirectory(`${h.directory}/../../audit`);
+      const verifiedRows = (yield* h.fs.readFileString(
+        `${h.directory}/../../audit/${auditFiles[0]!}`,
+      ))
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as { bytes?: number; sha256?: string })
+        .filter((line) => line.sha256 === h.model.sha256);
+      expect(verifiedRows.map((line) => line.bytes)).toEqual([SPLIT, bytes.length - SPLIT]);
     }).pipe(Effect.provide(dependencies)),
+);
+
+it.effect("audits only the full body when a resumed download's server ignores the range", () =>
+  Effect.gen(function* () {
+    const h = yield* harness;
+    yield* h.fs.writeFile(`${h.stale}.part`, bytes.subarray(0, SPLIT));
+    h.ranges.honored = false;
+    h.bodies.current = () => Stream.succeed(bytes);
+    expect([...(yield* h.fs.readFile(yield* h.store.download(h.model)))]).toEqual([...bytes]);
+    const auditFiles = yield* h.fs.readDirectory(`${h.directory}/../../audit`);
+    const verifiedRows = (yield* h.fs.readFileString(
+      `${h.directory}/../../audit/${auditFiles[0]!}`,
+    ))
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { bytes?: number; sha256?: string })
+      .filter((line) => line.sha256 === h.model.sha256);
+    expect(verifiedRows.map((line) => line.bytes)).toEqual([bytes.length]);
+  }).pipe(Effect.provide(dependencies)),
 );
 
 it.effect("keeps retrying while each dropped connection still delivers bytes", () =>
