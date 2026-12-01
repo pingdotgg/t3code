@@ -51,10 +51,16 @@ const TRACKER_ICONS: Partial<Record<string, TrackerIcon>> = {
  * environment's projects to the tracker's scopes so their issues list beside the git
  * host's. Generic over the trackers the server reports; nothing here names Linear but its icon.
  */
-export function IssueTrackerSettings({ environmentId }: { readonly environmentId: EnvironmentId }) {
+export function IssueTrackerSettings({
+  environmentId,
+  titleSuffix,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly titleSuffix: string;
+}) {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-  const title = gt("Issue trackers");
+  const title = `${gt("Issue trackers")}${titleSuffix}`;
   const query = useEnvironmentQuery(
     issueTrackerEnvironment.connections({ environmentId, input: {} }),
   );

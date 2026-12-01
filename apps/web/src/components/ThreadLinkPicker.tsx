@@ -43,6 +43,11 @@ export function ThreadLinkPicker({
         matches(`${thread.title} ${projectNames.get(thread.projectId) ?? ""}`),
     )
     .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  // Links live on the environment the pull request or issue was loaded through.
+  const hidesOtherEnvironments = threads.some(
+    (thread) =>
+      thread.environmentId !== environmentId && thread.archivedAt === null && matches(thread.title),
+  );
   return (
     <Command mode="none" value={query} onValueChange={setQuery} aria-label={gt("Choose a thread")}>
       <CommandInput placeholder={gt("Search threads or projects...")} disabled={pending} />
@@ -80,6 +85,11 @@ export function ThreadLinkPicker({
             );
           })
         )}
+        {hidesOtherEnvironments ? (
+          <div className="border-t px-3 py-2 text-xs text-muted-foreground">
+            <T>Threads on other environments cannot be linked here.</T>
+          </div>
+        ) : null}
       </CommandList>
     </Command>
   );
