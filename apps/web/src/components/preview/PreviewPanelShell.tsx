@@ -217,8 +217,9 @@ function PreviewPanelShellFrame(
       data-preview-panel-maximized={maximized ? "true" : "false"}
     >
       {isInline && !maximized ? <RightPanelResizeHandle handlers={handlers} /> : null}
-      {/* Pass the width through these two wrappers to keep content pinned to the
-          right edge while the host clips it during a slide. */}
+      {/* Content stays pinned to the right edge, so closing uncovers the chat
+          instead of sliding the tab bar under the title bar controls. The width
+          is passed through explicitly because the property does not inherit. */}
       <div
         className={cn(
           "h-full min-h-0 w-full",
