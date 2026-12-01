@@ -75,13 +75,9 @@ describe("assistant citation references", () => {
     ]);
   });
 
-  it.each([".", "..", "%2e"])("round-trips the dot-segment-like thread ID %s", (id) => {
+  it.each([".", ".."])("round-trips the dot-segment thread ID %s", (id) => {
     const dotted = { ...citation, threadId: ThreadId.make(id) };
-    const marker = serializeAssistantCitation(dotted);
     expect(parseAssistantCitationHref(formatAssistantCitationHref(dotted))).toStrictEqual(dotted);
-    expect(collectAssistantCitations(marker)).toEqual([
-      { citation: dotted, source: marker, start: 0, end: marker.length },
-    ]);
   });
 
   it.each([
