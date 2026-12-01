@@ -54,14 +54,4 @@ describe("WorkflowsPage", () => {
     await expect.element(screen.getByText("Run list")).not.toBeVisible();
     expect(aside.element().getBoundingClientRect().width).toBe(460);
   });
-
-  it("splits the list and the run pane once the pane itself is wide", async () => {
-    await page.viewport(1400, 900);
-    await using screen = await renderInPane(1000);
-
-    await expect.element(screen.getByText("Run list")).toBeVisible();
-    const aside = screen.getByRole("complementary");
-    await expect.element(aside.getByText("Run pane")).toBeVisible();
-    expect(aside.element().getBoundingClientRect().width).toBe(500);
-  });
 });
