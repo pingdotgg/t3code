@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import { EnvironmentId, ThreadId } from "./baseSchemas.ts";
+import { truncatePreviewTitle } from "./preview.ts";
 import {
   PreviewAutomationHost,
   PreviewAutomationInvalidSelectorError,
@@ -92,5 +93,14 @@ describe("PreviewAutomationInvalidSelectorError", () => {
     expect(message).toMatch(/CSS/);
     expect(message).toMatch(/\blocator\b/);
     expect(message).toContain("aria-ref=");
+  });
+});
+
+describe("truncatePreviewTitle", () => {
+  const flag = "\uD83C\uDDEF\uD83C\uDDF5";
+
+  it("does not leave the first half of a flag", () => {
+    expect(truncatePreviewTitle(`${"a".repeat(510)}${flag}END`)).toBe("a".repeat(510));
+    expect(truncatePreviewTitle(`${"a".repeat(508)}${flag}END`)).toBe(`${"a".repeat(508)}${flag}`);
   });
 });
