@@ -76,6 +76,7 @@ vi.mock("expo", () => ({ requireNativeModule: vi.fn() }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
 vi.mock("expo-haptics", () => ({ notificationAsync: vi.fn() }));
 vi.mock("react-native", () => ({
+  AccessibilityInfo: { announceForAccessibility: vi.fn() },
   Modal: () => null,
   Platform: { OS: "android", Version: 35 },
   View: ({ children }: { children: ReactNode }) => children,
@@ -226,8 +227,8 @@ it("hands the previous Android gallery image to the photo library after a swipe"
   harness.refreshAssetUrl.mockImplementation(async (_environmentId, resource) => resource.url);
   const pending = Promise.withResolvers<AttachmentPreviewFile>();
   harness.download.mockReset().mockReturnValueOnce(pending.promise);
-  const saveImageToLibrary = vi.fn().mockRejectedValue(new Error("Library full"));
-  vi.mocked(requireNativeModule).mockReturnValueOnce({ saveImageToLibrary });
+  const saveMediaToLibrary = vi.fn().mockRejectedValue(new Error("Library full"));
+  vi.mocked(requireNativeModule).mockReturnValueOnce({ saveMediaToLibrary });
   await using preview = await openGallery(first, [first, second], false);
 
   await act(async () =>
@@ -245,7 +246,7 @@ it("hands the previous Android gallery image to the photo library after a swipe"
   const uri = "file:///cache/first.png";
   await act(async () => pending.resolve({ uri, share: vi.fn(), dispose: vi.fn() }));
 
-  expect(saveImageToLibrary).toHaveBeenCalledWith(uri, "image/png", "first.png");
+  expect(saveMediaToLibrary).toHaveBeenCalledWith(uri, "image/png", "first.png");
   expect(harness.alert).toHaveBeenCalledWith("Could not save image", "Library full");
 });
 
