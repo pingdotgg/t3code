@@ -346,6 +346,25 @@ export function ViewedImagesTimelineRow({
   );
 }
 
+function firstVisibleCommandOutputLine(output: HTMLElement): DOMRect | undefined {
+  const text = output.querySelector("[data-command-output-text], pre");
+  if (!text) return;
+  const scroller = text.matches("pre") ? text : text.parentElement!;
+  const bounds = scroller.getBoundingClientRect();
+  const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const content = node.textContent ?? "";
+    const start = content.search(/\S/u);
+    if (start < 0) continue;
+    range.setStart(node, start);
+    range.setEnd(node, content.trimEnd().length);
+    for (const rect of range.getClientRects()) {
+      if (rect.width > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom) return rect;
+    }
+  }
+}
+
 function WorkEntryLogRow(props: WorkEntryRowProps) {
   const { workEntry, workspaceRoot, displayLabel } = props;
   const ctx = use(TimelineRowCtx);
@@ -373,26 +392,73 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const revealOutputOnMount = useRef(false);
   const attachCommandOutput = useStableCallback((output: HTMLDivElement | null) => {
     if (!output || !revealOutputOnMount.current) return;
-    // Let LegendList lay out the expanded row and settle its disclosure anchor.
-    const frame = requestAnimationFrame(() => {
+    const list = ctx.listRef.current;
+    const viewport = list?.getScrollableNode();
+    if (!list || !(viewport instanceof HTMLElement) || !viewport.contains(output)) return;
+
+    const input = new AbortController();
+    const observer = new MutationObserver(() => schedule());
+    let frame: number | undefined;
+    const cleanup = () => {
+      input.abort();
+      observer.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+    const cancelReveal = () => {
       revealOutputOnMount.current = false;
-      const list = ctx.listRef.current;
-      const viewport = list?.getScrollableNode();
-      if (!list || !(viewport instanceof HTMLElement) || !viewport.contains(output)) return;
-      const composer = viewport
-        .closest("[data-chat-canvas]")
-        ?.querySelector("[data-chat-composer-overlay]");
-      const bottom = Math.min(
-        viewport.getBoundingClientRect().bottom,
-        composer?.getBoundingClientRect().top ?? Infinity,
-      );
-      // Allow for a truncation notice above the first output line, even while output is pending.
-      const lineHeight = Number.parseFloat(getComputedStyle(output).lineHeight);
-      const offset = Math.ceil(output.getBoundingClientRect().top + 2 * lineHeight - bottom);
-      if (offset > 0)
-        void list.scrollToOffset({ offset: viewport.scrollTop + offset, animated: false });
-    });
-    return () => cancelAnimationFrame(frame);
+      cleanup();
+    };
+    const schedule = () => {
+      if (frame !== undefined) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        const line = firstVisibleCommandOutputLine(output);
+        if (!line) return;
+        revealOutputOnMount.current = false;
+        observer.disconnect();
+        const composer = viewport
+          .closest("[data-chat-canvas]")
+          ?.querySelector("[data-chat-composer-overlay]");
+        const bottom = Math.min(
+          viewport.getBoundingClientRect().bottom,
+          composer?.getBoundingClientRect().top ?? Infinity,
+        );
+        const delta = Math.ceil(line.bottom - bottom);
+        if (delta <= 0) {
+          cleanup();
+          return;
+        }
+        const start = viewport.scrollTop;
+        void list
+          .scrollToOffset({
+            // LegendList can read this after the user has already moved the viewport.
+            get offset() {
+              const current = viewport.scrollTop;
+              return !input.signal.aborted && current === start ? current + delta : current;
+            },
+            animated: false,
+          })
+          .then(cleanup, cleanup);
+      });
+    };
+    const options = { capture: true, passive: true, signal: input.signal };
+    viewport.addEventListener("wheel", cancelReveal, options);
+    viewport.addEventListener("touchmove", cancelReveal, options);
+    viewport.addEventListener("pointerdown", cancelReveal, options);
+    viewport.addEventListener(
+      "keydown",
+      (event) => {
+        if (
+          ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)
+        ) {
+          cancelReveal();
+        }
+      },
+      options,
+    );
+    observer.observe(output, { childList: true, characterData: true, subtree: true });
+    schedule();
+    return cleanup;
   });
   const syncLayout = useSyncLayout();
   const toggleExpanded = () => {

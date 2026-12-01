@@ -87,17 +87,19 @@ export function CommandOutputPanel(props: {
           <T>Earlier output not shown</T>
         </div>
       ) : null}
-      {spans.map((span, index) =>
-        span.style === null ? (
-          span.text
-        ) : (
-          // Spans never reorder and are rebuilt on each update.
-          // oxlint-disable-next-line react/no-array-index-key
-          <span key={index} style={span.style}>
-            {span.text}
-          </span>
-        ),
-      )}
+      <span data-command-output-text>
+        {spans.map((span, index) =>
+          span.style === null ? (
+            span.text
+          ) : (
+            // Spans never reorder and are rebuilt on each update.
+            // oxlint-disable-next-line react/no-array-index-key
+            <span key={index} style={span.style}>
+              {span.text}
+            </span>
+          ),
+        )}
+      </span>
     </div>
   );
 }
