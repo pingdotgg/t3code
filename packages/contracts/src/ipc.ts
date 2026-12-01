@@ -15,6 +15,12 @@ import { AdvertisedEndpoint } from "./remoteAccess.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import { type ClientSettings, type QuitConfirmationMode, SnapShotShortcut } from "./settings.ts";
 import type { EditorId } from "./editor.ts";
+import type {
+  ConfigureExternalFileApp,
+  ExternalFileAppResult,
+  ExternalFileApps,
+  OpenExternalFileApp,
+} from "./externalFileApps.ts";
 import { KeybindingShortcut, type PreviewForwardedShortcut } from "./keybindings.ts";
 
 import type {
@@ -1159,6 +1165,11 @@ export interface DesktopBridge {
   getLocalEnvironmentBearerToken: () => Promise<string>;
   getClientSettings: () => Promise<ClientSettings | null>;
   setClientSettings: (settings: ClientSettings) => Promise<void>;
+  getExternalFileApps?: () => Promise<ExternalFileApps>;
+  configureExternalFileApp?: (
+    request: ConfigureExternalFileApp,
+  ) => Promise<ExternalFileApps | null>;
+  openExternalFileApp?: (request: OpenExternalFileApp) => Promise<ExternalFileAppResult>;
   getConnectionCatalog: () => Promise<string | null>;
   setConnectionCatalog: (catalog: string, sshTunnelClaim?: string) => Promise<boolean>;
   discoverSshHosts: () => Promise<readonly DesktopDiscoveredSshHost[]>;

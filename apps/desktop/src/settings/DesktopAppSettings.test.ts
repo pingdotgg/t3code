@@ -223,6 +223,7 @@ describe("DesktopSettings", () => {
         );
 
         assert.deepEqual(yield* settings.load, {
+          externalFileApps: { fileManager: null, byExtension: {} },
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
           mainWindowBounds: { x: 120, y: 80, width: 1280, height: 900 },
@@ -376,6 +377,7 @@ describe("DesktopSettings", () => {
         });
 
         assert.deepEqual(yield* settings.load, {
+          externalFileApps: { fileManager: null, byExtension: {} },
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
           mainWindowBounds: null,
@@ -405,6 +407,7 @@ describe("DesktopSettings", () => {
         });
 
         assert.deepEqual(yield* settings.load, {
+          externalFileApps: { fileManager: null, byExtension: {} },
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
           mainWindowBounds: null,
@@ -494,6 +497,47 @@ describe("DesktopSettings", () => {
         const loaded = yield* settings.load;
         assert.equal(loaded.wslBackendEnabled, true);
         assert.equal(loaded.wslDistro, "Ubuntu-22.04");
+      }),
+    ),
+  );
+
+  it.effect("persists and resets external file app preferences", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        const setFm = yield* settings.setExternalFileApp(
+          null,
+          "C:\\Program Files\\Files\\Files.exe",
+        );
+        assert.isTrue(setFm.changed);
+        assert.equal(
+          setFm.settings.externalFileApps.fileManager,
+          "C:\\Program Files\\Files\\Files.exe",
+        );
+
+        const setPdf = yield* settings.setExternalFileApp(
+          ".pdf",
+          "C:\\Program Files\\Adobe\\Acrobat\\Acrobat.exe",
+        );
+        assert.isTrue(setPdf.changed);
+        assert.deepEqual(setPdf.settings.externalFileApps.byExtension, {
+          ".pdf": "C:\\Program Files\\Adobe\\Acrobat\\Acrobat.exe",
+        });
+
+        const reloaded = yield* settings.load;
+        assert.deepEqual(reloaded.externalFileApps, {
+          fileManager: "C:\\Program Files\\Files\\Files.exe",
+          byExtension: {
+            ".pdf": "C:\\Program Files\\Adobe\\Acrobat\\Acrobat.exe",
+          },
+        });
+
+        const clearedPdf = yield* settings.setExternalFileApp(".pdf", null);
+        assert.isTrue(clearedPdf.changed);
+        assert.deepEqual(clearedPdf.settings.externalFileApps, {
+          fileManager: "C:\\Program Files\\Files\\Files.exe",
+          byExtension: {},
+        });
       }),
     ),
   );

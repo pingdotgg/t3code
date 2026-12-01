@@ -13287,5 +13287,19 @@
   "5fa1bf9356566f49": "Ouvrez le chat d’où provient cette capture, puis réessayez.",
   "fe58cbefbe807434": "Réessayez ou supprimez les téléversements de fichiers échoués avant de mettre ce prompt de côté",
   "987dc6b9898eff50": "Exécution du workflow",
-  "cc33fdbe7deb587e": "Sélectionnez d’abord une exécution"
+  "cc33fdbe7deb587e": "Sélectionnez d’abord une exécution",
+  "5fa9a9ca53f8d5d7": "Open location in {app}",
+  "4c9d7486ad8e80f6": "Open externally",
+  "a17b5fbbc66eb853": "Could not save the application choice",
+  "3c2caade7485fba2": "Change app",
+  "af7d45adf7bc720c": "Choose app",
+  "ebae9ea485f2a213": "Reset file manager",
+  "cc26011e62cad0b0": "Remove app for {extension}",
+  "14e05b70329216d2": "External file apps",
+  "289e73adb5581971": "File manager",
+  "70bf97e90a4ef87b": "Default app by extension",
+  "9b356b4c2017e6c8": "File extension",
+  "b24d34930028d16e": "Use the system file manager to show file locations.",
+  "67a56e62a9109eb6": "Choose which app opens a local file when you open it outside T3 Code.",
+  "c5e4f1b27b69fb44": "Choose app"
 }

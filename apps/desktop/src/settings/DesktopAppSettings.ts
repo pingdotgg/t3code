@@ -1,6 +1,8 @@
 import {
   DesktopServerExposureModeSchema,
   DesktopUpdateChannelSchema,
+  EMPTY_EXTERNAL_FILE_APPS,
+  ExternalFileApps,
   type DesktopServerExposureMode,
   type DesktopUpdateChannel,
 } from "@t3tools/contracts";
@@ -28,6 +30,7 @@ import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { isValidDistroName } from "../wsl/wslPathParsing.ts";
 
 export interface DesktopSettings {
+  readonly externalFileApps: ExternalFileApps;
   readonly localEnvironmentEnabled: boolean;
   readonly linuxPasswordStore: LinuxPasswordStorePreference;
   readonly mainWindowBounds: DesktopWindowBounds | null;
@@ -69,6 +72,7 @@ export const DEFAULT_MAIN_WINDOW_SIZE = {
 } as const;
 
 export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
+  externalFileApps: EMPTY_EXTERNAL_FILE_APPS,
   localEnvironmentEnabled: true,
   linuxPasswordStore: DEFAULT_LINUX_PASSWORD_STORE,
   mainWindowBounds: null,
@@ -96,6 +100,7 @@ const optionalReadableKey = <S extends Schema.Top>(schema: S) =>
   Schema.optionalKey(schema.pipe(Schema.catchDecoding(() => Effect.succeedNone)));
 
 const DesktopSettingsDocument = Schema.Struct({
+  externalFileApps: optionalReadableKey(ExternalFileApps),
   localEnvironmentEnabled: optionalReadableKey(Schema.Boolean),
   linuxPasswordStore: optionalReadableKey(Schema.Unknown),
   mainWindowBounds: optionalReadableKey(Schema.NullOr(DesktopWindowBoundsDocument)),
@@ -153,6 +158,10 @@ export class DesktopAppSettings extends Context.Service<
   {
     readonly load: Effect.Effect<DesktopSettings>;
     readonly get: Effect.Effect<DesktopSettings>;
+    readonly setExternalFileApp: (
+      extension: string | null,
+      application: string | null,
+    ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
     readonly setLocalEnvironmentEnabled: (
       enabled: boolean,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
@@ -225,6 +234,7 @@ function normalizeDesktopSettingsDocument(
     (parsed.wslBackendEnabled === undefined && parsed.wslMode === "wsl");
 
   return {
+    externalFileApps: parsed.externalFileApps ?? EMPTY_EXTERNAL_FILE_APPS,
     localEnvironmentEnabled: parsed.localEnvironmentEnabled !== false,
     linuxPasswordStore: normalizeLinuxPasswordStorePreference(parsed.linuxPasswordStore),
     mainWindowBounds,
@@ -248,6 +258,13 @@ function toDesktopSettingsDocument(
   defaults: DesktopSettings,
 ): DesktopSettingsDocument {
   const document: Mutable<DesktopSettingsDocument> = {};
+
+  if (
+    settings.externalFileApps.fileManager !== null ||
+    Object.keys(settings.externalFileApps.byExtension).length > 0
+  ) {
+    document.externalFileApps = settings.externalFileApps;
+  }
 
   if (settings.localEnvironmentEnabled !== defaults.localEnvironmentEnabled) {
     document.localEnvironmentEnabled = settings.localEnvironmentEnabled;
@@ -481,6 +498,24 @@ const writeSettings = Effect.fn("desktop.settings.writeSettings")(function* (inp
   }).pipe(Effect.ensuring(input.fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)));
 });
 
+function setExternalFileApp(
+  settings: DesktopSettings,
+  extension: string | null,
+  application: string | null,
+): DesktopSettings {
+  const { fileManager, byExtension } = settings.externalFileApps;
+  if (extension === null) {
+    return fileManager === application
+      ? settings
+      : { ...settings, externalFileApps: { fileManager: application, byExtension } };
+  }
+  if ((byExtension[extension] ?? null) === application) return settings;
+  const next = { ...byExtension };
+  if (application === null) delete next[extension];
+  else next[extension] = application;
+  return { ...settings, externalFileApps: { fileManager, byExtension: next } };
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -530,6 +565,12 @@ export const make = Effect.gen(function* () {
 
   return DesktopAppSettings.of({
     get: SynchronizedRef.get(settingsRef),
+    setExternalFileApp: Effect.fn("DesktopAppSettings.setExternalFileApp")(
+      function* (extension, application) {
+        yield* Effect.annotateCurrentSpan({ extension: extension ?? "fileManager" });
+        return yield* persist((settings) => setExternalFileApp(settings, extension, application));
+      },
+    ),
     load: Effect.gen(function* () {
       const settings = yield* readSettings(
         fileSystem,
@@ -629,6 +670,11 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
 
       return DesktopAppSettings.of({
         get: SynchronizedRef.get(settingsRef),
+        setExternalFileApp: Effect.fn("DesktopAppSettings.setExternalFileApp")(
+          function (extension, application) {
+            return update((settings) => setExternalFileApp(settings, extension, application));
+          },
+        ),
         load: SynchronizedRef.get(settingsRef),
         setMainWindowBounds: Effect.fn("DesktopAppSettings.setMainWindowBounds")(
           function (bounds, isMaximized) {

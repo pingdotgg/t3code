@@ -13282,5 +13282,19 @@
   "5fa1bf9356566f49": "Abre el chat del que procede esta captura e inténtalo de nuevo.",
   "fe58cbefbe807434": "Reintenta o elimina las cargas de archivos fallidas antes de guardar este prompt",
   "987dc6b9898eff50": "Ejecución del flujo de trabajo",
-  "cc33fdbe7deb587e": "Selecciona primero una ejecución"
+  "cc33fdbe7deb587e": "Selecciona primero una ejecución",
+  "5fa9a9ca53f8d5d7": "Abrir ubicación en {app}",
+  "4c9d7486ad8e80f6": "Abrir externamente",
+  "a17b5fbbc66eb853": "No se pudo guardar la aplicación elegida",
+  "3c2caade7485fba2": "Cambiar aplicación",
+  "af7d45adf7bc720c": "Elegir aplicación",
+  "ebae9ea485f2a213": "Restablecer el gestor de archivos",
+  "cc26011e62cad0b0": "Quitar la aplicación para {extension}",
+  "14e05b70329216d2": "Aplicaciones externas para archivos",
+  "289e73adb5581971": "Gestor de archivos",
+  "70bf97e90a4ef87b": "Aplicación predeterminada por extensión",
+  "9b356b4c2017e6c8": "Extensión del archivo",
+  "b24d34930028d16e": "Usa el gestor de archivos del sistema para mostrar la ubicación de los archivos.",
+  "67a56e62a9109eb6": "Elige la aplicación al abrir un archivo local fuera de T3 Code.",
+  "c5e4f1b27b69fb44": "Elegir aplicación"
 }

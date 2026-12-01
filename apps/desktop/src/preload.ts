@@ -166,6 +166,11 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   getClientSettings: () => ipcRenderer.invoke(IpcChannels.GET_CLIENT_SETTINGS_CHANNEL),
   setClientSettings: (settings) =>
     ipcRenderer.invoke(IpcChannels.SET_CLIENT_SETTINGS_CHANNEL, settings),
+  getExternalFileApps: () => ipcRenderer.invoke(IpcChannels.GET_EXTERNAL_FILE_APPS_CHANNEL),
+  configureExternalFileApp: (request) =>
+    ipcRenderer.invoke(IpcChannels.CONFIGURE_EXTERNAL_FILE_APP_CHANNEL, request),
+  openExternalFileApp: (request) =>
+    ipcRenderer.invoke(IpcChannels.OPEN_EXTERNAL_FILE_APP_CHANNEL, request),
   requestSnapShotPermissions: (includeAccessibility) =>
     ipcRenderer.invoke(IpcChannels.REQUEST_SNAP_SHOT_PERMISSIONS_CHANNEL, includeAccessibility),
   getSnapShotState: () => ipcRenderer.invoke(IpcChannels.GET_SNAP_SHOT_STATE_CHANNEL),

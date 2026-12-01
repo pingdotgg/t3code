@@ -3,6 +3,7 @@ import {
   AuthOrchestrationOperateScope,
   buildRemoteOpenUrl,
   EditorId,
+  externalFileAppExtensionForPath,
   type EnvironmentId,
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
@@ -39,6 +40,7 @@ import {
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { type EditorIconOption, editorIconOptions } from "../editorIcons";
 import { announce } from "~/lib/announce";
+import { externalFileAppName, useExternalFileApps } from "~/externalFileApps";
 import { cn } from "~/lib/utils";
 import { shellEnvironment } from "~/state/shell";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -51,6 +53,7 @@ import {
 } from "./threadDetailsPanelStyles";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useComposerMenuState } from "./useComposerMenuState";
+import { toastManager } from "../ui/toast";
 
 type OpenInOption = EditorIconOption & { label: string };
 
@@ -103,6 +106,17 @@ export const OpenInPicker = memo(function OpenInPicker({
   const openInEditorMutation = useAtomCommand(shellEnvironment.openInEditor, "open in editor");
   const remote = useRemoteOpenState(environmentId);
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const externalApps = useExternalFileApps(environmentId);
+  const customFileManager = externalApps.apps.fileManager;
+  const customFileApp =
+    openInCwdIsFile && openInCwd
+      ? externalApps.apps.byExtension[externalFileAppExtensionForPath(openInCwd)]
+      : undefined;
+  const canOpenFileExternally =
+    openInCwdIsFile &&
+    remote.mode === "local-exec" &&
+    canOperateHost &&
+    (customFileApp !== undefined || availableEditors.includes("file-manager"));
   const isHostEditorDenied = remote.mode === "local-exec" && !canOperateHost;
   const canOpenEditor = remote.mode !== "remote-unavailable" && !isHostEditorDenied;
   const [menuOpen, setMenuOpen] = useComposerMenuState(isHostEditorDenied);
@@ -137,6 +151,17 @@ export const OpenInPicker = memo(function OpenInPicker({
       return true;
     }
     if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
+    if (editor === "file-manager") {
+      const externalResult = await externalApps.open({ path: openInCwd, action: "reveal" });
+      if (externalResult === "opened") {
+        setPreferredEditor(editor);
+        return true;
+      }
+      if (externalResult === "failed") {
+        toastManager.add({ type: "error", title: gt("Unable to reveal file") });
+        return false;
+      }
+    }
     const result = openInEditorMutation({
       environmentId,
       input: {
@@ -149,13 +174,32 @@ export const OpenInPicker = memo(function OpenInPicker({
     return (await result)._tag === "Success";
   };
 
+  const openFileExternally = async () => {
+    if (!openInCwd || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
+    const externalResult = await externalApps.open({ path: openInCwd, action: "open" });
+    if (externalResult === "opened") return;
+    if (externalResult === "failed") {
+      toastManager.add({ type: "error", title: gt("Could not open file") });
+      return;
+    }
+    await openInEditorMutation({
+      environmentId,
+      input: { cwd: openInCwd, editor: "file-manager" },
+    });
+  };
+
   const openFavoriteEditorShortcutLabel = shortcutLabelForCommand(
     keybindings,
     "editor.openFavorite",
   );
 
   const backgroundThread = use(BackgroundThreadContext);
-  const options = resolveOpenInOptions(navigator.platform, effectiveEditors, messages);
+  const options = resolveOpenInOptions(navigator.platform, effectiveEditors, messages).map(
+    (option) =>
+      option.value === "file-manager" && customFileManager
+        ? { ...option, label: externalFileAppName(customFileManager) }
+        : option,
+  );
   const primaryOption = options.find(({ value }) => value === preferredEditor) ?? null;
   const primaryLabel = isPanel
     ? primaryOption
@@ -182,6 +226,16 @@ export const OpenInPicker = memo(function OpenInPicker({
         </MenuItem>
       ) : (
         <>
+          {canOpenFileExternally && (
+            <MenuItem onClick={() => void openFileExternally()}>
+              <SquareArrowOutUpRightIcon aria-hidden="true" />
+              <MenuItemLabel>
+                {customFileApp
+                  ? gt("Open in {app}", { app: externalFileAppName(customFileApp) })
+                  : gt("Open externally")}
+              </MenuItemLabel>
+            </MenuItem>
+          )}
           {options.length === 0 && (
             <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
               <T>No installed editors found</T>
@@ -273,7 +327,8 @@ export const OpenInPicker = memo(function OpenInPicker({
       {...(enableShortcut && !backgroundThread ? { [OPEN_FAVORITE_EDITOR_ATTRIBUTE]: "" } : {})}
       onClick={() => {
         if (!preferredEditor) return;
-        const label = editorLabelForPlatform(preferredEditor, navigator.platform);
+        const label =
+          primaryOption?.label ?? editorLabelForPlatform(preferredEditor, navigator.platform);
         void openInEditor(preferredEditor).then((opened) => {
           if (opened) announce(gt("Opened in {editor}", { editor: label }));
         });

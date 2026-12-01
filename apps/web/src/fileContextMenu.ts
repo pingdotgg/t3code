@@ -2,6 +2,7 @@ import {
   AuthOrchestrationOperateScope,
   buildRemoteOpenUrl,
   EDITORS,
+  externalFileAppExtensionForPath,
   type ContextMenuItem,
   type EditorId,
   type EnvironmentId,
@@ -9,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 
 import { contextMenuSourceOf } from "./contextMenuSource";
+import { externalFileAppName, useExternalFileApps } from "./externalFileApps";
 import { resolveDiffPathForWorkspace } from "./diffFileActions";
 import {
   revealInFileExplorerLabelForKind,
@@ -73,6 +75,7 @@ export interface FileContextMenuCapabilities {
 
 function buildFileContextMenuItems(input: {
   readonly hasAbsolutePath: boolean;
+  readonly externalAppLabel: string | undefined;
   readonly capabilities: FileContextMenuCapabilities;
   readonly editorIcons: ReadonlyMap<EditorId, string>;
   readonly resolve: MessageResolver;
@@ -82,7 +85,8 @@ function buildFileContextMenuItems(input: {
   if (input.capabilities.canOpenDefault) {
     items.push({
       id: "open",
-      label: input.resolve(msg("Open", { $context: "verb, opens a file" })),
+      label:
+        input.externalAppLabel ?? input.resolve(msg("Open", { $context: "verb, opens a file" })),
       icon: "pencil",
     });
   }
@@ -115,6 +119,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const resolve = useMessages();
+  const externalApps = useExternalFileApps(environmentId);
 
   const remoteOpen = useRemoteOpenResolution(environmentId);
   const remoteCapableEditors = useRemoteCapableEditors();
@@ -131,10 +136,15 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
       : [];
   const capabilities: FileContextMenuCapabilities = {
     // WSL can reveal in Windows Explorer despite reporting Linux; use server wording.
-    revealLabel:
-      isLocalExec &&
-      serverConfig?.shellRevealInFileManager === true &&
-      serverConfig.availableEditors.includes("file-manager")
+    revealLabel: externalApps.apps.fileManager
+      ? resolve(
+          msg("Open location in {app}", {
+            app: externalFileAppName(externalApps.apps.fileManager),
+          }),
+        )
+      : isLocalExec &&
+          serverConfig?.shellRevealInFileManager === true &&
+          serverConfig.availableEditors.includes("file-manager")
         ? serverConfig.shellRevealInFileManagerKind === undefined
           ? revealInFileExplorerLabelForOs(serverConfig.environment.platform.os, resolve)
           : revealInFileExplorerLabelForKind(serverConfig.shellRevealInFileManagerKind, resolve)
@@ -183,11 +193,19 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
       return;
     }
 
-    const result = await openInEditor({
-      environmentId,
-      input: { cwd: absolutePath, editor, ...(reveal ? { reveal: true } : {}) },
-    });
-    if (result._tag !== "Failure") return;
+    const externalResult =
+      reveal || (action === "open" && target.isDirectory !== true)
+        ? await externalApps.open({ path: absolutePath, action: reveal ? "reveal" : "open" })
+        : "unconfigured";
+    if (externalResult === "opened") return;
+    const result =
+      externalResult === "failed"
+        ? null
+        : await openInEditor({
+            environmentId,
+            input: { cwd: absolutePath, editor, ...(reveal ? { reveal: true } : {}) },
+          });
+    if (result !== null && result._tag !== "Failure") return;
     toastManager.add({
       type: "error",
       title:
@@ -200,18 +218,28 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     });
   };
 
+  const buildItems = (target: FileContextMenuTarget) => {
+    const app = target.isDirectory
+      ? undefined
+      : externalApps.apps.byExtension[externalFileAppExtensionForPath(target.filePath)];
+    return buildFileContextMenuItems({
+      hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
+      externalAppLabel: app
+        ? resolve(msg("Open in {app}", { app: externalFileAppName(app) }))
+        : undefined,
+      capabilities,
+      editorIcons,
+      resolve,
+    });
+  };
+
   const show = async (
     target: FileContextMenuTarget,
     position?: { x: number; y: number },
     source?: ContextMenuSource,
   ): Promise<void> => {
     const api = readLocalApi();
-    const items = buildFileContextMenuItems({
-      hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
-      capabilities,
-      editorIcons,
-      resolve,
-    });
+    const items = buildItems(target);
     if (items.length === 0 || api === undefined) return;
     const clicked = await api.contextMenu.show(items, position, source);
     if (clicked === null) return;
@@ -219,13 +247,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   };
 
   return {
-    buildItems: (target: FileContextMenuTarget) =>
-      buildFileContextMenuItems({
-        hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
-        capabilities,
-        editorIcons,
-        resolve,
-      }),
+    buildItems,
     capabilities,
     activate,
     show,

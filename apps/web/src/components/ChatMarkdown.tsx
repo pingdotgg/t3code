@@ -22,9 +22,11 @@ import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
+  externalFileAppExtensionForPath,
   SOURCE_CONTROL_MEDIA_ASSET,
 } from "@t3tools/contracts";
 import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
+import { externalFileAppName, useExternalFileApps } from "../externalFileApps";
 import { useAtomValue } from "@effect/atom-react";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
@@ -660,6 +662,7 @@ function useChatMarkdownState(
   });
   const pullRequestLinking = usePullRequestLinking(threadRef?.environmentId);
   const environmentId = threadRef?.environmentId ?? explicitEnvironmentId ?? null;
+  const externalApps = useExternalFileApps(environmentId);
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
@@ -738,8 +741,9 @@ function useChatMarkdownState(
   };
   const { pullRequestsEnabled, issuesEnabled, availableEditors, revealInFileManager, isMacOS } =
     useAtomValue(markdownServerConfigFieldsAtom(environmentId));
-  const revealInFileManagerLabel =
-    revealInFileManager === undefined
+  const revealInFileManagerLabel = externalApps.apps.fileManager
+    ? gt("Open location in {app}", { app: externalFileAppName(externalApps.apps.fileManager) })
+    : revealInFileManager === undefined
       ? undefined
       : revealInFileManager === "finder" ||
           revealInFileManager === "file-explorer" ||
@@ -761,7 +765,7 @@ function useChatMarkdownState(
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, {
     reportFailure: false,
   });
-  const revealFileInFileManager = (filePath: string) => {
+  const revealFileInFileManager = async (filePath: string) => {
     if (environmentId === null) {
       return Promise.resolve(
         AsyncResult.failure<void, PreferredEditorEnvironmentRequiredError>(
@@ -775,6 +779,11 @@ function useChatMarkdownState(
           Cause.fail(new Error(gt("This connection cannot reveal files on this environment."))),
         ),
       );
+    }
+    const externalResult = await externalApps.open({ path: filePath, action: "reveal" });
+    if (externalResult === "opened") return AsyncResult.success(undefined);
+    if (externalResult === "failed") {
+      return AsyncResult.failure(Cause.fail(new Error(gt("Unable to reveal file"))));
     }
     return openInEditor({
       environmentId,
@@ -1020,6 +1029,10 @@ function useChatMarkdownState(
         findWorkspaceMatch: () => findWorkspaceFileMatch(fileLinkMeta),
       });
     const isAppBundle = isMacOS && fileLinkMeta.filePath.endsWith(".app");
+    const externalApp =
+      isAppBundle || fileLinkMeta.line !== undefined
+        ? undefined
+        : externalApps.apps.byExtension[externalFileAppExtensionForPath(fileLinkMeta.filePath)];
     const canOpenApp =
       environmentId !== null &&
       isAppBundle &&
@@ -1069,10 +1082,20 @@ function useChatMarkdownState(
                   input: { cwd: (await resolveHostPath()).absolutePath, editor: "file-manager" },
                 })
             : canUseShellActions
-              ? async () =>
-                  openInPreferredEditor(
-                    markdownFileEditorTarget(fileLinkMeta, await resolveHostPath()),
-                  )
+              ? async () => {
+                  const target = await resolveHostPath();
+                  if (externalApp) {
+                    const result = await externalApps.open({
+                      path: target.absolutePath,
+                      action: "open",
+                    });
+                    if (result === "opened") return AsyncResult.success(undefined);
+                    if (result === "failed") {
+                      return AsyncResult.failure(Cause.fail(new Error(gt("Could not open file"))));
+                    }
+                  }
+                  return openInPreferredEditor(markdownFileEditorTarget(fileLinkMeta, target));
+                }
               : undefined
         }
         resolveDragPath={async () =>
@@ -1087,7 +1110,13 @@ function useChatMarkdownState(
             ? () => openMarkdownMedia(mediaPath, fileLinkMeta.filePath)
             : undefined
         }
-        openInEditorMenuLabel={canOpenApp ? gt("Open app") : preferredEditorMenuLabel}
+        openInEditorMenuLabel={
+          canOpenApp
+            ? gt("Open app")
+            : externalApp
+              ? gt("Open in {app}", { app: externalFileAppName(externalApp) })
+              : preferredEditorMenuLabel
+        }
         onReveal={
           canUseShellActions && revealInFileManagerLabel !== undefined
             ? async () => revealFileInFileManager((await resolveHostPath()).absolutePath)
