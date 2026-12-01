@@ -24,7 +24,9 @@ import {
 } from "@t3tools/source-control-core/server/IssueTracker";
 
 import {
+  hasBrokenFrontMatter,
   isNoteFileName,
+  isStrayFileName,
   newNoteKey,
   parseNoteFile,
   rewriteNote,
@@ -71,6 +73,8 @@ const NOTE_STATES: ReadonlyArray<{ readonly value: NoteStateValue; readonly stat
 
 const ATTACHMENTS_FOLDER = "attachments";
 const MAX_KEY_ATTEMPTS = 8;
+/** Far above any note a person writes; a bigger `.md` is a log or a dump that would sit in memory. */
+const MAX_NOTE_BYTES = 1024 * 1024;
 /** In UTF-8 bytes: leaves room under the 255-byte file name limit for a de-duplicating suffix. */
 const MAX_ATTACHMENT_NAME_BYTES = 200;
 
@@ -133,6 +137,14 @@ const fail = (
   });
 
 const isNotFound = (error: PlatformError.PlatformError) => error.reason._tag === "NotFound";
+
+const sameFile = (a: FileSystem.File.Info, b: FileSystem.File.Info) =>
+  a.type === b.type &&
+  a.dev === b.dev &&
+  Option.getOrUndefined(a.ino) === Option.getOrUndefined(b.ino) &&
+  Number(a.size) === Number(b.size) &&
+  Option.getOrUndefined(Option.map(a.mtime, (date) => date.getTime())) ===
+    Option.getOrUndefined(Option.map(b.mtime, (date) => date.getTime()));
 
 const notFound = (operation: string) =>
   fail(operation, "not-found", "There is no note by that key.");
@@ -209,7 +221,22 @@ export const make = Effect.fn("NotesIssueTracker.make")(function* (
   const parsed = new Map<string, CachedNote>();
   const warned = new Map<string, string>();
 
-  const directory = options.directory.pipe(Effect.map((folder) => path.resolve(folder)));
+  // A relative setting would resolve against the server's working directory, which nobody chose.
+  const folderFor = (operation: string) =>
+    options.directory.pipe(
+      Effect.flatMap((folder) => {
+        const resolved = path.resolve(folder);
+        return path.isAbsolute(folder) && path.dirname(resolved) !== resolved
+          ? Effect.succeed(resolved)
+          : Effect.fail(
+              fail(
+                operation,
+                "failed",
+                "The notes folder setting must be an absolute path that is not a filesystem root.",
+              ),
+            );
+      }),
+    );
   const notePath = (folder: string, key: string) => path.join(folder, `${key}.md`);
   const attachmentsPath = (folder: string, key: string) =>
     path.join(folder, ATTACHMENTS_FOLDER, key);
@@ -223,10 +250,50 @@ export const make = Effect.fn("NotesIssueTracker.make")(function* (
   const requireKey = (operation: string, key: string) =>
     isNoteKey(key) ? Effect.succeed(key) : Effect.fail(notFound(operation));
 
+  /**
+   * The folder resolved, or null when a link inside the notes folder leads out of it (a synced
+   * folder can carry links to anywhere on the machine).
+   */
+  const realSubfolder = Effect.fnUntraced(function* (
+    root: string,
+    ...segments: ReadonlyArray<string>
+  ) {
+    const [realRoot, real] = yield* Effect.all([
+      fs.realPath(root),
+      fs.realPath(path.join(root, ...segments)),
+    ]);
+    return real === path.join(realRoot, ...segments) ? real : null;
+  });
+
+  /** Null when no regular file is there. Never follows a link, and never reads an oversized file. */
+  const readNoteText = Effect.fnUntraced(function* (operation: string, file: string) {
+    const before = yield* fs.lstat(file).pipe(
+      Effect.catchIf(isNotFound, () => Effect.succeed(null)),
+      failedOn(operation),
+    );
+    if (before === null) return null;
+    if (before.type === "SymbolicLink") {
+      return yield* fail(operation, "failed", "The note is a link, and notes do not follow links.");
+    }
+    if (before.type !== "File") return null;
+    if (Number(before.size) > MAX_NOTE_BYTES) {
+      return yield* fail(operation, "failed", "The note file is over 1 MiB, so it is not read.");
+    }
+    const text = yield* fs.readFileString(file).pipe(failedOn(operation));
+    // The read follows a link swapped in after the first check; this catches the swap.
+    const after = yield* fs.lstat(file).pipe(failedOn(operation));
+    if (!sameFile(before, after)) {
+      return yield* fail(operation, "failed", "The note changed while it was being read.");
+    }
+    return { text, info: before };
+  });
+
   const toNote = Effect.fnUntraced(function* (file: string, key: string, note: CachedNote) {
     const { fields } = note.doc;
     const createdAt = isoOr(fields.created, isoOfMillis(note.mtimeMs));
-    const updatedAt = isoOr(fields.updated, createdAt);
+    const stamped = isoOr(fields.updated, createdAt);
+    // An editor or an agent changes the file without touching its front matter.
+    const updatedAt = Date.parse(stamped) >= note.mtimeMs ? stamped : isoOfMillis(note.mtimeMs);
     const known = NOTE_STATES.find((entry) => entry.value === fields.state) ?? NOTE_STATES[0]!;
     const repository = fields.repository?.trim();
     const labels = [
@@ -241,7 +308,7 @@ export const make = Effect.fn("NotesIssueTracker.make")(function* (
       state: known.state,
       createdAt,
       updatedAt,
-      closedAt: known.state.category === "closed" ? updatedAt : null,
+      closedAt: known.state.category === "closed" ? stamped : null,
       assignees: [],
       labels: labels.map((name) => ({ name, color: null })),
       commentCount: 0,
@@ -250,19 +317,25 @@ export const make = Effect.fn("NotesIssueTracker.make")(function* (
     return { summary, body: note.doc.body } satisfies ListedNote;
   });
 
-  /** Null when the entry is not a readable note file, so one bad file never fails a listing. */
-  const readCached = Effect.fnUntraced(function* (file: string, key: string) {
-    const info = yield* fs.stat(file);
-    if (info.type !== "File") return null;
-    const modified = Option.getOrElse(info.mtime, () => new Date(0));
-    const mtimeMs = modified.getTime();
-    const size = Number(info.size);
+  /** Null when no regular note file is there. */
+  const readCached = Effect.fnUntraced(function* (operation: string, file: string, key: string) {
+    const info = yield* fs.lstat(file).pipe(
+      Effect.catchIf(isNotFound, () => Effect.succeed(null)),
+      failedOn(operation),
+    );
+    if (info === null) return null;
     const cached = parsed.get(file);
-    if (cached !== undefined && cached.mtimeMs === mtimeMs && cached.size === size) return cached;
+    if (cached !== undefined && info.type === "File") {
+      const mtimeMs = Option.getOrElse(info.mtime, () => new Date(0)).getTime();
+      if (cached.mtimeMs === mtimeMs && cached.size === Number(info.size)) return cached;
+    }
+    const read = yield* readNoteText(operation, file);
+    if (read === null) return null;
+    const modified = Option.getOrElse(read.info.mtime, () => new Date(0));
     const note: CachedNote = {
-      mtimeMs,
-      size,
-      doc: parseNoteFile(yield* fs.readFileString(file), { key, modified }),
+      mtimeMs: modified.getTime(),
+      size: Number(read.info.size),
+      doc: parseNoteFile(read.text, { key, modified }),
     };
     parsed.set(file, note);
     return note;
@@ -271,9 +344,10 @@ export const make = Effect.fn("NotesIssueTracker.make")(function* (
   const readListed = Effect.fnUntraced(function* (folder: string, name: string) {
     const key = name.slice(0, -".md".length);
     const file = path.join(folder, name);
-    const note = yield* readCached(file, key).pipe(
+    // One bad file is skipped with a warning and never fails the listing.
+    const note = yield* readCached("listIssues", file, key).pipe(
       Effect.catch((cause) => {
-        const signature = cause.message;
+        const signature = cause.detail;
         if (warned.get(file) === signature) return Effect.succeed(null);
         warned.set(file, signature);
         return Effect.logWarning("Skipping a note that could not be read", {
@@ -288,7 +362,7 @@ export const make = Effect.fn("NotesIssueTracker.make")(function* (
   });
 
   const readFolder = Effect.fn("NotesIssueTracker.readFolder")(function* (operation: string) {
-    const folder = yield* directory;
+    const folder = yield* folderFor(operation);
     const names = yield* fs.readDirectory(folder).pipe(
       Effect.catchIf(isNotFound, () => Effect.succeed<ReadonlyArray<string>>([])),
       failedOn(operation),
@@ -311,11 +385,8 @@ export const make = Effect.fn("NotesIssueTracker.make")(function* (
     rawKey: string,
   ) {
     const key = yield* requireKey(operation, rawKey);
-    const file = notePath(yield* directory, key);
-    const note = yield* readCached(file, key).pipe(
-      Effect.catchIf(isNotFound, () => Effect.succeed(null)),
-      failedOn(operation),
-    );
+    const file = notePath(yield* folderFor(operation), key);
+    const note = yield* readCached(operation, file, key);
     if (note === null) return yield* notFound(operation);
     return yield* toNote(file, key, note);
   });
@@ -342,16 +413,19 @@ export const make = Effect.fn("NotesIssueTracker.make")(function* (
     changes: Parameters<typeof rewriteNote>[1],
   ) {
     const key = yield* requireKey(operation, rawKey);
-    const file = notePath(yield* directory, key);
-    const info = yield* fs.stat(file).pipe(
-      Effect.catchIf(isNotFound, () => Effect.succeed(null)),
-      failedOn(operation),
-    );
-    if (info === null || info.type !== "File") return yield* notFound(operation);
-    const text = yield* fs.readFileString(file).pipe(failedOn(operation));
-    const doc = parseNoteFile(text, {
+    const file = notePath(yield* folderFor(operation), key);
+    const read = yield* readNoteText(operation, file);
+    if (read === null) return yield* notFound(operation);
+    if (hasBrokenFrontMatter(read.text)) {
+      return yield* fail(
+        operation,
+        "failed",
+        "The front matter at the top of this note is not valid YAML. Fix it in the file, then try again.",
+      );
+    }
+    const doc = parseNoteFile(read.text, {
       key,
-      modified: Option.getOrElse(info.mtime, () => new Date(0)),
+      modified: Option.getOrElse(read.info.mtime, () => new Date(0)),
     });
     yield* writeAtomically(
       operation,
@@ -437,24 +511,38 @@ export const make = Effect.fn("NotesIssueTracker.make")(function* (
     getComments: () => Effect.succeed({ comments: [], nextCursor: null }),
 
     create: Effect.fn("NotesIssueTracker.create")(function* (input) {
-      const folder = yield* directory;
+      const folder = yield* folderFor("create");
       yield* fs.makeDirectory(folder, { recursive: true }).pipe(failedOn("create"));
       const key = yield* freshKey(folder);
       const attachments = input.attachments ?? [];
       // Files land before the note, so no reader sees a note naming files not there yet.
       if (attachments.length > 0) {
-        const target = attachmentsPath(folder, key);
+        const base = yield* fs
+          .makeDirectory(path.join(folder, ATTACHMENTS_FOLDER), { recursive: true })
+          .pipe(Effect.andThen(realSubfolder(folder, ATTACHMENTS_FOLDER)), failedOn("create"));
+        if (base === null) {
+          return yield* fail(
+            "create",
+            "failed",
+            "The attachments folder inside the notes folder is a link out of it, so no files are copied.",
+          );
+        }
+        const target = path.join(base, key);
         const taken = new Set<string>();
-        yield* Effect.gen(function* () {
-          yield* fs.makeDirectory(target, { recursive: true });
-          for (const attachment of attachments) {
-            const name = uniqueName(attachmentFileName(attachment.name), taken);
-            taken.add(name);
-            yield* fs.copyFile(attachment.path, path.join(target, name));
-          }
-        }).pipe(
-          Effect.onError(() =>
-            fs.remove(target, { recursive: true, force: true }).pipe(Effect.ignore),
+        // Removed on failure only once made here: a folder that already existed is not this note's.
+        yield* fs.makeDirectory(target).pipe(
+          Effect.andThen(
+            Effect.gen(function* () {
+              for (const attachment of attachments) {
+                const name = uniqueName(attachmentFileName(attachment.name), taken);
+                taken.add(name);
+                yield* fs.copyFile(attachment.path, path.join(target, name));
+              }
+            }).pipe(
+              Effect.onError(() =>
+                fs.remove(target, { recursive: true, force: true }).pipe(Effect.ignore),
+              ),
+            ),
           ),
           failedOn("create"),
         );
@@ -510,16 +598,23 @@ export const make = Effect.fn("NotesIssueTracker.make")(function* (
 
     listAttachments: Effect.fn("NotesIssueTracker.listAttachments")(function* (input) {
       const key = yield* requireKey("listAttachments", input.key);
-      const folder = attachmentsPath(yield* directory, key);
-      const names = yield* fs.readDirectory(folder).pipe(
+      const root = yield* folderFor("listAttachments");
+      const names = yield* fs.readDirectory(attachmentsPath(root, key)).pipe(
         Effect.catchIf(isNotFound, () => Effect.succeed<ReadonlyArray<string>>([])),
         failedOn("listAttachments"),
       );
+      const kept = names.filter((name) => !isStrayFileName(name)).toSorted();
+      if (kept.length === 0) return [];
+      const folder = yield* realSubfolder(root, ATTACHMENTS_FOLDER, key).pipe(
+        failedOn("listAttachments"),
+      );
+      if (folder === null) return [];
       const files = yield* Effect.forEach(
-        names.toSorted(),
+        kept,
         (name) => {
+          // Paths under the resolved folder, so a link swapped in above it later is not followed.
           const file = path.join(folder, name);
-          return fs.stat(file).pipe(
+          return fs.lstat(file).pipe(
             Effect.map((info): TrackerAttachmentFile | null =>
               info.type === "File"
                 ? { name, mimeType: mimeTypeOf(name), sizeBytes: Number(info.size), path: file }
