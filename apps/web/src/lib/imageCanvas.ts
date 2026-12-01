@@ -106,9 +106,18 @@ const JPEG_ICC_SIGNATURE = "ICC_PROFILE\0";
 
 function jpegIsDisplayP3(bytes: Uint8Array, view: DataView): boolean {
   const segments: Uint8Array[] = [];
-  for (let offset = 2; offset + 4 <= bytes.length && bytes[offset] === 0xff;) {
+  for (let offset = 2; offset + 2 <= bytes.length && bytes[offset] === 0xff;) {
     const marker = bytes[offset + 1]!;
+    if (marker === 0xff) {
+      offset += 1;
+      continue;
+    }
     if (marker === 0xda || marker === 0xd9) break;
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      offset += 2;
+      continue;
+    }
+    if (offset + 4 > bytes.length) break;
     const length = view.getUint16(offset + 2);
     const end = offset + 2 + length;
     if (length < 2 || end > bytes.length) break;
