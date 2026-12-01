@@ -264,14 +264,18 @@ function SvgFileChip(props: ComponentProps<typeof FileChip>) {
         }
       : null,
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates an object URL for the local SVG file and revokes it on cleanup
+  // A blob: URL would share this app's origin, so the SVG's scripts would run if it were opened on
+  // its own; a data: URL renders the same thumbnail and opens nowhere.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the local SVG file into a data URL and ignores the result after cleanup
   useEffect(() => {
     const file = preview?.file;
     if (!file) return;
-    const url = URL.createObjectURL(file);
-    // oxlint-disable-next-line react/set-state-in-effect -- Publish a Blob URL with its cleanup registered.
-    setLocal({ file, url });
-    return () => URL.revokeObjectURL(url);
+    const reader = new FileReader();
+    reader.addEventListener("load", () => {
+      if (typeof reader.result === "string") setLocal({ file, url: reader.result });
+    });
+    reader.readAsDataURL(new Blob([file], { type: "image/svg+xml" }));
+    return () => reader.abort();
   }, [preview?.file]);
   const url = preview?.file
     ? local?.file === preview.file
