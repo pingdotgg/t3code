@@ -6559,7 +6559,6 @@
   "849af2fa824fea55": "Unable to start recording",
   "a271b4b0bc0bba8e": "Screenshot saved",
   "796eb1e3dbd2359e": "Unable to copy screenshot path",
-  "ae32c462968b0f93": "Unable to copy screenshot",
   "d96a16d699f1a6df": "Unable to capture screenshot",
   "b18dda39d9585f3e": "Could not capture the picked element",
   "cd312dae87fc794f": "The annotation was kept without the screenshot.",
@@ -13288,5 +13287,7 @@
   "38785e57e9d383b9": "Add project and move",
   "47d674b1232b75b5": "{count, plural, =1 {Searched pull requests} other {Searched pull requests {count} times}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tried to search pull requests} other {Tried to search pull requests {count} times}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}",
+  "0ab16faca23d31b4": "Attach to chat",
+  "5fa1bf9356566f49": "Open the chat this capture came from and try again."
 }

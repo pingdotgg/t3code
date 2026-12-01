@@ -6555,7 +6555,6 @@
   "849af2fa824fea55": "Aufnahme kann nicht gestartet werden",
   "a271b4b0bc0bba8e": "Screenshot gespeichert",
   "796eb1e3dbd2359e": "Screenshot-Pfad kann nicht kopiert werden",
-  "ae32c462968b0f93": "Screenshot kann nicht kopiert werden",
   "d96a16d699f1a6df": "Screenshot kann nicht erstellt werden",
   "b18dda39d9585f3e": "Das ausgewählte Element konnte nicht erfasst werden",
   "cd312dae87fc794f": "Die Anmerkung wurde ohne Screenshot behalten.",
@@ -13280,5 +13279,7 @@
   "38785e57e9d383b9": "Projekt hinzufügen und verschieben",
   "47d674b1232b75b5": "{count, plural, =1 {Pull Requests gesucht} other {{count}-mal nach Pull Requests gesucht}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Versucht, nach Pull Requests zu suchen} other {{count}-mal versucht, nach Pull Requests zu suchen}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Pull Requests werden gesucht} completed {Pull Requests gesucht} failed {Suche nach Pull Requests fehlgeschlagen} declined {Suche nach Pull Requests abgelehnt} stopped {Suche nach Pull Requests beendet} other {Pull Requests werden gesucht}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Pull Requests werden gesucht} completed {Pull Requests gesucht} failed {Suche nach Pull Requests fehlgeschlagen} declined {Suche nach Pull Requests abgelehnt} stopped {Suche nach Pull Requests beendet} other {Pull Requests werden gesucht}}",
+  "0ab16faca23d31b4": "An Chat anhängen",
+  "5fa1bf9356566f49": "Öffne den Chat, aus dem diese Aufnahme stammt, und versuche es erneut."
 }

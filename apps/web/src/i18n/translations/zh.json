@@ -6563,7 +6563,6 @@
   "849af2fa824fea55": "无法开始录制",
   "a271b4b0bc0bba8e": "截图已保存",
   "796eb1e3dbd2359e": "无法复制截图路径",
-  "ae32c462968b0f93": "无法复制截图",
   "d96a16d699f1a6df": "无法截取屏幕截图",
   "b18dda39d9585f3e": "无法截取所选元素",
   "cd312dae87fc794f": "标注已保留，但不含截图。",
@@ -13294,5 +13293,7 @@
   "38785e57e9d383b9": "添加项目并移动",
   "47d674b1232b75b5": "{count, plural, =1 {已搜索 PR} other {已搜索 PR {count} 次}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {已尝试搜索 PR} other {已尝试搜索 PR {count} 次}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {正在搜索 PR} completed {已搜索 PR} failed {搜索 PR 失败} declined {已拒绝搜索 PR} stopped {已停止搜索 PR} other {正在搜索 PR}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {正在搜索 PR} completed {已搜索 PR} failed {搜索 PR 失败} declined {已拒绝搜索 PR} stopped {已停止搜索 PR} other {正在搜索 PR}}",
+  "0ab16faca23d31b4": "附加到聊天",
+  "5fa1bf9356566f49": "请打开此捕获所属的聊天，然后重试。"
 }
