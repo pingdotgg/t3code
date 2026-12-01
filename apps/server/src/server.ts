@@ -988,16 +988,23 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provideMerge(PeerLinks.layer),
     ),
   ),
-  Layer.provide(SpeechSynthesisStreams.layer),
+  // Grouped because `.pipe` is only typed up to 20 steps.
   Layer.provide(
-    Layer.mergeAll(
-      SpeechService.layer.pipe(Layer.provide(layerServerSettings)),
-      SpeechAligner.layer.pipe(Layer.provideMerge(LocalSpeechSynthesis.layer)),
-      MathSpeech.layer,
-    ).pipe(Layer.provide(SpeechModelStore.layer)),
+    SpeechSynthesisStreams.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          SpeechService.layer.pipe(Layer.provide(layerServerSettings)),
+          SpeechAligner.layer.pipe(Layer.provideMerge(LocalSpeechSynthesis.layer)),
+          MathSpeech.layer,
+        ).pipe(Layer.provide(SpeechModelStore.layer)),
+      ),
+    ),
   ),
-  Layer.provide(OpenRouterSignIn.layer),
-  Layer.provide(CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer))),
+  Layer.provide(
+    OpenRouterSignIn.layer.pipe(
+      Layer.provideMerge(CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer))),
+    ),
+  ),
   Layer.provide(layerServerSettings),
   Layer.provide(PreviewAutomationBroker.layer),
   Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),
