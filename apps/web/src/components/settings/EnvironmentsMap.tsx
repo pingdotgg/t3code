@@ -464,6 +464,7 @@ export function EnvironmentsMap(
             : {
                 choice: ANOTHER_ADDRESS,
                 address: offer.target.address ?? "",
+                expected: { environmentId: offer.target.environmentId, label: offer.target.label },
                 ...(offer.target.through ? { through: offer.target.through } : {}),
               },
     }));

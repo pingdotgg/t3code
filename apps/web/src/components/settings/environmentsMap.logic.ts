@@ -623,6 +623,9 @@ export type FleetLinkOffer =
         | {
             readonly kind: "address";
             readonly address: string | null;
+            /** The machine the linking hosts report there, which the address must still answer as. */
+            readonly environmentId: EnvironmentId;
+            readonly label: string;
             /** The linked machine itself, and the one that can get a pairing code from it. */
             readonly through?: {
               readonly viaEnvironmentId: EnvironmentId;
@@ -678,6 +681,8 @@ export function fleetLinkOffer(
       target: {
         kind: "address",
         address: target.address,
+        environmentId: target.environmentId,
+        label: target.label,
         ...(via === undefined
           ? {}
           : {

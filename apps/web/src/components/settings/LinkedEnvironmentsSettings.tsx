@@ -222,6 +222,8 @@ export interface LinkEnvironmentPrefill {
   /** The machine to link to, by environment id, or `ANOTHER_ADDRESS` with `address`. */
   readonly choice: string | null;
   readonly address?: string;
+  /** With `address`: the machine that must answer there, while the address is left as is. */
+  readonly expected?: { readonly environmentId: EnvironmentId; readonly label: string };
   /**
    * With `address`: the machine there, and one of this app's that links to it at full access and
    * so can get the pairing code from it.
@@ -302,12 +304,9 @@ export function LinkEnvironmentDialog({
   const [alsoLinkBack, setAlsoLinkBack] = useState(false);
   const selected = choice ?? (machines.length === 0 ? ANOTHER_ADDRESS : null);
   // Only for the machine the dialog opened for: another choice or address is another machine.
-  const prefilledThrough =
-    prefill?.through !== undefined &&
-    selected === ANOTHER_ADDRESS &&
-    address === (prefill.address ?? "")
-      ? prefill.through
-      : null;
+  const prefilledAddress = selected === ANOTHER_ADDRESS && address === (prefill?.address ?? "");
+  const prefilledThrough = prefilledAddress ? (prefill?.through ?? null) : null;
+  const prefilledExpected = prefilledAddress ? (prefill?.expected ?? null) : null;
   const machine = machines.find((candidate) => candidate.environmentId === selected) ?? null;
   const targetId = machine?.environmentId ?? null;
   const connected = usePreparedConnection(targetId);
@@ -420,10 +419,16 @@ export function LinkEnvironmentDialog({
               input: {
                 url,
                 ...(alternateUrls.length > 0 ? { alternateUrls } : {}),
-                // A typed address links alone: only this app's own addresses name a machine.
-                ...(machine === null || needsAddress
-                  ? {}
-                  : { expectedEnvironmentId: machine.environmentId, expectedLabel: machine.label }),
+                // A typed address links alone: only this app's own addresses, or the machine the
+                // dialog opened for at its address, name a machine.
+                ...(machine !== null && !needsAddress
+                  ? { expectedEnvironmentId: machine.environmentId, expectedLabel: machine.label }
+                  : prefilledExpected !== null
+                    ? {
+                        expectedEnvironmentId: prefilledExpected.environmentId,
+                        expectedLabel: prefilledExpected.label,
+                      }
+                    : {}),
                 pairingCode: code,
                 access,
               },

@@ -492,7 +492,12 @@ describe("fleetLinkOffer", () => {
     expect(offer("nucbox", "vm")).toMatchObject({
       path: "pairing-code",
       renews: false,
-      target: { kind: "address", address: "https://vm.example.ts.net" },
+      target: {
+        kind: "address",
+        address: "https://vm.example.ts.net",
+        environmentId: id("vm"),
+        label: "vm",
+      },
     });
     expect(offer("cups", "vm")).toMatchObject({ renews: true });
     expect(offer("cups", "old")).toMatchObject({ renews: false });
@@ -509,6 +514,8 @@ describe("fleetLinkOffer", () => {
       {
         kind: "address",
         address: "https://vm.example.ts.net",
+        environmentId: id("vm"),
+        label: "vm",
         through: { viaEnvironmentId: id("nucbox"), environmentId: id("vm"), label: "vm" },
       },
     ]);
