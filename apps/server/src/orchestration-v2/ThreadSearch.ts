@@ -253,8 +253,12 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
     .replace(/\*\*|`+/g, "")
     .replace(/\s+/g, " ")
     .trim();
-  let end = Math.min(shown.length, SNIPPET_LENGTH - 2);
-  if (isLowSurrogate(shown.charCodeAt(end))) end--;
+  // Stop between grapheme clusters: half a flag or a joined emoji draws as another character.
+  let end = 0;
+  for (const { segment } of snippetGraphemes.segment(shown)) {
+    if (end + segment.length > SNIPPET_LENGTH - 2) break;
+    end += segment.length;
+  }
   const cut = end < shown.length || rawEnd < text.length;
   return `${start > 0 ? "…" : ""}${shown.slice(0, end)}${cut ? "…" : ""}`;
 }
