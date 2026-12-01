@@ -40,12 +40,18 @@ import {
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   deriveThreadListShelves,
+  filterVisibleThreadListThreads,
   partitionThreadList,
   resolveOlderSettledScopes,
   searchThreadList,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
 } from "@t3tools/client-runtime/state/thread-list";
+import {
+  type BotGroups,
+  groupBots,
+  groupThreads,
+} from "@t3tools/client-runtime/state/thread-grouping";
 import { activeThreadSortKey, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import {
   filterSearchableThreads,
@@ -84,6 +90,7 @@ import {
   SettingsIcon,
 } from "lucide-react";
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useReducer,
@@ -140,6 +147,12 @@ import {
   useAcknowledgeThreadWoke,
   useThreadActions,
 } from "../hooks/useThreadActions";
+import {
+  isThreadGroupingAction,
+  resolveBulkGroupLeader,
+  threadGroupingMenuState,
+  useThreadGroupingActions,
+} from "../hooks/useThreadGroupingActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
@@ -291,6 +304,8 @@ import {
   useDraftTerminalLabels,
   useSidebarDrafts,
 } from "./sidebar/SidebarDraftBlock";
+import { SidebarBotBlock } from "./sidebar/SidebarBotBlock";
+import { SidebarWorkersBlock } from "./sidebar/SidebarWorkersBlock";
 import {
   SidebarProjectFolderHeader,
   sidebarFolderRowId,
@@ -368,6 +383,9 @@ const REVEAL_ROW_CLASS_NAME =
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
+// Explicit fold choices by leader key; a group without one folds when its Bot mutes workers.
+const WORKER_FOLDS_KEY = "t3code:sidebar:worker-folds";
+const WorkerFolds = Schema.Record(Schema.String, Schema.Boolean);
 
 const inboxReturns = createInboxReturnTracker();
 
@@ -384,6 +402,8 @@ type SidebarOptimisticDrop = {
 
 interface SidebarThreadPartitionInput {
   readonly threads: readonly EnvironmentThreadShell[];
+  /** Listed as Bot rows above the threads; their workers are reached from the Bot. */
+  readonly botGroups: BotGroups<EnvironmentThreadShell>;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   /** Tasks linked environments run for a listed thread; they show under it. */
   readonly delegatedUnderParent: ReadonlySet<string>;
@@ -456,6 +476,7 @@ function useSidebarThreads(input: {
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
   readonly threads: readonly EnvironmentThreadShell[];
+  readonly botGroups: BotGroups<EnvironmentThreadShell>;
   readonly delegatedUnderParent: ReadonlySet<string>;
   readonly routeRowThreadKey: string | null;
   readonly departingThreadKey: string | null;
@@ -471,6 +492,7 @@ function useSidebarThreads(input: {
     connectedEnvironmentIds,
     optimisticDrop,
     threads,
+    botGroups,
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
@@ -503,6 +525,7 @@ function useSidebarThreads(input: {
     false,
     Schema.Boolean,
   );
+  const [workerFolds, setWorkerFolds] = useLocalStorage(WORKER_FOLDS_KEY, {}, WorkerFolds);
   // Shared with the old per-project sidebar, so folders keep their open state.
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
@@ -521,6 +544,7 @@ function useSidebarThreads(input: {
 
   const partition = partitionSidebarThreads({
     threads,
+    botGroups,
     scopedProjectKeys,
     delegatedUnderParent,
     serverConfigs,
@@ -619,7 +643,18 @@ function useSidebarThreads(input: {
       ...workingThreads,
       ...snoozedThreads,
       ...settledThreads,
+      ...[...partition.workerGroups.values()].flatMap((group) => group.workers),
+      ...botGroups.bots,
+      ...[...botGroups.boardByBotKey.values()].flatMap((board) => [
+        ...board.needsYou,
+        ...board.working,
+        ...board.done,
+      ]),
     ],
+    isWorkersFolded: (leaderKey: string) =>
+      workerFolds[leaderKey] ?? partition.workerGroups.get(leaderKey)?.muted === true,
+    toggleWorkersFold: (leaderKey: string, folded: boolean) =>
+      setWorkerFolds((current) => ({ ...current, [leaderKey]: !folded })),
     settledVisibleCount,
     settledCount,
     olderSettledShelf,
@@ -671,6 +706,7 @@ function useSidebarThreads(input: {
 function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const {
     threads,
+    botGroups,
     scopedProjectKeys,
     delegatedUnderParent,
     serverConfigs,
@@ -679,10 +715,41 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     sortActiveBySend,
   } = input;
   const preciseNow = new Date().toISOString();
+  const visible = filterVisibleThreadListThreads(threads, {
+    scopedProjectKeys,
+    delegatedUnderParent,
+  }).filter((thread) => !botGroups.botAndWorkerKeys.has(threadShellKey(thread)));
+  const grouping = groupThreads(visible);
   const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
   // Availability gates dragging only; sorting stays consistent across clients.
+  const optimisticOverride = (
+    thread: EnvironmentThreadShell,
+    threadKey: string,
+  ): { readonly section: SidebarSection; readonly thread: EnvironmentThreadShell } | null => {
+    if (optimisticDrop === null || optimisticDrop.key !== threadKey) return null;
+    const projected = applySidebarThreadDrop(
+      thread,
+      optimisticDrop.section,
+      optimisticDrop.occurredAt,
+      optimisticDrop.assignedKeys.get(threadKey),
+    );
+    const section: SidebarSection =
+      optimisticDrop.section === "pinned"
+        ? "pinned"
+        : optimisticDrop.section === "settled"
+          ? "settled"
+          : workingShelfEnabled && isThreadWorking(projected)
+            ? "working"
+            : "active";
+    return {
+      section,
+      thread: optimisticDrop.clearsSnooze
+        ? projected
+        : { ...projected, snoozedAt: thread.snoozedAt, snoozedUntil: thread.snoozedUntil },
+    };
+  };
   const partition = partitionThreadList({
-    threads,
+    threads: grouping.listed,
     now: preciseNow,
     scopedProjectKeys,
     delegatedUnderParent,
@@ -692,32 +759,21 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     sortActiveBySend,
     isWorking: inboxObservation.isWorking,
     inboxReturnAt: inboxObservation.returnedAt,
-    overrideThread:
-      optimisticDrop === null
-        ? undefined
-        : (thread, threadKey) => {
-            if (optimisticDrop.key !== threadKey) return null;
-            const projected = applySidebarThreadDrop(
-              thread,
-              optimisticDrop.section,
-              optimisticDrop.occurredAt,
-              optimisticDrop.assignedKeys.get(threadKey),
-            );
-            const section: SidebarSection =
-              optimisticDrop.section === "pinned"
-                ? "pinned"
-                : optimisticDrop.section === "settled"
-                  ? "settled"
-                  : workingShelfEnabled && isThreadWorking(projected)
-                    ? "working"
-                    : "active";
-            return {
-              section,
-              thread: optimisticDrop.clearsSnooze
-                ? projected
-                : { ...projected, snoozedAt: thread.snoozedAt, snoozedUntil: thread.snoozedUntil },
-            };
-          },
+    overrideThread: (thread, threadKey) => {
+      const dropped = optimisticOverride(thread, threadKey);
+      if (dropped !== null) return dropped;
+      // Workers at work keep their group in view, even when the leader itself is settled or snoozed.
+      if (grouping.groupByLeaderKey.get(threadKey)?.live !== true) return null;
+      return {
+        section:
+          thread.pinnedAt != null
+            ? "pinned"
+            : workingShelfEnabled && inboxObservation.isWorking(thread)
+              ? "working"
+              : "active",
+        thread,
+      };
+    },
   });
   const { draggableThreadKeys, activeReorderableThreadKeys } = resolveSidebarReorderableThreadKeys({
     threads: partition.visibleThreads,
@@ -746,7 +802,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     workingThreads: partition.workingThreads,
     snoozedThreads: partition.snoozedThreads,
     settledThreads: partition.settledThreads,
-    visibleThreads: partition.visibleThreads,
+    visibleThreads: visible,
+    workerGroups: grouping.groupByLeaderKey,
     snoozeNow: preciseNow,
   };
 }
@@ -1034,6 +1091,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
+  const groupingActions = useThreadGroupingActions();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
@@ -1167,6 +1225,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ? asLaunchingThread(thread)
             : thread,
         );
+  const botGroups = groupBots(listedThreads);
   const routeRowThreadKey =
     routeThreadRef === null
       ? null
@@ -1197,9 +1256,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     isSearching: isSearchingThreads,
     scopedProjectKeys: chosenScopeProjectKeys,
     delegatedUnderParent,
-    // An unsent draft's key names no thread, so it never scans the list.
+    // Bots list whatever the scope, and their workers are not listed at all. An unsent
+    // draft's key names no thread, so it never scans the list.
     findThread: (key) =>
-      key === routeRowThreadKey
+      key === routeRowThreadKey && !botGroups.botAndWorkerKeys.has(key)
         ? threads.find((candidate) => threadShellKey(candidate) === key)
         : undefined,
   });
@@ -1417,6 +1477,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     visibleWorkingThreads,
     orderedThreadKeys,
     threadByKey,
+    workerGroups,
+    isWorkersFolded,
+    toggleWorkersFold,
     settledThreadKeys,
     snoozedThreadKeys,
     sectionByThreadKey,
@@ -1431,6 +1494,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     connectedEnvironmentIds,
     optimisticDrop,
     threads: listedThreads,
+    botGroups,
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
@@ -2518,6 +2582,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const unpinMenuItem = buildBulkUnpinContextMenuItem({
         pinnedCount: pinnedSelectedThreads.length,
       });
+      const groupLeader = resolveBulkGroupLeader(selectedThreads);
       // Same rule as the single-thread menu: only a settled, completed run can be marked unread.
       const markUnreadThreads = selectedThreads.filter(
         (thread) =>
@@ -2571,6 +2636,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     disabled:
                       titleRegenerationMenuItem.disabled ||
                       !canOperateThreads(regeneratableTitleThreads),
+                  },
+                ]
+              : []),
+            ...(groupLeader
+              ? [
+                  {
+                    id: "group",
+                    label: gt("Group under {title}", { title: groupLeader.title }),
+                    disabled: !canOperateThreads(selectedThreads),
                   },
                 ]
               : []),
@@ -2660,6 +2734,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             );
           }
         }
+        return;
+      }
+      if (clicked.value === "group" && groupLeader) {
+        clearSelection();
+        await groupingActions.groupUnder(
+          scopeThreadRef(groupLeader.environmentId, groupLeader.id),
+          selectedThreads.map((thread) => scopeThreadRef(thread.environmentId, thread.id)),
+        );
         return;
       }
       if (clicked.value === "unpin") {
@@ -2897,6 +2979,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 readCanMoveThreads(threadRef.environmentId),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
               canRename: !fromSearch,
+              grouping: threadGroupingMenuState(thread),
               supports: {
                 settlement: configLoaded,
                 autoSettleOptOut: supportsAutoSettleOptOut,
@@ -2916,6 +2999,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           !checkThreadOperations([thread], isThreadTriageAction(clicked.value))
         )
           return;
+        if (isThreadGroupingAction(clicked.value)) {
+          await groupingActions.run(clicked.value, threadRef);
+          return;
+        }
         if (clicked.value?.startsWith("snooze:")) {
           const preset =
             clicked.value === "snooze:custom"
@@ -3528,6 +3615,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
       >
         <SidebarGroup className="flex-1" role="presentation">
+          {isSearchingThreads ? null : (
+            <SidebarBotBlock
+              botGroups={botGroups}
+              routeThreadKey={routeThreadKey}
+              rename={{
+                threadKey: renamingThreadKey,
+                title: renamingTitle,
+                onTitleChange: setRenamingTitle,
+                onCommit: commitThreadRename,
+                onCancel: cancelThreadRename,
+              }}
+              onNavigate={navigateToThread}
+              onContextMenu={handleThreadContextMenu}
+            />
+          )}
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (
               <DndContext
@@ -3706,7 +3808,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         : isCard
                           ? "card"
                           : "slim";
-                      return (
+                      const row = (
                         <SortableThreadRow
                           key={threadKey}
                           sortableId={threadKey}
@@ -3799,6 +3901,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           onAcknowledgeWoke={acknowledgeWoke}
                           onFileDropThreads={handleThreadFileDrop}
                         />
+                      );
+                      const workerGroup = workerGroups.get(threadKey);
+                      if (workerGroup === undefined) return row;
+                      return (
+                        <Fragment key={threadKey}>
+                          {row}
+                          <SidebarWorkersBlock
+                            leaderKey={threadKey}
+                            group={workerGroup}
+                            folded={isWorkersFolded(threadKey)}
+                            routeThreadKey={routeThreadKey}
+                            onToggle={toggleWorkersFold}
+                            onNavigate={navigateToThread}
+                            onContextMenu={handleThreadContextMenu}
+                          />
+                        </Fragment>
                       );
                     };
                     const from = isContextDrag ? null : (dragState?.activeSection ?? null);

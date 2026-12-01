@@ -593,6 +593,14 @@ type MessagesTimelineRowContent =
       compacting?: true;
     }
   | {
+      /** A Bot thread's stand-in for the working and thinking rows while the Bot runs. */
+      kind: "bot-typing";
+      id: string;
+      createdAt: null;
+      /** The last line of the Bot's latest progress message in this turn. */
+      detail?: string;
+    }
+  | {
       kind: "thinking";
       id: string;
       createdAt: string | null;
@@ -675,6 +683,8 @@ type MessagesTimelineRowContent =
       groupedWithPrevious?: boolean;
       /** Set when the message above is a steer too, so the label shows once. */
       continuesSteer?: boolean;
+      /** A Bot's reply, shown under its name and avatar. */
+      botAvatar?: true;
     }
   | {
       kind: "assistant-meta";
@@ -928,7 +938,7 @@ function deriveSupersededAttemptFolds(
 }
 
 // After send, the previous turn stays active until the server creates its replacement.
-function deriveUnsettledRunId(
+export function deriveUnsettledRunId(
   latestRun: TimelineLatestRun | null,
   runningRunId: RunId | null = null,
 ): RunId | null {
@@ -2612,13 +2622,21 @@ export function deriveMessagesTimelineRows(
   const result = attachTrailingToolGroupsToAssistant(
     attachCreatedThreadSummaries(nextRows, timelineEntries, collapsedFoldMemberIds),
   );
-  return result.map((row, index) => {
-    if (timelineRowIsWorkLog(row) && timelineRowIsWorkLog(result[index + 1])) {
-      return { ...row, continuesWorkLog: true };
-    }
+  return groupOwnUserMessages(
+    result.map((row, index) =>
+      timelineRowIsWorkLog(row) && timelineRowIsWorkLog(result[index + 1])
+        ? { ...row, continuesWorkLog: true }
+        : row,
+    ),
+  );
+}
+
+/** Marks your consecutive messages so they sit together and a steer label shows once. */
+export function groupOwnUserMessages(rows: MessagesTimelineRow[]): MessagesTimelineRow[] {
+  return rows.map((row, index) => {
     if (!timelineRowIsOwnUserMessage(row)) return row;
-    const previous = result[index - 1];
-    const groupedWithNext = timelineRowIsOwnUserMessage(result[index + 1]);
+    const previous = rows[index - 1];
+    const groupedWithNext = timelineRowIsOwnUserMessage(rows[index + 1]);
     const groupedWithPrevious = timelineRowIsOwnUserMessage(previous);
     const continuesSteer =
       groupedWithPrevious && messageIsSteer(row.message) && messageIsSteer(previous.message);
@@ -2977,6 +2995,9 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       return a.snapshot === bw.snapshot && a.embedded === bw.embedded;
     }
 
+    case "bot-typing":
+      return a.detail === (b as typeof a).detail;
+
     case "assistant-meta": {
       const bm = b as typeof a;
       return (
@@ -3105,7 +3126,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.revertTurnCount === bm.revertTurnCount &&
         a.groupedWithNext === bm.groupedWithNext &&
         a.groupedWithPrevious === bm.groupedWithPrevious &&
-        a.continuesSteer === bm.continuesSteer
+        a.continuesSteer === bm.continuesSteer &&
+        a.botAvatar === bm.botAvatar
       );
     }
   }

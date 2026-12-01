@@ -49,6 +49,9 @@ import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
+import { useQuietThreadShell } from "../../state/entities";
+import { BotAvatar } from "../bot/BotAvatar";
+import { BotHeaderAvatar } from "../bot/BotHeaderAvatar";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -104,6 +107,16 @@ export const ChatHeader = memo(function ChatHeader({
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
+  // A Bot works across projects, so its header names the Bot instead of its scratch folder.
+  const activeShell = useQuietThreadShell(isServerThread ? activeThreadRef : null);
+  const isBot = activeShell?.botConfig != null;
+  // A Bot's worker belongs to the Bot first, so its breadcrumb leads with the Bot, not the project.
+  const leaderShell = useQuietThreadShell(
+    activeShell?.groupedUnderThreadId == null
+      ? null
+      : scopeThreadRef(activeThreadEnvironmentId, activeShell.groupedUnderThreadId),
+  );
+  const workerOfBot = leaderShell?.botConfig != null ? leaderShell : null;
   const canOperateThread = useEnvironmentScope(
     activeThreadEnvironmentId,
     AuthOrchestrationOperateScope,
@@ -224,6 +237,13 @@ export const ChatHeader = memo(function ChatHeader({
     onFind: onFindInThread,
     canShareWithGuest,
   });
+  // The Bot's part of a worker's breadcrumb opens the Bot's own menu.
+  const botMenu = useThreadActionMenu({
+    threadRef:
+      workerOfBot === null ? null : scopeThreadRef(activeThreadEnvironmentId, workerOfBot.id),
+    projectCwd: null,
+    canShareWithGuest: false,
+  });
   const openMenuFromTitle = (event: ReactMouseEvent<HTMLButtonElement>) => {
     if (isTrailingDoubleClick(event.detail)) return;
     const rect = event.currentTarget.getBoundingClientRect();
@@ -282,7 +302,48 @@ export const ChatHeader = memo(function ChatHeader({
         ariaLabel={gt`Thread breadcrumb`}
         className="flex-1 overflow-clip [overflow-clip-margin:2px]"
       >
-        {activeProject ? (
+        {workerOfBot !== null ? (
+          <>
+            <WorkspaceBreadcrumbItem className="shrink">
+              <SharedTooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label={gt("Open {bot}", { bot: workerOfBot.title })}
+                    onClick={() => onOpenThread(workerOfBot.id)}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      botMenu.openMenu(
+                        { x: event.clientX, y: event.clientY },
+                        contextMenuSourceOf(event),
+                      );
+                    }}
+                    className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  />
+                }
+                label={gt("Open {bot}", { bot: workerOfBot.title })}
+              >
+                <BotAvatar
+                  threadId={workerOfBot.id}
+                  choice={workerOfBot.botConfig?.avatar}
+                  state="idle"
+                  // Matches the Bot's own header, so its name stays put when a worker is appended.
+                  size={22}
+                />
+                <MiddleTruncate
+                  data-slot="workspace-breadcrumb-text"
+                  value={workerOfBot.title}
+                  showTitle={false}
+                  variant="cap-aligned"
+                />
+              </SharedTooltipTrigger>
+            </WorkspaceBreadcrumbItem>
+            <WorkspaceBreadcrumbSeparator>
+              <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+            </WorkspaceBreadcrumbSeparator>
+          </>
+        ) : activeProject && !isBot ? (
           <>
             <WorkspaceBreadcrumbItem className="shrink">
               <SharedTooltipTrigger
@@ -349,6 +410,7 @@ export const ChatHeader = memo(function ChatHeader({
           </>
         ) : null}
         <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
+          {isBot ? <BotHeaderAvatar threadRef={activeThreadRef} /> : null}
           {renamingTitle !== null ? (
             <input
               autoFocus
