@@ -149,8 +149,8 @@ if [ "${CONFORMANCE_SKIP_T3:-}" != "1" ]; then
   trap - EXIT
 fi
 
-node "$here/compare.mjs" "$OUT" "$@" | tee "$OUT/report.txt"
-status="${PIPESTATUS[0]}"
+status=0
+node "$here/compare.mjs" "$OUT" "$@" | tee "$OUT/report.txt" || status=$?
 
 # A full run also compares one turn with JAVA_HOME already set, where the login shell's value
 # must not replace it.
