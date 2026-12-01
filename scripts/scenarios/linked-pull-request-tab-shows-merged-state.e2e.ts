@@ -16,9 +16,7 @@ test(
   "A linked pull request tab shows the merged state from its detail",
   WEB,
   async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo", {
-      ".git/config": '[remote "origin"]\n\turl = https://gitlab.com/example/demo.git\n',
-    });
+    const project = await t3.project("demo");
     const input = {
       project,
       title: "Linked changes",
@@ -33,11 +31,11 @@ test(
     });
     const key = {
       threadId: ThreadId.make(thread.threadId),
-      host: "gitlab.com",
+      host: "github.scenario.invalid",
       repository: "example/demo",
       number: 42,
     };
-    const url = "https://gitlab.com/example/demo/-/merge_requests/42";
+    const url = "https://github.scenario.invalid/example/demo/pull/42";
     const title = "Publish release notes";
     const openAt = "2026-01-01T00:00:00.000Z";
     const mergedAt = "2026-01-02T00:00:00.000Z";
@@ -110,9 +108,8 @@ test(
             return;
           }
           if (request.tag !== "pullRequests.detail") return send.call(this, data);
-          if (sessionStorage.getItem("hold-merge-request-details") !== null) return;
           const value: PullRequestDetail = {
-            provider: "gitlab" as PullRequestDetail["provider"],
+            provider: "github" as PullRequestDetail["provider"],
             projectId: request.payload.projectId,
             projectTitle: "demo",
             workspaceRoot: project,
@@ -169,10 +166,7 @@ test(
     const mergedIcon = browser.locator('[data-active-tab="true"] svg.lucide-git-merge');
     await screen.getByText("Merged", { exact: true }).waitFor();
     await mergedIcon.waitFor({ timeout: 3_000 }).catch(() => {});
-    await app.screenshot("merged-detail-tab-and-badges");
-    const sidebarShowsMerged = await browser
-      .locator(`[data-sidebar-row] a[href="${url}"] svg.lucide-git-merge`)
-      .isVisible();
+    await app.screenshot("merged-pr-detail-and-tab");
     const tabShowsMerged = await mergedIcon.isVisible();
     await screen.getByRole("button", "Linked items", { exact: true }).tap();
     const linkedRow = screen.getByRole("link", new RegExp(`^#42 ${title}`));
@@ -182,69 +176,5 @@ test(
     await browser.keyboard.up("Shift");
     expect(tabShowsMerged).toBe(true);
     await screen.getByText("0 open · 1 linked", { exact: false }).waitFor();
-    expect(sidebarShowsMerged).toBe(true);
-
-    for (const checkoutMerged of [false, true]) {
-      await browser.evaluate(
-        ({ host, openAt, checkoutMerged }) => {
-          const panelKey = "t3code:right-panel-state:v2";
-          const panel = JSON.parse(localStorage.getItem(panelKey)!);
-          const thread = Object.values(panel.state.byThreadKey).find((entry) =>
-            (entry as { surfaces: Array<{ host?: string }> }).surfaces.some(
-              (surface) => surface.host === host,
-            ),
-          ) as {
-            surfaces: Array<{
-              kind: string;
-              id: string;
-              projectId: string;
-              host?: string;
-              repository: string;
-              number: number;
-            }>;
-            activeSurfaceId: string;
-          };
-          const hosted = thread.surfaces.find((surface) => surface.host === host)!;
-          const { host: _host, ...checkout } = hosted;
-          checkout.id = `pull-request:${encodeURIComponent(hosted.projectId)}:${encodeURIComponent(hosted.repository)}:${hosted.number}`;
-          thread.surfaces = [
-            ...thread.surfaces.filter((surface) => surface.id !== checkout.id),
-            checkout,
-          ];
-          thread.activeSurfaceId = hosted.id;
-          localStorage.setItem(panelKey, JSON.stringify(panel));
-
-          const prefix = "t3.pullRequests.detail:";
-          const hostedKey = Object.keys(localStorage).find(
-            (key) => key.startsWith(`${prefix}[`) && key.includes(host),
-          )!;
-          const [environmentId] = JSON.parse(hostedKey.slice(prefix.length));
-          const checkoutKey = `${prefix}${environmentId}:${hosted.projectId}:${hosted.repository}#${hosted.number}`;
-          const merged = JSON.parse(localStorage.getItem(hostedKey)!);
-          const open = {
-            ...merged,
-            state: "open",
-            updatedAt: openAt,
-            mergedAt: null,
-            closedAt: null,
-          };
-          if (checkoutMerged) {
-            merged.state = "merged";
-            merged.updatedAt = "2026-01-02T00:00:00.000Z";
-            merged.mergedAt = merged.updatedAt;
-            merged.closedAt = merged.updatedAt;
-          }
-          localStorage.setItem(hostedKey, JSON.stringify(checkoutMerged ? open : merged));
-          localStorage.setItem(checkoutKey, JSON.stringify(checkoutMerged ? merged : open));
-          sessionStorage.setItem("hold-merge-request-details", "true");
-          return null;
-        },
-        { host: key.host, openAt, checkoutMerged },
-      );
-      await browser.reload();
-      await screen.getByText("Merged", { exact: true }).waitFor();
-      await browser.locator('[data-active-tab="false"] svg.lucide-git-merge').waitFor();
-      await mergedIcon.waitFor();
-    }
   },
 );

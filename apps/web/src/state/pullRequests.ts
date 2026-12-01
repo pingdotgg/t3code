@@ -654,7 +654,14 @@ function restoreSharedPullRequestDetail(
 
   const provider = sourceControlClients.get(identity.provider);
   const hosted = { ...observationReference, host: observationReference.host };
-  if (!provider.isChangeRequestInRepository(identity, hosted)) return detail;
+  const [projectHost, ...projectPath] = identity.canonicalKey.split("/");
+  if (!projectHost || projectPath.length === 0) return detail;
+  const ownKey = threadPullRequestKeyOf({
+    host: projectHost,
+    repository: projectPath.join("/"),
+    number: reference.number,
+  });
+  if (threadPullRequestKeyOf(hosted) !== ownKey) return detail;
 
   const checkout = {
     ...reference,
@@ -667,7 +674,7 @@ function restoreSharedPullRequestDetail(
     const cached = readPullRequestDetailSnapshot(storage, environmentId, alternate);
     const link =
       cached === null ? undefined : sourceControlClients.parseChangeRequestUrl(cached.url)?.link;
-    if (link !== undefined && threadPullRequestKeyOf(link) === threadPullRequestKeyOf(hosted)) {
+    if (link !== undefined && threadPullRequestKeyOf(link) === ownKey) {
       const newest = newestPullRequestSummary(detail, cached);
       if (newest === cached) detail = cached;
     }
