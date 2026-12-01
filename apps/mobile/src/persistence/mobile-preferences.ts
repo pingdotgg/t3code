@@ -21,6 +21,7 @@ import {
   type ProviderInstanceId,
   PullRequestMergeMethod,
   type SidebarProjectGroupingMode,
+  SpeechLanguage,
 } from "@t3tools/contracts";
 import { ToolCallVisibility } from "@t3tools/contracts/settings";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
@@ -29,7 +30,6 @@ import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
 import type { FollowUpBehavior } from "../lib/followUpBehavior";
 import { isMicrophoneKind, type MicrophoneEntry } from "../lib/microphonePriority";
 import { MOBILE_THEME_IDS, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
-import { normalizeSpeechLanguage } from "../lib/speechLanguage";
 import * as MobileDatabase from "./mobile-database";
 import * as MobileSecureStorage from "./mobile-secure-storage";
 import { MobileStorageDecodeError, MobileStorageEncodeError } from "./mobile-storage";
@@ -179,7 +179,7 @@ export interface Preferences {
   readonly followUpBehavior?: FollowUpBehavior;
   /** The client `language` setting: a locale code or "system". Unset means English. */
   readonly language?: string;
-  /** Spoken dictation language: a BCP-47 tag, or "auto" to follow the device language. */
+  /** Spoken language for environment and cloud dictation: a model language code, or "auto". */
   readonly speechLanguage?: string;
   readonly microphones?: ReadonlyArray<MicrophoneEntry>;
   readonly projectGroupingEnabled?: boolean;
@@ -247,6 +247,7 @@ export class MobilePreferencesStore extends Context.Service<
 
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
+const isSpeechLanguage = Schema.is(SpeechLanguage);
 
 function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
@@ -424,8 +425,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.followUpBehavior = parsed.followUpBehavior;
   }
   if (typeof parsed.language === "string") preferences.language = parsed.language;
-  const speechLanguage = normalizeSpeechLanguage(parsed.speechLanguage);
-  if (speechLanguage !== null) preferences.speechLanguage = speechLanguage;
+  if (isSpeechLanguage(parsed.speechLanguage)) preferences.speechLanguage = parsed.speechLanguage;
   if (Array.isArray(parsed.microphones)) {
     preferences.microphones = parsed.microphones.flatMap((entry): MicrophoneEntry[] => {
       if (typeof entry !== "object" || entry === null || !isMicrophoneKind(entry.kind)) return [];

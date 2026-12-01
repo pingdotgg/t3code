@@ -14,7 +14,6 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import { m } from "../../i18n/messages";
 import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
-import { normalizeSpeechLanguage } from "../../lib/speechLanguage";
 import {
   isMicrophoneDevice,
   type MicrophoneEntry,
@@ -243,7 +242,7 @@ function DictationLanguageRow({
   const [open, setOpen] = useState(false);
   const ready = AsyncResult.isSuccess(preferences) && !preferences.waiting;
   const preference = AsyncResult.isSuccess(preferences)
-    ? (normalizeSpeechLanguage(preferences.value.speechLanguage) ?? "auto")
+    ? (preferences.value.speechLanguage ?? "auto")
     : "auto";
   if (!model || model.languages.length === 0) return null;
 

@@ -34,7 +34,6 @@ import { environmentPresentations } from "../../state/presentation";
 import { environmentSession, sessionHasScope } from "../../state/session";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { uuidv4 } from "../../lib/uuid";
-import { AUTO_SPEECH_LANGUAGE, normalizeSpeechLanguage } from "../../lib/speechLanguage";
 import { createEnvironmentTranscriber } from "./environmentTranscriber";
 import { readVoiceGrant, writeVoiceGrant, type VoiceGrant } from "./voiceGrantStorage";
 
@@ -142,9 +141,7 @@ export function runSpeech<A, E>(
 }
 function readSpeechLanguage(): string {
   const preferences = appAtomRegistry.get(mobilePreferencesAtom);
-  return AsyncResult.isSuccess(preferences)
-    ? (normalizeSpeechLanguage(preferences.value.speechLanguage) ?? AUTO_SPEECH_LANGUAGE)
-    : AUTO_SPEECH_LANGUAGE;
+  return AsyncResult.isSuccess(preferences) ? (preferences.value.speechLanguage ?? "auto") : "auto";
 }
 
 function environmentTranscriber(
@@ -155,17 +152,15 @@ function environmentTranscriber(
 ) {
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
-  let requestedLanguage = AUTO_SPEECH_LANGUAGE;
-  let transcriptionLanguage = AUTO_SPEECH_LANGUAGE;
+  let transcriptionLanguage = "auto";
   return createEnvironmentTranscriber({
     canSend,
     prepare: async (signal) => {
-      requestedLanguage = getSpeechLanguage();
-      transcriptionLanguage = requestedLanguage;
+      const requestedLanguage = getSpeechLanguage();
       if (provider) {
         await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
-        // The provider detects languages itself; this only picks word spacing for the composer.
-        return effectiveSpeechLanguage(cloudSpeechLanguages, requestedLanguage);
+        transcriptionLanguage = effectiveSpeechLanguage(cloudSpeechLanguages, requestedLanguage);
+        return transcriptionLanguage;
       }
       const status = await runSpeech(getEnvironmentSpeechStatus(prepared), signal, canSend);
       if (!status.supported)
