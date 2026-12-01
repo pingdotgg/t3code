@@ -93,11 +93,10 @@ export function useAssistantCitationTarget({
         if (event.isComposing || event.keyCode === 229) return;
         if (event.key === "Escape") {
           // Find in Thread closes on window bubble after this document listener.
-          const findBar = event.defaultPrevented
-            ? null
-            : document.querySelector("[data-thread-find-bar]");
-          if (findBar !== null && isInSideChatPane(findBar) === isInSideChatPane(event.target)) {
-            return;
+          if (!event.defaultPrevented) {
+            const inSideChat = isInSideChatPane(event.target);
+            const findBars = document.querySelectorAll("[data-thread-find-bar]");
+            if (Array.from(findBars).some((bar) => isInSideChatPane(bar) === inSideChat)) return;
           }
           dismiss(false);
         } else if (

@@ -2068,6 +2068,9 @@ describe("MessagesTimeline citations", () => {
     ];
     const renderWithFind = (findOpen: boolean) => (
       <>
+        <div data-side-chat-pane="side">
+          <div data-thread-find-bar />
+        </div>
         {findOpen ? (
           <div data-thread-find-bar>
             <input type="search" aria-label="Find in thread" />
