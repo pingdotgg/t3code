@@ -226,6 +226,7 @@ it.each([
       <div
         style={
           {
+            "--background": background,
             "--code-background": background,
             "--diff-addition": "#2ea043",
             "--diff-deletion": "#f85149",
