@@ -460,6 +460,68 @@ it.effect(
     }),
 );
 
+it.effect("keeps Azure repository paths in multi-repository list entries", () =>
+  Effect.gen(function* () {
+    const identities: Record<string, OrchestrationProjectShell["repositoryIdentity"]> = {
+      "/ws/a": project({
+        id: "p1",
+        title: "a",
+        workspaceRoot: "/a",
+        repository: "org-a/project/_git/web",
+        provider: "azure-devops",
+        host: "dev.azure.com",
+      }).repositoryIdentity,
+      "/ws/b": project({
+        id: "p1",
+        title: "b",
+        workspaceRoot: "/b",
+        repository: "org-b/project/_git/web",
+        provider: "azure-devops",
+        host: "dev.azure.com",
+      }).repositoryIdentity,
+    };
+    const seen: string[] = [];
+    const service = yield* makeService({
+      projects: [
+        {
+          ...project({ id: "p1", title: "workspace", workspaceRoot: "/ws" }),
+          trackedFolders: [
+            { name: "a", path: "/ws/a", discovered: true },
+            { name: "b", path: "/ws/b", discovered: true },
+          ],
+        },
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("azure-devops"), {
+          ...keyedByCanonicalKey,
+          listChangeRequests: ({ repository }) =>
+            Effect.succeed({
+              items: [changeRequest(repository === "web" ? 1 : 2, "2026-07-02T00:00:00Z")],
+              truncated: false,
+              continues: false,
+            }),
+          getChangeRequestSummary: ({ cwd, repository }) =>
+            Effect.sync(() => {
+              seen.push(`${cwd} ${repository}`);
+              return changeRequest(2, "2026-07-02T00:00:00Z");
+            }),
+        }),
+      ],
+      resolveRepositoryIdentity: (cwd) => Effect.succeed(identities[cwd] ?? null),
+    });
+
+    const result = yield* service.list({ state: "open" });
+    assert.deepStrictEqual(result.entries.map(({ repository }) => repository).toSorted(), [
+      "org-a/project/_git/web",
+      "org-b/project/_git/web",
+    ]);
+
+    const target = result.entries.find((entry) => entry.repository.startsWith("org-b/"))!;
+    yield* service.summary(target, { recoverTransientFailure: false });
+    assert.deepStrictEqual(seen, ["/ws/b web"]);
+  }),
+);
+
 it.effect("keeps a repository's line counts apart from its mirror on another host", () =>
   Effect.gen(function* () {
     const identities: Record<string, OrchestrationProjectShell["repositoryIdentity"]> = {

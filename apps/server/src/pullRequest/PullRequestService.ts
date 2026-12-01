@@ -1193,7 +1193,7 @@ export const make = Effect.gen(function* () {
       ...input,
       projectId: project.project.id,
       host: project.host,
-      repository: project.repository,
+      repository: project.remote.slice(project.remote.indexOf("/") + 1),
     };
   });
 
@@ -1401,7 +1401,7 @@ export const make = Effect.gen(function* () {
       host: input.project.host,
       projectId: input.project.project.id,
       projectTitle: input.project.project.title,
-      repository: input.project.repository,
+      repository: input.project.remote.slice(input.project.remote.indexOf("/") + 1),
       number: input.item.number,
       title: input.item.title,
       url: input.item.url,
