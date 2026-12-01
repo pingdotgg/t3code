@@ -88,6 +88,72 @@ describe("UsageAggregator", () => {
     expect(bucket).not.toHaveProperty("ultrafastCostUsd");
   });
 
+  it("keeps records inside a session's usage windows", () => {
+    const startMs = Date.parse("2026-08-08T12:00:00Z");
+    const aggregator = new UsageAggregator({
+      timeZone: "UTC",
+      sinceDay: "2026-08-01",
+      untilDay: "2026-08-31",
+      rates,
+    });
+    const scope = {
+      transcriptPath: "/transcript.jsonl",
+      sessions: [
+        new Map([
+          ["session-window", [{ startMs, endMs: startMs + 1_000 }]],
+          ["session-open", [{ startMs: startMs + 1_000, endMs: null }]],
+        ]),
+      ],
+    };
+    const add = (usage: UsageRecord, sourcePath?: string) =>
+      aggregator.add(usage, sourcePath, scope);
+    add(record({ sessionId: "session-window", timestampMs: startMs - 1 }));
+    add(record({ sessionId: "session-window", timestampMs: startMs }));
+    add(record({ sessionId: "session-window", timestampMs: startMs + 999 }));
+    add(record({ sessionId: "session-window", timestampMs: startMs + 1_000 }));
+    add(record({ sessionId: "session-open", timestampMs: startMs + 1_000 }));
+    add(record({ sessionId: "session-open", timestampMs: startMs + 5_000 }));
+    add(
+      record({ sessionId: "session-outside", timestampMs: startMs, dedupeKey: "msg_1:" }),
+      "outside.jsonl",
+    );
+    add(
+      record({ sessionId: "session-window", timestampMs: startMs, dedupeKey: "msg_1:" }),
+      "inside.jsonl",
+    );
+
+    const summary = aggregator.finish();
+    expect(summary.buckets.reduce((sum, bucket) => sum + bucket.records, 0)).toBe(5);
+    expect(summary.buckets.reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0)).toBe(250);
+    expect(summary.buckets.at(-1)?.sourcePath).toBe("inside.jsonl");
+  });
+
+  it("matches thread sessions by transcript path when the record session ID differs", () => {
+    const transcriptPath = "/x/s.jsonl";
+    const timestampMs = Date.parse("2026-08-08T12:00:00Z");
+    const aggregator = new UsageAggregator({
+      timeZone: "UTC",
+      sinceDay: "2026-08-01",
+      untilDay: "2026-08-31",
+      rates,
+    });
+
+    const sessions = [new Map([[transcriptPath, [{ startMs: timestampMs, endMs: null }]]])];
+    expect(
+      aggregator.add(record({ sessionId: "transcript-uuid", timestampMs }), undefined, {
+        sessions,
+        transcriptPath,
+      }),
+    ).toBe(true);
+    expect(
+      aggregator.add(record({ sessionId: "transcript-uuid", timestampMs }), undefined, {
+        sessions,
+        transcriptPath: "/x/unrelated.jsonl",
+      }),
+    ).toBe(false);
+    expect(aggregator.finish().buckets.reduce((sum, bucket) => sum + bucket.records, 0)).toBe(1);
+  });
+
   it("merges partial copies of a key by channel maximum in the first copy's bucket", () => {
     const zeroTotals = {
       uncachedInputTokens: 0,

@@ -89,6 +89,8 @@ export interface ProviderUsageInstance<Config> {
 
 export interface ProviderUsageScan {
   readonly dir: string;
+  /** Allowed provider instances that own usage records returned from this source. */
+  readonly instanceIds?: ReadonlyArray<ProviderInstanceId>;
   readonly volumeId?: string;
   readonly hostId?: string;
   readonly status?: UsageSource["status"];
@@ -130,6 +132,8 @@ export type ProviderUsageReader<Config, R> =
       ) => Effect.Effect<
         ReadonlyArray<{
           readonly dir: string;
+          /** Root whose usage source reports this root's records, so servers that predate this root claim the same folder. */
+          readonly sourceDir?: string;
           readonly fileName?: string;
           readonly refreshing?: true;
         }>,

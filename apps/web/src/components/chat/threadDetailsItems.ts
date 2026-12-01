@@ -30,6 +30,16 @@ export const THREAD_DETAILS_ITEMS = [
   { id: "usage", label: msg("Usage limits"), defaultVisible: false },
   { id: "context", label: msg("Context window"), defaultVisible: false },
   {
+    id: "cost",
+    label: msg("Total cost", { $context: "thread details item: what the thread cost" }),
+    defaultVisible: false,
+  },
+  {
+    id: "costByModel",
+    label: msg("Per-model cost", { $context: "thread details item: cost by model" }),
+    defaultVisible: false,
+  },
+  {
     id: "machineLoad",
     label: msg("Machine load", { $context: "thread details item: CPU, memory and disk use" }),
     defaultVisible: false,
@@ -96,6 +106,11 @@ export const THREAD_DETAILS_BLOCKS = [
   { id: "tasks", group: null, label: msg("Agent tasks") },
   { id: "usage", group: null, label: msg("Usage limits") },
   { id: "context", group: null, label: msg("Context window") },
+  {
+    id: "cost",
+    group: null,
+    label: msg("Cost", { $context: "thread details item: what the thread cost" }),
+  },
   {
     id: "machineLoad",
     group: null,

@@ -769,6 +769,14 @@ describe("openCodeUsageReader", () => {
         sources.map((source) => source.dir).sort(),
         [defaultRoot, instanceRoot, xdgRoot].sort(),
       );
+      assert.deepStrictEqual(
+        Object.fromEntries(sources.map((source) => [source.dir, source.instanceIds?.toSorted()])),
+        {
+          [defaultRoot]: ["opencode", "opencode-list"].map((id) => ProviderInstanceId.make(id)),
+          [instanceRoot]: ["opencode-list"].map((id) => ProviderInstanceId.make(id)),
+          [xdgRoot]: ["opencode-xdg"].map((id) => ProviderInstanceId.make(id)),
+        },
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

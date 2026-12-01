@@ -405,6 +405,7 @@ export interface ProjectionRecordFilter {
   readonly turnItemRunId?: RunId;
   readonly messageIds?: ReadonlyArray<MessageId>;
   readonly messageRunIds?: ReadonlyArray<RunId>;
+  readonly messageDelegatedCompletionParentRunIds?: ReadonlyArray<RunId>;
   readonly turnItemRunIds?: ReadonlyArray<RunId | null>;
   readonly turnItemNodeIds?: ReadonlyArray<NodeId>;
   readonly runIds?: ReadonlyArray<RunId>;
@@ -596,6 +597,15 @@ export interface ProjectionStoreV2Shape {
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
+  readonly listMessagesSentBy: (senderThreadId: ThreadId) => Effect.Effect<
+    ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly messageId: MessageId;
+      readonly createdAt: DateTime.Utc;
+      readonly runId: RunId | null;
+    }>,
+    ProjectionStoreV2Error
+  >;
   /** Undeleted subagents and side chats in the thread's root family, archived or not, with their parent. */
   readonly listLiveNestedThreads: (
     threadId: ThreadId,
@@ -4630,7 +4640,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           `,
           (fields !== undefined && !fields.includes("messages")) ||
           (window === undefined &&
-            matchesNothing(filter?.messageIds, filter?.messageRoles, filter?.messageRunIds))
+            matchesNothing(
+              filter?.messageIds,
+              filter?.messageRoles,
+              filter?.messageRunIds,
+              filter?.messageDelegatedCompletionParentRunIds,
+            ))
             ? Effect.succeed([])
             : window === undefined
               ? sql<PayloadRow>`
@@ -4643,6 +4658,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ${filter?.monitorNotificationsOnly === true ? sql`AND json_extract(payload_json, '$.notification.source.kind') = 'monitor'` : sql``}
                   ${filter?.delegatedTaskMessagesOnly === true ? sql`AND ${sql.literal(DELEGATED_TASK_MESSAGE_CONDITION)}` : sql``}
                   ${filter?.messageRunIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.messageRunIds)}))`}
+                  ${filter?.messageDelegatedCompletionParentRunIds === undefined ? sql`` : sql`AND json_extract(payload_json, '$.delegatedCompletion.parentRunId') IN (SELECT value FROM json_each(${encodeIdList(filter.messageDelegatedCompletionParentRunIds)}))`}
                 ${
                   filter?.recentMessageLimit === undefined
                     ? sql`ORDER BY created_at ASC, message_id ASC`
@@ -4856,6 +4872,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           const loadedMessageIds =
             filter?.messageIds === undefined &&
             filter?.messageRunIds === undefined &&
+            filter?.messageDelegatedCompletionParentRunIds === undefined &&
             (filter?.messageRoles === undefined ||
               (filter.messageRoles.includes("user") && filter.messageRoles.includes("assistant")))
               ? undefined
@@ -6941,6 +6958,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map((rows) => [...new Set(rows.map((row) => ThreadId.make(row.child_thread_id)))]),
         Effect.mapError(controlReadError(threadId)),
       );
+    const listMessagesSentBy: ProjectionStoreV2Shape["listMessagesSentBy"] = Effect.fn(
+      "ProjectionStore.listMessagesSentBy",
+    )((senderThreadId) =>
+      sql<{
+        readonly thread_id: string;
+        readonly message_id: string;
+        readonly created_at: string;
+        readonly run_id: string | null;
+      }>`SELECT thread_id, message_id, created_at, run_id
+        FROM orchestration_v2_projection_messages
+        WHERE json_valid(payload_json) AND json_extract(payload_json,'$.senderThreadId') = ${senderThreadId}
+        ORDER BY created_at, message_id`.pipe(
+        Effect.map((rows) =>
+          rows.map((row) => ({
+            threadId: ThreadId.make(row.thread_id),
+            messageId: MessageId.make(row.message_id),
+            createdAt: DateTime.makeUnsafe(row.created_at),
+            runId: row.run_id === null ? null : RunId.make(row.run_id),
+          })),
+        ),
+        Effect.mapError(controlReadError(senderThreadId)),
+      ),
+    );
     // Subagents and side chats share their parent's root, so the root index bounds the read.
     const listLiveNestedThreads: ProjectionStoreV2Shape["listLiveNestedThreads"] = (threadId) =>
       sql<{ readonly thread_id: string; readonly parent_thread_id: string }>`SELECT
@@ -10459,6 +10499,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getSubagentCount: readOnReader(getSubagentCount),
       getRunCount: readOnReader(getRunCount),
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
+      listMessagesSentBy: readOnReader(listMessagesSentBy),
       listLiveNestedThreads: readOnReader(listLiveNestedThreads),
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),

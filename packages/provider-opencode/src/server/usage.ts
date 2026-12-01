@@ -1,3 +1,4 @@
+import type { ProviderInstanceId } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
   totalTokens,
@@ -497,16 +498,24 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
     windowStartMs,
     retentionCutoffMs,
   }) {
-    const roots = new Set<string>();
+    const roots = new Map<string, Set<ProviderInstanceId>>();
     for (const instance of instances) {
-      for (const root of yield* resolveOpenCodeDataDirs(instance.environment)) roots.add(root);
+      for (const root of yield* resolveOpenCodeDataDirs(instance.environment)) {
+        let instanceIds = roots.get(root);
+        if (instanceIds === undefined) {
+          instanceIds = new Set();
+          roots.set(root, instanceIds);
+        }
+        instanceIds.add(instance.instanceId);
+      }
     }
     return yield* Effect.forEach(
       roots,
-      (dir) =>
+      ([dir, instanceIds]) =>
         readOpenCodeUsage(dir, windowStartMs, retentionCutoffMs).pipe(
           Effect.map((result) => ({
             dir,
+            instanceIds: [...instanceIds],
             files: result.missing && !result.error ? null : result.files,
             status: result.error ? ("partial" as const) : ("ok" as const),
             ...(result.error ? { message: "Some OpenCode history could not be read." } : {}),
