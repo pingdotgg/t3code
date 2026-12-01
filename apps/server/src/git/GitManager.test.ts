@@ -3931,6 +3931,16 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           )
           .map((event) => event.text);
         expect(hookLines).toContain("a".repeat(499));
+
+        // Myanmar KA plus vowel sign AA: Intl.Segmenter puts a boundary between them.
+        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "split spacing mark\n");
+        const spacing = yield* runStackedAction(manager, {
+          cwd: repoDir,
+          action: "commit",
+          commitMessage: `${"a".repeat(68)}\u1000\u102Bbbbb`,
+        });
+
+        expect(spacing.toast.description).toBe(`${"a".repeat(68)}...`);
       }),
   );
 
