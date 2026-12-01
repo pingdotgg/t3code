@@ -50,11 +50,10 @@ import {
 import { Spinner } from "~/components/ui/spinner";
 import { cn } from "~/lib/utils";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
-import { useLayoutPaneFocusedRef } from "~/layout/layoutPaneContext";
+import { usePaneCommands } from "~/layout/paneCommands";
 import {
   buildMenuItems,
   buildSyncMenuItems,
-  commitPushShortcutPressActs,
   formatGitActionElapsed,
   GIT_ACTION_SUCCESS_VISIBLE_MS,
   hasUsableGitMenuContent,
@@ -123,8 +122,7 @@ import {
 } from "~/diffPanelStore";
 import { useClientSettings } from "~/hooks/useSettings";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";
-import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
-import { isTerminalFocused } from "~/lib/terminalFocus";
+import { shortcutLabelForCommand } from "~/keybindings";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { vcsActionManager, vcsEnvironment, vcsStatusRevalidation } from "~/state/vcs";
@@ -913,30 +911,18 @@ function CheckoutGitActionsControl({
     void runGitActionWithToast({ action: "push" });
   };
 
-  const runCommitPushFromShortcut = useEffectEvent(() => runCommitPush(true));
-  const paneFocusedRef = useLayoutPaneFocusedRef();
   const handlesCommitPushShortcut =
     (presentation !== undefined || onShortcutHostChange !== undefined) && isRepo;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown for the mounted git control's commit and push shortcuts
-  useEffect(() => {
-    if (!listenForShortcuts || !handlesCommitPushShortcut) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      const press = {
-        paneFocused: paneFocusedRef.current,
-        defaultPrevented: event.defaultPrevented,
-        repeat: event.repeat,
-      };
-      if (!commitPushShortcutPressActs(press)) return;
-      const command = resolveShortcutCommand(event, keybindings, {
-        context: { terminalFocus: isTerminalFocused() },
-      });
-      if (command !== "git.commitPush") return;
-      event.preventDefault();
-      runCommitPushFromShortcut();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handlesCommitPushShortcut, keybindings, listenForShortcuts, paneFocusedRef]);
+  usePaneCommands(
+    {
+      "git.commitPush": (event) => {
+        if (event.repeat) return false;
+        event.preventDefault();
+        runCommitPush(true);
+      },
+    },
+    { enabled: listenForShortcuts && handlesCommitPushShortcut },
+  );
 
   const openDialogForMenuItem = (item: GitActionMenuItem) => {
     if (!canWriteSourceControl || item.disabled) return;
