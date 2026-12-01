@@ -103,7 +103,6 @@ import { createSwipeRowActivation } from "./swipe-row-activation";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "./thread-swipe-actions";
 import { useFabScroll } from "./FabScrollContext";
 import { holdLaunchSplashForHomeRows, settleLaunchSplashHomeRows } from "./home-launch-splash";
-import { perfProbe } from "../development/perf-probe-hooks";
 import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
@@ -790,7 +789,6 @@ export function HomeScreen(props: HomeScreenProps) {
                 ref={listRef}
                 onLoad={() => {
                   settleLaunchSplashHomeRows();
-                  perfProbe?.homeListShown();
                   activateVisibleRows(threadListV2Items);
                 }}
                 onTouchStart={(event) => trackListTouches(event, true)}

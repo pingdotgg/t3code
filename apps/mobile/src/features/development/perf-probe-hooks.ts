@@ -8,8 +8,6 @@ export interface PerfProbe {
   readonly key: () => void;
   /** A thread's timeline rows became visible. */
   readonly contentShown: (thread: string) => void;
-  /** Home's thread list laid out its rows; the first call after launch ends the cold start. */
-  readonly homeListShown: () => void;
 }
 
 // behavior-probe-entry runs before the app's modules in index.ts, so this is read after it installs.

@@ -89,63 +89,8 @@ Object.assign(globalThis, {
         entry.frameAt = performance.now();
       });
     },
-    homeListShown: reportColdStart,
   },
 });
-
-interface StartupTiming {
-  readonly startTime?: number | null;
-  readonly endTime?: number | null;
-}
-const roundMs = (ms: number | null | undefined) => (ms == null ? null : Math.round(ms));
-let coldStartReported = false;
-
-/**
- * Logs `[t3-startup]` lines for coldstart-measure.sh, on performance.now()'s clock: `list` on the
- * thread list's first frame, `quiet` once the JS thread then keeps every frame under 50 ms for 1 s.
- */
-function reportColdStart() {
-  if (coldStartReported) return;
-  coldStartReported = true;
-  const bundle = (performance as { rnStartupTiming?: StartupTiming }).rnStartupTiming;
-  const bundleStart = bundle?.startTime ?? null;
-  const bundleEnd = bundle?.endTime ?? null;
-  requestAnimationFrame(() => {
-    const listAt = performance.now();
-    console.log(
-      `[t3-startup] list ${JSON.stringify({
-        bundleEvalMs: roundMs(
-          bundleStart == null || bundleEnd == null ? null : bundleEnd - bundleStart,
-        ),
-        evalEndToListMs: roundMs(bundleEnd == null ? null : listAt - bundleEnd),
-        evalStartToListMs: roundMs(bundleStart == null ? null : listAt - bundleStart),
-      })}`,
-    );
-    let last = listAt;
-    let quietSince = listAt;
-    let longestGap = 0;
-    const tick = () => {
-      const now = performance.now();
-      if (now - last > 50) {
-        quietSince = now;
-        longestGap = Math.max(longestGap, now - last);
-      }
-      last = now;
-      if (now - quietSince < 1000 && now - listAt < 30_000) {
-        requestAnimationFrame(tick);
-        return;
-      }
-      console.log(
-        `[t3-startup] quiet ${JSON.stringify({
-          listToQuietMs: roundMs(quietSince - listAt),
-          longestFrameGapMs: roundMs(longestGap),
-          timedOut: now - quietSince < 1000,
-        })}`,
-      );
-    };
-    requestAnimationFrame(tick);
-  });
-}
 
 /** Visits every mounted fiber; `enter` returns the context passed to the fiber's children. */
 function walk<C>(fiber: Fiber | null, context: C, enter: (fiber: Fiber, context: C) => C) {
