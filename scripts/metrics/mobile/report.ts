@@ -140,6 +140,7 @@ export const WORKLOAD_KEYS = [
   "platform",
   "seeded",
   "latencyMs",
+  "https",
 ] as const;
 /** Settings that change timing without changing the workload. */
 export const PROBE_KEYS = ["renders"] as const;

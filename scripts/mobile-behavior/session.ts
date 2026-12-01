@@ -14,7 +14,8 @@ import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
 
 import { APP_ID, DeviceError, makeDevice, SCHEME, type ProbeState } from "./device.ts";
-import { freePort, startEnvironment, uuid, type EnvironmentOptions } from "./environment.ts";
+import { startEnvironment, uuid, type EnvironmentOptions } from "./environment.ts";
+import { freePort } from "./route.ts";
 import { serveReleaseBytecode } from "./release-bytecode.ts";
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../..");

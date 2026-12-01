@@ -27,6 +27,7 @@ import {
   renewWhileRunning,
   type PoolAccess,
 } from "../../mobile-behavior/pool.ts";
+import { ensureCa, trustCommand } from "../../mobile-behavior/route.ts";
 import { reachableHost, startSession, type Build } from "../../mobile-behavior/session.ts";
 import type { Device as PoolDevice } from "../../mobile-e2e/device.ts";
 import {
@@ -148,6 +149,8 @@ interface MeasureOptions {
   readonly build: Build;
   readonly seedDatabase: Option.Option<string>;
   readonly latencyMs: number;
+  /** The root CA the app's `https://` route chains to; none pairs over plain http. */
+  readonly httpsCaDir: Option.Option<string>;
   readonly reopenThread: Option.Option<string>;
   readonly profile: boolean;
 }
@@ -179,6 +182,7 @@ const measureOnce = Effect.fn("mobileMetrics.measureOnce")(function* (options: M
     environment: {
       ...(Option.isSome(options.seedDatabase) ? { seedDatabase: options.seedDatabase.value } : {}),
       latencyMs: options.latencyMs,
+      ...(Option.isSome(options.httpsCaDir) ? { httpsCaDir: options.httpsCaDir.value } : {}),
       serverEnv: forge.env,
       prepareWorkspace: (workspace) =>
         prepareBenchProject(forge)(workspace).pipe(
@@ -426,6 +430,7 @@ const metaFor = Effect.fn("mobileMetrics.metaFor")(function* (
     readonly build: Build;
     readonly seedDatabase: Option.Option<string>;
     readonly latencyMs: number;
+    readonly https: boolean;
   },
 ) {
   return {
@@ -439,6 +444,7 @@ const metaFor = Effect.fn("mobileMetrics.metaFor")(function* (
     renders: workload.renders,
     seeded: Option.isSome(workload.seedDatabase),
     latencyMs: workload.latencyMs,
+    https: workload.https,
     loadBefore: yield* machineLoad,
     measuredAt: DateTime.formatIso(yield* DateTime.now),
   };
@@ -536,6 +542,28 @@ const casesOf = (list: string) => {
     : Effect.succeed(CASE_NAMES.filter((name) => named.includes(name)));
 };
 
+/** With `--https`, makes or reuses the root CA before any device work and says how to trust it. */
+const httpsCaOf = Effect.fn("mobileMetrics.httpsCa")(function* (
+  input: { readonly https: boolean; readonly httpsCaDir: Option.Option<string> },
+  out: string,
+) {
+  if (!input.https) return Option.none<string>();
+  const dir = NodePath.resolve(
+    Option.getOrElse(input.httpsCaDir, () => NodePath.join(out, "https-ca")),
+  );
+  yield* printTrust(dir);
+  return Option.some(dir);
+});
+
+const printTrust = Effect.fn("mobileMetrics.printTrust")(function* (dir: string) {
+  const ca = yield* ensureCa(dir).pipe(
+    Effect.mapError((error) => new MetricsError({ message: error.message })),
+  );
+  yield* Console.error(
+    `Root CA: ${ca.cert}\nTrust it once per simulator, on the Mac that hosts it (copy the file there):\n  ${trustCommand(ca.cert)}`,
+  );
+});
+
 const measureFlags = {
   platform: Flag.Literals("platform", ["ios", "android"]).pipe(
     Flag.withDescription(
@@ -616,9 +644,21 @@ const measureFlags = {
   ),
   latencyMs: Flag.Int("latency-ms").pipe(
     Flag.withDescription(
-      "One-way delay on the route the app pairs over, to stand in for a relay or cellular route. A request then costs twice this, and a new connection twice more.",
+      "One-way delay on the route the app pairs over, to stand in for a relay or cellular route. A request then costs twice this, and a new connection twice more (four times with `--https`: TCP plus a TLS 1.3 handshake).",
     ),
     Flag.withDefault(0),
+  ),
+  https: Flag.Boolean("https").pipe(
+    Flag.withDescription(
+      "Pair over https:// through a TLS proxy on the same route, as relay users connect. The simulator must trust the root CA first; see `https-ca`.",
+    ),
+    Flag.withDefault(false),
+  ),
+  httpsCaDir: Flag.String("https-ca-dir").pipe(
+    Flag.withDescription(
+      "Directory of the root CA `--https` signs with, made on first use and reused, so a simulator trusts it once. Defaults to `https-ca` in the run's output.",
+    ),
+    Flag.optional,
   ),
   host: Flag.String("host").pipe(
     Flag.withDescription(
@@ -656,6 +696,7 @@ const runCommand = Command.make(
     yield* checkBuild(input);
     const meta = yield* metaFor(checkout, { ...input, cases });
     const artifacts = `${out.replace(/\.json$/, "")}-artifacts`;
+    const httpsCaDir = yield* httpsCaOf(input, artifacts);
     const measured = yield* withBenchmarkDevice(
       artifacts,
       input.device,
@@ -677,6 +718,7 @@ const runCommand = Command.make(
             build: input.build,
             seedDatabase: input.seedDatabase,
             latencyMs: input.latencyMs,
+            httpsCaDir,
             reopenThread: input.reopenThread,
             profile: input.profile,
             host: Option.getOrElse(input.host, reachableHost),
@@ -727,6 +769,7 @@ const abCommand = Command.make(
       yield* metaFor(checkouts[1], { ...input, cases }),
     ] as const;
     const host = Option.getOrElse(input.host, reachableHost);
+    const httpsCaDir = yield* httpsCaOf(input, outDir);
     let launches = 0;
     const saved = yield* withBenchmarkDevice(outDir, input.device, input.deviceTarget, (driver) =>
       runAbRounds({
@@ -749,6 +792,7 @@ const abCommand = Command.make(
             build: input.build,
             seedDatabase: input.seedDatabase,
             latencyMs: input.latencyMs,
+            httpsCaDir,
             reopenThread: input.reopenThread,
             profile: input.profile,
             host,
@@ -838,6 +882,23 @@ const noiseCommand = Command.make(
   }),
 ).pipe(Command.withDescription("Each metric's A/A spread and a floor for `compare --floors`."));
 
+const httpsCaCommand = Command.make(
+  "https-ca",
+  {
+    dir: Flag.String("dir").pipe(
+      Flag.withDescription("Directory to make the root CA in, or reuse it from."),
+      Flag.withDefault("mobile-metrics-ca"),
+    ),
+  },
+  Effect.fn("mobileMetrics.httpsCaCommand")(function* (input) {
+    yield* printTrust(NodePath.resolve(input.dir));
+  }),
+).pipe(
+  Command.withDescription(
+    "Make or reuse the root CA for `--https`, and print the command that makes a simulator trust it. Pass the same dir as `--https-ca-dir`.",
+  ),
+);
+
 const summaryCommand = Command.make(
   "summary",
   { file: Argument.String("file").pipe(Argument.withDescription("A result JSON.")) },
@@ -869,7 +930,14 @@ the production bundle as Hermes bytecode: real times and a flat heap, but no com
 \`--renders\`, and minified component names in soak retention. Soak in release. Trust a change
 only from \`ab\` on one simulator model and build.`,
   ),
-  Command.withSubcommands([runCommand, abCommand, compareCommand, noiseCommand, summaryCommand]),
+  Command.withSubcommands([
+    runCommand,
+    abCommand,
+    compareCommand,
+    noiseCommand,
+    summaryCommand,
+    httpsCaCommand,
+  ]),
 );
 
 if (import.meta.main) {

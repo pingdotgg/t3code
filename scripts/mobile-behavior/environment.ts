@@ -32,6 +32,8 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 
+import { deviceRoute, freePort } from "./route.ts";
+
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../..");
 export const EVAL_INSTANCE = ProviderInstanceId.make("evalbot");
 export const EVAL_MODEL = "eval/scripted";
@@ -41,61 +43,6 @@ export const uuid = Effect.flatMap(SecureRandom.SecureRandom, (random) => random
 export class EnvironmentError extends Schema.TaggedError<EnvironmentError>()("EnvironmentError", {
   message: Schema.String,
 }) {}
-
-export const freePort = () =>
-  Effect.callback<number>((resume) => {
-    const server = NodeNet.createServer();
-    server.listen(0, () => {
-      const address = server.address();
-      server.close(() =>
-        resume(Effect.succeed(typeof address === "object" && address ? address.port : 0)),
-      );
-    });
-  });
-
-/**
- * A TCP proxy to `target` that holds every chunk for `latencyMs` in each direction, and a new
- * connection's first bytes for one more round trip, as its handshake would cost. It stands in
- * for a relay or cellular route; the port it listens on lives as long as the caller's scope.
- */
-const latencyProxy = Effect.fn("environment.latencyProxy")(function* (
-  target: number,
-  latencyMs: number,
-) {
-  const port = yield* freePort();
-  yield* Effect.acquireRelease(
-    Effect.sync(() => {
-      const sockets = new Set<NodeNet.Socket>();
-      const server = NodeNet.createServer((client) => {
-        const upstream = NodeNet.connect(target, "127.0.0.1");
-        const opened = performance.now();
-        for (const [from, to] of [
-          [client, upstream],
-          [upstream, client],
-        ] as const) {
-          sockets.add(from);
-          from.on("data", (chunk) => {
-            // Timers of one length fire in the order set, so chunks keep their order.
-            const handshake =
-              from === client ? Math.max(0, opened + 2 * latencyMs - performance.now()) : 0;
-            setTimeout(() => to.writable && to.write(chunk), latencyMs + handshake);
-          });
-          from.on("end", () => setTimeout(() => to.end(), latencyMs));
-          from.on("error", () => to.destroy());
-          from.on("close", () => sockets.delete(from));
-        }
-      });
-      server.listen(port, "0.0.0.0");
-      return { server, sockets };
-    }),
-    ({ server, sockets }) =>
-      Effect.sync(() => {
-        server.close();
-        for (const socket of sockets) socket.destroy();
-      }),
-  );
-  return port;
-});
 
 const waitForPort = Effect.fn("environment.waitForPort")(function* (port: number) {
   for (let attempt = 0; attempt < 120; attempt++) {
@@ -180,6 +127,11 @@ export interface EnvironmentOptions {
   readonly seedDatabase?: string;
   /** One-way delay, in ms, on the route the app pairs over. The harness's own calls skip it. */
   readonly latencyMs?: number;
+  /**
+   * Pairs over `https://` with a leaf certificate signed by the root CA in this directory, made on
+   * first use. The device must trust that root (`trustCommand`) before it pairs.
+   */
+  readonly httpsCaDir?: string;
 }
 
 /** Starts the server in the caller's scope; the scope's end stops it. */
@@ -240,7 +192,18 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
     (child) => Effect.sync(() => child.kill("SIGTERM")),
   );
   yield* waitForPort(port);
-  const devicePort = input.latencyMs ? yield* latencyProxy(port, input.latencyMs) : port;
+  const route = yield* deviceRoute(port, {
+    ...(input.latencyMs ? { latencyMs: input.latencyMs } : {}),
+    ...(input.httpsCaDir
+      ? {
+          https: {
+            caDir: input.httpsCaDir,
+            certDir: NodePath.join(input.baseDir, "https"),
+            host: input.deviceHost,
+          },
+        }
+      : {}),
+  });
   const origin = `http://127.0.0.1:${port}`;
   const issued = yield* runCli([
     "auth",
@@ -525,7 +488,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
         "--base-dir",
         input.baseDir,
         "--base-url",
-        `http://${input.deviceHost}:${devicePort}`,
+        `${route.scheme}://${input.deviceHost}:${route.port}`,
         "--ttl",
         "15m",
         "--label",
