@@ -3009,6 +3009,55 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
+  it.effect("ends a local command's turn whose prompt never answers after its reply", () =>
+    Effect.gen(function* () {
+      const session = yield* openClaudeReplaySession(
+        [
+          ...claudeFrames.open.map((entry) =>
+            entry.frame.method === "initialize" && entry.type === "emit_inbound"
+              ? {
+                  ...entry,
+                  frame: {
+                    ...entry.frame,
+                    result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] },
+                  },
+                }
+              : entry,
+          ),
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/prompt", params: "<any>" },
+          },
+          claudeFrames.update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Final report written." },
+          }),
+          // The agent finished its reply but never answers session/prompt.
+          claudeMarker("reply streamed"),
+        ],
+        undefined,
+        false,
+        {
+          source: "local",
+          commandPath: "/opt/prime/bin/prime-agent",
+          commandArgs: ["--mode", "acp"],
+        },
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      yield* session.throughMarker("reply streamed");
+      const terminal = yield* session.terminal.pipe(Effect.forkScoped);
+      yield* TestClock.adjust("24 hours");
+      const ended = yield* Fiber.join(terminal).pipe(
+        Effect.timeoutOption("5 seconds"),
+        TestClock.withLive,
+      );
+      assert.isTrue(
+        Option.isSome(ended),
+        "a silent prompt must end its turn instead of holding it open without limit",
+      );
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
   it.effect("surfaces Mistral's retry notice for a local vibe command", () =>
     Effect.gen(function* () {
       const session = yield* openClaudeReplaySession(
