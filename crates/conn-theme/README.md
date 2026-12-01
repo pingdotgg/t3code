@@ -2,4 +2,4 @@
 
 Conn theme palettes (`t3-code` light/dark, `t3-chat`, `grove`, `ocean`, `ember`, `iris`, plus custom JSON themes like Dark Ocean) and `color-mix` shell token math.
 
-- **References:** `docs/design-spec.md`, `.claude/skills/nckrtl-shell-design/references/tokens.md`, `packages/shared/src/themePalettes.ts`, `apps/web/src/index.css` (shell tokens at the end).
+The [desktop design specification](../../apps/conn-gpui/docs/design-spec.md) describes the shell roles and how views use them.

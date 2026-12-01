@@ -1,6 +1,6 @@
 # Architecture
 
-`conn-gpui` replaces Conn's Electron + React desktop surface (`apps/desktop` + `apps/web`) with a native Rust + GPUI desktop app that talks directly to `conn-server` (`apps/conn-server`).
+The native macOS client connects to Conn Server using the shared Rust core.
 
 ## System overview
 
@@ -36,27 +36,8 @@
 └──────────────────┼────────────────────────────────────────────────────────┘
                    │
                    ▼
-         conn-server (apps/conn-server)  —or—  T3 server (apps/server)
+         Conn Server (apps/conn-server)
 ```
-
-## Mapping Conn & Threadbear into `conn-gpui`
-
-| Capability | Conn specification (the Conn monorepo) | Threadbear GPUI reference (`.refs/threadbear`) | `conn-gpui` home |
-| --- | --- | --- | --- |
-| Wire protocol & RPC | `packages/contracts`, `packages/client-runtime` | `desktop/client/src/runner.rs` | `crates/conn-client` + `apps/conn-server/crates/{conn-wire,conn-contract}` |
-| Orbit Gateway client (Nodes, Projects, Profile, Tasks, Reverb) | `packages/client-runtime/src/orbitGateway/`, `apps/mobile/src/features/orbit/` | — | `crates/conn-orbit` (shared by `conn-desktop` and SwiftUI iOS via UniFFI; desktop-only panel state & file storage stay in `crates/conn-desktop/src/orbit/`) |
-| Client state & reducers | `packages/client-runtime/src/state/` (`shellReducer.ts`, `threadHistoryController.ts`) | `desktop/core/src/reducer/` | `crates/conn-state` |
-| Theme palettes & shell tokens | `packages/shared/src/themePalettes.ts`, `apps/web/src/index.css` (tail), `apps/web/src/themePalette.ts` | `desktop/gpui/src/style.rs` | `crates/conn-theme` |
-| macOS window & traffic lights | `apps/desktop/src/window/DesktopWindow.ts` (`MACOS_SHELL_HEADER_HEIGHT = 44`) | `desktop/gpui/src/main.rs`, `window_menu.rs`, `colour_space.rs` | `crates/conn-app/src/shell/` |
-| Workspace rail & sidebar | `apps/web/src/components/Sidebar.tsx`, `sidebar/workspaceVisuals.tsx`, `AppSidebarLayout.tsx` | `desktop/gpui/src/sidebar.rs`, `side_sections.rs` | `crates/conn-app/src/sidebar/` |
-| Chat timeline & markdown | `apps/web/src/components/ChatView.tsx`, `ChatMarkdown.tsx` | `desktop/gpui/src/thread.rs`, `rows/`, `rows/markdown.rs` | `crates/conn-app/src/chat/` |
-| Composer & branch toolbar | `apps/web/src/components/ComposerPromptEditorTiptap.tsx`, `BranchToolbar.tsx` | `desktop/gpui/src/composer.rs`, `slash_palette.rs` | `crates/conn-app/src/chat/composer.rs` |
-| Right panel tabs & splits | `apps/web/src/components/RightPanelTabs.tsx`, `RightPanelSheet.tsx` | `desktop/dock/`, `desktop/gpui/src/shell.rs` | `crates/conn-app/src/panels/` |
-| Files & Diff viewers | `apps/web/src/components/DiffPanel.tsx`, `pierre-tree-theme.ts` | `desktop/gpui/src/viewer.rs`, `review_pane.rs` | `crates/conn-app/src/panels/{files,diff}.rs` |
-| Embedded terminal | `apps/web/src/components/PersistentThreadTerminals.tsx` | `desktop/gpui/src/terminal.rs`, `terminal_element.rs` (`alacritty_terminal`) | `crates/conn-app/src/panels/terminal.rs` |
-| Embedded browser & `html_render` | `apps/desktop/src/preview/`, `apps/web/src/browser/` | `desktop/web/` (`cef-rs` + `dlopen` loader + `offscreen.rs` + `devtools.rs`) | `crates/conn-web` + `crates/conn-app/src/panels/browser.rs` |
-| Settings & Command Palette | `apps/web/src/components/AppRouteModal.tsx`, `CommandPalette.tsx` | `desktop/gpui/src/settings_window/`, `slash_palette.rs` | `crates/conn-app/src/{settings,palette}/` |
-| Scripted visual verification | `apps/desktop/src/snapShot/` | `desktop/gpui/src/automation.rs`, `scripted.rs` | `crates/conn-app/src/automation.rs` |
 
 ## Key architectural constraints
 

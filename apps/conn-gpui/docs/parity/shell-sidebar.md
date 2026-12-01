@@ -1,5 +1,7 @@
 # 1:1 Parity Audit: Window Shell, Workspace Rail, Sidebar & 44px Chat Header
 
+Historical parity audit. Paths to the original clients refer to the [archived tree](https://github.com/nckrtl/conn/tree/6a1f49065cd0d27d6806525b80e785b5e90f14e2). Use the [desktop lab](../../../../tools/design-labs/lab-gpui/README.md) for native development.
+
 > **Source of truth:** T3 Conn (`/Users/nckrtl/apps/conn/apps/web/src/` and `/Users/nckrtl/apps/conn/apps/desktop/src/window/DesktopWindow.ts`)
 > **Target implementation:** `conn-gpui` (`/Users/nckrtl/apps/conn-gpui/crates/conn-app/src/{main.rs,vibrancy.rs,menus.rs,app.rs,shell/,sidebar/,header/,panels/header.rs,chat/mod.rs,orbit_sync.rs}`, `crates/conn-state/src/{shell.rs,layout.rs}`, `crates/conn-theme/src/{lib.rs,tokens.rs}`)
 > **Scope baseline:** [docs/scope.md](../scope.md) (locked v1 cutlist — items marked `Drop` or `Orbit`-only are classified `[-]`; everything else in T3 Conn is in scope and tracked here).

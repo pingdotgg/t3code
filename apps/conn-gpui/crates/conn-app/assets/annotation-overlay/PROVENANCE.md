@@ -4,9 +4,7 @@
 
 - **Last built from:** `packages/annotation-overlay/dist/inject.js` (`vp build`, a self-contained IIFE) at
   `93dda184da382af9cd06062da11bbdcbe9e4ec5e` (#169). Its PR branch built it at `52495101c64f`.
-- **Source package:** `@t3tools/annotation-overlay`. It leaves the repo with the TypeScript stack and stays
-  readable at the `t3-final` tag (`git show t3-final:packages/annotation-overlay/src/inject.ts`).
-- **Larger changes:** rebuild in a `t3-final` worktree, then copy `dist/inject.js` here and record the commit.
+- **Original source:** [annotation-overlay at the pre-cleanup revision](https://github.com/nckrtl/conn/tree/6a1f49065cd0d27d6806525b80e785b5e90f14e2/packages/annotation-overlay).
 
 ## Bridge contract expected by `inject.js`
 

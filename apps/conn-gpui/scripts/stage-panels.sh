@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds every web panel in apps/panels/bundled-panels.txt and stages it at <dest>/<manifest id>
+# Builds every web panel in apps/conn-gpui/panels/bundled-panels.txt and stages it at <dest>/<manifest id>
 # (conn-panel.json plus dist/). Each panel builds with the Bun its package.json pins, from its
 # bun.lock (frozen). `--publish` copies an already staged tree into an app bundle. Either way the
 # new tree is built beside <dest> and exchanged with it in one atomic rename, so <dest> always
@@ -11,7 +11,7 @@
 # Set CONN_BUN to a Bun binary when `bun` on PATH is not the pinned version.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-LIST="$REPO_ROOT/apps/panels/bundled-panels.txt"
+LIST="$REPO_ROOT/apps/conn-gpui/panels/bundled-panels.txt"
 BUN_BIN="${CONN_BUN:-bun}"
 
 die() {

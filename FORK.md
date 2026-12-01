@@ -13,7 +13,7 @@ says what Conn is, how it still relates to T3 Code, and where the old fork notes
 | Desktop client   | `apps/conn-gpui`                | Native Rust + GPUI macOS app. It talks to the Conn Server through its Rust contract crates.                                                   |
 | iPhone app       | `apps/ios`                      | Native SwiftUI app on the shared Rust core (`conn-ffi`). It builds only in nick-vm.                                                           |
 | Shared Rust core | `crates/`                       | GPUI-free crates both native clients use: `conn-client`, `conn-state`, `conn-theme`, `conn-orbit`, `conn-ffi` and others.                     |
-| Design labs      | `apps/lab-gpui`, `apps/lab-ios` | Vite mocks of the desktop and iPhone shells with local fixtures (`npm --prefix apps run lab:gpui`, `lab:ios`). They never start an agent run. |
+| Design labs      | `tools/design-labs/lab-gpui`, `tools/design-labs/lab-ios` | Vite mocks of the desktop and iPhone shells with local fixtures (`npm --prefix tools/design-labs run lab:gpui`, `lab:ios`). They never start an agent run. |
 
 Builds:
 

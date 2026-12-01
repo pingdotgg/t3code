@@ -1,18 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic parity database seeder for disposable `:3891` Conn / conn-server (0.4.2).
-
-Creates throwaway git repos and writes reproducible parity data covering every
-core sidebar and timeline visual state (Pinned, Active, unselected Working,
-Waiting/Approval, Failed, Settled, Subagent lineage, Proposed plan, Markdown/code,
-and uncommitted git diffs) into:
-  - `engine.sqlite` (for standalone Rust `conn-server`)
-  - `statev2.sqlite` (when present, for `Conn.app`'s bundled TS server so both
-    `Conn.app` and `Conn GPUI.app` render the exact same live `:3891` state)
-  - `client-settings.json` (marks `onboardingCompletedAt` so `Conn.app` skips Welcome)
-
-Usage:
-  python3 scripts/seed-parity.py [--dev-dir /tmp/conn-gpui-dev] [--state-subdir userdata] [--statev2-only]
-"""
+"""Seed a disposable Conn Server database with the thread and project fixtures for native UI checks."""
 from __future__ import annotations
 
 import argparse
@@ -612,8 +599,7 @@ def build_parity_dataset(demo_app: Path, hello: Path) -> dict:
     ]
 
     # Ensure every non-main thread has real user/assistant messages and turn items so
-    # `visibleItemCount >= 2` and `latestUserMessageAt` are populated identically across
-    # both Conn.app (TS server) and conn-server (Rust).
+    # the shell has a visible item count and latest user timestamp for each thread.
     failed_tid = "thread-parity-failed"
     for entry in threads:
         tid = entry["thread"]["id"]
@@ -780,19 +766,6 @@ def build_parity_dataset(demo_app: Path, hello: Path) -> dict:
     }
 
 
-def write_client_settings(state_dir: Path) -> None:
-    state_dir.mkdir(parents=True, exist_ok=True)
-    settings_path = state_dir / "client-settings.json"
-    existing: dict = {}
-    if settings_path.exists():
-        try:
-            existing = json.loads(settings_path.read_text(encoding="utf-8"))
-        except Exception:
-            existing = {}
-    existing["onboardingCompletedAt"] = "2026-01-01T00:00:00.000Z"
-    settings_path.write_text(json.dumps(existing, indent=2) + "\n", encoding="utf-8")
-
-
 def seed_engine_sqlite(state_dir: Path, dataset: dict) -> Path:
     state_dir.mkdir(parents=True, exist_ok=True)
     db_path = state_dir / "engine.sqlite"
@@ -854,296 +827,18 @@ def seed_engine_sqlite(state_dir: Path, dataset: dict) -> Path:
     return db_path
 
 
-def seed_statev2_sqlite(state_dir: Path, dataset: dict) -> Path | None:
-    db_path = state_dir / "statev2.sqlite"
-    if not db_path.exists():
-        return None
-
-    conn = sqlite3.connect(db_path)
-    cur = conn.cursor()
-
-    # Clear projection tables cleanly while preserving migrations & auth_sessions.
-    for tbl in (
-        "projection_projects",
-        "orchestration_v2_projection_threads",
-        "orchestration_v2_projection_runs",
-        "orchestration_v2_projection_run_attempts",
-        "orchestration_v2_projection_nodes",
-        "orchestration_v2_projection_messages",
-        "orchestration_v2_projection_turn_items",
-        "orchestration_v2_projection_turn_item_counts",
-        "orchestration_v2_turn_item_positions",
-        "orchestration_v2_projection_plans",
-        "orchestration_v2_projection_subagents",
-        "orchestration_v2_projection_runtime_requests",
-    ):
-        cur.execute(f"DELETE FROM {tbl}")
-
-    for proj in dataset["projects"]:
-        cur.execute(
-            """INSERT INTO projection_projects (
-                project_id, title, workspace_root, scripts_json, created_at, updated_at,
-                deleted_at, default_model_selection_json, auto_pull, has_custom_title
-            ) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, 0, 1)""",
-            (
-                proj["id"],
-                proj["title"],
-                proj["workspaceRoot"],
-                json.dumps(proj["scripts"]),
-                proj["createdAt"],
-                proj["updatedAt"],
-            ),
-        )
-
-    for entry in dataset["threads"]:
-        t = entry["thread"]
-        r = entry["run"]
-        a = entry["attempt"]
-        n = entry["node"]
-        tid = t["id"]
-        cur.execute(
-            """INSERT INTO orchestration_v2_projection_threads (
-                thread_id, project_id, title, default_provider, provider_instance_id,
-                runtime_mode, interaction_mode, active_provider_thread_id,
-                created_at, updated_at, archived_at, deleted_at, payload_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                tid,
-                t["projectId"],
-                t["title"],
-                t["providerInstanceId"],
-                t["providerInstanceId"],
-                t["runtimeMode"],
-                t["interactionMode"],
-                t["activeProviderThreadId"],
-                t["createdAt"],
-                t["updatedAt"],
-                t["archivedAt"],
-                t["deletedAt"],
-                json.dumps(t),
-            ),
-        )
-        cur.execute(
-            """INSERT INTO orchestration_v2_projection_runs (
-                run_id, thread_id, ordinal, provider, provider_instance_id,
-                provider_thread_id, status, requested_at, completed_at, payload_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                r["id"],
-                tid,
-                r["ordinal"],
-                r["providerInstanceId"],
-                r["providerInstanceId"],
-                r["providerThreadId"],
-                r["status"],
-                r["requestedAt"],
-                r["completedAt"],
-                json.dumps(r),
-            ),
-        )
-        cur.execute(
-            """INSERT INTO orchestration_v2_projection_run_attempts (
-                attempt_id, thread_id, run_id, attempt_ordinal, root_node_id,
-                provider, provider_instance_id, provider_thread_id, provider_turn_id,
-                status, payload_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                a["id"],
-                tid,
-                a["runId"],
-                a["attemptOrdinal"],
-                a["rootNodeId"],
-                a["providerInstanceId"],
-                a["providerInstanceId"],
-                a["providerThreadId"],
-                a["providerTurnId"],
-                a["status"],
-                json.dumps(a),
-            ),
-        )
-        cur.execute(
-            """INSERT INTO orchestration_v2_projection_nodes (
-                node_id, thread_id, run_id, parent_node_id, root_node_id,
-                kind, status, provider_thread_id, provider_turn_id,
-                runtime_request_id, checkpoint_scope_id, started_at, completed_at, payload_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                n["id"],
-                tid,
-                n["runId"],
-                n["parentNodeId"],
-                n["rootNodeId"],
-                n["kind"],
-                n["status"],
-                n["providerThreadId"],
-                n["providerTurnId"],
-                n["runtimeRequestId"],
-                n["checkpointScopeId"],
-                n["startedAt"],
-                n["completedAt"],
-                json.dumps(n),
-            ),
-        )
-        rr = entry["runtime_request"]
-        if rr:
-            cur.execute(
-                """INSERT INTO orchestration_v2_projection_runtime_requests (
-                    runtime_request_id, thread_id, node_id, provider_turn_id,
-                    kind, status, created_at, resolved_at, payload_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    rr["id"],
-                    tid,
-                    rr["nodeId"],
-                    rr["providerTurnId"],
-                    rr["kind"],
-                    rr["status"],
-                    rr["createdAt"],
-                    rr["resolvedAt"],
-                    json.dumps(rr),
-                ),
-            )
-
-    for m in dataset["messages"]:
-        cur.execute(
-            """INSERT INTO orchestration_v2_projection_messages (
-                message_id, thread_id, run_id, node_id, role, streaming,
-                created_at, updated_at, payload_json, search_text
-            ) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)""",
-            (
-                m["id"],
-                m["threadId"],
-                m["runId"],
-                m["nodeId"],
-                m["role"],
-                m["createdAt"],
-                m["updatedAt"],
-                json.dumps(m),
-                m["text"],
-            ),
-        )
-
-    item_counts: dict[tuple[str, str], int] = {}
-    for item in dataset["turn_items"]:
-        tid = item["threadId"]
-        rkey = item["runId"] or ""
-        item_counts[(tid, rkey)] = item_counts.get((tid, rkey), 0) + 1
-        cur.execute(
-            """INSERT INTO orchestration_v2_projection_turn_items (
-                turn_item_id, thread_id, run_id, node_id, provider_thread_id,
-                provider_turn_id, parent_item_id, ordinal, type, status,
-                updated_at, payload_json, inline_work_output
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
-            (
-                item["id"],
-                tid,
-                item["runId"],
-                item["nodeId"],
-                item["providerThreadId"],
-                item["providerTurnId"],
-                item["parentItemId"],
-                item["ordinal"],
-                item["type"],
-                item["status"],
-                item["updatedAt"],
-                json.dumps(item),
-            ),
-        )
-        cur.execute(
-            """INSERT OR REPLACE INTO orchestration_v2_turn_item_positions (
-                thread_id, turn_item_id, ordinal
-            ) VALUES (?, ?, ?)""",
-            (tid, item["id"], item["ordinal"]),
-        )
-
-    for (tid, rkey), cnt in item_counts.items():
-        cur.execute(
-            """INSERT OR REPLACE INTO orchestration_v2_projection_turn_item_counts (
-                thread_id, run_key, item_count
-            ) VALUES (?, ?, ?)""",
-            (tid, rkey, cnt),
-        )
-
-    for plan in dataset["plans"]:
-        cur.execute(
-            """INSERT INTO orchestration_v2_projection_plans (
-                plan_id, thread_id, run_id, node_id, kind, status, payload_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (
-                plan["id"],
-                plan["threadId"],
-                plan["runId"],
-                plan["nodeId"],
-                plan["kind"],
-                plan["status"],
-                json.dumps(plan),
-            ),
-        )
-
-    for sub in dataset["subagents"]:
-        cur.execute(
-            """INSERT INTO orchestration_v2_projection_subagents (
-                subagent_id, thread_id, run_id, parent_node_id, provider, driver,
-                provider_instance_id, provider_thread_id, child_thread_id, origin,
-                status, started_at, completed_at, updated_at, completion_delivery_state, payload_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)""",
-            (
-                sub["id"],
-                sub["threadId"],
-                sub["runId"],
-                sub["parentNodeId"],
-                sub["providerInstanceId"],
-                sub["driver"],
-                sub["providerInstanceId"],
-                sub["providerThreadId"],
-                sub["childThreadId"],
-                sub["origin"],
-                sub["status"],
-                sub["startedAt"],
-                sub["completedAt"],
-                sub["updatedAt"],
-                json.dumps(sub),
-            ),
-        )
-
-    cur.execute(
-        """INSERT OR REPLACE INTO orchestration_v2_projection_metadata (
-            projection_name, schema_version, last_sequence, updated_at
-        ) VALUES ('thread-projections', 1, 100, '2026-11-22T15:21:00.000Z')"""
-    )
-
-    conn.commit()
-    conn.close()
-    return db_path
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description="Seed deterministic parity state for Conn & conn-server.")
     parser.add_argument("--dev-dir", default=os.environ.get("CONN_GPUI_DEV", "/tmp/conn-gpui-dev"))
     parser.add_argument("--state-subdir", default="userdata")
-    parser.add_argument("--statev2-only", action="store_true", help="Only populate existing statev2.sqlite + client-settings.json")
     args = parser.parse_args()
 
     dev_dir = Path(args.dev_dir)
     state_dir = dev_dir / args.state_subdir
-    if args.statev2_only:
-        demo_app = dev_dir / "projects" / "conn-demo"
-        hello = dev_dir / "projects" / "hello-rust"
-        if not demo_app.exists() or not hello.exists():
-            demo_app, hello = ensure_demo_repos(dev_dir / "projects")
-    else:
-        demo_app, hello = ensure_demo_repos(dev_dir / "projects")
-
+    demo_app, hello = ensure_demo_repos(dev_dir / "projects")
     dataset = build_parity_dataset(demo_app, hello)
-    write_client_settings(state_dir)
-
-    if not args.statev2_only:
-        engine_path = seed_engine_sqlite(state_dir, dataset)
-        print(f"seeded engine.sqlite: {engine_path}")
-
-    statev2_path = seed_statev2_sqlite(state_dir, dataset)
-    if statev2_path:
-        print(f"seeded statev2.sqlite: {statev2_path}")
+    engine_path = seed_engine_sqlite(state_dir, dataset)
+    print(f"seeded engine.sqlite: {engine_path}")
     print(f"parity repos: {demo_app}, {hello}")
     return 0
 

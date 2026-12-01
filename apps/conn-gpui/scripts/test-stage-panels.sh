@@ -4,7 +4,7 @@
 # scripts (manifest reads, the atomic directory exchange) run on the real pinned Bun; the stub can
 # fail the exchange or SIGKILL the helper around it. The DX cases run dev-hot.sh and the dx
 # codesign wrapper with stub `dx`, `cargo` and real codesign. It also builds and stages the real
-# apps/panels list. Needs Bun 1.4.3 (set CONN_BUN); runs on Linux and macOS.
+# apps/conn-gpui/panels list. Needs Bun 1.4.3 (set CONN_BUN); runs on Linux and macOS.
 set -euo pipefail
 SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$SCRIPTS/../../.." && pwd)"
@@ -22,29 +22,29 @@ fail() {
   FAILURES=$((FAILURES + 1))
 }
 
-# Writes a fixture panel at <root>/apps/panels/<folder> with manifest id <id> pinning bun <version>.
+# Writes a fixture panel at <root>/apps/conn-gpui/panels/<folder> with manifest id <id> pinning bun <version>.
 panel() {
   local root="$1" folder="$2" id="$3" version="${4:-1.4.3}"
-  mkdir -p "$root/apps/panels/$folder"
+  mkdir -p "$root/apps/conn-gpui/panels/$folder"
   printf '{ "name": "%s", "private": true, "packageManager": "bun@%s" }\n' "$folder" "$version" \
-    > "$root/apps/panels/$folder/package.json"
-  : > "$root/apps/panels/$folder/bun.lock"
+    > "$root/apps/conn-gpui/panels/$folder/package.json"
+  : > "$root/apps/conn-gpui/panels/$folder/bun.lock"
   printf '{ "id": "%s", "name": "%s", "entry": "dist/index.html" }\n' "$id" "$folder" \
-    > "$root/apps/panels/$folder/conn-panel.json"
+    > "$root/apps/conn-gpui/panels/$folder/conn-panel.json"
 }
 
 # Scratch repo with the scripts, a stub bun, a stub mv and a panel list of the given folders.
 setup() {
   local root="$WORK/$1"
   shift
-  mkdir -p "$root/apps/conn-gpui/scripts/dx-codesign" "$root/stubs" "$root/apps/panels"
+  mkdir -p "$root/apps/conn-gpui/scripts/dx-codesign" "$root/stubs" "$root/apps/conn-gpui/panels"
   cp "$SCRIPTS/stage-panels.sh" "$SCRIPTS/dev-hot.sh" "$root/apps/conn-gpui/scripts/"
   cp "$SCRIPTS/dx-codesign/codesign" "$root/apps/conn-gpui/scripts/dx-codesign/codesign"
   {
     echo "# fixture list"
     echo
-    for folder in "$@"; do echo "apps/panels/$folder  # one panel"; done
-  } > "$root/apps/panels/bundled-panels.txt"
+    for folder in "$@"; do echo "apps/conn-gpui/panels/$folder  # one panel"; done
+  } > "$root/apps/conn-gpui/panels/bundled-panels.txt"
   # Stub bun: version 1.4.3, logs cwd and args. `-e` runs on the real Bun; STUB_SWAP=fail fails
   # the exchange, kill-before/kill-after SIGKILL the helper just before/after it. `install` drains
   # stdin, as a prompt would. `run build` writes dist/ unless FAIL_BUILD or NO_ENTRY exists, then
@@ -91,7 +91,7 @@ stage_env() {
 stage() {
   local root="$1" dest="$2"
   (umask 077 && stage_env "$root" "$root/apps/conn-gpui/scripts/stage-panels.sh" "$dest") \
-    < "$root/apps/panels/bundled-panels.txt" > "$root/out.log" 2>&1
+    < "$root/apps/conn-gpui/panels/bundled-panels.txt" > "$root/out.log" 2>&1
 }
 
 # An existing staged dir that a failed run must leave exactly as it was.
@@ -136,7 +136,7 @@ if ! stage "$root" "$dest"; then
 else
   for pair in alpha:alpha-panel beta:beta; do
     folder="${pair%%:*}" id="${pair#*:}"
-    cmp -s "$dest/$id/conn-panel.json" "$root/apps/panels/$folder/conn-panel.json" \
+    cmp -s "$dest/$id/conn-panel.json" "$root/apps/conn-gpui/panels/$folder/conn-panel.json" \
       || fail "stages: $folder manifest not at $dest/$id"
     [[ -f "$dest/$id/dist/index.html" && -f "$dest/$id/dist/assets/index.js" ]] \
       || fail "stages: $folder dist not at $dest/$id/dist"
@@ -144,10 +144,10 @@ else
   [[ "$(ls -A "$dest" | sort | xargs)" == "alpha-panel beta" ]] \
     || fail "stages: expected only alpha-panel and beta, got: $(ls -A "$dest" | xargs)"
   world_readable "$dest" || fail "stages: staged panels are not readable by every account"
-  want="$root/apps/panels/alpha|install --frozen-lockfile
-$root/apps/panels/alpha|run build
-$root/apps/panels/beta|install --frozen-lockfile
-$root/apps/panels/beta|run build"
+  want="$root/apps/conn-gpui/panels/alpha|install --frozen-lockfile
+$root/apps/conn-gpui/panels/alpha|run build
+$root/apps/conn-gpui/panels/beta|install --frozen-lockfile
+$root/apps/conn-gpui/panels/beta|run build"
   [[ "$(cat "$root/bun.log")" == "$want" ]] \
     || fail "stages: expected frozen install + build per panel, got: $(cat "$root/bun.log")"
   compgen -G "$dest/../.panels-*" > /dev/null && fail "stages: left staging directories behind"
@@ -157,10 +157,10 @@ fi
 root="$(setup entries alpha beta)"
 panel "$root" alpha alpha
 panel "$root" beta beta
-printf '{ "id": "alpha", "entry": "  ./dist//main.html " }\n' > "$root/apps/panels/alpha/conn-panel.json"
-printf '{ "id": "beta", "entry": "dist/main..html" }\n' > "$root/apps/panels/beta/conn-panel.json"
-echo 'printf x > dist/main.html; printf x > dist/main..html' > "$root/apps/panels/alpha/BUILD_HOOK"
-cp "$root/apps/panels/alpha/BUILD_HOOK" "$root/apps/panels/beta/BUILD_HOOK"
+printf '{ "id": "alpha", "entry": "  ./dist//main.html " }\n' > "$root/apps/conn-gpui/panels/alpha/conn-panel.json"
+printf '{ "id": "beta", "entry": "dist/main..html" }\n' > "$root/apps/conn-gpui/panels/beta/conn-panel.json"
+echo 'printf x > dist/main.html; printf x > dist/main..html' > "$root/apps/conn-gpui/panels/alpha/BUILD_HOOK"
+cp "$root/apps/conn-gpui/panels/alpha/BUILD_HOOK" "$root/apps/conn-gpui/panels/beta/BUILD_HOOK"
 if ! stage "$root" "$root/panels"; then
   fail "entries: valid entries rejected: $(cat "$root/out.log")"
 fi
@@ -170,11 +170,11 @@ root="$(setup wrong-bun alpha beta)"
 panel "$root" alpha alpha
 panel "$root" beta beta 1.0.0
 seed_previous "$root/panels"
-expect_untouched wrong-bun "$root" "$root/panels" "apps/panels/beta needs bun 1.0.0 (found 1.4.3)"
+expect_untouched wrong-bun "$root" "$root/panels" "apps/conn-gpui/panels/beta needs bun 1.0.0 (found 1.4.3)"
 
 root="$(setup unpinned alpha)"
 panel "$root" alpha alpha
-printf '{ "name": "alpha" }\n' > "$root/apps/panels/alpha/package.json"
+printf '{ "name": "alpha" }\n' > "$root/apps/conn-gpui/panels/alpha/package.json"
 seed_previous "$root/panels"
 expect_untouched unpinned "$root" "$root/panels" "needs bun <unpinned>"
 
@@ -182,20 +182,20 @@ expect_untouched unpinned "$root" "$root/panels" "needs bun <unpinned>"
 root="$(setup no-lock alpha beta)"
 panel "$root" alpha alpha
 panel "$root" beta beta
-rm "$root/apps/panels/beta/bun.lock"
+rm "$root/apps/conn-gpui/panels/beta/bun.lock"
 seed_previous "$root/panels"
-expect_untouched no-lock "$root" "$root/panels" "apps/panels/beta has no bun.lock"
+expect_untouched no-lock "$root" "$root/panels" "apps/conn-gpui/panels/beta has no bun.lock"
 
 root="$(setup build-fails alpha beta)"
 panel "$root" alpha alpha
 panel "$root" beta beta
-touch "$root/apps/panels/beta/FAIL_BUILD"
+touch "$root/apps/conn-gpui/panels/beta/FAIL_BUILD"
 seed_previous "$root/panels"
-expect_untouched build-fails "$root" "$root/panels" "failed to build apps/panels/beta"
+expect_untouched build-fails "$root" "$root/panels" "failed to build apps/conn-gpui/panels/beta"
 
 root="$(setup no-entry alpha)"
 panel "$root" alpha alpha
-touch "$root/apps/panels/alpha/NO_ENTRY"
+touch "$root/apps/conn-gpui/panels/alpha/NO_ENTRY"
 seed_previous "$root/panels"
 expect_untouched no-entry "$root" "$root/panels" 'entry "dist/index.html" does not exist'
 
@@ -210,10 +210,10 @@ bad_manifest() {
   local name="$1" json="$2" hook="${3:-}"
   root="$(setup "$name" alpha)"
   panel "$root" alpha alpha
-  printf '%s\n' "$json" > "$root/apps/panels/alpha/conn-panel.json"
-  [[ -z "$hook" ]] || echo "$hook" > "$root/apps/panels/alpha/BUILD_HOOK"
+  printf '%s\n' "$json" > "$root/apps/conn-gpui/panels/alpha/conn-panel.json"
+  [[ -z "$hook" ]] || echo "$hook" > "$root/apps/conn-gpui/panels/alpha/BUILD_HOOK"
   seed_previous "$root/panels"
-  expect_untouched "$name" "$root" "$root/panels" "apps/panels/alpha"
+  expect_untouched "$name" "$root" "$root/panels" "apps/conn-gpui/panels/alpha"
 }
 bad_manifest id-escape '{ "id": "../Escape", "entry": "dist/index.html" }'
 bad_manifest id-newline '{ "id": "alpha\n", "entry": "dist/index.html" }'
@@ -235,7 +235,7 @@ bad_manifest entry-dangling '{ "id": "alpha", "entry": "dist/index.html" }' \
 # The build may rewrite conn-panel.json; what ships is what gets validated and named.
 root="$(setup regenerated alpha)"
 panel "$root" alpha alpha
-cat > "$root/apps/panels/alpha/BUILD_HOOK" <<'HOOK'
+cat > "$root/apps/conn-gpui/panels/alpha/BUILD_HOOK" <<'HOOK'
 printf x > dist/released.html
 printf '{ "id": "released-panel", "entry": "dist/released.html" }\n' > conn-panel.json
 HOOK
@@ -253,8 +253,8 @@ bad_manifest regenerated-bad-id '{ "id": "alpha", "entry": "dist/index.html" }' 
 # conn-app accepts an internal tab in an entry name; so does staging, on a real file.
 root="$(setup tab-entry alpha)"
 panel "$root" alpha alpha
-printf '{ "id": "alpha", "entry": "dist/a\\tb.html" }\n' > "$root/apps/panels/alpha/conn-panel.json"
-printf 'printf x > "dist/a\tb.html"\n' > "$root/apps/panels/alpha/BUILD_HOOK"
+printf '{ "id": "alpha", "entry": "dist/a\\tb.html" }\n' > "$root/apps/conn-gpui/panels/alpha/conn-panel.json"
+printf 'printf x > "dist/a\tb.html"\n' > "$root/apps/conn-gpui/panels/alpha/BUILD_HOOK"
 if ! stage "$root" "$root/panels"; then
   fail "tab-entry: an entry with an internal tab was rejected: $(cat "$root/out.log")"
 elif [[ ! -f "$root/panels/alpha/dist/a"$'\t'"b.html" ]]; then
@@ -287,7 +287,7 @@ done
 root="$(setup publish-readonly alpha)"
 panel "$root" alpha alpha
 seed_previous "$root/out/panels"
-echo "chmod 555 '$root/out'" > "$root/apps/panels/alpha/BUILD_HOOK"
+echo "chmod 555 '$root/out'" > "$root/apps/conn-gpui/panels/alpha/BUILD_HOOK"
 stage "$root" "$root/out/panels" && fail "publish-readonly: stage-panels.sh succeeded"
 chmod 755 "$root/out"
 [[ "$(ls -A "$root/out/panels")" == old-panel ]] \
@@ -406,7 +406,7 @@ if ! dev_hot "$root"; then
   fail "dx: dev-hot.sh failed: $(cat "$root/out.log")"
 else
   installed="$root/Applications/Conn.app/Contents/Resources/panels/alpha"
-  cmp -s "$installed/conn-panel.json" "$root/apps/panels/alpha/conn-panel.json" \
+  cmp -s "$installed/conn-panel.json" "$root/apps/conn-gpui/panels/alpha/conn-panel.json" \
     || fail "dx: panel manifest not in the installed dev app"
   [[ "$(grep -c 'run build' "$root/bun.log")" == 1 ]] \
     || fail "dx: expected one panel build for two dx builds, got: $(cat "$root/bun.log")"
@@ -422,9 +422,9 @@ fi
 for case in panel cargo; do
   root="$(dx_setup "dx-$case-fails")"
   extra=()
-  want="failed to build apps/panels/alpha"
+  want="failed to build apps/conn-gpui/panels/alpha"
   if [[ "$case" == panel ]]; then
-    touch "$root/apps/panels/alpha/FAIL_BUILD"
+    touch "$root/apps/conn-gpui/panels/alpha/FAIL_BUILD"
   else
     extra=(STUB_CARGO_FAIL=1)
     want=""
@@ -448,13 +448,13 @@ for case in panel cargo; do
 done
 
 # Real Bun: build the real list with the real panels.
-pinned="$(sed -n 's/.*"packageManager": *"bun@\([^"]*\)".*/\1/p' "$REPO/apps/panels/api/package.json")"
+pinned="$(sed -n 's/.*"packageManager": *"bun@\([^"]*\)".*/\1/p' "$REPO/apps/conn-gpui/panels/api/package.json")"
 if [[ "$("$REAL_BUN" --version 2>/dev/null || true)" == "$pinned" ]]; then
   dest="$WORK/real/Conn GPUI.app/Contents/Resources/panels"
   if ! CONN_BUN="$REAL_BUN" "$SCRIPTS/stage-panels.sh" "$dest" > "$WORK/real.log" 2>&1; then
     fail "real: stage-panels.sh failed: $(tail -20 "$WORK/real.log")"
   else
-    cmp -s "$dest/api-addon/conn-panel.json" "$REPO/apps/panels/api/conn-panel.json" \
+    cmp -s "$dest/api-addon/conn-panel.json" "$REPO/apps/conn-gpui/panels/api/conn-panel.json" \
       || fail "real: API Client manifest not staged at api-addon"
     grep -q '\./assets/' "$dest/api-addon/dist/index.html" 2>/dev/null \
       || fail "real: API Client dist/index.html missing or not relative to the panel"

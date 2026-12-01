@@ -5,7 +5,9 @@ node_modules
 *.log
 *.tsbuildinfo
 apps/*/dist
-apps/panels/*/dist
+apps/conn-gpui/panels/*/dist
+tools/design-labs/lab-*/dist
+tools/panel-starter/dist
 apps/*/dist-exe
 infra/*/dist
 .astro

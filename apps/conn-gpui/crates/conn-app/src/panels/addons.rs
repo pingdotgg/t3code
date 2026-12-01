@@ -25,7 +25,7 @@ pub(crate) const ORBIT_PANEL_URL_ENV: &str = "CONN_ORBIT_PANEL_URL";
 /// Manifest filename expected inside each add-on folder.
 pub(crate) const MANIFEST_FILENAME: &str = "conn-panel.json";
 
-/// The API Client add-on (`apps/panels/api`) that `scripts/bundle-app.sh` ships in the app bundle.
+/// The API Client add-on (`apps/conn-gpui/panels/api`) that `scripts/bundle-app.sh` ships in the app bundle.
 pub(crate) const API_CLIENT_ADDON_ID: &str = "api-addon";
 
 /// The panel id agents used for the API Client before it shipped as `api-addon`.
@@ -1165,10 +1165,9 @@ pub(crate) struct PanelToolCatalogEntry {
     pub(crate) tools: Vec<PanelAddonTool>,
 }
 
-/// Canonical manifest for the built-in web API panel (`apps/panels/api/conn-panel.json`).
+/// Canonical manifest for the built-in web API panel (`apps/conn-gpui/panels/api/conn-panel.json`).
 #[cfg(feature = "panel-api")]
-const BUILTIN_WEB_API_MANIFEST_JSON: &str =
-    include_str!("../../../../../panels/api/conn-panel.json");
+const BUILTIN_WEB_API_MANIFEST_JSON: &str = include_str!("../../../../panels/api/conn-panel.json");
 
 /// Returns the tool catalog entry for the opt-in `CONN_WEB_PANEL_API_URL` panel (`id: "api"`).
 #[cfg(feature = "panel-api")]
@@ -1531,7 +1530,7 @@ mod tests {
     #[test]
     fn canonical_api_panel_manifest_is_valid() {
         let manifest_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../panels/api/conn-panel.json");
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../panels/api/conn-panel.json");
         let raw = fs::read_to_string(&manifest_path)
             .unwrap_or_else(|err| panic!("failed to read {}: {err}", manifest_path.display()));
         let manifest: PanelAddonManifest = serde_json::from_str(&raw)
@@ -1549,7 +1548,7 @@ mod tests {
     fn stage_bundled_api_client(resources: &Path) -> PathBuf {
         let panels = resources.join("panels");
         let dir = panels.join(API_CLIENT_ADDON_ID);
-        let canonical = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../panels/api");
+        let canonical = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../panels/api");
         let manifest = fs::read_to_string(canonical.join(MANIFEST_FILENAME)).expect("manifest");
         write_file(&dir.join(MANIFEST_FILENAME), &manifest);
         write_file(&dir.join("dist/index.html"), "<!doctype html>");
