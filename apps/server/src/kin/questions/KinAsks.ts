@@ -1154,7 +1154,8 @@ const make = Effect.gen(function* () {
             )
         : undefined;
     if (ran !== undefined && "_tag" in ran) {
-      yield* end(row, "moot", now, { title: "No longer needed", text: ran.message });
+      // Distinct from a moot: the card was asked, and its tap found its record changed.
+      yield* end(row, "moot", now, { title: "Nothing was done", text: ran.message, refused: true });
       return ran;
     }
     if (ran === undefined) yield* beginEnding(row, "answered");

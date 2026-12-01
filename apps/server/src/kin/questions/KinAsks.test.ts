@@ -2101,3 +2101,62 @@ it.effect(
       void mooted;
     }).pipe(Effect.provide(layer)),
 );
+
+it.effect(
+  "a tap refused because its record changed ends the ask as nothing done, never as no longer needed",
+  () =>
+    Effect.gen(function* () {
+      const { asks, chat, records, sql } = yield* seed();
+      const { row } = yield* records.create(orgId, writer, {
+        title: "Book the Harbor Ice Works pickup",
+        originKey: "harbor-pickup",
+        owner: { _tag: "person", personId: rhea.personId },
+      });
+      const asked = yield* asks.open({
+        source: "host",
+        orgId,
+        agentId,
+        to: rhea.personId,
+        about: [],
+        clientId: "stale",
+        render: () => ({
+          question: "Done with the Harbor Ice Works pickup?",
+          options: [{ label: "Done" }, { label: "Not yet" }],
+          plans: [
+            {
+              plan: {
+                kind: "done" as const,
+                draw,
+                recordId: row.recordId,
+                key: row.key,
+                title: row.title,
+                rev: row.rev,
+              },
+              label: "Done",
+              line: `Mark ${row.key} done`,
+            },
+          ],
+        }),
+      });
+      yield* records.update(orgId, writer, row.key, {
+        title: "Book the Harbor Ice Works pickup early",
+      });
+      const refused = yield* Effect.flip(
+        chat.act(rhea, tap((yield* asks.read(asked.askId, [rhea])).widget)),
+      );
+      assert.propertyVal(refused, "reason", "widget_changed");
+      const outcome = decode((yield* asks.read(asked.askId, [rhea])).widget.state).outcome;
+      assert.strictEqual(outcome?.title, "Nothing was done");
+      assert.strictEqual(outcome?.refused, true);
+      assert.notStrictEqual(outcome?.title, "No longer needed");
+      assert.deepStrictEqual(
+        yield* sql`SELECT ending FROM kin_asks WHERE ask_id = ${asked.askId}`,
+        [{ ending: "moot" }],
+      );
+      assert.notStrictEqual(
+        (yield* sql<{ state: string }>`SELECT state FROM kin_records WHERE key = ${row.key}`)[0]
+          ?.state,
+        "done",
+      );
+    }).pipe(Effect.provide(layer)),
+);
