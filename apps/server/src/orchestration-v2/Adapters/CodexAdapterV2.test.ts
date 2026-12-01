@@ -15007,14 +15007,44 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       (stop) =>
         Effect.gen(function* () {
           const prompt = "Keep going";
+          const childThreadId = "goal-child-thread";
+          const childTurnId = "goal-child-turn";
           const transcript = makeCodexReplayTranscript({
             scenario: "goal-expiry-pause-unanswered",
             entries: [
-              ...codexReplayPreamble({ nativeThreadId, nativeTurnId: "goal-turn", prompt }),
+              ...codexReplayPreamble({ nativeThreadId, nativeTurnId: "first-goal-turn", prompt }),
               notification("goal active", "thread/goal/updated", {
                 threadId: nativeThreadId,
-                turnId: "goal-turn",
+                turnId: "first-goal-turn",
                 goal: codexGoal("active", 10),
+              }),
+              ...(stop
+                ? [
+                    notification("first turn spawns a child", "item/completed", {
+                      threadId: nativeThreadId,
+                      turnId: "first-goal-turn",
+                      item: {
+                        type: "subAgentActivity",
+                        id: "goal-child-start",
+                        kind: "started",
+                        agentThreadId: childThreadId,
+                        agentPath: "/root/goal-child",
+                      },
+                      completedAtMs: 1782622441000,
+                    }),
+                    notification("child runs", "turn/started", {
+                      threadId: childThreadId,
+                      turn: makeCodexReplayTurn({ id: childTurnId, status: "inProgress" }),
+                    }),
+                  ]
+                : []),
+              notification("first turn done", "turn/completed", {
+                threadId: nativeThreadId,
+                turn: makeCodexReplayTurn({ id: "first-goal-turn", status: "completed" }),
+              }),
+              notification("second goal turn starts", "turn/started", {
+                threadId: nativeThreadId,
+                turn: makeCodexReplayTurn({ id: "goal-turn", status: "inProgress" }),
               }),
               notification("turn done", "turn/completed", {
                 threadId: nativeThreadId,
@@ -15034,6 +15064,20 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   params: { threadId: nativeThreadId, status: "paused" },
                 },
               },
+              ...(stop
+                ? [
+                    ...request(
+                      5,
+                      "turn/interrupt",
+                      { threadId: childThreadId, turnId: childTurnId },
+                      {},
+                    ),
+                    notification("child interrupted", "turn/completed", {
+                      threadId: childThreadId,
+                      turn: makeCodexReplayTurn({ id: childTurnId, status: "interrupted" }),
+                    }),
+                  ]
+                : []),
             ],
           });
           const pauseSent = yield* Deferred.make<void>();
@@ -15076,7 +15120,20 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             : undefined;
           yield* TestClock.adjust("10 seconds");
           yield* harness.firstTerminal;
-          if (stopping !== undefined) yield* Fiber.join(stopping);
+          if (stopping !== undefined) {
+            yield* Fiber.join(stopping);
+            const latestChildTurn = harness.events.findLast(
+              (event) =>
+                event.type === "provider_turn.updated" &&
+                event.providerTurn.nativeTurnRef?.nativeId === childTurnId,
+            );
+            assert.equal(
+              latestChildTurn?.type === "provider_turn.updated"
+                ? latestChildTurn.providerTurn.status
+                : undefined,
+              "interrupted",
+            );
+          }
 
           assert.deepEqual(
             harness.terminalEvents().map((event) => event.status),

@@ -8272,7 +8272,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   providerTurnId: requestedTurnId,
                   requestRuntimeRestart: true,
                 },
-                goalTurns: [pause.hold.context],
+                goalTurns: [...turnsBefore, pause.hold.context],
               };
             }
             if (goalsByNativeThread.get(goalThreadId)?.status === "active") {
