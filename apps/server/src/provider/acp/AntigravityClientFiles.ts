@@ -9,11 +9,8 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 const CLIENT_FILE_MAX_BYTES = 8 * 1024 * 1024;
 const GIT_POINTER_MAX_BYTES = 4096;
 const READ_CHUNK_MAX_BYTES = 64 * 1024;
-const GITDIR_PREFIX = /^gitdir:[ \t]*/u;
+const GITDIR_PREFIX = "gitdir: ";
 // Git strips only the line terminator, so pathname spaces are part of the path.
-const decodeGitfilePointer = Schema.decodeUnknownOption(
-  Schema.String.check(Schema.isPattern(/^gitdir:[ \t]*[^\r\n]+(?:\r?\n)?$/u)),
-);
 const decodeMetadataLine = Schema.decodeUnknownOption(
   Schema.String.check(Schema.isPattern(/^[^\r\n]+(?:\r?\n)?$/u)),
 );
@@ -107,18 +104,14 @@ const readGitPointer = Effect.fn("AntigravityClientFiles.readGitPointer")(functi
   );
 });
 
-function lineValue(line: Option.Option<string>, prefix = /^/u): string | undefined {
-  return (
-    Option.getOrUndefined(line)
-      ?.replace(prefix, "")
-      .replace(/\r?\n$/u, "") || undefined
-  );
+function lineValue(contents: string | undefined): string | undefined {
+  return Option.getOrUndefined(decodeMetadataLine(contents))?.replace(/\r?\n$/u, "");
 }
 
 const readMetadataLine = (fileSystem: FileSystem.FileSystem, filePath: string) =>
   fileSystem.lstat(filePath).pipe(
     Effect.flatMap((info) => readGitPointer(fileSystem, filePath, info)),
-    Effect.map((pointer) => lineValue(decodeMetadataLine(pointer?.contents))),
+    Effect.map((pointer) => lineValue(pointer?.contents)),
   );
 
 const isVerifiedRootIntact = Effect.fn("AntigravityClientFiles.isVerifiedRootIntact")(
@@ -162,8 +155,9 @@ export const resolveGitWorktreeDirectory = Effect.fn(
         continue;
       }
       const pointer = yield* readGitPointer(fileSystem, dotGit, info);
-      const gitdir = lineValue(decodeGitfilePointer(pointer?.contents), GITDIR_PREFIX);
-      if (pointer === undefined || !gitdir) return undefined;
+      if (!pointer?.contents.startsWith(GITDIR_PREFIX)) return undefined;
+      const gitdir = lineValue(pointer.contents.slice(GITDIR_PREFIX.length));
+      if (gitdir === undefined) return undefined;
 
       const realDotGit = yield* fileSystem.realPath(dotGit);
       if (realDotGit !== dotGit) return undefined;

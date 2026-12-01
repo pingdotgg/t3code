@@ -371,7 +371,7 @@ it.layer(NodeServices.layer)("AntigravityClientFiles", (it) => {
 
   // Windows drops trailing spaces from file names.
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "keeps trailing pathname spaces in the workspace, gitfile and commondir paths",
+    "keeps pathname spaces in the workspace, gitfile and commondir paths",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -392,7 +392,12 @@ it.layer(NodeServices.layer)("AntigravityClientFiles", (it) => {
         yield* fileSystem.rename(path.join(repo, ".git"), commonDir);
         yield* fileSystem.writeFileString(path.join(repo, ".git"), `gitdir: ${commonDir}\n`);
         yield* fileSystem.rename(path.join(commonDir, "worktrees", "linked"), gitDir);
-        yield* fileSystem.writeFileString(path.join(checkout, ".git"), `gitdir: ${gitDir}\n`);
+        const commonDirLink = " common ";
+        yield* fileSystem.symlink(commonDir, path.join(checkout, commonDirLink));
+        yield* fileSystem.writeFileString(
+          path.join(checkout, ".git"),
+          `gitdir: ${path.join(commonDirLink, "worktrees", "linked ")}\n`,
+        );
         yield* fileSystem.writeFileString(path.join(gitDir, "commondir"), `${commonDir}\n`);
         yield* fileSystem.makeDirectory(subdirectory);
         yield* runGit("-C", subdirectory, "rev-parse", "--verify", "HEAD");
