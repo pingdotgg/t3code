@@ -1265,6 +1265,43 @@ it.layer(
   );
 
   it.effect(
+    "keeps holding a long write while a silent shell startup outlasts the quiet fallback",
+    () =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          subprocessPollIntervalMs: 1_000,
+          processKillGraceMs: 0,
+          processTable: Effect.succeed([{ pid: 9000, ppid: 1, name: "bash" }]),
+        }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+        yield* manager.open(openInput());
+        const shell = ptyAdapter.processes[0]!;
+        const outputs = yield* Queue.unbounded<string>();
+        yield* manager.subscribe((event) =>
+          event.type === "output"
+            ? Queue.offer(outputs, event.data).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        const command = `echo ${"x".repeat(5_000)}\r`;
+        const held = yield* manager
+          .write({
+            threadId: "thread-1",
+            terminalId: DEFAULT_TERMINAL_ID,
+            data: command,
+            afterShellStartup: true,
+          })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+
+        yield* TestClock.adjust("10 seconds");
+        expect(shell.writes).toEqual([]);
+
+        shell.emitData("\x1b[?2004h$ ");
+        yield* Queue.take(outputs);
+        yield* Fiber.join(held);
+        expect(shell.writes).toEqual([command]);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
     "closes idle shells and opted-in actions on settlement without stopping other commands",
     () =>
       Effect.gen(function* () {

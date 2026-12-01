@@ -135,6 +135,8 @@ const DEFAULT_OPEN_ROWS = 30;
 export const BRACKETED_PASTE_ON = "\x1b[?2004h";
 // Longer than one subprocess poll plus its ps timeout, so a startup prompt is seen as busy first.
 export const SHELL_QUIET_FALLBACK = "3 seconds";
+// macOS keeps MAX_CANON (1024) bytes of a canonical-mode line, newline included; Linux keeps 4096.
+const CANONICAL_LINE_MAX_BYTES = 1_023;
 // The tmux/screen/Zellij keys name the multiplexer pane that launched the server,
 // so inheriting them points multiplexer-aware tools at that unrelated pane.
 const TERMINAL_ENV_BLOCKLIST = new Set([
@@ -350,6 +352,7 @@ interface TerminalSessionState {
   startupError: string | null;
   lineEditorStarted: boolean;
   lineEditorScanCarry: string;
+  printedSinceStart: boolean;
 }
 
 interface TerminalGrid {
@@ -2801,6 +2804,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           if (sanitized.visibleText.length > 0) {
             session.history.append(sanitized.visibleText);
           }
+          session.printedSinceStart = true;
           if (!session.lineEditorStarted) {
             const scanned = session.lineEditorScanCarry + nextEvent.data;
             session.lineEditorStarted = scanned.includes(BRACKETED_PASTE_ON);
@@ -3043,6 +3047,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       session.startupError = null;
       session.lineEditorStarted = false;
       session.lineEditorScanCarry = "";
+      session.printedSinceStart = false;
       session.shell = null;
       session.cwd = input.cwd;
       session.worktreePath = input.worktreePath ?? null;
@@ -3547,6 +3552,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         startupError: null,
         lineEditorStarted: false,
         lineEditorScanCarry: "",
+        printedSinceStart: false,
       };
 
       const createdSession = session;
@@ -4012,6 +4018,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const awaitShellStartup = Effect.fn("terminal.awaitShellStartup")(function* (
     threadId: string,
     terminalId: string,
+    data: string,
   ) {
     const settled = (session: Option.Option<TerminalSessionState>) =>
       Option.match(session, {
@@ -4036,13 +4043,22 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     });
     // Shells without the marker (bash < 5.1) are released once quiet. Subprocess state is no
     // signal: a background job started by an rc file counts as running at an idle prompt.
+    // Silence alone is no readiness either (an rc file can sleep quietly), so a line too long for
+    // the canonical buffer also waits for the shell to have printed something, such as its prompt.
+    const fitsCanonicalLine = Buffer.byteLength(data) <= CANONICAL_LINE_MAX_BYTES;
     const quiet = Effect.gen(function* () {
       while (true) {
         const seen = activity;
         yield* Effect.sleep(SHELL_QUIET_FALLBACK);
         if (activity !== seen) continue;
         const session = yield* getSession(threadId, terminalId);
-        if (Option.isNone(session) || session.value.status !== "starting") return;
+        if (Option.isNone(session)) return;
+        if (
+          session.value.status !== "starting" &&
+          (fitsCanonicalLine || session.value.printedSinceStart)
+        ) {
+          return;
+        }
       }
     });
     yield* getSession(threadId, terminalId).pipe(
@@ -4056,7 +4072,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const write: TerminalManager["Service"]["write"] = Effect.fn("terminal.write")(
     function* (input, viewerId) {
       const terminalId = input.terminalId;
-      if (input.afterShellStartup) yield* awaitShellStartup(input.threadId, terminalId);
+      if (input.afterShellStartup) {
+        yield* awaitShellStartup(input.threadId, terminalId, input.data);
+      }
       const phase = input.bracketedPaste ?? input.plainWrite;
       const bracketed = input.bracketedPaste !== undefined;
       const found = yield* getSession(input.threadId, terminalId);
