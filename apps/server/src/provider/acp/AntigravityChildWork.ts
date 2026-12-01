@@ -1,7 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- node:sqlite reads the native session database read-only.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
-import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
 
@@ -1304,19 +1303,7 @@ async function readDiskSwarmMembersByConversationId(
     "file",
   );
   if (file === undefined || file.info.size > MAX_STEP_BYTES) return new Map();
-  const raw = await (async () => {
-    const handle = await NodeFSP.open(
-      file.path,
-      NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
-    );
-    try {
-      const stat = await handle.stat();
-      if (!stat.isFile() || stat.size > MAX_STEP_BYTES) return undefined;
-      return await handle.readFile("utf8");
-    } finally {
-      await handle.close();
-    }
-  })().catch(() => undefined);
+  const raw = await NodeFSP.readFile(file.path, "utf8").catch(() => undefined);
   if (raw === undefined) return new Map();
   const decoded = Option.getOrUndefined(decodeSwarmRoster(raw));
   const members = decoded?.members;
@@ -1668,27 +1655,6 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
   },
 );
 
-async function isManagedPathAbsent(
-  profileRoot: string,
-  segments: ReadonlyArray<string>,
-): Promise<boolean> {
-  let current = profileRoot;
-  for (const [index, segment] of segments.entries()) {
-    current = NodePath.join(current, segment);
-    let info: NodeFS.Stats;
-    try {
-      info = await NodeFSP.lstat(current);
-    } catch (error) {
-      return Predicate.isObject(error) && "code" in error && error.code === "ENOENT";
-    }
-    const expectFile = index === segments.length - 1;
-    if (info.isSymbolicLink() || (expectFile ? !info.isFile() : !info.isDirectory())) {
-      return false;
-    }
-  }
-  return false;
-}
-
 async function readWorkerTranscriptProgress(
   profileRoot: string,
   conversationId: string,
@@ -1700,20 +1666,13 @@ async function readWorkerTranscriptProgress(
     }
   | undefined
 > {
-  const segments = [
-    "antigravity-acp",
-    "brain",
-    conversationId,
-    ".system_generated",
-    "logs",
-    "transcript.jsonl",
-  ];
-  const transcript = await antigravityManagedPath(profileRoot, segments, "file");
-  if (transcript === undefined) {
-    return (await isManagedPathAbsent(profileRoot, segments))
-      ? { bytes: 0, lastStepIndex: -1, hasOpenToolCall: false }
-      : undefined;
-  }
+  const transcript = await antigravityManagedPath(
+    profileRoot,
+    ["antigravity-acp", "brain", conversationId, ".system_generated", "logs", "transcript.jsonl"],
+    "file",
+  );
+  // A missing or unverifiable transcript gives a constant token, which never extends the deadline.
+  if (transcript === undefined) return { bytes: 0, lastStepIndex: -1, hasOpenToolCall: false };
   const handle = await NodeFSP.open(
     transcript.path,
     NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
