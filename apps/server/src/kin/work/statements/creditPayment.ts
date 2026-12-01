@@ -158,6 +158,21 @@ const drawSameChoice = Effect.fn("KinCreditPayment.drawSameChoice")(function* (
   return { ...payment, draw } satisfies PaymentPlan;
 });
 
+/** An invoice's revision and client as Kin's records hold them now: sealed at the draw. */
+export const invoiceAt = Effect.fn("KinCreditPayment.invoiceAt")(function* (
+  orgId: KinOrgId,
+  recordId: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [row] = yield* sql<{ rev: number; clientId: string | null }>`SELECT rev,
+      party_id AS "clientId" FROM kin_records WHERE org_id = ${orgId} AND record_id = ${recordId}`;
+  return row === undefined ? { rev: -1, clientId: null } : { rev: row.rev, clientId: row.clientId };
+});
+export const sameInvoice = (
+  now: { readonly rev: number; readonly clientId: string | null },
+  drawn: { readonly rev: number; readonly clientId: string | null },
+) => now.rev === drawn.rev && now.clientId === drawn.clientId;
+
 export const drawPayment = Effect.fn("KinCreditPayment.draw")(function* (
   orgId: KinOrgId,
   target: string,
@@ -276,6 +291,7 @@ export const drawPayment = Effect.fn("KinCreditPayment.draw")(function* (
     client,
     ...split,
     seen: chosen.invoice.seen,
+    invoiceAt: yield* invoiceAt(orgId, chosen.invoice.recordId),
     bankRecordId: bank.recordId,
     bankKey: bank.key,
     rev: chosen.credit.rev,
@@ -382,6 +398,8 @@ export const recordPayment = Effect.fn("KinCreditPayment.record")(
       selected?.invoice.rev !== plan.invoiceRev ||
       !clientMatches ||
       pair.invoice.seen !== plan.seen ||
+      (plan.invoiceAt !== undefined &&
+        !sameInvoice(yield* invoiceAt(orgId, plan.recordId), plan.invoiceAt)) ||
       ratePair?.rate !== plan.rate ||
       ratePair?.received.minor !== plan.received?.minor ||
       ratePair?.received.currency !== plan.received?.currency ||

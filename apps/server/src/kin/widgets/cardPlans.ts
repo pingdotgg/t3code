@@ -161,6 +161,10 @@ const PaymentTerms = Schema.Struct({
   /** What the invoice still owes once this is recorded: zero settles it. */
   owedAfterMinor: Schema.Number,
   invoiceRev: Schema.optionalKey(Schema.Number),
+  /** The ranked invoice as drawn: its revision and its client, both read again at the tap. */
+  invoiceAt: Schema.optionalKey(
+    Schema.Struct({ rev: Schema.Number, clientId: Schema.NullOr(Schema.String) }),
+  ),
 });
 export type PaymentTerms = typeof PaymentTerms.Type;
 const PaymentPlan = Schema.Struct({ ...PaymentTerms.fields, draw: CardDraw });

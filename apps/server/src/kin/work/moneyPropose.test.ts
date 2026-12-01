@@ -212,3 +212,80 @@ it.effect(
       assert.strictEqual((yield* records.get(orgId, invoice.key))!.amountMinor, 450_00);
     }).pipe(Effect.provide(layer)),
 );
+
+/** Rhea's records: Juniper Cold Chain with an issued invoice of `minor` (none for null). */
+const juniperInvoice = Effect.fn("test.juniperInvoice")(function* (minor: number | null) {
+  const seeded = yield* seed();
+  const { records, sql } = seeded;
+  const writer = {
+    actor: { _tag: "person", personId: rhea.personId },
+    askedBy: rhea.personId,
+    via: "owner",
+  } as const;
+  const owner = { _tag: "person", personId: rhea.personId } as const;
+  yield* defineList(orgId, yield* proposalFor(orgId, { template: "invoices" }), started);
+  const { row: client } = yield* records.create(orgId, writer, {
+    list: "clients",
+    title: "Juniper Cold Chain",
+    owner,
+    originKey: "client",
+  });
+  const { row: invoice } = yield* records.create(orgId, writer, {
+    list: "invoices",
+    title: "Shipment audit",
+    owner,
+    partyId: client.recordId,
+    ...(minor === null ? {} : { amount: { minor, currency: "INR" } }),
+    originKey: "invoice",
+  });
+  yield* sql`UPDATE kin_records SET state = 'waiting', date_at = ${started - 10 * DAY_MS},
+    fields_json = json_set(fields_json, '$.number', 'INV/26-27/031')
+    WHERE org_id = ${orgId} AND record_id = ${invoice.recordId}`;
+  return { ...seeded, writer, owner, client, invoice };
+});
+
+const tapOf = (card: Pick<KinWidget, "widgetId" | "revision">, clientActionId: string) => ({
+  widgetId: card.widgetId,
+  revision: card.revision,
+  actionId: "choose",
+  value: "option-1",
+  clientActionId,
+});
+
+it.effect(
+  "a bank payment card drawn for one client records nothing once the invoice moves to another",
+  () =>
+    Effect.gen(function* () {
+      const { direct, chat, records, writer, owner, invoice } = yield* juniperInvoice(400_00);
+      const bankList = yield* ensureBankList(orgId, started);
+      const { row: credit } = yield* records.create(
+        orgId,
+        { actor: { _tag: "system" }, via: "owner" },
+        {
+          list: bankList.id,
+          title: "CR JUNIPER COLD CHAIN INV/26-27/031",
+          owner,
+          amount: { minor: 400_00, currency: "INR" },
+          dateAt: started - DAY_MS,
+          fields: {
+            direction: "credit",
+            reference: "INVENTED-00031",
+            account: "Invented Bank 0001",
+          },
+          originKey: "credit",
+        },
+      );
+      const lead = yield* askTurn("bank-check", direct.chatId);
+      const opened = yield* proposeMoney(lead, { kind: "record_payment", target: credit.key });
+      const { widget } = yield* chat.readAsk([meera], opened.askId);
+      const { row: other } = yield* records.create(orgId, writer, {
+        list: "clients",
+        title: "Meridian Reefers",
+        owner,
+        originKey: "other-client",
+      });
+      yield* records.update(orgId, writer, invoice.key, { partyId: other.recordId });
+      yield* chat.act(meera, tapOf(widget, "after-move")).pipe(Effect.exit);
+      assert.strictEqual((yield* records.get(orgId, invoice.key))!.paid, 0);
+    }).pipe(Effect.provide(layer)),
+);
