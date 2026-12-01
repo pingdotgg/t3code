@@ -89,6 +89,7 @@ function ExtendedOfficeViewer(props: {
   const [error, setError] = useState<string | null>(null);
   const [sheetPages, setSheetPages] = useState(new Map<string, string[][]>());
   const pendingPages = useRef(new Set<string>());
+  const epubRequest = useRef(0);
   const [previewDocument, setDocument] = useState<Extract<
     OfficeWorkerResult,
     { type: "document" }
@@ -152,7 +153,7 @@ function ExtendedOfficeViewer(props: {
         if (timerRef.current) clearTimeout(timerRef.current);
         setEpub(result);
       } else if (result.type === "epub-page") {
-        setEpubPage(result);
+        if (result.request === epubRequest.current) setEpubPage(result);
       } else if (result.type === "document") {
         if (timerRef.current) clearTimeout(timerRef.current);
         setDocument(result);
@@ -204,9 +205,10 @@ function ExtendedOfficeViewer(props: {
     setPage(index);
   };
   const loadEpubPage = useStableCallback((index: number) => {
-    // The worker revokes the shown chapter's assets once it renders another one.
+    // The worker revokes a chapter's assets once it renders another, so only the latest reply is safe to show.
+    epubRequest.current += 1;
     setEpubPage(null);
-    workerRef.current?.postMessage({ type: "epub-page", index });
+    workerRef.current?.postMessage({ type: "epub-page", index, request: epubRequest.current });
   });
   if (error)
     return (

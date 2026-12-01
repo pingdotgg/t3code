@@ -9,7 +9,7 @@ import type { ParsedOdsWorkbook } from "./extendedDocumentPreview";
 import { PreviewError, previewFailure } from "./previewFailure";
 
 let epub: Awaited<ReturnType<typeof openEpub>> | undefined;
-let pendingEpubPage: number | undefined;
+let pendingEpubPage: { readonly index: number; readonly request: number } | undefined;
 let renderingEpub = false;
 let epubAssets: string[] = [];
 let workbook: ParsedOdsWorkbook["sheets"] = [];
@@ -20,28 +20,32 @@ async function handle(input: Exclude<OfficeWorkerRequest, { type: "unlock" }>, p
   if (input.type === "epub-page") {
     const book = epub;
     if (!book) throw new PreviewError({ code: "epub-no-chapters" });
-    pendingEpubPage = input.index;
+    pendingEpubPage = { index: input.index, request: input.request };
     if (renderingEpub) return;
     renderingEpub = true;
     try {
       while (pendingEpubPage !== undefined) {
-        const index = pendingEpubPage;
+        const { index } = pendingEpubPage;
+        let { request } = pendingEpubPage;
         pendingEpubPage = undefined;
         const result = await book
           .page(index)
           .catch((cause: unknown) => previewFailure(cause, "parse-failed"));
-        if (pendingEpubPage !== undefined && pendingEpubPage !== index) {
-          if ("assets" in result) for (const url of result.assets) URL.revokeObjectURL(url);
-          continue;
+        if (pendingEpubPage) {
+          if (pendingEpubPage.index !== index) {
+            if ("assets" in result) for (const url of result.assets) URL.revokeObjectURL(url);
+            continue;
+          }
+          ({ request } = pendingEpubPage);
         }
         for (const url of epubAssets) URL.revokeObjectURL(url);
         if ("assets" in result) {
           const { assets, ...page } = result;
           epubAssets = assets;
-          reply({ type: "epub-page", index, result: page });
+          reply({ type: "epub-page", index, request, result: page });
         } else {
           epubAssets = [];
-          reply({ type: "epub-page", index, result });
+          reply({ type: "epub-page", index, request, result });
         }
         pendingEpubPage = undefined;
       }

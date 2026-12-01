@@ -17,7 +17,7 @@ export type WorkbookView = {
 export type OfficeWorkerRequest =
   | PreviewUnlock
   | { readonly type: "open"; readonly kind: OfficePreviewKind; readonly bytes: ArrayBuffer }
-  | { readonly type: "epub-page"; readonly index: number }
+  | { readonly type: "epub-page"; readonly index: number; readonly request: number }
   | { readonly type: "sheet-page"; readonly sheet: number; readonly index: number }
   | { readonly type: "sheet-copy"; readonly sheet: number };
 
@@ -57,6 +57,8 @@ export type OfficeWorkerResult =
   | {
       readonly type: "epub-page";
       readonly index: number;
+      /** The latest request this chapter answers. */
+      readonly request: number;
       readonly result: EpubPage | PreviewFailure;
     }
   | {
