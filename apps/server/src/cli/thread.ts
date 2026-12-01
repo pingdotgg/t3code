@@ -8,6 +8,7 @@ import {
   ProjectId,
   RunId,
   ThreadId,
+  ThreadTag,
   TrimmedNonEmptyString,
   type OrchestratorMcpThreadDetail,
   type OrchestratorMcpThreadListItem,
@@ -873,6 +874,18 @@ const threadArgument = Argument.String("thread").pipe(Argument.withDescription("
 
 const decodeThreadIdValue = Schema.decodeUnknownEffect(ThreadId);
 const decodeTitle = Schema.decodeUnknownEffect(TrimmedNonEmptyString);
+const decodeTag = Schema.decodeUnknownEffect(ThreadTag);
+const decodeTags = (values: ReadonlyArray<string>) =>
+  Effect.forEach(values, (value) =>
+    decodeTag(value).pipe(
+      Effect.mapError(
+        () =>
+          new ThreadUsageError({
+            detail: `'${value}' is not a tag: one line, at most 64 characters.`,
+          }),
+      ),
+    ),
+  ).pipe(Effect.map((tags) => [...new Set(tags)]));
 const decodeThreadId = (value: string) =>
   decodeThreadIdValue(value.trim()).pipe(
     Effect.mapError(() => new ThreadUsageError({ detail: `'${value}' is not a thread id.` })),
@@ -956,6 +969,12 @@ const threadStartCommand = Command.make("start", {
     Flag.withDescription("Branch name for the new worktree."),
     Flag.optional,
   ),
+  tag: Flag.String("tag").pipe(
+    Flag.withDescription(
+      "Tag the thread from the start, e.g. to hide it with the tag filter. Repeat for more.",
+    ),
+    Flag.atLeast(0),
+  ),
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
   json: jsonFlag,
@@ -967,6 +986,7 @@ const threadStartCommand = Command.make("start", {
       const output = yield* readOutputSchema(flags.outputSchema);
       const workspaceStrategy = yield* launchWorkspaceStrategy(flags);
       const modelSelection = yield* launchModelSelection(flags);
+      const tags = yield* decodeTags(flags.tag);
       const title = yield* decodeTitle(
         Option.getOrElse(flags.title, () => titleFromMessage(message)),
       ).pipe(Effect.mapError(() => new ThreadUsageError({ detail: "The title is empty." })));
@@ -984,6 +1004,7 @@ const threadStartCommand = Command.make("start", {
               ...output,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
               ...(modelSelection === undefined ? {} : { modelSelection }),
+              ...(tags.length === 0 ? {} : { tags }),
             },
             ThreadLaunchResult,
           );

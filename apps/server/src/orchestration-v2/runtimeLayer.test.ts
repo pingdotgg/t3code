@@ -873,6 +873,66 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("a thread created with tags carries them from its creation event on", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projectId = ProjectId.make("runtime-project-created-tags");
+      const threadId = ThreadId.make("runtime-thread-created-tags");
+      yield* projects.create({
+        commandId: CommandId.make("runtime-project-created-tags-create"),
+        projectId,
+        title: "Created tags",
+        workspaceRoot: "/work/created-tags",
+      });
+      const created = yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("runtime-thread-created-tags-create"),
+        createdBy: "agent",
+        creationSource: "mcp",
+        threadId,
+        projectId,
+        title: "Background worker",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        tags: ["studio", "background", "studio"],
+      });
+      const createdEvent = created.storedEvents.find(
+        (stored) => stored.event.type === "thread.created",
+      )?.event;
+      assert.deepEqual(
+        createdEvent?.type === "thread.created" ? createdEvent.payload.tags : undefined,
+        ["studio", "background"],
+      );
+      assert.isFalse(
+        created.storedEvents.some((stored) => stored.event.type === "thread.tags-updated"),
+      );
+      assert.deepEqual((yield* orchestrator.getThreadProjection(threadId)).thread.tags, [
+        "studio",
+        "background",
+      ]);
+      const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
+        (thread) => thread.id === threadId,
+      );
+      assert.deepEqual(shell?.tags, ["studio", "background"]);
+
+      // Tags set later still work on top of the ones the thread started with.
+      yield* orchestrator.dispatch({
+        type: "thread.tag.set",
+        commandId: CommandId.make("runtime-thread-created-tags-untag"),
+        threadId,
+        tag: "studio",
+        tagged: false,
+      });
+      assert.deepEqual((yield* orchestrator.getThreadProjection(threadId)).thread.tags, [
+        "background",
+      ]);
+    }),
+  );
+
   it.effect("waits for an in-flight thread update before planning deletion", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;

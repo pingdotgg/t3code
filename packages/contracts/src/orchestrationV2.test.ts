@@ -14,6 +14,7 @@ import {
 import {
   latestProviderTurnForAttempt,
   OrchestrationV2CheckpointFileSummary,
+  OrchestrationV2Command,
   repositoryRewindCheckpoint,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
@@ -465,6 +466,39 @@ describe("orchestration V2 contracts", () => {
     expect(runtimeThread.pendingBackgroundTasks).toEqual([]);
     expect(runtimeThread.contextUsage).toBeNull();
     expect(runtimeThread.nativeMetadata).toBeNull();
+  });
+});
+
+describe("thread.create tags", () => {
+  const decodeCommand = Schema.decodeUnknownSync(OrchestrationV2Command);
+  const create = {
+    type: "thread.create",
+    commandId: "command-create-tags",
+    createdBy: "agent",
+    creationSource: "mcp",
+    threadId: "thread-create-tags",
+    projectId: "project-create-tags",
+    title: "Background worker",
+    modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+  };
+
+  it("decodes a create without tags, as older clients send it", () => {
+    const decoded = decodeCommand(create);
+    expect(decoded.type === "thread.create" && decoded.tags).toBeUndefined();
+  });
+
+  it("decodes tags a thread starts with, trimmed", () => {
+    const decoded = decodeCommand({ ...create, tags: [" studio ", "background"] });
+    expect(decoded.type === "thread.create" && decoded.tags).toEqual(["studio", "background"]);
+  });
+
+  it("rejects a tag the tag command would reject", () => {
+    expect(() => decodeCommand({ ...create, tags: ["two\nlines"] })).toThrow();
+    expect(() => decodeCommand({ ...create, tags: ["  "] })).toThrow();
   });
 });
 
