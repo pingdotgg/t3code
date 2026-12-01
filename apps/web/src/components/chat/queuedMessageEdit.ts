@@ -100,7 +100,8 @@ export function discardQueuedEditDraft(target: ComposerThreadTarget): void {
       if (image.previewUrl.startsWith("blob:")) URL.revokeObjectURL(image.previewUrl);
     }
   }
-  cancelPreparingComposerImages(composerTargetKey(target));
+  const targetKey = composerTargetKey(target);
+  if (countPreparingComposerImages(targetKey) > 0) cancelPreparingComposerImages(targetKey);
   store.clearComposerContent(target);
   store.clearDraftThread(target);
 }
@@ -145,7 +146,8 @@ export function recoverQueuedMessageEdit(input: {
     // A cleared edit has nothing to put back, so it can only be discarded.
     threadDraftEmpty:
       (composerDraftHasUserContent(recoveredDraft) || hasPreparingImages) &&
-      !composerDraftHasUserContent(store.getComposerDraft(input.threadTarget)),
+      !composerDraftHasUserContent(store.getComposerDraft(input.threadTarget)) &&
+      countPreparingComposerImages(composerTargetKey(input.threadTarget)) === 0,
   });
   if (recovery === "kept") {
     if (draft && strippedPrompt !== undefined && strippedPrompt !== draft.prompt) {
