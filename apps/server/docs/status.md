@@ -1537,6 +1537,7 @@ builder with a test that fails without the fix.
 - **Release `conn-server-v0.6.3`**: a thread launch is refused for a project this server lacks (#544); desktop preview tabs answer in time and say what went wrong (#546), agent browser calls stay on Conn Desktop (#550), and snapshots include frames while compact trees skip what is out of sight (#547); routed provider instances are provisioned over HTTP (#507); delegated subagents stay under their parent and agents' launches list as threads (#540); Conn Server.app uses the shared Conn icon (#555). The version bump is its own PR.
 - **Release `conn-server-v0.6.4`**: installed web-panel add-ons expose live tools (#512); `preview_open` never lands on a panel tab (#578); Conn Server restart recovery no longer leaves recovered session-open effects unclaimed under contention (`b62a6898a8`); `attach_subagent` registers an existing remote thread as a subagent (#580). The version bump is its own PR.
 - **Release `conn-server-v0.6.5`**: dev-node panel session relay and revocation (#570); Orbit routing fixes in CON-6717 (#579). The version bump is its own PR.
+- **Release `conn-server-v0.6.6`**: consume Orbit Relay over NATS WSS for managed revocations and realtime events (#592); rename `conn-wire` to `conn-ws` (#591); scoped project/annotation/local-launch fixes (#587, #588, #589, #590). The version bump is its own PR.
 
 ## Partly followed to Conn `444f032be7` (the 2026-11-18 sync)
 
