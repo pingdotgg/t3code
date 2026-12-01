@@ -1930,6 +1930,20 @@ describe("external usage settings", () => {
     expect(collectLimitNotices(presentations)).toEqual(["Host · codex: Could not read limits."]);
   });
 
+  it("stays quiet for providers that report empty windows without a reason", () => {
+    const noProbe = provider({
+      displayName: "OpenCode Go",
+      usageLimits: { checkedAt: "2026-09-03T11:00:00.000Z", windows: [] },
+    });
+    const presentations = new Map([
+      [
+        EnvironmentId.make("env-a"),
+        { entry: { target: { label: "Host" } }, serverConfig: { providers: [noProbe] } },
+      ],
+    ]);
+    expect(collectLimitNotices(presentations)).toEqual([]);
+  });
+
   it("names the providers a hub lists when it has no account T3 Code reads", () => {
     const hub = (unreadProviders?: readonly string[]) =>
       new Map([

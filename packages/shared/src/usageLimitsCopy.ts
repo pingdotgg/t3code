@@ -79,7 +79,8 @@ export function limitsNotice(
   if (limits.unavailable?.reason === "probeFailed") {
     return limits.unavailable.message ?? resolve(msg("Could not read limits."));
   }
-  return limits.windows.length === 0 ? resolve(msg("No limits reported.")) : null;
+  // A provider without a quota probe reports nothing; that is not a fault.
+  return null;
 }
 
 /** @public */
