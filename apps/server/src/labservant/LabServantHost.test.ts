@@ -5,6 +5,7 @@ import {
   type LabServantBrowser,
   type LabServantCapabilities,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -39,6 +40,8 @@ const SOURCE_ENV =
   "DB_HOST=127.0.0.1\nDB_PORT=3306\nDB_USERNAME=root\nDB_PASSWORD=p@ss word\nDB_DATABASE=labservant_acme\n";
 
 const SITE_URL = "https://labservant.ghent.test";
+const SERVER_HOME = "/Users/labservant-test";
+const CHROME_BUNDLE = "Google Chrome.app";
 
 const withHost = <A, E>(
   capabilities: LabServantCapabilities,
@@ -49,7 +52,7 @@ const withHost = <A, E>(
     readonly checkout: string;
     readonly sourcePath: string;
   }) => Effect.Effect<A, E>,
-  options: { readonly browser?: LabServantBrowser; readonly chromeInstalled?: boolean } = {},
+  options: { readonly browser?: LabServantBrowser; readonly chromePath?: string } = {},
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -117,14 +120,15 @@ const withHost = <A, E>(
             Layer.succeed(FileSystem.FileSystem, {
               ...fileSystem,
               exists: (path) =>
-                path === "/Applications/Google Chrome.app"
-                  ? Effect.succeed(options.chromeInstalled === true)
+                path.endsWith(`/${CHROME_BUNDLE}`)
+                  ? Effect.succeed(path === options.chromePath)
                   : fileSystem.exists(path),
             }),
           ),
           Layer.provideMerge(layerRuntime({ home: checkouts.home, exec: fake.layer })),
         ),
       ),
+      Effect.provideService(HostProcess.HomeDirectory, SERVER_HOME),
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
@@ -159,12 +163,28 @@ describe("LabServantHost", () => {
         Effect.gen(function* () {
           yield* host.browse(SITE_URL);
           expect(fake.calls.map((call) => call.argv)).toEqual([
-            ["open", "-a", "Google Chrome", SITE_URL],
+            ["open", "-a", `/Applications/${CHROME_BUNDLE}`, SITE_URL],
           ]);
         }),
-      { browser: "chrome", chromeInstalled: true },
+      { browser: "chrome", chromePath: `/Applications/${CHROME_BUNDLE}` },
     ),
   );
+
+  it.effect("opens Chrome from the server user's Applications folder", () => {
+    const chromePath = `${SERVER_HOME}/Applications/${CHROME_BUNDLE}`;
+    return withHost(
+      MAC,
+      "ready",
+      ({ host, fake }) =>
+        Effect.gen(function* () {
+          yield* host.browse(SITE_URL);
+          expect(fake.calls.map((call) => call.argv)).toEqual([
+            ["open", "-a", chromePath, SITE_URL],
+          ]);
+        }),
+      { browser: "chrome", chromePath },
+    );
+  });
 
   it.effect("tells the user when the preferred browser is missing", () =>
     withHost(

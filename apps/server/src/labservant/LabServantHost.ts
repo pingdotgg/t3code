@@ -5,10 +5,12 @@ import {
   type LabServantHostApp,
   LabServantRefusal,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 
 import * as LabServantCore from "./LabServantCore.ts";
 import * as LabServantExec from "./LabServantExec.ts";
@@ -53,6 +55,8 @@ const make = Effect.gen(function* () {
   const exec = yield* LabServantExec.LabServantExec;
   const settings = yield* LabServantSettings.LabServantSettings;
   const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const home = yield* HostProcess.HomeDirectory;
 
   const open = Effect.fn("LabServantHost.open")(function* (target: string, app: LabServantHostApp) {
     yield* Effect.annotateCurrentSpan("labservant.host_app", app);
@@ -90,15 +94,24 @@ const make = Effect.gen(function* () {
       return;
     }
     const app = BROWSER_APPS[browser];
-    const installed = yield* fileSystem
-      .exists(`/Applications/${app}.app`)
-      .pipe(Effect.orElseSucceed(() => false));
-    if (!installed)
+    const bundle = `${app}.app`;
+    const appPath = yield* Effect.findFirst(
+      [
+        path.join("/Applications", bundle),
+        path.join(home, "Applications", bundle),
+        path.join("/System/Applications", bundle),
+      ],
+      (candidate) => fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false)),
+    );
+    if (appPath._tag === "None")
       return yield* new LabServantRefusal({
         reason: "unavailable-on-machine",
         detail: `${app} isn't installed on this Mac. Choose another browser in LabServant preferences.`,
       });
-    yield* exec.run(["open", "-a", app, url], { cwd: "/", timeout: OPEN_TIMEOUT });
+    yield* exec.run(["open", "-a", appPath.value, url], {
+      cwd: "/",
+      timeout: OPEN_TIMEOUT,
+    });
   });
 
   return LabServantHost.of({ open, browse });
