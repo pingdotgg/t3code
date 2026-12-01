@@ -151,6 +151,28 @@ it.effect("rejects a same-size download whose SHA-256 differs from the catalog",
   }).pipe(Effect.provide(dependencies)),
 );
 
+it.effect("resumes bytes a failed download already received on the next download", () =>
+  Effect.gen(function* () {
+    const h = yield* harness;
+    h.bodies.current = (request) =>
+      request.headers["range"]
+        ? Stream.fail(h.transportFailure(request))
+        : Stream.concat(
+            Stream.succeed(bytes.subarray(0, SPLIT)),
+            Stream.fail(h.transportFailure(request)),
+          );
+    const failed = yield* Effect.result(h.store.download(h.model));
+    expect(failed._tag).toBe("Failure");
+
+    h.bodies.current = (request) =>
+      Stream.succeed(request.headers["range"] ? bytes.subarray(SPLIT) : bytes);
+    const firstRetry = h.requests.length;
+    const installed = yield* h.store.download(h.model);
+    expect([...(yield* h.fs.readFile(installed))]).toEqual([...bytes]);
+    expect(h.requests[firstRetry]?.headers["range"]).toBe(`bytes=${SPLIT}-`);
+  }).pipe(Effect.provide(dependencies)),
+);
+
 it.effect("cleans only download partials on cancellation or restart", () =>
   Effect.gen(function* () {
     const h = yield* harness;
