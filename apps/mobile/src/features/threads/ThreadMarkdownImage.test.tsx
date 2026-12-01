@@ -21,7 +21,7 @@ vi.mock("react-native", () => {
     <div data-style={JSON.stringify(style)}>{children}</div>
   );
   return {
-    Platform: { OS: "ios" },
+    Platform: { OS: process.env.T3_MOBILE_TEST_PLATFORM === "android" ? "android" : "ios" },
     Pressable: (props: HandlerProps & { children?: ReactNode; style?: unknown }) => {
       harness.pressable = props;
       return <View style={props.style}>{props.children}</View>;

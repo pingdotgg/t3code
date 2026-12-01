@@ -4,7 +4,7 @@ import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 
 const MAX_INLINE_ZOOM = 6;
-// Below UIScrollView's drag hysteresis, so a zoomed pan wins over the feed scroll.
+// A zoomed pan needs to activate before the feed starts scrolling.
 const ZOOMED_PAN_MIN_DISTANCE = 5;
 
 type Zoom = { readonly scale: number; readonly x: number; readonly y: number };
@@ -30,15 +30,15 @@ type ZoomableImagePressableProps = Omit<ComponentProps<typeof Pressable>, "child
 };
 
 /**
- * Inline chat image that pinch-zooms in place on iOS. Key it by image source so a
+ * Inline chat image that pinch-zooms in place. Key it by image source so a
  * new source starts at fit; ordinary rerenders keep the zoom and offset.
  */
 export function ZoomableImagePressable(props: ZoomableImagePressableProps) {
-  if (Platform.OS !== "ios") return <Pressable {...props} />;
-  return <IosZoomableImagePressable {...props} />;
+  if (Platform.OS !== "ios" && Platform.OS !== "android") return <Pressable {...props} />;
+  return <NativeZoomableImagePressable {...props} />;
 }
 
-function IosZoomableImagePressable({
+function NativeZoomableImagePressable({
   children,
   onTouchStart,
   onPress,
