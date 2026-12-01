@@ -1714,6 +1714,137 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       }),
   );
 
+  it.effect("publishes discovered models on a cold start before delayed commands arrive", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "acp-driver-cold-models-",
+      });
+      const agentPath = path.join(directory, "delayed-commands-agent.mjs");
+      const gatePath = path.join(directory, "release-commands.flag");
+      yield* fileSystem.writeFileString(
+        agentPath,
+        `
+import { existsSync, watch } from "node:fs";
+import { dirname } from "node:path";
+import { createInterface } from "node:readline";
+const gatePath = process.argv[2];
+const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
+let sentCommands = false;
+const maybeSendCommands = () => {
+  if (sentCommands || !existsSync(gatePath)) return;
+  sentCommands = true;
+  watcher?.close();
+  send({
+    method: "session/update",
+    params: {
+      sessionId: "probe-session",
+      update: {
+        sessionUpdate: "available_commands_update",
+        availableCommands: [{ name: "review", description: "Review changes" }],
+      },
+    },
+  });
+};
+let watcher;
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  if (id === undefined) return;
+  if (method === "initialize") {
+    send({
+      id,
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: {},
+        authMethods: [],
+        agentInfo: { name: "fake", version: "1.5.9" },
+      },
+    });
+  } else if (method === "session/new") {
+    send({
+      id,
+      result: {
+        sessionId: "probe-session",
+        models: {
+          currentModelId: "model-a",
+          availableModels: [
+            { modelId: "model-a", name: "Model A" },
+            { modelId: "model-b", name: "Model B" },
+          ],
+        },
+      },
+    });
+    watcher = watch(dirname(gatePath), () => maybeSendCommands());
+    maybeSendCommands();
+  } else {
+    send({ id, result: {} });
+  }
+});
+`,
+      );
+
+      const instance = yield* AcpRegistryDriver.create({
+        instanceId: ProviderInstanceId.make("acpRegistry_cold_models"),
+        displayName: identity.displayName,
+        enabled: true,
+        environment: [],
+        config: decodeSettings({ agentId: "test-agent" }),
+      }).pipe(
+        Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
+          ...catalogWithInspection({
+            status: "ready",
+            agentId: "test-agent",
+            version: "1.0.0",
+            distribution: "npx",
+          }),
+          resolve: () =>
+            Effect.succeed({
+              distribution: "npx" as const,
+              spawn: { command: process.execPath, args: [agentPath, gatePath] },
+            }),
+        }),
+      );
+
+      const earlyModels = yield* instance.snapshot.streamChanges.pipe(
+        Stream.filter(
+          (snapshot) =>
+            snapshot.models.map((model) => model.slug).join() === "model-a,model-b" &&
+            snapshot.slashCommands.length === 0,
+        ),
+        Stream.runHead,
+        Effect.timeoutOption("2 seconds"),
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const finalCommands = yield* instance.snapshot.streamChanges.pipe(
+        Stream.filter(
+          (snapshot) =>
+            snapshot.models.map((model) => model.slug).join() === "model-a,model-b" &&
+            snapshot.slashCommands.some((command) => command.name === "review"),
+        ),
+        Stream.runHead,
+        Effect.timeoutOption("4 seconds"),
+        Effect.forkScoped({ startImmediately: true }),
+      );
+
+      yield* instance.snapshot.refresh;
+
+      const earlySnapshot = yield* Fiber.join(earlyModels);
+      expect(Option.isSome(earlySnapshot)).toBe(true);
+      if (Option.isSome(earlySnapshot)) {
+        expect(Option.isSome(earlySnapshot.value)).toBe(true);
+      }
+
+      yield* fileSystem.writeFileString(gatePath, "go");
+
+      const completedSnapshot = yield* Fiber.join(finalCommands);
+      expect(Option.isSome(completedSnapshot)).toBe(true);
+      if (Option.isSome(completedSnapshot)) {
+        expect(Option.isSome(completedSnapshot.value)).toBe(true);
+      }
+    }),
+  );
+
   it("invalidates cached enrichment when launchIdentity changes at the same version", () => {
     const provider = providerWithModels([{ id: "m1", name: "M1", description: null }], "m1");
     expect(

@@ -512,6 +512,10 @@ export const checkAcpRegistryProviderStatus = Effect.fn("AcpRegistryDriver.check
       readonly modelDiscovery?: Omit<AcpRegistryModelDiscovery, "onProbed"> & {
         readonly onProbed: (provider: ServerProvider) => Effect.Effect<ReadonlyArray<string>>;
       };
+      readonly onModelCatalog?: (
+        provider: ServerProvider,
+        modelsFromModelSelect: boolean,
+      ) => Effect.Effect<void>;
     },
     probeConfiguration: AcpRegistryConfigurationProbe<Requirements>,
   ): Effect.fn.Return<ServerProvider, never, AcpRegistrySupport.AcpRegistryCatalog | Requirements> {
@@ -540,12 +544,22 @@ export const checkAcpRegistryProviderStatus = Effect.fn("AcpRegistryDriver.check
     }
     const inspection = inspected.success;
     const modelDiscovery = input.modelDiscovery;
+    const onModelCatalog = input.onModelCatalog;
     const probed = yield* Effect.result(
       probeConfiguration({
         instanceId: input.instanceId,
         settings: input.settings,
         cwd: input.cwd,
         environment: providerProbeEnvironment(input.environment),
+        ...(onModelCatalog === undefined
+          ? {}
+          : {
+              onModelCatalog: (probe) =>
+                onModelCatalog(
+                  buildCheckedAcpRegistrySnapshot({ ...input, checkedAt, inspection, probe }),
+                  probe.modelsFromModelSelect === true,
+                ),
+            }),
         ...(modelDiscovery === undefined
           ? {}
           : {
@@ -811,12 +825,17 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         provider: ServerProvider,
         modelsFromModelSelect: boolean,
       ) => Effect.Effect<void>,
+      publishModelCatalog?: (
+        provider: ServerProvider,
+        modelsFromModelSelect: boolean,
+      ) => Effect.Effect<void>,
     ) {
       const modelsFromSelectRef = yield* Ref.make(false);
       const provider = yield* checkAcpRegistryProviderStatus(
         {
           ...readinessInput,
           cwd: host.paths.cwd,
+          ...(publishModelCatalog === undefined ? {} : { onModelCatalog: publishModelCatalog }),
           modelDiscovery: {
             // Publish what the probe found first; discovery only adds options to it.
             onProbed: (provider) =>
@@ -959,6 +978,9 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           );
         }
       });
+      // A cold catalog can become usable as soon as the agent reports its models, while
+      // the same probe stays open to collect its slower command and skill advertisement.
+      const needsInitialCatalog = cached === null && (yield* Ref.get(lastAcceptedCatalog)) === null;
       const { provider: enriched, modelsFromModelSelect } = yield* enrichProvider(
         (provider, fromSelect) =>
           remember(provider).pipe(
@@ -973,6 +995,21 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
               }),
             ),
           ),
+        needsInitialCatalog
+          ? (provider, fromSelect) =>
+              publish({
+                provider: {
+                  ...provider,
+                  slashCommands: baseSnapshot.slashCommands,
+                  skills: baseSnapshot.skills,
+                },
+                generation: cacheState.generation,
+                fresh: false,
+                probeStartLiveRevision,
+                modelsFromModelSelect: fromSelect,
+                runtimeChanged,
+              })
+          : undefined,
       );
       yield* remember(enriched);
       return {
