@@ -106,8 +106,8 @@ const SavedProfilesJson = Schema.fromJsonString(
 const decodeSavedProfiles = Schema.decodeUnknownEffect(SavedProfilesJson);
 const encodeSavedProfiles = Schema.encodeSync(SavedProfilesJson);
 const RENDER_SCALE = 2;
-// Chromium allows three unacked frames, so 100 ms pacing caps viewers near 30 fps.
-const SCREENCAST_ACK_PACE_MS = 100;
+// Chromium allows three unacked frames, so 50 ms pacing caps viewers near 60 fps.
+const SCREENCAST_ACK_PACE_MS = 50;
 const SCREENCAST_SETTLE_MS = 200;
 const SCREENCAST_MOTION_FRAMES = 4;
 const SCREENCAST_MOTION_WINDOW_MS = 300;

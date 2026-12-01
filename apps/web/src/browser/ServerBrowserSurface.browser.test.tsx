@@ -267,6 +267,47 @@ describe("ServerBrowserSurface control", () => {
   });
 });
 
+describe("ServerBrowserSurface touch scrolling", () => {
+  it("scrolls at the point a pan started, so the server can merge its wheels", async () => {
+    setup();
+    const { screen, canvas } = await renderSurface("you");
+    await using _screen = screen;
+    const handlers = mocks.createClient.mock.calls.at(-1)![1];
+    await act(() => handlers.onViewport({ width: 400, height: 300 }));
+    await act(() => mocks.painted?.());
+    canvas.width = 400;
+    canvas.height = 300;
+    const { left, top } = canvas.getBoundingClientRect();
+    const touch = (type: string, y: number) =>
+      canvas.dispatchEvent(
+        new PointerEvent(type, {
+          clientX: left + 100,
+          clientY: top + y,
+          pointerId: 7,
+          pointerType: "touch",
+          isPrimary: true,
+          bubbles: true,
+        }),
+      );
+    const sentWheels = () => mocks.sent.filter((input) => input.type === "wheel");
+    touch("pointerdown", 250);
+    for (const y of [220, 180, 140, 100]) {
+      const before = sentWheels().length;
+      touch("pointermove", y);
+      await vi.waitFor(() => expect(sentWheels().length).toBeGreaterThan(before));
+    }
+    touch("pointerup", 100);
+    const wheels = sentWheels();
+    const scale = 400 / canvas.getBoundingClientRect().width;
+    for (const wheel of wheels) {
+      expect(wheel).toMatchObject({
+        x: expect.closeTo(100 * scale),
+        y: expect.closeTo(250 * scale),
+      });
+    }
+  });
+});
+
 describe("ServerBrowserSurface frames", () => {
   it("reports a connected stream that never delivers a frame until one arrives", async () => {
     setup();

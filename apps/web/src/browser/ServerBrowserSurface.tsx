@@ -94,6 +94,8 @@ interface TouchGesture {
   lastX: number;
   lastY: number;
   panning: boolean;
+  /** Where the pan scrolls, latched like native touch scrolling. */
+  scrollPoint: PagePoint | null;
 }
 
 interface TouchProbe {
@@ -290,7 +292,7 @@ export function ServerBrowserSurface(props: {
     scheduleFlush();
   };
 
-  // Scrolls whatever the finger last moved, so nested scrollers keep their momentum.
+  // Scrolls where the last pan started, so nested scrollers keep their momentum.
   const fling = () => {
     if (!flingRef.current) {
       flingRef.current = createPreviewStreamFling((deltaX, deltaY) => {
@@ -599,6 +601,7 @@ export function ServerBrowserSurface(props: {
           lastX: clientX,
           lastY: clientY,
           panning: false,
+          scrollPoint: null,
         };
         const last = lastProbeRef.current;
         const reusable =
@@ -627,10 +630,14 @@ export function ServerBrowserSurface(props: {
           return;
         touch.panning = true;
         if (point) {
+          // The server merges waiting wheels only at one point; a moving point queued each move.
+          const scrollPoint =
+            touch.scrollPoint ?? pagePoint(touch.startX, touch.startY, true) ?? point;
+          touch.scrollPoint = scrollPoint;
           const deltaX = (touch.lastX - clientX) * point.scale;
           const deltaY = (touch.lastY - clientY) * point.scale;
-          queueWheel(point, deltaX, deltaY, 0);
-          flingPointRef.current = point;
+          queueWheel(scrollPoint, deltaX, deltaY, 0);
+          flingPointRef.current = scrollPoint;
           fling().track(deltaX, deltaY, event.timeStamp);
         }
         touch.lastX = clientX;

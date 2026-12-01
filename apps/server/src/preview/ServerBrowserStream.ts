@@ -5,6 +5,7 @@ import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PreviewStreamHostSetup,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -32,6 +33,8 @@ const TAB_GONE_CODE = 4404;
 
 const DEFAULT_QUALITY = 70;
 const MAX_SOCKET_BUFFER_BYTES = 8 * 1024 * 1024;
+// A viewer this long without an ack holds Chromium's screencast until it catches up.
+const VIEWER_STALL_MS = 1_000;
 const textDecoder = new TextDecoder();
 
 const intParam = (params: URLSearchParams, name: string, fallback: number, max: number) => {
@@ -126,12 +129,20 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
         return HttpServerResponse.empty();
       }
       const viewer = attached.viewer;
-      // `write` returns once the frame is queued, so Chromium's ack for each
-      // frame waits for the viewer's `ack` message instead. Only one frame
-      // is on the wire and only the newest waits behind it, so replies never
-      // queue behind stale images on a slow link.
-      let inFlight: Effect.Effect<void> | null = null;
+      // Only one frame is on the wire and only the newest waits behind it, so
+      // replies never queue behind stale images on a slow link. Chromium's ack
+      // does not wait for the viewer's round trip: it keeps capturing, so the
+      // frame sent after each viewer `ack` is fresh, unless the viewer stalls.
+      let inFlightSince: number | null = null;
       let pending: Frame | null = null;
+      const released = new WeakSet<Frame>();
+      // Forked: Chromium acks are paced and must not hold up input.
+      const release = (frame: Frame) =>
+        Effect.suspend(() => {
+          if (released.has(frame)) return Effect.void;
+          released.add(frame);
+          return Effect.forkScoped(frame.ack);
+        });
       const disconnectSlowViewer = Effect.sync(() => transport.destroy()).pipe(
         Effect.andThen(Effect.interrupt),
       );
@@ -143,19 +154,30 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           }
           return writer.write(data);
         });
-      const sendFrame = (frame: Frame) => {
-        inFlight = frame.ack;
-        return write(frame.data);
-      };
+      const sendFrame = (frame: Frame) =>
+        Clock.currentTimeMillis.pipe(
+          Effect.flatMap((now) => {
+            inFlightSince = now;
+            return Effect.andThen(release(frame), write(frame.data));
+          }),
+        );
       const sendOutput = Queue.take(viewer.output).pipe(
         Effect.flatMap((output) => {
           switch (output._tag) {
             case "frame": {
-              if (inFlight === null) return sendFrame(output);
+              if (inFlightSince === null) return sendFrame(output);
+              const sentAt = inFlightSince;
               const superseded = pending;
               pending = output;
               // Never sent, but Chromium still waits for its ack.
-              return superseded ? Effect.forkScoped(superseded.ack) : Effect.void;
+              return Effect.andThen(
+                superseded ? release(superseded) : Effect.void,
+                Clock.currentTimeMillis.pipe(
+                  Effect.flatMap((now) =>
+                    now - sentAt < VIEWER_STALL_MS ? release(output) : Effect.void,
+                  ),
+                ),
+              );
             }
             case "viewport":
             case "control":
@@ -189,15 +211,10 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           return yield* canOperate
             ? viewer.input(message).pipe(Effect.forkScoped, Effect.asVoid)
             : Effect.void;
-        const ack = inFlight;
         const next = pending;
-        inFlight = null;
+        inFlightSince = null;
         pending = null;
-        // Forked: Chromium acks are paced and must not hold up input.
-        return yield* Effect.andThen(
-          ack ? Effect.forkScoped(ack) : Effect.void,
-          next ? sendFrame(next) : Effect.void,
-        );
+        return yield* next ? sendFrame(next) : Effect.void;
       });
       const receiveInput = reader.pull.pipe(
         Effect.flatMap((chunks) => Effect.forEach(chunks, receive, { discard: true })),
