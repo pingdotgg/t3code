@@ -125,6 +125,8 @@ export function start(configuration: PreviewStreamConfiguration) {
     start: PointerEvent;
     last: PointerEvent;
     panning: boolean;
+    /** Where the pan scrolls, latched like native touch scrolling. */
+    scrollPoint: { readonly x: number; readonly y: number } | null;
   } | null = null;
   let lastTap: {
     time: number;
@@ -340,7 +342,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     wheelFrame ??= requestAnimationFrame(flushWheel);
   };
 
-  // Scrolls whatever the finger last moved, so nested scrollers keep their momentum.
+  // Scrolls where the last pan started, so nested scrollers keep their momentum.
   let flingPoint: { readonly x: number; readonly y: number } | null = null;
   const fling = createPreviewStreamFling((deltaX, deltaY) => {
     if (flingPoint && control?.controller === "you") queueWheel(flingPoint, deltaX, deltaY);
@@ -406,7 +408,7 @@ export function start(configuration: PreviewStreamConfiguration) {
       send(mouseInput(event, point, "down", button));
       return;
     }
-    touch = { start: event, last: event, panning: false };
+    touch = { start: event, last: event, panning: false, scrollPoint: null };
     const point = pagePoint(event.clientX, event.clientY, false);
     if (!point) {
       probe = null;
@@ -469,10 +471,12 @@ export function start(configuration: PreviewStreamConfiguration) {
     touch.panning = true;
     const point = pagePoint(event.clientX, event.clientY, true);
     if (point) {
+      // The server merges waiting wheels only at one point; a moving point queued each move.
+      touch.scrollPoint ??= pagePoint(touch.start.clientX, touch.start.clientY, true) ?? point;
       const deltaX = (touch.last.clientX - event.clientX) * point.scale;
       const deltaY = (touch.last.clientY - event.clientY) * point.scale;
-      queueWheel(point, deltaX, deltaY);
-      flingPoint = point;
+      queueWheel(touch.scrollPoint, deltaX, deltaY);
+      flingPoint = touch.scrollPoint;
       fling.track(deltaX, deltaY, event.timeStamp);
     }
     touch.last = event;
