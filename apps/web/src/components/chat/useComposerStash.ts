@@ -444,8 +444,23 @@ export function useComposerStash(input: {
         (image) =>
           !existingIds.has(image.id) && !existingDedupKeys.has(composerImageDedupKey(image)),
       );
-      unrestoredImageNames = pending.slice(capacity).map((image) => image.name);
+      const skippedImages = pending.slice(capacity);
+      unrestoredImageNames = skippedImages.map((image) => image.name);
       const restoredImages = pending.slice(0, capacity);
+      // A chip for an image that did not come back would stay in the prompt as an unresolved chip.
+      let chipFreePrompt = promptRef.current;
+      for (const image of skippedImages) {
+        chipFreePrompt = removeInlineContextReference(
+          chipFreePrompt,
+          toKindScopedComposerContextId("image", image.id),
+        ).prompt;
+      }
+      if (chipFreePrompt !== promptRef.current) {
+        promptRef.current = chipFreePrompt;
+        setComposerDraftPrompt(composerDraftTarget, chipFreePrompt);
+        setComposerCursor(collapseExpandedComposerCursor(chipFreePrompt, chipFreePrompt.length));
+        promptChanged = true;
+      }
       if (restoredImages.length > 0) {
         addComposerDraftImages(composerDraftTarget, restoredImages);
       }
