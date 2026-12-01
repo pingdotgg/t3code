@@ -29,5 +29,8 @@ describe("board host settings search", () => {
     expect(ids("sidebar issues", true)).toContain("sidebar-pull-requests-issues");
     expect(ids("linked items", false)).not.toContain("right-panel-menu");
     expect(ids("linked items", true)).toContain("right-panel-menu");
+    expect(ids("terminal drawer")).not.toContain("top-bar-terminal-drawer-button");
+    expect(ids("terminal drawer", false)).not.toContain("top-bar-terminal-drawer-button");
+    expect(ids("terminal drawer", true)).toContain("top-bar-terminal-drawer-button");
   });
 });

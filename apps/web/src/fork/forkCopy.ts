@@ -38,3 +38,13 @@ export const SIDEBAR_LINKS_COPY = {
   searchTerms:
     "pull requests pr prs issues sidebar buttons links show hide hidden whiteboard board",
 };
+
+export const TERMINAL_DRAWER_BUTTON_COPY = {
+  section: "Top bar",
+  title: "Terminal drawer button",
+  description:
+    "Show the terminal drawer button in the top-right bar for this browser only. You can still toggle the terminal drawer with its keyboard shortcut.",
+  reset: "Reset terminal drawer button to default",
+  switchLabel: "Show terminal drawer button in top bar",
+  searchTerms: "terminal drawer button top bar titlebar toggle show hide hidden whiteboard board",
+};

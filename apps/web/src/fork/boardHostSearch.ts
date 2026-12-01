@@ -1,5 +1,5 @@
 import type { SettingsSearchItem } from "../components/settings/settingsSearch";
-import { FORK_SETTING_TITLES, SIDEBAR_LINKS_COPY } from "./forkCopy";
+import { FORK_SETTING_TITLES, SIDEBAR_LINKS_COPY, TERMINAL_DRAWER_BUTTON_COPY } from "./forkCopy";
 
 /** Settings search entries that exist only on a whiteboard board host. */
 export const BOARD_HOST_SEARCH_ITEMS = [
@@ -19,5 +19,12 @@ export const BOARD_HOST_SEARCH_ITEMS = [
     to: "/settings/general",
     boardHostOnly: true,
     searchTerms: [SIDEBAR_LINKS_COPY.searchTerms],
+  },
+  {
+    id: "top-bar-terminal-drawer-button",
+    title: TERMINAL_DRAWER_BUTTON_COPY.title,
+    to: "/settings/general",
+    boardHostOnly: true,
+    searchTerms: [TERMINAL_DRAWER_BUTTON_COPY.searchTerms],
   },
 ] as const satisfies ReadonlyArray<SettingsSearchItem>;

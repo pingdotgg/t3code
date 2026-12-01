@@ -76,6 +76,7 @@ import {
   FORK_SETTING_TITLES,
 } from "~/fork/forkCopy";
 import { SidebarPullRequestsAndIssuesSetting } from "~/fork/sidebarLinks/sidebarLinks";
+import { TerminalDrawerButtonSetting } from "~/fork/terminalDrawerButton/terminalDrawerButton";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow } from "./SnoozePresetsSettings";
@@ -999,6 +1000,8 @@ export function GeneralSettingsPanel() {
         />
         <SidebarPullRequestsAndIssuesSetting />
       </SettingsSection>
+
+      <TerminalDrawerButtonSetting />
 
       <SettingsSection id="confirmations" title={gt("Confirmations")}>
         <SettingsRow
