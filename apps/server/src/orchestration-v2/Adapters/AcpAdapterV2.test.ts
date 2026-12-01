@@ -13533,6 +13533,146 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.live.each(["refused", "stopped"] as const)(
+    "marks a prompt steer with the flavor's _meta and resends it plain unless stopped (%s)",
+    (outcome) =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("acp-test-steer-prompt-meta");
+        const threadId = ThreadId.make("thread-acp-steer-prompt-meta");
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const sent: Array<{ readonly text: string; readonly meta: unknown }> = [];
+        const firstStarted = yield* Deferred.make<void>();
+        const firstGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const steerSent = yield* Deferred.make<void>();
+        const refuseSteer = yield* Deferred.make<void>();
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            steersWithPrompt: () => true,
+            steerPromptMeta: { agent: { steer: true } },
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+              mockAgentPath: yield* bundledMockAgentPath,
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                prompt: (payload, promptOptions) =>
+                  Effect.gen(function* () {
+                    sent.push({
+                      text: payload.prompt
+                        .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                        .join("\n"),
+                      meta: payload._meta,
+                    });
+                    if (promptOptions?.dispatched) {
+                      yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                    }
+                    if (sent.length === 1) {
+                      yield* Deferred.succeed(firstStarted, undefined);
+                      return yield* Deferred.await(firstGate);
+                    }
+                    if (payload._meta !== undefined) {
+                      yield* Deferred.succeed(steerSent, undefined);
+                      yield* Deferred.await(refuseSteer);
+                      // The running turn ends before it reads the steer.
+                      yield* Deferred.succeed(firstGate, {
+                        stopReason: outcome === "stopped" ? "cancelled" : "end_turn",
+                      });
+                      return yield* new EffectAcpErrors.AcpRequestError({
+                        code: -32600,
+                        errorMessage: "No active turn to steer",
+                        method: "session/prompt",
+                      });
+                    }
+                    return { stopReason: "end_turn" as const };
+                  }),
+              }),
+            }),
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-steer-prompt-meta"),
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.isTrue(runtime.providerSession.capabilities.turns.supportsActiveSteering);
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const sessionId = providerThread.nativeThreadRef?.nativeId;
+        if (sessionId == null) return assert.fail("expected native session id");
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+            messageText: "Start",
+          }),
+        );
+        yield* Deferred.await(firstStarted);
+        const providerTurnId = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, `${sessionId}:turn:1`),
+        });
+        yield* runtime.steerTurn({
+          threadId,
+          runId: RunId.make(`run:${threadId}:1`),
+          providerThread,
+          providerTurnId,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("steer-meta-1"),
+            text: "Also say PINEAPPLE",
+            attachments: [],
+          },
+        });
+        yield* Deferred.await(steerSent);
+        const stop =
+          outcome === "stopped"
+            ? yield* Effect.forkChild(runtime.interruptTurn({ providerThread, providerTurnId }))
+            : undefined;
+        if (stop !== undefined) {
+          // Let Stop mark the turn before the agent refuses the steer.
+          yield* Effect.yieldNow;
+        }
+        yield* Deferred.succeed(refuseSteer, undefined);
+        const terminal = Array.from(
+          yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          ),
+        ).at(-1);
+        if (stop !== undefined) yield* Fiber.join(stop);
+        assert.equal(
+          terminal?.type === "turn.terminal" ? terminal.status : null,
+          outcome === "stopped" ? "interrupted" : "completed",
+        );
+        assert.deepEqual(
+          sent.slice(1).map((prompt) => [prompt.text, prompt.meta]),
+          [
+            ["Also say PINEAPPLE", { agent: { steer: true } }],
+            // A stopped turn never resends the steer.
+            ...(outcome === "stopped" ? [] : [["Also say PINEAPPLE", undefined]]),
+          ],
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live(
     "delivers changed appContext on native flavor.steering and preserves undelivered notes on failure",
     () =>

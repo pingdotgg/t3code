@@ -504,6 +504,19 @@ function assistantMessage(updatedAt = "2026-06-20T00:00:03.000Z") {
 }
 
 describe("buildThreadFeed", () => {
+  it("hides a withdrawn reply after its replacement completes", () => {
+    const reply = assistantMessage();
+    const withdrawn: OrchestrationV2TurnItem = {
+      ...reply,
+      ...base("item-draft", "2026-06-20T00:00:02.000Z", 1),
+      messageId: MessageId.make("message-draft"),
+      status: "cancelled",
+      text: "",
+    };
+    const feed = buildThreadFeed([projected(withdrawn, 0), projected(reply, 1)]);
+    expect(feed).toMatchObject([{ type: "message", message: { text: "Done" } }]);
+  });
+
   it("times a run from its own rows when the prompt above it is another run's", () => {
     // After a jump leaves a gap, the rows below it can start mid-run, under an older prompt.
     const later = RunId.make("run-2");
