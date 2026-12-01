@@ -42,12 +42,23 @@ describe("Jira visual editing", () => {
           attrs: { layout: "center" },
           content: [{ type: "media", attrs: { id: "fixture-image", type: "file" } }],
         },
+        {
+          type: "panel",
+          attrs: { panelType: "info" },
+          content: [
+            {
+              type: "paragraph",
+              content: [{ type: "text", text: "[box] and the literal text &lbrack; <img>" }],
+            },
+          ],
+        },
       ],
     };
     const html = editorHtml(doc)!;
     expect(html).toContain("<strong>Before</strong>");
     expect(html).toContain('<th colspan="2" data-jira-attrs=');
     expect(html).toContain("<details open data-jira-attrs=");
+    expect(html).toContain("[box] and the literal text &amp;lbrack; &lt;img&gt;");
     expect(html).not.toContain("fixture-image");
     const after = editorDocument(
       html.replace("Before", "After").replace("Inner text", "Changed"),
@@ -64,6 +75,7 @@ describe("Jira visual editing", () => {
         content: [{ type: "paragraph", content: [{ type: "text", text: "Changed" }] }],
       },
       doc.content[3],
+      doc.content[4],
     ]);
     expect(editorDocument("<p>Removed the image by accident</p>", doc)).toBeNull();
     expect(

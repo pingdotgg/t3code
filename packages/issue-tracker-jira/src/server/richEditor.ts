@@ -109,6 +109,7 @@ function toHtml(node: AdfNode): string {
     case "heading":
       return tag(headings[(Number(node.attrs?.["level"]) || 1) - 1] ?? "h1");
     case "bulletList":
+    case "taskList":
       return tag("ul");
     case "orderedList": {
       const order = orderedListStart(node);
@@ -116,7 +117,10 @@ function toHtml(node: AdfNode): string {
     }
     case "listItem":
       return tag("li");
+    case "taskItem":
+      return `<li>${node.attrs?.["state"] === "DONE" ? "[x]" : "[ ]"} ${inner()}</li>`;
     case "blockquote":
+    case "panel":
       return tag("blockquote");
     case "hardBreak":
       return "<br>";
@@ -146,9 +150,15 @@ function toHtml(node: AdfNode): string {
     case "expand":
     case "nestedExpand":
       return `<details open${metadataAttribute(node)}><summary>${escape(attr(node, "title") ?? "")}</summary>${inner()}</details>`;
+    case "media":
+    case "mediaInline":
+    case "mediaGroup":
+    case "mediaSingle":
+      break;
     default:
-      return escape(adfToMarkdown({ type: "doc", content: [node] }));
+      if (children(node).length > 0) return inner();
   }
+  return escape(adfToMarkdown({ type: "doc", content: [node] }));
 }
 
 const textOf = (node: HtmlNode): string => {
