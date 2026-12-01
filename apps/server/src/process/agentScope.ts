@@ -48,6 +48,17 @@ function agentSliceMemoryLimits(totalBytes: number, hasSwap: boolean) {
   };
 }
 
+/**
+ * One agent holds at most half of RAM and an eighth in swap, so a runaway ends its own
+ * scope before the slice limit makes systemd-oomd pick other threads' agents.
+ */
+function agentScopeMemoryCaps(totalBytes: number): ReadonlyArray<string> {
+  return [
+    `--property=MemoryMax=${Math.floor(totalBytes * 0.5)}`,
+    `--property=MemorySwapMax=${Math.floor(totalBytes * 0.125)}`,
+  ];
+}
+
 export interface ScopeState {
   readonly loadState: string;
   readonly activeState: string;
@@ -188,6 +199,10 @@ export const make = Effect.gen(function* () {
         yield* Effect.logInfo("Agent scopes are off: no systemd user manager");
         return undefined;
       }
+      const supportsMemoryCaps = yield* probe([
+        ...SCOPE_OPTIONS,
+        ...agentScopeMemoryCaps(NodeOS.totalmem()),
+      ]);
       const setProperties = Effect.fn("agentScope.setProperties")(function* (
         slice: string,
         properties: ReadonlyArray<string>,
@@ -246,12 +261,14 @@ export const make = Effect.gen(function* () {
         slice: AGENT_SLICE,
         ...agentSliceMemoryLimits(NodeOS.totalmem(), yield* readHasSwap),
         oomPolicy: supportsOomPolicy,
+        memoryCaps: supportsMemoryCaps,
       });
       return {
         systemdRun,
         systemctl,
         runtimeDir,
         supportsOomPolicy,
+        supportsMemoryCaps,
         applyMemoryLimits,
       };
     }),
@@ -499,6 +516,7 @@ export const make = Effect.gen(function* () {
           ...(scope.supportsOomPolicy
             ? [`--property=OOMPolicy=${continuing ? "continue" : "stop"}`]
             : []),
+          ...(scope.supportsMemoryCaps ? agentScopeMemoryCaps(NodeOS.totalmem()) : []),
           ...(owned ? [] : ["--collect"]),
         ],
       };

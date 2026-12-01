@@ -70,6 +70,7 @@ const withFakeSystemd = <A, E>(
     liveOwner = false,
     noBinSh = false,
     noScopes = false,
+    memoryCaps = true,
   }: {
     readonly oomPolicy?: boolean;
     readonly stopFails?: boolean;
@@ -77,6 +78,7 @@ const withFakeSystemd = <A, E>(
     readonly liveOwner?: boolean;
     readonly noBinSh?: boolean;
     readonly noScopes?: boolean;
+    readonly memoryCaps?: boolean;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -103,6 +105,9 @@ const withFakeSystemd = <A, E>(
         Effect.sync(() => {
           calls.push(args);
           if (!oomPolicy && args.some((arg) => arg.startsWith("--property=OOMPolicy="))) {
+            return output("", 1);
+          }
+          if (!memoryCaps && args.some((arg) => arg.startsWith("--property=Memory"))) {
             return output("", 1);
           }
           const [, verb, unit = ""] = args;
@@ -435,6 +440,58 @@ describe("AgentScope service", () => {
         ]);
       }),
     ),
+  );
+
+  it.effect("caps each agent scope's memory and swap at a share of RAM", () => {
+    memory.total = 16 * GiB;
+    return withFakeSystemd(({ scope }) =>
+      Effect.gen(function* () {
+        const owned = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
+        const codex = yield* launchCodex(scope, "a");
+        const terminal = yield* scope.wrap({
+          command: "agent",
+          args: [],
+          name: "terminal",
+          survivesRestart: true,
+        });
+        for (const launch of [owned, codex, terminal]) {
+          expect(launch.args).toContain(`--property=MemoryMax=${8 * GiB}`);
+          expect(launch.args).toContain(`--property=MemorySwapMax=${2 * GiB}`);
+        }
+
+        // Each launch reads the live RAM size, like the slice limits.
+        memory.total = 22 * GiB + 1;
+        const swapMax = Math.floor(memory.total / 8);
+        const grown = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "b" });
+        expect(grown.args).toContain(`--property=MemoryMax=${11 * GiB}`);
+        expect(grown.args).toContain(`--property=MemorySwapMax=${swapMax}`);
+      }),
+    );
+  });
+
+  it.effect.each([true, false])(
+    "still launches scopes on a systemd that rejects memory caps (OOM policy %s)",
+    (oomPolicy) => {
+      memory.total = 16 * GiB;
+      return withFakeSystemd(
+        ({ scope }) =>
+          Effect.gen(function* () {
+            const agent = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "t",
+              threadId: "a",
+            });
+            expect(agent.args).toContain("--scope");
+            expect(agent.args).toContain("--property=TimeoutStopSec=10s");
+            expect(agent.args.some((arg) => String(arg).startsWith("--property=Memory"))).toBe(
+              false,
+            );
+            expect(agent.args.includes("--property=OOMPolicy=stop")).toBe(oomPolicy);
+          }),
+        { memoryCaps: false, oomPolicy },
+      );
+    },
   );
 
   it.effect("follows a live memory or swap change at the next launch", () => {
