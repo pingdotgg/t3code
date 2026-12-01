@@ -243,6 +243,23 @@ const reopen = (name: "reopen-cold" | "reopen-cold-thread") =>
     // leaves the foreground, so a cold reopen goes to the home screen first.
     yield* device.home;
     yield* Effect.sleep("2 seconds");
+    // The Home command does nothing on an open iPhone Duo simulator (iOS 27.1). The app then
+    // saves no open thread, and the case would time a launch that no user gets.
+    const away = yield* device.evaluate("__t3Behavior.timeline()").pipe(
+      Effect.map(
+        (value) =>
+          (JSON.parse(String(value)) as Timeline).marks.findLast((entry) =>
+            entry.mark.startsWith("app:"),
+          )?.mark === "app:background",
+      ),
+      // A suspended app does not answer, which also means it left the foreground.
+      Effect.orElseSucceed(() => true),
+    );
+    if (!away) {
+      return yield* new CaseFailure({
+        message: "The app stayed in the foreground after the Home command.",
+      });
+    }
     yield* device.run(["close", APP_ID]);
     let messages: number | undefined;
     if (sends) {
@@ -304,7 +321,8 @@ const reopen = (name: "reopen-cold" | "reopen-cold-thread") =>
       result = timeline && measured(timeline);
       if (result && result.freshMs !== null) break;
       // A phone opens Home after a cold start, so only its thread list can go live. The thread
-      // case waits for its thread: a foldable mounts its columns after the list is live.
+      // case waits for its thread, which mounts after the list is live when the layout metrics
+      // arrive late.
       if (
         sends &&
         result &&
