@@ -52,8 +52,9 @@ function logStoreFailure(error: ManagedRelayTokenStoreError) {
   });
 }
 
-const loadManagedRelayAccessTokens = Effect.tryPromise({
-  try: () => SecureStore.getItemAsync(MANAGED_RELAY_TOKEN_CACHE_KEY),
+// Synchronous: the relay client reads this while the launch builds the connection runtime.
+const loadManagedRelayAccessTokens = Effect.try({
+  try: () => SecureStore.getItem(MANAGED_RELAY_TOKEN_CACHE_KEY),
   catch: (cause) =>
     new ManagedRelayTokenStoreError({
       operation: "read",

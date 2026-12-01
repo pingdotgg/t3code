@@ -28,10 +28,12 @@ export class MobileSecureStorage extends Context.Service<
   }
 >()("@t3tools/mobile/persistence/mobile-secure-storage/MobileSecureStorage") {}
 
+// Reads are synchronous: the launch reads saved connections in the task that starts them, and
+// an async read would let the UI modules evaluate before the first request leaves.
 const make = MobileSecureStorage.of({
   getItem: Effect.fn("MobileSecureStorage.getItem")((key) =>
-    Effect.tryPromise({
-      try: () => SecureStore.getItemAsync(key),
+    Effect.try({
+      try: () => SecureStore.getItem(key),
       catch: (cause) => new MobileSecureStorageError({ operation: "read", key, cause }),
     }),
   ),

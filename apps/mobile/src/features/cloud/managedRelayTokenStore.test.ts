@@ -5,7 +5,7 @@ import { vi } from "vite-plus/test";
 const secureStore = vi.hoisted(() => new Map<string, string>());
 
 vi.mock("expo-secure-store", () => ({
-  getItemAsync: vi.fn((key: string) => Promise.resolve(secureStore.get(key) ?? null)),
+  getItem: vi.fn((key: string) => secureStore.get(key) ?? null),
   setItemAsync: vi.fn((key: string, value: string) => {
     secureStore.set(key, value);
     return Promise.resolve();

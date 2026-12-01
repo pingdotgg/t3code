@@ -5,9 +5,11 @@ import {
   BoundedThreadSnapshotLoader,
   ThreadHistoryController,
 } from "@t3tools/client-runtime/state/threads";
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
 
+import { perfProbe } from "../features/development/perf-probe-hooks";
 import type { FoundationHotModule } from "../lib/foundation-fast-refresh";
 import { hotSwappableAtomRuntime } from "../lib/hot-swappable-atom-runtime";
 import * as Runtime from "../lib/runtime";
@@ -58,9 +60,15 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
   ),
 );
 
-const layerConnection = BackgroundActivity.layerReporter.pipe(
-  Layer.provideMerge(layerProvidedClientConnection),
+// Built once the registry has started every saved environment's supervisor.
+const layerFirstRequestQueuedMark = Layer.effectDiscard(
+  Effect.sync(() => perfProbe?.mark("first-request-queued")),
 );
+
+const layerConnection = Layer.merge(
+  BackgroundActivity.layerReporter,
+  layerFirstRequestQueuedMark,
+).pipe(Layer.provideMerge(layerProvidedClientConnection));
 
 export const connectionAtomRuntime: Atom.AtomRuntime<
   Layer.Success<ConnectionLayerSource>,

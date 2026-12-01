@@ -37,20 +37,33 @@ function networkStatus(state: Network.NetworkState): "unknown" | "offline" | "on
   return "unknown";
 }
 
+const readNetworkStatus = () =>
+  Network.getNetworkStateAsync().then(networkStatus, () => "unknown" as const);
+
+// Started with the module, before the registry asks. Until it answers, the status is unknown,
+// which connects as the network allows: awaiting it would let the UI modules evaluate before
+// the first request leaves. Its answer reaches the registry and supervisors as a change.
+let bootStatus: "unknown" | "offline" | "online" | undefined;
+const bootStatusRead = readNetworkStatus().then((status) => {
+  bootStatus = status;
+  return status;
+});
+
 const layerConnectivity = Connectivity.layer({
-  status: Effect.tryPromise({
-    try: () => Network.getNetworkStateAsync(),
-    catch: () => undefined,
-  }).pipe(
-    Effect.match({
-      onFailure: () => "unknown" as const,
-      onSuccess: networkStatus,
-    }),
+  status: Effect.suspend(() =>
+    bootStatus === undefined
+      ? Effect.succeed("unknown" as const)
+      : Effect.promise(readNetworkStatus),
   ),
   changes: Stream.callback((queue) =>
     Effect.acquireRelease(
       Effect.sync(() => {
         let active = true;
+        if (bootStatus === undefined) {
+          void bootStatusRead.then((status) => {
+            if (active) Queue.offerUnsafe(queue, status);
+          });
+        }
         const networkSubscription = Network.addNetworkStateListener((state) => {
           Queue.offerUnsafe(queue, networkStatus(state));
         });

@@ -44,7 +44,6 @@ const ClientCacheSummaryRows = Schema.Array(
 const MobileDatabaseOperation = Schema.Literals([
   "open",
   "close",
-  "migrate",
   "load-cache",
   "list-cache",
   "save-cache",
@@ -119,13 +118,56 @@ export class MobileDatabase extends Context.Service<
   }
 >()("@t3tools/mobile/persistence/mobile-database/MobileDatabase") {}
 
+const SCHEMA_SQL = `
+  CREATE TABLE IF NOT EXISTS client_cache (
+    environment_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    cache_key TEXT NOT NULL,
+    schema_version INTEGER NOT NULL,
+    payload TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (environment_id, kind, cache_key)
+  ) WITHOUT ROWID;
+
+  CREATE INDEX IF NOT EXISTS client_cache_environment_updated
+    ON client_cache (environment_id, updated_at DESC);
+
+  CREATE TABLE IF NOT EXISTS client_preferences (
+    singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
+    payload TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+`;
+
+/**
+ * Opens and migrates synchronously: the launch reads the cache in the task that starts the
+ * connections, and each async step would let the UI modules evaluate first.
+ */
+function openMigratedDatabase(
+  openDatabaseSync: typeof import("expo-sqlite").openDatabaseSync,
+): SQLiteDatabase {
+  const database = openDatabaseSync(DATABASE_NAME);
+  try {
+    database.execSync("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+    const schema = database.getFirstSync<{ readonly user_version: number }>("PRAGMA user_version");
+    if ((schema?.user_version ?? 0) < DATABASE_SCHEMA_VERSION) {
+      database.withTransactionSync(() => {
+        database.execSync(SCHEMA_SQL);
+        database.execSync(`PRAGMA user_version = ${DATABASE_SCHEMA_VERSION};`);
+      });
+    }
+    return database;
+  } catch (cause) {
+    database.closeSync();
+    throw cause;
+  }
+}
+
 const makeAvailable = Effect.gen(function* () {
   const database = yield* Effect.acquireRelease(
     Effect.tryPromise({
-      try: async () => {
-        const SQLite = await import("expo-sqlite");
-        return SQLite.openDatabaseAsync(DATABASE_NAME);
-      },
+      // A release bundle resolves this import in a microtask, so the open stays in the launch task.
+      try: async () => openMigratedDatabase((await import("expo-sqlite")).openDatabaseSync),
       catch: databaseError("open"),
     }),
     (openDatabase) =>
@@ -134,41 +176,6 @@ const makeAvailable = Effect.gen(function* () {
         catch: databaseError("close"),
       }).pipe(Effect.ignore),
   );
-
-  yield* Effect.tryPromise({
-    try: async () => {
-      await database.execAsync("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
-      const schema = await database.getFirstAsync<{ readonly user_version: number }>(
-        "PRAGMA user_version",
-      );
-      await database.withExclusiveTransactionAsync(async (transaction) => {
-        await transaction.execAsync(`
-              CREATE TABLE IF NOT EXISTS client_cache (
-                environment_id TEXT NOT NULL,
-                kind TEXT NOT NULL,
-                cache_key TEXT NOT NULL,
-                schema_version INTEGER NOT NULL,
-                payload TEXT NOT NULL,
-                updated_at INTEGER NOT NULL,
-                PRIMARY KEY (environment_id, kind, cache_key)
-              ) WITHOUT ROWID;
-
-              CREATE INDEX IF NOT EXISTS client_cache_environment_updated
-                ON client_cache (environment_id, updated_at DESC);
-
-              CREATE TABLE IF NOT EXISTS client_preferences (
-                singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
-                payload TEXT NOT NULL,
-                updated_at INTEGER NOT NULL
-              );
-            `);
-      });
-      if ((schema?.user_version ?? 0) < DATABASE_SCHEMA_VERSION) {
-        await database.execAsync(`PRAGMA user_version = ${DATABASE_SCHEMA_VERSION};`);
-      }
-    },
-    catch: databaseError("migrate"),
-  });
 
   return MobileDatabase.of({
     loadCache: Effect.fn("MobileDatabase.loadCache")(function* (environmentId, kind, cacheKey) {
