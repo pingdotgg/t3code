@@ -1,14 +1,21 @@
-import { ComposerSelectControl } from "./chat/ComposerControl";
+import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
+import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import { ComposerControl, ComposerSelectControl } from "./chat/ComposerControl";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { useAtomValue } from "@effect/atom-react";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { PlusIcon, ScaleIcon } from "lucide-react";
 import { memo } from "react";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
+
+import { useThreadShell } from "../state/entities";
+import { useEnvironment } from "../state/environments";
+import { canMoveThreadsAtom, openThreadHandoffDialog } from "../state/threadHandoff";
 
 import { ADD_TO_MACHINE_LABEL_CLASS, type EnvironmentOption } from "./BranchToolbar.logic";
+import { ConnectionStatusDot, connectionPhaseDotClassName } from "./ConnectionStatusDot";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useComposerMenuProps } from "./chat/composerEventScope";
 import {
@@ -29,6 +36,8 @@ interface BranchToolbarEnvironmentSelectorProps {
   availableEnvironments: readonly EnvironmentOption[];
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
   onAddToMachine?: (() => void) | undefined;
+  /** A started thread: its locked label shows the machine's health and opens the move dialog. */
+  threadRef?: ScopedThreadRef | undefined;
 }
 
 // Action values cannot collide with server-minted environment IDs.
@@ -44,8 +53,13 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
   availableEnvironments,
   onEnvironmentChange,
   onAddToMachine,
+  threadRef,
 }: BranchToolbarEnvironmentSelectorProps) {
   const gt = useGT();
+  const m = useMessages();
+  const connection = useEnvironment(environmentId)?.connection ?? null;
+  const handoff = useThreadShell(threadRef ?? null)?.handoff;
+  const canMoveThreads = useAtomValue(canMoveThreadsAtom(environmentId));
   const composerFloatingLayerProps = useComposerMenuProps();
   const shortcutLabel = shortcutLabelForCommand(
     useAtomValue(primaryServerKeybindingsAtom),
@@ -68,20 +82,51 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
   // Match the xs control's height and padding: the composer strip has no min-height,
   // and its glass seam assumes that height even when this label is the only control.
   if (envLocked || (onEnvironmentChange === undefined && onAddToMachine === undefined)) {
-    const lockedRow = (
-      <span
-        className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 border border-transparent px-1.75 font-normal text-muted-foreground/70 text-sm sm:h-6 sm:text-xs"
-        data-composer-context-control
-      >
+    const label = activeEnvironment?.label ?? gt("Run on");
+    const status = connection === null ? null : connectionStatusTitle(connection, m);
+    const onMove =
+      threadRef !== undefined && canMoveThreads && threadCanStartHandoff(handoff)
+        ? () => openThreadHandoffDialog(threadRef)
+        : undefined;
+    const content = (
+      <>
         <EnvironmentMachineIcon
           kind={activeEnvironment?.machine ?? "server"}
           className="size-3 shrink-0"
         />
-        <ComposerContextLabel>{activeEnvironment?.label ?? gt("Run on")}</ComposerContextLabel>
+        <ComposerContextLabel>{label}</ComposerContextLabel>
+        {threadRef === undefined ? null : (
+          <ConnectionStatusDot
+            dotClassName={connectionPhaseDotClassName(connection?.phase ?? "offline")}
+          />
+        )}
+      </>
+    );
+    const lockedRow = onMove ? (
+      <ComposerControl
+        size="xs"
+        className="min-w-0 max-w-full"
+        aria-haspopup="dialog"
+        onClick={onMove}
+        data-composer-context-control
+      >
+        {content}
+      </ComposerControl>
+    ) : (
+      <span
+        className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 border border-transparent px-1.75 font-normal text-muted-foreground/70 text-sm sm:h-6 sm:text-xs"
+        data-composer-context-control
+      >
+        {content}
       </span>
     );
     return (
-      <SharedTooltipTrigger render={lockedRow} label={activeEnvironment?.label ?? gt("Run on")} />
+      <SharedTooltipTrigger
+        render={lockedRow}
+        label={[label, status, onMove ? gt("Continue on another machine…") : null]
+          .filter(Boolean)
+          .join(" · ")}
+      />
     );
   }
 
