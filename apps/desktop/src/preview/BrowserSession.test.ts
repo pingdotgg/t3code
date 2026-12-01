@@ -470,6 +470,29 @@ describe("BrowserSession", () => {
           `check handler should deny ${permission}`,
         );
       }
+
+      // A page can read a file the user picked, but not write one or read a directory.
+      assert.isTrue(
+        checkHandler(null, "fileSystem", "https://example.com", {
+          fileAccessType: "readable",
+          isDirectory: false,
+        }) as boolean,
+        "check handler should allow reading a picked file",
+      );
+      assert.isFalse(
+        checkHandler(null, "fileSystem", "https://example.com", {
+          fileAccessType: "writable",
+          isDirectory: false,
+        }) as boolean,
+        "check handler should deny writing a file",
+      );
+      assert.isFalse(
+        checkHandler(null, "fileSystem", "https://example.com", {
+          fileAccessType: "readable",
+          isDirectory: true,
+        }) as boolean,
+        "check handler should deny reading a directory",
+      );
     }).pipe(Effect.provide(layer)),
   );
 

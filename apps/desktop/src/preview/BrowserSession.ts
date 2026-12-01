@@ -930,6 +930,12 @@ export const make = Effect.gen(function* BrowserSessionMake() {
                     systemPreferences.getMediaAccessStatus(device) === "granted")
                 );
               }
+              // Electron asks here for every File System Access grant. A page only holds
+              // files the user picked, and Chrome reads those without a prompt; writes and
+              // directories stay denied.
+              if (permission === "fileSystem") {
+                return details?.fileAccessType === "readable" && details.isDirectory === false;
+              }
               return ALLOWED_PREVIEW_PERMISSIONS.has(permission);
             },
           );
