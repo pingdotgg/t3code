@@ -532,20 +532,8 @@ function WorkflowRunPanel({
   useEffect(() => {
     const panels = useRightPanelStore.getState();
     panels.openWorkflowRun(WORKFLOWS_PANEL_REF, { environmentId, runId, title });
-  }, [environmentId, runId, title]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a new run selected in the address opens the panel
-  useEffect(() => {
-    if (!named) return;
-    const panels = useRightPanelStore.getState();
-    const [run] = selectThreadRightPanelState(panels.byThreadKey, WORKFLOWS_PANEL_REF).surfaces;
-    if (
-      run?.kind === "workflow-run" &&
-      run.environmentId === environmentId &&
-      run.runId === runId
-    ) {
-      panels.show(WORKFLOWS_PANEL_REF);
-    }
-  }, [environmentId, runId, named]);
+    if (named) panels.show(WORKFLOWS_PANEL_REF);
+  }, [environmentId, runId, title, named]);
   const surface = panel.surfaces[0];
   if (!panel.isOpen || surface?.kind !== "workflow-run") return null;
   const close = () => {

@@ -164,15 +164,8 @@ export function WorkflowsPage() {
       run: runId,
       ...toggleWorkflowPaneTab(runId === search.run ? pane : {}, tab),
     });
-  const selectRun = (runId: string | null) => {
-    if (compactReference && wide && (runId === null || runId === search.run)) {
-      const panels = useRightPanelStore.getState();
-      if (runId === null) panels.close(WORKFLOWS_PANEL_REF);
-      else panels.show(WORKFLOWS_PANEL_REF);
-      return;
-    }
+  const selectRun = (runId: string | null) =>
     select({ ...env, ...(runId === null ? {} : { run: runId }) });
-  };
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const runPanel = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, WORKFLOWS_PANEL_REF),
@@ -432,9 +425,7 @@ export function WorkflowsPage() {
             widthStorageKey="t3code:workflow-pane-width"
             siblingMinWidth={showListBesideReference ? RUN_COLUMNS_MIN_WIDTH : undefined}
             defaultWidth={
-              showListBesideReference || typeof window === "undefined"
-                ? 540
-                : Math.min(672, Math.floor(window.innerWidth / 2))
+              typeof window === "undefined" ? 640 : Math.min(672, Math.floor(window.innerWidth / 2))
             }
           >
             <aside aria-label={gt("Beside the run")} className="flex min-h-0 flex-1 flex-col">
