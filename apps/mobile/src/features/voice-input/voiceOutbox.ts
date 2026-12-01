@@ -1169,7 +1169,7 @@ export class VoiceOutbox {
     await this.persist({
       ...item,
       phase: "failed",
-      error: m(msg("Your computer did not finish the transcription. Retry to check again.")),
+      error: m(msg("The transcription did not finish. Retry to check again.")),
       errorFromService: false,
     });
   }
