@@ -1062,6 +1062,11 @@ export const KinChoiceCard = memo(function KinChoiceCard(props: {
           {decided}
         </Text>
       )}
+      {props.ask?.told == null ? null : (
+        <Text textRole="footnote" className="text-foreground-muted">
+          {props.ask.told}
+        </Text>
+      )}
       {blocks?.status == null || openAsk ? null : (
         <Text textRole="footnote" className="text-foreground-muted">
           {blocks.status}

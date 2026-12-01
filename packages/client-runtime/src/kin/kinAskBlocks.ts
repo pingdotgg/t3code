@@ -1,5 +1,6 @@
 import {
   decodeKinAskBlocks,
+  formatKinWhen,
   KIN_ASK_BLOCKS_VERSION,
   KIN_ASK_SUBMIT_ACTION,
   kinOwnerLevel,
@@ -90,6 +91,8 @@ interface KinAskWho {
   readonly mayTap: boolean;
   /** Who answered, by name then; null while open or from a host that doesn't say. */
   readonly answeredBy: { readonly personId: KinPersonId; readonly name: string | null } | null;
+  /** "Dispatch is told you answered.": who hears of an answer given outside the asking chat. */
+  readonly told: string | null;
 }
 
 export type KinAskView =
@@ -162,6 +165,17 @@ const inputView = (block: KinAskBlock): KinAskInputView => {
 const doesOf = (button: KinAskButton): KinAskButtonView["does"] =>
   typeof button.does === "string" ? button.does : "action";
 
+/** Who hears of an answer, and how an ask's line in the asking chat ended: never the answer. */
+const KIN_ASK_TOLD_COPY = {
+  told: (to: string, name: string | null) =>
+    `${to} is told ${name === null ? "you" : name} answered.`,
+  answered: "Answered",
+  withdrawn: "Withdrawn",
+  replaced: "Replaced by a newer question",
+  expired: (day: string) => `No answer by ${day}`,
+  moot: "No longer needed",
+} as const;
+
 function who(state: KinChoiceCardState, viewer: KinAskViewer, card: KinAskCard): KinAskWho {
   const open =
     !card.closed &&
@@ -178,7 +192,23 @@ function who(state: KinChoiceCardState, viewer: KinAskViewer, card: KinAskCard):
       : state.answer === null
         ? null
         : { personId: state.answer.personId, name: null };
-  return { addressedTo: card.addressedTo, mayTap: open && addressed, answeredBy };
+  const told =
+    state.toldTo === undefined || answeredBy === null
+      ? null
+      : KIN_ASK_TOLD_COPY.told(
+          state.toldTo,
+          answeredBy.personId === viewer.personId ? null : answeredBy.name,
+        );
+  return { addressedTo: card.addressedTo, mayTap: open && addressed, answeredBy, told };
+}
+
+/** How a private ask ended, on its line in the asking chat; null while it is open. */
+export function kinAskRefStatus(message: Pick<KinMessage, "askRef">): string | null {
+  const ended = message.askRef?.ended;
+  if (ended === undefined) return null;
+  if (ended.ending === "expired")
+    return KIN_ASK_TOLD_COPY.expired(formatKinWhen(Date.parse(ended.at), "day", { zone: "UTC" }));
+  return KIN_ASK_TOLD_COPY[ended.ending];
 }
 
 /** Whom an ask card asks, at its top, in the same words on web and phone. */

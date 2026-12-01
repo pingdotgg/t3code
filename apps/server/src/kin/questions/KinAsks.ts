@@ -347,6 +347,33 @@ const make = Effect.gen(function* () {
     if (updated.length === 0) return yield* changed;
   });
 
+  /** Who hears of an answer given outside the asking chat: that chat, or its agent in a 1:1. */
+  const toldOf = Effect.fn("KinAsks.toldOf")(function* (row: AskRow) {
+    const [chat] = yield* sql<{ kind: string; title: string | null }>`SELECT kind, title
+      FROM kin_chats WHERE org_id = ${row.orgId} AND chat_id = ${row.askerChatId}`;
+    if (chat === undefined) return undefined;
+    return (chat.kind === "direct" ? null : chat.title)?.slice(0, 200) ?? row.agentName;
+  });
+
+  /** The asking chat's line says how the ask ended, never the answer. */
+  const markRefEnded = Effect.fn("KinAsks.markRefEnded")(function* (
+    row: AskRow,
+    ending: Ending,
+    at: string,
+  ) {
+    const messageId = KinMessageId.make(`kin-ask-ref:${row.orgId}:${row.askId}`);
+    const marked = yield* sql`UPDATE kin_messages
+      SET ask_ref_json = json_set(ask_ref_json, '$.ended', json_object('ending', ${ending}, 'at', ${at}))
+      WHERE org_id = ${row.orgId} AND chat_id = ${row.askerChatId} AND message_id = ${messageId}
+        AND ask_ref_json IS NOT NULL RETURNING message_id`;
+    if (marked.length === 0) return;
+    const message = yield* repo.getMessage({ orgId: row.orgId, messageId });
+    if (Option.isSome(message))
+      yield* sql.afterCommit(
+        hub.publish({ type: "message.changed", orgId: row.orgId, message: message.value }),
+      );
+  });
+
   const finishEnding = Effect.fn("KinAsks.finishEnding")(function* (
     row: AskRow,
     ending: Ending,
@@ -365,6 +392,8 @@ const make = Effect.gen(function* () {
   ) {
     const answer = extra?.answer;
     const at = iso(now);
+    const elsewhere = row.chatId !== row.askerChatId;
+    const toldTo = answer === undefined || !elsewhere ? undefined : yield* toldOf(row);
     yield* sql`UPDATE kin_asks SET ended_at = ${now},
       answer_json = ${answer === undefined ? null : yield* encodeAnswer(answer.saved)},
       client_action_id = ${answer?.clientActionId ?? null}
@@ -386,6 +415,10 @@ const make = Effect.gen(function* () {
           ...(answer === undefined
             ? {}
             : {
+                ...(toldTo === undefined ? {} : { toldTo }),
+                ...(answer.saved.words === undefined
+                  ? {}
+                  : { answerWords: answer.saved.words.slice(0, 2000) }),
                 decidedBy: {
                   personId: answer.saved.personId,
                   name: answer.saved.name.slice(0, 200),
@@ -412,6 +445,7 @@ const make = Effect.gen(function* () {
         hub.publish({ type: "widget.updated", orgId: row.orgId, widget: updated }),
       );
     }
+    if (elsewhere) yield* markRefEnded(row, ending, ending === "expired" ? iso(row.expiresAt) : at);
     for (const item of yield* repo.waitingForWidget(row)) {
       const resolved = { ...item, resolution: ending, resolvedAt: at };
       if (yield* repo.resolveWaiting(resolved))

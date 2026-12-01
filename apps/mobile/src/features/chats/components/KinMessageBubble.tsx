@@ -64,7 +64,7 @@ import { kinAuthorAvatar } from "@t3tools/client-runtime/kin/kinGroups";
 import { kinMessageSummary } from "@t3tools/client-runtime/kin/kinAttachments";
 import { kinTurnReceiptOpen, kinTurnReceiptLine } from "@t3tools/client-runtime/kin/kinTurnReceipt";
 import { kinCardDraws, KIN_CARD_COPY } from "@t3tools/client-runtime/kin/kinCardPresentation";
-import { kinAskInPlace } from "@t3tools/client-runtime/kin/kinAskBlocks";
+import { kinAskInPlace, kinAskRefStatus } from "@t3tools/client-runtime/kin/kinAskBlocks";
 import {
   kinDraftMarkdown,
   kinMessageCopyText,
@@ -284,6 +284,7 @@ function KinMessageBubbleRow(props: {
   // A private ask's line: the asked person taps it to read the card here; everyone else, the line.
   const inPlace = deleted ? null : kinAskInPlace(message, { personId: props.viewerPersonId });
   const askId = inPlace?.kind === "card" ? message.askRef?.askId : undefined;
+  const askStatus = deleted ? null : kinAskRefStatus(message);
   const [asking, setAsking] = useState(false);
   const openAsk = askId === undefined ? undefined : () => setAsking(true);
   const attachments = deleted ? [] : (message.attachments ?? []);
@@ -368,7 +369,9 @@ function KinMessageBubbleRow(props: {
     hasBubble && page === null ? (
       <View
         accessible
-        accessibilityLabel={kinMessageLabel(row, formatTime(message.createdAt))}
+        accessibilityLabel={[kinMessageLabel(row, formatTime(message.createdAt)), askStatus]
+          .filter((part) => part !== null)
+          .join(" ")}
         {...(openAsk === undefined
           ? {}
           : {
@@ -451,6 +454,11 @@ function KinMessageBubbleRow(props: {
             {suggested ? KIN_CHAT_COPY.suggestion : changed}
           </Text>
         ) : null}
+        {askStatus === null ? null : (
+          <Text textRole="caption" className="font-t3-medium text-foreground-muted">
+            {askStatus}
+          </Text>
+        )}
       </View>
     ) : null;
 

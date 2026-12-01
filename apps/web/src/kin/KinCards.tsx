@@ -1140,6 +1140,9 @@ function KinChoiceCard(props: {
         </>
       )}
       {decided === null ? null : <p className="text-xs text-muted-foreground">{decided}</p>}
+      {props.ask?.told == null ? null : (
+        <p className="text-xs text-muted-foreground">{props.ask.told}</p>
+      )}
       {blocks?.status == null || openAsk ? null : (
         <p className="text-xs text-muted-foreground">{blocks.status}</p>
       )}

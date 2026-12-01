@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 
 import {
   kinAskInPlace,
+  kinAskRefStatus,
   kinAskTapInput,
   kinAskView,
   kinAskWidgetView,
@@ -127,6 +128,42 @@ describe("kinAskView", () => {
       addressedTo: { kind: "owner_level" },
       answeredBy: { personId: "meera", name: "Meera" },
     });
+  });
+
+  it("an answer given elsewhere says who is told; the asking chat's line says only how it ended", () => {
+    const answered = card(payment, {
+      answer: {
+        optionId: "record",
+        personId: "zoya",
+        via: "tap",
+        emoji: null,
+        answeredAt: "2026-11-30T08:00:00.000Z",
+      },
+      decidedBy: { personId: "zoya", name: "Zoya" },
+      toldTo: "Dispatch",
+    } as Partial<KinChoiceCardState>);
+    expect(kinAskView(answered, zoya, to("zoya")).told).toBe("Dispatch is told you answered.");
+    expect(kinAskView(answered, rhea, to("zoya")).told).toBe("Dispatch is told Zoya answered.");
+    expect(kinAskView(card(payment), zoya, to("zoya")).told).toBeNull();
+
+    const line = (ended?: { ending: string; at: string }) =>
+      ({
+        askRef: { askId: "ASK-3", personId: "zoya", ...(ended === undefined ? {} : { ended }) },
+      }) as Parameters<typeof kinAskRefStatus>[0];
+    expect(kinAskRefStatus(line())).toBeNull();
+    expect(kinAskRefStatus({})).toBeNull();
+    expect(kinAskRefStatus(line({ ending: "answered", at: "2026-11-30T08:00:00.000Z" }))).toBe(
+      "Answered",
+    );
+    expect(kinAskRefStatus(line({ ending: "withdrawn", at: "2026-11-30T08:00:00.000Z" }))).toBe(
+      "Withdrawn",
+    );
+    expect(kinAskRefStatus(line({ ending: "replaced", at: "2026-11-30T08:00:00.000Z" }))).toBe(
+      "Replaced by a newer question",
+    );
+    expect(kinAskRefStatus(line({ ending: "expired", at: "2026-12-09T23:00:00.000Z" }))).toMatch(
+      /^No answer by .*(9.*Dec|Dec.*9)/,
+    );
   });
 
   it("a malformed or future blocks value draws the legacy question and options", () => {

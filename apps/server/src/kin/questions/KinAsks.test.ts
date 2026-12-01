@@ -345,6 +345,18 @@ it.effect(
       yield* stampEvent(orgId, `ask-source:${result.askId}`, stamp);
       yield* stampEvent(orgId, `ask-private:${result.askId}`, zoya.personId);
       const first = yield* chat.act([zoya], answer);
+      // Zoya's card says who hears of it and keeps her words; the group's line says only that.
+      const settled = decode((yield* chat.readAsk([zoya], result.askId)).widget.state);
+      assert.strictEqual(settled.toldTo, "Team chat");
+      assert.strictEqual(settled.answerWords, "Keep the west bay free.");
+      const ended = { ending: "answered" as const, at };
+      const changed = yield* Queue.take(live);
+      assert.deepStrictEqual(changed._tag === "message" && changed.message.askRef, {
+        askId: result.askId,
+        personId: zoya.personId,
+        ended,
+      });
+      assert.strictEqual(changed._tag === "message" && changed.message.body, line?.body);
       const outcome = yield* askTurnText({
         orgId,
         agentId,
@@ -396,19 +408,20 @@ it.effect(
         yield* inheritAskPrivacy(turn, [event]);
         assert.strictEqual(yield* privateTo(turn), zoya.personId);
       }
+      const after = yield* chat.read(
+        {
+          _tag: "agent",
+          orgId,
+          agentId,
+          threadId,
+          ownerPersonId: rhea.personId,
+          hostPosted: true,
+        },
+        { chatId: groupId },
+      );
       assert.deepStrictEqual(
-        yield* chat.read(
-          {
-            _tag: "agent",
-            orgId,
-            agentId,
-            threadId,
-            ownerPersonId: rhea.personId,
-            hostPosted: true,
-          },
-          { chatId: groupId },
-        ),
-        groupRead,
+        after.map((msg) => [msg.body, msg.askRef]),
+        groupRead.map((msg) => [msg.body, msg.askRef && { ...msg.askRef, ended }]),
       );
     }).pipe(Effect.provide(layer)),
 );

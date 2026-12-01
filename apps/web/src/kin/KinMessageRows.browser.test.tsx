@@ -192,10 +192,12 @@ describe("a private ask's line in a group chat", () => {
     closedAt: null,
     updatedAt: "2026-11-30T08:00:00.000Z",
   } as unknown as KinWidget;
-  const rowFor = (personId: KinPersonId) => {
-    const [row] = buildKinFeedRows([line], { personId, agentNames: new Map() }, new Set()).filter(
-      (one) => one.type === "message",
-    );
+  const rowFor = (personId: KinPersonId, message: KinMessage = line) => {
+    const [row] = buildKinFeedRows(
+      [message],
+      { personId, agentNames: new Map() },
+      new Set(),
+    ).filter((one) => one.type === "message");
     if (row?.type !== "message") throw new Error("no message row");
     return (
       <AppAtomRegistryProvider>
@@ -239,5 +241,23 @@ describe("a private ask's line in a group chat", () => {
       { widgetId: "choice:ask-9", revision: 4, actionId: "choose", value: "take" },
     ]);
     expect(state.reads[0]).toBe("ask-9");
+  });
+
+  it("once answered, Arjun's line says so and nothing of the answer", async () => {
+    state.asks.clear();
+    state.reads.length = 0;
+    const answered = {
+      ...line,
+      askRef: {
+        askId: "ask-9",
+        personId: zoyaId,
+        ended: { ending: "answered", at: "2026-11-30T09:00:00.000Z" },
+      },
+    } as KinMessage;
+    await using screen = await render(rowFor(arjunId, answered));
+    await expect.element(screen.getByText(LINE)).toBeVisible();
+    await expect.element(screen.getByText("Answered", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("I'll take it")).not.toBeInTheDocument();
+    expect(state.reads).toEqual([]);
   });
 });

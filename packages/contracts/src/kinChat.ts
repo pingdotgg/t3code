@@ -326,6 +326,15 @@ export type KinTurnChanges = typeof KinTurnChanges.Type;
 
 export const KinAskId = KinTrimmedText.check(Schema.isMaxLength(80));
 export type KinAskId = typeof KinAskId.Type;
+/**
+ * How an ask ended, on its line in the asking chat: never the answer. `at` is when, or for
+ * `expired` the day it waited until.
+ */
+export const KinAskRefEnded = Schema.Struct({
+  ending: Schema.Literals(["answered", "withdrawn", "replaced", "expired", "moot"]),
+  at: IsoDateTime,
+});
+export type KinAskRefEnded = typeof KinAskRefEnded.Type;
 
 export const KinMessage = Schema.Struct({
   orgId: KinOrgId,
@@ -358,8 +367,17 @@ export const KinMessage = Schema.Struct({
   /** A pointer for the asked person; the group's message contains no private card content. */
   askRef: Schema.optionalKey(
     Schema.Union([
-      Schema.Struct({ askId: KinAskId, personId: KinPersonId, ownerLevel: Schema.Literal(true) }),
-      Schema.Struct({ askId: KinAskId, personId: KinPersonId }),
+      Schema.Struct({
+        askId: KinAskId,
+        personId: KinPersonId,
+        ownerLevel: Schema.Literal(true),
+        ended: Schema.optionalKey(KinAskRefEnded),
+      }),
+      Schema.Struct({
+        askId: KinAskId,
+        personId: KinPersonId,
+        ended: Schema.optionalKey(KinAskRefEnded),
+      }),
     ]),
   ),
   intent: Schema.NullOr(KinAgentIntent),
@@ -618,6 +636,13 @@ export const KinChoiceCardState = Schema.Struct({
       ),
     }),
   ),
+  /**
+   * On an ask answered outside the chat it was asked from: who is told of the answer, by name
+   * (that chat, or its agent when the chat is someone's own). Never the answer itself.
+   */
+  toldTo: Schema.optionalKey(KinTrimmedText.check(Schema.isMaxLength(200))),
+  /** An ask answered in words: the person's own words, as the host took them. */
+  answerWords: Schema.optionalKey(KinText.check(Schema.isMaxLength(2000))),
   /** Who settled the card, by name at the time; set by the host beside `answer`. */
   decidedBy: Schema.optionalKey(
     Schema.Struct({
