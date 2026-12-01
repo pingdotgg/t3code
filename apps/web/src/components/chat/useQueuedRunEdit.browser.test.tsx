@@ -433,9 +433,12 @@ describe("useQueuedRunEdit", () => {
     },
   );
 
-  it("ends the edit and removes the queued message once it moved to the stash", async () => {
+  it.each([
+    { result: "Success", removed: true },
+    { result: "Failure", removed: false },
+  ] as const)("moving an edit to the stash after a $result cancel", async ({ result, removed }) => {
     const { hook } = setup();
-    mocks.cancelQueuedRun.mockResolvedValue({ _tag: "Success" });
+    mocks.cancelQueuedRun.mockResolvedValue({ _tag: result });
     const composer: ComposerRefs = {
       promptRef: { current: "changed" },
       composerRef: { current: null },
@@ -444,10 +447,16 @@ describe("useQueuedRunEdit", () => {
     await beginChangedEdit(hook);
     const editTarget = requireHook(hook).draftTarget;
 
-    await act(() => requireHook(hook).removeEditedRun());
+    let moved: boolean | undefined;
+    await act(async () => {
+      moved = await requireHook(hook).removeEditedRun();
+    });
 
-    expect(requireHook(hook).isEditing).toBe(false);
-    expect(useComposerDraftStore.getState().getComposerDraft(editTarget)).toBeNull();
+    expect(moved).toBe(removed);
+    expect(requireHook(hook).isEditing).toBe(!removed);
+    expect(useComposerDraftStore.getState().getComposerDraft(editTarget)?.prompt).toBe(
+      removed ? undefined : "changed",
+    );
     expect(mocks.cancelQueuedRun).toHaveBeenCalledExactlyOnceWith({
       environmentId: THREAD_A.environmentId,
       input: { threadId: THREAD_A.threadId, runId: RUN },

@@ -411,11 +411,19 @@ export function useQueuedRunEdit(input: {
     queuedRunEdits.end(editKey);
     focusComposerSoon();
   });
-  const removeEditedRun = useStableCallback(() => {
-    if (editing === null) return;
+  const removeEditedRun = useStableCallback(async () => {
+    if (editing === null) return false;
+    // Keeps the edit open, and out of the run-left-queue recovery, until the cancel settles.
+    const finishRemoval = queuedRunEdits.startSave(editKey);
+    if (finishRemoval === null) return false;
     const { threadId, runId } = editing;
-    cancelEdit();
-    void cancelQueuedRun({ environmentId, input: { threadId, runId } });
+    const result = await cancelQueuedRun({ environmentId, input: { threadId, runId } });
+    const removed = result._tag === "Success";
+    if (finishRemoval(removed) && removed) {
+      discardQueuedEditDraft(queuedRunEditDraftId(routeThreadRef, runId));
+      focusComposerSoon();
+    }
+    return removed;
   });
   const removeEditingAttachment = useStableCallback((attachmentId: string) => {
     const removed = editing?.existingAttachments.find(

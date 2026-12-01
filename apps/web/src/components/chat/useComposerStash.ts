@@ -119,8 +119,8 @@ export function useComposerStash(input: {
   readonly editingQueuedMessage?: {
     /** False when the queued message has attachments or context records the stash cannot hold. */
     readonly canMoveToStash: boolean;
-    /** Ends the edit and removes the queued message once its text is stashed. */
-    readonly onMovedToStash: () => void;
+    /** Removes the queued message and ends the edit; false when it stays queued. */
+    readonly onMovedToStash: () => Promise<boolean>;
   } | null;
 }) {
   const {
@@ -735,6 +735,12 @@ export function useComposerStash(input: {
         });
       }
 
+      // The stash now holds the edited text; leaving the message queued would still send it.
+      if (movedQueuedMessage && !(await movedQueuedMessage.onMovedToStash())) {
+        takeStashEntry(entryId);
+        return;
+      }
+
       promptRef.current = "";
       clearComposerDraftPromptAndImages(stashTarget);
       clearComposerDraftTerminalContexts(stashTarget);
@@ -755,8 +761,6 @@ export function useComposerStash(input: {
       setComposerCursor(0);
       setComposerTrigger(null);
       pulseStashBadge();
-      // The stash now holds the edited text; leaving the message queued would still send it.
-      movedQueuedMessage?.onMovedToStash();
 
       // Images are re-encoded for the stash rather than stored verbatim: the
       // composer allows up to 10MB per image, but localStorage gives the whole

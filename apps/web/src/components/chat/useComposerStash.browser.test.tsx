@@ -273,7 +273,7 @@ it("moves an edited queued message to the stash and ends the edit", async () => 
     },
   };
   const promptRef = { current: "Queued follow-up, edited" };
-  const onMovedToStash = vi.fn();
+  const onMovedToStash = vi.fn(async () => true);
   await using _screen = await render(
     <Harness
       input={queuedEditInput(target, promptRef, { canMoveToStash: true, onMovedToStash })}
@@ -287,8 +287,8 @@ it("moves an edited queued message to the stash and ends the edit", async () => 
       "Queued follow-up, edited",
     ]);
   });
+  await vi.waitFor(() => expect(promptRef.current).toBe(""));
   expect(onMovedToStash).toHaveBeenCalledTimes(1);
-  expect(promptRef.current).toBe("");
 });
 
 it("leaves an edited queued message alone when the stash cannot hold all of it", async () => {
@@ -303,7 +303,7 @@ it("leaves an edited queued message alone when the stash cannot hold all of it",
     },
   };
   const promptRef = { current: "Queued follow-up with a screenshot" };
-  const onMovedToStash = vi.fn();
+  const onMovedToStash = vi.fn(async () => true);
   await using _screen = await render(
     <Harness
       input={queuedEditInput(target, promptRef, { canMoveToStash: false, onMovedToStash })}
