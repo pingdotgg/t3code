@@ -192,7 +192,6 @@ export function TimelineMinimap({
             onKeyDownCapture={(event) => {
               if (event.key !== "Escape" || activeItem === null || event.defaultPrevented) return;
               if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               event.preventDefault();
               event.stopPropagation();
               setActiveIndex(null);
