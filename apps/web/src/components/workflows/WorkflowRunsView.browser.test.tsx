@@ -842,6 +842,35 @@ describe("WorkflowRunsView", () => {
     localStorage.removeItem(KIND_KEY);
   });
 
+  it("shows the quick steps that led up to a question when no other step did", async () => {
+    setup(
+      {
+        runs: [run({ runId: "ship", title: "Release 1.2", status: "waiting", detail: "approve" })],
+        questions: [question],
+      },
+      {
+        ship: [
+          step({ name: "lint", kind: "step", startedAt: at(1), endedAt: at(1) }),
+          step({ name: "build", kind: "step", startedAt: at(2), endedAt: at(2) }),
+          step({
+            name: "approve",
+            kind: "ask",
+            status: "running",
+            startedAt: at(3),
+            endedAt: null,
+          }),
+        ],
+      },
+    );
+    await using _desktop = await desktop();
+    await using screen = await render(page("ship"));
+
+    await expect.element(screen.getByText("The diff touches the installer.")).toBeVisible();
+    await expect
+      .element(screen.getByRole("region", { name: "What happened" }))
+      .toMatchTextContent(/lint.*build/);
+  });
+
   it("narrows to a kind picked from the counts, and shows the question above the steps", async () => {
     localStorage.removeItem(KIND_KEY);
     kindsAsked();

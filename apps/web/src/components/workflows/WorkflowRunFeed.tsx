@@ -447,7 +447,16 @@ export function WorkflowRunFeed({
       ) ??
       null)
     : null;
-  const shown = asking ? (before === null ? null : `step:${before.name}`) : focus;
+  // Steps too quick to stand alone are still what led up to it when nothing else did.
+  const quickBefore =
+    asking && before === null ? (feed ?? []).findLast((row) => row.kind === "quick") : undefined;
+  const shown = asking
+    ? before !== null
+      ? `step:${before.name}`
+      : quickBefore?.kind === "quick"
+        ? `quick:${quickBefore.steps[0]?.name}`
+        : null
+    : focus;
   const shownBeat = beats.find((beat) => `step:${beat.name}` === shown);
   const shownQuick = (feed ?? []).find(
     (row) => row.kind === "quick" && `quick:${row.steps[0]?.name}` === shown,
