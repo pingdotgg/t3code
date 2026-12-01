@@ -203,9 +203,11 @@ function ExtendedOfficeViewer(props: {
     }
     setPage(index);
   };
-  const loadEpubPage = useStableCallback((index: number) =>
-    workerRef.current?.postMessage({ type: "epub-page", index }),
-  );
+  const loadEpubPage = useStableCallback((index: number) => {
+    // The worker revokes the shown chapter's assets once it renders another one.
+    setEpubPage(null);
+    workerRef.current?.postMessage({ type: "epub-page", index });
+  });
   if (error)
     return (
       <div
