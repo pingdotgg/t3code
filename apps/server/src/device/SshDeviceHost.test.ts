@@ -150,6 +150,9 @@ it.effect("preserves installed status after probes and cleans failed agent activ
     expect(ready).not.toBeNull();
     if (ready) {
       const failed = yield* ready.run("emulator", ["-list-avds"]);
+      expect(
+        commandArgs.some((args) => args.join(" ").includes(`$HOME/.t3/device/hosts/${owners[0]}`)),
+      ).toBe(true);
       expect(failed.code).toBe(1);
       expect(failed.stdout).toMatch(/^\[truncated\]/);
       expect(failed.stderr).toBe(failed.stdout.trim());

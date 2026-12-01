@@ -55,6 +55,9 @@ Use one of these per machine:
 T3 Code does not merge sources. If a machine has both a native policy and a policy file, T3 Code
 refuses to start until you remove one.
 
+These are the same locations upstream T3 Code reads, so on a machine with both apps installed one
+policy applies to both.
+
 **Policy file.** Copy the JSON to the path for the OS. Make it and its folder writable only by
 administrators.
 
