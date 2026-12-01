@@ -531,6 +531,17 @@ function WorkflowRunPanel({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the right panel store's tab on the run shown
   useEffect(() => {
     const panels = useRightPanelStore.getState();
+    const current = selectThreadRightPanelState(panels.byThreadKey, WORKFLOWS_PANEL_REF);
+    const [previousRun] = current.surfaces;
+    // Hiding the panel clears the URL. Keep its run available to reopen in this environment.
+    if (
+      !named &&
+      !current.isOpen &&
+      previousRun?.kind === "workflow-run" &&
+      previousRun.environmentId === environmentId
+    ) {
+      return;
+    }
     panels.openWorkflowRun(WORKFLOWS_PANEL_REF, { environmentId, runId, title });
     if (named) panels.show(WORKFLOWS_PANEL_REF);
   }, [environmentId, runId, title, named]);
