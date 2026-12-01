@@ -229,3 +229,59 @@ it("keeps a queued edit's model pick in its own draft", async () => {
   expect(store.getComposerDraft(threadRef)).toBeNull();
   expect(setModelSelection).not.toHaveBeenCalled();
 });
+
+function PermissionPicker(props: { thread: EnvironmentThreadShell }) {
+  const { handleRuntimeModeChangeStable } = useComposerSelection({
+    environmentId,
+    composerDraftTarget: scopeThreadRef(environmentId, props.thread.id),
+    draftThread: null,
+    activeThread: props.thread,
+    activeRuntime: null,
+    activeProjectSettings: { settings: { newWorktreesStartFromOrigin: false } },
+    settings: DEFAULT_UNIFIED_SETTINGS,
+    providerStatuses: providers,
+    lockedProvider: null,
+    supportsProviderSwitchingViaHandoff: true,
+    multipleModelSelections: null,
+    runtimeMode: "full-access",
+    isLocalDraftThread: false,
+    canOverrideServerThreadEnvMode: false,
+    setPendingServerThreadEnvModeEntry: () => {},
+    setPendingServerThreadStartFromOriginByThreadId: () => {},
+    scheduleComposerFocus: () => {},
+  });
+  return (
+    <button type="button" onClick={() => handleRuntimeModeChangeStable("approval-required")}>
+      Pick Supervised
+    </button>
+  );
+}
+
+// The picker shows the pick at once, so the server must enforce it before the next
+// composer send; otherwise turns started over MCP or the CLI keep the old mode.
+it("saves a permission pick on a started thread without waiting for the next send", async () => {
+  const { setModelSelection: sendCommand } = setup();
+  sendCommand.mockResolvedValue(AsyncResult.success(undefined));
+  const thread = {
+    ...cursorThread("thread-permission-pick"),
+    runtimeMode: "full-access",
+  } as EnvironmentThreadShell;
+  appAtomRegistry.set(shellAtom(thread.id), thread);
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <PermissionPicker thread={thread} />
+    </AppAtomRegistryProvider>,
+  );
+  await page.getByRole("button", { name: "Pick Supervised" }).click();
+
+  await vi.waitFor(() =>
+    expect(sendCommand).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          threadId: thread.id,
+          runtimeMode: "approval-required",
+        }),
+      }),
+    ),
+  );
+});
