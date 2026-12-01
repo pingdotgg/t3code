@@ -42,7 +42,9 @@ interface FrontMatter {
   readonly bodyStart: number;
 }
 
-function readFrontMatter(text: string): FrontMatter | null {
+function findFences(
+  text: string,
+): { readonly yamlStart: number; readonly yamlEnd: number; readonly bodyStart: number } | null {
   const lineEnd = (from: number) => {
     const at = text.indexOf("\n", from);
     return at === -1 ? text.length : at;
@@ -52,22 +54,33 @@ function readFrontMatter(text: string): FrontMatter | null {
   const yamlStart = firstEnd + 1;
   for (let pos = yamlStart; pos < text.length; pos = lineEnd(pos) + 1) {
     const end = lineEnd(pos);
-    if (!FENCE.test(text.slice(pos, end))) continue;
-    try {
-      const yaml = parseDocument(text.slice(yamlStart, pos));
-      if (yaml.errors.length > 0 || !isMap(yaml.contents)) return null;
-      const values: unknown = yaml.toJS();
-      if (typeof values !== "object" || values === null || Array.isArray(values)) return null;
-      return {
-        yaml,
-        values: values as Record<string, unknown>,
-        bodyStart: Math.min(end + 1, text.length),
-      };
-    } catch {
-      return null;
+    if (FENCE.test(text.slice(pos, end))) {
+      return { yamlStart, yamlEnd: pos, bodyStart: Math.min(end + 1, text.length) };
     }
   }
   return null;
+}
+
+function readFrontMatter(text: string): FrontMatter | null {
+  const fences = findFences(text);
+  if (fences === null) return null;
+  try {
+    const yaml = parseDocument(text.slice(fences.yamlStart, fences.yamlEnd));
+    if (yaml.errors.length > 0 || !isMap(yaml.contents)) return null;
+    const values: unknown = yaml.toJS();
+    if (typeof values !== "object" || values === null || Array.isArray(values)) return null;
+    return { yaml, values: values as Record<string, unknown>, bodyStart: fences.bodyStart };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A fenced block that is not a YAML mapping. `rewriteNote` would put a fresh block above it and
+ * leave two, so writers refuse such a note until a person repairs it.
+ */
+export function hasBrokenFrontMatter(text: string): boolean {
+  return findFences(text) !== null && readFrontMatter(text) === null;
 }
 
 const isoOrEpoch = (date: Date) =>
@@ -143,15 +156,27 @@ export function rewriteNote(
   return `---\n${front.yaml.toString(YAML_OPTIONS)}---\n${body ?? doc.source.slice(front.bodyStart)}`;
 }
 
-export function isNoteFileName(name: string): boolean {
+const PARTIAL_DOWNLOAD = /\.(?:part|partial|crdownload|download)$/iu;
+const SYSTEM_FILES = new Set(["thumbs.db", "desktop.ini"]);
+
+/**
+ * Files no person put in the folder on purpose: hidden and system files, editor temps and Office
+ * locks (`~$x.docx`), sync partials and conflicts, and unfinished downloads.
+ */
+export function isStrayFileName(name: string): boolean {
   return (
-    name.endsWith(".md") &&
-    !name.startsWith(".") &&
-    !name.includes(".tmp") &&
-    !name.includes("~") &&
-    !name.includes(".sync-conflict-") &&
-    !name.includes(" (conflicted copy")
+    name.startsWith(".") ||
+    name.includes(".tmp") ||
+    name.includes("~") ||
+    name.includes(".sync-conflict-") ||
+    name.includes(" (conflicted copy") ||
+    PARTIAL_DOWNLOAD.test(name) ||
+    SYSTEM_FILES.has(name.toLowerCase())
   );
+}
+
+export function isNoteFileName(name: string): boolean {
+  return name.endsWith(".md") && !isStrayFileName(name);
 }
 
 export function newNoteKey(now: Date, random: () => number): string {

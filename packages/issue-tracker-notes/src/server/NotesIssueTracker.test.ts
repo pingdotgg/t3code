@@ -43,7 +43,13 @@ const node = <A>(method: string, path: string, run: () => A) =>
   });
 
 const toInfo = (stats: NodeFS.Stats): FileSystem.File.Info => ({
-  type: stats.isFile() ? "File" : stats.isDirectory() ? "Directory" : "Unknown",
+  type: stats.isFile()
+    ? "File"
+    : stats.isDirectory()
+      ? "Directory"
+      : stats.isSymbolicLink()
+        ? "SymbolicLink"
+        : "Unknown",
   mtime: Option.some(stats.mtime),
   atime: Option.some(stats.atime),
   birthtime: Option.some(stats.birthtime),
@@ -61,28 +67,35 @@ const toInfo = (stats: NodeFS.Stats): FileSystem.File.Info => ({
 
 // Node's file system behind Effect's service: this package cannot depend on the platform-node
 // package without a lockfile change, and every method the tracker uses is a one-line Node call.
-const nodeFileSystem = FileSystem.makeNoop({
-  access: (path) => node("access", path, () => NodeFS.accessSync(path)),
-  exists: (path) => Effect.sync(() => NodeFS.existsSync(path)),
-  copyFile: (from, to) => node("copyFile", from, () => NodeFS.copyFileSync(from, to)),
-  makeDirectory: (path, options) =>
-    node("makeDirectory", path, () => {
-      NodeFS.mkdirSync(path, { recursive: options?.recursive ?? false });
-    }),
-  readDirectory: (path) => node("readDirectory", path, () => NodeFS.readdirSync(path)),
-  readFileString: (path) => node("readFileString", path, () => NodeFS.readFileSync(path, "utf8")),
-  remove: (path, options) =>
-    node("remove", path, () =>
-      NodeFS.rmSync(path, {
-        recursive: options?.recursive ?? false,
-        force: options?.force ?? false,
+// A write takes the test clock's time, as the tracker's clock and the OS agree outside tests.
+const nodeFileSystem = (clock: { readonly current: Date }) =>
+  FileSystem.makeNoop({
+    access: (path) => node("access", path, () => NodeFS.accessSync(path)),
+    exists: (path) => Effect.sync(() => NodeFS.existsSync(path)),
+    copyFile: (from, to) => node("copyFile", from, () => NodeFS.copyFileSync(from, to)),
+    makeDirectory: (path, options) =>
+      node("makeDirectory", path, () => {
+        NodeFS.mkdirSync(path, { recursive: options?.recursive ?? false });
       }),
-    ),
-  rename: (from, to) => node("rename", from, () => NodeFS.renameSync(from, to)),
-  stat: (path) => node("stat", path, () => toInfo(NodeFS.statSync(path))),
-  writeFileString: (path, data) =>
-    node("writeFileString", path, () => NodeFS.writeFileSync(path, data)),
-});
+    readDirectory: (path) => node("readDirectory", path, () => NodeFS.readdirSync(path)),
+    readFileString: (path) => node("readFileString", path, () => NodeFS.readFileSync(path, "utf8")),
+    remove: (path, options) =>
+      node("remove", path, () =>
+        NodeFS.rmSync(path, {
+          recursive: options?.recursive ?? false,
+          force: options?.force ?? false,
+        }),
+      ),
+    rename: (from, to) => node("rename", from, () => NodeFS.renameSync(from, to)),
+    stat: (path) => node("stat", path, () => toInfo(NodeFS.statSync(path))),
+    lstat: (path) => node("lstat", path, () => toInfo(NodeFS.lstatSync(path))),
+    realPath: (path) => node("realPath", path, () => NodeFS.realpathSync(path)),
+    writeFileString: (path, data) =>
+      node("writeFileString", path, () => {
+        NodeFS.writeFileSync(path, data);
+        NodeFS.utimesSync(path, clock.current, clock.current);
+      }),
+  });
 
 const roots: string[] = [];
 afterEach(() => {
@@ -103,18 +116,22 @@ const randomSpelling = (...digits: number[]) => {
 type NotesApi = IssueTrackerApi &
   Required<Pick<IssueTrackerApi, "create" | "update" | "setState" | "listAttachments">>;
 
-function setup(input: { readonly random?: () => number } = {}) {
-  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notes-tracker-"));
+function setup(input: { readonly random?: () => number; readonly directory?: string } = {}) {
+  const root = NodeFS.realpathSync(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notes-tracker-")),
+  );
   roots.push(root);
   const notes = NodePath.join(root, "nested", "notes");
   const clock = { current: new Date(T0) };
   const tracker = NotesIssueTracker.make({
-    directory: Effect.succeed(notes),
+    directory: Effect.succeed(input.directory ?? notes),
     now: () => clock.current,
     random: input.random ?? (() => 0),
   }).pipe(
     Effect.map((api) => api as NotesApi),
-    Effect.provide(Layer.merge(Layer.succeed(FileSystem.FileSystem, nodeFileSystem), Path.layer)),
+    Effect.provide(
+      Layer.merge(Layer.succeed(FileSystem.FileSystem, nodeFileSystem(clock)), Path.layer),
+    ),
   );
   return { root, notes, clock, tracker };
 }
@@ -622,6 +639,180 @@ describe("NotesIssueTracker", () => {
       expect(yield* api.listIssues({ ...listInput, limit: 3 })).toMatchObject({
         nextCursor: null,
       });
+    }),
+  );
+
+  it.effect("neither lists, reads nor rewrites a note that is a link to a file outside", () =>
+    Effect.gen(function* () {
+      const { root, notes, tracker } = setup();
+      const api = yield* tracker;
+      yield* api.create({ ...createInput, title: "Real" });
+      const secret = NodePath.join(root, "secret.md");
+      NodeFS.writeFileSync(secret, "# Secret\n\nprivate key\n");
+      const link = NodePath.join(notes, "loot.md");
+      NodeFS.symlinkSync(secret, link);
+
+      const page = yield* api.listIssues(listInput);
+      expect(page.items.map((item) => item.key)).toEqual([KEY_A]);
+      const read = yield* api.getIssue({ ...target, key: "loot" }).pipe(Effect.flip);
+      expect(read.reason).toBe("failed");
+      expect(read.detail).not.toContain("private key");
+      const write = yield* api
+        .setState({ ...target, key: "loot", state: "Done" })
+        .pipe(Effect.flip);
+      expect(write.reason).toBe("failed");
+      expect(NodeFS.lstatSync(link).isSymbolicLink()).toBe(true);
+      expect(NodeFS.readFileSync(secret, "utf8")).toBe("# Secret\n\nprivate key\n");
+    }),
+  );
+
+  it.effect("lists no attachment that is a link, or that sits in a linked folder", () =>
+    Effect.gen(function* () {
+      const { root, notes, tracker } = setup();
+      const api = yield* tracker;
+      const upload = NodePath.join(root, "upload");
+      NodeFS.writeFileSync(upload, "real");
+      yield* api.create({
+        ...createInput,
+        title: "With file",
+        attachments: [{ name: "real.txt", mimeType: "text/plain", path: upload }],
+      });
+      const outside = NodePath.join(root, "outside");
+      NodeFS.mkdirSync(outside);
+      NodeFS.writeFileSync(NodePath.join(outside, "id_ed25519"), "secret");
+      NodeFS.symlinkSync(
+        NodePath.join(outside, "id_ed25519"),
+        NodePath.join(notes, "attachments", KEY_A, "loot.txt"),
+      );
+      NodeFS.symlinkSync(outside, NodePath.join(notes, "attachments", KEY_B));
+
+      const files = yield* api.listAttachments({ ...target, key: KEY_A });
+      expect(files.map((file) => file.name)).toEqual(["real.txt"]);
+      expect(yield* api.listAttachments({ ...target, key: KEY_B })).toEqual([]);
+    }),
+  );
+
+  it.effect("copies no file through an attachments folder that links out of the notes", () =>
+    Effect.gen(function* () {
+      const { root, notes, tracker } = setup();
+      const api = yield* tracker;
+      const upload = NodePath.join(root, "upload");
+      NodeFS.writeFileSync(upload, "bytes");
+      const outside = NodePath.join(root, "outside");
+      NodeFS.mkdirSync(outside);
+      NodeFS.mkdirSync(notes, { recursive: true });
+      NodeFS.symlinkSync(outside, NodePath.join(notes, "attachments"));
+
+      const refused = yield* api
+        .create({
+          ...createInput,
+          title: "Escape",
+          attachments: [{ name: "a.txt", mimeType: "text/plain", path: upload }],
+        })
+        .pipe(Effect.flip);
+      expect(refused.reason).toBe("failed");
+      expect(NodeFS.readdirSync(outside)).toEqual([]);
+      expect(NodeFS.existsSync(NodePath.join(notes, `${KEY_A}.md`))).toBe(false);
+    }),
+  );
+
+  it.effect("lists no system, sync, lock or partial file among a note's attachments", () =>
+    Effect.gen(function* () {
+      const { notes, tracker } = setup();
+      const api = yield* tracker;
+      const folder = NodePath.join(notes, "attachments", KEY_A);
+      NodeFS.mkdirSync(folder, { recursive: true });
+      for (const name of [
+        "report.docx",
+        ".DS_Store",
+        "Thumbs.db",
+        "desktop.ini",
+        "~$report.docx",
+        ".syncthing.shot.png.tmp",
+        "shot.sync-conflict-20261130-120000-ABCDEFG.png",
+        ".shot.png.icloud",
+        "shot (conflicted copy 2026-11-30).png",
+        "video.mp4.crdownload",
+        "video.mp4.part",
+      ]) {
+        NodeFS.writeFileSync(NodePath.join(folder, name), "x");
+      }
+      const files = yield* api.listAttachments({ ...target, key: KEY_A });
+      expect(files.map((file) => file.name)).toEqual(["report.docx"]);
+    }),
+  );
+
+  it.effect("skips a note file over 1 MiB without failing the list, and refuses to open it", () =>
+    Effect.gen(function* () {
+      const { notes, tracker } = setup();
+      const api = yield* tracker;
+      yield* api.create({ ...createInput, title: "Small" });
+      const header = "---\ntitle: Big\n---\n";
+      const mib = 1024 * 1024;
+      writeNote(notes, "at-limit.md", header + "a".repeat(mib - header.length));
+      writeNote(notes, "big.md", header + "a".repeat(mib - header.length + 1));
+      const big = NodePath.join(notes, "big.md");
+      const before = NodeFS.readFileSync(big, "utf8");
+
+      const keys = (yield* api.listIssues(listInput)).items.map((item) => item.key).toSorted();
+      expect(keys).toEqual([KEY_A, "at-limit"]);
+      const read = yield* api.getIssue({ ...target, key: "big" }).pipe(Effect.flip);
+      expect(read.reason).toBe("failed");
+      const write = yield* api.update({ ...target, key: "big", title: "x" }).pipe(Effect.flip);
+      expect(write.reason).toBe("failed");
+      expect(NodeFS.readFileSync(big, "utf8")).toBe(before);
+    }),
+  );
+
+  it.effect("moves a note edited in another editor up by its file's modification time", () =>
+    Effect.gen(function* () {
+      const { notes, clock, tracker } = setup({ random: randomSpelling(0, 1) });
+      const api = yield* tracker;
+      yield* api.create({ ...createInput, title: "Older", body: "v1" });
+      clock.current = new Date(T1);
+      yield* api.create({ ...createInput, title: "Newer" });
+
+      const file = NodePath.join(notes, `${KEY_A}.md`);
+      NodeFS.writeFileSync(file, NodeFS.readFileSync(file, "utf8").replace("v1", "v2"));
+      NodeFS.utimesSync(file, new Date(T2), new Date(T2));
+      // Restored from a backup: an older file time never hides the later front matter stamp.
+      NodeFS.utimesSync(NodePath.join(notes, `${KEY_B}.md`), new Date(T0), new Date(T0));
+
+      const page = yield* api.listIssues(listInput);
+      expect(page.items.map((item) => [item.key, item.createdAt, item.updatedAt])).toEqual([
+        [KEY_A, T0, T2],
+        [KEY_B, T1, T1],
+      ]);
+    }),
+  );
+
+  it.effect("refuses a relative or root notes folder instead of resolving it elsewhere", () =>
+    Effect.gen(function* () {
+      const scratch = setup();
+      const relative = NodePath.relative(process.cwd(), scratch.notes);
+      for (const directory of [relative, `~/${relative}`, NodePath.parse(scratch.root).root]) {
+        const api = yield* setup({ directory }).tracker;
+        const listed = yield* api.listIssues(listInput).pipe(Effect.flip);
+        expect(listed.reason).toBe("failed");
+        const created = yield* api.create({ ...createInput, title: "Lost" }).pipe(Effect.flip);
+        expect(created.reason).toBe("failed");
+      }
+      expect(NodeFS.existsSync(scratch.notes)).toBe(false);
+    }),
+  );
+
+  it.effect("refuses to rewrite a note whose front matter is broken YAML", () =>
+    Effect.gen(function* () {
+      const { notes, tracker } = setup();
+      const api = yield* tracker;
+      const text = "---\ntitle: Fix: thing\n---\nhello\n";
+      writeNote(notes, "typo.md", text);
+      const refused = yield* api
+        .setState({ ...target, key: "typo", state: "Done" })
+        .pipe(Effect.flip);
+      expect(refused.reason).toBe("failed");
+      expect(NodeFS.readFileSync(NodePath.join(notes, "typo.md"), "utf8")).toBe(text);
+      expect((yield* api.getIssue({ ...target, key: "typo" })).body).toBe(text);
     }),
   );
 });

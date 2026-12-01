@@ -2,6 +2,8 @@ import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } 
 import {
   AuthOrchestrationOperateScope,
   AuthAccessWriteScope,
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthSettingsWriteScope,
   AuthProvidersManageScope,
   type AuthEnvironmentScope,
@@ -1920,6 +1922,19 @@ const ModelSelectionPatch = Schema.Struct({
   options: Schema.optionalKey(ProviderOptionSelections),
 });
 
+/**
+ * Any host's absolute form, or `~`. A relative path would resolve against the server's working
+ * directory; the server checks again for its own platform, since this cannot know which it runs on.
+ */
+const NotesDirectoryPath = TrimmedNonEmptyString.check(
+  Schema.makeFilter(
+    (value: string) =>
+      /^(?:~(?:[/\\]|$)|\/|[A-Za-z]:[/\\]|\\\\)/u.test(value) &&
+      !/^(?:[/\\]+|[A-Za-z]:[/\\]*)$/u.test(value),
+    { expected: "an absolute folder path, such as ~/Notes, that is not a filesystem root" },
+  ),
+);
+
 export const ServerSettingsPatch = Schema.Struct({
   setModelFavorites: Schema.optionalKey(
     Schema.Array(Schema.Struct({ ...ModelFavorite.fields, favorite: Schema.Boolean })),
@@ -1970,7 +1985,7 @@ export const ServerSettingsPatch = Schema.Struct({
     }),
   ),
   worktreesDirectory: Schema.optionalKey(TrimmedString),
-  notesDirectory: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  notesDirectory: Schema.optionalKey(Schema.NullOr(NotesDirectoryPath)),
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
   agentFeedback: Schema.optionalKey(Schema.Struct({ mode: AgentFeedbackMode })),
@@ -2166,6 +2181,8 @@ export function requiredScopesForServerSettingsPatch(
       changesSettings = true;
     }
   }
+  // The notes folder's Markdown is read back to clients and written to, wherever the folder is.
+  const choosesNotesFolder = typeof patch.notesDirectory === "string";
   // A reference can name any secret the store holds; choosing where one goes is provider authority.
   if (containsSecretReference(patch)) changesProviders = true;
   // Removing a secret provider also clears the settings fields that read from it.
@@ -2186,6 +2203,7 @@ export function requiredScopesForServerSettingsPatch(
     ...(changesAccess ? [AuthAccessWriteScope] : []),
     // Saving a script is choosing a command for the host to run, wherever the patch carries it.
     ...(carriesProjectScripts(patch) ? [AuthOrchestrationOperateScope] : []),
+    ...(choosesNotesFolder ? [AuthFilesystemReadScope, AuthFilesystemWriteScope] : []),
   ];
 }
 

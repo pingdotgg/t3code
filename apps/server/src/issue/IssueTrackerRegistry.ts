@@ -6,6 +6,8 @@ import type { IssueTrackerKind } from "@t3tools/contracts";
 import * as JiraDriver from "@t3tools/issue-tracker-jira/server/driver";
 import * as LinearDriver from "@t3tools/issue-tracker-linear/server/driver";
 import * as NotesDriver from "@t3tools/issue-tracker-notes/server/driver";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   isStandaloneIssueTracker,
   type IssueTrackerApi,
@@ -45,23 +47,27 @@ const STANDALONE_TRACKERS = [LinearDriver.make, JiraDriver.make];
 
 /**
  * Read on every call, so a changed setting applies without a restart. A settings read that fails
- * serves the default folder: notes stay reachable, and the failure is logged.
+ * serves the default folder: notes stay reachable, and the failure is logged. `~` is expanded
+ * here; the tracker refuses whatever is still not absolute.
  */
-export const notesDirectory = (
+export const notesDirectory = Effect.fn("IssueTrackerRegistry.notesDirectory")(function* (
   settings: ServerSettings.ServerSettingsService["Service"],
   baseDir: string,
   path: Path.Path,
-): Effect.Effect<string> => {
+) {
   const fallback = path.join(baseDir, "notes");
-  return settings.getSettings.pipe(
-    Effect.map((current) => current.notesDirectory ?? fallback),
+  const setting = yield* settings.getSettings.pipe(
+    Effect.map((current) => current.notesDirectory),
     Effect.catch((cause) =>
       Effect.logWarning("Could not read the notes folder setting.", { cause }).pipe(
-        Effect.as(fallback),
+        Effect.as(undefined),
       ),
     ),
   );
-};
+  return setting === undefined
+    ? fallback
+    : expandHomePath(setting, yield* HostProcess.HomeDirectory);
+});
 
 const make = Effect.gen(function* () {
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;

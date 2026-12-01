@@ -17,6 +17,7 @@ import {
   idleCompactionPatch,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   requiredScopesForProjectMutation,
+  requiredScopesForServerSettingsPatch,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
@@ -491,8 +492,8 @@ describe("ServerSettings notes directory", () => {
     { name: "absent", input: {}, expected: {} },
     {
       name: "a single character",
-      input: { notesDirectory: "n" },
-      expected: { notesDirectory: "n" },
+      input: { notesDirectory: "~" },
+      expected: { notesDirectory: "~" },
     },
     {
       name: "a path with surrounding whitespace",
@@ -533,6 +534,36 @@ describe("ServerSettings notes directory", () => {
 
   it("never decodes stored settings to a null notes directory", () => {
     expect(() => decodeServerSettings({ notesDirectory: null })).toThrow();
+  });
+
+  it.each(["~/Notes", "/home/a/Notes", "C:\\Users\\a\\Notes", "D:/Notes", "\\\\nas\\share\\Notes"])(
+    "accepts the absolute folder %s in a patch",
+    (notesDirectory) => {
+      expect(decodeServerSettingsPatch({ notesDirectory })).toStrictEqual({ notesDirectory });
+    },
+  );
+
+  it.each(["Notes", "./notes", "notes/../x", "~Notes", "C:", "C:notes", "/", "//", "C:\\", "\\\\"])(
+    "refuses the relative or root folder %s in a patch",
+    (notesDirectory) => {
+      expect(() => decodeServerSettingsPatch({ notesDirectory })).toThrow();
+    },
+  );
+
+  it("still decodes a relative folder an older server stored, which the tracker refuses", () => {
+    expect(decodeServerSettings({ notesDirectory: "Notes" }).notesDirectory).toBe("Notes");
+  });
+
+  it("needs the filesystem scopes to choose a notes folder, but not to clear it", () => {
+    expect(
+      new Set(requiredScopesForServerSettingsPatch({ notesDirectory: "/home/a/Notes" })),
+    ).toEqual(new Set(["settings:write", "filesystem:read", "filesystem:write"]));
+    expect(requiredScopesForServerSettingsPatch({ notesDirectory: null })).toEqual([
+      "settings:write",
+    ]);
+    expect(requiredScopesForServerSettingsPatch({ worktreesDirectory: "/trees" })).toEqual([
+      "settings:write",
+    ]);
   });
 });
 
