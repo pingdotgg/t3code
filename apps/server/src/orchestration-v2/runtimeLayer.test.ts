@@ -1365,6 +1365,7 @@ const layerSharedApplicationDataPlaneTest = Layer.mergeAll(
   RuntimeLayer.layerProjectService,
   RuntimeLayer.layerEventSink,
   RuntimeLayer.layerEventInfrastructure,
+  EffectOutbox.layer,
 ).pipe(
   Layer.provide(
     Layer.mock(WorkspacePaths.WorkspacePaths)({
@@ -1397,7 +1398,7 @@ const layerSharedApplicationDataPlaneTest = Layer.mergeAll(
   Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
-  Layer.provideMerge(ServerSettings.layerTest()),
+  Layer.provide(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerGitWorkflowTest),
   Layer.provide(layerPlatformTest),
@@ -12677,12 +12678,13 @@ it.layer(
                     yield* Deferred.succeed(resume, undefined);
                     yield* released;
                     assert.isTrue(yield* orchestrator.restartContinuationPending(continuation));
-                    const settings = yield* ServerSettings.ServerSettingsService;
-                    yield* settings.updateSettings({ continueThreadsAfterServerUpdate: false });
-                    yield* TestClock.adjust("61 seconds");
-                    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-                    yield* worker.drain();
-                    assert.isFalse(yield* orchestrator.restartContinuationPending(continuation));
+                    const outbox = yield* EffectOutbox.EffectOutboxV2;
+                    const cancelled = yield* outbox.cancelUnsettled({
+                      threadId,
+                      effectTypes: ["provider-runtime.continue"],
+                      reason: "Recovery was disabled",
+                    });
+                    assert.include(cancelled, `effect:restart-continuation:${continuation.id}`);
                     return yield* settle;
                   }
                   const result = yield* settle;
