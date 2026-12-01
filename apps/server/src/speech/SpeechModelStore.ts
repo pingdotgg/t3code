@@ -370,6 +370,7 @@ const make = Effect.gen(function* () {
       yield* fs.remove(file, { force: true });
       yield* fs.remove(`${file}.verified`, { force: true });
       yield* fs.remove(`${file}.source`, { force: true });
+      yield* fs.remove(`${file}.part`, { force: true });
     }),
   });
 });

@@ -3530,7 +3530,8 @@ const make = Effect.gen(function* () {
       }
       case "text":
         if (typeof message.text === "string" && message.text.length > 0) {
-          await session.send("Input.insertText", { text: message.text.slice(0, 10_000) });
+          const text = message.text.slice(0, 10_000).replace(/[\uD800-\uDBFF]$/, "");
+          await session.send("Input.insertText", { text });
         }
         return;
       case "resize": {
