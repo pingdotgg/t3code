@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - only node:perf_hooks exposes the event loop delay histogram, and node:os the load average.
+// @effect-diagnostics nodeBuiltinImport:off - only node:perf_hooks exposes event loop utilization, and node:os the load average.
 import * as NodeOS from "node:os";
 import * as NodePerfHooks from "node:perf_hooks";
 
@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -18,7 +19,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as ServerConfig from "../config.ts";
 import * as Metrics from "./Metrics.ts";
 
-// Subtract the histogram's timer resolution; this can undercount stalls by up to RESOLUTION_MS.
+// Subtract the gap timer's interval; this can undercount stalls by up to RESOLUTION_MS.
 const RESOLUTION_MS = 1000;
 const STALL_THRESHOLD_MS = 2000;
 const SAMPLE_INTERVAL = "30 seconds";
@@ -60,15 +61,32 @@ export interface EventLoopReadings {
   readonly cpuCount: number;
 }
 
-// Node skips the first gap after a reset, so a stall right at a sample boundary can be missed.
+// Our own timer, not monitorEventLoopDelay: resetting that histogram drops the gap in flight, so a
+// stall ending next to a sample went unrecorded. Taking a sample counts the gap so far and starts the
+// next one, keeping each stall in the window whose active time includes it.
+export const makeLoopGapTracker = (startMs: number) => {
+  let lastMs = startMs;
+  let maxMs = 0;
+  const tick = (nowMs: number) => {
+    maxMs = Math.max(maxMs, nowMs - lastMs);
+    lastMs = nowMs;
+  };
+  return {
+    tick,
+    take: (nowMs: number) => {
+      tick(nowMs);
+      const gapMs = maxMs;
+      maxMs = 0;
+      return gapMs;
+    },
+  };
+};
+
 const makeNodeSampler = Effect.gen(function* () {
-  const histogram = yield* Effect.acquireRelease(
-    Effect.sync(() => {
-      const histogram = NodePerfHooks.monitorEventLoopDelay({ resolution: RESOLUTION_MS });
-      histogram.enable();
-      return histogram;
-    }),
-    (histogram) => Effect.sync(() => histogram.disable()),
+  const gaps = makeLoopGapTracker(NodePerfHooks.performance.now());
+  yield* Effect.sync(() => gaps.tick(NodePerfHooks.performance.now())).pipe(
+    Effect.repeat(Schedule.spaced(RESOLUTION_MS)),
+    Effect.forkScoped,
   );
   let elu = NodePerfHooks.performance.eventLoopUtilization();
   let usage = process.resourceUsage();
@@ -81,7 +99,7 @@ const makeNodeSampler = Effect.gen(function* () {
     const memory = process.memoryUsage();
     const loop = NodePerfHooks.performance.eventLoopUtilization(nextElu, elu);
     const readings: EventLoopReadings = {
-      delayMaxNs: histogram.max,
+      delayMaxNs: gaps.take(nextSampledAt) * 1e6,
       activeMs: loop.active,
       utilization: loop.utilization,
       usage: {
@@ -99,7 +117,6 @@ const makeNodeSampler = Effect.gen(function* () {
       loadAverage: NodeOS.loadavg()[0] || undefined,
       cpuCount: NodeOS.availableParallelism(),
     };
-    histogram.reset();
     elu = nextElu;
     usage = nextUsage;
     sampledAt = nextSampledAt;

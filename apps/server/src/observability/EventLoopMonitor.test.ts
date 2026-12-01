@@ -33,4 +33,17 @@ describe("EventLoopMonitor", () => {
     assert.isUndefined(EventLoopMonitor.stallMs(asleep));
     assert.strictEqual(EventLoopMonitor.stallMs({ ...asleep, activeMs: 600_000 }), 599_000);
   });
+
+  it("keeps a stall that ends next to a sample", () => {
+    const blockedAfterSample = EventLoopMonitor.makeLoopGapTracker(0);
+    blockedAfterSample.tick(1_000);
+    assert.strictEqual(blockedAfterSample.take(1_200), 1_000);
+    blockedAfterSample.tick(41_200);
+    assert.strictEqual(blockedAfterSample.take(42_000), 40_000);
+
+    const sampledBeforeTimer = EventLoopMonitor.makeLoopGapTracker(0);
+    assert.strictEqual(sampledBeforeTimer.take(40_000), 40_000);
+    sampledBeforeTimer.tick(40_100);
+    assert.strictEqual(sampledBeforeTimer.take(41_000), 900);
+  });
 });
