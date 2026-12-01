@@ -302,25 +302,32 @@ describe("pools", () => {
         auth: { status: "authenticated", email: "Same@example.com" },
         usageLimits: { checkedAt, windows: [window] },
       });
-    const pc = [
-      EnvironmentId.make("env-a"),
-      { ...laptop, serverConfig: { providers: [named("claude", "Claude - Main PC", "#16a34a")] } },
-    ] as const;
+    const pc = {
+      ...laptop,
+      serverConfig: { providers: [named("claude", "Claude - Main PC", "#16a34a")] },
+    };
     // The preferred machine's first instance has no custom name or color; its second does.
-    const mac = [
-      EnvironmentId.make("env-b"),
-      {
-        entry: { target: { label: "MacBook Air" } },
-        serverConfig: {
-          providers: [named("claude"), named("claude-work", "Claude - Mac", "#dc2626")],
-        },
+    const mac = {
+      entry: { target: { label: "MacBook Air" } },
+      serverConfig: {
+        providers: [named("claude"), named("claude-work", "Claude - Mac", "#dc2626")],
       },
-    ] as const;
-    for (const presentations of [new Map([pc, mac]), new Map([mac, pc])]) {
-      expect(collectLimitAccounts(presentations, EnvironmentId.make("env-b"))).toMatchObject([
+    };
+    const [envA, envB] = [EnvironmentId.make("env-a"), EnvironmentId.make("env-b")];
+    for (const presentations of [
+      new Map([
+        [envA, pc],
+        [envB, mac],
+      ]),
+      new Map([
+        [envB, mac],
+        [envA, pc],
+      ]),
+    ]) {
+      expect(collectLimitAccounts(presentations, envB)).toMatchObject([
         { displayName: "Claude - Mac", accentColor: "#dc2626" },
       ]);
-      expect(collectLimitAccounts(presentations, EnvironmentId.make("env-a"))).toMatchObject([
+      expect(collectLimitAccounts(presentations, envA)).toMatchObject([
         { displayName: "Claude - Main PC", accentColor: "#16a34a" },
       ]);
     }
