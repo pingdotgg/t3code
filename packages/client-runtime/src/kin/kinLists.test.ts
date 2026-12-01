@@ -729,7 +729,8 @@ describe("a list by its definition", () => {
       list({ sensitive: true }),
       list({ builtIn: true }),
       list({ list: "quotes" as never }),
-      list({ name: "Bank transactions" as never }),
+      list({ bankRegister: true }),
+      list({ list: "bank_transactions" as never, name: "Prior ledger" as never }),
     ])
       expect(kinListCanOpenToTeam(closed)).toBe(false);
     const draft = kinListEditDraftOf(def);

@@ -58,7 +58,7 @@ const NOT_LISTS = [
  * `r` is a bank row: in Kin's own register, or the list Kin marked as the bank when it adopted it
  * (`ensureBankList`). The bank stays the owner's however it is named; a name is just a name.
  */
-const bankRow = (sql: SqlClient.SqlClient) =>
+export const bankRow = (sql: SqlClient.SqlClient) =>
   sql`(r.register_id = 'bank_transactions' OR EXISTS (SELECT 1 FROM kin_registers bk
     WHERE bk.org_id = r.org_id AND bk.register_id = r.register_id AND bk.bank_register = 1))`;
 

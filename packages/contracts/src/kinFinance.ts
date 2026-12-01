@@ -120,6 +120,11 @@ export const KinListDefinition = Schema.Struct({
   sensitive: Schema.Boolean,
   team: Schema.optional(Schema.Boolean),
   teamSince: Schema.optional(Schema.NullOr(NonNegativeInt)),
+  /**
+   * The bank register: where statements and bank alerts go, whatever it is called. Sent only on
+   * that list, and only to the owner and co-owners.
+   */
+  bankRegister: Schema.optional(Schema.Literal(true)),
   /** Its entries carry an amount, in `currency` unless they say otherwise. */
   amount: Schema.Boolean,
   currency: KinCurrency,

@@ -22,6 +22,7 @@ import {
   kinShellChanged,
   kinShellSwitched,
 } from "./kinShell.ts";
+import { kinListCanOpenToTeam } from "./kinLists.ts";
 
 const defaults: KinShell = {
   rev: 0,
@@ -528,8 +529,30 @@ describe("a company's own lists as sections", () => {
     expect(kinListCanBeSection(def)).toBe(true);
     expect(kinListCanBeSection({ ...def, archivedAt: "2026-11-20T00:00:00.000Z" })).toBe(false);
     expect(kinListCanBeSection({ ...def, payments: true })).toBe(false);
-    expect(kinListCanBeSection({ ...def, list: "expenses", name: "Expenses" })).toBe(false);
+    expect(kinListCanBeSection({ ...def, list: "expenses" })).toBe(false);
     expect(kinListCanBeSection({ ...def, list: "subscriptions" })).toBe(false);
     expect(kinListCanBeSection({ ...def, list: "work", builtIn: true })).toBe(false);
+  });
+
+  it("knows the bank register by the host's mark, never by its name", () => {
+    const custom = { builtIn: false, sensitive: false, archivedAt: null };
+    const ordinary = { ...custom, list: "ordinary_ledger", name: "Bank transactions" };
+    const adopted = {
+      ...custom,
+      list: "adopted_ledger",
+      name: "Prior ledger",
+      bankRegister: true as const,
+    };
+    expect(
+      [ordinary, adopted].map((def) => [
+        kinListCanOpenToTeam(def),
+        kinListCanBeSection(def),
+        kinSectionOf(def),
+        kinSectionListed(off("money"), def),
+      ]),
+    ).toEqual([
+      [true, true, null, true],
+      [false, false, "money", false],
+    ]);
   });
 });

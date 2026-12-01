@@ -202,7 +202,6 @@ const LIST_SECTIONS = new Map<string, KinSectionId>([
   ["expenses", "money"],
   ["receipts", "money"],
   ["dates", "money"],
-  ["bank_transactions", "money"],
   ["subscriptions", "money"],
   ["invoices", "invoices"],
   ["quotes", "invoices"],
@@ -226,21 +225,29 @@ const KEY_SECTIONS = new Map<string, KinSectionId>([
   ["QT", "invoices"],
 ]);
 
+type KinListOf = { readonly list: string; readonly bankRegister?: true | undefined };
+
+/** Whether a list is the company's bank register: Kin's own, or the one the host marks as it. */
+export const kinIsBankRegister = (def: KinListOf) =>
+  def.list === "bank_transactions" || def.bankRegister === true;
+
 /**
  * The section a built-in list or a record belongs to, as the host's section tables say; null for
  * one that belongs to none (tasks, goals, docs, a list an agent set up).
  */
-export function kinSectionOf(of: { readonly list: string } | { readonly key: string }) {
+export function kinSectionOf(of: KinListOf | { readonly key: string }) {
   const id =
     "list" in of
-      ? LIST_SECTIONS.get(of.list)
+      ? kinIsBankRegister(of)
+        ? "money"
+        : LIST_SECTIONS.get(of.list)
       : KEY_SECTIONS.get(/^([A-Z][A-Z0-9]{0,7})-\d+$/.exec(of.key.trim().toUpperCase())?.[1] ?? "");
   return id ?? null;
 }
 
 /** Whether a list shows while its section is off: a list that belongs to none always does. */
-export function kinSectionListed(shell: KinShell | null | undefined, list: string) {
-  const id = kinSectionOf({ list });
+export function kinSectionListed(shell: KinShell | null | undefined, list: string | KinListOf) {
+  const id = kinSectionOf(typeof list === "string" ? { list } : list);
   return id === null || kinSectionOn(shell, id);
 }
 
@@ -431,7 +438,7 @@ export function kinPlaceDockSwitch(
  */
 export function kinListCanBeSection(def: {
   readonly list: string;
-  readonly name: string;
+  readonly bankRegister?: true | undefined;
   readonly builtIn: boolean;
   readonly archivedAt: string | null;
   readonly payments?: true | undefined;
@@ -440,9 +447,8 @@ export function kinListCanBeSection(def: {
     !def.builtIn &&
     def.archivedAt === null &&
     def.payments !== true &&
-    kinSectionOf({ list: def.list }) === null &&
-    !KINS_OWN_LISTS.has(def.list) &&
-    def.name.trim().toLowerCase() !== "bank transactions"
+    kinSectionOf(def) === null &&
+    !KINS_OWN_LISTS.has(def.list)
   );
 }
 

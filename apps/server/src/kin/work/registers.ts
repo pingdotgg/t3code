@@ -516,6 +516,14 @@ export const isBankRegister = Effect.fn("KinRegisters.isBankRegister")(function*
   return row !== undefined;
 });
 
+/** Every list `isBankRegister` holds to be the bank's: Kin's own id and the one it marked. */
+export const bankRegisters = Effect.fn("KinRegisters.bankRegisters")(function* (orgId: KinOrgId) {
+  const sql = yield* SqlClient.SqlClient;
+  const marked = yield* sql<{ id: string }>`SELECT register_id AS id FROM kin_registers
+    WHERE org_id = ${orgId} AND bank_register = 1`;
+  return new Set(["bank_transactions", ...marked.map((one) => one.id)]);
+});
+
 /** `bank` is whether the list is the bank register (`isBankRegister`): never a team list. */
 export const teamListRefusal = (id: string, bank: boolean, sensitive?: boolean) =>
   TEAM_LIST_RESERVED.includes(id) || bank
@@ -762,6 +770,7 @@ export const toDefinition = (
   def: ListDef,
   open: number,
   accept?: ReadonlyArray<string>,
+  bank = false,
 ): KinListDefinition => {
   const numbering = numberingOf(def);
   return {
@@ -786,6 +795,7 @@ export const toDefinition = (
     ...(def.check !== undefined && accept?.includes("check") ? { check: def.check } : {}),
     sensitive: def.sensitive,
     ...(def.team === undefined ? {} : { team: def.team, teamSince: def.teamSince ?? null }),
+    ...(bank ? { bankRegister: true as const } : {}),
     amount: def.amount,
     currency: def.currency,
     ...shownLabels(def.categoryLabels),

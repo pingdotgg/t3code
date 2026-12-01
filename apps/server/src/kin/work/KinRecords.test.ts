@@ -5767,6 +5767,101 @@ it.effect("Kin marks the bank list it makes or adopts, and nothing unmarks or sh
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("K251 marks a renamed list by the bank rows it holds, so a lead reads none of them", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    yield* places(1, 1, 0);
+    yield* defineList(
+      orgId,
+      {
+        _tag: "new",
+        id: "review_ledger",
+        name: "Prior ledger",
+        prefix: "RVW",
+        definition: { ...presetDefinition("expenses", "INR"), sensitive: true },
+      },
+      0,
+    );
+    const project = yield* ownerTask("Invented project Zoya leads", {
+      list: "projects",
+      owner: { _tag: "person", personId: mateId },
+    });
+    const line = yield* ownerTask("Invented earlier bank line", {
+      list: "review_ledger",
+      projectId: project.recordId,
+      originKey: "bank:1234567890abcdef1234567890abcdef",
+      amount: { minor: 12345, currency: "INR" },
+      sensitive: true,
+    });
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DROP INDEX kin_registers_bank_register`;
+    yield* sql`ALTER TABLE kin_registers DROP COLUMN bank_register`;
+    const { default: migrate } = yield* Effect.promise(
+      () => import("../persistence/migrations/K251_BankRegister.ts"),
+    );
+    yield* migrate;
+    assert.strictEqual((yield* OwnerWork.get([owner], { orgId, key: line.key })).key, line.key);
+    const opened = yield* Effect.result(OwnerWork.get([mate], { orgId, key: line.key }));
+    const page = yield* OwnerWork.list([mate], {
+      orgId,
+      list: line.registerId,
+      totalsBy: "none",
+    });
+    assert.deepStrictEqual(
+      [
+        opened._tag === "Failure" ? opened.failure.reason : "opened",
+        page.total,
+        page.totals?.total,
+      ],
+      ["not_found", 0, []],
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("the owner's agent finds no bank row by key or words, whatever list kind it asks", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    yield* defineList(
+      orgId,
+      {
+        _tag: "new",
+        id: "expenses",
+        name: "Ordinary expenses",
+        prefix: "EXP",
+        definition: presetDefinition("expenses", "INR"),
+      },
+      0,
+    );
+    const def = (yield* OwnerMoney.lists([owner], { orgId })).lists.find(
+      (one) => one.list === "expenses",
+    )!;
+    yield* OwnerMoney.updateList([owner], {
+      orgId,
+      list: def.list,
+      rev: def.rev,
+      name: "Bank transactions",
+    });
+    const bank = yield* ensureBankList(orgId, 0);
+    assert.strictEqual(bank.id, "expenses");
+    yield* OwnerMoney.updateList([owner], {
+      orgId,
+      list: bank.id,
+      rev: bank.rev,
+      name: "Prior ledger",
+    });
+    const line = yield* ownerTask("Quinceledger line", { list: bank.id });
+    yield* turn();
+    for (const text of [line.key, "Quinceledger"])
+      for (const kinds of [["expenses" as const], undefined]) {
+        const hits = (yield* LeadDocs.searchTool(scopeOf(lead), { text, kinds })).hits;
+        assert.notInclude(
+          hits.map((hit) => hit.key),
+          line.key,
+        );
+      }
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("a member without Money finds no bill suggestion, by any word, closed or not", () =>
   Effect.gen(function* () {
     yield* seed;

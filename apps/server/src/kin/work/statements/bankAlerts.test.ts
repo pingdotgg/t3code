@@ -1404,3 +1404,89 @@ it.effect("an address revoked after the activity lookup never reaches the model"
     ]);
   }).pipe(Effect.provide(layer)),
 );
+
+const unlabelled = {
+  kind: "transaction",
+  direction: "debit",
+  amount: "1250.00",
+  currency: null,
+  account: "4821",
+  date_printed: "18-11-26",
+  date: "2026-11-18",
+  reference: "632211110001",
+  counterparty: null,
+  balance: null,
+} as const;
+const unlabelledMail = alert(
+  "<candidate-currency@example.test>",
+  "1250.00 has been debited from account **4821 on 18-11-26. Your transaction reference number is 632211110001.",
+);
+/** Lakeview keeps its own "Bank transactions" list, not yet adopted, in another currency. */
+const candidateLedger = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO kin_orgs VALUES (${orgId}, 'Lakeview Studio', '2026-11-01')`;
+  yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at, access)
+    VALUES (${rhea}, ${orgId}, 'rhea', 'Rhea', '2026-11-01', 'owner')`;
+  const { homeCurrency } = yield* Effect.promise(() => import("../companyProfile.ts"));
+  const currency = (yield* homeCurrency(orgId)) === "USD" ? "EUR" : "USD";
+  const { defineList, presetDefinition } = yield* Effect.promise(() => import("../registers.ts"));
+  yield* defineList(
+    orgId,
+    {
+      _tag: "new",
+      id: "review_ledger",
+      name: "Bank transactions",
+      prefix: "RVW",
+      definition: presetDefinition("expenses", currency),
+    },
+    0,
+  );
+  yield* approveFixtureAlertSender(orgId, rhea);
+  yield* seedFixtureAlertMailbox(orgId, "work-mail");
+  assert.isUndefined(yield* findBankList(orgId));
+  return { sql, currency };
+});
+const takeUnlabelled = (read: BankAlertReader.BankAlertReader["Service"]["read"]) =>
+  takeAlerts(orgId, {
+    connectionId: "work-mail",
+    threadId: "test",
+    messages: [unlabelledMail],
+    now: NOW,
+  }).pipe(Effect.provideService(BankAlertReader.BankAlertReader, { read }));
+
+it.effect("an alert that prints no currency takes the currency of the list it goes to", () =>
+  Effect.gen(function* () {
+    const { sql, currency } = yield* candidateLedger;
+    const tally = yield* takeUnlabelled(() => Effect.succeed(unlabelled));
+    assert.strictEqual(tally.recorded, 1);
+    assert.deepStrictEqual(
+      yield* sql`SELECT currency FROM kin_records
+        WHERE org_id = ${orgId} AND register_id = 'review_ledger'`,
+      [{ currency }],
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("an alert with no currency waits when its list's currency changes while it is read", () =>
+  Effect.gen(function* () {
+    const { sql } = yield* candidateLedger;
+    const tally = yield* takeUnlabelled(() =>
+      sql`UPDATE kin_registers SET definition_json = json_set(definition_json, '$.currency', 'GBP')
+        WHERE org_id = ${orgId} AND register_id = 'review_ledger'`.pipe(
+        Effect.as(unlabelled),
+        Effect.orDie,
+      ),
+    );
+    assert.strictEqual(tally.recorded, 0);
+    assert.deepStrictEqual(yield* sql`SELECT outcome, reference FROM kin_bank_alerts`, [
+      { outcome: "unparsed", reference: UNREAD_ALERT_MARKER },
+    ]);
+    // Read again, it is the list's money as the list now keeps it.
+    assert.strictEqual((yield* takeUnlabelled(() => Effect.succeed(unlabelled))).recorded, 1);
+    assert.deepStrictEqual(
+      yield* sql`SELECT currency FROM kin_records
+        WHERE org_id = ${orgId} AND register_id = 'review_ledger'`,
+      [{ currency: "GBP" }],
+    );
+  }).pipe(Effect.provide(layer)),
+);

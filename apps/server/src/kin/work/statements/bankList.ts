@@ -4,6 +4,7 @@ import type { KinOrgId, KinRecordState } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { KinRefreshObserver } from "../../chat/KinRefreshHub.ts";
 import { mentionsMoney } from "../../memory/sensitivity.ts";
 import { type FieldValue, parseFields } from "../lists.ts";
 import { homeCurrency } from "../companyProfile.ts";
@@ -83,15 +84,20 @@ export const findBankList = Effect.fn("KinBankList.find")(function* (orgId: KinO
 });
 
 /**
+ * A list Kin may take as the bank: the company's own, never a team list, which is the team's.
+ * K251 repeats this in its own SQL; a migration test runs the same lists through both.
+ */
+const bankCandidate = (sql: SqlClient.SqlClient) =>
+  sql`built_in = 0 AND json_type(definition_json, '$.team') IS NOT 'true'`;
+
+/**
  * With nothing marked yet, the owner's own list by the bank's name that Kin takes as it: live
- * before archived, then id order. A team list is the team's, so never taken. Only
- * `ensureBankList` asks, and marks what it takes.
+ * before archived, then id order. Only `ensureBankList` asks, and marks what it takes.
  */
 const adoptable = Effect.fn("KinBankList.adoptable")(function* (orgId: KinOrgId) {
   const sql = yield* SqlClient.SqlClient;
   const [row] = yield* sql<{ id: string }>`SELECT register_id AS id FROM kin_registers
-    WHERE org_id = ${orgId} AND built_in = 0 AND lower(trim(name)) = 'bank transactions'
-      AND json_type(definition_json, '$.team') IS NOT 'true'
+    WHERE org_id = ${orgId} AND lower(trim(name)) = 'bank transactions' AND ${bankCandidate(sql)}
     ORDER BY archived_at IS NOT NULL, register_id LIMIT 1`;
   return row === undefined ? undefined : yield* listDef(orgId, row.id);
 });
@@ -104,13 +110,18 @@ export const bankListToBe = Effect.fn("KinBankList.toBe")(function* (orgId: KinO
   return (yield* findBankList(orgId)) ?? (yield* adoptable(orgId));
 });
 
-/** Kin takes `id` as the bank register; a company has one, and nothing takes the mark back. */
+/**
+ * Kin takes `id` as the bank register; a company has one, and nothing takes the mark back. The
+ * owner's list definitions carry the mark, so they read again.
+ */
 const markBank = Effect.fn("KinBankList.mark")(function* (orgId: KinOrgId, id: string) {
   const sql = yield* SqlClient.SqlClient;
-  yield* sql`UPDATE kin_registers SET bank_register = 1
-    WHERE org_id = ${orgId} AND register_id = ${id} AND bank_register = 0
+  const marked = yield* sql`UPDATE kin_registers SET bank_register = 1
+    WHERE org_id = ${orgId} AND register_id = ${id} AND bank_register = 0 AND ${bankCandidate(sql)}
       AND NOT EXISTS (SELECT 1 FROM kin_registers m
-        WHERE m.org_id = ${orgId} AND m.bank_register = 1)`;
+        WHERE m.org_id = ${orgId} AND m.bank_register = 1)
+    RETURNING register_id`;
+  if (marked.length > 0) yield* (yield* KinRefreshObserver).touch(orgId, "workLists");
 });
 
 const DEBIT = /^(debit|dr|out|withdrawal|paid|spent|money out)/i;

@@ -1092,6 +1092,9 @@ it.effect.each([true, false])(
           VALUES (${person.orgId}, 'invoices', 'Invoices', 'BL', 0, ${JSON.stringify(presetDefinition("invoices", "GBP"))}),
           (${person.orgId}, 'board', 'Board', 'INV', 0, ${JSON.stringify({ ...presetDefinition("dates", "GBP"), noun: "note" })}),
           (${person.orgId}, 'bank-ledger', 'Bank transactions', 'BKX', 0, ${JSON.stringify(presetDefinition("dates", "GBP"))})`;
+        // Money's by Kin's mark, not by its name.
+        yield* sql`UPDATE kin_registers SET bank_register = 1
+          WHERE org_id = ${person.orgId} AND register_id = 'bank-ledger'`;
         for (const [list, key, number] of [
           ["invoices", "BL-4", "INV/26-27/003"],
           ["invoices", "BL-5", "RETAINED"],

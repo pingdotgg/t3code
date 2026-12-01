@@ -51,7 +51,7 @@ export function KinPlaceLists(
 ) {
   const lists = useKinLists(props, { enabled: true });
   const shell = useKinShell(props.environmentId);
-  const defs = kinListsOf(lists).filter((def) => !def.builtIn && kinSectionListed(shell, def.list));
+  const defs = kinListsOf(lists).filter((def) => !def.builtIn && kinSectionListed(shell, def));
   // What a client owes is invoices: it goes with Invoices and quotes.
   const invoicesOn = kinSectionOn(shell, "invoices");
   return (
