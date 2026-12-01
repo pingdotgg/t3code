@@ -2,7 +2,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import {
   isLabServantRefusal,
-  type LabServantAction,
   LabServantRefusal,
   type LabServantSnapshot,
   LabServantUpdate,
@@ -245,18 +244,21 @@ describe("LabServant", () => {
         expect(ready.source).toMatchObject({ path: checkouts.sourcePath, ready: true });
         expect(ready.capabilities.platform).not.toBe("");
 
-        // Every action reaches its service; the stubs answer not-implemented.
-        const stubbed: ReadonlyArray<LabServantAction> = [
-          { _tag: "environment.create", name: "haarlem", client: "ACME" },
-        ];
-        for (const action of stubbed)
-          expect(yield* refusalOf(labservant.act(action, WEB))).toBe("not-implemented");
         expect(
           yield* refusalOf(
             labservant.act({ _tag: "import", stateFile: "/x/state.json", dryRun: true }, WEB),
           ),
         ).toBe("not-found");
-        expect(yield* refusalOf(labservant.read({ _tag: "suggestName" }))).toBe("not-implemented");
+        // Creation reaches its service, which fails on the unscripted `git status`.
+        expect(
+          yield* refusalOf(
+            labservant.act({ _tag: "environment.create", name: "haarlem", client: "ACME" }, WEB),
+          ),
+        ).toBe("LabServantCommandError: git failed (127)");
+        expect(yield* labservant.read({ _tag: "suggestName" })).toMatchObject({
+          _tag: "suggestName",
+          name: expect.stringMatching(/^labservant\./),
+        });
         expect(yield* refusalOf(labservant.act({ _tag: "job.stop", jobId: "nope" }, WEB))).toBe(
           "not-found",
         );
@@ -280,7 +282,8 @@ describe("LabServant", () => {
               environmentId: "id-ghent",
               confirm: "labservant.ghent",
             } as const;
-            expect(yield* refusalOf(labservant.act(remove, WEB))).toBe("not-implemented");
+            // Authorized removals reach the service, which refuses the missing checkout.
+            expect(yield* refusalOf(labservant.act(remove, WEB))).toBe("redirected-path");
             expect(yield* refusalOf(labservant.act({ ...remove, confirm: "ghent" }, WEB))).toBe(
               "confirm-mismatch",
             );
@@ -310,7 +313,7 @@ describe("LabServant", () => {
               "approval-declined",
             );
             expect(yield* refusalOf(labservant.act(remove, agent("accepted")))).toBe(
-              "not-implemented",
+              "redirected-path",
             );
             expect(asked.map((request) => [request.environmentName, request.action])).toEqual([
               ["labservant.ghent", "environment.remove"],
@@ -356,7 +359,7 @@ describe("LabServant", () => {
           }),
         {
           state: (checkouts) =>
-            ownedEnvironment(checkouts, "ghent").pipe(
+            ownedEnvironment(checkouts, "ghent", {}, { checkout: false }).pipe(
               Effect.map((env) => ({ version: 4, environments: [env], jobs: [] })),
             ),
         },

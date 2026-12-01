@@ -94,12 +94,13 @@ describe("LabServant over the WebSocket RPC", () => {
           _tag: "snapshot",
           snapshot: { enabled: true, configured: { ok: true }, importNeeded: true },
         });
-        const stub = yield* client[LABSERVANT_WS_METHODS.act]({
+        // Creation reaches its service, which fails on the unscripted `git status`.
+        const reached = yield* client[LABSERVANT_WS_METHODS.act]({
           _tag: "environment.create",
           name: "haarlem",
           client: "ACME",
         }).pipe(Effect.flip);
-        expect(stub).toMatchObject({ _tag: "LabServantRefusal", reason: "not-implemented" });
+        expect(reached).toMatchObject({ _tag: "LabServantCommandError", command: "git" });
         const missing = yield* client[LABSERVANT_WS_METHODS.read]({
           _tag: "job",
           jobId: "missing",
