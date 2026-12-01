@@ -220,6 +220,29 @@ describe("AzureDevOpsCli.layer", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("keeps a nonbreaking space at the end of the default branch", () =>
+    Effect.gen(function* () {
+      mockRun.mockReturnValueOnce(
+        Effect.succeed(
+          processOutput(
+            JSON.stringify({
+              name: "repo",
+              webUrl: "https://dev.azure.com/acme/project/_git/repo",
+              remoteUrl: "https://dev.azure.com/acme/project/_git/repo",
+              sshUrl: "git@ssh.dev.azure.com:v3/acme/project/repo",
+              defaultBranch: "refs/heads/release\u00a0",
+            }),
+          ),
+        ),
+      );
+
+      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+      const branch = yield* az.getDefaultBranch({ cwd: "/repo", repository: "repo" });
+
+      assert.strictEqual(branch, "release\u00a0");
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("looks up a project/repository path as that project's repository", () =>
     Effect.gen(function* () {
       mockRun.mockReturnValueOnce(

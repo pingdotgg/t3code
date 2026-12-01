@@ -361,6 +361,131 @@ function shellPayloadProgram(posix: boolean, script: string, depth: number, segm
   }
 }
 
+const QUOTED_DEFAULT_PARAM = /(?:[A-Za-z_]\w*(?:\[[^\]${]*\])?|\d+|[*@#?$!-]):?[-=+?]/uy;
+
+function quotedParamFrame(text: string, braceIndex: number) {
+  QUOTED_DEFAULT_PARAM.lastIndex = braceIndex + 1;
+  return QUOTED_DEFAULT_PARAM.test(text) ? '"}' : "}";
+}
+
+// Like bash, `$((`/`((` is arithmetic only when its first inner `)` is directly followed by `)`.
+// Otherwise it is reread as a command substitution or subshell: in place when the arithmetic scan
+// saw no `#` or `<<` (the only syntax read differently), else from that opening, skipping
+// openings already settled inside it so every opening is decided once and the scan stays linear.
+function quotedExpansionEnd(text: string, start: number, quote: ShellQuote | null) {
+  const open = quote === '"' && text[start] === "$" ? text[start + 1] : undefined;
+  if (open !== "(" && open !== "{") return open === "$" ? start + 1 : start;
+  const stack: string[] = [];
+  const opens: number[] = [];
+  const heredocFrames: Heredoc[][] = [];
+  const arithmetic: { dirty: boolean }[] = [];
+  const settledEnd = new Map<number, number>();
+  const push = (frame: string, at = -1) => {
+    stack.push(frame);
+    opens.push(at);
+    if (frame === "$)" || frame === "w)") heredocFrames.push([]);
+  };
+  const pushArithmetic = (at: number) => {
+    push("A)", at);
+    push("a)");
+    arithmetic.push({ dirty: false });
+  };
+  if (open === "(" && text[start + 2] === "(") pushArithmetic(start);
+  else push(open === "(" ? "$)" : quotedParamFrame(text, start + 1));
+  for (let i = start + stack.length + 1, wordStart = true; i < text.length; i += 1) {
+    const ch = text[i]!;
+    const top = stack.at(-1)!;
+    const inCommand = top === "$)" || top === ")" || top === "w)";
+    const inArithmetic = top === "a)" || top === "A)";
+    const allowSingle = inCommand || top === "}" || inArithmetic;
+    const pair = ch === "$" && top !== "'" && top !== "$'" ? text[i + 1] : undefined;
+    if (inArithmetic && (ch === "#" || (ch === "<" && text[i + 1] === "<"))) {
+      arithmetic.at(-1)!.dirty = true;
+    }
+    if ((ch === "\\" && top !== "'") || pair === "$") i += 1;
+    else if (ch === top.at(-1)) {
+      stack.pop();
+      const at = opens.pop()!;
+      if (top === "$)" || top === "w)") heredocFrames.pop();
+      if (top === "A)") arithmetic.pop();
+      else if (at >= 0) settledEnd.set(at, i);
+      if (top === "a)" && stack.at(-1) === "A)" && text[i + 1] !== ")") {
+        const opening = opens.at(-1)!;
+        const dollar = text[opening] === "$";
+        stack.pop();
+        opens.pop();
+        push(dollar ? "$)" : ")", opening);
+        if (arithmetic.pop()!.dirty) i = opening + (dollar ? 1 : 0);
+        wordStart = true;
+        continue;
+      }
+    } else if (pair === "(" || pair === "{" || (pair === "'" && allowSingle)) {
+      const settled = settledEnd.get(i);
+      if (settled !== undefined) {
+        i = settled;
+        wordStart = false;
+        continue;
+      }
+      if (pair === "(" && text[i + 2] === "(") {
+        pushArithmetic(i);
+        i += 2;
+      } else {
+        push(
+          pair === "("
+            ? "$)"
+            : pair === "{"
+              ? top === '"' || top === '"}'
+                ? quotedParamFrame(text, i + 1)
+                : "}"
+              : "$'",
+        );
+        i += 1;
+      }
+    } else if (ch === '"' && (allowSingle || top === '"}')) push(ch);
+    else if (ch === "'" && allowSingle) push(ch);
+    else if (ch === "(" && inCommand && wordStart && text[i + 1] === "(") {
+      const settled = settledEnd.get(i);
+      if (settled !== undefined) {
+        i = settled;
+        continue;
+      }
+      pushArithmetic(i);
+      i += 1;
+    } else if (ch === "(" && (inCommand || inArithmetic)) {
+      push(inArithmetic ? "a)" : wordStart ? ")" : "w)");
+    } else if (ch === "<" && text[i + 1] === "<" && inCommand) {
+      if (text[i + 2] === "<") i += 2;
+      else {
+        const stripTabs = text[i + 2] === "-";
+        const delimiter = readHeredocDelimiter(text, i + (stripTabs ? 3 : 2), stripTabs);
+        if (delimiter !== null) {
+          heredocFrames.at(-1)!.push(delimiter.heredoc);
+          i = delimiter.end - 1;
+        } else {
+          i += 1;
+        }
+      }
+    } else if (ch === "\n" && inCommand && heredocFrames.at(-1)!.length > 0) {
+      const heredocs = heredocFrames.at(-1)!;
+      const end = heredocBodyEnd(text, i + 1, heredocs);
+      if (end === null) return text.length;
+      heredocs.length = 0;
+      i = end - 1;
+    } else if (ch === "#" && inCommand && wordStart) {
+      const newline = text.indexOf("\n", i + 1);
+      if (newline === -1) return text.length;
+      i = newline - 1;
+    }
+    if (stack.length === 0) return i;
+    if (ch !== "#" && !(ch === "\\" && text[i] === "\n"))
+      wordStart =
+        pair === "(" ||
+        (ch === ")" && top === ")") ||
+        (inCommand && (hasWordSeparator(ch) || ";&|(".includes(ch)));
+  }
+  return text.length;
+}
+
 function tokenizeShellCommand(command: string): string[] | null {
   const input = command.trim();
   const tokens: string[] = [];
@@ -427,7 +552,9 @@ function tokenizeShellCommand(command: string): string[] | null {
       if (character === (quote === "$'" ? "'" : quote)) {
         quote = null;
       } else {
-        current += character;
+        const end = quotedExpansionEnd(input, index, quote);
+        current += end === index ? character : input.slice(index, end + 1);
+        index = end;
       }
       tokenStarted = true;
       continue;
@@ -547,6 +674,7 @@ type ShellCommandSplit = {
 type Heredoc = {
   readonly delimiter: string;
   readonly stripTabs: boolean;
+  readonly quoted: boolean;
 };
 
 type ShellSeparator = {
@@ -586,15 +714,18 @@ function readHeredocDelimiter(
   let delimiter = "";
   let quote: '"' | "'" | null = null;
   let escaping = false;
+  let quoted = false;
   for (; index < command.length; index += 1) {
     const character = command[index]!;
     if (escaping) {
+      if (quote === '"' && !'$`"\\\n'.includes(character)) delimiter += "\\";
       delimiter += character;
       escaping = false;
       continue;
     }
     if (character === "\\" && quote !== "'") {
       escaping = true;
+      quoted = true;
       continue;
     }
     if (quote !== null) {
@@ -604,6 +735,7 @@ function readHeredocDelimiter(
     }
     if (character === '"' || character === "'") {
       quote = character;
+      quoted = true;
       continue;
     }
     if (/\s/u.test(character) || ";&|<>()".includes(character)) break;
@@ -611,7 +743,40 @@ function readHeredocDelimiter(
   }
 
   if (index === wordStart || quote !== null || escaping) return null;
-  return { heredoc: { delimiter, stripTabs }, end: index };
+  return { heredoc: { delimiter, stripTabs, quoted }, end: index };
+}
+
+function heredocBodyEnd(
+  command: string,
+  start: number,
+  heredocs: ReadonlyArray<Heredoc>,
+): number | null {
+  let cursor = start;
+  for (const heredoc of heredocs) {
+    let foundDelimiter = false;
+    let continued = "";
+    while (cursor <= command.length) {
+      const newlineIndex = command.indexOf("\n", cursor);
+      const lineEnd = newlineIndex === -1 ? command.length : newlineIndex;
+      const rawLine = command.slice(cursor, lineEnd);
+      // Shells drop a backslash-newline in an unquoted body, so a physical line alone
+      // does not end it. bash and zsh match the joined line and dash does not, so a
+      // delimiter formed across a continuation leaves the body end unknown.
+      const line = continued + rawLine.replace(/\r$/u, "");
+      const comparableLine = heredoc.stripTabs ? line.replace(/^\t+/u, "") : line;
+      cursor = newlineIndex === -1 ? command.length : newlineIndex + 1;
+      if (comparableLine === heredoc.delimiter) {
+        if (continued !== "") return null;
+        foundDelimiter = true;
+        break;
+      }
+      continued = !heredoc.quoted && /(?<!\\)(?:\\\\)*\\$/u.test(rawLine) ? line.slice(0, -1) : "";
+      if (newlineIndex === -1) break;
+    }
+    if (!foundDelimiter) return null;
+  }
+
+  return cursor;
 }
 
 function commandAfterHeredocs(
@@ -619,25 +784,8 @@ function commandAfterHeredocs(
   start: number,
   heredocs: ReadonlyArray<Heredoc>,
 ): string | null {
-  let cursor = start;
-  for (const heredoc of heredocs) {
-    let foundDelimiter = false;
-    while (cursor <= command.length) {
-      const newlineIndex = command.indexOf("\n", cursor);
-      const lineEnd = newlineIndex === -1 ? command.length : newlineIndex;
-      const line = command.slice(cursor, lineEnd).replace(/\r$/u, "");
-      const comparableLine = heredoc.stripTabs ? line.replace(/^\t+/u, "") : line;
-      cursor = newlineIndex === -1 ? command.length : newlineIndex + 1;
-      if (comparableLine === heredoc.delimiter) {
-        foundDelimiter = true;
-        break;
-      }
-      if (newlineIndex === -1) break;
-    }
-    if (!foundDelimiter) return null;
-  }
-
-  return command.slice(cursor).trim() || null;
+  const cursor = heredocBodyEnd(command, start, heredocs);
+  return cursor === null ? null : command.slice(cursor).trim() || null;
 }
 
 function splitFirstShellCommand(command: string): ShellCommandSplit {
@@ -684,6 +832,7 @@ function splitFirstShellCommand(command: string): ShellCommandSplit {
       continue;
     }
     if (quote !== null) {
+      index = quotedExpansionEnd(command, index, quote);
       if (character === (quote === "$'" ? "'" : quote)) quote = null;
       continue;
     }
