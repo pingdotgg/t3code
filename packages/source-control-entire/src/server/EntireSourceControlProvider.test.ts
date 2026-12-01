@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import { ChildProcessSpawner } from "effect/process";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as EntireSourceControlProvider from "./EntireSourceControlProvider.ts";
@@ -75,6 +76,8 @@ describe("EntireSourceControlProvider", () => {
           },
         }),
       ),
+      // Resolve `entire` on PATH whether or not the machine running the test has it installed.
+      Effect.provideService(SpawnExecutableResolution, (command: string) => `/usr/bin/${command}`),
     ),
   );
 
