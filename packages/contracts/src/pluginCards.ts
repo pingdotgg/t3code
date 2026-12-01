@@ -664,6 +664,7 @@ export type PluginRunAttention = typeof PluginRunAttention.Type;
 export const PluginBoardColumn = Schema.Literals(["now", "next", "later", "parked"]);
 export type PluginBoardColumn = typeof PluginBoardColumn.Type;
 
+/** @public */
 export const PLUGIN_BOARD_DEFAULT_COLUMN = "next" satisfies PluginBoardColumn;
 
 export const PluginBoardPlacement = Schema.Struct({
