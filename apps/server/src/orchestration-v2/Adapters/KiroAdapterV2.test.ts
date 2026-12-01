@@ -642,53 +642,76 @@ describe("KiroAdapterV2", () => {
   );
 
   it.effect("waits for Kiro to advertise the model before setting its effort", () =>
-    runKiroScript({
-      scenario: "effort-after-advert",
-      frames: [
-        outbound("initialize"),
-        answer("initialize", KIRO_V3_INITIALIZE),
-        outbound("session/new", { cwd: "<workspace>", mcpServers: "<any>" }),
-        // Kiro 2.27.0 leaves `model` out of `session/new`.
-        answer("session/new", sessionSetup([modeOption, autopilotOption("on")])),
-        // Written before Kiro advertised anything: the result carries neither
-        // the model nor its effort, and an effort write now would be ignored.
-        setConfig("model", "claude-opus-5.5"),
-        configResult([modeOption, autopilotOption("on")]),
-        update({
-          sessionUpdate: "config_option_update",
-          configOptions: [
+    Effect.forEach(
+      [
+        { name: "unadvertised", writeResult: [modeOption, autopilotOption("on")] },
+        {
+          // The write's result lists only the new model, with no `_meta.kiro` and
+          // no effort option yet. Taking it would drop the effort.
+          name: "model-only",
+          writeResult: [
             modeOption,
-            kiroModelOption("claude-opus-5.5"),
-            effortOption("medium", CLAUDE_EFFORT_LEVELS),
+            {
+              type: "select",
+              id: "model",
+              name: "Model",
+              category: "model",
+              currentValue: "claude-opus-5.5",
+              options: [{ value: "claude-opus-5.5", name: "Claude Opus 5.5" }],
+            },
             autopilotOption("on"),
           ],
-        }),
-        setConfig("effortLevel", "high"),
-        configResult([
-          modeOption,
-          kiroModelOption("claude-opus-5.5"),
-          effortOption("high", CLAUDE_EFFORT_LEVELS),
-          autopilotOption("on"),
-        ]),
-        setConfig("autopilot", "off"),
-        configResult([
-          modeOption,
-          kiroModelOption("claude-opus-5.5"),
-          effortOption("high", CLAUDE_EFFORT_LEVELS),
-          autopilotOption("off"),
-        ]),
-        turnPrompt,
-        answer("session/prompt", { stopReason: "end_turn" }),
-        ...closeSession,
+        },
       ],
-      model: "claude-opus-5.5",
-      options: reasoning("high"),
-      drive: ({ events, startTurnOn }) =>
-        Effect.gen(function* () {
-          yield* startTurnOn(1, "claude-opus-5.5", reasoning("high"));
-          assert.equal(terminalStatus(yield* collectTurn(events)), "completed");
-        }),
-    }).pipe(Effect.provide(testLayer)),
+      ({ name, writeResult }) =>
+        runKiroScript({
+          scenario: `effort-after-advert-${name}`,
+          frames: [
+            outbound("initialize"),
+            answer("initialize", KIRO_V3_INITIALIZE),
+            outbound("session/new", { cwd: "<workspace>", mcpServers: "<any>" }),
+            // Kiro 2.27.0 leaves `model` out of `session/new`.
+            answer("session/new", sessionSetup([modeOption, autopilotOption("on")])),
+            // Written before Kiro advertised anything: an effort write now would be ignored.
+            setConfig("model", "claude-opus-5.5"),
+            configResult(writeResult),
+            update({
+              sessionUpdate: "config_option_update",
+              configOptions: [
+                modeOption,
+                kiroModelOption("claude-opus-5.5"),
+                effortOption("medium", CLAUDE_EFFORT_LEVELS),
+                autopilotOption("on"),
+              ],
+            }),
+            setConfig("effortLevel", "high"),
+            configResult([
+              modeOption,
+              kiroModelOption("claude-opus-5.5"),
+              effortOption("high", CLAUDE_EFFORT_LEVELS),
+              autopilotOption("on"),
+            ]),
+            setConfig("autopilot", "off"),
+            configResult([
+              modeOption,
+              kiroModelOption("claude-opus-5.5"),
+              effortOption("high", CLAUDE_EFFORT_LEVELS),
+              autopilotOption("off"),
+            ]),
+            turnPrompt,
+            answer("session/prompt", { stopReason: "end_turn" }),
+            ...closeSession,
+          ],
+          model: "claude-opus-5.5",
+          options: reasoning("high"),
+          drive: ({ events, startTurnOn }) =>
+            Effect.gen(function* () {
+              yield* startTurnOn(1, "claude-opus-5.5", reasoning("high"));
+              assert.equal(terminalStatus(yield* collectTurn(events)), "completed");
+            }),
+        }).pipe(Effect.provide(testLayer)),
+      { discard: true },
+    ),
   );
 
   it.effect("never sends an effort level the model does not offer", () =>

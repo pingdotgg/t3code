@@ -271,11 +271,17 @@ const applyKiroEffort = Effect.fn("KiroAdapterV2.applyKiroEffort")(function* (
   const requested = getModelSelectionStringOptionValue(modelSelection, "reasoningEffort");
   if (requested === undefined) return;
   const advertised = yield* runtime.configOptionChanges.pipe(
+    // A model's first snapshot can lack its `_meta.kiro`, which names the effort levels.
     Stream.filter((configOptions) => {
       const modelOption = findKiroModelOption(configOptions);
       return (
         appliedModel === undefined ||
-        (modelOption?.type === "select" && modelOption.currentValue === appliedModel)
+        (modelOption?.type === "select" &&
+          modelOption.currentValue === appliedModel &&
+          (configOptions.some((option) => option.id === KIRO_EFFORT_CONFIG_ID) ||
+            selectChoices(modelOption).some(
+              (choice) => choice.value === appliedModel && choice._meta?.kiro !== undefined,
+            )))
       );
     }),
     Stream.runHead,
@@ -338,12 +344,16 @@ const applyKiroModelSelection =
       Effect.tap((appliedModel) => applyKiroEffort(runtime, modelSelection, appliedModel)),
     );
 
+function selectChoices(
+  option: Extract<EffectAcpSchema.SessionConfigOption, { readonly type: "select" }>,
+): ReadonlyArray<EffectAcpSchema.SessionConfigSelectOption> {
+  return option.options.flatMap((entry) => ("value" in entry ? [entry] : entry.options));
+}
+
 function selectValues(
   option: Extract<EffectAcpSchema.SessionConfigOption, { readonly type: "select" }>,
 ): ReadonlyArray<string> {
-  return option.options.flatMap((entry) =>
-    "value" in entry ? [entry.value] : entry.options.map((choice) => choice.value),
-  );
+  return selectChoices(option).map((choice) => choice.value);
 }
 
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
