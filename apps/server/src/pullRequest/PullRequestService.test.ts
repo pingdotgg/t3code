@@ -4051,9 +4051,10 @@ it.effect("preserves merge queue removal details from the provider", () =>
   }),
 );
 
-it.effect("notifies linked threads when detail changes draft status in either direction", () =>
+it.effect("notifies linked threads when detail changes draft status or observes a merge", () =>
   Effect.gen(function* () {
     let isDraft = true;
+    let state: "open" | "merged" = "open";
     let updatedAt = "2026-07-02T00:00:00Z";
     const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
     const service = yield* makeService({
@@ -4061,7 +4062,7 @@ it.effect("notifies linked threads when detail changes draft status in either di
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
           getChangeRequest: () =>
-            Effect.sync(() => ({ ...hostedChangeRequest("body"), isDraft, updatedAt })),
+            Effect.sync(() => ({ ...hostedChangeRequest("body"), isDraft, updatedAt, state })),
         }),
       ],
     });
@@ -4082,7 +4083,13 @@ it.effect("notifies linked threads when detail changes draft status in either di
     yield* service.invalidate({ reference });
     yield* read();
 
+    state = "merged";
+    updatedAt = "2026-07-03T00:00:00Z";
+    yield* service.invalidate({ reference });
+    yield* read();
+
     // A different PR ends collection after all the synchronous notifications above.
+    yield* service.reportState({ reference, state: "merged" });
     yield* service.reportState({ reference: { ...reference, number: 2 }, state: "open" });
     const events = yield* Stream.runCollect(
       changes.pipe(Stream.takeUntil((event) => event.number === 2, { excludeLast: true })),
@@ -4090,6 +4097,8 @@ it.effect("notifies linked threads when detail changes draft status in either di
     assert.deepStrictEqual(events, [
       { host: "github.com", repository: "acme/web", number: 1 },
       { host: "github.com", repository: "acme/web", number: 1 },
+      { host: "github.com", repository: "acme/web", number: 1 },
+      { host: "github.com", repository: "acme/web", number: 1, observedMerged: true },
       { host: "github.com", repository: "acme/web", number: 1 },
     ]);
   }),

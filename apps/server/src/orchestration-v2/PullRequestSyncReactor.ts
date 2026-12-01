@@ -54,6 +54,7 @@ export const QUIET_SYNC_INTERVAL_MS = 5 * 60 * 1_000;
 const CLOSED_FINAL_AFTER_MS = 24 * 60 * 60 * 1_000;
 // A link whose host read failed waits a sweep, then twice as long after each further failure.
 const FAILED_READ_BACKOFF_MS = 60 * 1_000;
+const MERGE_SUMMARY_RETRIES = 2;
 
 // Where a shell starts a command, past `NAME=value` assignments and wrappers like `timeout 60`.
 // A create command anywhere else, as in `echo "gh pr create"`, is text, not a command that runs.
@@ -443,9 +444,10 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
 
   const lastSyncedAt = new Map<string, number>();
-  const requested = new Set<string>();
+  // Remaining retries for a summary that disagrees with a locally observed merge.
+  const requested = new Map<string, number>();
   // Requests arriving during a host read wait for the next sweep.
-  const pendingRequests = new Set<string>();
+  const pendingRequests = new Map<string, boolean>();
   // PR keys wait in `pendingRequests` for one queued sweep, so a burst of links (an agent
   // linking dozens of pull requests) is read together and shares the summary batches.
   let requestedSweepQueued = false;
@@ -508,8 +510,9 @@ export const make = Effect.gen(function* () {
 
     // A host-level refresh reaches every project, each retaining its own pending retry.
     for (const [key, entries] of groups) {
-      if (!pendingRequests.has(threadPullRequestKeyOf(entries[0]!.link))) continue;
-      requested.add(key);
+      const observedMerged = pendingRequests.get(threadPullRequestKeyOf(entries[0]!.link));
+      if (observedMerged === undefined) continue;
+      requested.set(key, observedMerged ? MERGE_SUMMARY_RETRIES : (requested.get(key) ?? 0));
       // A new request reads at once; a failure after it backs off further, not from the start.
       const failed = failedReads.get(key);
       if (failed !== undefined) failedReads.set(key, { ...failed, retryAtMs: nowMs });
@@ -588,6 +591,15 @@ export const make = Effect.gen(function* () {
       }
     }, Effect.withSpan("PullRequestSyncReactor.syncEntry"));
 
+    const deferRead = (key: string) => {
+      const previous = failedReads.get(key);
+      const backoffMs =
+        previous === undefined
+          ? FAILED_READ_BACKOFF_MS
+          : Math.min(previous.backoffMs * 2, SLOW_SYNC_INTERVAL_MS);
+      failedReads.set(key, { retryAtMs: nowMs + backoffMs, backoffMs });
+    };
+
     const syncGroup = Effect.fnUntraced(function* (key: string, entries: ReadonlyArray<LinkEntry>) {
       const first = entries[0]!;
       const ref = referenceOf(first);
@@ -614,6 +626,12 @@ export const make = Effect.gen(function* () {
         ),
       );
       missing.delete(key);
+      const mergeRetries = requested.get(key) ?? 0;
+      if (mergeRetries > 0 && summary.state !== "merged") {
+        requested.set(key, mergeRetries - 1);
+        deferRead(key);
+        return;
+      }
       const fields = snapshotFieldsOf(summary);
       const needsStack =
         refreshRequested ||
@@ -714,12 +732,7 @@ export const make = Effect.gen(function* () {
           if (retryAt !== undefined) {
             pausedUntil.set(pauseKey, Math.max(retryAt, pausedUntil.get(pauseKey) ?? 0));
           } else {
-            const previous = failedReads.get(key);
-            const backoffMs =
-              previous === undefined
-                ? FAILED_READ_BACKOFF_MS
-                : Math.min(previous.backoffMs * 2, SLOW_SYNC_INTERVAL_MS);
-            failedReads.set(key, { retryAtMs: nowMs + backoffMs, backoffMs });
+            deferRead(key);
           }
           const reason = skipReason(cause);
           const skip = skips.get(reason);
@@ -973,9 +986,13 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const requestSync: PullRequestSyncReactor["Service"]["requestSync"] = (key) =>
+  const requestSync = (key: PullRequestService.PullRequestStateChange) =>
     Effect.suspend(() => {
-      pendingRequests.add(threadPullRequestKeyOf(key));
+      const hostKey = threadPullRequestKeyOf(key);
+      pendingRequests.set(
+        hostKey,
+        key.observedMerged === true || pendingRequests.get(hostKey) === true,
+      );
       if (requestedSweepQueued) return Effect.void;
       requestedSweepQueued = true;
       return worker.enqueue("requested");

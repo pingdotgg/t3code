@@ -168,6 +168,8 @@ const diffCacheEvictions = (entries: Iterable<readonly [string, PullRequestDiffR
 const FILES_VIEWED_CACHE_CAPACITY = 128;
 const VIEWER_CACHE_CAPACITY = 32;
 
+export type PullRequestStateChange = ThreadPullRequestKey & { readonly observedMerged?: true };
+
 export type PullRequestError = PullRequestUnavailableError | PullRequestOperationError;
 
 const routingCredential = Context.Reference<{
@@ -223,7 +225,7 @@ export class PullRequestService extends Context.Service<
       Scope.Scope
     >;
     readonly subscribeStateChanges: Effect.Effect<
-      Stream.Stream<ThreadPullRequestKey>,
+      Stream.Stream<PullRequestStateChange>,
       never,
       Scope.Scope
     >;
@@ -777,7 +779,7 @@ const observeRead = Effect.fnUntraced(function* <A, E, R>(read: Effect.Effect<A,
 
 export const make = Effect.gen(function* () {
   const mergedPullRequests = yield* PubSub.sliding<PullRequestMergeEvent>(64);
-  const stateChanges = yield* PubSub.sliding<ThreadPullRequestKey>(64);
+  const stateChanges = yield* PubSub.sliding<PullRequestStateChange>(64);
   const pullRequestRefreshes = yield* SubscriptionRef.make(0);
   const linkedThreadRefreshes = yield* SubscriptionRef.make(0);
   const registry = yield* PullRequestProviderRegistry.PullRequestProviderRegistry;
@@ -3570,6 +3572,7 @@ export const make = Effect.gen(function* () {
       return (current?.state !== next.state || current?.isDraft !== next.isDraft) &&
         ref.host !== undefined
         ? PubSub.publish(stateChanges, {
+            ...(next.state === "merged" ? { observedMerged: true as const } : {}),
             host: ref.host,
             repository: ref.repository,
             number: ref.number,

@@ -20,7 +20,6 @@ import {
   type PullRequestRef,
   type PullRequestStack,
   type PullRequestSummary,
-  type ThreadPullRequestKey,
   type ThreadPullRequestLink,
   type ThreadPullRequestSnapshot,
 } from "@t3tools/contracts";
@@ -203,7 +202,7 @@ const makeHarness = Effect.fn("makePullRequestSyncHarness")(function* (options: 
   const summaryCalls = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
   const stackCalls = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
   const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
-  const stateChanges = yield* Queue.unbounded<ThreadPullRequestKey>();
+  const stateChanges = yield* Queue.unbounded<PullRequestService.PullRequestStateChange>();
 
   const summary: PullRequestService.PullRequestService["Service"]["summary"] = (
     input,
@@ -1135,6 +1134,61 @@ describe("PullRequestSyncReactor", () => {
         );
       }).pipe(Effect.provide(fixture.layer));
     }),
+  );
+
+  it.effect.each(["merged", "still open", "unverified"] as const)(
+    "refreshes a quiet link after a merge report when the summary is %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const response = yield* Ref.make<Partial<PullRequestSummary>>({});
+        const invalidated = yield* Ref.make<ReadonlyArray<number>>([]);
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([
+            makeThread("agent", { pullRequests: [makeLink(7, { state: "open" })] }),
+          ]),
+          summary: (input) =>
+            Ref.get(response).pipe(Effect.map((fields) => makeSummary(input, fields))),
+          invalidate: ({ reference }) =>
+            Ref.update(invalidated, (numbers) => [...numbers, reference?.number ?? -1]),
+        });
+
+        yield* Effect.gen(function* () {
+          const reactor = yield* startAndSweep(fixture);
+
+          yield* Ref.set(response, { isDraft: true });
+          yield* Queue.offer(fixture.stateChanges, {
+            host: "github.com",
+            repository: "owner/repository",
+            number: 7,
+            ...(outcome === "unverified" ? {} : { observedMerged: true }),
+          });
+          yield* Queue.take(fixture.snapshotReads);
+          yield* reactor.drain;
+
+          assert.deepStrictEqual(yield* Ref.get(invalidated), [7]);
+          if (outcome !== "unverified") {
+            assert.deepStrictEqual(yield* Ref.get(fixture.syncCommands), []);
+            if (outcome === "merged") {
+              yield* Ref.set(response, { state: "merged", mergedAt: NOW });
+              yield* sweepAgain(fixture, reactor);
+              assert.deepStrictEqual(yield* Ref.get(invalidated), [7, 7]);
+            } else {
+              yield* sweepFor(fixture, reactor, 2);
+              assert.deepStrictEqual(yield* Ref.get(invalidated), [7, 7]);
+              assert.deepStrictEqual(yield* Ref.get(fixture.syncCommands), []);
+              yield* sweepAgain(fixture, reactor);
+              assert.deepStrictEqual(yield* Ref.get(invalidated), [7, 7, 7]);
+            }
+          }
+          const snapshots = (yield* Ref.get(fixture.syncCommands)).map(({ snapshot }) => snapshot);
+          assert.deepStrictEqual(
+            snapshots.map(({ state }) => state),
+            [outcome === "merged" ? "merged" : "open"],
+          );
+          if (outcome !== "merged") assert.isTrue(snapshots[0]?.isDraft);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
   );
 
   it.effect.each([true, false])(
