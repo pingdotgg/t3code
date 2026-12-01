@@ -329,6 +329,17 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
           }),
       ),
     );
+  // The provider's model catalog arrives with its background probe; on a slow machine
+  // the first seed can beat it, so retry only the not-yet-advertised refusal.
+  const startThread = (args: ReadonlyArray<string>, allowExit?: ReadonlyArray<number>) =>
+    cli(["thread", "start", ...args], allowExit).pipe(
+      Effect.retry({
+        while: (error) => error.message.includes("not advertised"),
+        schedule: Schedule.spaced(Duration.seconds(2)).pipe(
+          Schedule.upTo({ duration: Duration.seconds(120) }),
+        ),
+      }),
+    );
   yield* cli(["project", "add", project]);
   const thread = Effect.fn("clientMetrics.seedThread")(function* (
     title: string,
@@ -336,12 +347,8 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
     turns: number,
   ) {
     // Exit 2: the turn waits on an approval, which the approval case wants.
-    // The provider's model catalog arrives with its background probe; on a slow machine
-    // the first seed can beat it, so retry only the not-yet-advertised refusal.
-    const startOnce = cli(
+    const started = yield* startThread(
       [
-        "thread",
-        "start",
         project,
         "Start",
         "--title",
@@ -354,14 +361,6 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
         "--json",
       ],
       [0, 2],
-    );
-    const started = yield* startOnce.pipe(
-      Effect.retry({
-        while: (error) => error._tag === "MetricsError" && error.message.includes("not advertised"),
-        schedule: Schedule.spaced(Duration.seconds(2)).pipe(
-          Schedule.upTo({ duration: Duration.seconds(120) }),
-        ),
-      }),
     );
     const threadId = yield* threadIdOf(started.stdout);
     for (let turn = 1; turn < turns; turn++) {
@@ -389,9 +388,7 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
     { concurrency: 4 },
   );
   // Its one turn streams for many minutes, so it is still working while every case is measured.
-  const workingStart = cli([
-    "thread",
-    "start",
+  const working = yield* startThread([
     project,
     "Start",
     "--title",
@@ -401,16 +398,7 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
     "--model",
     "bench-stream",
     "--json",
-  ]);
-  const working = yield* workingStart.pipe(
-    Effect.retry({
-      while: (error) => error._tag === "MetricsError" && error.message.includes("not advertised"),
-      schedule: Schedule.spaced(Duration.seconds(2)).pipe(
-        Schedule.upTo({ duration: Duration.seconds(120) }),
-      ),
-    }),
-    Effect.flatMap(({ stdout }) => threadIdOf(stdout)),
-  );
+  ]).pipe(Effect.flatMap(({ stdout }) => threadIdOf(stdout)));
   const threads = Object.fromEntries([...ids, ["working", working]]) as Record<ThreadName, string>;
   // Its output carries a pairing token, so errors name only its exit and length.
   const pair = yield* cli(["pair", "--label", "client-metrics"]).pipe(
