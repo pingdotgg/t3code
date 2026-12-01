@@ -623,6 +623,7 @@ const make = Effect.gen(function* () {
     };
 
     // A symlinked file (dotfiles) changes in its target's directory, which the watch below never sees.
+    // Re-resolve whenever the link itself is replaced so a retargeted link is followed.
     const resolveLinkTarget = resolveSymlinkTarget(keybindingsConfigPath).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
@@ -644,6 +645,7 @@ const make = Effect.gen(function* () {
                 watchFileChanges(linkTargetPath, registered).pipe(
                   Stream.ignoreCause({ log: true }),
                 ),
+                // Startup reloads once ready. Later watches trigger their own reload.
                 Stream.fromEffect(
                   Deferred.await(registered).pipe(
                     Effect.andThen(Deferred.succeed(linkTargetReady, undefined)),
