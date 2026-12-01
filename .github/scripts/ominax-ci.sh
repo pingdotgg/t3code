@@ -35,7 +35,11 @@ s/^( *)runs-on: ubuntu-24.04$/\1runs-on: ominax-linux-x64/
 s/^( *)runs-on: blacksmith-[0-9]+vcpu-macos-[0-9]+$/\1runs-on: macos-26/
 /^  mobile_native_static_analysis:$/,/^  [a-z_]+:$/s/^    if: .*$/    if: false/
 s/mobile_native_static_analysis: \["mobile_native"\]/mobile_native_static_analysis: []/
+# Test and Test Web shards take 6-10 min on the KVM VMs, so their 10 min limit cancelled green runs
+# under memory pressure (REL-94); they get the 20 min Test Server has.
+/^  test:$/,/^  [a-z_]+:$/s/^    timeout-minutes: 10$/    timeout-minutes: 20/
 /^  test_web:$/,/^  [a-z_]+:$/{
+  s/^    timeout-minutes: 10$/    timeout-minutes: 20/
   s/^(        shard: )\[1, 2\]$/\1[1, 2, 3, 4]/
   s/^(        run: vp run --filter @t3tools\/web test --shard .+\}\})$/\1 --testTimeout=30000/
 }
@@ -166,6 +170,7 @@ count() { grep -c "$1" <<<"$generated" || true; }
 [[ $(count '^        shard: \[1, 2, 3, 4\]$') -eq 1 ]] || fail "Test Web shards not widened to four"
 [[ $(count '^        run: vp run --filter @t3tools/web test --shard .* --testTimeout=30000$') -eq 1 ]] ||
   fail "Test Web timeout flag not applied"
+[[ $(count '^    timeout-minutes: 20$') -eq 3 ]] || fail "Test and Test Web job timeouts not raised to 20"
 [[ $(count '^      - name: Run the scripted learner$') -eq 1 ]] ||
   fail "scripted learner step not appended to Build"
 [[ $(count "test_web != 'false' || needs.changes.outputs.test_server != 'false'") -eq 5 ]] ||
