@@ -336,7 +336,9 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
     turns: number,
   ) {
     // Exit 2: the turn waits on an approval, which the approval case wants.
-    const started = yield* cli(
+    // The provider's model catalog arrives with its background probe; on a slow machine
+    // the first seed can beat it, so retry only the not-yet-advertised refusal.
+    const startOnce = cli(
       [
         "thread",
         "start",
@@ -352,6 +354,14 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
         "--json",
       ],
       [0, 2],
+    );
+    const started = yield* startOnce.pipe(
+      Effect.retry({
+        while: (error) => error._tag === "MetricsError" && error.message.includes("not advertised"),
+        schedule: Schedule.spaced(Duration.seconds(2)).pipe(
+          Schedule.upTo({ duration: Duration.seconds(120) }),
+        ),
+      }),
     );
     const threadId = yield* threadIdOf(started.stdout);
     for (let turn = 1; turn < turns; turn++) {
@@ -379,7 +389,7 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
     { concurrency: 4 },
   );
   // Its one turn streams for many minutes, so it is still working while every case is measured.
-  const working = yield* cli([
+  const workingStart = cli([
     "thread",
     "start",
     project,
@@ -391,7 +401,16 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
     "--model",
     "bench-stream",
     "--json",
-  ]).pipe(Effect.flatMap(({ stdout }) => threadIdOf(stdout)));
+  ]);
+  const working = yield* workingStart.pipe(
+    Effect.retry({
+      while: (error) => error._tag === "MetricsError" && error.message.includes("not advertised"),
+      schedule: Schedule.spaced(Duration.seconds(2)).pipe(
+        Schedule.upTo({ duration: Duration.seconds(120) }),
+      ),
+    }),
+    Effect.flatMap(({ stdout }) => threadIdOf(stdout)),
+  );
   const threads = Object.fromEntries([...ids, ["working", working]]) as Record<ThreadName, string>;
   // Its output carries a pairing token, so errors name only its exit and length.
   const pair = yield* cli(["pair", "--label", "client-metrics"]).pipe(
