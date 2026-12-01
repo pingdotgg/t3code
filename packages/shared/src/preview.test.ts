@@ -118,6 +118,12 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("user@host.com/a b")).toBe(
       "https://duckduckgo.com/?q=user%40host.com%2Fa%20b",
     );
+    expect(resolveAddressBarInput("16:9/4:3 aspect ratio")).toBe(
+      "https://duckduckgo.com/?q=16%3A9%2F4%3A3%20aspect%20ratio",
+    );
+    expect(resolveAddressBarInput("john:3/16 verse")).toBe(
+      "https://duckduckgo.com/?q=john%3A3%2F16%20verse",
+    );
     expect(resolveAddressBarInput("C:/Program Files")).toBe(
       "https://duckduckgo.com/?q=C%3A%2FProgram%20Files",
     );
