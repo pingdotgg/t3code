@@ -89,7 +89,7 @@ const holdSetConfigOptionUntilLoadReply =
   process.env.T3_ACP_HOLD_SET_CONFIG_OPTION_UNTIL_LOAD_REPLY === "1";
 const loadReplyDelayMs = Number(process.env.T3_ACP_LOAD_REPLY_DELAY_MS ?? "0");
 const loadNeverReplies = process.env.T3_ACP_LOAD_NEVER_REPLIES === "1";
-// Devin never answers `session/new` when it indexes a huge workspace, and then ignores SIGTERM.
+// An agent busy indexing a huge workspace may never answer `session/new` and ignore SIGTERM.
 const newSessionNeverReplies = process.env.T3_ACP_NEW_SESSION_NEVER_REPLIES === "1";
 const ignoreSigterm = process.env.T3_ACP_IGNORE_SIGTERM === "1";
 if (process.env.T3_ACP_PID_PATH !== undefined) {

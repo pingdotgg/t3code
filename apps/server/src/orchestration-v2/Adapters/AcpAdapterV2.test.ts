@@ -8839,8 +8839,8 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  // Devin never answered session/new for a workspace rooted at the home directory, and ignored
-  // the SIGTERM sent when its failed session closed. The process outlived the session for hours.
+  // An agent that never answered session/new also ignored the SIGTERM sent when its failed
+  // session closed, and outlived the session for hours.
   it.effect("kills an agent that ignores SIGTERM after session/new times out", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
