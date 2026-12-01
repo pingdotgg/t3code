@@ -9,8 +9,6 @@ import {
   type PullRequestDetail,
   PullRequestListCursors,
   type PullRequestRef,
-  type PullRequestReviewCommentDraft,
-  type PullRequestReviewPosition,
   type PullRequestCheck,
   type PullRequestReviewThread,
   type OrchestrationProjectShell,
@@ -42,7 +40,6 @@ import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchS
 import { resolveTarget, type ResolvedTarget } from "../../../pullRequest/pullRequestTarget.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
-import { reviewPositionsInPatch } from "../../../pullRequest/pullRequestReviewPosition.ts";
 import {
   ownPullRequestRepositories,
   pullRequestSyncKey,
@@ -73,7 +70,6 @@ import {
   PullRequestNothingToDoError,
   type PullRequestReadSection,
   type ReadPullRequestResult,
-  type ReviewLineComment,
   type ThreadPullRequestInput,
   PullRequestLinkFailedError,
   PullRequestUnlinkFailedError,
@@ -142,17 +138,6 @@ const listCursors = {
 /** Keeps one conversation page near the size of a capped CI log. */
 const CONVERSATION_PAGE_CHARS = 32_000;
 const THREAD_COMMENT_PAGES = 4;
-/** A host that checks lines itself reads only each line and its side, not how the diff changed it. */
-function lineCheckedDraft(comment: ReviewLineComment): PullRequestReviewCommentDraft {
-  const at = (line: ReviewLineComment["line"]): PullRequestReviewPosition =>
-    comment.side === "old" ? { kind: "deleted", oldLine: line } : { kind: "added", newLine: line };
-  return {
-    path: comment.path,
-    position: at(comment.line),
-    ...(comment.startLine === undefined ? {} : { startPosition: at(comment.startLine) }),
-    body: comment.body,
-  };
-}
 
 function conversationPage(
   activity: PullRequestActivity,
@@ -722,61 +707,6 @@ const make = Effect.gen(function* () {
           : Effect.succeed({ id: match.id, kind: match.kind });
       }),
     );
-
-  /**
-   * Places each comment by the PR's diff, which says whether its line was added, removed, or
-   * kept. Reads pages until every comment is placed or the diff ends; `missing` names a line it
-   * never showed.
-   */
-  const placeComments = Effect.fn("PullRequestsToolkit.placeComments")(function* (
-    ref: PullRequestRef,
-    comments: ReadonlyArray<ReviewLineComment>,
-  ) {
-    const placed = new Map<ReviewLineComment, PullRequestReviewCommentDraft>();
-    // Comments whose end line some page showed, so a failure names the line that is missing.
-    const lineShown = new Set<ReviewLineComment>();
-    const unplaced = () => comments.filter((comment) => !placed.has(comment));
-    let cursor: string | undefined;
-    while (unplaced().length > 0) {
-      const diff = yield* pullRequests
-        .diff({ ...ref, ...(cursor === undefined ? {} : { cursor }) })
-        .pipe(Effect.mapError(forgeFailure));
-      const pending = unplaced();
-      const locate = reviewPositionsInPatch(diff.patch, pending);
-      for (const comment of pending) {
-        const side = comment.side ?? "new";
-        const end = locate(comment.path, comment.line, side);
-        const start =
-          comment.startLine === undefined
-            ? undefined
-            : locate(comment.path, comment.startLine, side);
-        if (end !== null) lineShown.add(comment);
-        if (end === null || start === null) continue;
-        placed.set(comment, {
-          path: comment.path,
-          ...(end.oldPath === undefined ? {} : { oldPath: end.oldPath }),
-          position: end.position,
-          ...(start === undefined ? {} : { startPosition: start.position }),
-          body: comment.body,
-        });
-      }
-      if (diff.nextCursor === null || diff.nextCursor === cursor) break;
-      cursor = diff.nextCursor;
-    }
-    const unplacedComment = unplaced()[0];
-    if (unplacedComment === undefined) {
-      return { drafts: comments.map((comment) => placed.get(comment)!), missing: undefined };
-    }
-    const { path, side = "new", startLine, line } = unplacedComment;
-    const missingLine =
-      startLine !== undefined && lineShown.has(unplacedComment) ? startLine : line;
-    return {
-      drafts: undefined,
-      missing: new PullRequestForgeError({
-        detail: `${path} line ${missingLine} (${side} side) is not in this PR's diff. Comment on a changed line or one shown around it.`,
-      }),
-    };
-  });
 
   /** The thread's checkout, its project, and the PR the input names (default: the branch's). */
   const locate = Effect.fn("PullRequestsToolkit.locate")(function* (input: ThreadPullRequestInput) {
@@ -1674,37 +1604,17 @@ const make = Effect.gen(function* () {
           });
         }
         const { target, ref } = yield* locate(input);
-        const lineComments = input.comments ?? [];
-        // The diff takes a request per page, so skip it when the host checks lines itself.
-        const hostChecksLines =
-          lineComments.length > 0 && (yield* pullRequests.checksReviewLines(ref));
-        const placed = hostChecksLines ? undefined : yield* placeComments(ref, lineComments);
-        if (placed?.missing !== undefined) return yield* placed.missing;
-        const comments = placed?.drafts ?? lineComments.map(lineCheckedDraft);
         yield* pullRequests
-          .submitReview({
+          .submitLineReview({
             ...ref,
             verdict: input.verdict,
             body: input.body ?? "",
-            comments,
+            comments: input.comments ?? [],
             ...(input.expectedHeadSha === undefined
               ? {}
               : { expectedHeadSha: input.expectedHeadSha }),
           })
-          .pipe(
-            Effect.mapError(forgeFailure),
-            // The host's refusal may not say which line it rejected, so the diff names it.
-            Effect.catch((error) =>
-              hostChecksLines
-                ? placeComments(ref, lineComments).pipe(
-                    Effect.option,
-                    Effect.flatMap((placed) =>
-                      Effect.fail(Option.getOrUndefined(placed)?.missing ?? error),
-                    ),
-                  )
-                : Effect.fail(error),
-            ),
-          );
+          .pipe(Effect.mapError(forgeFailure));
         return identityOf(target);
       }),
     ),
