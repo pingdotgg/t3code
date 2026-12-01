@@ -65,6 +65,7 @@ import { KinAvatar } from "./components/KinAvatar";
 import { KinAgentSections } from "./KinAgentSections";
 import { KinAgentReachSection } from "./KinReachSections";
 import { kinClient } from "./state/kinClient";
+import { kinWaiting } from "./state/kinWaiting";
 import { useKinWorkingAgents } from "./state/useKinInbox";
 import { useKinWorkDirectory } from "./state/useKinWork";
 import { kinRetiredWhenNow, useKinAgentRetire } from "./state/useKinAgentRetire";
@@ -406,6 +407,7 @@ function KinLeadClearChat(props: {
                   void runClear({ environmentId, input: { chatId: chat.chatId } }).then(
                     (result) => {
                       if (!AsyncResult.isSuccess(result)) return;
+                      void kinWaiting.clearChat(environmentId, chat.chatId);
                       const kept = kinClearChatKept(result.value.keptFiles);
                       if (kept !== null) Dialog.alert(KIN_CLEAR_CHAT_DONE, kept);
                       navigation.goBack();

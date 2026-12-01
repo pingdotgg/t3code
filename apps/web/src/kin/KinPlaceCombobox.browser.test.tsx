@@ -3,8 +3,10 @@ import {
   KinListId,
   KinOrgId,
   KinPersonId,
+  KinRecordId,
   KinRecordKey,
   type KinListDefinition,
+  type KinRecord,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -78,11 +80,15 @@ vi.mock(import("./useKinMoney"), async (importOriginal) => {
     useKinListContext: (() => ({ names: names(), refs: new Map(), now: new Date(0) })) as never,
     useKinListEntries: ((_target: unknown, _list: unknown, initial: KinListFilter) => {
       const [filter, setFilter] = useState(initial);
+      const records =
+        filter.noParty || (filter.party !== null && filter.party.key !== job.party.key)
+          ? []
+          : [job];
       return {
         state: {
           filter,
-          records: [],
-          total: 0,
+          records,
+          total: records.length,
           more: false,
           seq: 1,
           loading: false,
@@ -143,6 +149,35 @@ const jobs = {
   open: 0,
 } as unknown as KinListDefinition;
 
+const job = {
+  orgId: target.orgId,
+  recordId: KinRecordId.make("job-1"),
+  key: KinRecordKey.make("JOB-1"),
+  title: "Review the appointment reminders",
+  list: jobs.list,
+  party: {
+    recordId: KinRecordId.make("client-1"),
+    key: KinRecordKey.make("C-1"),
+    title: "Orbit Dental",
+  },
+  owner: { _tag: "person", personId: rhea },
+  state: "open",
+  waitingOn: null,
+  category: null,
+  side: "ours",
+  dueAt: null,
+  dueAllDay: false,
+  late: false,
+  confirmed: true,
+  sensitive: false,
+  working: false,
+  pullRequest: null,
+  rev: 1,
+  createdAt: "2026-11-01T09:00:00.000Z",
+  updatedAt: "2026-11-01T09:00:00.000Z",
+  closedAt: null,
+} satisfies KinRecord;
+
 function setup() {
   host.searched = [];
   host.filters = [];
@@ -171,7 +206,7 @@ describe("A picker past the first page", () => {
     );
     const client = page.getByRole("combobox", { name: "Client" });
     await userEvent.click(client);
-    await userEvent.keyboard("zephyr");
+    await userEvent.fill(client, "zephyr");
     await userEvent.click(page.getByRole("option", { name: "Zephyr Kitchens" }));
     expect(host.searched).toEqual(["zephyr"]);
     await expect.element(client).toHaveValue("Zephyr Kitchens");
@@ -196,9 +231,10 @@ describe("A picker past the first page", () => {
     );
     const client = page.getByRole("combobox", { name: "Client" });
     await userEvent.click(client);
-    await userEvent.keyboard("zephyr");
+    await userEvent.fill(client, "zephyr");
     await userEvent.click(page.getByRole("option", { name: "Zephyr Kitchens" }));
     await expect.element(client).toHaveValue("Zephyr Kitchens");
+    expect(host.searched).toEqual(["zephyr"]);
     expect(host.filters.at(-1)).toMatchObject({
       party: { key: "C-120", title: "Zephyr Kitchens" },
       noParty: false,
@@ -229,7 +265,7 @@ describe("A picker past the first page", () => {
     );
     const project = page.getByRole("combobox", { name: "Project" });
     await userEvent.click(project);
-    await userEvent.keyboard("zephyr");
+    await userEvent.fill(project, "zephyr");
     await userEvent.click(page.getByRole("option", { name: "Zephyr kitchen audit" }));
     expect(host.searched).toEqual(["zephyr"]);
     await expect.element(project).toHaveValue("Zephyr kitchen audit");

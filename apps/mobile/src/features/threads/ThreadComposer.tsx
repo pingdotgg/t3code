@@ -217,6 +217,10 @@ export function SendActionButton(props: {
   readonly presentation: ComposerSendPresentation;
   readonly disabled: boolean;
   readonly onSend: (followUp?: ActiveTurnComposerAction) => void;
+  /** Menu words for a caller whose actions mean something else, such as a Kin chat's. */
+  readonly choiceLabels?: Partial<
+    Record<ActiveTurnComposerAction, { readonly title: string; readonly subtitle: string }>
+  >;
 }) {
   const { presentation } = props;
   const gt = useGT();
@@ -243,8 +247,8 @@ export function SendActionButton(props: {
       shouldOpenOnLongPress
       actions={actions.map((action) => ({
         id: action,
-        title: m(FOLLOW_UP_ACTION_LABEL[action]),
-        subtitle: m(FOLLOW_UP_ACTION_SUBTITLE[action]),
+        title: props.choiceLabels?.[action]?.title ?? m(FOLLOW_UP_ACTION_LABEL[action]),
+        subtitle: props.choiceLabels?.[action]?.subtitle ?? m(FOLLOW_UP_ACTION_SUBTITLE[action]),
         state: action === presentation.action ? ("on" as const) : ("off" as const),
       }))}
       onPressAction={({ nativeEvent }) =>

@@ -61,6 +61,7 @@ import { KinBillFixScreen, KinExpenseNewScreen, KinInvoiceNewScreen } from "./Ki
 import { KinBillsAddScreen, KinBillsScreen } from "./KinBills";
 import { KinJoinScreen } from "./KinJoinScreen";
 import { KinBudgetScreen } from "./KinMoneyAnswers";
+import { KinMoneyPageScreen } from "./KinMoneyPages";
 import { KinTeamScreen } from "./KinTeamScreen";
 import { KinDevicesScreen } from "./KinDevicesScreen";
 import { KinProfileEditScreen, KinProfileScreen } from "./KinProfileScreen";
@@ -133,6 +134,11 @@ export const KIN_SCREENS = {
     screen: KinListScreen,
     linking: "kin/:environmentId/:orgId/lists/:list",
     options: pageRoute({ title: "List" }),
+  }),
+  // In the bank, the month, the next 30 days, To look at and set-up: Money's home opens each.
+  KinMoneyPage: createNativeStackScreen({
+    screen: KinMoneyPageScreen,
+    options: pageRoute({ title: "Money" }),
   }),
   KinDates: createNativeStackScreen({
     screen: KinDatesScreen,

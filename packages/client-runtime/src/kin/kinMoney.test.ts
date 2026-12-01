@@ -3,7 +3,6 @@ import {
   KinListId,
   KinOrgId,
   KinRecordId,
-  type KinCash,
   type KinListDefinition,
   type KinMoneySummary,
 } from "@t3tools/contracts";
@@ -31,7 +30,6 @@ import { kinDatesMonth, kinMonthWindow, kinReadDates, kinZonedDayStart } from ".
 import { KIN_LIST_DEFAULT_FILTER, kinListFilterParam, kinListQuery } from "./kinLists.ts";
 import {
   KIN_MONEY_BLOCKS,
-  kinCashEmpty,
   kinListSettingsOnPhone,
   kinMoneyAgent,
   kinMoneyHeadline,
@@ -327,35 +325,8 @@ describe("the Money summary", () => {
     expect(kinMoneyAgent(leads.slice(0, 2))?.name).toBe("Chief of staff");
   });
 
-  it("puts bills to pay and this month right after who owes us, and an empty bank in one line", () => {
-    expect(KIN_MONEY_BLOCKS.slice(0, 4)).toEqual(["owed", "toPay", "month", "suggested"]);
-    const cash: KinCash = {
-      asOf: "2026-11-12T06:00:00.000Z",
-      today: "2026-11-12",
-      timeZone: "Asia/Kolkata",
-      known: false,
-      accounts: [],
-      notOfRecord: [],
-      byCurrency: [],
-    };
-    expect(kinCashEmpty(cash)).toBe(true);
-    expect(kinCashEmpty({ ...cash, bankKnown: { through: null } })).toBe(true);
-    // Anything Kin knows of the bank keeps the whole block.
-    expect(kinCashEmpty({ ...cash, bankKnown: { through: "2026-10-31" } })).toBe(false);
-    expect(
-      kinCashEmpty({
-        ...cash,
-        notOfRecord: [
-          {
-            label: "Invented current account",
-            kind: "account",
-            balance: { minor: 100, currency: "INR" },
-            on: "2026-10-31",
-            standing: "not yet confirmed",
-          },
-        ],
-      }),
-    ).toBe(false);
+  it("opens on the bank and its lines before what is owed", () => {
+    expect(KIN_MONEY_BLOCKS.slice(0, 3)).toEqual(["bank", "recent", "owed"]);
   });
 
   it("keeps the settings of Kin's own money lists for the computer", () => {
