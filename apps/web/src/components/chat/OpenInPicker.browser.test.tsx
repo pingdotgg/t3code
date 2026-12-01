@@ -15,7 +15,17 @@ const state = vi.hoisted(() => ({
   openUrl: vi.fn(),
   setPreferred: vi.fn(),
   markHintSeen: vi.fn(),
+  fileManager: null as string | null,
+  launchExternalApp: vi.fn(),
   listeners: new Set<() => void>(),
+}));
+
+vi.mock(import("../../externalFileApps"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useExternalFileApps: () => ({
+    apps: { fileManager: state.fileManager, byExtension: {} },
+    open: state.launchExternalApp,
+  }),
 }));
 
 vi.mock(import("../../state/session"), async (importOriginal) => {
@@ -84,6 +94,8 @@ async function setup() {
   state.openUrl.mockReset().mockResolvedValue(true);
   state.setPreferred.mockReset();
   state.markHintSeen.mockReset();
+  state.fileManager = null;
+  state.launchExternalApp.mockReset().mockResolvedValue("unconfigured");
   state.listeners.clear();
   window.localStorage.clear();
 
@@ -191,6 +203,23 @@ describe("host editor access", () => {
 });
 
 describe("file manager", () => {
+  it("uses a configured manager even when no system manager is detected", async () => {
+    await using fixture = await setup();
+    const { renderPicker, primaryButton, click } = fixture;
+    state.allowed.add(selected);
+    state.fileManager = "/usr/bin/dolphin";
+    state.launchExternalApp.mockResolvedValue("failed");
+    await renderPicker([]);
+
+    expect(primaryButton().disabled).toBe(false);
+    await click(primaryButton());
+    expect(state.launchExternalApp).toHaveBeenCalledWith({
+      path: "/work/project",
+      action: "reveal",
+    });
+    expect(state.run).not.toHaveBeenCalled();
+  });
+
   it("waits for the path's type, then shows a file in its folder", async () => {
     await using fixture = await setup();
     const { renderPicker, primaryButton, click, pressOpenFavorite } = fixture;

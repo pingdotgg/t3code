@@ -1,5 +1,5 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { EMPTY_EXTERNAL_FILE_APPS, normalizeExternalFileAppExtension } from "@t3tools/contracts";
+import { normalizeExternalFileAppExtension } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT } from "gt-react";
 import { useState, useTransition } from "react";
@@ -18,8 +18,26 @@ export function ExternalFileAppsSettings() {
   const [pending, startTransition] = useTransition();
   if (!bridge?.configureExternalFileApp) return null;
 
-  const { fileManager, byExtension } =
-    AsyncResult.getOrElse(settings, () => null) ?? EMPTY_EXTERNAL_FILE_APPS;
+  if (!AsyncResult.isSuccess(settings)) {
+    return (
+      <SettingsSection id="external-file-apps" title={gt("External file apps")}>
+        {AsyncResult.isFailure(settings) ? (
+          <SettingsRow
+            title={gt("Could not load external file app settings")}
+            control={
+              <Button variant="outline" size="sm" disabled={settings.waiting} onClick={refresh}>
+                {gt("Retry")}
+              </Button>
+            }
+          />
+        ) : (
+          <SettingsRow title={gt("Loading…")} />
+        )}
+      </SettingsSection>
+    );
+  }
+  if (!settings.value) return null;
+  const { fileManager, byExtension } = settings.value;
   const normalizedExtension = normalizeExternalFileAppExtension(extension);
   const configure = (key: string | null, reset = false, clearInput = false) => {
     startTransition(async () => {

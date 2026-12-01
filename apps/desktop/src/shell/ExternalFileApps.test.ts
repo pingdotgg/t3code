@@ -1,11 +1,45 @@
-import { describe, expect, it } from "vite-plus/test";
+import * as NodeEvents from "node:events";
+import { describe, expect, it, vi } from "vite-plus/test";
 import {
   externalFileAppExtensionForPath,
   normalizeExternalFileAppExtension,
 } from "@t3tools/contracts";
-import { isExternalFileAppPath, resolveExternalFileAppLaunch } from "./ExternalFileApps.ts";
+import {
+  isExternalFileAppPath,
+  launchExternalFileApp,
+  resolveExternalFileAppLaunch,
+} from "./ExternalFileApps.ts";
+
+const spawn = vi.hoisted(() => vi.fn());
+vi.mock("node:child_process", () => ({ spawn }));
+vi.mock("node:fs/promises", () => ({
+  stat: async () => ({ isFile: () => true, isDirectory: () => false }),
+}));
 
 describe("ExternalFileApps", () => {
+  it.each([
+    [0, "opened"],
+    [1, "failed"],
+    [null, "failed"],
+  ] as const)("uses the macOS launcher's exit status %s", async (status, expected) => {
+    spawn.mockImplementationOnce(() => {
+      const child = new NodeEvents.EventEmitter();
+      queueMicrotask(() => {
+        child.emit("spawn");
+        child.emit("exit", status);
+      });
+      return child;
+    });
+
+    await expect(
+      launchExternalFileApp(
+        "darwin",
+        { fileManager: null, byExtension: { ".pdf": "/Applications/Preview.app" } },
+        { path: "/Users/me/spec.pdf", action: "open" },
+      ),
+    ).resolves.toBe(expected);
+  });
+
   it("normalizes and extracts file extensions", () => {
     expect(normalizeExternalFileAppExtension("pdf")).toBe(".pdf");
     expect(normalizeExternalFileAppExtension(" .PDF ")).toBe(".pdf");

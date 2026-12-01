@@ -124,10 +124,16 @@ export const OpenInPicker = memo(function OpenInPicker({
   const [remoteHintSeen, markRemoteHintSeen] = useRemoteOpenHint();
   const environmentLabel = useEnvironment(environmentId)?.label ?? null;
   // Remote editors run on the viewing machine; only desktop can probe that PATH.
-  const effectiveEditors = remote.mode === "local-exec" ? availableEditors : remoteCapableEditors;
+  const localEditors: readonly EditorId[] =
+    customFileManager && !availableEditors.includes("file-manager")
+      ? [...availableEditors, "file-manager"]
+      : availableEditors;
+  const effectiveEditors = remote.mode === "local-exec" ? localEditors : remoteCapableEditors;
   const [preferredEditor, setPreferredEditor] = usePreferredEditor(effectiveEditors);
   const isEditorUnavailable = (editor: EditorId | null) =>
-    editor === "file-manager" && fileManagerAction === "unavailable";
+    editor === "file-manager" &&
+    fileManagerAction === "unavailable" &&
+    !(customFileManager && openInCwdIsFile);
 
   const openInEditor = async (editorId: EditorId | null): Promise<boolean> => {
     if (!openInCwd) return false;
@@ -161,6 +167,7 @@ export const OpenInPicker = memo(function OpenInPicker({
         toastManager.add({ type: "error", title: gt("Unable to reveal file") });
         return false;
       }
+      if (!availableEditors.includes(editor) || fileManagerAction === "unavailable") return false;
     }
     const result = openInEditorMutation({
       environmentId,

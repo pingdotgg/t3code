@@ -73,12 +73,16 @@ export async function launchExternalFileApp(
     if (launch === undefined) return "failed";
     return await new Promise<ExternalFileAppResult>((resolve) => {
       const child = NodeChildProcess.spawn(launch.executable, launch.args, {
-        detached: true,
+        detached: platform !== "darwin",
         shell: false,
         stdio: "ignore",
         windowsHide: true,
       });
       child.once("error", () => resolve("failed"));
+      if (platform === "darwin") {
+        child.once("exit", (code) => resolve(code === 0 ? "opened" : "failed"));
+        return;
+      }
       child.once("spawn", () => {
         child.unref();
         resolve("opened");
