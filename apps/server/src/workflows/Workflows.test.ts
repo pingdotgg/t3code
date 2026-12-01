@@ -4463,7 +4463,7 @@ it.effect("a workflow's stages are kept on each step it starts and on the run", 
 it.effect("resuming a staged build keeps its parallel approval visible after the retry", () =>
   Effect.gen(function* () {
     const { boot } = yield* harness();
-    const failFirst = yield* Deferred.make<void>();
+    const startBuild = yield* Deferred.make<void>();
     const attempts = yield* Ref.make(0);
     const definition = workflow(
       "build-and-approve",
@@ -4474,15 +4474,17 @@ it.effect("resuming a staged build keeps its parallel approval visible after the
             stage("Review", ask("approve", { title: "Ship?", choices: ["Yes"] })),
             stage(
               "Build",
-              step(
-                "build",
-                { returns: Schema.Void, ...once },
-                Effect.gen(function* () {
-                  if ((yield* Ref.getAndUpdate(attempts, (count) => count + 1)) === 0) {
-                    yield* Deferred.await(failFirst);
-                    return yield* Effect.fail("build failed");
-                  }
-                }),
+              Effect.andThen(
+                Deferred.await(startBuild),
+                step(
+                  "build",
+                  { returns: Schema.Void, ...once },
+                  Effect.gen(function* () {
+                    if ((yield* Ref.getAndUpdate(attempts, (count) => count + 1)) === 0) {
+                      return yield* Effect.fail("build failed");
+                    }
+                  }),
+                ),
               ),
             ),
           ],
@@ -4498,7 +4500,7 @@ it.effect("resuming a staged build keeps its parallel approval visible after the
           { idempotencyKey: "build" },
         );
         yield* workflows.waitFor(runId, (run) => run.detail === "approve");
-        yield* Deferred.succeed(failFirst, undefined);
+        yield* Deferred.succeed(startBuild, undefined);
         assert.equal((yield* workflows.waitFor(runId, status("paused"))).stage, "Build");
         yield* workflows.resume(runId);
         const resumed = yield* workflows.waitFor(runId, (run) => run.pauses === 0);
@@ -4510,6 +4512,63 @@ it.effect("resuming a staged build keeps its parallel approval visible after the
         );
         yield* workflows.answer(runId, "approve", { choice: "Yes" });
         assert.equal((yield* workflows.waitFor(runId, status("completed"))).stage, "Build");
+      }),
+      [definition],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("an unstaged run resumes as running while its parallel sleep is still pending", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    const startBuild = yield* Deferred.make<void>();
+    const retryStarted = yield* Deferred.make<void>();
+    const finishRetry = yield* Deferred.make<void>();
+    const attempted = yield* Ref.make(false);
+    const definition = workflow("build-and-sleep", { version: 1, payload: Schema.Struct({}) }, () =>
+      Effect.all(
+        [
+          sleep("rest", "1 minute"),
+          Effect.andThen(
+            Deferred.await(startBuild),
+            step(
+              "build",
+              { returns: Schema.Void, ...once },
+              Effect.gen(function* () {
+                if (!(yield* Ref.getAndSet(attempted, true)))
+                  return yield* Effect.fail("build failed");
+                yield* Deferred.succeed(retryStarted, undefined);
+                yield* Deferred.await(finishRetry);
+              }),
+            ),
+          ),
+        ],
+        { concurrency: 2, discard: true },
+      ),
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start(
+          "build-and-sleep",
+          {},
+          { idempotencyKey: "build" },
+        );
+        yield* workflows.waitFor(runId, (run) => run.detail === "sleep rest");
+        yield* Deferred.succeed(startBuild, undefined);
+        yield* workflows.waitFor(runId, status("paused"));
+        yield* workflows.resume(runId);
+        yield* Deferred.await(retryStarted);
+        const { run, steps } = yield* workflows.get(runId);
+        assert.include(run, { status: "running", detail: null });
+        assert.isFalse("stage" in run);
+        assert.include(
+          steps.find((one) => one.name === "rest"),
+          { status: "running" },
+        );
+        yield* Deferred.succeed(finishRetry, undefined);
+        yield* TestClock.adjust("1 minute");
+        yield* workflows.waitFor(runId, status("completed"));
       }),
       [definition],
     );

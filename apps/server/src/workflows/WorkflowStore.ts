@@ -246,8 +246,8 @@ export class WorkflowStore extends Context.Service<
     /** `held` unsaid keeps what the run had: a run put back to paused is still held. */
     readonly runPaused: (runId: string, detail: string, held?: boolean) => Effect.Effect<void>;
     /**
-     * A paused run resumes with its remaining wait, if any. With `current`, only while that is
-     * still the pause that the sweep's deadline was worked out from.
+     * A paused run resumes with its remaining wait if it has stage data. With `current`, only
+     * while that is still the pause that the sweep's deadline was worked out from.
      */
     readonly runUnpaused: (
       runId: string,
@@ -528,8 +528,8 @@ export const make = Effect.gen(function* () {
     WHERE p.run_id = ${runId} AND p.state IN ('away', 'returning')
     ORDER BY p.seq LIMIT 1
   `;
-  const selectedWait = (runId: string) => sql`
-    WITH pool_wait AS (${poolWait(runId)}), out AS (
+  const selectedWait = (runId: string, requireStage = false) => sql`
+    WITH pool_wait AS (${poolWait(runId)}), waits AS (
       SELECT detail, stage FROM pool_wait
       UNION ALL
       SELECT detail, stage FROM (
@@ -544,6 +544,15 @@ export const make = Effect.gen(function* () {
           AND NOT EXISTS (SELECT 1 FROM pool_wait)
         ORDER BY started_at, rowid LIMIT 1
       )
+    ), out AS (
+      SELECT detail, stage FROM waits
+      ${
+        requireStage
+          ? sql`WHERE EXISTS (
+              SELECT 1 FROM workflow_steps WHERE run_id = ${runId} AND stage IS NOT NULL
+            )`
+          : sql``
+      }
     )
   `;
   const resumedFields = (at: string) => sql`
@@ -868,8 +877,9 @@ export const make = Effect.gen(function* () {
     }),
     runUnpaused: Effect.fn("WorkflowStore.runUnpaused")(function* (runId, current) {
       const at = yield* now;
+      // An unstaged run resumes as running until another activity updates it.
       const rows = yield* sql`
-        ${selectedWait(runId)}
+        ${selectedWait(runId, true)}
         UPDATE workflow_runs SET ${resumedFields(at)}
         WHERE run_id = ${runId} AND ended_at IS NULL AND status = 'paused'
           AND (${current === undefined ? 1 : 0} = 1
