@@ -23,11 +23,14 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 
 import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
@@ -41,6 +44,7 @@ import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityRes
 import { forkParked } from "../../serverActivation.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
+import { liveDispatchRunIn } from "./checkoutInUse.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 
 /** What the thread there starts with, unless the move names its own. */
@@ -48,6 +52,18 @@ const DEFAULT_CONTINUATION =
   "This thread was just moved here from another machine, with its conversation and its uncommitted work. Continue where it left off.";
 
 type HandoffState = OrchestrationV2ThreadHandoff["state"];
+
+/** Where dispatch keeps its open initiatives; tests point it at a temp directory. */
+export const InitiativesDir = Context.Reference<string>("t3/peer/handoff/InitiativesDir", {
+  defaultValue: () => NodePath.join(NodeOS.homedir(), ".claude", "initiatives"),
+});
+
+const holdsCheckout = (run: { readonly status: string }) =>
+  run.status === "running" ||
+  run.status === "starting" ||
+  run.status === "waiting" ||
+  run.status === "queued" ||
+  run.status === "preparing";
 
 /**
  * Moves a thread to a linked environment with its conversation and git work. One copy stays
@@ -127,6 +143,8 @@ const make = Effect.gen(function* () {
   const git = yield* HandoffGit.HandoffGit;
   const httpClient = yield* HttpClient.HttpClient;
   const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const initiativesDir = yield* InitiativesDir;
   const random = yield* SecureRandom.SecureRandom;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
@@ -520,6 +538,50 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
+  /**
+   * Why the checkout `thread` works in is not free to move: another live thread of this
+   * server runs in it, or a dispatch run holds it. Failed reads count as free.
+   */
+  const checkoutInUse = Effect.fn("ThreadHandoff.checkoutInUse")(function* (
+    thread: Pick<OrchestrationV2AppThread, "id" | "projectId" | "worktreePath">,
+  ) {
+    const project = yield* projects.getById(thread.projectId).pipe(
+      Effect.map(Option.getOrUndefined),
+      Effect.orElseSucceed(() => undefined),
+    );
+    const checkout = thread.worktreePath ?? project?.workspaceRoot;
+    if (checkout === undefined) return undefined;
+    const canonical = new Map<string, string>();
+    const canonicalOf = Effect.fnUntraced(function* (target: string) {
+      const known = canonical.get(target);
+      if (known !== undefined) return known;
+      const real = yield* fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
+      canonical.set(target, real);
+      return real;
+    });
+    const here = yield* canonicalOf(checkout);
+    const shells = yield* threads.getShellSnapshot({ projectId: thread.projectId }).pipe(
+      Effect.map((snapshot) => snapshot.threads),
+      Effect.orElseSucceed(() => []),
+    );
+    for (const shell of shells) {
+      if (shell.id === thread.id || shell.archivedAt !== null || shell.deletedAt !== null) continue;
+      const elsewhere = shell.worktreePath ?? project?.workspaceRoot;
+      if (elsewhere === undefined || (yield* canonicalOf(elsewhere)) !== here) continue;
+      const { runs } = yield* threads
+        .getThreadRecords(shell.id, ["runs"], { messageRoles: [] })
+        .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
+      if (runs.some(holdsCheckout)) {
+        return `Another thread, "${shell.title}", is running in this checkout. Let it finish or stop it, then move this thread.`;
+      }
+    }
+    const dispatch = yield* liveDispatchRunIn({ checkout: here, initiativesDir }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+    return dispatch?.reason;
+  });
+
   const options: ThreadHandoff["Service"]["options"] = Effect.fn("ThreadHandoff.options")(
     function* (threadId) {
       const records = yield* threads
@@ -748,6 +810,10 @@ const make = Effect.gen(function* () {
           message: "That environment is not linked.",
         });
       }
+      const inUse = yield* checkoutInUse(thread);
+      if (inUse !== undefined) {
+        return yield* new ThreadHandoffError({ reason: "refused", message: inUse });
+      }
       // The project the agent named holds only for the machine it suggested.
       const projectHint =
         input.projectId ??
@@ -760,14 +826,7 @@ const make = Effect.gen(function* () {
         projectHint,
       );
       const handoffId = (yield* random.uuidV4()).replaceAll("-", "");
-      const busy = records.runs.some(
-        (run) =>
-          run.status === "running" ||
-          run.status === "starting" ||
-          run.status === "waiting" ||
-          run.status === "queued" ||
-          run.status === "preparing",
-      );
+      const busy = records.runs.some(holdsCheckout);
       const base = {
         handoffId,
         environmentId: input.environmentId,
@@ -908,12 +967,15 @@ const make = Effect.gen(function* () {
           yield* setHandoff(threadId, "pending", null, "cancel-by-user", handoff.handoffId);
           return;
         }
-        if (yield* subagentsStillWork(threadId)) {
+        const blocked = (yield* subagentsStillWork(threadId))
+          ? SUBAGENTS_STILL_WORK
+          : yield* checkoutInUse(records.thread);
+        if (blocked !== undefined) {
           const { acceptedAt: _a, projectId: _p, continuationPrompt: _c, ...failed } = handoff;
           yield* setHandoff(
             threadId,
             "pending",
-            { ...failed, state: "failed", lastError: SUBAGENTS_STILL_WORK },
+            { ...failed, state: "failed", lastError: blocked },
             "failed",
           );
           return;

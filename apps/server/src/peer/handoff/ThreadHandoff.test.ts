@@ -296,6 +296,10 @@ const makeLaptop = (
   pauseFirstPack?: Effect.Effect<void>,
 ) =>
   Effect.gen(function* () {
+    // Never the developer's own open initiatives: they would hold real checkouts.
+    const initiativesDir = yield* FileSystem.FileSystem.pipe(
+      Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "t3-handoff-initiatives-" })),
+    );
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
     const core = yield* layerOrchestration("laptop", laptopRepo, captured, holdTurn).pipe(
       Layer.provideMerge(
@@ -375,6 +379,7 @@ const makeLaptop = (
       ),
       Layer.provide(Layer.succeedContext(linking)),
       Layer.provide(Layer.succeedContext(core)),
+      Layer.provide(Layer.succeed(ThreadHandoff.InitiativesDir, initiativesDir)),
       Layer.provide(VcsProcess.layer),
       Layer.provide(NodeCrypto.layer),
       // Uploads go to the box's own address, not the test server's.
@@ -384,6 +389,7 @@ const makeLaptop = (
     );
     const here = yield* Layer.build(layerHere);
     return {
+      initiativesDir,
       links: Context.get(linking, PeerLinks.PeerLinks),
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
       threads: Context.get(core, ThreadManagement.ThreadManagementService),
@@ -1024,4 +1030,251 @@ it.live(
         expect((yield* Ref.get(turns)).at(-1)?.text).toContain("SELF_HANDOFF_CONTINUE");
       }),
     ).pipe(Effect.provide(layerTestHost)),
+);
+
+const otherThreadId = ThreadId.make("thread:laptop-other");
+
+/** A second thread of the laptop's project, in `worktreePath`, whose turn stays open. */
+const startOtherThread = (
+  laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>,
+  worktreePath: string,
+) =>
+  Effect.gen(function* () {
+    yield* laptopEnv.orchestrator.dispatch({
+      type: "thread.create",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make("command:create:laptop-other"),
+      threadId: otherThreadId,
+      projectId: ProjectId.make("project:laptop"),
+      title: "Other work",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath,
+    });
+    yield* laptopEnv.orchestrator.dispatch({
+      type: "message.dispatch",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make("command:send:laptop-other"),
+      threadId: otherThreadId,
+      messageId: MessageId.make("message:laptop-other:1"),
+      text: "Keep going.",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    });
+    yield* until(laptopEnv.orchestrator, otherThreadId, (projection) =>
+      projection.runs.some((run) => run.status === "running"),
+    );
+  });
+
+/** A laptop whose turns each wait for one release, with the first turn already released. */
+const makeHeldLaptop = (laptopRepo: string, turns: Ref.Ref<ReadonlyArray<CapturedTurn>>) =>
+  Effect.gen(function* () {
+    const releases = yield* Queue.unbounded<void>();
+    const releaseTurn = Queue.offer(releases, undefined);
+    const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases));
+    return { a, releaseTurn };
+  });
+
+it.live("a move is refused while another thread runs in the same checkout", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const { a, releaseTurn } = yield* makeHeldLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* releaseTurn;
+      yield* seedThread(a, laptopRepo);
+      yield* startOtherThread(a, laptopRepo);
+
+      const refused = yield* a.handoff
+        .start({ threadId, environmentId: box.environmentId })
+        .pipe(Effect.flip);
+      expect(refused).toMatchObject({ reason: "refused" });
+      expect(refused.message).toContain("Other work");
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toBeUndefined();
+      expect(
+        (yield* b.orchestrator.getShellSnapshot()).threads.filter((shell) =>
+          shell.title.includes("Flaky"),
+        ),
+      ).toEqual([]);
+
+      // The other thread's turn ending frees the checkout.
+      yield* releaseTurn;
+      yield* idle(a.orchestrator, otherThreadId);
+      expect((yield* a.handoff.start({ threadId, environmentId: box.environmentId })).state).toBe(
+        "departed",
+      );
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a thread running in another checkout does not stop a move", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const { a, releaseTurn } = yield* makeHeldLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* releaseTurn;
+      yield* seedThread(a, laptopRepo);
+      const elsewhere = path.join(root, "laptop-elsewhere");
+      yield* fileSystem.makeDirectory(elsewhere);
+      yield* startOtherThread(a, elsewhere);
+
+      expect((yield* a.handoff.start({ threadId, environmentId: box.environmentId })).state).toBe(
+        "departed",
+      );
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live.each(["a dispatch wave run", "an open initiative"] as const)(
+  "a move is refused while %s uses the checkout",
+  (running) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+        const a = yield* makeLaptop(laptopRepo, turns);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedThread(a, laptopRepo);
+        if (running === "a dispatch wave run") {
+          yield* fileSystem.makeDirectory(path.join(laptopRepo, ".claude", "work"), {
+            recursive: true,
+          });
+          yield* fileSystem.writeFileString(
+            path.join(laptopRepo, ".claude", "work", "wave-run-1.json.alive"),
+            JSON.stringify({ pid: process.pid }),
+          );
+        } else {
+          yield* fileSystem.makeDirectory(path.join(a.initiativesDir, ".live"), {
+            recursive: true,
+          });
+          yield* fileSystem.writeFileString(
+            path.join(a.initiativesDir, ".live", "big-refactor.json"),
+            JSON.stringify({
+              orchestratorPid: process.pid,
+              orchestratorCwd: laptopRepo,
+              closed: false,
+            }),
+          );
+        }
+
+        const refused = yield* a.handoff
+          .start({ threadId, environmentId: box.environmentId })
+          .pipe(Effect.flip);
+        expect(refused).toMatchObject({ reason: "refused" });
+        expect(refused.message).toContain(
+          running === "a dispatch wave run" ? "dispatch wave is running" : "big-refactor",
+        );
+        expect(
+          (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff,
+        ).toBeUndefined();
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a move waiting for its turn is released when a wave run appears in the checkout", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const { a, releaseTurn } = yield* makeHeldLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* a.handoff.start_();
+      yield* createThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:wave-turn"),
+        threadId,
+        messageId: MessageId.make("message:wave-turn"),
+        text: "Wrap up and move this to the box.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => run.status === "running"),
+      );
+      yield* a.handoff.propose(
+        {
+          environmentId: laptop.environmentId,
+          requestNamespace: "test",
+          thread: {
+            threadId,
+            providerSessionId: "session",
+            providerInstanceId: modelSelection.instanceId,
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 0,
+        },
+        {},
+      );
+      const [card] = (yield* a.orchestrator.getThreadProjection(threadId)).turnItems.filter(
+        (item) => item.type === "handoff_request",
+      );
+      const accepted = yield* a.handoff.start({
+        threadId,
+        environmentId: box.environmentId,
+        projectId: ProjectId.make("project:box"),
+        turnItemId: card!.id,
+      });
+      expect(accepted.state).toBe("pending");
+
+      // The wave starts after the user accepted, so only the check at departure can see it.
+      yield* fileSystem.makeDirectory(path.join(laptopRepo, ".claude", "work"), {
+        recursive: true,
+      });
+      yield* fileSystem.writeFileString(
+        path.join(laptopRepo, ".claude", "work", "wave-run-1.json.alive"),
+        JSON.stringify({ pid: process.pid }),
+      );
+      yield* releaseTurn;
+      const after = yield* until(
+        a.orchestrator,
+        threadId,
+        ({ thread }) => thread.handoff?.state === "failed",
+      );
+      expect(after.thread.handoff).toMatchObject({ state: "failed" });
+      expect(
+        after.thread.handoff?.state === "failed" ? after.thread.handoff.lastError : "",
+      ).toContain("dispatch wave is running");
+
+      // Released: the thread takes turns here again.
+      yield* idle(a.orchestrator, threadId);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:after-wave-refusal"),
+        threadId,
+        messageId: MessageId.make("message:after-wave-refusal"),
+        text: "Keep going here.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      expect(
+        (yield* b.orchestrator.getShellSnapshot()).threads.filter((shell) =>
+          shell.title.includes("Flaky"),
+        ),
+      ).toEqual([]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );
