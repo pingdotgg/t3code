@@ -3,6 +3,7 @@ import { BookmarkIcon, FileIcon, FileTextIcon } from "lucide-react";
 import { memo, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 
 import { RelativeTime } from "../RelativeTime";
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -11,6 +12,27 @@ import { type PromptStashEntry } from "../../promptStashStore";
 import { ComposerBanner } from "./ComposerBanner";
 
 const SNIPPET_MAX_CHARS = 90;
+const COMPOSER_TEXTBOX_SELECTOR = 'textarea, [role="textbox"]';
+const snippetGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+// Deleting the last entry closes the menu before the held key stops repeating.
+function suppressHeldBackspace(composerForm: HTMLFormElement | null) {
+  const heldKey = new AbortController();
+  const capture = { capture: true, signal: heldKey.signal };
+  const onBackspace = (event: KeyboardEvent) => {
+    if (event.key !== "Backspace") return;
+    // A fresh press also clears the listener if the browser missed the keyup.
+    if (event.type === "keyup" || !event.repeat) {
+      heldKey.abort();
+      return;
+    }
+    if (!(event.target instanceof Node && composerForm?.contains(event.target))) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  window.addEventListener("keydown", onBackspace, capture);
+  window.addEventListener("keyup", onBackspace, capture);
+}
 
 function missingImageCount(entry: PromptStashEntry): number {
   return entry.droppedImageNames.length + (entry.unreadableImageNames?.length ?? 0);
@@ -18,18 +40,20 @@ function missingImageCount(entry: PromptStashEntry): number {
 
 export function stashEntrySnippet(entry: PromptStashEntry, resolve: MessageResolver = m): string {
   const trimmed = assistantCitationsToPlainText(
-    replaceComposerContextReferences(entry.prompt, (reference) => reference.label),
+    composerFileLinksToPlainText(
+      replaceComposerContextReferences(entry.prompt, (reference) => reference.label),
+    ),
   )
     .trim()
     .replace(/\s+/g, " ");
   if (trimmed.length > 0) {
     if (trimmed.length <= SNIPPET_MAX_CHARS) return trimmed;
-    // Never end on a lone high surrogate, the first half of an emoji.
-    const last = trimmed.charCodeAt(SNIPPET_MAX_CHARS - 1);
-    const end = last >= 0xd800 && last <= 0xdbff ? SNIPPET_MAX_CHARS - 1 : SNIPPET_MAX_CHARS;
-    return `${trimmed.slice(0, end)}…`;
+    const end =
+      snippetGraphemes.segment(trimmed).containing(SNIPPET_MAX_CHARS)?.index ?? SNIPPET_MAX_CHARS;
+    return `${trimmed.slice(0, end).trimEnd()}…`;
   }
-  const imageCount = entry.attachments.length + entry.droppedImageNames.length;
+  const imageCount =
+    entry.attachments.length + missingImageCount(entry) + (entry.pendingImageCount ?? 0);
   const fileCount = entry.files?.length ?? 0;
   const attachmentCount = imageCount + fileCount;
   if (attachmentCount === 0) {
@@ -86,6 +110,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
   });
 
   const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (event.isComposing || event.keyCode === 229) return;
     const drawer = drawerRef.current;
     if (!drawer) return;
     const target = event.target;
@@ -94,7 +119,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       (target !== document.body &&
         !(target instanceof Element && target.closest('[data-prompt-stash-badge="true"]')) &&
         !drawer.contains(target) &&
-        !composerFormRef.current?.querySelector('textarea, [role="textbox"]')?.contains(target))
+        !composerFormRef.current?.querySelector(COMPOSER_TEXTBOX_SELECTOR)?.contains(target))
     ) {
       return;
     }
@@ -122,8 +147,23 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       return;
     }
     if (event.key === "Enter") {
-      // Let the delete button handle Enter instead of restoring its row.
-      if (event.target instanceof HTMLElement && event.target.closest("button[aria-label]")) {
+      if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) {
+        // A focused restore button would otherwise fire its native click.
+        if (
+          target instanceof Element &&
+          drawer.contains(target) &&
+          target.closest("[data-stash-restore]")
+        ) {
+          event.preventDefault();
+        }
+        return;
+      }
+      // Enter on a restore button follows the highlight, which can move without focus.
+      if (
+        drawer.contains(target) &&
+        target instanceof Element &&
+        target.closest("button[aria-label]:not([data-stash-restore])")
+      ) {
         return;
       }
       if (!highlightedEntry) return;
@@ -136,12 +176,30 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       if (!highlightedEntry) return;
       event.preventDefault();
       event.stopPropagation();
+      if (event.repeat) return;
+      suppressHeldBackspace(composerFormRef.current);
       onDelete(highlightedEntry);
     }
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes capture-phase pointerdown and keydown listeners for outside close and keyboard navigation
+  const focusOnOpen = useEffectEvent(() => {
+    const drawer = drawerRef.current;
+    const active = document.activeElement;
+    if (!drawer || !active || active === document.body || drawer.contains(active)) return;
+    if (active.closest('[data-prompt-stash-badge="true"], [role="dialog"], [role="alertdialog"]')) {
+      return;
+    }
+    const textbox = composerFormRef.current?.querySelector<HTMLElement>(COMPOSER_TEXTBOX_SELECTOR);
+    if (textbox?.contains(active)) return;
+    const disabledSelector =
+      ':disabled, [aria-disabled="true"], [aria-readonly="true"], [contenteditable="false"]';
+    if (textbox && !textbox.matches(disabledSelector)) textbox.focus({ preventScroll: true });
+    if (!textbox?.contains(document.activeElement)) drawer.focus({ preventScroll: true });
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves initial focus when opened from outside the composer and subscribes capture-phase listeners
   useEffect(() => {
+    focusOnOpen();
     const onPointerDown = (event: PointerEvent) => closeOnOutsidePointer(event);
     const onKeyDown = (event: KeyboardEvent) => handleKeyDown(event);
     document.addEventListener("pointerdown", onPointerDown, true);
@@ -155,7 +213,8 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
   return (
     <ComposerBanner.Root
       ref={drawerRef}
-      className="flex min-h-0 flex-col after:shrink-0"
+      tabIndex={-1}
+      className="flex min-h-0 flex-col focus:outline-none after:shrink-0"
       data-composer-stash-drawer="true"
     >
       <ComposerBanner.Row

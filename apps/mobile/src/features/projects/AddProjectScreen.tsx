@@ -59,12 +59,15 @@ import {
   type EnvironmentId,
   type EnvironmentMachineKind,
   ProjectId,
+  type ScopedThreadRef,
+  type TurnItemId,
   resolveEnvironmentMachineKind,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 import {
   StackActions,
   useNavigation,
+  useRoute,
   type NavigationState,
   type ParamListBase,
 } from "@react-navigation/native";
@@ -81,6 +84,10 @@ import { cn } from "../../lib/cn";
 import { m } from "../../i18n/messages";
 import { useProjects, useServerConfigs, waitForProject } from "../../state/entities";
 import { filesystemEnvironment } from "../../state/filesystem";
+import { waitForHandoffClone } from "../../state/projectClones";
+import { threadHandoffEnvironment } from "../../state/threadHandoff";
+import { threadHasQueuedMessages } from "../../state/use-thread-outbox";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentSession, useEnvironmentScope, readEnvironmentScope } from "../../state/session";
@@ -102,11 +109,14 @@ import {
   useSavedRemoteConnections,
 } from "../../state/use-remote-environment-registry";
 import {
+  chooserDraftKey,
   isMissingCloneParentBrowseFailure,
   resolveAddProjectEnvironment,
 } from "./AddProjectScreen.logic";
+import { readNewTaskFlowState } from "../threads/new-task-flow-state";
 import {
   createNewTaskDraft,
+  retargetSavedNewTaskDraft,
   setComposerDraftText,
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
@@ -752,10 +762,24 @@ function getActiveRoute(navigation: {
   return state?.routes[state.index];
 }
 
+function isActiveRoute(
+  navigation: Parameters<typeof getActiveRoute>[0],
+  originRoute: ReturnType<typeof getActiveRoute>,
+): boolean {
+  const activeRoute = getActiveRoute(navigation);
+  // A warm link can change the task without replacing its native route key.
+  return (
+    originRoute !== undefined &&
+    activeRoute?.key === originRoute.key &&
+    activeRoute.name === originRoute.name &&
+    activeRoute.params === originRoute.params
+  );
+}
+
 function useOpenNewTaskDraft() {
   const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
   const selectDetail = useSelectWorkspaceDetail();
-  return (
+  return async (
     params: {
       environmentId: EnvironmentId;
       projectId: ProjectId;
@@ -765,16 +789,25 @@ function useOpenNewTaskDraft() {
     },
     originRoute: NavigationState<ParamListBase>["routes"][number] | undefined,
   ) => {
-    const activeRoute = getActiveRoute(navigation);
-    // A warm link can change the task without replacing its native route key.
-    if (
-      !originRoute ||
-      activeRoute?.key !== originRoute.key ||
-      activeRoute.name !== originRoute.name ||
-      activeRoute.params !== originRoute.params
-    )
-      return;
-    selectDetail({ name: "Thread", params: { draft: params } });
+    if (!isActiveRoute(navigation, originRoute)) return;
+    const chooserDraft =
+      params.draftId === undefined
+        ? chooserDraftKey(
+            navigation.getState()?.routes ?? [],
+            (flowKey) => readNewTaskFlowState(flowKey).draftKey,
+          )
+        : null;
+    const carried =
+      chooserDraft !== null &&
+      (await retargetSavedNewTaskDraft(chooserDraft, {
+        environmentId: params.environmentId,
+        projectId: params.projectId,
+      }).catch(() => false));
+    if (!isActiveRoute(navigation, originRoute)) return;
+    selectDetail({
+      name: "Thread",
+      params: { draft: carried ? { ...params, draftId: chooserDraft } : params },
+    });
   };
 }
 
@@ -832,7 +865,7 @@ function useOpenExistingProject(environment: EnvironmentOption | null) {
         ? existing.title
         : m(msg("{title} is still archived. Try again later.", { title: existing.title })),
     );
-    openNewTaskDraft(
+    void openNewTaskDraft(
       {
         environmentId: existing.environmentId,
         projectId: existing.id,
@@ -912,7 +945,7 @@ function useCreateProject(environment: EnvironmentOption | null) {
       );
       return result;
     }
-    openNewTaskDraft(
+    void openNewTaskDraft(
       {
         environmentId: environment.environmentId,
         projectId,
@@ -940,16 +973,30 @@ export function AddProjectRepositoryScreen(props: {
     reportFailure: false,
   });
   const navigation = useNavigation();
+  const originRoute = useRoute();
   const environment = useEnvironmentFromParam(props.environmentId);
   const source = sourceFromParam(props.source);
   const [repositoryInput, setRepositoryInput] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const pendingLookup = useRef<AbortController | null>(null);
   const gt = useGT();
   const messages = useMessages();
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the repository lookup when its screen unmounts
+  useEffect(() => () => pendingLookup.current?.abort(), []);
+
+  const changeRepositoryInput = (nextInput: string) => {
+    setRepositoryInput(nextInput);
+    if (nextInput === repositoryInput) return;
+    pendingLookup.current?.abort();
+    pendingLookup.current = null;
+    setIsSubmitting(false);
+  };
+
   const lookupRepository = async () => {
-    if (!environment || repositoryInput.trim().length === 0 || isSubmitting) return;
+    if (!environment || repositoryInput.trim().length === 0 || pendingLookup.current) return;
+    if (!isActiveRoute(navigation, originRoute)) return;
     const incompleteOwnerMessage = githubIncompleteOwnerRepositoryMessage(
       source,
       repositoryInput,
@@ -977,13 +1024,22 @@ export function AddProjectRepositoryScreen(props: {
       return;
     }
 
-    const result = await lookupRepositoryQuery({
-      environmentId: environment.environmentId,
-      input: {
-        provider,
-        repository: repositoryInput.trim(),
+    const lookup = new AbortController();
+    pendingLookup.current = lookup;
+    const result = await lookupRepositoryQuery(
+      {
+        environmentId: environment.environmentId,
+        input: {
+          provider,
+          repository: repositoryInput.trim(),
+        },
       },
-    });
+      { signal: lookup.signal },
+    );
+    if (lookup.signal.aborted) return;
+    pendingLookup.current = null;
+    setIsSubmitting(false);
+    if (!isActiveRoute(navigation, originRoute)) return;
     if (AsyncResult.isFailure(result)) {
       setError(errorMessage(Cause.squash(result.cause)));
     } else {
@@ -998,7 +1054,6 @@ export function AddProjectRepositoryScreen(props: {
         }),
       );
     }
-    setIsSubmitting(false);
   };
 
   return (
@@ -1011,7 +1066,7 @@ export function AddProjectRepositoryScreen(props: {
           <TextInput
             className="h-12 min-h-12 rounded-[24px] px-4 py-0 text-base leading-snug"
             value={repositoryInput}
-            onChangeText={setRepositoryInput}
+            onChangeText={changeRepositoryInput}
             autoCapitalize="none"
             autoCorrect={false}
             placeholder={
@@ -1306,7 +1361,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
       );
       return;
     }
-    openNewTaskDraft(
+    void openNewTaskDraft(
       {
         environmentId: environment.environmentId,
         projectId,
@@ -1525,8 +1580,11 @@ export function AddProjectDestinationScreen(props: {
   readonly repositoryTitle?: string | string[];
   readonly repositoryName?: string | string[];
   readonly prompt?: string | string[];
+  readonly handoff?: (ScopedThreadRef & { readonly turnItemId?: TurnItemId }) | undefined;
 }) {
   const openNewTaskDraft = useOpenNewTaskDraft();
+  const startHandoff = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
+  const [clonedProject, setClonedProject] = useState<ProjectId | null>(null);
   const startProjectClone = useAtomCommand(sourceControlEnvironment.startProjectClone, {
     reportFailure: false,
   });
@@ -1573,6 +1631,36 @@ export function AddProjectDestinationScreen(props: {
       return;
     }
     setError(null);
+    const handoff = props.handoff;
+    const targetId = environment.environmentId;
+    const move = async (projectId: ProjectId) => {
+      if (!handoff || !navigation.isFocused()) return;
+      if (threadHasQueuedMessages(scopedThreadKey(handoff.environmentId, handoff.threadId))) {
+        setError(
+          gt("A message is still waiting to send from this device. Send or discard it first."),
+        );
+        return;
+      }
+      const result = await startHandoff({
+        environmentId: handoff.environmentId,
+        input: {
+          threadId: handoff.threadId,
+          environmentId: targetId,
+          projectId,
+          ...(handoff.turnItemId === undefined ? {} : { turnItemId: handoff.turnItemId }),
+        },
+      });
+      if (AsyncResult.isFailure(result)) setError(errorMessage(Cause.squash(result.cause)));
+      else if (navigation.isFocused()) {
+        navigation.dispatch(StackActions.pop(handoff.turnItemId === undefined ? 2 : 1));
+      }
+    };
+    if (clonedProject !== null) {
+      setIsSubmitting(true);
+      await move(clonedProject);
+      setIsSubmitting(false);
+      return;
+    }
     const resolved = resolveAddProjectPath(
       {
         rawPath: pathInput,
@@ -1589,10 +1677,11 @@ export function AddProjectDestinationScreen(props: {
     const originRoute = getActiveRoute(navigation);
     setIsSubmitting(true);
     if (
-      await openExistingProject(await resolveHomePath(resolved.path), originRoute, {
+      !handoff &&
+      (await openExistingProject(await resolveHomePath(resolved.path), originRoute, {
         remoteUrl,
         prompt: prompt ?? null,
-      })
+      }))
     ) {
       setIsSubmitting(false);
       return;
@@ -1613,6 +1702,17 @@ export function AddProjectDestinationScreen(props: {
     } else {
       void suggestAppAccessForRemote(checkAppAccess, environment.environmentId, remoteUrl);
       const { projectId } = startResult.value;
+      if (handoff) {
+        const clone = await waitForHandoffClone(environment.environmentId, projectId);
+        if (clone?.phase === "done") {
+          setClonedProject(projectId);
+          await move(projectId);
+        } else {
+          setError(clone?.error ?? gt("Could not start the clone."));
+        }
+        setIsSubmitting(false);
+        return;
+      }
       // Wait for the create event; the client store otherwise falls back to the project picker and loses clone controls.
       const project = await waitForProject(
         { environmentId: environment.environmentId, projectId },
@@ -1627,7 +1727,7 @@ export function AddProjectDestinationScreen(props: {
           ),
         );
       } else {
-        openNewTaskDraft(
+        void openNewTaskDraft(
           {
             environmentId: environment.environmentId,
             projectId,
@@ -1662,7 +1762,13 @@ export function AddProjectDestinationScreen(props: {
         <>
           <ProjectPathInput value={pathInput} onChangeText={setPathInput} onSubmit={submitPath} />
           <PrimaryActionButton
-            label={gt("Clone project")}
+            label={
+              clonedProject
+                ? gt("Move")
+                : props.handoff
+                  ? gt("Add project and move")
+                  : gt("Clone project")
+            }
             disabled={!canCloneProject || isBrowseNavigating || isSubmitting || !remoteUrl}
             onPress={submitPath}
             loading={isSubmitting}

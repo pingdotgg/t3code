@@ -30,6 +30,7 @@ import { msg, T, useGT, useMessages } from "gt-react";
 
 import { m } from "~/i18n/messages";
 
+import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
@@ -466,11 +467,12 @@ function GuestThread({
 }
 
 function ExpiryLabel({ expiresAt }: { readonly expiresAt: string }) {
+  const expired = useDeadlinePassed(Date.parse(expiresAt));
   const nowMinute = useNowMinute();
   const m = useMessages();
   return (
     <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-      {formatGuestExpiry(expiresAt, Date.parse(`${nowMinute}Z`), m)}
+      {expired ? m(msg("Expired")) : formatGuestExpiry(expiresAt, Date.parse(`${nowMinute}Z`), m)}
     </span>
   );
 }
@@ -626,7 +628,7 @@ function GuestComposer({
     // Same as the app composer: Enter sends, Shift+Enter adds a line, IME composition is left alone.
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      void send();
+      if (!event.repeat) void send();
     }
   };
   // As in the app composer: pasted images attach, and other files attach when no text came along.

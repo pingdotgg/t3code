@@ -34,6 +34,7 @@ import {
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import { type RemoteEnvironmentRequestError } from "../rpc/http.ts";
 import * as RpcHttp from "../rpc/http.ts";
+import { resolveDeviceHubAccess } from "./deviceHubAccess.ts";
 import * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
 import { fetchEnvironmentSessionState, sessionDeniesScope } from "./session.ts";
 import { fetchEnvironmentShellSnapshot } from "./shellSnapshotHttp.ts";
@@ -225,14 +226,7 @@ const LOADERS: ReadonlyArray<{
     path: "/api/orchestration/shell",
     response: SHELL,
     expected: SHELL,
-    load: (input: HttpInput) =>
-      fetchEnvironmentShellSnapshot(input).pipe(
-        Effect.map((answer) => {
-          if ("resumable" in answer) return answer;
-          const { loadPullRequests: _links, ...snapshot } = answer;
-          return snapshot;
-        }),
-      ),
+    load: fetchEnvironmentShellSnapshot,
   },
   {
     name: "thread transcript",
@@ -626,6 +620,60 @@ describe("authenticated environment HTTP requests", () => {
         );
         expect(harness.calls[0]!.init.credentials).toBe(
           authorization === null ? "include" : undefined,
+        );
+      }),
+  );
+
+  // Hosts from before the `/:use` ticket route answer 404 there but still issue bare tickets.
+  it.effect.each([
+    {
+      name: "bearer",
+      authorization: { _tag: "Bearer", token: "bearer-token" },
+      origin: PREPARED.httpBaseUrl,
+    },
+    {
+      name: "relay",
+      authorization: { _tag: "Dpop", accessToken: "expired-token", expiresAtEpochMs: 0 },
+      origin: CURRENT_ORIGIN,
+    },
+  ] satisfies ReadonlyArray<{
+    name: string;
+    authorization: PreparedHttpAuthorization;
+    origin: string;
+  }>)(
+    "falls back to the bare ticket path for $name media streams on a host without the audience route",
+    ({ authorization, origin }) =>
+      Effect.gen(function* () {
+        const harness = makeHarness((requestNumber) =>
+          requestNumber === 1
+            ? Response.json({ message: "Not Found" }, { status: 404 })
+            : Response.json({ ticket: "bare-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
+        );
+        const access = yield* resolveDeviceHubAccess({
+          prepared: { ...PREPARED, httpAuthorization: authorization },
+          hubBasePath: "/api/preview-stream",
+        }).pipe(
+          Effect.provide(harness.httpLayer),
+          Effect.provideService(
+            ManagedRelay.ManagedRelayDpopSigner,
+            Option.getOrThrow(harness.input.signer),
+          ),
+          Effect.provideService(
+            RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+            harness.remoteAuthorization,
+          ),
+        );
+
+        expect(access.query).toEqual({ wsTicket: "bare-ticket" });
+        expect(harness.calls.map((call) => call.url)).toEqual([
+          `${origin}/api/auth/websocket-ticket/media`,
+          `${origin}/api/auth/websocket-ticket`,
+        ]);
+        expect(harness.calls.map((call) => new Headers(call.init.headers).get("dpop"))).toEqual(
+          authorization._tag === "Dpop" ? ["proof-1", "proof-2"] : [null, null],
+        );
+        expect(harness.proofs.map((proof) => proof.url)).toEqual(
+          authorization._tag === "Dpop" ? harness.calls.map((call) => call.url) : [],
         );
       }),
   );

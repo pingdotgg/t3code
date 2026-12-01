@@ -1,6 +1,6 @@
 import { useGT } from "gt-react-native";
 import { Box, Icon, IconButton, RNHostView } from "@expo/ui/jetpack-compose";
-import { size } from "@expo/ui/jetpack-compose/modifiers";
+import { semantics, size } from "@expo/ui/jetpack-compose/modifiers";
 import type { MenuAction } from "@react-native-menu/menu";
 import {
   createContext,
@@ -12,6 +12,7 @@ import {
 } from "react";
 import { Pressable, View } from "react-native";
 
+import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import { AndroidHeaderIconButton } from "./AndroidScreenHeader.android";
 import { AppText } from "./AppText";
@@ -79,9 +80,8 @@ const WorkspaceAppBarStoreContext = createContext<ReturnType<
 > | null>(null);
 
 /**
- * Hosts one app bar above a set of workspace tab panes. Hidden panes lay out at zero size, and a
- * Compose bar inside one takes frames to measure again when it returns, so the bar lives here and
- * the visible tab projects its contents into it.
+ * Hosts one app bar above a set of workspace tab panes, so a tab switch swaps the bar's contents
+ * instead of mounting a Compose bar per pane. The shown tab projects its contents into it.
  */
 export function WorkspaceAppBarScope(props: {
   readonly children: ReactNode;
@@ -112,13 +112,17 @@ export function useHasWorkspaceAppBar() {
 export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
   const store = use(WorkspaceAppBarStoreContext);
   const [owner] = useState(() => ({}));
+  // A retained tab stays mounted while hidden and still re-renders, so only the shown tab writes.
+  const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- projects this tab's header into the out-of-tree workspace bar after every commit
   useLayoutEffect(() => {
-    store?.set(owner, props);
+    if (tabActive) store?.set(owner, props);
   });
-  // Hidden panes destroy their effects, so the tab leaving the screen releases the bar.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the workspace bar when this tab hides or unmounts
-  useLayoutEffect(() => (store ? () => store.clear(owner) : undefined), [store, owner]);
+  useLayoutEffect(
+    () => (store && tabActive ? () => store.clear(owner) : undefined),
+    [store, owner, tabActive],
+  );
   return store ? null : <WorkspaceAppBarView {...props} />;
 }
 
@@ -165,71 +169,73 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   ) : null;
   return (
     <View className="bg-header" style={{ paddingTop, paddingBottom }}>
-      <View
-        pointerEvents={searching ? "none" : "auto"}
-        accessibilityElementsHidden={searching}
-        importantForAccessibility={searching ? "no-hide-descendants" : "auto"}
-        style={{ opacity: searching ? 0 : 1 }}
-      >
-        <NativeAppBar
-          title={
-            <RNHostView matchContents={{ vertical: true }}>
-              <View collapsable={false} className="justify-center" style={{ height: ACTION_SIZE }}>
-                {props.titleContent ?? (
-                  <AppText textRole="title" numberOfLines={1} className="text-header-foreground">
-                    {props.title}
-                  </AppText>
-                )}
-              </View>
-            </RNHostView>
-          }
-          // Both slots always exist: Expo UI applies a child insert or removal a frame before the
-          // other children's new props, so changing the slot count drew the wrong glyph mid-switch.
-          nativeActions={
-            <>
-              <IconButton enabled={search !== undefined} onClick={search?.onOpen}>
-                <Icon
-                  source={SEARCH_ICON}
-                  size={24}
-                  tint={search ? tint : "transparent"}
-                  contentDescription={search?.accessibilityLabel}
-                />
-              </IconButton>
-              <Box contentAlignment="center" modifiers={[size(ACTION_SIZE, ACTION_SIZE)]}>
-                <Icon
-                  source={filter?.customized ? FILTER_FILLED_ICON : FILTER_ICON}
-                  size={24}
-                  tint={filter ? tint : "transparent"}
-                />
-              </Box>
-            </>
-          }
-        />
-        {filter && !searching ? (
-          <View
-            className="absolute"
-            style={{ right: ACTION_END_INSET, top: (height - ACTION_SIZE) / 2 }}
-          >
-            {filterMenu}
-          </View>
-        ) : null}
-      </View>
       {searching ? (
         <View
-          className="absolute inset-0 bg-header"
-          style={{ paddingTop, paddingBottom, paddingHorizontal: ACTION_END_INSET }}
+          className="flex-row items-center gap-1"
+          style={{ height, paddingHorizontal: ACTION_END_INSET }}
         >
-          <View className="flex-1 flex-row items-center gap-1">
-            <AndroidHeaderIconButton
-              accessibilityLabel={gt("Close search")}
-              icon="arrow.left"
-              onPress={search.onClose}
-            />
-            {search.field}
-            {filterMenu}
-          </View>
+          <AndroidHeaderIconButton
+            accessibilityLabel={gt("Close search")}
+            icon="arrow.left"
+            onPress={search.onClose}
+          />
+          {search.field}
+          {filterMenu}
         </View>
-      ) : null}
+      ) : (
+        <View>
+          <NativeAppBar
+            title={
+              <RNHostView matchContents={{ vertical: true }}>
+                <View
+                  collapsable={false}
+                  className="justify-center"
+                  style={{ height: ACTION_SIZE }}
+                >
+                  {props.titleContent ?? (
+                    <AppText textRole="title" numberOfLines={1} className="text-header-foreground">
+                      {props.title}
+                    </AppText>
+                  )}
+                </View>
+              </RNHostView>
+            }
+            // Both slots always exist: Expo UI applies a child insert or removal a frame before the
+            // other children's new props, so changing the slot count drew the wrong glyph mid-switch.
+            nativeActions={
+              <>
+                <IconButton
+                  enabled={search !== undefined}
+                  onClick={search?.onOpen}
+                  modifiers={[
+                    size(ACTION_SIZE, ACTION_SIZE),
+                    ...(search
+                      ? [semantics({ contentDescription: search.accessibilityLabel })]
+                      : []),
+                  ]}
+                >
+                  <Icon source={SEARCH_ICON} size={24} tint={search ? tint : "transparent"} />
+                </IconButton>
+                <Box contentAlignment="center" modifiers={[size(ACTION_SIZE, ACTION_SIZE)]}>
+                  <Icon
+                    source={filter?.customized ? FILTER_FILLED_ICON : FILTER_ICON}
+                    size={24}
+                    tint={filter ? tint : "transparent"}
+                  />
+                </Box>
+              </>
+            }
+          />
+          {filter ? (
+            <View
+              className="absolute"
+              style={{ right: ACTION_END_INSET, top: (height - ACTION_SIZE) / 2 }}
+            >
+              {filterMenu}
+            </View>
+          ) : null}
+        </View>
+      )}
     </View>
   );
 }
