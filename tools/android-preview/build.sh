@@ -74,10 +74,10 @@ pnpm install --frozen-lockfile --config.engine-strict=false
 cd apps/mobile
 APP_VARIANT=preview EXPO_NO_GIT_STATUS=1 npx expo prebuild --clean --platform android --no-install
 cd android
-# R8 (minifyReleaseWithR8) ran out of a 2.5 GB heap on debian-nils (t3code#188) and built with 6 GB.
-# Take 6 GB where at least 10 GB are free, else 2.5 GB; T3_APK_GRADLE_HEAP (e.g. 4096m) overrides.
+# R8 (minifyReleaseWithR8) runs out of a 2.5 GB heap (t3code#188, #260); 4 GB and 6 GB both build.
+# Take 6 GB where at least 10 GB are free, else 4 GB; T3_APK_GRADLE_HEAP (e.g. 3072m) overrides.
 avail_mb=$(awk '/MemAvailable/ {print int($2 / 1024)}' /proc/meminfo 2>/dev/null || echo 0)
-heap=${T3_APK_GRADLE_HEAP:-$([ "${avail_mb:-0}" -ge 10240 ] && echo 6144m || echo 2560m)}
+heap=${T3_APK_GRADLE_HEAP:-$([ "${avail_mb:-0}" -ge 10240 ] && echo 6144m || echo 4096m)}
 echo "gradle heap $heap (free ${avail_mb} MB)"
 APP_VARIANT=preview ./gradlew assembleRelease \
   -PreactNativeArchitectures=arm64-v8a \
