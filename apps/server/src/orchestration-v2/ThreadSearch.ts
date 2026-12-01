@@ -197,6 +197,7 @@ function buildMessageSearch(
 // Result rows show one line, so the match must sit near the start to be seen.
 const SNIPPET_LEAD = 24;
 
+const snippetGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 // Marks, joiners, presentation selectors and skin tones draw on the character before them.
 const ATTACHED = /^[\p{Mark}\p{Emoji_Modifier}\u200d]/u;
@@ -225,8 +226,12 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
     .replace(/\*\*|`+/g, "")
     .replace(/\s+/g, " ")
     .trim();
-  let end = Math.min(shown.length, SNIPPET_LENGTH - 2);
-  if (isLowSurrogate(shown.charCodeAt(end))) end--;
+  // Stop between grapheme clusters: half a flag or a joined emoji draws as another character.
+  let end = 0;
+  for (const { segment } of snippetGraphemes.segment(shown)) {
+    if (end + segment.length > SNIPPET_LENGTH - 2) break;
+    end += segment.length;
+  }
   const cut = end < shown.length || rawEnd < text.length;
   return `${start > 0 ? "…" : ""}${shown.slice(0, end)}${cut ? "…" : ""}`;
 }
