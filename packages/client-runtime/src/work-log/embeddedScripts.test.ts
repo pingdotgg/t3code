@@ -170,6 +170,8 @@ describe("embeddedScripts", () => {
     [`env -- FOO=1 python3 -c 'print(1)'`, "python", "print(1)"],
     [`env -iu UNUSED python3 -c 'print(42)'`, "python", "print(42)"],
     [`env -iuUNUSED python3 -c 'print(42)'`, "python", "print(42)"],
+    [`sudo -Eu bob python3 -c 'print(1)'`, "python", "print(1)"],
+    [`sudo -nHu postgres psql -c 'select 1'`, "sql", "select 1"],
     [`timeout 30 python3 -c 'print(1)'`, "python", "print(1)"],
     [`gtimeout 30 python3 -c 'print(1)'`, "python", "print(1)"],
     [`timeout -k 5 30s node -e 'console.log(1)'`, "javascript", "console.log(1)"],
