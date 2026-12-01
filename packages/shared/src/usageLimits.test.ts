@@ -1185,6 +1185,13 @@ describe("pooled account columns", () => {
     label: "Weekly",
     windowDurationMins: 7 * 24 * 60,
   } as const;
+  const daily = {
+    ...window,
+    id: "daily",
+    kind: "daily",
+    label: "Daily",
+    windowDurationMins: 24 * 60,
+  } as const;
   const account = (key: string, windows: LimitAccount["limits"]["windows"]): LimitAccount => ({
     key,
     driver: ProviderDriverKind.make("claudeAgent"),
@@ -1243,16 +1250,26 @@ describe("pooled account columns", () => {
     expect(cursorUsageWindowDetails(ids.at(-1)!, pool)?.label).toBe(label);
   });
 
-  // regression: #20349 sessions stay visible while the weekly quota is exhausted
+  // regression: #20349 sessions stay visible while the weekly or daily quota is exhausted
+  const at = (time: string) => `2026-09-03T${time}:00.000Z`;
   it.each([
-    ["claudeAgent", "13:00", 40, "14:00", 100],
-    ["codex", "14:00", 100, "14:00", 100],
-    ["claudeAgent", "15:00", 100, "15:00", 100],
-    ["codex", "15:00", 40, "14:00", 60],
+    ["claudeAgent", "weekly", "13:00", 40, at("14:00"), at("14:00"), 100],
+    ["codex", "weekly", "14:00", 100, at("14:00"), at("14:00"), 100],
+    ["claudeAgent", "weekly", "15:00", 100, at("14:00"), at("15:00"), 100],
+    ["codex", "weekly", "15:00", 40, at("14:00"), at("14:00"), 60],
+    ["codex", "daily", "15:00", 20, "2026-09-04T12:00:00.000Z", "2026-09-04T12:00:00.000Z", 100],
   ] as const)(
-    "%s session resetting at %s with %i percent spent becomes usable at %s with %i percent restored",
-    (driver, sessionReset, usedPercent, usableAt, restoresPercent) => {
-      const at = (time: string) => `2026-09-03T${time}:00.000Z`;
+    "%s session blocked by an exhausted %s window resetting at %s with %i percent spent becomes usable at %s with %i percent restored",
+    (
+      driver,
+      blockerKind,
+      sessionReset,
+      usedPercent,
+      blockerResetsAt,
+      usableAt,
+      restoresPercent,
+    ) => {
+      const blocker = blockerKind === "daily" ? daily : weekly;
       const a = {
         ...account("a", [
           {
@@ -1262,20 +1279,26 @@ describe("pooled account columns", () => {
             resetsAt: at(sessionReset),
           },
           {
-            ...weekly,
-            id: driver === "codex" ? "secondary" : weekly.id,
+            ...blocker,
+            id: driver === "codex" ? (blockerKind === "daily" ? "daily" : "secondary") : blocker.id,
             usedPercent: 100,
-            resetsAt: at("14:00"),
+            resetsAt: blockerResetsAt,
           },
         ]),
         driver: ProviderDriverKind.make(driver),
       };
-      const [session] = collectLimitPools([a], now)[0]!.windows;
+      const pools = collectLimitPools([a], now);
+      const [session] = pools[0]!.windows;
       expect.soft(session?.remainingPercent).toBe(0);
       expect(session?.resets[0]).toMatchObject({
-        at: Date.parse(at(usableAt)),
+        at: Date.parse(usableAt),
         restoresPercent,
       });
+      if (blockerKind === "daily") {
+        // The exhausted daily window itself stays reported rather than self-suppressing.
+        const dailyPool = pools[0]!.windows.find((row) => row.kind === "daily");
+        expect.soft(dailyPool?.remainingPercent).toBe(0);
+      }
     },
   );
 
@@ -1299,29 +1322,6 @@ describe("pooled account columns", () => {
     expect.soft(claude?.windows.map((row) => row.remainingPercent)).toEqual([40, 1, 70]);
     expect.soft(cursor?.windows.map((row) => row.remainingPercent)).toEqual([60, 0, 80]);
     expect(accounts).toEqual(snapshot);
-  });
-
-  it("suppresses a Codex session pool while a daily window is exhausted", () => {
-    const daily = {
-      id: "daily",
-      kind: "daily",
-      label: "Daily",
-      windowDurationMins: 24 * 60,
-      resetsAt: "2026-09-04T12:00:00.000Z",
-    } as const;
-    const a = {
-      ...account("codex", [
-        { ...window, id: "primary", usedPercent: 20 },
-        { ...daily, usedPercent: 100 },
-      ]),
-      driver: ProviderDriverKind.make("codex"),
-    };
-    const [pool] = collectLimitPools([a], now);
-    const session = pool!.windows.find((w) => w.members[0]!.window.kind === "session");
-    expect(session?.remainingPercent).toBe(0);
-    // The exhausted daily window itself stays reported rather than self-suppressing.
-    const dailyPool = pool!.windows.find((w) => w.members[0]!.window.kind === "daily");
-    expect(dailyPool?.remainingPercent).toBe(0);
   });
 
   it("keeps session columns across rows with opposite reset and usage orders", () => {
