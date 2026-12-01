@@ -43,14 +43,14 @@ describe("kinAppScreen", () => {
       "connected",
       { _tag: "checking" },
       "unavailable",
-      { _tag: "checking" },
+      { _tag: "home", hostOlder: false },
     ],
     [
       "the first connection attempt is under way",
       "connecting",
       { _tag: "checking" },
       "unavailable",
-      { _tag: "checking" },
+      { _tag: "home", hostOlder: false },
     ],
     [
       "offline before an answer",

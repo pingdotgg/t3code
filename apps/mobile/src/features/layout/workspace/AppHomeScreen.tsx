@@ -18,14 +18,11 @@ export function AppHomeScreen() {
 /** Kin's home, unless the host needs a newer app than this one; the coding workspace never is. */
 function KinAppHome() {
   const screen = useKinAppScreen();
-  switch (screen._tag) {
-    case "checking":
-      return <HomeLoading />;
-    case "home":
-      return <KinHomeScreen hostOlder={screen.hostOlder} />;
-    default:
-      return <KinUpdateScreen screen={screen} />;
-  }
+  return screen._tag === "home" ? (
+    <KinHomeScreen hostOlder={screen.hostOlder} />
+  ) : (
+    <KinUpdateScreen screen={screen} />
+  );
 }
 
 const HomeLoading = () => <View className="flex-1 bg-screen" />;

@@ -51,28 +51,25 @@ export type KinOverTheAir = "unavailable" | "running" | "finished";
 /** What the phone draws where the Kin home mounts. */
 export type KinAppScreen =
   | { readonly _tag: "home"; readonly hostOlder: boolean }
-  /** The Kin home's own loading state, so a refusal never flashes before the answer. */
-  | { readonly _tag: "checking" }
   | { readonly _tag: "updating" }
   | { readonly _tag: "store"; readonly link: string; readonly label: string }
   | { readonly _tag: "noLink" };
 
 export function kinAppScreen(input: {
-  /** Offline, the requirement can't be read, so nothing is held; a first attempt is waited for. */
+  /** Until the host says this app is too old, the home draws: a cold start never waits on the gate. */
   readonly link: KinLink;
   readonly gate: KinAppGate;
   readonly overTheAir: KinOverTheAir;
 }): KinAppScreen {
   const { link, gate, overTheAir } = input;
-  if (link === "offline") return { _tag: "home", hostOlder: false };
-  if (link === "connecting") return { _tag: "checking" };
+  if (link !== "connected") return { _tag: "home", hostOlder: false };
   switch (gate._tag) {
     case "ok":
       return { _tag: "home", hostOlder: false };
     case "hostOlder":
       return { _tag: "home", hostOlder: true };
     case "checking":
-      return { _tag: "checking" };
+      return { _tag: "home", hostOlder: false };
     case "updateNeeded":
       if (overTheAir === "running") return { _tag: "updating" };
       return gate.link === null
