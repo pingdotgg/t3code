@@ -4,6 +4,7 @@ import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -30,6 +31,7 @@ import {
   type SupervisorConnectionState,
 } from "./model.ts";
 import * as RpcSession from "../rpc/session.ts";
+import type { ConnectionPersistenceError } from "../platform/persistence.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import { NETWORK_BLOCKING_HINT } from "../errors/network.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
@@ -44,6 +46,7 @@ import {
 } from "./routes.ts";
 
 const RETRY_BASE_DELAY_MS = 1_000;
+const LEARNED_ROUTE_SAVE_RETRY_DELAY_MS = 1_000;
 const RETRY_MAX_DELAY_MS = 300_000;
 const SESSION_LOSS_RETRY_DELAY_MS = 250;
 // Someone is approving this device on the host; check back soon rather than climbing the ladder.
@@ -65,6 +68,9 @@ const LONG_RESUME_PROBE_TIMEOUT = "1500 millis";
 const SILENT_SOCKET_CHECK_AFTER = "500 millis";
 const SILENT_SOCKET_RECHECK_EVERY = "1 second";
 const FRAME_CHECK_EVERY = "100 millis";
+// A request no frame has followed for this long checks the socket, which the
+// ping timeout would otherwise leave stalled for 15 seconds or more.
+const UNANSWERED_REQUEST_CHECK_EVERY = "1 second";
 // Off the LAN one lost packet can stall a live socket for a second, so a remote
 // socket must stay silent this long, except after a long resume. It must end
 // before QUICK_CONNECTION_PROBE_TIMEOUT so a resume replaces a silent socket
@@ -92,6 +98,10 @@ type SupervisorSignal =
   | { readonly _tag: "NetworkChanged"; readonly network: NetworkStatus }
   | { readonly _tag: "Wakeup"; readonly reason: ConnectionWakeups.ConnectionWakeup }
   | { readonly _tag: "BetterRouteAvailable"; readonly routeId: string };
+
+// What a connected lease reacts to: a queued signal, or its own check finding
+// a request that the socket never answered.
+type ConnectedLeaseSignal = SupervisorSignal | { readonly _tag: "RequestUnanswered" };
 
 interface PendingRetryTrace {
   readonly previousAttempt: Tracer.Span;
@@ -154,7 +164,10 @@ export interface EnvironmentSupervisorOptions {
   readonly learnRoutes?: (input: {
     readonly activeRoute: ConnectionRoute;
     readonly reported: ReadonlyArray<ReportedEndpoint>;
-  }) => Effect.Effect<Option.Option<ConnectionCatalogEntry>>;
+  }) => Effect.Effect<
+    Option.Option<ConnectionCatalogEntry>,
+    ConnectionAttemptError | ConnectionPersistenceError
+  >;
 }
 
 function retryDelayMs(failureCount: number, random: number): number {
@@ -267,6 +280,8 @@ export class EnvironmentSupervisor extends Context.Service<
     readonly target: ConnectionTarget;
     readonly state: SubscriptionRef.SubscriptionRef<SupervisorConnectionState>;
     readonly session: SubscriptionRef.SubscriptionRef<Option.Option<RpcSession.RpcSession>>;
+    /** Socket that is synchronizing initial config; lets shell sync pipeline on open. */
+    readonly openingSession?: SubscriptionRef.SubscriptionRef<Option.Option<RpcSession.RpcSession>>;
     readonly prepared: SubscriptionRef.SubscriptionRef<Option.Option<PreparedConnection>>;
     readonly connect: Effect.Effect<void>;
     readonly disconnect: Effect.Effect<void>;
@@ -321,6 +336,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         : connectingState(initialIntent, 0, 1, null),
   );
   const session = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(Option.none());
+  const openingSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+    Option.none(),
+  );
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none());
   // Learned routes arrive while a session is live, so the route list is read
   // fresh by each attempt and check instead of being fixed at creation.
@@ -360,18 +378,49 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   ) {
     const activeRoute = lease.activeRoute;
     if (activeRoute === undefined) return;
+    let handled: string | undefined;
+    let pendingRetry: { cancel: Deferred.Deferred<void>; fiber: Fiber.Fiber<void> } | undefined;
+    const save = Effect.fnUntraced(function* (
+      reported: ReadonlyArray<ReportedEndpoint>,
+      fingerprint: string,
+    ) {
+      const updated = yield* learn({ activeRoute, reported }).pipe(
+        Effect.orElseSucceed(() => undefined),
+      );
+      handled = updated === undefined ? undefined : fingerprint;
+      if (updated === undefined) return false;
+      if (Option.isSome(updated)) {
+        yield* Ref.set(currentEntry, updated.value);
+        yield* requestBetterRouteCheck(lease);
+      }
+      return true;
+    });
     yield* lease.session.subscribeServerConfig().pipe(
       Stream.filter((event) => event.type === "snapshot"),
       Stream.map((event) => event.config.directEndpoints),
       Stream.filter((reported) => reported !== undefined),
-      Stream.changesWith((previous, next) => JSON.stringify(previous) === JSON.stringify(next)),
-      Stream.runForEach((reported) =>
+      Stream.map((reported) => ({ reported, fingerprint: JSON.stringify(reported) })),
+      Stream.runForEach(({ reported, fingerprint }) =>
         Effect.gen(function* () {
-          const updated = yield* learn({ activeRoute, reported });
-          if (Option.isSome(updated)) {
-            yield* Ref.set(currentEntry, updated.value);
-            yield* requestBetterRouteCheck(lease);
+          if (pendingRetry !== undefined) {
+            // Cancel the delay, or let an in-flight save finish before applying the newer report.
+            yield* Deferred.succeed(pendingRetry.cancel, undefined);
+            yield* Fiber.join(pendingRetry.fiber);
+            pendingRetry = undefined;
           }
+          if (fingerprint === handled) return;
+          if (yield* save(reported, fingerprint)) return;
+          const cancel = yield* Deferred.make<void>();
+          const fiber = yield* Effect.gen(function* () {
+            let delay = LEARNED_ROUTE_SAVE_RETRY_DELAY_MS;
+            while (true) {
+              const canceled = yield* Deferred.await(cancel).pipe(Effect.timeoutOption(delay));
+              if (Option.isSome(canceled)) return;
+              if (yield* save(reported, fingerprint)) return;
+              delay = Math.min(delay * 2, RETRY_MAX_DELAY_MS);
+            }
+          }).pipe(Effect.forkChild);
+          pendingRetry = { cancel, fiber };
         }),
       ),
       Effect.ignoreCause({ log: true }),
@@ -453,7 +502,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
 
   const clearLease = Effect.all(
-    [SubscriptionRef.set(session, Option.none()), SubscriptionRef.set(prepared, Option.none())],
+    [
+      SubscriptionRef.set(session, Option.none()),
+      SubscriptionRef.set(openingSession, Option.none()),
+      SubscriptionRef.set(prepared, Option.none()),
+    ],
     { discard: true },
   );
 
@@ -502,6 +555,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   ) {
     if ("prepared" in progress) {
       yield* SubscriptionRef.set(prepared, Option.some(progress.prepared));
+      yield* SubscriptionRef.set(
+        openingSession,
+        progress.stage === "synchronizing"
+          ? Option.fromUndefinedOr(progress.session)
+          : Option.none(),
+      );
+    } else {
+      yield* SubscriptionRef.set(openingSession, Option.none());
     }
     yield* setState(
       connectingState(yield* Ref.get(intent), nextGeneration, attempt, lastFailure, progress.stage),
@@ -675,7 +736,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     lease.prepared.target._tag === "RelayConnectionTarget";
 
   const connectedLeaseEnd = Effect.fnUntraced(function* (
-    next: SupervisorSignal,
+    next: ConnectedLeaseSignal,
     lease: ConnectionDriver.EnvironmentConnectionLease,
   ) {
     if (next._tag === "DisconnectRequested") {
@@ -704,14 +765,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       }),
     );
 
-  const isLongResume = (signal: SupervisorSignal) =>
+  const isLongResume = (signal: ConnectedLeaseSignal) =>
     signal._tag === "Wakeup" && signal.reason === "application-active-long";
 
   const answersQuickly = (routeKind: ConnectionRouteKind | undefined) =>
     routeKind === "loopback" || routeKind === "lan";
 
   const probeTimeoutFor = (
-    next: SupervisorSignal,
+    next: ConnectedLeaseSignal,
     routeKind: ConnectionRouteKind | undefined,
   ): Duration.Input | undefined => {
     switch (next._tag) {
@@ -738,6 +799,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         return answersQuickly(routeKind)
           ? QUICK_CONNECTION_PROBE_TIMEOUT
           : CONNECTION_PROBE_TIMEOUT;
+      case "RequestUnanswered":
+        return CONNECTION_PROBE_TIMEOUT;
       case "ConnectRequested":
       case "DisconnectRequested":
       case "BetterRouteAvailable":
@@ -745,7 +808,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     }
   };
 
-  const isForegroundProbe = (next: SupervisorSignal) =>
+  const isForegroundProbe = (next: ConnectedLeaseSignal) =>
     next._tag === "Wakeup" && next.reason === "application-active";
 
   // Ends "silent" when the host answers a fresh request while the socket
@@ -812,8 +875,21 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Effect.forkScoped,
     );
     const routeKind = yield* leaseRouteKind(lease);
+    // Ends once a request sent before one check still has no frame after the
+    // next, so an idle socket is never checked.
+    const requestUnanswered = Effect.gen(function* () {
+      let awaitingAtFrames: number | undefined;
+      for (;;) {
+        yield* Effect.sleep(UNANSWERED_REQUEST_CHECK_EVERY);
+        const frames = yield* lease.session.inboundFrames;
+        if (awaitingAtFrames === frames) {
+          return { _tag: "RequestUnanswered" } as const;
+        }
+        awaitingAtFrames = (yield* lease.session.awaitingReply) ? frames : undefined;
+      }
+    });
     for (;;) {
-      const next = yield* takeSignal;
+      const next: ConnectedLeaseSignal = yield* Effect.raceFirst(takeSignal, requestUnanswered);
       const end = yield* connectedLeaseEnd(next, lease);
       if (end !== undefined) {
         return end === "reset";
@@ -845,7 +921,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       });
       // The web and desktop foreground probe allows a busy host 15 seconds,
       // and a busy host can answer a fresh request before a queued probe.
-      const armSilentSocketCheck = Effect.fnUntraced(function* (signal: SupervisorSignal) {
+      const armSilentSocketCheck = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
         if (isForegroundProbe(signal)) return;
         if (silentSocket !== undefined) {
           recheck = true;
@@ -1080,6 +1156,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     generation = nextGeneration;
     yield* SubscriptionRef.set(prepared, Option.some(connectedLease.prepared));
     yield* SubscriptionRef.set(session, Option.some(connectedLease.session));
+    yield* SubscriptionRef.set(openingSession, Option.none());
     if (options?.learnRoutes !== undefined) {
       yield* learnRoutesFrom(options.learnRoutes, connectedLease).pipe(Effect.forkScoped);
     }
@@ -1450,6 +1527,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     target,
     state,
     session,
+    openingSession,
     prepared,
     connect,
     disconnect,
