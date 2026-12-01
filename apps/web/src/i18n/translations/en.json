@@ -13522,5 +13522,9 @@
   "5e743758092aa635": "Review",
   "5bd061483f6e5bad": "Show the last 7 days",
   "95487a7bcfb0567e": "A task holds at most {max} steps; this has {count}.",
-  "1adee934a957d926": "Nothing finished today yet."
+  "1adee934a957d926": "Nothing finished today yet.",
+  "7156c1fa76269bab": "Start another thread",
+  "f0e94ec6b33f9f93": "Link another thread",
+  "22dd12e942e36da7": "Fold",
+  "5723c0a1b6ef6287": "Unfold"
 }

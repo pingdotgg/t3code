@@ -543,7 +543,7 @@ export function boardTaskPrompt(
   }
   if (requirement !== null) {
     parts.push(
-      "If you have the board_set_steps tool, keep this task's steps on the board with it: start from the steps planned above when there are any, keeping their wording and done-when, or list your own before you start. Call it again as you go: mark the step you are on running, and a step done once its done-when holds, with what came of it in `result` when there is something to note (a PR number, a version). Add steps when more work turns up (a send-back, or something the user asks for). Work that should be delivered on its own is not a step: add it to the requirement with board_add_task.",
+      "If you have the board_set_steps tool, keep this task's steps on the board with it: start from the steps planned above when there are any, keeping their wording and done-when (if more than 12 of them are still to do, merge those into a few stages first), or list your own before you start: usually 3 to 8 stages that can each be checked once done, each with a short done-when, the small actions inside a stage not listed. Call it again as you go: mark the step you are on running, and a step done once its done-when holds, with what came of it in `result` when there is something to note (a PR number, a version). Add steps when more work turns up (a send-back, or something the user asks for). Work that should be delivered on its own is not a step: add it to the requirement with board_add_task.",
     );
     parts.push(
       options.commitFirst === true

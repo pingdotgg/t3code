@@ -442,6 +442,42 @@ it.effect("lets an agent plan, take, and finish its requirement's tasks on the b
     expect(
       declaredFailure(yield* call("board_set_steps", { cardId: "card:build", steps })),
     ).toMatchObject({ code: "invalid_request" });
+    // Steps are a few stages: a long list still to do goes back to be merged; done ones do not
+    // count, and nothing reaches the board.
+    const many = Array.from({ length: 13 }, (_, index) => ({
+      text: `Action ${index}`,
+      status: "pending",
+    }));
+    expect(declaredFailure(yield* call("board_set_steps", { steps: many }))).toMatchObject({
+      code: "invalid_request",
+    });
+    expect(
+      declaredFailure(
+        yield* call("board_propose_plan", {
+          tasks: [{ ref: "m", title: "Merge", steps: many.map(({ text }) => ({ text })) }],
+        }),
+      ),
+    ).toMatchObject({ code: "invalid_request" });
+    // A live task is changed, not added again under the same name.
+    expect(declaredFailure(yield* call("board_add_task", { title: " card:build " }))).toMatchObject(
+      { code: "invalid_request" },
+    );
+    // Nor does one plan name two tasks alike, or a lone card get a task of its own name.
+    expect(
+      declaredFailure(
+        yield* call("board_propose_plan", {
+          tasks: [
+            { ref: "p", title: "Pair test" },
+            { ref: "q", title: "pair test" },
+          ],
+        }),
+      ),
+    ).toMatchObject({ code: "invalid_request" });
+    expect(
+      declaredFailure(
+        yield* call("board_add_task", { requirementId: "card:lone", title: "card:lone" }),
+      ),
+    ).toMatchObject({ code: "invalid_request" });
 
     expect(calls).toEqual([
       {

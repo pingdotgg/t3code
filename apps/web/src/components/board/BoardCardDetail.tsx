@@ -9,6 +9,7 @@ import {
   ArrowLeftIcon,
   BotIcon,
   CheckIcon,
+  ChevronDownIcon,
   LinkIcon,
   MoreHorizontalIcon,
   PencilIcon,
@@ -36,6 +37,9 @@ import {
   MenuRadioGroup,
   MenuRadioItem,
   MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
   MenuTrigger,
 } from "../ui/menu";
 import { Switch } from "../ui/switch";
@@ -61,6 +65,12 @@ import { BOARD_COLUMN_DOT, useBoardColumnLabels } from "./useBoardColumnLabels";
 const MAX_LINKABLE_THREADS = 20;
 
 /** Everything about one card, editable in place; it fills the board view while open. */
+/** The first line of a card's details as plain text, for its folded view. */
+function detailsPreview(details: string): string {
+  const line = details.split("\n").find((entry) => entry.trim().length > 0) ?? "";
+  return `${line.replace(/^\s*(?:[#>*-]+|\d+\.)\s*/, "").replace(/[*`]/g, "")}…`;
+}
+
 export function BoardCardDetail({
   card,
   projects,
@@ -97,6 +107,15 @@ export function BoardCardDetail({
     : null;
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const [detailsDraft, setDetailsDraft] = useState<string | null>(null);
+  // A task's or a requirement's details are background to its steps or tasks, so they start
+  // folded; a plain card's details are the card, so they start open.
+  const [detailsOpen, setDetailsOpen] = useState(
+    !isTask &&
+      !isRequirement &&
+      !board.drafts.some(
+        (entry) => entry.environmentId === card.environmentId && entry.parentCardId === card.id,
+      ),
+  );
   // A saved edit shows at once; the card catches up when the server echoes it.
   const [pendingDetails, setPendingDetails] = useState<{
     readonly value: string;
@@ -120,6 +139,8 @@ export function BoardCardDetail({
     (module) => module.environmentId === card.environmentId && module.id === card.moduleId,
   );
   const progress = checklistProgress(details);
+  // Short details read in full; longer ones can fold to their first line.
+  const foldable = details.trim().length > 40 || details.trim().includes("\n");
 
   const saveTitle = () => {
     if (titleDraft === null) return;
@@ -206,6 +227,58 @@ export function BoardCardDetail({
             <MoreHorizontalIcon />
           </MenuTrigger>
           <MenuPopup align="end">
+            {!card.draft && card.threadIds.length > 0 ? (
+              <>
+                {project !== null ? (
+                  <MenuItem onClick={() => void handToAgent(project.id)}>
+                    <BotIcon />
+                    {gt("Start another thread")}
+                  </MenuItem>
+                ) : environmentProjects.length > 0 ? (
+                  <MenuSub>
+                    <MenuSubTrigger>
+                      <BotIcon />
+                      {gt("Start another thread")}
+                    </MenuSubTrigger>
+                    <MenuSubPopup>
+                      {environmentProjects.map((entry) => (
+                        <MenuItem key={entry.id} onClick={() => void handToAgent(entry.id)}>
+                          <ProjectDot name={entry.title} />
+                          {entry.title}
+                        </MenuItem>
+                      ))}
+                    </MenuSubPopup>
+                  </MenuSub>
+                ) : null}
+                {linkable.length > 0 ? (
+                  <MenuSub>
+                    <MenuSubTrigger>
+                      <LinkIcon />
+                      {gt("Link another thread")}
+                    </MenuSubTrigger>
+                    <MenuSubPopup className="max-w-80">
+                      {linkable.map((shell) => (
+                        <MenuItem
+                          key={shell.id}
+                          onClick={() =>
+                            void mutate({
+                              type: "card.attachThread",
+                              cardId: card.id,
+                              threadId: shell.id,
+                            })
+                          }
+                        >
+                          <span className="truncate">
+                            {displayThreadTitle(shell.title, messages)}
+                          </span>
+                        </MenuItem>
+                      ))}
+                    </MenuSubPopup>
+                  </MenuSub>
+                ) : null}
+                <MenuSeparator />
+              </>
+            ) : null}
             {card.archivedAt === null ? (
               <MenuItem onClick={() => void archive()}>
                 <ArchiveIcon />
@@ -505,6 +578,21 @@ export function BoardCardDetail({
               </span>
             ) : null}
             <span className="flex-1" />
+            {foldable && detailsDraft === null ? (
+              <Button
+                size="xs"
+                variant="ghost"
+                aria-expanded={detailsOpen}
+                onClick={() => setDetailsOpen(!detailsOpen)}
+              >
+                <ChevronDownIcon
+                  className={cn("transition-transform", !detailsOpen && "-rotate-90")}
+                />
+                {detailsOpen
+                  ? gt("Fold", { $context: "fold a card's details" })
+                  : gt("Unfold", { $context: "unfold a card's details" })}
+              </Button>
+            ) : null}
             {detailsDraft === null ? (
               <Button size="xs" variant="ghost" onClick={() => setDetailsDraft(details)}>
                 <PencilIcon />
@@ -545,6 +633,14 @@ export function BoardCardDetail({
             >
               {gt("Add details…")}
             </button>
+          ) : foldable && !detailsOpen ? (
+            <button
+              type="button"
+              onClick={() => setDetailsOpen(true)}
+              className="block w-full cursor-pointer truncate text-left text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            >
+              {detailsPreview(details)}
+            </button>
           ) : (
             <div className="text-sm">
               <ChatMarkdown
@@ -562,7 +658,6 @@ export function BoardCardDetail({
           )}
         </section>
 
-        {isRequirement ? null : <AcceptanceSection card={card} />}
         {card.steps.length > 0 ? (
           <section className="mt-5" aria-labelledby="board-card-steps-heading">
             <h3
@@ -574,6 +669,7 @@ export function BoardCardDetail({
             <TaskSteps steps={card.steps} finished={card.column === "done"} />
           </section>
         ) : null}
+        {isRequirement ? null : <AcceptanceSection card={card} />}
         {isTask ? null : (
           <RequirementTasks
             card={card}
@@ -616,8 +712,9 @@ export function BoardCardDetail({
               ))}
             </div>
           )}
-          {/* A planned card waits for the plan to be taken before any thread starts on it. */}
-          {card.draft ? null : (
+          {/* A planned card waits for the plan to be taken before any thread starts on it; one
+              with a thread already offers more from the card's menu. */}
+          {card.draft || card.threadIds.length > 0 ? null : (
             <div className="flex flex-wrap items-center gap-1.5">
               {card.projectId !== null && project !== null ? (
                 <Button size="xs" onClick={() => void handToAgent(project.id)}>

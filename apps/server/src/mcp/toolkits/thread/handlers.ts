@@ -111,6 +111,37 @@ const readQuestion = Effect.fn("mcp.readQuestion")(function* (input: {
   return { ...context, request, item };
 });
 /** A field the chosen action needs. `null` counts as given, as in `beforeRunId: null`. */
+/**
+ * The most steps an agent may give one task still to do. Steps are a task's checkpoints; a longer
+ * list is actions written one by one, which the board would show as a wall of lines.
+ */
+const MAX_AGENT_STEPS = 12;
+const tooManySteps = (title: string | null, count: number) =>
+  new OrchestratorMcpFailure({
+    code: "invalid_request",
+    message: `${title === null ? "This task" : `“${title}”`} has ${count} steps to do; keep 3 to 8, at most ${MAX_AGENT_STEPS}. A step is a stage that can be checked once it is done: merge the small actions inside it into one step, and send the list again.`,
+  });
+/** A live task of the requirement with the same title as one about to be added. */
+const sameTask = (
+  cards: ReadonlyArray<BoardCard>,
+  requirementId: BoardCardId,
+  titles: ReadonlyArray<string>,
+) => {
+  const wanted = new Set(titles.map((title) => title.trim().toLowerCase()));
+  return cards.find(
+    (card) =>
+      card.parentCardId === requirementId &&
+      card.archivedAt === null &&
+      !card.draft &&
+      wanted.has(card.title.trim().toLowerCase()),
+  );
+};
+const duplicateTask = (card: BoardCard) =>
+  new OrchestratorMcpFailure({
+    code: "invalid_request",
+    message: `“${card.title}” is already a task of this requirement (${card.id}). Change that task instead of adding it again: the thread working on it updates its steps with board_set_steps.`,
+  });
+
 const boardFailure = (error: { readonly message: string }) =>
   new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
 
@@ -719,6 +750,20 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       Effect.gen(function* () {
         const { threadId, board } = yield* boardThread("board_propose_plan");
         yield* refuseSideChat(threadId, "board_propose_plan");
+        const named = input.tasks.map((task) => task.title.trim().toLowerCase());
+        const twice = input.tasks.find(
+          (task, index) => named.indexOf(named[index] ?? "") !== index,
+        );
+        if (twice !== undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `Two tasks of this plan are both called “${twice.title}”. Make them one task, or name them apart.`,
+          });
+        }
+        const crowded = input.tasks.find((task) => (task.steps ?? []).length > MAX_AGENT_STEPS);
+        if (crowded !== undefined) {
+          return yield* tooManySteps(crowded.title, (crowded.steps ?? []).length);
+        }
         let requirementId = input.requirementId ?? (yield* requirementOf(threadId));
         let draft: boolean;
         if (requirementId === null) {
@@ -749,6 +794,12 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         } else {
           // Tasks join a requirement already under way; splitting a lone card waits for the user.
           const { cards } = yield* board.list().pipe(Effect.mapError(boardFailure));
+          const twin = sameTask(
+            cards,
+            requirementId,
+            input.tasks.map((task) => task.title),
+          );
+          if (twin !== undefined) return yield* duplicateTask(twin);
           const target = cards.find((card) => card.id === requirementId);
           const pending = cards.some((card) => card.parentCardId === requirementId && card.draft);
           draft =
@@ -795,6 +846,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         // A lone card asked for one more step becomes a requirement: the work so far is its first
         // task, and the new one follows it.
         const { cards } = yield* board.list().pipe(Effect.mapError(boardFailure));
+        const twin = sameTask(cards, requirementId, [input.title]);
+        if (twin !== undefined) return yield* duplicateTask(twin);
         const target = cards.find((card) => card.id === requirementId);
         const lone =
           target !== undefined &&
@@ -804,6 +857,14 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             (card) =>
               card.parentCardId === requirementId && card.archivedAt === null && !card.draft,
           );
+        // A lone card's work becomes its first task under the card's own title.
+        if (
+          lone &&
+          target !== undefined &&
+          target.title.trim().toLowerCase() === input.title.trim().toLowerCase()
+        ) {
+          return yield* duplicateTask(target);
+        }
         const firstTaskId = lone
           ? yield* board.upgradeToRequirement(requirementId).pipe(Effect.mapError(boardFailure))
           : null;
@@ -890,6 +951,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       Effect.gen(function* () {
         const { threadId, board } = yield* boardThread("board_set_steps");
         yield* refuseSideChat(threadId, "board_set_steps");
+        // Finished steps are history and may run long; what is still to do stays a few stages.
+        const open = input.steps.filter((step) => step.status !== "done").length;
+        if (open > MAX_AGENT_STEPS) return yield* tooManySteps(null, open);
         const card =
           input.cardId === undefined
             ? yield* board.cardForThread(threadId).pipe(Effect.mapError(boardFailure))
