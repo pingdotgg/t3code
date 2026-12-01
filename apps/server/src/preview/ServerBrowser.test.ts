@@ -3143,8 +3143,7 @@ it.live("a long paste into the streamed browser never ends in half an emoji", ()
       yield* evaluate(`document.querySelector("textarea").focus()`);
       yield* viewer.input({ type: "text", text: `${"a".repeat(9_999)}😀` });
       const typed = (yield* evaluate(`document.querySelector("textarea").value`)) as string;
-      expect(typed.isWellFormed(), "the field holds no lone surrogate").toBe(true);
-      expect(typed).not.toContain("\uFFFD");
+      expect(typed).toBe("a".repeat(9_999));
     }),
   ).pipe(Effect.provide(layer)),
 );
