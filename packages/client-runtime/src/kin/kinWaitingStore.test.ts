@@ -680,3 +680,125 @@ describe("one action at a time on a waiting message, in one window", () => {
     expect(store.read(ada).items).toEqual([]);
   });
 });
+
+describe("the phone leaves and comes back", () => {
+  const T = (second: number) => `2026-12-01T09:00:${String(second).padStart(2, "0")}.000Z`;
+  const working = (label: string | null = null) =>
+    ({
+      agentId: "agent-finn",
+      wakeupId: "w-1",
+      state: "working",
+      label,
+      startedAt: T(10),
+      since: T(10),
+    }) as KinPresence;
+  const reply = {
+    messageId: "m-15",
+    status: "posted",
+    author: { _tag: "agent", agentId: "agent-finn" },
+    createdAt: T(15),
+  } as unknown as KinMessage;
+  const direct = { kind: "direct", agentId: "agent-finn" } as const;
+
+  const phone = async () => {
+    const shared = browser();
+    const registry = AtomRegistry.make();
+    const store = createKinWaiting({
+      registry,
+      storage: shared.tab(),
+      session: "s-1",
+      makeId: () => "id",
+    });
+    const sent: Array<string> = [];
+    const watcher = createKinWaitingWatcher({
+      store,
+      registry,
+      inbox: () =>
+        Atom.make(
+          AsyncResult.success({
+            value: { chats: [], waiting: [] },
+            live: true,
+            savedAt: null,
+          }) as never,
+        ),
+      connected: () => Atom.make(true),
+      send: async (_key, body) => {
+        sent.push(body);
+        return "queued";
+      },
+    });
+    await store.load();
+    watcher.show(ada, { chat: direct, live: true, presence: [working()], messages: [] });
+    const view = kinWaitingChatView({
+      session: "s-1",
+      live: true,
+      agentId: "agent-finn",
+      presence: [working()],
+      messages: [],
+      now: 20_000,
+    });
+    const message = { id: "a", body: "first", createdAt: T(12) };
+    expect(await watcher.add(ada, "a", (current) => kinWaitingAdd(current, view, message))).toBe(
+      "added",
+    );
+    await store.flushWrites();
+    const landed = () =>
+      watcher.show(ada, { chat: direct, live: true, presence: [], messages: [reply] });
+    const held = () => store.read(ada).items.map((item) => [item.id, item.held]);
+    return { shared, store, watcher, sent, landed, held };
+  };
+
+  it("the reply ends while away: on return what the stream still held shows it going, then it lands; held", async () => {
+    const { store, watcher, sent, landed, held } = await phone();
+    // Home: inactive, then background. The run ends while the app is away.
+    watcher.pause();
+    watcher.pause();
+    // Back: the app is told first; the stream's catch-up comes after.
+    watcher.resume();
+    await store.flushWrites();
+    landed();
+    await store.flushWrites();
+    expect(sent).toEqual([]);
+    expect(held()).toEqual([["a", "away"]]);
+  });
+
+  it("back to active with no background reported in between: still a break, still held", async () => {
+    const { store, watcher, sent, landed, held } = await phone();
+    watcher.resume();
+    await store.flushWrites();
+    landed();
+    await store.flushWrites();
+    expect(sent).toEqual([]);
+    expect(held()).toEqual([["a", "away"]]);
+  });
+
+  it("a send already on its way when the app leaves does not go: held", async () => {
+    const { shared, store, watcher, sent, landed, held } = await phone();
+    const release = shared.hold();
+    landed();
+    // The claim to send it waits on storage; the app goes to the background meanwhile.
+    await Promise.resolve();
+    watcher.pause();
+    release();
+    await store.flushWrites();
+    expect(sent).toEqual([]);
+    expect(held()).toEqual([["a", "away"]]);
+  });
+
+  it("back while the same run is still going, as the stream shows after the return: it goes once at the end", async () => {
+    const { store, watcher, sent, landed, held } = await phone();
+    watcher.pause();
+    watcher.resume();
+    watcher.show(ada, {
+      chat: direct,
+      live: true,
+      presence: [working("Writing a reply")],
+      messages: [],
+    });
+    await store.flushWrites();
+    landed();
+    await store.flushWrites();
+    expect(sent).toEqual(["first"]);
+    expect(held()).toEqual([]);
+  });
+});

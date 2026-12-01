@@ -67,7 +67,11 @@ export function createKinWaitingWatcher(options: {
 }) {
   const { store, registry } = options;
   const { session } = store;
-  const open = new Map<string, KinWaitingOpenChat>();
+  // Each return to the front starts a new period; what was read before it is stale.
+  let front = 0;
+  const open = new Map<string, KinWaitingOpenChat & { readonly front: number }>();
+  /** The period in which each host's Chats list last changed. */
+  const heard = new Map<string, number>();
   const seen = new Map<string, ReadonlyArray<KinMessage>>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const hosts = new Map<string, () => void>();
@@ -116,6 +120,7 @@ export function createKinWaitingWatcher(options: {
     key: KinWaitingChatKey,
     item: KinWaitingItem,
     claimed: Promise<KinWaitingClaim>,
+    decidedIn: number,
   ) => {
     const claim = await claimed;
     if (claim === "failed") {
@@ -129,6 +134,13 @@ export function createKinWaitingWatcher(options: {
       });
     }
     if (claim === "lost") return;
+    // The app left since it decided: nothing goes by itself across a break.
+    if (!foreground || front !== decidedIn) {
+      const away = { ...item, held: "away" as const };
+      const now = store.read(key);
+      store.write(key, { ...now, items: [away, ...now.items] });
+      return store.settle(key, away, false);
+    }
     const refused = refusal(await options.send(key, item.body));
     if (refused === null) return store.settle(key, item, true);
     const failed = { ...item, held: "sendFailed" as const, error: refused };
@@ -143,6 +155,7 @@ export function createKinWaitingWatcher(options: {
     const current = store.read(key);
     const shown = open.get(id);
     let view: KinWaitingView | null = null;
+    const stale = (shown?.front ?? heard.get(key.environmentId)) !== front;
     if (shown !== undefined) {
       if (shown.chat?.kind === "other") return store.write(key, { ...current, items: [] });
       if (shown.chat?.kind === "direct")
@@ -160,7 +173,7 @@ export function createKinWaitingWatcher(options: {
       view = list.view;
     }
     if (view === null) return;
-    const next = kinWaitingStep(current, view);
+    const next = kinWaitingStep(current, stale ? { ...view, stale: true } : view);
     clearTimeout(timers.get(id));
     timers.delete(id);
     if (next.wakeAt !== null)
@@ -172,7 +185,7 @@ export function createKinWaitingWatcher(options: {
       // Claimed in storage before it leaves `items`, so no other window can take it too.
       const claimed = store.claim(key, next.send.id);
       store.write(key, next.state);
-      await deliver(key, next.send, claimed);
+      await deliver(key, next.send, claimed, front);
     } else if (next.state !== current) store.write(key, next.state);
   };
 
@@ -201,12 +214,12 @@ export function createKinWaitingWatcher(options: {
       }
     for (const environmentId of needed) {
       if (hosts.has(environmentId)) continue;
-      const stopInbox = registry.subscribe(options.inbox(environmentId), () =>
-        stepHost(environmentId),
-      );
-      const stopLink = registry.subscribe(options.connected(environmentId), () =>
-        stepHost(environmentId),
-      );
+      const changed = () => {
+        heard.set(environmentId, front);
+        stepHost(environmentId);
+      };
+      const stopInbox = registry.subscribe(options.inbox(environmentId), changed);
+      const stopLink = registry.subscribe(options.connected(environmentId), changed);
       hosts.set(environmentId, () => {
         stopInbox();
         stopLink();
@@ -245,8 +258,10 @@ export function createKinWaitingWatcher(options: {
     for (const { key } of store.chats()) void change(key, kinWaitingAway);
     followHosts();
   };
+  /** Any report of being in front ends a break, even one the app wasn't told began. */
   const resume = () => {
-    if (foreground) return;
+    front += 1;
+    if (foreground) for (const { key } of store.chats()) void change(key, kinWaitingAway);
     foreground = true;
     followHosts();
     for (const { key } of store.chats()) step(idOf(key));
@@ -272,7 +287,7 @@ export function createKinWaitingWatcher(options: {
     },
     /** An open chat's view of its runs; it is watched from it until `hide`. */
     show: (key: KinWaitingChatKey, chat: KinWaitingOpenChat) => {
-      open.set(idOf(key), chat);
+      open.set(idOf(key), { ...chat, front });
       step(idOf(key));
     },
     /** The chat left the screen: its list row watches on, from the newest messages it held. */

@@ -122,6 +122,8 @@ export interface KinWaitingView {
   /** Off screen, the newest message's time: a run first seen there began no earlier. */
   readonly since: string | null;
   readonly now: number;
+  /** Read before the app's last break: a run it shows as going may have ended since. */
+  readonly stale?: true;
 }
 
 const going = (line: KinPresence) => line.state !== "seen" && line.state !== "deferred";
@@ -210,6 +212,11 @@ const noticeFor = (
 
 const stoppedNotice = (message: KinMessage) => message.messageId.startsWith("kin-stopped:");
 
+/** Stopped, here or by anyone: its line may show a while longer, but no reply is coming. */
+const stoppedRun = (state: KinWaitingState, view: KinWaitingView, run: KinFaceTurn) =>
+  run.wakeupId !== null &&
+  (state.stopped.has(run.wakeupId) || noticeFor(view.messages, run, stoppedNotice));
+
 /** Whether an item waits now; anything else is held. */
 export const kinWaitingNow = (item: KinWaitingItem, session: string) =>
   item.held === null && item.session === session;
@@ -240,7 +247,12 @@ export function kinWaitingAdd(
   if (run === null && !(waiting && state.watch?.kind === "next")) return null;
   const item: KinWaitingItem = { ...message, session: view.session, held: null, error: null };
   const watch: KinWaitingWatch =
-    waiting && state.watch !== null ? state.watch : { kind: "run", turn: run!, endedAt: null };
+    waiting && state.watch !== null
+      ? state.watch
+      : // Behind a stopped run, the reply it waits for is the next run's.
+        stoppedRun(state, view, run!)
+        ? { kind: "next", sentAt: view.now, ended: run! }
+        : { kind: "run", turn: run!, endedAt: null };
   return { ...state, items: [...state.items, item], watch };
 }
 
@@ -250,7 +262,7 @@ export function kinWaitingStopped(
   session: string,
   wakeupId: string,
 ): KinWaitingState {
-  // One added later still waits on the stopping run, and is held however that run ends.
+  // One added later waits for the run after this one (see `kinWaitingAdd`).
   return {
     ...holdWaiting(state, session, "stopped"),
     stopped: new Set(state.stopped).add(wakeupId),
@@ -296,6 +308,8 @@ export function kinWaitingStep(
         ? watch.turn.wakeupId === null || run.wakeupId === watch.turn.wakeupId
         : run.wakeupId !== watch.ended.wakeupId);
     if (!goes) return hold("away");
+    // Only what came in since the return can say the same run still goes.
+    if (view.stale === true) return calm;
     const { unseen: _unseen, ...seen } = watch;
     return kinWaitingStep({ ...state, watch: seen }, view);
   }

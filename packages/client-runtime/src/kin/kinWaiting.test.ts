@@ -278,6 +278,24 @@ describe("kinWaitingStep: the app in the background", () => {
     expect(heldAs(back.state)).toEqual(["offline", "offline"]);
   });
 
+  it("on return, a run that shows as going only in what was read before the break isn't believed", () => {
+    const stale = { ...view(), stale: true as const };
+    const back = kinWaitingStep(kinWaitingAway(twoWaiting()), stale);
+    expect(back.send).toBeNull();
+    expect(heldAs(back.state)).toEqual([null, null]);
+    expect(back.state.watch?.unseen).toBe(true);
+    // What comes in after the return shows it ended: it ended while away.
+    const landed = kinWaitingStep(back.state, view({ presence: [], messages: [reply(15)] }));
+    expect(landed.send).toBeNull();
+    expect(heldAs(landed.state)).toEqual(["away", "away"]);
+    // Read before the break, an end is believed: nothing waits on a run already over.
+    const ended = { ...view({ presence: [], messages: [reply(15)] }), stale: true as const };
+    expect(heldAs(kinWaitingStep(kinWaitingAway(twoWaiting()), ended).state)).toEqual([
+      "away",
+      "away",
+    ]);
+  });
+
   it("on return, a run still going keeps them waiting, and its later end sends as usual", () => {
     const back = kinWaitingStep(kinWaitingAway(twoWaiting()), listed());
     expect(heldAs(back.state)).toEqual([null, null]);
@@ -364,18 +382,49 @@ describe("kinWaitingStep: Stop", () => {
     expect(kinWaitingStep(stopped, landed).send).toBeNull();
   });
 
-  it("Stop, then added: it waits while the run shows, and is held however that run ends", () => {
+  it("Stop, then added while the stopped run still shows: it waits for the run after it", () => {
+    const stoppedNotice = notice("kin-stopped:w-1", 14);
+    for (const [label, state, messages] of [
+      ["stopped here", kinWaitingStopped(KIN_WAITING_EMPTY, "s-1", "w-1"), []],
+      ["stopped elsewhere", KIN_WAITING_EMPTY, [stoppedNotice]],
+    ] as const) {
+      const added = kinWaitingAdd(state, view({ messages }), {
+        id: "c",
+        body: "after stop",
+        createdAt: T(16),
+      })!;
+      const now = kinWaitingStep(added, view({ messages }));
+      expect(heldAs(now.state), label).toEqual([null]);
+      // The stopped run ends, its reply or not: nothing goes, nothing is held for it.
+      const end = kinWaitingStep(
+        now.state,
+        view({ presence: [], messages: [...messages, reply(15)] }),
+      );
+      expect(end.send, label).toBeNull();
+      expect(heldAs(end.state), label).toEqual([null]);
+      // The next run is the one it waits behind, and its reply sends it.
+      const next = kinWaitingStep(
+        end.state,
+        view({ presence: [line("w-2", 20)], messages: [...messages, reply(15)] }),
+      );
+      expect(next.state.watch, label).toMatchObject({ kind: "run", turn: { wakeupId: "w-2" } });
+      const sent = kinWaitingStep(
+        next.state,
+        view({ presence: [], messages: [...messages, reply(15), reply(25)], now: 26_000 }),
+      );
+      expect(sent.send?.id, label).toBe("c");
+    }
+  });
+
+  it("Stop, then added: with no run after the stopped one, it is held, never sent", () => {
     const stopped = kinWaitingStopped(KIN_WAITING_EMPTY, "s-1", "w-1");
-    const added = kinWaitingAdd(stopped, view(), {
-      id: "c",
-      body: "after stop",
-      createdAt: T(16),
-    })!;
-    expect(kinWaitingRows(added.items, "s-1")[0]!.waiting).toBe(true);
-    // Even if the reply landed before the stop took.
-    const end = kinWaitingStep(added, landed);
-    expect(end.send).toBeNull();
-    expect(heldAs(end.state)).toEqual(["stopped"]);
+    const added = kinWaitingAdd(stopped, view(), { id: "c", body: "x", createdAt: T(16) })!;
+    const late = kinWaitingStep(
+      added,
+      view({ presence: [], messages: [reply(15)], now: 20_000 + KIN_WAITING_NEXT_RUN_MS }),
+    );
+    expect(late.send).toBeNull();
+    expect(heldAs(late.state)).toEqual(["noReply"]);
   });
 });
 
