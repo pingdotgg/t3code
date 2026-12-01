@@ -20,6 +20,7 @@ export default Effect.gen(function* () {
     audience TEXT CHECK (audience IN ('team', 'owners')),
     role TEXT,
     record_id TEXT,
+    source_key TEXT,
     doc_version INTEGER,
     sha256 TEXT,
     bytes INTEGER,
@@ -46,6 +47,10 @@ export default Effect.gen(function* () {
     WHERE role IS NOT NULL AND trashed_at IS NULL`;
   yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS kin_files_record ON kin_files (org_id, record_id)
     WHERE record_id IS NOT NULL`;
+  // What Kin filed it from (`doc:<record>`, `bill:<sha256>`), so a backfill or the Docs mirror
+  // never files the same thing twice, and never again once it was deleted for good.
+  yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS kin_files_source ON kin_files (org_id, source_key)
+    WHERE source_key IS NOT NULL`;
   yield* sql`CREATE INDEX IF NOT EXISTS kin_files_trashed ON kin_files (org_id, trashed_at)
     WHERE trashed_at IS NOT NULL`;
   yield* sql`CREATE INDEX IF NOT EXISTS kin_files_changed ON kin_files (org_id, changed_at)`;
@@ -56,6 +61,7 @@ export default Effect.gen(function* () {
     org_id TEXT NOT NULL REFERENCES kin_orgs(org_id) ON DELETE CASCADE,
     batch_id TEXT NOT NULL,
     file_id TEXT NOT NULL,
+    source_key TEXT,
     op TEXT NOT NULL CHECK (op IN
       ('make', 'write', 'move', 'copy', 'rename', 'trash', 'restore', 'label', 'purge')),
     actor_kind TEXT NOT NULL CHECK (actor_kind IN ('person', 'agent', 'system')),
@@ -78,6 +84,8 @@ export default Effect.gen(function* () {
     ON kin_file_changes (org_id, batch_id)`;
   yield* sql`CREATE INDEX IF NOT EXISTS kin_file_changes_file
     ON kin_file_changes (org_id, file_id, seq)`;
+  yield* sql`CREATE INDEX IF NOT EXISTS kin_file_changes_source
+    ON kin_file_changes (org_id, source_key) WHERE source_key IS NOT NULL`;
   // The restore copy of each version's bytes, by content, kept in the attachment store under an
   // id only Files hands out, so nothing that clears chat files can remove one.
   yield* sql`CREATE TABLE IF NOT EXISTS kin_file_copies (
