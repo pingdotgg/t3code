@@ -69,7 +69,10 @@ function ForkButton({ onFinished }: { onFinished: () => void }) {
   );
 }
 
-it("stays in the chat the user is opening when a response fork syncs first", async () => {
+it.each([
+  ["while a response fork syncs", false],
+  ["before a response fork starts", true],
+])("stays in the chat the user starts opening %s", async (_, openFirst) => {
   const otherLoaded = Promise.withResolvers<void>();
   const waitingForShell = Promise.withResolvers<void>();
   const shellReady = Promise.withResolvers<boolean>();
@@ -83,21 +86,20 @@ it("stays in the chat the user is opening when a response fork syncs first", asy
   });
   const router = screen.router!;
   router.routeTree.update({
-    loader: ({ location }: { location: { pathname: string } }) =>
+    beforeLoad: ({ location }: { location: { pathname: string } }) =>
       location.pathname === otherPath ? otherLoaded.promise : undefined,
   });
+  const open = () => void router.navigate({ to: otherPath });
+  if (openFirst) open();
   await screen.getByRole("button", { name: "Fork from this response" }).click();
   await waitingForShell.promise;
-  const opening = router.navigate({ to: otherPath });
+  if (!openFirst) open();
 
   await act(() => shellReady.resolve(true));
   await finished.promise;
-  await act(async () => {
-    otherLoaded.resolve();
-    await opening;
-  });
+  await act(() => otherLoaded.resolve());
 
-  expect(router.state.location.pathname).toBe(otherPath);
+  await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe(otherPath));
 });
 
 it("opens the response fork when the user stays in its source chat", async () => {
