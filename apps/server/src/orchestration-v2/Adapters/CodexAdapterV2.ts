@@ -1643,6 +1643,18 @@ const isDescendantCodexTurn = (
   return false;
 };
 
+const isSubagentOfProviderThread = (
+  candidate: ActiveCodexTurnContext,
+  providerThreadId: string,
+): boolean => {
+  let parent = candidate.subagent?.parentContext;
+  while (parent !== undefined) {
+    if (parent.providerThread.id === providerThreadId) return true;
+    parent = parent.subagent?.parentContext;
+  }
+  return false;
+};
+
 interface PendingCodexSubagentTurnStarted {
   readonly nativeTurnId: string;
   readonly startedAt: DateTime.Utc;
@@ -9907,55 +9919,78 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               // parent would leave them running commands against the restored workspace.
               // Loop so subagents that register while interrupts are in flight are stopped too.
               const stoppedSubagentTurns = new Set<ActiveCodexTurnContext>();
-              while (true) {
-                const runningSubagentTurns = Array.from(
-                  (yield* Ref.get(activeTurns)).values(),
-                ).filter(
-                  (context) =>
-                    context.subagent !== null &&
-                    !stoppedSubagentTurns.has(context) &&
-                    approvalOwnerCodexTurn(context).owner.providerThread.id ===
-                      threadInput.providerThread.id,
-                );
-                if (runningSubagentTurns.length === 0) break;
-                const interrupted = yield* Effect.forEach(
-                  runningSubagentTurns,
-                  (context) =>
-                    Effect.flatMap(getNativeThreadId(context.providerThread), (subagentThreadId) =>
-                      client.request("turn/interrupt", {
-                        threadId: subagentThreadId,
-                        turnId: context.nativeTurnId,
-                      }),
-                    ).pipe(
-                      // Codex rejects the interrupt when the turn ended on its own meanwhile.
-                      Effect.catch((cause) =>
-                        Ref.get(activeTurns).pipe(
-                          Effect.flatMap((turns) =>
-                            turns.get(context.nativeTurnId) === context
-                              ? Effect.fail(cause)
-                              : Effect.void,
+              const markedInterruptingNativeTurns = new Set<string>();
+              yield* Effect.gen(function* () {
+                while (true) {
+                  const runningSubagentTurns = Array.from(
+                    (yield* Ref.get(activeTurns)).values(),
+                  ).filter(
+                    (context) =>
+                      !stoppedSubagentTurns.has(context) &&
+                      isSubagentOfProviderThread(context, threadInput.providerThread.id),
+                  );
+                  if (runningSubagentTurns.length === 0) return;
+                  // A child that completes before its interrupt lands must not wake the parent.
+                  yield* Ref.update(interruptingNativeTurns, (current) => {
+                    const updated = new Set(current);
+                    for (const context of runningSubagentTurns) {
+                      if (updated.has(context.nativeTurnId)) continue;
+                      updated.add(context.nativeTurnId);
+                      markedInterruptingNativeTurns.add(context.nativeTurnId);
+                    }
+                    return updated;
+                  });
+                  const interrupted = yield* Effect.forEach(
+                    runningSubagentTurns,
+                    (context) =>
+                      Effect.flatMap(
+                        getNativeThreadId(context.providerThread),
+                        (subagentThreadId) =>
+                          client.request("turn/interrupt", {
+                            threadId: subagentThreadId,
+                            turnId: context.nativeTurnId,
+                          }),
+                      ).pipe(
+                        // Codex rejects the interrupt when the turn ended on its own meanwhile.
+                        Effect.catch((cause) =>
+                          Ref.get(activeTurns).pipe(
+                            Effect.flatMap((turns) =>
+                              turns.get(context.nativeTurnId) === context
+                                ? Effect.fail(cause)
+                                : Effect.void,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  { concurrency: "unbounded", discard: true },
-                ).pipe(Effect.timeoutOption("10 seconds"));
-                if (Option.isNone(interrupted)) {
-                  return yield* toProtocolError(
-                    "Codex did not confirm stopping the thread's running subagents within 10 seconds; rollback was not applied.",
-                  );
+                    { concurrency: "unbounded", discard: true },
+                  ).pipe(Effect.timeoutOption("10 seconds"));
+                  if (Option.isNone(interrupted)) {
+                    return yield* toProtocolError(
+                      "Codex did not confirm stopping the thread's running subagents within 10 seconds; rollback was not applied.",
+                    );
+                  }
+                  const completedAt = yield* DateTime.now;
+                  for (const context of runningSubagentTurns) {
+                    stoppedSubagentTurns.add(context);
+                    yield* finalizeCodexTurn({
+                      context,
+                      nativeTurnId: context.nativeTurnId,
+                      status: "interrupted",
+                      completedAt,
+                    });
+                  }
                 }
-                const completedAt = yield* DateTime.now;
-                for (const context of runningSubagentTurns) {
-                  stoppedSubagentTurns.add(context);
-                  yield* finalizeCodexTurn({
-                    context,
-                    nativeTurnId: context.nativeTurnId,
-                    status: "interrupted",
-                    completedAt,
-                  });
-                }
-              }
+              }).pipe(
+                Effect.ensuring(
+                  Ref.update(interruptingNativeTurns, (current) => {
+                    const updated = new Set(current);
+                    for (const nativeTurnId of markedInterruptingNativeTurns) {
+                      updated.delete(nativeTurnId);
+                    }
+                    return updated;
+                  }),
+                ),
+              );
               const { historyMode, loaded } = yield* ensureInitialized.pipe(
                 Effect.andThen(readCodexThreadHistoryMetadata(client.raw, threadId)),
               );
