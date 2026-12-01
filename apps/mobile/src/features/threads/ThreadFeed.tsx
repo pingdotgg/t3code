@@ -15,6 +15,7 @@ import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import {
+  createMediaVisibility,
   ThreadMarkdownVideo,
   ThreadMediaRetainContext,
   ThreadMediaVisibleContext,
@@ -167,6 +168,7 @@ import { Image as ExpoImage } from "expo-image";
 import { useResolveClassNames } from "uniwind";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { useFilePreviewGallery, FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
+import type { FilePreviewItem } from "../../components/ui/FilePreviewModal.types";
 import { assetImageSource } from "../../lib/assetImageSource";
 import {
   filePreviewSourceIdentifier,
@@ -356,7 +358,14 @@ import {
   THREAD_FEED_MAINTAIN_SCROLL_AT_END,
   THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD,
 } from "./threadFeedEndFollow";
+import {
+  messageHeightFloor,
+  rememberedThreadFeedRowHeight,
+  rememberThreadFeedRowHeight,
+  THREAD_FEED_ESTIMATED_ITEM_SIZE,
+} from "./threadFeedRowHeights";
 import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
+import { LiveReplyRow } from "./LiveReplyRow";
 import { perfProbe, type PerfProbe } from "../development/perf-probe-hooks";
 
 const linkedThreadEnvironmentIds = (markdown: string, environmentId: EnvironmentId) =>
@@ -1261,9 +1270,11 @@ function ThreadMediaVisibility(props: {
   readonly children: ReactNode;
 }) {
   const { rowId, setRetainedRowId } = props;
-  const [visible, setVisible] = useState(false);
+  // A changed context value would make React search the row's whole tree for readers each time
+  // it scrolls into view, so the row keeps one store and only its media re-renders.
+  const [visibility] = useState(createMediaVisibility);
   useViewabilityAmount<ThreadFeedEntry>(
-    useCallback((token) => setVisible(token.sizeVisible > 0), []),
+    useCallback((token) => visibility.set(token.sizeVisible > 0), [visibility]),
   );
   const retain = useCallback(
     (retained: boolean) =>
@@ -1272,7 +1283,7 @@ function ThreadMediaVisibility(props: {
   );
   return (
     <ThreadMediaRetainContext value={retain}>
-      <ThreadMediaVisibleContext value={visible}>{props.children}</ThreadMediaVisibleContext>
+      <ThreadMediaVisibleContext value={visibility}>{props.children}</ThreadMediaVisibleContext>
     </ThreadMediaRetainContext>
   );
 }
@@ -2464,6 +2475,102 @@ function renderFeedEntry(
             context: message.context,
           })
         : null;
+      const bubbleBody = bubbleBodyVisible ? (
+        <>
+          {pendingBubbleAttachments.map((attachment) =>
+            attachment.type === "image" && attachment.uploadedAttachmentId ? (
+              <MessageAttachmentImage
+                key={attachment.id}
+                environmentId={props.environmentId}
+                attachmentId={attachment.uploadedAttachmentId}
+                name={attachment.name}
+                mimeType={attachment.mimeType}
+                className="h-[140px] w-[180px] rounded-[14px]"
+                onPressPreview={props.onPressPreview}
+              />
+            ) : attachment.type === "image" ? (
+              <Pressable
+                key={attachment.id}
+                accessibilityRole="imagebutton"
+                accessibilityLabel={m(msg("Open {name}", { name: attachment.name }))}
+                onPress={() => {
+                  const source = composerImageGallery([attachment])[0];
+                  if (source)
+                    props.onPressPreview({
+                      ...source,
+                      gallery: composerImageGallery(
+                        entry.pendingMessage?.attachments ?? [],
+                        props.environmentId,
+                      ),
+                    });
+                }}
+              >
+                <Image
+                  source={{ uri: attachment.previewUri }}
+                  style={{ width: 180, height: 140, borderRadius: 14 }}
+                />
+              </Pressable>
+            ) : (
+              <MessageAttachmentUnknown key={attachment.id} name={attachment.name} />
+            ),
+          )}
+          {/* An empty container still takes a gap, which pads every attachment-free bubble. */}
+          {visibleAttachments.length > 0 ? (
+            <View className={inlineAttachmentIds.size ? "flex-row flex-wrap gap-2" : "gap-2"}>
+              {visibleAttachments.map((attachment) => {
+                return isImageAttachment(attachment) ? (
+                  <MessageAttachmentImage
+                    key={attachment.id}
+                    environmentId={props.environmentId}
+                    attachmentId={attachment.id}
+                    name={attachment.name}
+                    mimeType={attachment.mimeType}
+                    className={
+                      inlineAttachmentIds.size
+                        ? "h-24 w-24 rounded-[14px] bg-user-bubble-foreground/15"
+                        : "aspect-[1.3] w-full rounded-[14px] bg-user-bubble-foreground/15"
+                    }
+                    onPressPreview={props.onPressPreview}
+                  />
+                ) : isFileAttachment(attachment) ? (
+                  <MessageAttachmentFile
+                    key={attachment.id}
+                    environmentId={props.environmentId}
+                    attachment={attachment}
+                    onPressPreview={props.onPressPreview}
+                    onPlaybackStart={props.onPlaybackStart}
+                  />
+                ) : (
+                  <MessageAttachmentUnknown key={attachment.id} name={attachment.name} />
+                );
+              })}
+            </View>
+          ) : null}
+          {presentation.text.trim().length > 0 ? (
+            <MarkdownImageAvailableWidthContext
+              value={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
+            >
+              <CollapsibleUserMessageBody
+                collapsible={foldRowId === null}
+                expanded={props.expandedWorkRows[`message:${message.id}`] ?? false}
+                onToggle={() => props.onToggleUserMessage(`message:${message.id}`, entry.id)}
+                bubbleColor={userBubbleColor}
+              >
+                <UserMessageContent
+                  text={renderedText}
+                  environmentId={props.environmentId}
+                  context={message.context}
+                  markdownStyles={styles}
+                  reviewCommentColors={props.reviewCommentColors}
+                  skills={props.skills}
+                  linkHandlers={props.markdownLinkHandlers}
+                  renderImage={props.renderMarkdownImage}
+                />
+              </CollapsibleUserMessageBody>
+            </MarkdownImageAvailableWidthContext>
+          ) : null}
+        </>
+      ) : null;
       const hasBubble =
         fileCards === null &&
         (foldRowId !== null ||
@@ -2530,7 +2637,8 @@ function renderFeedEntry(
           ) : null}
           {hasBubble ? (
             <View
-              className="min-w-0 rounded-[20px]"
+              // A plain message pads the bubble itself instead of wrapping its body in another view.
+              className={cn("min-w-0 rounded-[20px]", foldRowId === null && "gap-2 px-3.5 py-2.5")}
               style={{
                 backgroundColor: userBubbleColor,
                 maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth,
@@ -2560,106 +2668,11 @@ function renderFeedEntry(
                   iconSubtleColor={iconSubtleColor}
                 />
               ) : null}
-              {bubbleBodyVisible ? (
-                <View className={cn("gap-2 px-3.5 pb-2.5", foldRowId === null && "pt-2.5")}>
-                  {pendingBubbleAttachments.map((attachment) =>
-                    attachment.type === "image" && attachment.uploadedAttachmentId ? (
-                      <MessageAttachmentImage
-                        key={attachment.id}
-                        environmentId={props.environmentId}
-                        attachmentId={attachment.uploadedAttachmentId}
-                        name={attachment.name}
-                        mimeType={attachment.mimeType}
-                        className="h-[140px] w-[180px] rounded-[14px]"
-                        onPressPreview={props.onPressPreview}
-                      />
-                    ) : attachment.type === "image" ? (
-                      <Pressable
-                        key={attachment.id}
-                        accessibilityRole="imagebutton"
-                        accessibilityLabel={m(msg("Open {name}", { name: attachment.name }))}
-                        onPress={() => {
-                          const source = composerImageGallery([attachment])[0];
-                          if (source)
-                            props.onPressPreview({
-                              ...source,
-                              gallery: composerImageGallery(
-                                entry.pendingMessage?.attachments ?? [],
-                                props.environmentId,
-                              ),
-                            });
-                        }}
-                      >
-                        <Image
-                          source={{ uri: attachment.previewUri }}
-                          style={{ width: 180, height: 140, borderRadius: 14 }}
-                        />
-                      </Pressable>
-                    ) : (
-                      <MessageAttachmentUnknown key={attachment.id} name={attachment.name} />
-                    ),
-                  )}
-                  {/* An empty container still takes a gap, which pads every attachment-free bubble. */}
-                  {visibleAttachments.length > 0 ? (
-                    <View
-                      className={inlineAttachmentIds.size ? "flex-row flex-wrap gap-2" : "gap-2"}
-                    >
-                      {visibleAttachments.map((attachment) => {
-                        return isImageAttachment(attachment) ? (
-                          <MessageAttachmentImage
-                            key={attachment.id}
-                            environmentId={props.environmentId}
-                            attachmentId={attachment.id}
-                            name={attachment.name}
-                            mimeType={attachment.mimeType}
-                            className={
-                              inlineAttachmentIds.size
-                                ? "h-24 w-24 rounded-[14px] bg-user-bubble-foreground/15"
-                                : "aspect-[1.3] w-full rounded-[14px] bg-user-bubble-foreground/15"
-                            }
-                            onPressPreview={props.onPressPreview}
-                          />
-                        ) : isFileAttachment(attachment) ? (
-                          <MessageAttachmentFile
-                            key={attachment.id}
-                            environmentId={props.environmentId}
-                            attachment={attachment}
-                            onPressPreview={props.onPressPreview}
-                            onPlaybackStart={props.onPlaybackStart}
-                          />
-                        ) : (
-                          <MessageAttachmentUnknown key={attachment.id} name={attachment.name} />
-                        );
-                      })}
-                    </View>
-                  ) : null}
-                  {presentation.text.trim().length > 0 ? (
-                    <MarkdownImageAvailableWidthContext
-                      value={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
-                    >
-                      <CollapsibleUserMessageBody
-                        collapsible={foldRowId === null}
-                        expanded={props.expandedWorkRows[`message:${message.id}`] ?? false}
-                        onToggle={() =>
-                          props.onToggleUserMessage(`message:${message.id}`, entry.id)
-                        }
-                        bubbleColor={userBubbleColor}
-                      >
-                        <UserMessageContent
-                          text={renderedText}
-                          environmentId={props.environmentId}
-                          context={message.context}
-                          markdownStyles={styles}
-                          reviewCommentColors={props.reviewCommentColors}
-                          skills={props.skills}
-                          linkHandlers={props.markdownLinkHandlers}
-                          renderImage={props.renderMarkdownImage}
-                        />
-                      </CollapsibleUserMessageBody>
-                    </MarkdownImageAvailableWidthContext>
-                  ) : null}
-                </View>
-              ) : null}
+              {foldRowId !== null && bubbleBody !== null ? (
+                <View className="gap-2 px-3.5 pb-2.5">{bubbleBody}</View>
+              ) : (
+                bubbleBody
+              )}
             </View>
           ) : null}
           {bubbleBodyVisible ? (
@@ -3185,9 +3198,16 @@ function DisclosureRow(props: {
   );
 }
 
-// A thread switch remounts the feed. Starting from the last split pane's size lays rows out once,
-// instead of at width 0 and again when the new feed's own layout reports the same width.
-let lastSplitViewport: { windowWidth: number; width: number; height: number } | null = null;
+// A thread switch remounts the feed. Starting from the last feed's size in the same window lays
+// split rows out once, instead of at width 0 and again when the new feed's own layout reports the
+// same width, and spares the new feed a render when its first layout repeats the last height.
+let lastViewport: {
+  split: boolean;
+  windowWidth: number;
+  windowHeight: number;
+  width: number;
+  height: number;
+} | null = null;
 
 /** Tells mobile:metrics' probe the commit that first showed this thread's rows. */
 function PerfContentMark(props: { readonly probe: PerfProbe; readonly thread: string }) {
@@ -3221,7 +3241,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const { themeAppearance } = useAppearancePreferences();
   const copyFeedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const headerMaterialVisibleRef = useRef(false);
-  const { width: windowWidth, fontScale } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight, fontScale } = useWindowDimensions();
   const { appearance } = useAppearancePreferences();
   const workRowSizing = deriveThreadWorkLogSizing({
     baseFontSize: appearance.baseFontSize,
@@ -3229,15 +3249,19 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   });
   const settledPaneWidth = useWorkspaceSettledContentWidth();
   const splitLayout = (props.layoutVariant ?? "compact") !== "compact";
-  const [initialSplitViewport] = useState(() =>
-    splitLayout && lastSplitViewport?.windowWidth === windowWidth ? lastSplitViewport : null,
+  const [initialViewport] = useState(() =>
+    lastViewport?.split === splitLayout &&
+    lastViewport.windowWidth === windowWidth &&
+    lastViewport.windowHeight === windowHeight
+      ? lastViewport
+      : null,
   );
   const [measuredViewportWidth, setViewportWidth] = useState(() =>
-    splitLayout ? (initialSplitViewport?.width ?? 0) : windowWidth,
+    splitLayout ? (initialViewport?.width ?? 0) : windowWidth,
   );
   const viewportWidth =
     settledPaneWidth !== null ? Math.round(settledPaneWidth) : measuredViewportWidth;
-  const [viewportHeight, setViewportHeight] = useState(() => initialSplitViewport?.height ?? 0);
+  const [viewportHeight, setViewportHeight] = useState(() => initialViewport?.height ?? 0);
   const [disclosureLayout, setDisclosureLayout] = useState<DisclosureLayout | null>(null);
   const disclosureMotionRef = useRef<DisclosureLayout | null>(null);
   const disclosureMotionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -3315,6 +3339,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const contentWidth = Math.max(0, usableViewportWidth - contentHorizontalPadding * 2);
   const userBubbleMaxWidth = contentWidth * 0.85;
   const markdownContentWidth = Math.max(0, contentWidth - ASSISTANT_ROW_HORIZONTAL_PADDING * 2);
+  const rowHeightGeometry = `${contentWidth}:${workRowSizing.textSizeKey}`;
   const reviewCommentBubbleWidth = Math.min(Math.max(280, contentWidth * 0.85), contentWidth);
   const barInset = useBarInset();
   const columnTopInset = useContentTopInset();
@@ -4023,7 +4048,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const handleViewportLayout = (event: LayoutChangeEvent) => {
     const nextWidth = Math.round(event.nativeEvent.layout.width);
     const nextHeight = Math.round(event.nativeEvent.layout.height);
-    if (splitLayout) lastSplitViewport = { windowWidth, width: nextWidth, height: nextHeight };
+    lastViewport = {
+      split: splitLayout,
+      windowWidth,
+      windowHeight,
+      width: nextWidth,
+      height: nextHeight,
+    };
     setViewportWidth((current) => (Math.abs(current - nextWidth) > 1 ? nextWidth : current));
     setViewportHeight((current) => (Math.abs(current - nextHeight) > 1 ? nextHeight : current));
   };
@@ -4154,7 +4185,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
   };
 
-  const handleItemSizeChanged = () => {
+  const handleItemSizeChanged = ({ itemKey, size }: { itemKey: string; size: number }) => {
+    rememberThreadFeedRowHeight(feedThreadKey, rowHeightGeometry, itemKey, size);
     if (disclosureMotionRef.current && !disclosureMotionRef.current.playing) {
       settleDisclosureAfterLayout();
     }
@@ -4290,6 +4322,19 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         return undefined;
     }
   };
+  // A new list mounts rows from the end until their guesses fill the viewport and draw distance.
+  // A reopened thread's measured heights, or a long reply's floor, keep offscreen rows unmounted.
+  const getEstimatedItemSize = (entry: GroupedThreadFeedRow) => {
+    const remembered = rememberedThreadFeedRowHeight(feedThreadKey, rowHeightGeometry, entry.id);
+    if (remembered !== undefined) return remembered;
+    if (entry.type !== "message" || entry.message.role !== "assistant") return undefined;
+    const floor = messageHeightFloor(
+      entry.message,
+      markdownContentWidth,
+      markdownStyles.assistant.nativeTextStyle,
+    );
+    return floor > THREAD_FEED_ESTIMATED_ITEM_SIZE ? floor : undefined;
+  };
   // Row geometry inputs mostly arrive as props with no handler here. LegendList
   // reads getFixedItemSize only when it renders, so its size cache is cleared
   // after the commit that hands it rows at the new geometry; clearing earlier
@@ -4323,97 +4368,104 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       index={info.index}
       layout={disclosureLayout}
     >
-      <MessageImageGalleryScope
-        entry={info.item}
-        environmentId={props.environmentId}
-        threadId={props.threadId}
-        workspaceRoot={props.workspaceRoot}
-      >
-        <ThreadMediaVisibility rowId={info.item.id} setRetainedRowId={setRetainedMediaRowId}>
-          {gapControls(info.item.id)}
-          {info.item.type === "message" &&
-          info.item.message.projectedItem?.item.type === "user_message" &&
-          info.item.message.projectedItem.item.freshContext ? (
-            <ThreadContextDivider
-              label={gt("New session")}
-              icon="arrow.clockwise"
-              iconColor={iconSubtleColor}
-            />
-          ) : null}
-          {info.item.type === "message" &&
-          !isCompactionCommandFeedEntry(info.item) &&
-          info.item.message.projectedItem?.item.type === "user_message" &&
-          info.item.message.projectedItem.item.modelSwitch ? (
-            <ThreadModelSwitchDivider
-              environmentId={props.environmentId}
-              modelSwitch={info.item.message.projectedItem.item.modelSwitch}
-              iconColor={iconSubtleColor}
-            />
-          ) : null}
-          {renderFeedEntry(info, {
-            m,
-            userMessageGrouping: info.item.userMessageGrouping,
-            formatMessageTime,
-            environmentId: props.environmentId,
-            dispatchingMessageId: props.dispatchingMessageId,
-            pendingFoldMessageId,
-            setupFoldRowId,
-            worktreeSetup: props.worktreeSetup,
-            setupDetailsOpen,
-            onOpenSetupDetails: openSetupDetails,
-            onEditPendingMessage: props.onEditPendingMessage,
-            onUseArtifactTemplate: props.onUseArtifactTemplate,
-            onCiteAssistantText: props.onCiteAssistantText,
-            threadId: props.threadId,
-            copiedRowId,
-            expandedWorkRows,
-            workRowSizing,
-            workGroupScrollPositions,
-            terminalAssistantMessageIds,
-            unsettledTurnId,
-            compactionLabelsByEntryId,
-            failedRunIds,
-            onCopyWorkRow,
-            onToggleWorkGroup,
-            onToggleWorkRow,
-            onToggleToolRow,
-            onToggleUserMessage,
-            onToggleTurnFold,
-            onPressPreview,
-            onPlaybackStart: onInlinePlaybackStart,
-            markdownLinkHandlers,
-            renderMarkdownImage,
-            renderViewedImage,
-            renderReasoning,
-            iconSubtleColor,
-            replyActionSize,
-            screenColor,
-            userBubbleColor,
-            markdownStyles,
-            reviewCommentColors,
-            reviewCommentBubbleWidth,
-            themeAppearance,
-            duoColumns,
-            userBubbleMaxWidth,
-            markdownContentWidth,
-            contentWidth,
-            threadTitle: props.threadTitle,
-            skills: props.skills,
-            workspaceRoot: props.workspaceRoot,
-            workflowOpening,
-          })}
-          {props.worktreeSetup && info.index === setupAnchorIndex ? (
-            <WorktreeSetupCard
-              key={props.threadId}
-              {...props.worktreeSetup}
-              detailsOpen={setupDetailsOpen}
-              onOpenDetails={openSetupDetails}
-            />
-          ) : props.preparingWorktree && info.index === setupAnchorIndex ? (
-            <WorktreePreparingHeader />
-          ) : null}
-        </ThreadMediaVisibility>
-      </MessageImageGalleryScope>
+      <LiveReplyRow entry={info.item} environmentId={props.environmentId} threadId={props.threadId}>
+        {(item) => (
+          <MessageImageGalleryScope
+            entry={item}
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            workspaceRoot={props.workspaceRoot}
+          >
+            <ThreadMediaVisibility rowId={item.id} setRetainedRowId={setRetainedMediaRowId}>
+              {gapControls(item.id)}
+              {item.type === "message" &&
+              item.message.projectedItem?.item.type === "user_message" &&
+              item.message.projectedItem.item.freshContext ? (
+                <ThreadContextDivider
+                  label={gt("New session")}
+                  icon="arrow.clockwise"
+                  iconColor={iconSubtleColor}
+                />
+              ) : null}
+              {item.type === "message" &&
+              !isCompactionCommandFeedEntry(item) &&
+              item.message.projectedItem?.item.type === "user_message" &&
+              item.message.projectedItem.item.modelSwitch ? (
+                <ThreadModelSwitchDivider
+                  environmentId={props.environmentId}
+                  modelSwitch={item.message.projectedItem.item.modelSwitch}
+                  iconColor={iconSubtleColor}
+                />
+              ) : null}
+              {renderFeedEntry(
+                { ...info, item },
+                {
+                  m,
+                  userMessageGrouping: item.userMessageGrouping,
+                  formatMessageTime,
+                  environmentId: props.environmentId,
+                  dispatchingMessageId: props.dispatchingMessageId,
+                  pendingFoldMessageId,
+                  setupFoldRowId,
+                  worktreeSetup: props.worktreeSetup,
+                  setupDetailsOpen,
+                  onOpenSetupDetails: openSetupDetails,
+                  onEditPendingMessage: props.onEditPendingMessage,
+                  onUseArtifactTemplate: props.onUseArtifactTemplate,
+                  onCiteAssistantText: props.onCiteAssistantText,
+                  threadId: props.threadId,
+                  copiedRowId,
+                  expandedWorkRows,
+                  workRowSizing,
+                  workGroupScrollPositions,
+                  terminalAssistantMessageIds,
+                  unsettledTurnId,
+                  compactionLabelsByEntryId,
+                  failedRunIds,
+                  onCopyWorkRow,
+                  onToggleWorkGroup,
+                  onToggleWorkRow,
+                  onToggleToolRow,
+                  onToggleUserMessage,
+                  onToggleTurnFold,
+                  onPressPreview,
+                  onPlaybackStart: onInlinePlaybackStart,
+                  markdownLinkHandlers,
+                  renderMarkdownImage,
+                  renderViewedImage,
+                  renderReasoning,
+                  iconSubtleColor,
+                  replyActionSize,
+                  screenColor,
+                  userBubbleColor,
+                  markdownStyles,
+                  reviewCommentColors,
+                  reviewCommentBubbleWidth,
+                  themeAppearance,
+                  duoColumns,
+                  userBubbleMaxWidth,
+                  markdownContentWidth,
+                  contentWidth,
+                  threadTitle: props.threadTitle,
+                  skills: props.skills,
+                  workspaceRoot: props.workspaceRoot,
+                  workflowOpening,
+                },
+              )}
+              {props.worktreeSetup && info.index === setupAnchorIndex ? (
+                <WorktreeSetupCard
+                  key={props.threadId}
+                  {...props.worktreeSetup}
+                  detailsOpen={setupDetailsOpen}
+                  onOpenDetails={openSetupDetails}
+                />
+              ) : props.preparingWorktree && info.index === setupAnchorIndex ? (
+                <WorktreePreparingHeader />
+              ) : null}
+            </ThreadMediaVisibility>
+          </MessageImageGalleryScope>
+        )}
+      </LiveReplyRow>
     </DisclosureRow>
   );
 
@@ -4485,6 +4537,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 : `message:${entry.message.role}`;
             }}
             getFixedItemSize={getFixedItemSize}
+            getEstimatedItemSize={getEstimatedItemSize}
             drawDistance={500}
             {...(retainedMediaRowId ? { alwaysRender: { keys: [retainedMediaRowId] } } : {})}
             keyboardShouldPersistTaps="always"
@@ -4498,7 +4551,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               ? { estimatedListSize: { height: viewportHeight, width: viewportWidth } }
               : {})}
             scrollToOverflowEnabled
-            estimatedItemSize={180}
+            // Messages run taller than this, so a lower guess mounts offscreen rows inside the tap
+            // that opens a thread.
+            estimatedItemSize={THREAD_FEED_ESTIMATED_ITEM_SIZE}
             alignItemsAtEnd
             initialScrollAtEnd
             onReady={() => {
@@ -4640,6 +4695,8 @@ function ThreadFeedLoadEarlierControl(props: ThreadFeedHistoryControls) {
   );
 }
 
+const NO_GALLERY_IMAGES: readonly FilePreviewItem[] = [];
+
 function MessageImageGalleryScope(props: {
   entry: ThreadFeedRow;
   environmentId: EnvironmentId;
@@ -4654,6 +4711,12 @@ function MessageImageGalleryScope(props: {
           ...messageImageGallery(entry.message, { environmentId, threadId, workspaceRoot }),
           ...composerImageGallery(entry.pendingMessage?.attachments ?? [], environmentId),
         ]
-      : [];
-  return <FilePreviewGallery value={images}>{props.children}</FilePreviewGallery>;
+      : NO_GALLERY_IMAGES;
+  // A new empty list each time the row's entry changes would send React looking for readers
+  // through the whole row, so rows without images share one.
+  return (
+    <FilePreviewGallery value={images.length === 0 ? NO_GALLERY_IMAGES : images}>
+      {props.children}
+    </FilePreviewGallery>
+  );
 }

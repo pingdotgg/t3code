@@ -31,6 +31,11 @@ export function useWorkspaceConnectionState() {
   return useAtomValue(workspaceConnections.stateAtom);
 }
 
+/** Only the flag, so readers skip the reconnects that change the rest of the state. */
+export function useWorkspaceHasConnections() {
+  return useAtomValue(workspaceConnections.stateAtom, (state) => state.hasConnections);
+}
+
 export function useConnectionsReady() {
   return useAtomValue(workspaceConnections.isReadyAtom);
 }

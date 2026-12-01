@@ -11,7 +11,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useFullscreenVideoOpen, useMediaAudioSessionHold } from "../../lib/videoAudioSession";
 import { useRefreshAssetUrl } from "../../state/assets";
-import { ThreadMediaRetainContext, ThreadMediaVisibleContext } from "./ThreadMarkdownVideo";
+import { ThreadMediaRetainContext, useThreadMediaVisible } from "./ThreadMarkdownVideo";
 import {
   acquireAudioSession,
   activateAudioSession,
@@ -261,7 +261,7 @@ function VisibleFilePreview(
 }
 
 export function ThreadInlineFilePreview(props: PreviewProps) {
-  const visible = useContext(ThreadMediaVisibleContext);
+  const visible = useThreadMediaVisible();
   const focused = useIsFocused();
   const retainRow = useContext(ThreadMediaRetainContext);
   // Unmounting disposes the native player, so a started player stays mounted off-screen

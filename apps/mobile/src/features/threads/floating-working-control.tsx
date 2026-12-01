@@ -59,7 +59,7 @@ function settleWidth(next: number) {
 const CONTROL_OVERLAY_OFFSET = CONTROL_HEIGHT + CONTROL_GAP - COMPOSER_CAPSULE_INSET;
 export const FLOATING_WORKING_CONTROL_COVERAGE = CONTROL_OVERLAY_OFFSET + CONTROL_GAP;
 
-export function FloatingWorkingControl(props: {
+interface FloatingWorkingControlProps {
   readonly colorScheme: "light" | "dark";
   readonly status: FloatingWorkingStatus | null;
   readonly extensionStatus?: { readonly label: string; readonly onPress: () => void } | null;
@@ -72,7 +72,24 @@ export function FloatingWorkingControl(props: {
   readonly queuedCount: number;
   readonly onOpenQueue: () => void;
   readonly lift?: SharedValue<number>;
-}) {
+}
+
+export function FloatingWorkingControl(props: FloatingWorkingControlProps) {
+  const visible =
+    props.status !== null ||
+    props.queuedCount > 0 ||
+    props.agents !== null ||
+    props.devicePreview !== null ||
+    props.browserPreview !== null ||
+    props.showScrollToEnd;
+  // Every thread and draft screen mounts this, usually with nothing to show; the animated styles
+  // below cost several milliseconds to set up on a slow phone. Pressing "Scroll to end" hides it,
+  // so it must act on release, not press-in: React Native's responder stays on a view removed
+  // mid-touch, and the next tap (often Send) is lost.
+  return visible ? <VisibleFloatingWorkingControl {...props} /> : null;
+}
+
+function VisibleFloatingWorkingControl(props: FloatingWorkingControlProps) {
   const gt = useGT();
   const { width: windowWidth } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
@@ -155,12 +172,6 @@ export function FloatingWorkingControl(props: {
   const capsuleSizerStyle = useAnimatedStyle(() => ({
     width: capsuleWidth.value ?? 0,
   }));
-
-  // Pressing "Scroll to end" hides it, so it must act on release, not press-in: React Native's
-  // responder stays on a view removed mid-touch, and the next tap (often Send) is lost.
-  if (!hasCapsule && !props.showScrollToEnd) {
-    return null;
-  }
 
   const previewCompact =
     hasStatus ||

@@ -1,6 +1,6 @@
 import type { MenuAction, MenuComponentProps } from "@react-native-menu/menu";
 import { cloneElement, isValidElement, type ReactElement, type ReactNode } from "react";
-import { use, useRef, useState } from "react";
+import { use, useLayoutEffect, useRef, useState } from "react";
 import type {
   AccessibilityProps,
   PressableProps,
@@ -9,7 +9,7 @@ import type {
   ViewStyle,
 } from "react-native";
 import { Pressable, ScrollView, View } from "react-native";
-import { useKeyboardState } from "react-native-keyboard-controller";
+import { KeyboardController, useKeyboardState } from "react-native-keyboard-controller";
 
 import { useHardwareBack } from "../../lib/backHandler";
 import {
@@ -152,102 +152,19 @@ function extractTriggerAccessibility(
   return acc;
 }
 
+// Hosts only the trigger: a thread can show a menu on every message, so the keyboard, back button,
+// and sizing subscriptions live in `OpenedMenu`, mounted while this menu is open.
 export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
-  const { scale, menuWidth: desiredMenuWidth, menuItemHeight } = useAndroidControlSizing();
   const [anchor, setAnchor] = useState<AnchorSnapshot | null>(null);
-  const [path, setPath] = useState<readonly MenuAction[]>([]);
-  const [overlay, setOverlay] = useState<OverlayFrame | null>(null);
-  const windowHinge = use(WindowHingeContext);
   // State, not a ref: `open` reaches render-prop children, and the compiler
   // bails out of the whole component when a ref might be read during render.
   const [anchorNode, setAnchorNode] = useState<ViewInstance | null>(null);
-  const overlayRef = useRef<ViewInstance>(null);
-
-  const keyboardVisible = useKeyboardState((state) => state.isVisible);
-  const keyboardHeight = useKeyboardState((state) => state.height);
-  const close = () => {
-    setAnchor(null);
-    setPath([]);
-    setOverlay(null);
-  };
-  // The in-window menu is pinned to the trigger's spot above the keyboard, which is stale once it hides.
-  if (anchor?.keyboardWasVisible === true && !keyboardVisible) {
-    close();
-  }
 
   const open = () => {
+    const keyboardWasVisible = KeyboardController.isVisible();
     anchorNode?.measureInWindow((x, y, width, height) => {
-      setAnchor({ x, y, width, height, keyboardWasVisible: keyboardVisible });
+      setAnchor({ x, y, width, height, keyboardWasVisible });
     });
-  };
-
-  const measureOverlay = () => {
-    overlayRef.current?.measureInWindow((x, y, width, height) => {
-      setOverlay({ x, y, width, height });
-    });
-  };
-
-  // Only the in-window (keyboard) presentation needs this; the native popup
-  // handles back itself.
-  useHardwareBack(anchor?.keyboardWasVisible === true, () => {
-    if (path.length > 0) {
-      setPath((current) => current.slice(0, -1));
-    } else {
-      close();
-    }
-    return true;
-  });
-
-  const parent = path[path.length - 1] ?? null;
-  const levelActions = (parent?.subactions ?? props.actions).filter(
-    (action) => !(action.attributes?.hidden ?? false),
-  );
-
-  const local =
-    anchor === null || overlay === null
-      ? null
-      : {
-          x: anchor.x - overlay.x,
-          y: anchor.y - overlay.y,
-          width: anchor.width,
-          height: anchor.height,
-        };
-  const { left, width: menuWidth } =
-    local === null || overlay === null
-      ? { left: 0, width: desiredMenuWidth }
-      : deriveMenuHorizontalPlacement({
-          anchorX: local.x,
-          anchorWidth: local.width,
-          overlayWidth: overlay.width,
-          desiredWidth: desiredMenuWidth,
-          margin: SCREEN_MARGIN,
-          hinge: windowHinge && { x: windowHinge.x - overlay.x, width: windowHinge.width },
-        });
-  const verticalPlacement =
-    local === null || overlay === null
-      ? null
-      : deriveMenuVerticalPlacement({
-          anchorY: local.y,
-          anchorHeight: local.height,
-          overlayHeight: overlay.height,
-          // This in-window menu preserves keyboard focus; subtract the IME area so its items remain tappable.
-          keyboardInset: keyboardVisible ? keyboardHeight : 0,
-          gap: ANCHOR_GAP,
-          margin: SCREEN_MARGIN,
-          minHeight: 2 * menuItemHeight + 14 * scale,
-        });
-
-  const onPressItem = (action: MenuAction) => {
-    if ((action.subactions?.length ?? 0) > 0) {
-      setPath((current) => [...current, action]);
-      return;
-    }
-    close();
-    if (action.id !== undefined) {
-      props.onPressAction?.({
-        nativeEvent: { event: action.id },
-      } as Parameters<NonNullable<MenuComponentProps["onPressAction"]>>[0]);
-    }
   };
 
   const triggerAccessibility =
@@ -293,18 +210,156 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
         </Pressable>
       )}
       {anchor === null ? null : (
-        <OverlayPortal>
+        <OpenedMenu
+          anchor={anchor}
+          actions={props.actions}
+          title={props.title}
+          onPressAction={props.onPressAction}
+          onClose={() => setAnchor(null)}
+        />
+      )}
+    </>
+  );
+}
+
+function OpenedMenu(props: {
+  readonly anchor: AnchorSnapshot;
+  readonly actions: readonly MenuAction[];
+  readonly title: string | undefined;
+  readonly onPressAction: MenuComponentProps["onPressAction"];
+  readonly onClose: () => void;
+}) {
+  const { anchor, onClose: close } = props;
+  const { scale, menuWidth: desiredMenuWidth, menuItemHeight } = useAndroidControlSizing();
+  const [path, setPath] = useState<readonly MenuAction[]>([]);
+  const [overlay, setOverlay] = useState<OverlayFrame | null>(null);
+  const windowHinge = use(WindowHingeContext);
+  const overlayRef = useRef<ViewInstance>(null);
+
+  const keyboardVisible = useKeyboardState((state) => state.isVisible);
+  const keyboardHeight = useKeyboardState((state) => state.height);
+  // The in-window menu is pinned to the trigger's spot above the keyboard, which is stale once it hides.
+  const keyboardHidden = anchor.keyboardWasVisible && !keyboardVisible;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the open state lives in the trigger, which this menu closes before the frame paints
+  useLayoutEffect(() => {
+    if (keyboardHidden) close();
+  }, [keyboardHidden, close]);
+
+  const measureOverlay = () => {
+    overlayRef.current?.measureInWindow((x, y, width, height) => {
+      setOverlay({ x, y, width, height });
+    });
+  };
+
+  // Only the in-window (keyboard) presentation needs this; the native popup
+  // handles back itself.
+  useHardwareBack(anchor.keyboardWasVisible, () => {
+    if (path.length > 0) {
+      setPath((current) => current.slice(0, -1));
+    } else {
+      close();
+    }
+    return true;
+  });
+
+  if (keyboardHidden) return null;
+
+  const parent = path[path.length - 1] ?? null;
+  const levelActions = (parent?.subactions ?? props.actions).filter(
+    (action) => !(action.attributes?.hidden ?? false),
+  );
+
+  const local =
+    overlay === null
+      ? null
+      : {
+          x: anchor.x - overlay.x,
+          y: anchor.y - overlay.y,
+          width: anchor.width,
+          height: anchor.height,
+        };
+  const { left, width: menuWidth } =
+    local === null || overlay === null
+      ? { left: 0, width: desiredMenuWidth }
+      : deriveMenuHorizontalPlacement({
+          anchorX: local.x,
+          anchorWidth: local.width,
+          overlayWidth: overlay.width,
+          desiredWidth: desiredMenuWidth,
+          margin: SCREEN_MARGIN,
+          hinge: windowHinge && { x: windowHinge.x - overlay.x, width: windowHinge.width },
+        });
+  const verticalPlacement =
+    local === null || overlay === null
+      ? null
+      : deriveMenuVerticalPlacement({
+          anchorY: local.y,
+          anchorHeight: local.height,
+          overlayHeight: overlay.height,
+          // This in-window menu preserves keyboard focus; subtract the IME area so its items remain tappable.
+          keyboardInset: keyboardVisible ? keyboardHeight : 0,
+          gap: ANCHOR_GAP,
+          margin: SCREEN_MARGIN,
+          minHeight: 2 * menuItemHeight + 14 * scale,
+        });
+
+  const onPressItem = (action: MenuAction) => {
+    if ((action.subactions?.length ?? 0) > 0) {
+      setPath((current) => [...current, action]);
+      return;
+    }
+    close();
+    if (action.id !== undefined) {
+      props.onPressAction?.({
+        nativeEvent: { event: action.id },
+      } as Parameters<NonNullable<MenuComponentProps["onPressAction"]>>[0]);
+    }
+  };
+
+  return (
+    <OverlayPortal>
+      <View
+        ref={overlayRef}
+        collapsable={false}
+        className="absolute inset-0"
+        onLayout={measureOverlay}
+      >
+        <Pressable accessible={false} className="absolute inset-0" onPress={close} />
+        {local === null ? null : !anchor.keyboardWasVisible ? (
+          <MenuPopup
+            // Compose aligns to the trigger's start if it fits; hinge-safe triggers keep menus on their side.
+            anchor={windowHinge ? { ...local, x: left, width: menuWidth } : local}
+            menuWidth={menuWidth}
+            actions={levelActions}
+            title={props.title}
+            parent={parent}
+            onPress={onPressItem}
+            onBack={() => setPath((current) => current.slice(0, -1))}
+            onClose={close}
+          />
+        ) : (
           <View
-            ref={overlayRef}
-            collapsable={false}
-            className="absolute inset-0"
-            onLayout={measureOverlay}
+            // No entering animation: it freezes this frame before the Compose host reports its size.
+            className="absolute overflow-hidden bg-card-alt shadow-md"
+            style={{
+              left,
+              width: menuWidth,
+              borderRadius: 4 * scale,
+              ...verticalPlacement,
+            }}
           >
-            <Pressable accessible={false} className="absolute inset-0" onPress={close} />
-            {local === null ? null : !anchor.keyboardWasVisible ? (
+            {/* Compose DropdownMenu takes focus; in-window editor menus preserve the keyboard. */}
+
+            {/* The first item tap must act while the keyboard is open. */}
+            <ScrollView
+              contentContainerStyle={{ paddingVertical: 7 * scale }}
+              bounces={false}
+              keyboardShouldPersistTaps="always"
+              showsVerticalScrollIndicator={false}
+            >
               <MenuPopup
-                // Compose aligns to the trigger's start if it fits; hinge-safe triggers keep menus on their side.
-                anchor={windowHinge ? { ...local, x: left, width: menuWidth } : local}
+                inline
+                anchor={local}
                 menuWidth={menuWidth}
                 actions={levelActions}
                 title={props.title}
@@ -313,43 +368,10 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
                 onBack={() => setPath((current) => current.slice(0, -1))}
                 onClose={close}
               />
-            ) : (
-              <View
-                // No entering animation: it freezes this frame before the Compose host reports its size.
-                className="absolute overflow-hidden bg-card-alt shadow-md"
-                style={{
-                  left,
-                  width: menuWidth,
-                  borderRadius: 4 * scale,
-                  ...verticalPlacement,
-                }}
-              >
-                {/* Compose DropdownMenu takes focus; in-window editor menus preserve the keyboard. */}
-
-                {/* The first item tap must act while the keyboard is open. */}
-                <ScrollView
-                  contentContainerStyle={{ paddingVertical: 7 * scale }}
-                  bounces={false}
-                  keyboardShouldPersistTaps="always"
-                  showsVerticalScrollIndicator={false}
-                >
-                  <MenuPopup
-                    inline
-                    anchor={local}
-                    menuWidth={menuWidth}
-                    actions={levelActions}
-                    title={props.title}
-                    parent={parent}
-                    onPress={onPressItem}
-                    onBack={() => setPath((current) => current.slice(0, -1))}
-                    onClose={close}
-                  />
-                </ScrollView>
-              </View>
-            )}
+            </ScrollView>
           </View>
-        </OverlayPortal>
-      )}
-    </>
+        )}
+      </View>
+    </OverlayPortal>
   );
 }

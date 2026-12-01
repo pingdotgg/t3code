@@ -6,6 +6,9 @@ import { brandTitleOffset, CompactBrandTitle } from "../../../components/Compact
 import { WorkspaceConnectionTitle } from "../../home/WorkspaceConnectionTitle";
 import { m, type MessageResolver } from "../../../i18n/messages";
 
+// Built once: msg() with options parses and hashes the template on every call.
+const THREADS_TITLE = msg("Threads", { $context: "screen title, list of chat threads" });
+
 function renderCompactBrandTitle() {
   return <CompactBrandTitle allowFontScaling={Platform.OS === "ios"} />;
 }
@@ -17,7 +20,7 @@ export function getCompactBrandHeaderOptions(
   return {
     headerTitle: renderCompactBrandTitle,
     headerTitleStyle: fallbackTitleStyle,
-    title: resolve(msg("Threads", { $context: "screen title, list of chat threads" })),
+    title: resolve(THREADS_TITLE),
     unstable_headerLeftItems: undefined,
   };
 }

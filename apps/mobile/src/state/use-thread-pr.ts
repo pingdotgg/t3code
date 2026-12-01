@@ -79,7 +79,6 @@ export function withKnownPullRequestSummary<
 }
 
 export function useThreadPr(thread: EnvironmentThreadShell): ThreadPrPresentation | null {
-  const demand = use(ThreadPrDemandContext);
   const resolve = useMessages();
   const supportsLinks = useAtomValue(
     serverEnvironment.configValueAtom(thread.environmentId),
@@ -104,6 +103,9 @@ export function useThreadPr(thread: EnvironmentThreadShell): ThreadPrPresentatio
       resolve,
     ],
   );
+  // Read only by rows with a pull request: the context flips whenever the list hides or shows,
+  // and a row without one has nothing to poll.
+  const demand = pullRequestRef !== null && use(ThreadPrDemandContext);
   const key = pullRequestRef === null ? null : snapshotKey(thread.environmentId, pullRequestRef);
   // Select this row's entry so answers for other pull requests do not re-render it.
   const snapshot = useAtomValue(pullRequestSnapshotsAtom, (current) =>

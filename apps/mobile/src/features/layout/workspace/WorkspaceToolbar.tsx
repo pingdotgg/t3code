@@ -2,7 +2,7 @@ import { msg, useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../../state/active-new-task";
 import { Toolbar } from "../../../components/ui/Toolbar";
 import { useFocusEffect, useIsFocused, useNavigationState } from "@react-navigation/native";
-import { use, useCallback, useEffect, useRef } from "react";
+import { use, useCallback, useEffect, useRef, type ReactNode } from "react";
 import { isDuoDevice } from "../../../lib/device-type";
 import { useDeviceType } from "../../../native/native-layout-metrics";
 import { createNativeHeaderMenu } from "../../../components/ui/nativeHeaderMenu.ios";
@@ -52,7 +52,6 @@ export function WorkspaceToolbar(props: {
   const { layout, togglePrimarySidebar } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
   const searchRef = useRef<SearchBarCommands>(null);
-  const settingsMenu = useSettingsEnvironmentMenu();
   // The Settings list takes the selected tab's place, so search follows it.
   const selectedTab = workspace.settingsOpen ? "settings" : workspace.state.selectedTab;
   const tab = workspace.state.tabs[selectedTab];
@@ -193,10 +192,7 @@ export function WorkspaceToolbar(props: {
       />
       {/* UIKit lays trailing items out from the edge inward. */}
       {workspace.settingsOpen ? (
-        <Toolbar placement="right">
-          {searchButton}
-          {createNativeHeaderMenu(settingsMenu)}
-        </Toolbar>
+        <SettingsToolbar searchButton={searchButton} />
       ) : (
         <Toolbar placement="right">
           {searchButton}
@@ -227,5 +223,16 @@ export function WorkspaceToolbar(props: {
         {bottomSearch && searchVisible ? <Toolbar.SearchBarSlot /> : null}
       </Toolbar>
     </>
+  );
+}
+
+// Its own component so list tabs don't subscribe to the environments and projects it lists.
+function SettingsToolbar(props: { readonly searchButton: ReactNode }) {
+  const settingsMenu = useSettingsEnvironmentMenu();
+  return (
+    <Toolbar placement="right">
+      {props.searchButton}
+      {createNativeHeaderMenu(settingsMenu)}
+    </Toolbar>
   );
 }

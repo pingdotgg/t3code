@@ -15,6 +15,7 @@ import {
   TurnItemId,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadDetailSnapshot,
+  type ServerConfig,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
@@ -25,10 +26,31 @@ import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
+
+const appState = vi.hoisted(() => ({
+  current: "active",
+  listeners: new Set<(state: string) => void>(),
+  set(state: string) {
+    this.current = state;
+    for (const listener of this.listeners) listener(state);
+  },
+}));
+vi.mock("react-native", () => ({
+  AppState: {
+    get currentState() {
+      return appState.current;
+    },
+    addEventListener: (_event: string, listener: (state: string) => void) => {
+      appState.listeners.add(listener);
+      return { remove: () => appState.listeners.delete(listener) };
+    },
+  },
+}));
 
 import * as MobileDatabase from "../persistence/mobile-database";
 import { setListScrolling } from "../lib/list-scroll-activity";
-import { make } from "./environment-cache-store";
+import { deferCacheSaves, make } from "./environment-cache-store";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const PROJECT_ID = ProjectId.make("project-1");
@@ -567,6 +589,125 @@ describe("mobile SQLite environment cache store", () => {
         COMPACT_THREAD_CACHE_SCHEMA_VERSION,
       );
     }),
+  );
+
+  it.effect("holds shell saves while the app is active and writes them when it leaves", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const shellId = cacheId(ENVIRONMENT_ID, "shell", "snapshot");
+      const origin = {
+        serverVersion: "1.0.0",
+        databaseMigration: 70,
+        omitIdleSubagents: true,
+        omitOlderSettled: false,
+        snapshotAt: 1_800_000_000_000,
+      };
+      appState.current = "active";
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const store = yield* make().pipe(
+            Effect.flatMap(deferCacheSaves),
+            Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+          );
+          yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT, origin);
+          expect(memory.values.has(shellId)).toBe(false);
+
+          // A read takes the pending write first, so it never returns an older shell.
+          const loaded = Option.getOrThrow(yield* store.loadShell(ENVIRONMENT_ID));
+          expect(loaded.snapshotSequence).toBe(SHELL_SNAPSHOT.snapshotSequence);
+          memory.values.delete(shellId);
+
+          yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT, origin);
+          appState.set("background");
+          yield* Effect.yieldNow;
+          expect(memory.values.has(shellId)).toBe(true);
+          memory.values.delete(shellId);
+
+          // In the background a save writes at once.
+          yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT, origin);
+          expect(memory.values.has(shellId)).toBe(true);
+          memory.values.delete(shellId);
+
+          appState.set("active");
+          yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT, origin);
+        }),
+      );
+      // Releasing the store writes what is still pending.
+      expect(memory.values.has(shellId)).toBe(true);
+      expect(appState.listeners.size).toBe(0);
+    }),
+  );
+
+  it.effect("holds server config saves while the app is active", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const writes: Array<string> = [];
+      const config = { cwd: "/workspace" } as ServerConfig;
+      appState.current = "active";
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const inner = yield* make().pipe(
+            Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+          );
+          const store = yield* deferCacheSaves({
+            ...inner,
+            saveServerConfig: (environmentId) => Effect.sync(() => writes.push(environmentId)),
+            loadServerConfig: () => Effect.succeedNone,
+          });
+          yield* store.saveServerConfig(ENVIRONMENT_ID, config);
+          expect(writes).toEqual([]);
+
+          // A read takes the pending write first, so it never returns an older config.
+          yield* store.loadServerConfig(ENVIRONMENT_ID);
+          expect(writes).toEqual([ENVIRONMENT_ID]);
+
+          yield* store.saveServerConfig(ENVIRONMENT_ID, config);
+          yield* TestClock.adjust("1 hour");
+          expect(writes).toEqual([ENVIRONMENT_ID]);
+
+          appState.set("background");
+          yield* Effect.yieldNow;
+          expect(writes).toEqual([ENVIRONMENT_ID, ENVIRONMENT_ID]);
+
+          appState.set("active");
+          yield* store.saveServerConfig(ENVIRONMENT_ID, config);
+        }),
+      );
+      // Releasing the store writes what is still pending.
+      expect(writes).toEqual([ENVIRONMENT_ID, ENVIRONMENT_ID, ENVIRONMENT_ID]);
+    }),
+  );
+
+  it.effect("finishes saves in the background, where Android stops JS timers", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      appState.current = "active";
+      // Timers that never fire, like Android's while the app is in the background.
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const store = yield* make().pipe(
+            Effect.flatMap(deferCacheSaves),
+            Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+          );
+          yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT);
+          appState.set("background");
+          yield* store
+            .saveThread(ENVIRONMENT_ID, threadSnapshotWithManyItems(1))
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Effect.yieldNow;
+          expect(memory.values.has(cacheId(ENVIRONMENT_ID, "shell", "snapshot"))).toBe(true);
+          expect(memory.values.has(cacheId(ENVIRONMENT_ID, "thread", THREAD_ID))).toBe(true);
+        }),
+      );
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          vi.useRealTimers();
+          appState.current = "active";
+        }),
+      ),
+    ),
   );
 
   it.effect("returns cached threads before their pull request links, which load after", () =>

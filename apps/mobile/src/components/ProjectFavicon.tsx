@@ -3,7 +3,7 @@ import { SymbolView } from "./ui/AppSymbol";
 import { AppText } from "./ui/AppText";
 import { Image } from "expo-image";
 import { memo, useLayoutEffect, useMemo, useState } from "react";
-import { View } from "react-native";
+import { View, type StyleProp, type ViewStyle } from "react-native";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId, ProjectIconOverride } from "@t3tools/contracts";
 import {
@@ -45,6 +45,7 @@ export const ProjectFavicon = memo(function ProjectFavicon(props: {
   readonly projectIcon?: ProjectIconOverride | null;
   /** Projects whose icon to show, in order, when this project has none. */
   readonly fallbackProjects?: ReadonlyArray<ProjectFaviconSource>;
+  readonly style?: StyleProp<ViewStyle>;
 }) {
   const size = props.size ?? 42;
   const symbol = resolveProjectIconSymbol(props.projectIcon);
@@ -68,7 +69,7 @@ export const ProjectFavicon = memo(function ProjectFavicon(props: {
       : null;
 
   if (symbol !== null) {
-    return (
+    const icon = (
       <SymbolView
         name={symbol.name}
         size={size}
@@ -76,10 +77,12 @@ export const ProjectFavicon = memo(function ProjectFavicon(props: {
         type="monochrome"
       />
     );
+    // Tabler icons spread their props onto every SVG path, so layout styles stay on a wrapper.
+    return props.style ? <View style={props.style}>{icon}</View> : icon;
   }
 
   if (glyph !== null) {
-    return <ProjectIconGlyphView glyph={glyph} size={size} />;
+    return <ProjectIconGlyphView glyph={glyph} size={size} style={props.style} />;
   }
 
   if (renderableFaviconUrl === null && props.fallbackProjects?.length) {
@@ -89,6 +92,7 @@ export const ProjectFavicon = memo(function ProjectFavicon(props: {
         projectTitle={props.projectTitle}
         size={size}
         open={props.open}
+        style={props.style}
       />
     );
   }
@@ -101,6 +105,7 @@ export const ProjectFavicon = memo(function ProjectFavicon(props: {
       open={props.open}
       projectTitle={props.projectTitle}
       size={size}
+      style={props.style}
     />
   );
 });
@@ -115,6 +120,7 @@ function FallbackProjectFavicon(props: {
   readonly projectTitle: string;
   readonly size: number;
   readonly open: boolean | undefined;
+  readonly style?: StyleProp<ViewStyle>;
 }) {
   const [project, ...laterProjects] = props.projects;
   if (!project) return null;
@@ -127,16 +133,26 @@ function FallbackProjectFavicon(props: {
       projectTitle={props.projectTitle}
       size={props.size}
       fallbackProjects={laterProjects}
+      style={props.style}
       {...(props.open === undefined ? {} : { open: props.open })}
     />
   );
 }
 
-function ProjectIconGlyphView(props: { readonly glyph: ProjectIconGlyph; readonly size: number }) {
+function ProjectIconGlyphView(props: {
+  readonly glyph: ProjectIconGlyph;
+  readonly size: number;
+  readonly style?: StyleProp<ViewStyle>;
+}) {
   const { glyph, size } = props;
   if (glyph.kind === "emoji") {
     return (
-      <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
+      <View
+        style={[
+          { width: size, height: size, alignItems: "center", justifyContent: "center" },
+          props.style,
+        ]}
+      >
         <AppText
           allowFontScaling={false}
           style={{
@@ -156,13 +172,16 @@ function ProjectIconGlyphView(props: { readonly glyph: ProjectIconGlyph; readonl
   return (
     <View
       className={colors.background}
-      style={{
-        width: size,
-        height: size,
-        borderRadius: size * 0.25,
-        alignItems: "center",
-        justifyContent: "center",
-      }}
+      style={[
+        {
+          width: size,
+          height: size,
+          borderRadius: size * 0.25,
+          alignItems: "center",
+          justifyContent: "center",
+        },
+        props.style,
+      ]}
     >
       <AppText
         allowFontScaling={false}
@@ -188,6 +207,7 @@ function ProjectFaviconImage(props: {
   readonly open?: boolean;
   readonly projectTitle: string;
   readonly size: number;
+  readonly style?: StyleProp<ViewStyle>;
 }) {
   const gt = useGT();
   const faviconRequest = createProjectFaviconRequest(props.cacheKey, props.faviconUrl);
@@ -220,12 +240,10 @@ function ProjectFaviconImage(props: {
 
   return (
     <View
-      style={{
-        width: props.size,
-        height: props.size,
-        alignItems: "center",
-        justifyContent: "center",
-      }}
+      style={[
+        { width: props.size, height: props.size, alignItems: "center", justifyContent: "center" },
+        props.style,
+      ]}
     >
       {showImage ? null : fallbackGlyph ? (
         <ProjectIconGlyphView glyph={fallbackGlyph} size={props.size} />

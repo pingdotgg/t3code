@@ -20,16 +20,15 @@ export function RowPressable({
   return (
     <GestureDetector gesture={hoverGesture}>
       <Pressable {...props} className={cn("relative overflow-hidden", className)}>
-        {() => (
-          <>
-            <View
-              pointerEvents="none"
-              className={cn("absolute inset-0", interactionClassName)}
-              style={{ opacity: props.disabled || !hovered ? 0 : interactionOpacity }}
-            />
-            {children}
-          </>
-        )}
+        {/* Mounted only while a pointer hovers, so list rows skip a native view each. */}
+        {hovered ? (
+          <View
+            pointerEvents="none"
+            className={cn("absolute inset-0", interactionClassName)}
+            style={{ opacity: interactionOpacity }}
+          />
+        ) : null}
+        {children}
       </Pressable>
     </GestureDetector>
   );

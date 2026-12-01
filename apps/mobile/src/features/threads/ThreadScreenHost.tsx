@@ -11,14 +11,22 @@ import { View } from "react-native";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { ThreadDetailScreen, type ThreadDetailScreenProps } from "./ThreadDetailScreen";
 
+type Feed = ThreadDetailScreenProps["selectedThreadFeed"];
+type Thread = Pick<ThreadDetailScreenProps["selectedThread"], "environmentId" | "id">;
+/** A live thread's controller leaves out the feed; LiveThreadScreenFeed publishes it. */
+type BoundProps = Omit<ThreadDetailScreenProps, "selectedThreadFeed"> & {
+  readonly selectedThreadFeed?: Feed;
+};
+
 type ThreadScreenContent =
-  | { readonly props: ThreadDetailScreenProps; readonly header?: ReactNode }
+  | { readonly props: BoundProps; readonly header?: ReactNode }
   | { readonly fallback: ReactNode; readonly header?: ReactNode };
 
 type Handler = (...args: never[]) => unknown;
 
 function createThreadScreenStore() {
   let current: ThreadScreenContent | null = null;
+  let feed: { readonly thread: string | null; readonly rows: Feed } | null = null;
   // One function per handler prop that calls the controller's latest handler, so a handler the
   // controller recreates does not re-render the thread screen. Each thread gets its own set, so a
   // send that awaits before calling its handler still reaches the thread it started on.
@@ -39,6 +47,7 @@ function createThreadScreenStore() {
   const listeners = new Set<() => void>();
   return {
     getSnapshot: () => current,
+    getFeed: () => feed,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => {
@@ -49,7 +58,7 @@ function createThreadScreenStore() {
       let next = content;
       if ("props" in content) {
         const latest = content.props as unknown as Record<string, unknown>;
-        const thread = threadKey(content.props);
+        const thread = threadKey(content.props.selectedThread);
         if (thread !== handlers.thread) handlers = { thread, latest, stable: new Map() };
         else handlers.latest = latest;
         const shown = current !== null && "props" in current ? current : null;
@@ -65,7 +74,7 @@ function createThreadScreenStore() {
                 ? shownProps[key]
                 : value,
           ]),
-        ) as unknown as ThreadDetailScreenProps;
+        ) as unknown as BoundProps;
         const sameProps = shown !== null && shallowEqual(shown.props, props);
         // Unchanged props keep their identity, so only the header re-renders when it alone changed.
         if (sameProps && shown.header === content.header) return;
@@ -74,13 +83,19 @@ function createThreadScreenStore() {
       current = next;
       for (const listener of listeners) listener();
     },
+    publishFeed: (thread: string | null, rows: Feed) => {
+      if (feed !== null && feed.thread === thread && sameContents(feed.rows, rows)) return;
+      feed = { thread, rows };
+      for (const listener of listeners) listener();
+    },
   };
 }
 
-function threadKey(props: ThreadDetailScreenProps): string | null {
-  const thread = props.selectedThread as ThreadDetailScreenProps["selectedThread"] | undefined;
-  return thread === undefined ? null : `${thread.environmentId}:${thread.id}`;
+function threadKey(thread: Thread | null | undefined): string | null {
+  return thread == null ? null : `${thread.environmentId}:${thread.id}`;
 }
+
+const NO_FEED: Feed = [];
 
 function sameContents(previous: unknown, next: unknown): boolean {
   if (Object.is(previous, next)) return true;
@@ -114,14 +129,22 @@ const ThreadScreenContext = createContext<ReturnType<typeof createThreadScreenSt
 function ThreadScreenOutlet() {
   const store = useContext(ThreadScreenContext)!;
   const content = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const feed = useSyncExternalStore(store.subscribe, store.getFeed);
   if (content === null) return null;
   const screenProps = "props" in content ? content.props : null;
   const fallback = "fallback" in content ? content.fallback : null;
+  const selectedThreadFeed =
+    screenProps?.selectedThreadFeed ??
+    (feed !== null && feed.thread === threadKey(screenProps?.selectedThread) ? feed.rows : NO_FEED);
   return (
     <>
       {content.header}
       <ScreenContent surface="canvas">
-        {screenProps === null ? fallback : <ThreadDetailScreen {...screenProps} />}
+        {screenProps === null ? (
+          fallback
+        ) : (
+          <ThreadDetailScreen {...screenProps} selectedThreadFeed={selectedThreadFeed} />
+        )}
       </ScreenContent>
     </>
   );
@@ -145,7 +168,7 @@ export function ThreadScreenHost({ children }: { readonly children: ReactNode })
 export function ThreadScreenBinding({
   header,
   ...props
-}: ThreadDetailScreenProps & { readonly header?: ReactNode }) {
+}: BoundProps & { readonly header?: ReactNode }) {
   const store = useContext(ThreadScreenContext)!;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the route's thread screen props to the external store the outlet reads
   useLayoutEffect(() => {
@@ -165,6 +188,19 @@ export function ThreadScreenFallback({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the fallback content and header to the external store the outlet reads
   useLayoutEffect(() => {
     store.publish({ fallback: children, header });
+  });
+  return null;
+}
+
+/**
+ * Publishes a live thread's feed apart from its controller's props, so streamed text re-renders
+ * only the feed's own reader and the thread screen, not the controller and its header.
+ */
+export function ThreadScreenFeed(props: { readonly thread: Thread | null; readonly feed: Feed }) {
+  const store = useContext(ThreadScreenContext)!;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the live feed to the external store the outlet reads
+  useLayoutEffect(() => {
+    store.publishFeed(threadKey(props.thread), props.feed);
   });
   return null;
 }

@@ -26,9 +26,12 @@ import {
   isPresentedRoute,
   projectStackPresentation,
 } from "../../native/workspace-stack-projection";
+import { useAdaptiveWorkspaceLayout } from "./adaptive-workspace-context";
+import { androidSettingsStack } from "./workspace/android-workspace-tabs";
 import {
   WorkspaceColumnsRendererContext,
   WorkspacePresentationHostContext,
+  WorkspaceSettingsPagesContext,
   WorkspaceVisibleRouteContext,
 } from "./workspace-presentation-context";
 
@@ -38,6 +41,7 @@ type Route = ViewProps["state"]["routes"][number];
 
 function WorkspaceStackView(props: ViewProps) {
   const renderColumns = use(WorkspaceColumnsRendererContext);
+  const { layout } = useAdaptiveWorkspaceLayout();
   if (!renderColumns) return <NativeStackView {...props} />;
 
   const isOverlay = (route: Route) => {
@@ -52,24 +56,35 @@ function WorkspaceStackView(props: ViewProps) {
   const visibleDescriptor = props.descriptors[visibleRoute.key]!;
   // Home is the sidebar beside the pages, and under them the page shown when none is selected.
   const home = workspaceRoutes.find((route) => route.name === "Home");
+  const { stack, settingsPages } = layout.usesSplitView
+    ? { stack: workspaceRoutes, settingsPages: null }
+    : androidSettingsStack(workspaceRoutes);
   const baseRoute = { key: `${props.state.key}:workspace`, name: "Workspace" };
   const baseDescriptor: Descriptor = {
     ...visibleDescriptor,
     options: { headerShown: false, freezeOnBlur: false },
     render: () => (
       <WorkspaceVisibleRouteContext value={visibleRoute.key}>
-        {renderColumns(
-          <NativeStackView
-            {...props}
-            state={{
-              ...props.state,
-              routes: workspaceRoutes,
-              index: workspaceRoutes.length - 1,
-              preloadedRoutes: props.state.preloadedRoutes.filter((route) => !isOverlay(route)),
-            }}
-          />,
-          home ? props.descriptors[home.key]?.render() : null,
-        )}
+        <WorkspaceSettingsPagesContext
+          value={
+            settingsPages === null
+              ? null
+              : { routes: settingsPages, descriptors: props.descriptors }
+          }
+        >
+          {renderColumns(
+            <NativeStackView
+              {...props}
+              state={{
+                ...props.state,
+                routes: stack,
+                index: stack.length - 1,
+                preloadedRoutes: props.state.preloadedRoutes.filter((route) => !isOverlay(route)),
+              }}
+            />,
+            home ? props.descriptors[home.key]?.render() : null,
+          )}
+        </WorkspaceSettingsPagesContext>
       </WorkspaceVisibleRouteContext>
     ),
   };

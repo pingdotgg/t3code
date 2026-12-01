@@ -1,11 +1,20 @@
-import { ActiveNewTaskContext } from "../../state/active-new-task";
+import { ActiveNewTaskContext, type ActiveNewTask } from "../../state/active-new-task";
+import {
+  createPublishedValue,
+  PublishValue,
+  usePublishedValue,
+  type PublishedValue,
+} from "../../lib/publishedValue";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { msg, useMessages } from "gt-react-native";
+import { msg, useLocale, useMessages } from "gt-react-native";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { useNowMinuteMs } from "../../lib/clock";
 import { m, type MessageResolver } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
-import React, { useRef, useState } from "react";
+import React, { use, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { RegistryContext } from "@effect/atom-react";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { makeHoldingRegistry } from "../../state/holding-registry";
 
 import type {
   EnvironmentId,
@@ -45,6 +54,7 @@ import { projectEnvironment } from "../../state/projects";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { isListedNewTaskDraft } from "../../state/new-task-draft-key";
 import {
   appendComposerDraftAttachments,
   type ComposerDraftInsertion,
@@ -111,7 +121,7 @@ import {
   updateNewTaskFlowState,
 } from "./new-task-flow-state";
 import { usePrepareTriage } from "../triage/usePrepareTriage";
-import { useEnvironmentShellReadiness } from "../../state/shell";
+import { shellCachesReadAtom, useEnvironmentShellReadiness } from "../../state/shell";
 import { useWorktreeRepositoryChoices } from "../../state/use-worktree-repository-choices";
 import {
   resolveWorktreeRepositorySelection,
@@ -145,8 +155,7 @@ export function branchBadgeLabel(
 }
 
 type NewTaskFlowContextValue = {
-  readonly activeNewTask: { readonly pendingKey: string | null } | null;
-  readonly projectScopes: ReadonlyArray<HomeProjectScope>;
+  readonly activeNewTask: ActiveNewTask;
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
   readonly selectedModelKey: string | null;
@@ -183,6 +192,8 @@ type NewTaskFlowContextValue = {
     readonly environmentLabel: string;
   }>;
   readonly selectedProject: EnvironmentProject | null;
+  /** Every project group in catalog order, for looking a project's group up. */
+  readonly projectGroups: ReadonlyArray<HomeProjectScope>;
   /** The machines the selected project's environment links to, whose threads it can read. */
   readonly linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
   readonly isScratchDraft: boolean;
@@ -237,35 +248,73 @@ type NewTaskFlowContextValue = {
   readonly setExpandedProvider: (value: string | null) => void;
 };
 
-const NewTaskFlowContext = React.createContext<NewTaskFlowContextValue | null>(null);
+// The flow wraps the whole app and changes on every keystroke in a draft, so it publishes through a
+// store that keeps the context constant.
+const NewTaskFlowContext =
+  React.createContext<PublishedValue<NewTaskFlowContextValue | null> | null>(null);
 
-export function NewTaskFlowProvider(
-  props: React.PropsWithChildren<{
-    active?: boolean;
-    /** Identifies the draft route this flow serves; a new key starts a fresh flow. */
-    flowKey?: string;
-    routeDraftId?: string;
-  }>,
+type NewTaskFlowProviderProps = React.PropsWithChildren<{
+  active?: boolean;
+  /** Identifies the draft route this flow serves; a new key starts a fresh flow. */
+  flowKey?: string;
+  routeDraftId?: string;
+}>;
+
+/**
+ * Mounted once at the app root. While no draft route is on top, its own atom readers hear of
+ * changes only when it activates, so server config pushes do not rebuild an unseen flow. The
+ * children keep the live registry.
+ */
+export function NewTaskFlowProvider(props: NewTaskFlowProviderProps) {
+  const parentRegistry = use(RegistryContext);
+  const [holdingRegistry] = useState(() => makeHoldingRegistry(parentRegistry));
+  const holding = props.active === false;
+  const shellCachesRead = useAtomValue(shellCachesReadAtom);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases held atom notices before an activated flow paints
+  useLayoutEffect(() => {
+    holdingRegistry.setHolding(holding);
+  }, [holding, holdingRegistry]);
+  // A flow held since launch would rebuild from launch state on the first New thread tap. Once
+  // the cached projects are in, it catches up when the JS thread is next idle.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- schedules the held flow's catch-up on the JS thread's idle callback
+  useEffect(() => {
+    if (!holding || !shellCachesRead) return;
+    const handle = requestIdleCallback(() => {
+      holdingRegistry.setHolding(false);
+      holdingRegistry.setHolding(true);
+    });
+    return () => cancelIdleCallback(handle);
+  }, [holding, shellCachesRead, holdingRegistry]);
+  return (
+    <FlowChildrenContext value={props.children}>
+      <RegistryContext value={holdingRegistry.registry}>
+        <NewTaskFlowState
+          active={props.active}
+          flowKey={props.flowKey}
+          routeDraftId={props.routeDraftId}
+          parentRegistry={parentRegistry}
+        />
+      </RegistryContext>
+    </FlowChildrenContext>
+  );
+}
+
+// The root layout gets new children on every navigation. Handing them over through context keeps
+// the flow's props unchanged, so opening a thread or a tab does not re-run this whole flow.
+const FlowChildrenContext = React.createContext<React.ReactNode>(null);
+function FlowChildren() {
+  return use(FlowChildrenContext);
+}
+const flowChildren = <FlowChildren />;
+
+function NewTaskFlowState(
+  props: Omit<NewTaskFlowProviderProps, "children"> & {
+    readonly parentRegistry: AtomRegistry.AtomRegistry;
+  },
 ) {
   const projects = useProjects();
   const messages = useMessages();
-  const threads = useThreadShells();
   const { savedConnectionsById } = useSavedRemoteConnections();
-  const groupingSettings = useMobileProjectGroupingSettings();
-
-  const projectScopes = sortHomeProjectScopes({
-    scopes: buildHomeProjectScopes(
-      {
-        projects,
-        environmentId: null,
-        projectGroupingMode: groupingSettings.sidebarProjectGroupingMode,
-      },
-      messages,
-    ),
-    threads,
-    pendingTasks: [],
-    projectSortOrder: "updated_at",
-  });
 
   const flowKey = props.flowKey ?? INACTIVE_FLOW_KEY;
   const storedFlowState = useAtomValue(newTaskFlowStateAtom(flowKey));
@@ -363,25 +412,30 @@ export function NewTaskFlowProvider(
         ) ??
         projectsForEnvironment[0] ??
         null);
+  // Built here rather than by the draft screen, so the idle catch-up warms the grouping.
+  const projectGroups = useNewTaskProjectGroups();
 
   const linkedEnvironments = useLinkedEnvironments(selectedProject?.environmentId ?? null);
   const storedStickyModelSelection = useStickyComposerModelSelection();
-  const modelSelectionNow = useNowMinuteMs();
+  const modelSelectionNow = useNowMinuteMs(props.active !== false);
   const projectDefaults = useNewTaskProjectDefaults(selectedProject);
   const isScratchDraft = projectDefaults.isScratch;
   const serverConfigs = useServerConfigs();
   const { connectedEnvironments } = useRemoteConnectionStatus();
   const selectedProjectDraftKey = selectedProject ? activeDraftKey : null;
+  const selectedProjectDraft = useComposerDraft(selectedProjectDraftKey);
+  // Only a listed draft has a row to mark, so the empty draft a New thread tap creates leaves the
+  // lists' context unchanged.
   const activePendingKey =
     props.active === false
       ? null
       : props.routeDraftId
         ? `draft-task:${props.routeDraftId}`
-        : selectedProjectDraftKey
+        : selectedProjectDraftKey &&
+            isListedNewTaskDraft(selectedProjectDraftKey, selectedProjectDraft)
           ? `draft-task:${selectedProjectDraftKey}`
           : null;
   const activeNewTask = props.active === false ? null : { pendingKey: activePendingKey };
-  const selectedProjectDraft = useComposerDraft(selectedProjectDraftKey);
   const prompt = selectedProjectDraft.text;
   const attachments = selectedProjectDraft.attachments;
   const projectGitStatus = useEnvironmentQuery(
@@ -921,7 +975,6 @@ export function NewTaskFlowProvider(
 
   const value = {
     activeNewTask,
-    projectScopes,
     selectedEnvironmentId,
     selectedProjectKey,
     selectedModelKey,
@@ -950,6 +1003,7 @@ export function NewTaskFlowProvider(
     expandedProvider,
     environments,
     selectedProject,
+    projectGroups,
     linkedEnvironments,
     isScratchDraft,
     modelOptions,
@@ -991,17 +1045,130 @@ export function NewTaskFlowProvider(
     setExpandedProvider: (value: string | null) => updateFlow({ expandedProvider: value }),
   } satisfies NewTaskFlowContextValue;
 
+  const [flowStore] = useState(() => createPublishedValue<NewTaskFlowContextValue | null>(null));
+  const [activeNewTaskStore] = useState(() => createPublishedValue<ActiveNewTask>(null));
+  // Runs after the layout effects of every reader below, so readers that rendered this commit skip it.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- notifies readers that did not render with this commit's values
+  useLayoutEffect(() => {
+    flowStore.notify();
+    activeNewTaskStore.notify();
+  });
+
   return (
-    <ActiveNewTaskContext value={activeNewTask}>
-      <NewTaskFlowContext.Provider value={value}>{props.children}</NewTaskFlowContext.Provider>
+    <ActiveNewTaskContext value={activeNewTaskStore}>
+      <NewTaskFlowContext value={flowStore}>
+        <PublishValue published={activeNewTaskStore} value={activeNewTask} />
+        <PublishValue published={flowStore} value={value} />
+        <RegistryContext value={props.parentRegistry}>{flowChildren}</RegistryContext>
+      </NewTaskFlowContext>
     </ActiveNewTaskContext>
   );
 }
 
+/**
+ * Project groups for the new-task picker, most recently active first. It reads every thread, so
+ * it lives in the picker rather than the app-wide provider, which would re-sort on each update.
+ */
+export function useNewTaskProjectScopes(): ReadonlyArray<HomeProjectScope> {
+  return sortedProjectScopes({
+    projects: useProjects(),
+    messages: useMessages(),
+    locale: useLocale(),
+    threads: useThreadShells(),
+    groupingMode: useMobileProjectGroupingSettings().sidebarProjectGroupingMode,
+  });
+}
+
+/**
+ * The same groups in catalog order, for looking a group up. It skips the thread shells, so the
+ * flow does not re-render or re-sort when any thread updates.
+ */
+function useNewTaskProjectGroups(): ReadonlyArray<HomeProjectScope> {
+  return projectGroups({
+    projects: useProjects(),
+    messages: useMessages(),
+    locale: useLocale(),
+    groupingMode: useMobileProjectGroupingSettings().sidebarProjectGroupingMode,
+  });
+}
+
+interface ProjectGroupInputs {
+  readonly projects: ReturnType<typeof useProjects>;
+  readonly messages: ReturnType<typeof useMessages>;
+  readonly locale: string;
+  readonly groupingMode: ReturnType<
+    typeof useMobileProjectGroupingSettings
+  >["sidebarProjectGroupingMode"];
+}
+
+interface ProjectScopeInputs extends ProjectGroupInputs {
+  readonly threads: ReturnType<typeof useThreadShells>;
+}
+
+// Each component gets its own `useMessages` function, so the locale stands in for it.
+let lastProjectScopes: {
+  inputs: ProjectScopeInputs;
+  scopes: ReadonlyArray<HomeProjectScope>;
+} | null = null;
+
+// Grouping normalizes every project path. The draft screen and the picker share it, and thread
+// shells change between taps far more often than projects do, so it is cached apart from the sort.
+let lastProjectGroups: {
+  inputs: ProjectGroupInputs;
+  groups: ReadonlyArray<HomeProjectScope>;
+} | null = null;
+
+function projectGroups(inputs: ProjectGroupInputs): ReadonlyArray<HomeProjectScope> {
+  const last = lastProjectGroups?.inputs;
+  if (
+    lastProjectGroups &&
+    last?.projects === inputs.projects &&
+    last.locale === inputs.locale &&
+    last.groupingMode === inputs.groupingMode
+  ) {
+    return lastProjectGroups.groups;
+  }
+  const groups = buildHomeProjectScopes(
+    {
+      projects: inputs.projects,
+      environmentId: null,
+      projectGroupingMode: inputs.groupingMode,
+    },
+    inputs.messages,
+  );
+  lastProjectGroups = { inputs, groups };
+  return groups;
+}
+
+function sortedProjectScopes(inputs: ProjectScopeInputs): ReadonlyArray<HomeProjectScope> {
+  const last = lastProjectScopes?.inputs;
+  if (
+    lastProjectScopes &&
+    last?.projects === inputs.projects &&
+    last.locale === inputs.locale &&
+    last.threads === inputs.threads &&
+    last.groupingMode === inputs.groupingMode
+  ) {
+    return lastProjectScopes.scopes;
+  }
+  const scopes = sortHomeProjectScopes({
+    scopes: projectGroups(inputs),
+    threads: inputs.threads,
+    pendingTasks: [],
+    projectSortOrder: "updated_at",
+  });
+  lastProjectScopes = { inputs, scopes };
+  return scopes;
+}
+
 export function useNewTaskFlow() {
-  const value = React.use(NewTaskFlowContext);
-  if (value === null) {
+  const store = React.use(NewTaskFlowContext);
+  if (store === null) {
     throw new Error("useNewTaskFlow must be used within NewTaskFlowProvider.");
+  }
+  const value = usePublishedValue(store);
+  if (value === null) {
+    throw new Error("useNewTaskFlow must render below NewTaskFlowProvider's state.");
   }
   return value;
 }

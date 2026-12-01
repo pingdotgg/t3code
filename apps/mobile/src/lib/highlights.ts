@@ -127,19 +127,37 @@ function withOffsets(code: string, lines: HighlightedLines): SyntaxToken[][] {
   });
 }
 
-/** Pairs each token with its start in the lines joined by "\n", a stable React key. */
-export function withTokenStarts(
-  lines: HighlightedLines,
-): ReadonlyArray<ReadonlyArray<{ readonly token: HighlightedToken; readonly start: number }>> {
+export interface ColorRun {
+  readonly content: string;
+  readonly color: string | null;
+  /** Where the run starts in the lines joined by "\n", a stable React key. */
+  readonly start: number;
+}
+
+/**
+ * The lines joined by "\n" as runs of one color, so a renderer mounts a text node per run instead
+ * of two per token. Whitespace joins any run, since it draws nothing.
+ */
+export function colorRuns(lines: HighlightedLines): ReadonlyArray<ColorRun> {
+  const runs: { content: string; color: string | null; start: number }[] = [];
   let offset = 0;
-  return lines.map((line, index) => {
-    if (index > 0) offset += 1;
-    return line.map((token) => {
-      const start = offset;
-      offset += token.content.length;
-      return { token, start };
-    });
+  const add = (content: string, color: string | null) => {
+    const last = runs.at(-1);
+    if (last && (last.color === color || content.trim() === "")) {
+      last.content += content;
+    } else if (last && last.content.trim() === "") {
+      last.content += content;
+      last.color = color;
+    } else {
+      runs.push({ content, color, start: offset });
+    }
+    offset += content.length;
+  };
+  lines.forEach((line, index) => {
+    if (index > 0) add("\n", null);
+    for (const token of line) add(token.content, token.color);
   });
+  return runs;
 }
 
 /** LF and CRLF split lines; a trailing line break yields a final empty line. */

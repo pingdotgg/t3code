@@ -1,5 +1,5 @@
 import { useGT } from "gt-react-native";
-import { createContext, useContext } from "react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 import { MediaVideoPlayer } from "../../components/MediaVideoPlayer";
 import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
 import {
@@ -8,7 +8,35 @@ import {
   type MediaVideoPreviewSource,
 } from "../../lib/videoPreviewSource";
 
-export const ThreadMediaVisibleContext = createContext(false);
+/**
+ * Whether a feed row is on screen. A row flips it as it scrolls without re-rendering; only the
+ * media inside it, which reads it with useThreadMediaVisible, renders again.
+ */
+export function createMediaVisibility(initial = false) {
+  let visible = initial;
+  const listeners = new Set<() => void>();
+  return {
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    visible: () => visible,
+    set(next: boolean) {
+      if (next === visible) return;
+      visible = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+export const ThreadMediaVisibleContext = createContext(createMediaVisibility());
+
+export function useThreadMediaVisible() {
+  const visibility = useContext(ThreadMediaVisibleContext);
+  return useSyncExternalStore(visibility.subscribe, visibility.visible);
+}
 /** Asks the feed to keep this row out of list recycling while its media holds playback state. */
 export const ThreadMediaRetainContext = createContext<(retained: boolean) => void>(() => {});
 
@@ -22,7 +50,7 @@ export function ThreadMarkdownVideo(props: {
 }) {
   const gt = useGT();
   const { source } = props;
-  const feedVisible = useContext(ThreadMediaVisibleContext);
+  const feedVisible = useThreadMediaVisible();
   const visible = props.thumbnailVisible ?? feedVisible;
   const thumbnailKey = props.thumbnailKey ?? mediaVideoThumbnailKey(source);
   const asset = useAssetUrlState(

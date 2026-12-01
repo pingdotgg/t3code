@@ -7,6 +7,8 @@ import {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
+import { keepSameMap, keepSameSet } from "../lib/collectionEquality";
+
 export type ThreadListProvider = Pick<
   ServerProvider,
   "instanceId" | "driver" | "enabled" | "displayName" | "accentColor" | "iconUrl"
@@ -88,6 +90,54 @@ function collectEnvironments(environments: ReadonlyMap<EnvironmentId, ListEnviro
   };
 }
 
+type ThreadListEnvironments = ReturnType<typeof collectEnvironments>;
+
+/**
+ * A reconnect changes only the reorderable set. The other collections keep their identity, so the
+ * lists keyed by them skip rebuilding and their rows keep their props.
+ */
+function keepUnchanged(
+  previous: ThreadListEnvironments,
+  next: ThreadListEnvironments,
+): ThreadListEnvironments {
+  return {
+    providersByEnvironmentId: keepSameMap(
+      previous.providersByEnvironmentId,
+      next.providersByEnvironmentId,
+    ),
+    machineByEnvironmentId: keepSameMap(
+      previous.machineByEnvironmentId,
+      next.machineByEnvironmentId,
+    ),
+    settlementEnvironmentIds: keepSameSet(
+      previous.settlementEnvironmentIds,
+      next.settlementEnvironmentIds,
+    ),
+    snoozeEnvironmentIds: keepSameSet(previous.snoozeEnvironmentIds, next.snoozeEnvironmentIds),
+    pinningEnvironmentIds: keepSameSet(previous.pinningEnvironmentIds, next.pinningEnvironmentIds),
+    autoSettleOptOutEnvironmentIds: keepSameSet(
+      previous.autoSettleOptOutEnvironmentIds,
+      next.autoSettleOptOutEnvironmentIds,
+    ),
+    pinReorderEnvironmentIds: keepSameSet(
+      previous.pinReorderEnvironmentIds,
+      next.pinReorderEnvironmentIds,
+    ),
+    activeReorderEnvironmentIds: keepSameSet(
+      previous.activeReorderEnvironmentIds,
+      next.activeReorderEnvironmentIds,
+    ),
+    titleRegenerationEnvironmentIds: keepSameSet(
+      previous.titleRegenerationEnvironmentIds,
+      next.titleRegenerationEnvironmentIds,
+    ),
+    snoozePresetsByEnvironmentId: keepSameMap(
+      previous.snoozePresetsByEnvironmentId,
+      next.snoozePresetsByEnvironmentId,
+    ),
+  };
+}
+
 export function createThreadListEnvironmentsAtom(
   configsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, ServerConfig>>,
   connectedEnvironmentIdsAtom: Atom.Atom<ReadonlyArray<EnvironmentId>>,
@@ -122,7 +172,7 @@ export function createThreadListEnvironmentsAtom(
     }
     if (changed) {
       previous = next;
-      result = collectEnvironments(next);
+      result = keepUnchanged(result, collectEnvironments(next));
     }
     return result;
   }).pipe(Atom.withLabel("thread-list-environments"));

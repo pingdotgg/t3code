@@ -2,13 +2,7 @@ import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
 import { ProposedPlanCard } from "./ProposedPlanCard";
-import {
-  WorkLogLabel,
-  WorkLogBlock,
-  WorkLogRows,
-  WorkLogIconSlot,
-  WorkLogPressable,
-} from "./work-log-layout";
+import { WorkLogLabel, WorkLogBlock, WorkLogIconSlot, WorkLogPressable } from "./work-log-layout";
 import { QuestionAnswerHistory } from "./QuestionAnswerHistory";
 import { McpSignInSheet, type McpSignInTarget } from "./McpSignInSheet";
 import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";
@@ -63,7 +57,7 @@ import { environmentThreadDetails, threadEnvironment } from "../../state/threads
 import { useAtomCommand } from "../../state/use-atom-command";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import { useMarkdownCodeHighlight } from "./markdownCodeHighlightState";
-import { highlightCommand, type HighlightedLines, withTokenStarts } from "../../lib/highlights";
+import { colorRuns, highlightCommand, type HighlightedLines } from "../../lib/highlights";
 import {
   commandHighlightLanguage,
   withVisibleControlCharacters,
@@ -106,14 +100,13 @@ import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { ThreadMarkdownImage } from "./ThreadMarkdownImage";
 import Animated, {
+  cubicBezier,
   FadeIn,
   FadeOut,
   LinearTransition,
-  ReduceMotion,
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
-  withTiming,
 } from "react-native-reanimated";
 import { useAssetUrl } from "../../state/assets";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
@@ -178,28 +171,27 @@ function WorkLogIcon(props: {
   );
 }
 
+// withTiming's default curve, so the chevron turns as it did with an animated style.
+const DISCLOSURE_EASING = cubicBezier(0.45, 0, 0.55, 1);
+
 export function ThreadDisclosureChevron(props: {
   readonly expanded: boolean;
   readonly collapsedDirection: "right" | "down";
   readonly size: number;
   readonly tintColor: ColorValue;
 }) {
+  const reduceMotion = useReduceMotionEnabled();
   const expandedAngle = props.collapsedDirection === "right" ? 90 : 180;
-  const rotation = useSharedValue(props.expanded ? expandedAngle : 0);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives the chevron's Reanimated rotation value when the expanded state changes
-  useLayoutEffect(() => {
-    rotation.set(
-      withTiming(props.expanded ? expandedAngle : 0, {
-        duration: THREAD_DISCLOSURE_TRANSITION_MS,
-        reduceMotion: ReduceMotion.System,
-      }),
-    );
-  }, [expandedAngle, props.expanded, rotation]);
-
-  const rotationStyle = useAnimatedStyle(() => ({
-    transform: [{ rotate: `${rotation.value}deg` }],
-  }));
+  // A CSS transition costs nothing until the chevron turns. An animated style set up shared
+  // values for every work log row a streaming reply mounted.
+  const style = {
+    width: props.size,
+    height: props.size,
+    transform: [{ rotate: `${props.expanded ? expandedAngle : 0}deg` }],
+    transitionProperty: "transform",
+    transitionDuration: reduceMotion ? 0 : THREAD_DISCLOSURE_TRANSITION_MS,
+    transitionTimingFunction: DISCLOSURE_EASING,
+  } as const;
 
   return (
     <Animated.View
@@ -207,7 +199,7 @@ export function ThreadDisclosureChevron(props: {
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       pointerEvents="none"
-      style={[{ width: props.size, height: props.size }, rotationStyle]}
+      style={style}
     >
       <SymbolView
         name={props.collapsedDirection === "right" ? "chevron.right" : "chevron.down"}
@@ -554,21 +546,21 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
     );
   }
 
-  return (
+  return props.activities[0]?.groupedToolDetail ? (
     <WorkLogBlock continues={props.continuesWorkLog}>
-      {props.activities[0]?.groupedToolDetail ? (
-        <ThreadWorkGroupList
-          activities={props.activities}
-          edgeFadeColor={props.edgeFadeColor}
-          expandedRows={props.expandedRows}
-          groupId={props.anchorKey}
-          rowSizing={props.rowSizing}
-          scrollPositions={props.scrollPositions}
-          renderRow={renderRow}
-        />
-      ) : (
-        <WorkLogRows>{props.activities.map(renderRow)}</WorkLogRows>
-      )}
+      <ThreadWorkGroupList
+        activities={props.activities}
+        edgeFadeColor={props.edgeFadeColor}
+        expandedRows={props.expandedRows}
+        groupId={props.anchorKey}
+        rowSizing={props.rowSizing}
+        scrollPositions={props.scrollPositions}
+        renderRow={renderRow}
+      />
+    </WorkLogBlock>
+  ) : (
+    <WorkLogBlock continues={props.continuesWorkLog} className="gap-px">
+      {props.activities.map(renderRow)}
     </WorkLogBlock>
   );
 }
@@ -867,23 +859,20 @@ function HighlightedCodeText({
   readonly code: string;
   readonly lines: HighlightedLines | null;
 }) {
-  const highlighted = (lines ? withTokenStarts(lines) : undefined)?.flatMap((line, lineIndex) => {
-    const separator = lineIndex > 0 ? "\n" : "";
-    return [
-      separator,
-      ...line.map(({ token, start }) => {
-        // Plain RN Text inherits the mono font; AppText would reset it to sans.
-        return (
-          <RNText key={start} style={token.color ? { color: token.color } : undefined}>
-            {token.content}
-          </RNText>
-        );
-      }),
-    ];
-  });
   return (
     <Text selectable className="font-mono text-2xs leading-normal text-foreground">
-      {highlighted ?? code}
+      {lines
+        ? colorRuns(lines).map((run) =>
+            // Plain RN Text inherits the mono font; AppText would reset it to sans.
+            run.color ? (
+              <RNText key={run.start} style={{ color: run.color }}>
+                {run.content}
+              </RNText>
+            ) : (
+              run.content
+            ),
+          )
+        : code}
     </Text>
   );
 }
@@ -1198,6 +1187,48 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const failed = row.status === "failure";
   const toolIcon = row.workEntry.toolIcon ?? row.workEntry.toolSource?.icon;
   const icon = reasoning ? "brain" : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
+  const trailingStatus = props.copied ? (
+    <Text className="pr-1 font-t3-medium text-3xs text-adaptive-emerald-600-400">
+      <T>Copied</T>
+    </Text>
+  ) : mcpSignInTarget !== null ? (
+    <Text
+      className={cn(
+        "pr-1 font-t3-medium text-sm",
+        mcpSignedIn ? "text-adaptive-emerald-600-400" : "text-primary",
+      )}
+    >
+      {mcpSignedIn ? <T>Signed in</T> : <T>Sign in</T>}
+    </Text>
+  ) : null;
+  const failedMark =
+    failed && toolIcon !== undefined ? (
+      <View
+        className="h-4 w-4 items-center justify-center"
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      >
+        <SymbolView
+          name="xmark"
+          size={11}
+          tintColorClassName="accent-danger-foreground/40"
+          type="monochrome"
+        />
+      </View>
+    ) : null;
+  // Most rows show only this slot; it sits in the row directly instead of a one-child cluster.
+  const chevronSlot = (
+    <View className="h-4 w-4 items-center justify-center">
+      {canExpand ? (
+        <ThreadDisclosureChevron
+          expanded={expanded}
+          collapsedDirection="down"
+          size={11}
+          tintColor={props.iconSubtleColor}
+        />
+      ) : null}
+    </View>
+  );
 
   return (
     <Animated.View
@@ -1329,46 +1360,15 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           </>
         )}
 
-        <View className="shrink-0 flex-row items-center gap-px">
-          {props.copied ? (
-            <Text className="pr-1 font-t3-medium text-3xs text-adaptive-emerald-600-400">
-              <T>Copied</T>
-            </Text>
-          ) : mcpSignInTarget !== null ? (
-            <Text
-              className={cn(
-                "pr-1 font-t3-medium text-sm",
-                mcpSignedIn ? "text-adaptive-emerald-600-400" : "text-primary",
-              )}
-            >
-              {mcpSignedIn ? <T>Signed in</T> : <T>Sign in</T>}
-            </Text>
-          ) : null}
-          {failed && toolIcon !== undefined ? (
-            <View
-              className="h-4 w-4 items-center justify-center"
-              accessibilityElementsHidden
-              importantForAccessibility="no-hide-descendants"
-            >
-              <SymbolView
-                name="xmark"
-                size={11}
-                tintColorClassName="accent-danger-foreground/40"
-                type="monochrome"
-              />
-            </View>
-          ) : null}
-          <View className="h-4 w-4 items-center justify-center">
-            {canExpand ? (
-              <ThreadDisclosureChevron
-                expanded={expanded}
-                collapsedDirection="down"
-                size={11}
-                tintColor={props.iconSubtleColor}
-              />
-            ) : null}
+        {trailingStatus || failedMark ? (
+          <View className="shrink-0 flex-row items-center gap-px">
+            {trailingStatus}
+            {failedMark}
+            {chevronSlot}
           </View>
-        </View>
+        ) : (
+          chevronSlot
+        )}
       </WorkLogPressable>
       {mcpSignInOpen && mcpSignInTarget !== null ? (
         <McpSignInSheet
@@ -1566,7 +1566,7 @@ export function ThreadWorkGroupToggle(props: {
       : toolGroupSummarySymbolName(props.summaryKind));
 
   return (
-    <WorkLogBlock layout="group-header">
+    <>
       {props.thought ? (
         <Pressable
           accessible={false}
@@ -1586,63 +1586,59 @@ export function ThreadWorkGroupToggle(props: {
           </Text>
         </Pressable>
       ) : null}
-      <View className="flex-row items-center">
-        <View className="min-w-0 flex-1">
-          <WorkLogPressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: props.expanded }}
-            accessibilityLabel={accessibilityLabel}
-            accessibilityHint={
-              props.expanded
-                ? gt(
-                    "{count, plural, one {Double tap to hide {count} tool call.} other {Double tap to hide {count} tool calls.}}",
-                    { count: props.hiddenCount },
-                  )
-                : gt(
-                    "{count, plural, one {Double tap to show {count} tool call.} other {Double tap to show {count} tool calls.}}",
-                    { count: props.hiddenCount },
-                  )
-            }
-            onPress={() => {
-              void Haptics.selectionAsync();
-              props.onToggle();
-            }}
-            rowSizing={props.rowSizing}
-          >
-            {props.shimmer ? (
-              <ShimmeringWorkContent
+      <WorkLogPressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: props.expanded }}
+        accessibilityLabel={accessibilityLabel}
+        accessibilityHint={
+          props.expanded
+            ? gt(
+                "{count, plural, one {Double tap to hide {count} tool call.} other {Double tap to hide {count} tool calls.}}",
+                { count: props.hiddenCount },
+              )
+            : gt(
+                "{count, plural, one {Double tap to show {count} tool call.} other {Double tap to show {count} tool calls.}}",
+                { count: props.hiddenCount },
+              )
+        }
+        onPress={() => {
+          void Haptics.selectionAsync();
+          props.onToggle();
+        }}
+        rowSizing={props.rowSizing}
+      >
+        {props.shimmer ? (
+          <ShimmeringWorkContent
+            environmentId={props.environmentId}
+            icon={icon}
+            iconSubtleColor={props.iconSubtleColor}
+            label={props.summary}
+            showIcon
+            themeAppearance={props.themeAppearance}
+            toolIcon={props.toolIcon}
+          />
+        ) : (
+          <>
+            <WorkLogIconSlot>
+              <ToolActivityIconView
                 environmentId={props.environmentId}
-                icon={icon}
-                iconSubtleColor={props.iconSubtleColor}
-                label={props.summary}
-                showIcon
+                icon={props.toolIcon}
+                fallback={icon}
+                fallbackColor={props.iconSubtleColor}
                 themeAppearance={props.themeAppearance}
-                toolIcon={props.toolIcon}
               />
-            ) : (
-              <>
-                <WorkLogIconSlot>
-                  <ToolActivityIconView
-                    environmentId={props.environmentId}
-                    icon={props.toolIcon}
-                    fallback={icon}
-                    fallbackColor={props.iconSubtleColor}
-                    themeAppearance={props.themeAppearance}
-                  />
-                </WorkLogIconSlot>
-                <WorkLogLabel>{props.summary}</WorkLogLabel>
-              </>
-            )}
-            <ThreadDisclosureChevron
-              expanded={props.expanded}
-              collapsedDirection="down"
-              size={11}
-              tintColor={props.iconSubtleColor}
-            />
-          </WorkLogPressable>
-        </View>
-      </View>
-    </WorkLogBlock>
+            </WorkLogIconSlot>
+            <WorkLogLabel>{props.summary}</WorkLogLabel>
+          </>
+        )}
+        <ThreadDisclosureChevron
+          expanded={props.expanded}
+          collapsedDirection="down"
+          size={11}
+          tintColor={props.iconSubtleColor}
+        />
+      </WorkLogPressable>
+    </>
   );
 }
 

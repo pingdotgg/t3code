@@ -23,3 +23,69 @@ index d1fe94a23ebcbbde6ed629bb7e566d0b6a0f6714..39408ccc4c1f726dde655b17987ac80e
    override fun startNestedScroll(axes: Int): Boolean = childHelper.startNestedScroll(axes)
    override fun startNestedScroll(axes: Int, type: Int): Boolean = childHelper.startNestedScroll(axes, type)
    override fun stopNestedScroll() = childHelper.stopNestedScroll()
+diff --git a/build/jetpack-compose/colors.js b/build/jetpack-compose/colors.js
+index 6b096a27f66fd314e6df014a30978a36d46e0060..3b7035bc41d0a9cf9f346098ce696dbf48e696eb 100644
+--- a/build/jetpack-compose/colors.js
++++ b/build/jetpack-compose/colors.js
+@@ -1,5 +1,5 @@
+ import { createContext, useContext } from 'react';
+-import { useColorScheme as useRNColorScheme } from 'react-native';
++import { AppState, useColorScheme as useRNColorScheme } from 'react-native';
+ import { ExpoUIModule } from './ExpoUIModule';
+ /**
+  * Whether the current device supports Material You dynamic colors (Android
+@@ -15,12 +15,19 @@ import { ExpoUIModule } from './ExpoUIModule';
+ // https://github.com/expo/expo/issues/50477
+ const seededPalettes = new Map();
+ const MAX_SEEDED_PALETTES = 32;
++AppState.addEventListener('change', (state) => {
++    if (state === 'active') seededPalettes.clear();
++});
+ /**
+  * Get the Material 3 color palette.
+  */ export function getMaterialColors(options) {
+     const scheme = options?.scheme;
+     const seedColor = options?.seedColor;
+-    const isCacheable = (scheme === 'light' || scheme === 'dark') && (typeof seedColor === 'string' || typeof seedColor === 'number');
++    // Every Host asks for its scheme's palette on mount, a sync native call; the system palette is
++    // cached too and dropped whenever the app returns, since dynamic colors follow the wallpaper.
++    const isCacheable =
++      (scheme === 'light' || scheme === 'dark') &&
++      (seedColor === undefined || typeof seedColor === 'string' || typeof seedColor === 'number');
+     if (!isCacheable) {
+         return ExpoUIModule.getMaterialColors(options ?? null);
+     }
+diff --git a/src/jetpack-compose/colors.ts b/src/jetpack-compose/colors.ts
+index 7a64b9535dad9ff5c92b9f6f29af7e4acf364505..87943452a8c9cbaac886dc76b85f22f2a7ad3dbd 100644
+--- a/src/jetpack-compose/colors.ts
++++ b/src/jetpack-compose/colors.ts
+@@ -1,5 +1,6 @@
+ import { createContext, useContext } from 'react';
+ import {
++  AppState,
+   type ColorSchemeName,
+   type ColorValue,
+   useColorScheme as useRNColorScheme,
+@@ -187,6 +188,9 @@ export const HostPaletteContext = createContext<MaterialColors | null>(null);
+ // https://github.com/expo/expo/issues/50477
+ const seededPalettes = new Map<string, MaterialColors>();
+ const MAX_SEEDED_PALETTES = 32;
++AppState.addEventListener('change', (state) => {
++  if (state === 'active') seededPalettes.clear();
++});
+ 
+ /**
+  * Get the Material 3 color palette.
+@@ -194,9 +198,11 @@ const MAX_SEEDED_PALETTES = 32;
+ export function getMaterialColors(options?: MaterialColorsOptions): MaterialColors {
+   const scheme = options?.scheme;
+   const seedColor = options?.seedColor;
++  // Every Host asks for its scheme's palette on mount, a sync native call; the system palette is
++  // cached too and dropped whenever the app returns, since dynamic colors follow the wallpaper.
+   const isCacheable =
+     (scheme === 'light' || scheme === 'dark') &&
+-    (typeof seedColor === 'string' || typeof seedColor === 'number');
++    (seedColor === undefined || typeof seedColor === 'string' || typeof seedColor === 'number');
+   if (!isCacheable) {
+     return ExpoUIModule.getMaterialColors(options ?? null);
+   }
