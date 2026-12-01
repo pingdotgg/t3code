@@ -1,4 +1,5 @@
 import { UsageDay, type UsageSummaryInput } from "@t3tools/contracts";
+import { enumerateDays, enumerateHourStarts } from "@t3tools/shared/usageFormat";
 
 export interface UsageChartRange {
   readonly start: string;
@@ -7,6 +8,21 @@ export interface UsageChartRange {
 
 export function usageRange(first: string, second: string): UsageChartRange {
   return first <= second ? { start: first, end: second } : { start: second, end: first };
+}
+
+export function reconcileUsageRange(
+  window: UsageSummaryInput,
+  range: UsageChartRange | null,
+): UsageChartRange | null {
+  if (range === null) return null;
+  const periods =
+    window.resolution === "hour"
+      ? window.sinceTime === undefined || window.untilTime === undefined
+        ? []
+        : enumerateHourStarts(window.sinceTime, window.untilTime)
+      : enumerateDays(window.sinceDay, window.untilDay);
+  // A refresh can shift hourly bucket boundaries; do not silently change the selected interval.
+  return periods.includes(range.start) && periods.includes(range.end) ? range : null;
 }
 
 export function usageRangeWindow(

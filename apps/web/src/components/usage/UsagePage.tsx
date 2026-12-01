@@ -81,7 +81,7 @@ import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
-import { usageRangeWindow, type UsageChartRange } from "./usageChartRange";
+import { reconcileUsageRange, usageRangeWindow, type UsageChartRange } from "./usageChartRange";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
 import { UsageShareBar } from "./UsageShareBar";
 import {
@@ -339,10 +339,9 @@ export function UsagePage() {
       });
       return;
     }
-    const nextWindow =
-      rangeWindow === null
-        ? makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day")
-        : window;
+    const nextWindow = makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day");
+    const nextRange = reconcileUsageRange(nextWindow, chartRange);
+    if (nextRange !== chartRange) setChartRange(nextRange);
     if (
       nextWindow.sinceDay !== window.sinceDay ||
       nextWindow.untilDay !== window.untilDay ||
@@ -353,7 +352,10 @@ export function UsagePage() {
     }
     refreshingRef.current = true;
     setIsRefreshing(true);
-    void Promise.all([refresh(nextWindow), rangeUsage.refresh()]).finally(() => {
+    void Promise.all([
+      refresh(nextWindow),
+      ...(nextRange === null ? [] : [rangeUsage.refresh(usageRangeWindow(nextWindow, nextRange))]),
+    ]).finally(() => {
       refreshingRef.current = false;
       setIsRefreshing(false);
     });
