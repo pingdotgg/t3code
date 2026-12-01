@@ -414,11 +414,9 @@ jobs:
               sys.stdout.write(line.encode("ascii", "backslashreplace").decode("ascii"))
           '
 
-  # The web suite is the largest outside the server. In the shared Test job it
-  # started last and ran alone for about 40s after everything else finished.
-  # Browser tests are bound by the Vite server transforming modules for each
-  # file, not by Chromium, so a second runner (and Vite server) halves the job
-  # that gated every run.
+  # Split Vite transforms across runners and limit the number of test iframes
+  # each long-lived Chromium renderer sees. A disappearing page was still
+  # accumulating heap and documents shortly before it lost its connection.
   test_web:
     permissions:
       contents: read
@@ -431,7 +429,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
