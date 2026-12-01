@@ -245,6 +245,10 @@ function terminalProcessLabel(count: number, resolve: MessageResolver): string {
   );
 }
 
+// The compact provider's instance badge hangs 0.1875rem past the icon's right and bottom edges.
+// A clipped line ending in it keeps that much room past its right edge without moving its items.
+const LINE_BADGE_ROOM_CLASS_NAME = "-mr-0.75 pr-0.75";
+
 function SidebarProviderStack(props: {
   thread: SidebarThreadSummary;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
@@ -522,6 +526,23 @@ type SortableThreadRowBag = Pick<
 export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
 export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
 
+/** A card's height in rem, from the lines it shows; summed in px at the 16px default. */
+export function sidebarCardHeightRem(input: {
+  middleFolds: boolean;
+  bottomFolds: boolean;
+  titleLine: Exclude<SidebarRowLine, "hidden">;
+  reservesWrappedTitle: boolean;
+}): number {
+  return (
+    (16 +
+      20 +
+      (input.middleFolds ? 0 : 24) +
+      (input.bottomFolds ? 0 : input.titleLine === "bottom" ? 22 : 18) +
+      (input.reservesWrappedTitle ? 20 : 0)) /
+    16
+  );
+}
+
 // useSortable memoizes on its `disabled` object, so a fresh one per render
 // re-renders every row and marker on each sidebar update.
 export const SIDEBAR_SORTABLE_DRAG_DISABLED = { draggable: true } as const;
@@ -680,7 +701,6 @@ type SidebarThreadRowProps = {
   onUnsettle: (threadRef: ScopedThreadRef) => void;
   onSnooze: (threadRef: ScopedThreadRef, preset: Pick<SnoozePreset, "snoozedUntil">) => void;
   onUnsnooze: (threadRef: ScopedThreadRef) => void;
-  onPin: (threadRef: ScopedThreadRef) => void;
   onUnpin: (threadRef: ScopedThreadRef) => void;
   onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
@@ -767,7 +787,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     onThreadClick,
     onUnsettle,
     onUnsnooze,
-    onPin,
     onUnpin,
     readOpensPullRequestsInRightPanel,
     renamingTitle,
@@ -1056,11 +1075,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     event.stopPropagation();
     onUnsnooze(threadRef);
   };
-  const handlePinClick = (event: ReactMouseEvent) => {
-    event.preventDefault();
-    event.stopPropagation();
-    onPin(threadRef);
-  };
   const handleUnpinClick = (event: ReactMouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -1285,7 +1299,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       }
       Icon={issueStatus?.Icon ?? IssueGlyph.issue}
       toneClassName={issueStatus?.toneClassName ?? "text-muted-foreground"}
-      text={issueCount === 1 ? firstIssue.displayKey.replace(/^#/, "") : issueCount}
+      text={issueCount === 1 ? firstIssue.displayKey.replace(/^#/, "") : `+${issueCount}`}
       side="right"
     >
       <ThreadDetailsIssueRows
@@ -1365,25 +1379,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       />
     )
   ) : null;
-  const pinButton =
-    !props.isPinned && props.pinningSupported && canOperateThread && !sortable?.isDragging ? (
-      <SharedTooltipTrigger
-        holdPositionOnExit
-        render={
-          <button
-            type="button"
-            aria-label={gt("Pin thread")}
-            onClick={handlePinClick}
-            // sr-only, not hidden: a display:none button drops out of the Tab order
-            // once the pointer leaves, so keyboard users could never reach it.
-            className="sr-only inline-flex cursor-pointer items-center rounded-sm text-muted-foreground/65 outline-none transition-colors hover:text-foreground focus-visible:not-sr-only focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-any-hover/sidebar-row:not-sr-only group-focus-visible/sidebar-row:not-sr-only"
-          />
-        }
-        label={<T>Pin thread</T>}
-      >
-        <PinIcon aria-hidden className="size-3 shrink-0" />
-      </SharedTooltipTrigger>
-    ) : null;
 
   const hostPressureIcon = (
     <SidebarThreadHostPressureIcon environmentId={thread.environmentId} threadId={thread.id} />
@@ -1677,7 +1672,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <div
       className={cn(
         // A kept line holds its height with nothing on it.
-        "mt-0.5 flex min-h-4 min-w-0 items-center gap-1.5 overflow-hidden text-secondary-label text-xs",
+        "mt-0.5 flex min-h-4 min-w-0 items-center gap-1.5 overflow-x-clip text-secondary-label text-xs",
+        // Clipped across only: the line can be shorter than the badge's reach below the icon.
+        LINE_BADGE_ROOM_CLASS_NAME,
         titleLine === "bottom" &&
           !inFolderVariant &&
           (titleWraps ? (titleGrows ? "min-h-5 items-start" : "h-10 items-start") : "h-5"),
@@ -1689,12 +1686,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const titleLineItems = renderLine("middle", tokensFor("middle"));
   // Matches the rendered height so content-visibility reserves the right space before a row paints.
   // A growing title is hinted at one line: a card that has not painted yet can be one line short.
-  const cardHeight =
-    16 +
-    20 +
-    (middleFolds ? 0 : 24) +
-    (bottomFolds ? 0 : titleLine === "bottom" ? 22 : 18) +
-    (titleWraps && !titleGrows ? 20 : 0);
+  // Summed in px at the 16px default, then set in rem so the card grows with the interface font
+  // size like its contents do.
+  const cardHeight = `${sidebarCardHeightRem({
+    middleFolds,
+    bottomFolds,
+    titleLine,
+    reservesWrappedTitle: titleWraps && !titleGrows,
+  })}rem`;
   const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
 
   if (variant !== "card") {
@@ -1925,7 +1924,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         "list-none py-0.5 [content-visibility:auto]",
         sortable?.isDragging && "relative z-20",
       )}
-      style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}px` }}
+      style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }}
     >
       <ThreadHoverCardTrigger
         card={detailsTooltip}
@@ -1959,7 +1958,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             "relative z-10 px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)",
             titleGrows ? "min-h-(--sidebar-card-height)" : "h-(--sidebar-card-height)",
           )}
-          style={{ "--sidebar-card-height": `${cardHeight}px` } as CSSProperties}
+          style={{ "--sidebar-card-height": cardHeight } as CSSProperties}
         >
           <div
             className={cn(
@@ -1969,13 +1968,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           >
             {/* Clipped, so a crowded line cannot push the status slot and its hover controls out of
                 the card. */}
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+            <div
+              className={cn(
+                "flex min-w-0 flex-1 items-center gap-1.5 overflow-x-clip",
+                LINE_BADGE_ROOM_CLASS_NAME,
+              )}
+            >
               {draftIndicator}
               {renderLine("top", topTokens.slice(0, leadingTopTokens))}
               {/* Left of the status slot, the pin would slide when hover swaps the
                   label for the wider row controls. */}
               {pinIndicator}
-              {pinButton}
               {hostPressureIcon}
               {renderLine("top", topTokens.slice(leadingTopTokens))}
             </div>
@@ -2076,6 +2079,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             <div
               className={cn(
                 "mt-1 flex min-w-0 gap-1.5 overflow-hidden",
+                LINE_BADGE_ROOM_CLASS_NAME,
                 titleWraps && titleLine === "middle"
                   ? titleGrows
                     ? "min-h-5 items-start"
