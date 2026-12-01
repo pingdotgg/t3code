@@ -982,6 +982,65 @@ describe("WorkflowRunsView", () => {
     localStorage.removeItem(KIND_KEY);
   });
 
+  const starAsked = () =>
+    setup({
+      workflows: [
+        {
+          ...kindWorkflows[0]!,
+          asks: [
+            { kind: "*", label: "Star questions" },
+            { kind: "review", label: "Review" },
+          ],
+        },
+      ],
+      runs: [
+        run({ runId: "star", title: "Star run", status: "waiting" }),
+        run({ runId: "rev", title: "Review run", status: "waiting" }),
+      ],
+      questions: [asked("star", "*"), asked("rev", "review")],
+    });
+
+  it("tells a kind named * apart from All kinds", async () => {
+    localStorage.removeItem(KIND_KEY);
+    starAsked();
+    await using _desktop = await desktop();
+    await using screen = await render(page());
+
+    const runs = screen.getByRole("navigation", { name: "Workflow runs" });
+    const kind = screen.getByRole("combobox", { name: "Kind of question" });
+    await kind.click();
+    await screen.getByRole("option", { name: "Star questions 1" }).click();
+    await expect.element(runs.getByRole("button", { name: /Star run/ })).toBeVisible();
+    await expect.element(runs.getByRole("button", { name: /Review run/ })).not.toBeInTheDocument();
+    expect(localStorage.getItem(KIND_KEY)).toBe(JSON.stringify({ kind: "*" }));
+
+    await kind.click();
+    await screen.getByRole("option", { name: "All kinds" }).click();
+    await expect.element(runs.getByRole("button", { name: /Star run/ })).toBeVisible();
+    await expect.element(runs.getByRole("button", { name: /Review run/ })).toBeVisible();
+    expect(localStorage.getItem(KIND_KEY)).toBe(JSON.stringify("*"));
+    localStorage.removeItem(KIND_KEY);
+  });
+
+  it("reads All, Other and kinds saved before a kind could be named *, and the * kind", async () => {
+    starAsked();
+    await using _desktop = await desktop();
+    for (const [saved, shown] of [
+      ["*", "All kinds"],
+      ["review", "Review 1"],
+      ["", "Other 0"],
+      ["**", "** 0"],
+      [{ kind: "*" }, "Star questions 1"],
+    ] as const) {
+      localStorage.setItem(KIND_KEY, JSON.stringify(saved));
+      await using screen = await render(page());
+      await expect
+        .element(screen.getByRole("combobox", { name: "Kind of question" }))
+        .toMatchTextContent(shown);
+    }
+    localStorage.removeItem(KIND_KEY);
+  });
+
   it("shows by itself only a run that asks the picked kind, and none once it is answered", async () => {
     localStorage.removeItem(KIND_KEY);
     kindsAsked();

@@ -77,9 +77,10 @@ export function getWorkflowsShortcutContext() {
 
 const WORKFLOWS_GUIDE_URL = "https://github.com/pingdotgg/t3code/blob/main/docs/user/workflows.md";
 const EVERY_WORKFLOW = "";
-// Never a kind: the questions of no kind are filtered by the empty kind.
-const EVERY_KIND = "*";
+const EVERY_KIND = null;
 const QUESTION_KIND_KEY = "t3code:workflows:question-kind";
+// A saved "*" is All, as it was before a kind could be named "*"; that kind is saved as an object.
+const SavedKind = Schema.Union([Schema.String, Schema.Struct({ kind: Schema.String })]);
 const TABS: ReadonlyArray<{ readonly value: WorkflowListTab; readonly label: string }> = [
   {
     value: "needs-you",
@@ -146,7 +147,8 @@ export function WorkflowRunsView({
   const snapshot = live.data ?? EMPTY_SNAPSHOT;
   const [pickedTab, setPickedTab] = useState<WorkflowListTab | null>(null);
   const [workflow, setWorkflow] = useState(EVERY_WORKFLOW);
-  const [pickedKind, setPickedKind] = useLocalStorage(QUESTION_KIND_KEY, EVERY_KIND, Schema.String);
+  const [saved, setSaved] = useLocalStorage(QUESTION_KIND_KEY, "*", SavedKind);
+  const pickedKind = typeof saved !== "string" ? saved.kind : saved === "*" ? EVERY_KIND : saved;
   const gt = useGT();
   const m = useMessages();
   const [showSkipped, setShowSkipped] = useState(false);
@@ -278,8 +280,8 @@ export function WorkflowRunsView({
           ? fallback
           : (listed[0] ?? null)
         : askingKind(listed, kind);
-  const pickKind = (next: string) => {
-    setPickedKind(next);
+  const pickKind = (next: string | null) => {
+    setSaved(next === EVERY_KIND ? "*" : next === "*" ? { kind: next } : next);
     // Held here, so answering the kind's last question does not move the list on.
     setPickedTab("needs-you");
     if (selected === null || next === EVERY_KIND) return;
@@ -295,7 +297,8 @@ export function WorkflowRunsView({
     // A run listed for a question a run it invoked asks opens on that run: its own questions are
     // of another kind, and would stand with their answers beside the narrowed list.
     const row = kind === EVERY_KIND ? undefined : listed.find((node) => node.run.runId === runId);
-    onSelect((row === undefined ? null : askingKind([row], kind)?.run.runId) ?? runId);
+    const asking = row === undefined || kind === EVERY_KIND ? null : askingKind([row], kind);
+    onSelect(asking?.run.runId ?? runId);
   };
   const empty = snapshot.runs.length === 0 && snapshot.workflows.length === 0;
   const targetRunId =
