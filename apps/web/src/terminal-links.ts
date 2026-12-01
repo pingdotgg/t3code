@@ -1,3 +1,4 @@
+import { scriptPunctuationAfterAscii } from "@t3tools/shared/markdownLinks";
 import { parseFileUrlHref, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { isMacPlatform } from "./lib/utils";
 
@@ -74,7 +75,10 @@ const SCHEME_URL_PATTERN = /(?<![A-Za-z\d+.-])[+-]?[A-Za-z][A-Za-z\d+.-]+:\/\/[^
 // path wholly inside the tail is dropped, so `src/contact@support.vue:12:3` keeps its link.
 const SCP_REMOTE_PATTERN = /(?<![\w.@-])[\w.-]+@[\w.-]+:[^\s"'`<>]+/gu;
 
-function trimClosingDelimiters(value: string, kind: TerminalLinkKind): string {
+function trimClosingDelimiters(rawValue: string, kind: TerminalLinkKind): string {
+  // A URL or path that is ASCII up to a full-width mark ends there, as the chat renderer ends it.
+  const stop = scriptPunctuationAfterAscii(rawValue);
+  const value = stop > 0 ? rawValue.slice(0, stop) : rawValue;
   const trailingPunctuation =
     kind === "path" ? TRAILING_PATH_PUNCTUATION_PATTERN : TRAILING_PUNCTUATION_PATTERN;
   const output = value.replace(trailingPunctuation, "");
