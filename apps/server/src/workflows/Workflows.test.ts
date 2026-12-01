@@ -2454,7 +2454,7 @@ it.effect("an issue opened after the workflow loaded starts one run, which can c
           project: PROJECT,
           state: "all",
           sort: "created",
-          limit: 100,
+          limit: 500,
           labels: ["bug"],
           query: undefined,
         });
