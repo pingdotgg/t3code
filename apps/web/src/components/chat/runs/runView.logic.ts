@@ -56,8 +56,14 @@ export function commandForEnvironment(
     return { command, runsOnThisMachine: true };
   }
   if (Option.isSome(entry.profile) && entry.profile.value._tag === "SshConnectionProfile") {
+    // Mirrors buildSshHostSpec and baseSshArgs in packages/ssh, which is Node-only and not importable from web.
+    const { alias, hostname, username, port } = entry.profile.value.target;
+    const destination = alias.trim() || hostname.trim();
+    if (destination.length === 0) return { command, runsOnThisMachine: false };
+    const host = username ? `${username}@${destination}` : destination;
+    const portArg = port === null ? "" : `-p ${port} `;
     return {
-      command: `ssh -t ${entry.profile.value.target.alias} ${shellQuote(command)}`,
+      command: `ssh -t ${portArg}${host} ${shellQuote(command)}`,
       runsOnThisMachine: true,
     };
   }

@@ -25,6 +25,7 @@ import {
   isAnsweringQuestion,
   latestMentionTargetThread,
   mentionComposerTarget,
+  mentionRouteTargetOnEnvironment,
   slackMentionLabel,
 } from "./slackMention.logic";
 
@@ -36,7 +37,7 @@ interface SlackMentionInput {
 }
 
 export function useMentionSlackInComposer(): (input: SlackMentionInput) => void {
-  const routeTarget = useThreadRouteTarget();
+  const openRouteTarget = useThreadRouteTarget();
   const registry = useContext(RegistryContext);
   const sortOrder = useClientSettings((settings) => settings.sidebarThreadSortOrder);
   const addSlackContexts = useComposerDraftStore((store) => store.addSlackContexts);
@@ -44,6 +45,7 @@ export function useMentionSlackInComposer(): (input: SlackMentionInput) => void 
   const navigate = useNavigate();
 
   return ({ environmentId, conversation, summary, permalink }) => {
+    const routeTarget = mentionRouteTargetOnEnvironment(openRouteTarget, environmentId);
     const label = slackMentionLabel({
       summary,
       ref: conversation,

@@ -4,6 +4,7 @@ import {
   SlackListTab,
   SlackTs,
   slackConversationKey,
+  type EnvironmentId,
   type SlackConversationRef,
   type SlackRow,
 } from "@t3tools/contracts";
@@ -135,4 +136,22 @@ export function slackRateLimit(
   return isSlackError(failure) && failure.reason === "rate-limited"
     ? { retryAfterSeconds: failure.retryAfterSeconds }
     : null;
+}
+
+/**
+ * `undefined` is an older server that does not report the capability; it never beats a `true`,
+ * and it still resolves to the existing not-connected state when nothing reports one.
+ */
+export function slackEnvironmentChoice(
+  primary: EnvironmentId | null,
+  connected: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly slackGateway: boolean | undefined;
+  }>,
+): EnvironmentId | null {
+  const hasGateway = connected.filter((entry) => entry.slackGateway === true);
+  if (primary !== null && hasGateway.some((entry) => entry.environmentId === primary)) {
+    return primary;
+  }
+  return hasGateway[0]?.environmentId ?? primary ?? connected[0]?.environmentId ?? null;
 }

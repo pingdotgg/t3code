@@ -14,7 +14,9 @@ import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "~/components/Works
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
+import { useEnvironment } from "~/state/environments";
 
+import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "../../ui/empty";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../ui/menu";
@@ -33,6 +35,7 @@ export function SlackPage() {
   const navigate = useNavigate({ from: "/slack" });
   const search = useSearch({ from: "/_chat/slack" });
   const environmentId = useSlackPageEnvironmentId();
+  const environmentLabel = useEnvironment(environmentId)?.label;
   const { state, failed, retry } = useSlackActivity(environmentId);
   const [openedRow, setOpenedRow] = useState<SlackRow | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -112,6 +115,13 @@ export function SlackPage() {
           <h1 className="truncate">Slack</h1>
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {environmentLabel === undefined ? null : (
+        <div className="flex min-w-0 overflow-hidden">
+          <Badge variant="outline" size="sm">
+            {environmentLabel}
+          </Badge>
+        </div>
+      )}
       <div className="min-w-0 flex-1" />
       {live ? (
         <Menu>
