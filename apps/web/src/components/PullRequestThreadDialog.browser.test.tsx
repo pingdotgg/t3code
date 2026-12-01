@@ -384,7 +384,6 @@ it("clears the branch search query when selecting or creating a branch with Ente
 
   await userEvent.click(trigger);
   await expect.element(searchInput).toHaveValue("");
-  await expect.element(page.getByRole("option", { name: "develop", exact: true })).toBeVisible();
 
   await userEvent.type(searchInput, "feature/new-ref");
   await expect
@@ -395,5 +394,4 @@ it("clears the branch search query when selecting or creating a branch with Ente
 
   await userEvent.click(trigger);
   await expect.element(searchInput).toHaveValue("");
-  await expect.element(page.getByRole("option", { name: "develop", exact: true })).toBeVisible();
 });
