@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { foldSearchQuery, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 
 import {
@@ -518,6 +519,36 @@ describe("threadSearchPullRequests", () => {
         pullRequests: [link(42, { source: "stack-dismissed" }), link(7)],
       }).map((entry) => entry.number),
     ).toEqual([7]);
+  });
+
+  it("drops a branch PR the user unlinked through a comment link", () => {
+    expect(
+      threadSearchPullRequests({
+        branchPullRequest,
+        pullRequests: [
+          link(42, {
+            source: "stack-dismissed",
+            url: "https://github.com/pingdotgg/t3code/pull/42#issuecomment-42",
+          }),
+        ],
+      }),
+    ).toEqual([]);
+  });
+
+  it("finds a pasted PR link while a comment link to that PR stays linked", () => {
+    const pullRequests = threadSearchPullRequests({
+      branchPullRequest,
+      pullRequests: [
+        link(42, { url: "https://github.com/pingdotgg/t3code/pull/42#issuecomment-42" }),
+      ],
+    });
+    expect(
+      scoreThreadSearch(
+        foldSearchQuery("https://github.com/pingdotgg/t3code/pull/42/files"),
+        { title: "Unrelated", activityAt: null, pullRequests },
+        0,
+      ),
+    ).not.toBeNull();
   });
 });
 

@@ -45,9 +45,16 @@ export function threadSearchPullRequests(thread: {
     );
     // The synced link carries the title, so the same PR from the branch would only shadow it.
     // Only the URL names the host; another forge can share the repository path and number.
-    const branchUrl = thread.branchPullRequest?.url.toLowerCase();
-    // An unlinked branch pull request leaves a tombstone and should not match either.
-    const branchIsListed = thread.pullRequests.some((link) => link.url.toLowerCase() === branchUrl);
+    const branchUrl = thread.branchPullRequest?.url;
+    const pageUrl = (url: string | undefined) => url?.replace(/#.*$/su, "").toLowerCase();
+    // An unlinked branch pull request leaves a tombstone and should not match either, even
+    // one unlinked through a comment link. An active comment link keeps the branch URL,
+    // which pasted links such as `.../pull/42/files` still match.
+    const branchIsListed = thread.pullRequests.some((link) =>
+      link.source === "stack-dismissed"
+        ? pageUrl(link.url) === pageUrl(branchUrl)
+        : link.url.toLowerCase() === branchUrl?.toLowerCase(),
+    );
     return (branchIsListed ? [] : branch).concat(
       newestFirst.map((link, index) =>
         entry(link, index < SEARCHED_PULL_REQUEST_TITLES ? (link.snapshot?.title ?? null) : null),
