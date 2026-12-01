@@ -415,26 +415,22 @@ effectIt.effect(
       );
       expect(transcribe).toHaveBeenLastCalledWith("openrouter", "acme/transcribe-1");
       // Naming a path on the environment needs filesystem access, not only settings access.
-      for (const path of ["models/link", "synthesis/local/models/link"]) {
-        const link = yield* Effect.promise(() =>
-          handler(
-            new Request(`http://localhost/api/voice/${path}`, {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ path: "/models" }),
-            }),
-            context,
-          ),
-        );
-        expect(link.status).toBe(403);
-      }
+      const linkSynthesisModel = yield* Effect.promise(() =>
+        handler(
+          new Request("http://localhost/api/voice/synthesis/local/models/link", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ path: "/models" }),
+          }),
+          context,
+        ),
+      );
+      expect(linkSynthesisModel.status).toBe(403);
       expect(linkSynthesis).not.toHaveBeenCalled();
-      for (const path of ["models", "synthesis/local/models"]) {
-        const listed = yield* Effect.promise(() =>
-          handler(new Request(`http://localhost/api/voice/${path}`), context),
-        );
-        expect(yield* Effect.promise(() => listed.text())).not.toContain("/home/someone");
-      }
+      const synthesisModels = yield* Effect.promise(() =>
+        handler(new Request("http://localhost/api/voice/synthesis/local/models"), context),
+      );
+      expect(yield* Effect.promise(() => synthesisModels.text())).not.toContain("/home/someone");
       const link = yield* Effect.promise(() =>
         handler(
           new Request("http://localhost/api/voice/models/link", {

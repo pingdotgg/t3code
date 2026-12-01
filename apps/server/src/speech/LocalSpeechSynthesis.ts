@@ -1447,8 +1447,6 @@ const make = Effect.gen(function* () {
     } satisfies SpeechSynthesisCatalog;
   });
 
-  const installFailed = (cause: unknown) =>
-    new LocalSynthesisInstallError({ reason: "failed", cause });
   const findModel = (modelId: string) =>
     Effect.fromNullishOr(LOCAL_SYNTHESIS_MODELS.find((model) => model.id === modelId)).pipe(
       Effect.mapError(() => new LocalSynthesisInstallError({ reason: "unknown-model" })),
@@ -1527,7 +1525,10 @@ const make = Effect.gen(function* () {
   const download = Effect.fn("LocalSpeechSynthesis.download")(function* (modelId: string) {
     const exit = yield* Fiber.await(yield* reserve(modelId));
     if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause))
-      return yield* installFailed(Cause.squash(exit.cause));
+      return yield* new LocalSynthesisInstallError({
+        reason: "failed",
+        cause: Cause.squash(exit.cause),
+      });
     return yield* catalog;
   });
 
@@ -1641,7 +1642,9 @@ const make = Effect.gen(function* () {
     const linked = yield* exclusive(
       store
         .link(LOCAL_SYNTHESIS_MODELS.flatMap(modelFiles), source)
-        .pipe(Effect.mapError(installFailed)),
+        .pipe(
+          Effect.mapError((cause) => new LocalSynthesisInstallError({ reason: "failed", cause })),
+        ),
     );
     // File ids name repositories, which several models share.
     const isLinked = (file: SpeechModelStore.ModelFile) =>
@@ -1666,13 +1669,23 @@ const make = Effect.gen(function* () {
     if (used.length === 0)
       yield* fs
         .remove(runtimeDirectory, { recursive: true, force: true })
-        .pipe(Effect.mapError(installFailed));
+        .pipe(
+          Effect.mapError((cause) => new LocalSynthesisInstallError({ reason: "failed", cause })),
+        );
   });
 
   const removeWordTiming = exclusive(
     alignerPermit.withPermits(1)(
       unloadAligner.pipe(
-        Effect.andThen(store.remove(SPEECH_ALIGNER_FILE).pipe(Effect.mapError(installFailed))),
+        Effect.andThen(
+          store
+            .remove(SPEECH_ALIGNER_FILE)
+            .pipe(
+              Effect.mapError(
+                (cause) => new LocalSynthesisInstallError({ reason: "failed", cause }),
+              ),
+            ),
+        ),
         Effect.andThen(removeUnusedRuntime),
       ),
     ),
@@ -1696,11 +1709,17 @@ const make = Effect.gen(function* () {
           yield* Effect.forEach(
             modelFiles(model).filter((file) => !shared.has(file.filename)),
             (file) => store.remove(file),
-          ).pipe(Effect.mapError(installFailed));
+          ).pipe(
+            Effect.mapError((cause) => new LocalSynthesisInstallError({ reason: "failed", cause })),
+          );
           if (model.espeakData && !remaining.some((entry) => entry.espeakData))
             yield* fs
               .remove(espeakCache, { recursive: true, force: true })
-              .pipe(Effect.mapError(installFailed));
+              .pipe(
+                Effect.mapError(
+                  (cause) => new LocalSynthesisInstallError({ reason: "failed", cause }),
+                ),
+              );
           yield* removeUnusedRuntime;
         }),
       ),

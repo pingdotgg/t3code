@@ -73,7 +73,6 @@ export function ReadAloudBar() {
               <Badge
                 variant="info"
                 size="control"
-                className="rounded-full"
                 render={<button type="button" onClick={returnToReadAloud} />}
               >
                 {away === "above" ? <ArrowUpIcon /> : <ArrowDownIcon />}
