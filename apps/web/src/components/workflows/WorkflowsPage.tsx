@@ -7,7 +7,6 @@ import { FileCode2Icon } from "lucide-react";
 import { lazy, Suspense, useEffect, useEffectEvent, useState, type MouseEvent } from "react";
 
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
-import { isContextMenuOpen } from "~/contextMenuFallback";
 import { isElectron } from "~/env";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
 import {
@@ -15,6 +14,7 @@ import {
   useRightPanelStore,
   WORKFLOWS_PANEL_REF,
 } from "~/rightPanelStore";
+import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanelShortcuts";
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
@@ -172,18 +172,13 @@ export function WorkflowsPage() {
     } else selectRun(panelRun.runId);
   };
   const onRightPanelKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (
-      event.defaultPrevented ||
-      isCommandPaletteOpen() ||
-      isContextMenuOpen() ||
-      !runPanelAvailable
-    )
-      return;
+    if (event.defaultPrevented || isCommandPaletteOpen() || !runPanelAvailable) return;
     const command = resolveShortcutCommand(event, keybindings, {
       context: { ...getWorkflowsShortcutContext(), rightPanelOpen: runPanelOpen },
     });
     if (command === "rightPanel.close" && !runPanelOpen) return;
     if (command !== "rightPanel.toggle" && command !== "rightPanel.close") return;
+    if (isRightPanelShortcutBlockedByContextMenu(command)) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) return;
