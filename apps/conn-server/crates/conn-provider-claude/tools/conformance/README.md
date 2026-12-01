@@ -8,7 +8,7 @@ from the T3 server. No model is called.
 ./run.sh fork image                              # some
 ```
 
-Needs: `npm ci` in `helpers/sdk-host`, and `vp i` at the Conn monorepo root. Rerun it on
+Needs: `npm ci` in `helpers/sdk-host`, and an installed upstream checkout in `CONN_T3_CHECKOUT`. Rerun it on
 every SDK or CLI change and after porting an upstream provider fix. Exit 0 means no difference.
 
 ## How it works
@@ -17,7 +17,7 @@ every SDK or CLI change and after porting an upstream provider fix. Exit 0 means
   every stdin line, and replays a recorded CLI transcript from `testdata/cli`.
 - `claudeConformance.test.ts` runs each scenario through the T3 server's own `ClaudeAdapterV2`
   with its real Agent SDK query runner (`layerQueryRunner`), with the environment
-  `createClaudeAdapterV2` builds. `run.sh` copies it into the monorepo, runs it with
+  `createClaudeAdapterV2` builds. `run.sh` copies it into the upstream checkout, runs it with
   `vp test`, and deletes it.
 - `examples/conformance.rs` runs the same scenarios through `ClaudeProvider` and the SDK helper.
 - Both start from the same base environment (`env -i`, a throwaway `HOME`, an empty

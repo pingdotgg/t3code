@@ -13,7 +13,7 @@
 // `cargo run --example t3_fixture_replay` (this engine, the real provider, a stub CLI that
 // replays the recorded transcript) and returns that run's events, projections and shell
 // snapshots, decoded with the contract's own schemas. So the fixtures, the steps and the
-// assertions all come from the monorepo, and an upstream change shows here.
+// assertions all come from the upstream checkout, and an upstream change shows here.
 //
 // The temporary file is created only when no other run's file is there, and is removed on
 // exit. No model is called.
@@ -34,11 +34,11 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 import { exampleBinary } from "../../../../tools/check-binaries.mjs";
-import { monorepo, repoRoot } from "../../../../tools/monorepo.mjs";
+import { t3Root, repoRoot } from "../../../../tools/t3.mjs";
 import { sealedNodeEnv } from "../../../../tools/sealed-env.mjs";
 import { GUARD_IMPORT } from "../../../../tools/no-outside-fetch.mjs";
 
-const MONOREPO = monorepo();
+const MONOREPO = t3Root();
 const HERE = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const CODEX_STUB = NodePath.join(repoRoot, "crates/conn-provider-codex/tools/codex-stub.mjs");
 const CLAUDE_FAKE_HOST = NodePath.join(
@@ -277,11 +277,17 @@ vi.mock("./ProviderReplayHarness.ts", async (importOriginal) => {
         out,
       };
       fs.writeFileSync(path.join(dir, "plan.json"), JSON.stringify(plan, null, 2));
-      const code = await new Promise<number | null>((resolve) => {
-        const child = cp.spawn(CONFIG.driverBinary, [path.join(dir, "plan.json")], {
-          stdio: ["ignore", "ignore", fs.openSync(path.join(dir, "driver.log"), "w")],
-        });
-        child.on("exit", (status) => resolve(status));
+      const code = await new Promise<number | null>((resolve, reject) => {
+        const log = fs.openSync(path.join(dir, "driver.log"), "w");
+        try {
+          const child = cp.spawn(CONFIG.driverBinary, [path.join(dir, "plan.json")], {
+            stdio: ["ignore", "ignore", log],
+          });
+          child.once("error", reject);
+          child.once("exit", resolve);
+        } finally {
+          fs.closeSync(log);
+        }
       });
       let raw = fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, "utf8")) : { error: "no result (exit " + code + ")" };
       // T3's Claude harness pins the session id to the recording's (nativeSessionIdFor), and

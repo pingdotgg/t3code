@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Writes the hand-made ACP scenarios in testdata/<flavor>-scenarios/ from recorded T3 test kit
-// transcripts in the Conn monorepo:
+// transcripts in the selected upstream checkout:
 //
 //   node crates/conn-provider-acp/tools/make-scenarios.mjs
 //
@@ -14,9 +14,9 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { monorepo } from "../../../tools/monorepo.mjs";
+import { t3Root } from "../../../tools/t3.mjs";
 
-const MONOREPO = monorepo();
+const MONOREPO = t3Root();
 const CRATE = NodePath.dirname(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)));
 const FIXTURES = NodePath.join(MONOREPO, "apps/server/src/orchestration-v2/testkit/fixtures");
 
@@ -75,7 +75,7 @@ function turn(second, { n, text, wrapped, answer, extra = [] }) {
         {
           type: "text",
           text: wrapped
-            ? `<conn_instructions>\n<any>\n</conn_instructions>\n\n<user_request>\n${text}\n</user_request>`
+            ? `<t3_code_instructions>\n<any>\n</t3_code_instructions>\n\n<user_request>\n${text}\n</user_request>`
             : text,
         },
       ];

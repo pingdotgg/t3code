@@ -28,7 +28,7 @@ texts come from the transcript). Every outbound frame must equal the recorded on
 `turn_interrupt_mid_tool`, `turn_interrupt_restart`.
 
 Each scenario's runtime policy comes from T3's own fixture table: `policies.mjs` imports
-`testkit/fixtures/index.ts` from the monorepo and prints the thread's modes and the
+`testkit/fixtures/index.ts` from the upstream checkout and prints the thread's modes and the
 scenario's `runtimePolicyOverride`, which T3's harness lays over the policy
 (`RuntimePolicy.layerWithOverride`).
 

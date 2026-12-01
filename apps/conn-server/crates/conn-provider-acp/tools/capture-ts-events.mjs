@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Regenerates testdata/<flavor>/*.json from the Conn monorepo (after `vp i`):
+// Regenerates testdata/<flavor>/*.json from the upstream checkout (after `vp i`):
 //
 //   node crates/conn-provider-acp/tools/capture-ts-events.mjs <flavor> [fixture ...]
 //
@@ -27,7 +27,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { monorepo } from "../../../tools/monorepo.mjs";
+import { t3Root } from "../../../tools/t3.mjs";
 import { gitEnv, sealedNodeEnv } from "../../../tools/sealed-env.mjs";
 import { readScenarios, scenarioTestSource } from "./scenarios.mjs";
 
@@ -49,7 +49,7 @@ if (harness === undefined) {
   process.exit(2);
 }
 
-const MONOREPO = monorepo();
+const MONOREPO = t3Root();
 
 const CRATE = NodePath.dirname(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)));
 
@@ -154,8 +154,6 @@ describe("conn acp capture", () => {
     if (ONLY.length > 0 && !ONLY.includes(input.fixtureName)) return Effect.void;
     return capture(input);
   });
-});
-describe("conn acp scenarios", () => {
 __SCENARIO_TESTS__
 });
 `;

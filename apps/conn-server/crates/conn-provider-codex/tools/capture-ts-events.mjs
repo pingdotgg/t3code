@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Regenerates testdata/cli and testdata/ts from the Conn monorepo (after
+// Regenerates testdata/cli and testdata/ts from the upstream checkout (after
 // `vp i`): `node crates/conn-provider-codex/tools/capture-ts-events.mjs [name ...]`. Offline: it
 // replays recorded transcripts, no model is called. It adds one temporary test to
 // apps/server/src/orchestration-v2/testkit, named with this run's PID so runs side by side on
@@ -11,10 +11,10 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { monorepo } from "../../../tools/monorepo.mjs";
+import { t3Root } from "../../../tools/t3.mjs";
 import { gitEnv, sealedNodeEnv } from "../../../tools/sealed-env.mjs";
 
-const MONOREPO = monorepo();
+const MONOREPO = t3Root();
 const CRATE = NodePath.dirname(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)));
 const FIXTURES = [
   "simple",

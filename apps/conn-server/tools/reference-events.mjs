@@ -16,7 +16,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { repoRoot } from "./monorepo.mjs";
+const repoRoot = NodePath.resolve(import.meta.dirname, "..");
 
 const [beforeRoot, ...dirs] = process.argv.slice(2);
 if (!beforeRoot || dirs.length === 0) {

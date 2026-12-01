@@ -18,26 +18,26 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeHttp from "node:http";
 import * as NodeZlib from "node:zlib";
 
-import { importSource, packageImporter } from "../../../tools/monorepo.mjs";
+import { importT3, t3PackageImporter } from "../../../tools/t3.mjs";
 import { sealedEnvTemp } from "../../../tools/sealed-env.mjs";
 
-const load = packageImporter("apps/server");
+const load = t3PackageImporter("apps/server");
 const Effect = await load("effect/Effect");
 const Exit = await load("effect/Exit");
 const Layer = await load("effect/Layer");
 const { FetchHttpClient } = await load("effect/http");
 // The workspace packages export their sources for `import` only; the same files, by path.
-const SecretResolver = await importSource("packages/secret-provider-core/src/server/SecretResolver.ts");
-const core = (name) => importSource(`packages/provider-core/src/server/${name}.ts`);
+const SecretResolver = await importT3("packages/secret-provider-core/src/server/SecretResolver.ts");
+const core = (name) => importT3(`packages/provider-core/src/server/${name}.ts`);
 const Operations = await core("textGenerationOperations");
 const Prompts = await core("textGenerationPrompts");
 const Context = await core("threadTitleContext");
 const Utils = await core("textGenerationUtils");
-const { isAttachmentOnlyBootstrapPrompt } = await importSource(
+const { isAttachmentOnlyBootstrapPrompt } = await importT3(
   "packages/shared/src/composerContextReferences.ts",
 );
-const ServerSettings = await importSource("apps/server/src/serverSettings.ts");
-const TextGenerators = await importSource("apps/server/src/textGeneration/TextGenerators.ts");
+const ServerSettings = await importT3("apps/server/src/serverSettings.ts");
+const TextGenerators = await importT3("apps/server/src/textGeneration/TextGenerators.ts");
 
 const [binary] = process.argv.slice(2);
 if (!binary) throw new Error("usage: textgen-diff.mjs <examples/text_generation binary>");
@@ -164,7 +164,11 @@ const canonical = (value) =>
       : value;
 const same = (label, ours, theirs) => {
   const a = JSON.stringify(canonical(ours));
-  const b = JSON.stringify(canonical(theirs));
+  // These upstream prompt and diagnostic templates carry the product name.
+  const b = JSON.stringify(canonical(theirs))
+    .replaceAll("recognize this T3 Code thread weeks later", "recognize this Conn thread weeks later")
+    .replaceAll("an existing T3 Code thread so the user", "an existing Conn thread so the user")
+    .replaceAll("returned a reply T3 Code couldn't read.", "returned a reply Conn couldn't read.");
   if (a === b) console.log(`ok   ${label}`);
   else failures.push(`${label}\n  ours:     ${a.slice(0, 600)}\n  upstream: ${b.slice(0, 600)}`);
 };
@@ -321,8 +325,8 @@ same("model id order", await rust({ op: "sort", ids }), { ok: [...ids].sort((a, 
 // `buildReviewGuidePrompt`, `parseReviewGuideChange` + `normalizeReviewGuide` (after the
 // output schema's decode), and `reviewGuideInputFromPullRequest`'s settled review.
 
-const GuideNormalize = await importSource("apps/server/src/pullRequest/pullRequestReviewGuideNormalize.ts");
-const GuideInput = await importSource("apps/server/src/pullRequest/pullRequestReviewGuideInput.ts");
+const GuideNormalize = await importT3("apps/server/src/pullRequest/pullRequestReviewGuideNormalize.ts");
+const GuideInput = await importT3("apps/server/src/pullRequest/pullRequestReviewGuideInput.ts");
 const Schema = await load("effect/Schema");
 const guidePrompt = (input) => Prompts.buildReviewGuidePrompt(input).prompt;
 const guideBase = { number: 42, title: "Add \"guides\" <b>", description: "Body", baseBranch: "main", baseCommit: "abc1234", settledReview: "" };

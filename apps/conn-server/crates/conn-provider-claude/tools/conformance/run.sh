@@ -11,8 +11,7 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 crate="$(cd "$here/../.." && pwd)"
 workspace_root="$(cd "$crate/../.." && pwd)"
-# The Conn monorepo root: the same tree, after `vp i` there.
-repo="$(cd "$here/../../../../../.." && pwd)"
+repo="$(node "$here/../../../../tools/t3.mjs")"
 adapters="$repo/apps/server/src/orchestration-v2/Adapters"
 # The copy's name carries this run's PID, so runs side by side on one checkout do not collide.
 name="claudeConformance.$$.tmp.test.ts"
@@ -150,8 +149,8 @@ if [ "${CONFORMANCE_SKIP_T3:-}" != "1" ]; then
   trap - EXIT
 fi
 
-node "$here/compare.mjs" "$OUT" "$@" | tee "$OUT/report.txt"
-status="${PIPESTATUS[0]}"
+status=0
+node "$here/compare.mjs" "$OUT" "$@" | tee "$OUT/report.txt" || status=$?
 
 # A full run also compares one turn with JAVA_HOME already set, where the login shell's value
 # must not replace it.

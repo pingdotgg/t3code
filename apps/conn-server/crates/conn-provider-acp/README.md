@@ -3,7 +3,7 @@
 The ACP provider for Conn Server: agents that speak the Agent Client Protocol (JSON-RPC on
 stdio). One shared runtime, one small flavor per agent. Reference behaviour: T3's
 `packages/provider-acp` (`makeAcpAdapterV2`, `AcpSessionRuntime`) and the flavor packages
-(`packages/provider-grok`, …) in the Conn monorepo.
+(`packages/provider-grok`, …) in the upstream T3 checkout.
 
 **State (2026-11-14): Grok, offered by the server.** The server lists T3's default `grok`
 instance, off until `providerInstances.grok` enables it, and probes the CLI as T3 does (see

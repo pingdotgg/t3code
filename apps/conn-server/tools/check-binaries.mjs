@@ -2,8 +2,9 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, accessSync, constants } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { repoRoot } from "./monorepo.mjs";
 import { cargoBuildEnv } from "./sealed-env.mjs";
+
+const repoRoot = resolve(import.meta.dirname, "..");
 
 const examples = [
   ["release", "conn-server", "replay_server", "text_generation"],

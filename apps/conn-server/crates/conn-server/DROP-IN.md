@@ -328,5 +328,4 @@ The Conn Server moves to its own repository, `conn-server`. For delivery:
   `{"server":"conn-server","version","contractDigest","methods"}`; the T3 server has no such
   route. A typed field (for example `serverImplementation` in the descriptor) would need a
   contract change in Conn first.
-- **Tools that need Conn.** The audit kit (`tools/audit.sh`) reads the monorepo two levels
-  above `apps/conn-server` (`tools/monorepo.mjs`). The checks and the build do not.
+- **Provider comparisons.** The optional audit kit reads the upstream checkout selected by `CONN_T3_CHECKOUT`. See `docs/upkeep.md` for the setup.

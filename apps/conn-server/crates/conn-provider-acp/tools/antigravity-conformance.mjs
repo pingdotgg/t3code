@@ -28,11 +28,11 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 import { exampleBinary } from "../../../tools/check-binaries.mjs";
-import { monorepo, repoRoot } from "../../../tools/monorepo.mjs";
+import { t3Root, repoRoot } from "../../../tools/t3.mjs";
 import { sealedNodeEnv } from "../../../tools/sealed-env.mjs";
 import { GUARD_IMPORT } from "../../../tools/no-outside-fetch.mjs";
 
-const MONOREPO = monorepo();
+const MONOREPO = t3Root();
 const HERE = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const STUB = NodePath.join(HERE, "acp-stub.mjs");
 const REPLAY_AGENT = NodePath.join(MONOREPO, "apps/server/scripts/acp-replay-agent.ts");
@@ -134,7 +134,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import {
-  antigravityCliSessionMode,
+  antigravitySessionMode,
   makeAntigravityAcpRuntime,
 } from "../../provider/acp/AntigravityAcpSupport.ts";
 import {
@@ -202,7 +202,12 @@ const runScenario = (scenario: any) =>
               runtimeTempDirectory,
             }),
           }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
-          return { ...runtime, setMode: (modeId: string) => runtime.setMode(antigravityCliSessionMode(modeId)) };
+          return {
+            ...runtime,
+            setMode: (modeId: string) => runtime.getModeState.pipe(
+              Effect.flatMap((modeState) => runtime.setMode(antigravitySessionMode(modeId, modeState))),
+            ),
+          };
         }).pipe(Effect.orDie),
     });
     const threadId = ThreadId.make("thread-agy-conformance");
@@ -273,6 +278,7 @@ NodeFS.writeFileSync(
       JSON.stringify(tsParentEnv),
     ),
 );
+let upstreamPassed = true;
 try {
   NodeChildProcess.execFileSync("vp", ["test", "run", NodePath.relative(server, testFile)], {
     cwd: server,
@@ -280,7 +286,7 @@ try {
     env: sealedNodeEnv(NodePath.join(work, "ts-env")),
   });
 } catch {
-  // Reported per scenario below.
+  upstreamPassed = false;
 } finally {
   NodeFS.rmSync(testFile, { force: true });
 }
@@ -365,19 +371,6 @@ const places = (scenario, which) => {
     [s.binary, "<agy>"],
   ];
 };
-// The embedded TS snapshot predates two changes in T3 16acd718. Advance only the
-// TS expectation. The Rust agent must send the pinned upstream wire unchanged.
-const pinnedSetupLine = (line) => {
-  const frame = JSON.parse(line);
-  if (
-    frame.method === "session/new" &&
-    JSON.stringify(frame.params?.additionalDirectories) === JSON.stringify(["<attachments>"])
-  ) {
-    delete frame.params.additionalDirectories;
-    return JSON.stringify(frame);
-  }
-  return line;
-};
 const view = (scenario, which, parent) => {
   const log = readLog(scenario[which].log);
   const p = places(scenario, which);
@@ -386,14 +379,11 @@ const view = (scenario, which, parent) => {
       .filter((e) => e.kind === "start")
       .map((e) => ({
         argv: JSON.parse(scrub(JSON.stringify(e.argv), p)),
-        env: Object.fromEntries(Object.entries({
-          ...(which === "ts" ? { AGY_CLI_DISABLE_AUTO_UPDATE: "true" } : {}),
-          ...JSON.parse(scrub(JSON.stringify(scrubEnv(envDelta(e.env, parent))), p)),
-        }).toSorted(([a], [b]) => a.localeCompare(b))),
+        env: JSON.parse(scrub(JSON.stringify(scrubEnv(envDelta(e.env, parent))), p)),
       })),
     lines: log
       .filter((e) => e.kind === "stdin")
-      .map((e) => which === "ts" ? pinnedSetupLine(scrub(e.line,p)) : scrub(e.line, p)),
+      .map((e) => scrub(e.line, p)),
   };
 };
 
@@ -443,4 +433,4 @@ for (const scenario of plan) {
 if (!t3Only) console.log(`\n${plan.length - differences} of ${plan.length} scenarios the same.`);
 if (!keep) NodeFS.rmSync(work, { recursive: true, force: true });
 else console.log(`kept ${work}`);
-process.exit(differences === 0 ? 0 : 1);
+process.exit(upstreamPassed && differences === 0 ? 0 : 1);
