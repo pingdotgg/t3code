@@ -98,6 +98,8 @@ import {
   TimelineRowTimestamp,
 } from "./TimelineRowParts";
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
+import { NOTE_CONTEXT_KIND } from "~/lib/noteContext";
+import { sentNotePreview } from "./notePreview/sentNotePreview";
 import {
   resolvePreviewAnnotationImage,
   userMessageFileLabel,
@@ -741,7 +743,10 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     event.clipboardData.setData(COMPOSER_CONTEXT_CLIPBOARD_MIME, fragment);
   };
   const renderContextReference = (reference: ChatMarkdownContextReference) => {
-    const record = asKnownContextRecord(resolvedContext.recordsById.get(reference.contextId));
+    const contextRecord = resolvedContext.recordsById.get(reference.contextId);
+    const record = asKnownContextRecord(contextRecord);
+    const noteRecordPresent =
+      reference.kind === NOTE_CONTEXT_KIND && contextRecord?.kind === NOTE_CONTEXT_KIND;
     if (record?.kind === "file" && userAudio.some((file) => file.id === record.attachmentId))
       return null;
     const annotationImage =
@@ -765,6 +770,17 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         <UserMessageContextReferenceChip
           reference={reference}
           record={record}
+          noteRecordPresent={noteRecordPresent}
+          notePreview={
+            noteRecordPresent
+              ? sentNotePreview({
+                  contextId: reference.contextId,
+                  recordsById: resolvedContext.recordsById,
+                  images: userImages,
+                  sentAt: row.message.createdAt,
+                })
+              : undefined
+          }
           annotationImage={annotationImage}
           attachment={attachment}
           onExpandImage={(image) => {
