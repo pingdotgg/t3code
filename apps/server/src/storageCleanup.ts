@@ -2239,12 +2239,14 @@ const make = Effect.gen(function* () {
         root: config.browserArtifactsDir,
         days: settings.browserArtifactsAfterDays,
         label: "browser artifacts",
+        singularLabel: "browser artifact",
       },
       {
         kind: "logs" as const,
         root: config.logsDir,
         days: settings.logsAfterDays,
         label: "rotated logs",
+        singularLabel: "rotated log",
       },
     ]) {
       if (category.days === null) continue;
@@ -2254,7 +2256,10 @@ const make = Effect.gen(function* () {
           entries.push({
             kind: category.kind,
             outcome: files > 0 ? "removed" : "kept",
-            reason: files === 0 ? "No expired files" : `Removed ${files} ${category.label}`,
+            reason:
+              files === 0
+                ? "No expired files"
+                : `Removed ${files} ${files === 1 ? category.singularLabel : category.label}`,
             path: null,
             projectPath: null,
             threadId: null,
