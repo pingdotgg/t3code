@@ -10,6 +10,7 @@ import type { EnvironmentQueryView } from "../../state/query";
 import {
   MetaProjectSidebarSection,
   type MetaProjectRepositoryActions,
+  type MetaProjectRepositoryRef,
 } from "./MetaProjectSidebarSection";
 
 vi.mock("../../state/metaProjects", { spy: true });
@@ -47,6 +48,10 @@ function setup() {
     setPinned: vi.fn(),
     copyPath: vi.fn(),
     openSettings: vi.fn(),
+    // The tree lists no thread for the remote project; its older threads are not loaded yet.
+    readThreadCount: vi.fn((ref: MetaProjectRepositoryRef) =>
+      ref.environmentId === local ? { count: 2, complete: true } : { count: 5, complete: false },
+    ),
     canRemove: vi.fn(() => true),
     remove: vi.fn(),
   } satisfies MetaProjectRepositoryActions;
@@ -64,7 +69,7 @@ describe("workspace repository menu", () => {
 
     const buttons = screen.getByRole("button", { name: "Actions for Atlas" });
     await userEvent.click(buttons.nth(1));
-    await expect.element(screen.getByText("0 threads · Build box")).toBeVisible();
+    await expect.element(screen.getByText("At least 5 threads · Build box")).toBeVisible();
     await expect.element(screen.getByText("/remote/atlas")).toBeVisible();
     await userEvent.click(screen.getByRole("menuitem", { name: "Remove from T3 Code…" }));
     expect(actions.remove).toHaveBeenCalledExactlyOnceWith({

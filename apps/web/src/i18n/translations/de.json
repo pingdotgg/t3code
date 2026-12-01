@@ -13115,5 +13115,6 @@
   "cd3dbe69897724f3": "Projekt anheften",
   "b89807655b7d2dd1": "Projekt loslösen",
   "ade88c2841e5a424": "Projekteinstellungen",
-  "46d379f04e0a858a": "Aus T3 Code entfernen…"
+  "46d379f04e0a858a": "Aus T3 Code entfernen…",
+  "6e84ecf5a4e51f07": "{count, plural, one {Mindestens {count} Thread} other {Mindestens {count} Threads}}"
 }

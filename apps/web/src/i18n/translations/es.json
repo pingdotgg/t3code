@@ -13110,5 +13110,6 @@
   "cd3dbe69897724f3": "Fijar proyecto",
   "b89807655b7d2dd1": "Desfijar proyecto",
   "ade88c2841e5a424": "Ajustes del proyecto",
-  "46d379f04e0a858a": "Quitar de T3 Code…"
+  "46d379f04e0a858a": "Quitar de T3 Code…",
+  "6e84ecf5a4e51f07": "{count, plural, one {Al menos {count} hilo} other {Al menos {count} hilos}}"
 }

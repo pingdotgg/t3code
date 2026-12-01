@@ -50,6 +50,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel } from "../ui/collapsible";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import type { ProjectThreadCount } from "@t3tools/client-runtime/state/threads";
 import type { MetaProjectAppearancePreference } from "./MetaProjectDialog";
 
 export interface MetaProjectRepositoryRef {
@@ -64,6 +65,8 @@ export interface MetaProjectRepositoryActions {
   readonly setPinned: (ref: MetaProjectRepositoryRef, pinned: boolean) => void;
   readonly copyPath: (path: string) => void;
   readonly openSettings: (ref: MetaProjectRepositoryRef) => void;
+  /** The same count a removal confirm uses, not the tree's partial thread list. */
+  readonly readThreadCount: (ref: MetaProjectRepositoryRef) => ProjectThreadCount;
   readonly canRemove: (ref: MetaProjectRepositoryRef) => boolean;
   /** Confirms first; the folder and its files are kept. */
   readonly remove: (ref: MetaProjectRepositoryRef) => void;
@@ -157,7 +160,6 @@ function DraggableRepositoryRow(props: {
   readonly sourceMetaProjectId: string | null;
   readonly missing?: boolean | undefined;
   readonly workspaceRoot: string | null;
-  readonly threadCount: number;
   readonly onSelectRepository?: MetaProjectSidebarSectionProps["onSelectRepository"];
   readonly actions?: MetaProjectRepositoryActions | undefined;
 }) {
@@ -245,7 +247,6 @@ function DraggableRepositoryRow(props: {
           title={props.title}
           environmentLabel={envLabel}
           workspaceRoot={props.workspaceRoot}
-          threadCount={props.threadCount}
           actions={props.actions}
           open={menuOpen}
           anchor={menuAnchor}
@@ -264,7 +265,6 @@ function RepositoryActionsMenu(props: {
   readonly title: string;
   readonly environmentLabel: string;
   readonly workspaceRoot: string | null;
-  readonly threadCount: number;
   readonly actions: MetaProjectRepositoryActions;
   readonly open: boolean;
   readonly anchor: MenuAnchor;
@@ -275,6 +275,7 @@ function RepositoryActionsMenu(props: {
   // Read only while open; the rows render far more often than the menu opens.
   const pinned = open ? actions.readPinned(repository) : null;
   const canRemove = open && actions.canRemove(repository);
+  const threadCount = open ? actions.readThreadCount(repository) : null;
   return (
     <Menu open={open} onOpenChange={props.onOpenChange}>
       <span
@@ -309,9 +310,16 @@ function RepositoryActionsMenu(props: {
         <div className="flex flex-col gap-0.5 px-2 py-1.5 text-xs">
           <span className="truncate font-medium text-foreground">{props.title}</span>
           <span className="text-muted-foreground">
-            {gt("{count, plural, one {{count} thread} other {{count} threads}}", {
-              count: props.threadCount,
-            })}
+            {threadCount === null || threadCount.complete
+              ? gt("{count, plural, one {{count} thread} other {{count} threads}}", {
+                  count: threadCount?.count ?? 0,
+                })
+              : gt(
+                  "{count, plural, one {At least {count} thread} other {At least {count} threads}}",
+                  {
+                    count: threadCount.count,
+                  },
+                )}
             {" · "}
             {props.environmentLabel}
           </span>
@@ -465,7 +473,6 @@ function MetaProjectNodeRow(props: {
                 sourceMetaProjectId={props.node.metaProjectId}
                 missing={repo.missing}
                 workspaceRoot={repo.workspaceRoot}
-                threadCount={repo.threads.length}
                 onSelectRepository={props.onSelectRepository}
                 actions={props.repositoryActions}
               />
@@ -579,7 +586,6 @@ export function MetaProjectSidebarSection(props: MetaProjectSidebarSectionProps)
                   environmentBadge={repo.environmentBadge}
                   sourceMetaProjectId={null}
                   workspaceRoot={repo.workspaceRoot}
-                  threadCount={repo.threads.length}
                   onSelectRepository={props.onSelectRepository}
                   actions={props.repositoryActions}
                 />

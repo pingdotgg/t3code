@@ -13115,5 +13115,6 @@
   "cd3dbe69897724f3": "Épingler le projet",
   "b89807655b7d2dd1": "Désépingler le projet",
   "ade88c2841e5a424": "Paramètres du projet",
-  "46d379f04e0a858a": "Retirer de T3 Code…"
+  "46d379f04e0a858a": "Retirer de T3 Code…",
+  "6e84ecf5a4e51f07": "{count, plural, one {Au moins {count} fil} other {Au moins {count} fils}}"
 }

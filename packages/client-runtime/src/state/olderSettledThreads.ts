@@ -189,6 +189,52 @@ export function unloadedOlderSettledCount(input: {
   return Math.max(0, unloaded);
 }
 
+export interface ProjectThreadCount {
+  readonly count: number;
+  /** False while an environment has not reported its older settled counts, so more may exist. */
+  readonly complete: boolean;
+}
+
+/**
+ * The thread count a project menu shows and a removal confirm deletes: listed threads the client
+ * holds plus the older settled ones it does not.
+ */
+export function projectThreadCount(input: {
+  readonly olderSettled: (environmentId: EnvironmentId) => OlderSettled | null;
+  readonly projects: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+  }>;
+  readonly threads: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly source: OlderSettledRow;
+  }>;
+}): ProjectThreadCount {
+  const threads = input.threads.filter((thread) =>
+    input.projects.some(
+      (project) =>
+        project.environmentId === thread.environmentId &&
+        project.projectId === thread.source.projectId,
+    ),
+  );
+  const environmentIds = [...new Set(input.projects.map((project) => project.environmentId))];
+  return {
+    count:
+      threads.filter((thread) => isListedThreadLineage(thread.source.lineage)).length +
+      unloadedOlderSettledCount({
+        olderSettled: input.olderSettled,
+        scopes: environmentIds.map((environmentId) => ({
+          environmentId,
+          projectIds: input.projects.flatMap((project) =>
+            project.environmentId === environmentId ? [project.projectId] : [],
+          ),
+        })),
+        threads,
+      }),
+    complete: environmentIds.every((environmentId) => input.olderSettled(environmentId) !== null),
+  };
+}
+
 /**
  * The pages each environment should read: while the shelf lists fewer than `visibleCount` rows,
  * one more for each environment whose frontier is the shelf's, once its pages have loaded. A

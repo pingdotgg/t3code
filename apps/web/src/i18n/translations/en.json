@@ -13124,5 +13124,6 @@
   "cd3dbe69897724f3": "Pin project",
   "b89807655b7d2dd1": "Unpin project",
   "ade88c2841e5a424": "Project settings",
-  "46d379f04e0a858a": "Remove from T3 Code…"
+  "46d379f04e0a858a": "Remove from T3 Code…",
+  "6e84ecf5a4e51f07": "{count, plural, one {At least {count} thread} other {At least {count} threads}}"
 }

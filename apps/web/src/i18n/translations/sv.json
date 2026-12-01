@@ -13122,5 +13122,6 @@
   "cd3dbe69897724f3": "Fäst projekt",
   "b89807655b7d2dd1": "Lossa projekt",
   "ade88c2841e5a424": "Projektinställningar",
-  "46d379f04e0a858a": "Ta bort från T3 Code…"
+  "46d379f04e0a858a": "Ta bort från T3 Code…",
+  "6e84ecf5a4e51f07": "{count, plural, one {Minst {count} tråd} other {Minst {count} trådar}}"
 }
