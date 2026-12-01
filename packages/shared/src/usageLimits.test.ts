@@ -292,6 +292,53 @@ describe("pools", () => {
     expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(55);
   });
 
+  it("names a merged account after the preferred environment's instance", () => {
+    const named = (displayName: string, accentColor: string) =>
+      provider({
+        driver: claude,
+        instanceId: ProviderInstanceId.make("claude"),
+        displayName,
+        accentColor,
+        auth: { status: "authenticated", email: "Same@example.com" },
+        usageLimits: { checkedAt, windows: [window] },
+      });
+    const input = new Map([
+      [
+        EnvironmentId.make("env-a"),
+        {
+          ...laptop,
+          serverConfig: { providers: [named("Claude - Main PC", "#16a34a")] },
+        },
+      ],
+      [
+        EnvironmentId.make("env-b"),
+        {
+          entry: { target: { label: "MacBook Air" } },
+          serverConfig: { providers: [named("Claude - Mac", "#dc2626")] },
+        },
+      ],
+    ]);
+    for (const presentations of [input, new Map([...input].reverse())]) {
+      expect(collectLimitAccounts(presentations, EnvironmentId.make("env-b"))).toMatchObject([
+        { displayName: "Claude - Mac", accentColor: "#dc2626" },
+      ]);
+      expect(collectLimitAccounts(presentations, EnvironmentId.make("env-a"))).toMatchObject([
+        { displayName: "Claude - Main PC", accentColor: "#16a34a" },
+      ]);
+      // Without a preference the first environment in the map wins.
+      const first = [...presentations.keys()][0];
+      const expected =
+        first === "env-a"
+          ? { displayName: "Claude - Main PC", accentColor: "#16a34a" }
+          : { displayName: "Claude - Mac", accentColor: "#dc2626" };
+      expect(collectLimitAccounts(presentations)).toMatchObject([expected]);
+    }
+    // An account another environment reports keeps its own name and color.
+    expect(collectLimitAccounts(input, EnvironmentId.make("env-c"))).toMatchObject([
+      { displayName: "Claude - Main PC", accentColor: "#16a34a" },
+    ]);
+  });
+
   it("uses the freshest reported plan even when the newest quota has no plan", () => {
     const snapshot = (label: string | undefined, checkedAt: string, usedPercent: number) =>
       provider({

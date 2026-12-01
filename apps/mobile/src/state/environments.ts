@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
 import { type EnvironmentId, resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { environmentPresentations } from "./presentation";
@@ -46,6 +47,17 @@ export function useEnvironments() {
     presentationById,
   };
 }
+
+export const localEnvironmentIdAtom = Atom.make((get) => {
+  const catalog = get(environmentCatalog.catalogValueAtom);
+  for (const [environmentId, entry] of catalog.entries) {
+    if (entry.target._tag === "PrimaryConnectionTarget") return environmentId;
+  }
+  for (const [environmentId, entry] of catalog.entries) {
+    if (!hasRelayRoute(entry)) return environmentId;
+  }
+  return null;
+}).pipe(Atom.withLabel("mobile-local-environment-id"));
 
 /** The user's machines as `@` mention candidates, drawn with their machine kind. */
 export function useMentionableEnvironments(): ReadonlyArray<ComposerEnvironmentCandidate> {

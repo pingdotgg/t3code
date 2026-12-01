@@ -13,6 +13,7 @@ import { m, type MessageResolver } from "../i18n/messages";
 
 import { providerColors } from "../features/usage/providerColors";
 import type { WidgetTheme } from "./widgetTheme";
+import type { EnvironmentId } from "@t3tools/contracts";
 
 /**
  * Copy for the widget, which runs without the app's catalogs. `{name}` tokens are filled in by the
@@ -302,6 +303,7 @@ export function buildSubscriptionUsageSnapshot(
   url: string,
   maxWindowsPerProvider = 6,
   resolve: MessageResolver = m,
+  preferredEnvironmentId?: EnvironmentId,
 ): SubscriptionUsageSnapshot {
   const configuredDrivers = new Set(
     [...presentations.values()].flatMap((presentation) =>
@@ -317,7 +319,7 @@ export function buildSubscriptionUsageSnapshot(
     ),
   );
   const props = subscriptionUsageProps(
-    collectLimitAccounts(presentations),
+    collectLimitAccounts(presentations, preferredEnvironmentId),
     0,
     configuredDrivers,
     maxWindowsPerProvider,

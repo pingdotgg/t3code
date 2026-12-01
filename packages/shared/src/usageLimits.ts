@@ -327,7 +327,10 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
   );
 }
 
-export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
+export function collectLimitAccounts(
+  presentations: LimitPresentations,
+  preferredEnvironmentId?: EnvironmentId,
+): readonly LimitAccount[] {
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
@@ -377,7 +380,13 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     const hubEmail = [previous, next].some(
       (account) => account.environments.length === 0 && account.email,
     );
-    const displayName = previous.displayName ?? next.displayName;
+    const displayName =
+      preferredEnvironmentId !== undefined
+        ? (preferredEnvironmentMetadata(previous, preferredEnvironmentId).displayName ??
+          preferredEnvironmentMetadata(next, preferredEnvironmentId).displayName ??
+          previous.displayName ??
+          next.displayName)
+        : (previous.displayName ?? next.displayName);
     accounts.set(key, {
       ...previous,
       displayName:
@@ -386,7 +395,13 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
           ? null
           : displayName,
       plan: planSources.get(key)?.plan ?? previous.plan ?? next.plan,
-      accentColor: previous.accentColor ?? next.accentColor,
+      accentColor:
+        preferredEnvironmentId !== undefined
+          ? (preferredEnvironmentMetadata(previous, preferredEnvironmentId).accentColor ??
+            preferredEnvironmentMetadata(next, preferredEnvironmentId).accentColor ??
+            previous.accentColor ??
+            next.accentColor)
+          : (previous.accentColor ?? next.accentColor),
       environments,
       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
       redeem:
@@ -541,6 +556,21 @@ function hasDuplicateCursorTotal(pool: LimitPool): boolean {
     )
   );
 }
+
+function preferredEnvironmentMetadata(
+  account: LimitAccount,
+  preferredEnvironmentId: EnvironmentId,
+) {
+  const reported = account.environments.some(
+    (environment) => environment.environmentId === preferredEnvironmentId,
+  );
+  return reported ? account : EMPTY_PREFERRED_METADATA;
+}
+
+const EMPTY_PREFERRED_METADATA: Pick<LimitAccount, "displayName" | "accentColor"> = {
+  displayName: null,
+  accentColor: undefined,
+};
 
 export function displayLimitWindows(pool: LimitPool) {
   if (pool.driver !== "cursor") return pool.windows;
