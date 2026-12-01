@@ -243,6 +243,10 @@
       "types": "./src/state/quickReplies.ts",
       "default": "./src/state/quickReplies.ts"
     },
+    "./state/revisionedQuery": {
+      "types": "./src/state/revisionedQuery.ts",
+      "default": "./src/state/revisionedQuery.ts"
+    },
     "./state/auth": {
       "types": "./src/state/auth.ts",
       "default": "./src/state/auth.ts"

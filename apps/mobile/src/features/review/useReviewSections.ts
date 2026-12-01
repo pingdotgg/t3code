@@ -1,5 +1,9 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
+import {
+  revisionedQuery,
+  workingTreeStatusRevision,
+} from "@t3tools/client-runtime/state/revisionedQuery";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useContext, useMemo } from "react";
 import { msg, useMessages } from "gt-react-native";
@@ -18,6 +22,7 @@ import { environmentSession } from "../../state/session";
 import { useSelectedThreadProjection } from "../../state/use-thread-detail";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useThreadSelection } from "../../state/use-thread-selection";
+import { vcsEnvironment } from "../../state/vcs";
 import {
   buildReviewSectionItems,
   getReadyReviewCheckpoints,
@@ -78,7 +83,21 @@ export function useReviewSections(input: {
           input: { cwd: selectedThreadCwd, sourceKind },
         })
       : null;
-  const workingTreePreview = useEnvironmentQuery(diffPreviewQuery("working-tree"));
+  const gitStatus = useEnvironmentQuery(
+    enabled && environmentId !== undefined && selectedThreadCwd !== null
+      ? vcsEnvironment.status({ environmentId, input: { cwd: selectedThreadCwd } })
+      : null,
+  );
+  const workingTreeQuery = diffPreviewQuery("working-tree");
+  const statusRevision = workingTreeStatusRevision(gitStatus.data);
+  const workingTreePreview = useEnvironmentQuery(
+    workingTreeQuery &&
+      revisionedQuery(
+        workingTreeQuery,
+        null,
+        statusRevision === undefined ? {} : { detail: statusRevision },
+      ),
+  );
   const branchPreview = useEnvironmentQuery(diffPreviewQuery("branch-range"));
   const lastGitSections = useAtomValue(
     environmentId !== undefined && selectedThreadCwd !== null
