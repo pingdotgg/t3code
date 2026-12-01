@@ -1,4 +1,5 @@
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   AuthOrchestrationOperateScope,
@@ -75,8 +76,8 @@ export function selectThreadModel(
 }
 
 /**
- * Sets an existing thread's permissions now, so turns started over MCP or the CLI run with them.
- * On failure the draft keeps the pick and the next sent message applies it.
+ * Sets an idle thread's permissions now, so turns started over MCP or the CLI run with them.
+ * During a run the pick waits for the next send: switching may restart the session and end the turn.
  */
 export function selectThreadRuntimeMode(
   ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
@@ -89,7 +90,13 @@ export function selectThreadRuntimeMode(
     releaseComposerDraftRuntimeMode(threadKey, runtimeMode);
     return;
   }
-  if (!thread || !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)) return;
+  if (
+    !thread ||
+    threadRuntimeIsActive(thread.runtime) ||
+    !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
+  ) {
+    return;
+  }
   void runAtomCommand(
     appAtomRegistry,
     threadEnvironment.setRuntimeMode,
@@ -99,11 +106,13 @@ export function selectThreadRuntimeMode(
     if (result._tag === "Success") {
       releaseComposerDraftRuntimeMode(threadKey, runtimeMode);
     } else {
+      // The picker goes back to the mode the server still enforces.
+      releaseComposerDraftRuntimeMode(threadKey, runtimeMode);
       const error = squashAtomCommandFailure(result);
       Dialog.alert(
         m(msg("Could not change permissions")),
         m(
-          msg("The thread keeps its current permissions until your next message. {detail}", {
+          msg("The thread keeps its current permissions. {detail}", {
             detail: errorDisplayMessage(error, m) ?? m(msg("Try again.")),
           }),
         ),

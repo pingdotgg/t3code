@@ -20,6 +20,7 @@ import {
   RuntimeMode,
 } from "@t3tools/contracts";
 import type { deriveThreadStructureRuntime } from "@t3tools/client-runtime/state/thread-execution";
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import { type SetStateAction } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -106,10 +107,11 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     label: "change permissions",
   });
 
-  // A started thread takes the pick now, so turns started over MCP or the CLI run with it.
-  // On failure the draft keeps the pick and the next composer send applies it.
+  // An idle thread takes the pick now, so turns started over MCP or the CLI run with it. During
+  // a run the pick waits for the next send: switching may restart the session and end the turn.
   const applyThreadRuntimeModePick = async (target: ComposerThreadTarget, mode: RuntimeMode) => {
     if (typeof target === "string" || isLocalDraftThread || !activeThread) return;
+    if (threadRuntimeIsActive(activeRuntime)) return;
     const releasePick = () => {
       if (useComposerDraftStore.getState().getComposerDraft(target)?.runtimeMode === mode) {
         setComposerDraftRuntimeMode(target, null);
@@ -126,13 +128,15 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     if (result._tag === "Success") {
       releasePick();
     } else if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      // The picker goes back to the mode the server still enforces.
+      releasePick();
       const error = squashAtomCommandFailure(result);
       toastManager.add(
         stackedThreadToast({
           type: "error",
           title: m(msg("Could not change permissions")),
           description: m(
-            msg("The thread keeps its current permissions until your next message. {detail}", {
+            msg("The thread keeps its current permissions. {detail}", {
               detail: thrownErrorMessage(error, m) ?? m(msg("Try again.")),
             }),
           ),

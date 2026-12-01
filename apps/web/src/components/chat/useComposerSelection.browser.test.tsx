@@ -230,13 +230,16 @@ it("keeps a queued edit's model pick in its own draft", async () => {
   expect(setModelSelection).not.toHaveBeenCalled();
 });
 
-function PermissionPicker(props: { thread: EnvironmentThreadShell }) {
+function PermissionPicker(props: {
+  thread: EnvironmentThreadShell;
+  runtime?: Parameters<typeof useComposerSelection>[0]["activeRuntime"];
+}) {
   const { handleRuntimeModeChangeStable } = useComposerSelection({
     environmentId,
     composerDraftTarget: scopeThreadRef(environmentId, props.thread.id),
     draftThread: null,
     activeThread: props.thread,
-    activeRuntime: null,
+    activeRuntime: props.runtime ?? null,
     activeProjectSettings: { settings: { newWorktreesStartFromOrigin: false } },
     settings: DEFAULT_UNIFIED_SETTINGS,
     providerStatuses: providers,
@@ -284,4 +287,53 @@ it("saves a permission pick on a started thread without waiting for the next sen
       }),
     ),
   );
+});
+
+it("shows the server's permissions again when it refuses a pick", async () => {
+  const { setModelSelection: sendCommand } = setup();
+  sendCommand.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("background work"))));
+  const thread = {
+    ...cursorThread("thread-permission-refused"),
+    runtimeMode: "full-access",
+  } as EnvironmentThreadShell;
+  const threadRef = scopeThreadRef(environmentId, thread.id);
+  appAtomRegistry.set(shellAtom(thread.id), thread);
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <PermissionPicker thread={thread} />
+    </AppAtomRegistryProvider>,
+  );
+  await page.getByRole("button", { name: "Pick Supervised" }).click();
+
+  await vi.waitFor(() => expect(sendCommand).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() =>
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.runtimeMode ?? null).toBe(
+      null,
+    ),
+  );
+});
+
+// Switching may restart the session, which would end the turn the user is watching.
+it("keeps a permission pick made during a run for the next send", async () => {
+  const { setModelSelection: sendCommand } = setup();
+  const thread = {
+    ...cursorThread("thread-permission-running"),
+    runtimeMode: "full-access",
+  } as EnvironmentThreadShell;
+  const threadRef = scopeThreadRef(environmentId, thread.id);
+  const runtime = { status: "running", providerInstanceId: cursor } as Parameters<
+    typeof useComposerSelection
+  >[0]["activeRuntime"];
+  appAtomRegistry.set(shellAtom(thread.id), thread);
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <PermissionPicker thread={thread} runtime={runtime} />
+    </AppAtomRegistryProvider>,
+  );
+  await page.getByRole("button", { name: "Pick Supervised" }).click();
+
+  expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.runtimeMode).toBe(
+    "approval-required",
+  );
+  expect(sendCommand).not.toHaveBeenCalled();
 });

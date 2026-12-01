@@ -1693,7 +1693,7 @@
   "c2a1084328b592e8": "モデルの選択を適用できませんでした",
   "33df56f281313305": "このモデルの選択は保存されませんでした。{detail}",
   "8f1c3bf726fbd234": "権限を変更できませんでした",
-  "70d3e24c62386ebe": "次のメッセージを送るまで、スレッドは現在の権限のままです。{detail}",
+  "fb947a93b8c37846": "スレッドは現在の権限のままです。{detail}",
   "830b6f7255a7ca18": "このサーバーはファイルの添付をサポートしていません。",
   "d4476e22ca960e75": "{term, select, mr {#{number} マージリクエスト {state, select, pending {ステータス保留中} draft {下書き} open {オープン} merged {マージ済み} other {クローズ}}} cr {#{number} 変更リクエスト {state, select, pending {ステータス保留中} draft {下書き} open {オープン} merged {マージ済み} other {クローズ}}} other {#{number} プルリクエスト {state, select, pending {ステータス保留中} draft {下書き} open {オープン} merged {マージ済み} other {クローズ}}}}",
   "6019aca7f699cdf5": "{term, select, mr {{count, plural, other {スタック内のマージリクエスト {count} 件、{state, select, pending {ステータス保留中} draft {下書き} open {オープン} merged {マージ済み} other {クローズ}}}}} cr {{count, plural, other {スタック内の変更リクエスト {count} 件、{state, select, pending {ステータス保留中} draft {下書き} open {オープン} merged {マージ済み} other {クローズ}}}}} other {{count, plural, other {スタック内のプルリクエスト {count} 件、{state, select, pending {ステータス保留中} draft {下書き} open {オープン} merged {マージ済み} other {クローズ}}}}}}",
