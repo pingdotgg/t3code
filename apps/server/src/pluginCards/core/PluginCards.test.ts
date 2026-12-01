@@ -4,7 +4,9 @@ import {
   type PluginCard,
   type PluginCardAction,
   type PluginCardError,
+  type PluginClosedInitiative,
   type PluginLiveDecision,
+  type PluginLiveInitiative,
   type PluginLiveState,
   type PluginThreadCards,
   ThreadId,
@@ -27,6 +29,7 @@ import * as ProcessRunner from "../../processRunner.ts";
 import type { DispatchDecisionLive, DispatchDecisionSource } from "../dispatch/decisionSource.ts";
 import type {
   PluginCardSource,
+  PluginLiveSource,
   RecognizableCommand,
   ResolvedPluginCard,
 } from "./PluginCardSource.ts";
@@ -68,6 +71,7 @@ const makeHarness = Effect.fnUntraced(function* (options?: {
   readonly source?: Partial<PluginCardSource>;
   readonly decisionSource?: DispatchDecisionSource;
   readonly cliSessions?: CliSessionsLiveValue;
+  readonly liveSources?: ReadonlyArray<Effect.Effect<PluginLiveSource>>;
 }) {
   const cards = new Map<string, ResolvedPluginCard | null>();
   const resolves = yield* Queue.unbounded<string>();
@@ -95,7 +99,10 @@ const makeHarness = Effect.fnUntraced(function* (options?: {
   });
   const service = yield* PluginCards.make({
     cardSources: [Effect.succeed(source)],
-    liveSources: options?.cliSessions === undefined ? [] : [cliSessionsLiveSource],
+    liveSources: [
+      ...(options?.cliSessions === undefined ? [] : [cliSessionsLiveSource]),
+      ...(options?.liveSources ?? []),
+    ],
     decisionSource:
       options?.decisionSource === undefined ? null : Effect.succeed(options.decisionSource),
   }).pipe(
@@ -377,7 +384,9 @@ const makeDecisionSource = Effect.fnUntraced(function* (mapped: ReadonlyArray<Pl
   const signal = Effect.forEach(subscribers, (feed) => Queue.offer(feed, undefined), {
     discard: true,
   });
-  const state: { live: DispatchDecisionLive } = { live: { decisions: [], waitingThreadIds: [] } };
+  const state: { live: DispatchDecisionLive } = {
+    live: { decisions: [], waitingThreadIds: [], lastActivityByInitiative: new Map() },
+  };
   const source: DispatchDecisionSource = {
     id: "dispatch",
     recognize: () => [],
@@ -403,6 +412,7 @@ it.effect("fills the live state's open decisions and waiting chats from the deci
         liveDecision("d-3", null),
       ],
       waitingThreadIds: [other, THREAD, other],
+      lastActivityByInitiative: new Map(),
     };
     const { service } = yield* makeHarness({ decisionSource: decisions.source });
     const states = yield* Queue.unbounded<PluginLiveState>();
@@ -421,7 +431,11 @@ it.effect("fills the live state's open decisions and waiting chats from the deci
     assert.deepStrictEqual(first.waitingThreadIds, [THREAD, other]);
     assert.deepStrictEqual([first.initiatives, first.children], [[], []]);
 
-    decisions.state.live = { decisions: [liveDecision("d-3", null)], waitingThreadIds: [] };
+    decisions.state.live = {
+      decisions: [liveDecision("d-3", null)],
+      waitingThreadIds: [],
+      lastActivityByInitiative: new Map(),
+    };
     yield* decisions.signal;
     yield* Queue.take(decisions.consumed);
     yield* Queue.take(decisions.consumed);
@@ -519,6 +533,179 @@ it.effect("answers no decision when the server runs without the decision source"
         }),
       ),
       "unavailable",
+    );
+  }),
+);
+
+const liveInitiative = (slug: string): PluginLiveInitiative => ({
+  slug,
+  title: null,
+  closed: false,
+  wave: { current: 1, total: 1, partsSettled: 0, partsTotal: 0 },
+  settled: { count: 0, total: 0 },
+  running: 0,
+  openDecisions: 0,
+  spend: { usd: null, state: "unknown" },
+  orchestratorThreadId: null,
+  asOf: "2026-11-21T10:00:00.000Z",
+  parts: [],
+  lastLedgerEventAt: null,
+  checkout: null,
+  repoRoots: [],
+});
+
+const closedInitiative = (slug: string): PluginClosedInitiative => ({
+  slug,
+  title: `Title of ${slug}`,
+  outcome: "dropped",
+  closedAt: "2026-11-20T10:00:00.000Z",
+  note: "moot",
+  repoRoots: [],
+});
+
+type DispatchFragment = Pick<
+  PluginLiveState,
+  "initiatives" | "children" | "closedInitiatives" | "readAt" | "readFailure"
+>;
+
+/** A live source serving `state.fragment`; each signal is reported on `consumed` once pulled. */
+const makeDispatchLive = Effect.fnUntraced(function* (fragment: DispatchFragment) {
+  const signals = yield* Queue.unbounded<void>();
+  const consumed = yield* Queue.unbounded<void>();
+  const state = { fragment };
+  const source = {
+    id: "dispatch.live",
+    snapshot: Effect.sync(() => state.fragment),
+    changes: Stream.fromQueue(signals).pipe(Stream.tap(() => Queue.offer(consumed, undefined))),
+  } satisfies PluginLiveSource;
+  const signal = Effect.gen(function* () {
+    yield* Queue.offer(signals, undefined);
+    yield* Queue.take(consumed);
+    yield* TestClock.adjust(DEBOUNCE);
+  });
+  return { source, state, signal };
+});
+
+const subscribeStates = (service: PluginCards.PluginCards["Service"]) =>
+  Effect.gen(function* () {
+    const states = yield* Queue.unbounded<PluginLiveState>();
+    yield* Stream.runForEach(service.subscribeLive, (state) => Queue.offer(states, state)).pipe(
+      Effect.forkScoped,
+    );
+    return states;
+  });
+
+it.effect("carries dispatch closures, read time and read failure into the live state", () =>
+  Effect.gen(function* () {
+    const live = yield* makeDispatchLive({
+      initiatives: [liveInitiative("alpha")],
+      children: [],
+      closedInitiatives: [closedInitiative("zeta"), closedInitiative("beta")],
+      readAt: "2026-11-21T10:00:00.000Z",
+      readFailure: null,
+    });
+    const { service } = yield* makeHarness({ liveSources: [Effect.succeed(live.source)] });
+    const states = yield* subscribeStates(service);
+
+    const first = yield* Queue.take(states);
+    assert.deepStrictEqual(
+      first.closedInitiatives?.map((closed) => closed.slug),
+      ["beta", "zeta"],
+    );
+    assert.strictEqual(first.readAt, "2026-11-21T10:00:00.000Z");
+    assert.isNull(first.readFailure);
+
+    live.state.fragment = {
+      ...live.state.fragment,
+      readFailure: { at: "2026-11-21T10:05:00.000Z", detail: "not a directory" },
+    };
+    yield* live.signal;
+    const failed = yield* Queue.take(states);
+    assert.deepStrictEqual(failed.readFailure, {
+      at: "2026-11-21T10:05:00.000Z",
+      detail: "not a directory",
+    });
+    assert.strictEqual(failed.readAt, "2026-11-21T10:00:00.000Z");
+    assert.deepStrictEqual(
+      failed.initiatives.map((initiative) => initiative.slug),
+      ["alpha"],
+    );
+  }),
+);
+
+it.effect("does not republish when only the dispatch read time moves", () =>
+  Effect.gen(function* () {
+    const live = yield* makeDispatchLive({
+      initiatives: [liveInitiative("alpha")],
+      children: [],
+      closedInitiatives: [],
+      readAt: "2026-11-21T10:00:00.000Z",
+      readFailure: null,
+    });
+    const { service } = yield* makeHarness({ liveSources: [Effect.succeed(live.source)] });
+    const states = yield* subscribeStates(service);
+    yield* Queue.take(states);
+
+    live.state.fragment = { ...live.state.fragment, readAt: "2026-11-21T10:00:30.000Z" };
+    yield* live.signal;
+    live.state.fragment = {
+      ...live.state.fragment,
+      readAt: "2026-11-21T10:01:00.000Z",
+      closedInitiatives: [closedInitiative("alpha")],
+      initiatives: [],
+    };
+    yield* live.signal;
+    const next = yield* Queue.take(states);
+    assert.deepStrictEqual(
+      next.closedInitiatives?.map((closed) => closed.slug),
+      ["alpha"],
+    );
+    assert.strictEqual(next.readAt, "2026-11-21T10:01:00.000Z");
+    assert.strictEqual(yield* Queue.size(states), 0);
+  }),
+);
+
+it.effect("leaves closures and read health out when no source reports them", () =>
+  Effect.gen(function* () {
+    const decisions = yield* makeDecisionSource([]);
+    const { service } = yield* makeHarness({ decisionSource: decisions.source });
+    const first = yield* Queue.take(yield* subscribeStates(service));
+    assert.deepStrictEqual(
+      [first.closedInitiatives, first.readAt, first.readFailure],
+      [undefined, undefined, undefined],
+    );
+  }),
+);
+
+it.effect("gives each initiative its latest decision activity from the decision source", () =>
+  Effect.gen(function* () {
+    const decisions = yield* makeDecisionSource([]);
+    decisions.state.live = {
+      decisions: [],
+      waitingThreadIds: [],
+      lastActivityByInitiative: new Map([
+        ["alpha", "2026-11-21T09:30:00.000Z"],
+        ["elsewhere", "2026-11-21T11:00:00.000Z"],
+      ]),
+    };
+    const live = yield* makeDispatchLive({
+      initiatives: [liveInitiative("beta"), liveInitiative("alpha")],
+      children: [],
+      closedInitiatives: [],
+      readAt: "2026-11-21T10:00:00.000Z",
+      readFailure: null,
+    });
+    const { service } = yield* makeHarness({
+      decisionSource: decisions.source,
+      liveSources: [Effect.succeed(live.source)],
+    });
+    const first = yield* Queue.take(yield* subscribeStates(service));
+    assert.deepStrictEqual(
+      first.initiatives.map(({ slug, lastDecisionActivityAt }) => [slug, lastDecisionActivityAt]),
+      [
+        ["alpha", "2026-11-21T09:30:00.000Z"],
+        ["beta", null],
+      ],
     );
   }),
 );

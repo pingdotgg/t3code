@@ -70,8 +70,24 @@ const REFRESH_DEBOUNCE = Duration.millis(150);
 const RESOLVE_CONCURRENCY = 8;
 const READINESS_TTL = Duration.minutes(10);
 
+/** Only the dispatch live source reports closures and read health; the others leave them out. */
+type LiveFragment = Effect.Success<PluginLiveSource["snapshot"]> &
+  Partial<Pick<PluginLiveState, "closedInitiatives" | "readAt" | "readFailure">>;
+type LiveSourceFactory = Effect.Effect<
+  Omit<PluginLiveSource, "snapshot"> & {
+    readonly snapshot: Effect.Effect<LiveFragment, never, PluginCardSourceServices>;
+  },
+  never,
+  PluginCardSourceServices | Scope.Scope
+>;
+
 const builtInLiveSources: ReadonlyArray<PluginLiveSourceFactory> = [];
-const noDecisions: DispatchDecisionLive = { decisions: [], waitingThreadIds: [] };
+const noDecisions: DispatchDecisionLive = {
+  decisions: [],
+  waitingThreadIds: [],
+  lastActivityByInitiative: new Map(),
+};
+const emptyFragment: LiveFragment = { initiatives: [], children: [] };
 
 export class PluginCards extends Context.Service<
   PluginCards,
@@ -171,7 +187,7 @@ const comparePlaced = (left: PlacedCard, right: PlacedCard): number => {
 
 export const make = Effect.fn("PluginCards.make")(function* (options?: {
   readonly cardSources?: ReadonlyArray<PluginCardSourceFactory>;
-  readonly liveSources?: ReadonlyArray<PluginLiveSourceFactory>;
+  readonly liveSources?: ReadonlyArray<LiveSourceFactory>;
   /** Null leaves dispatch decisions out, and answering them unavailable. */
   readonly decisionSource?: Effect.Effect<
     DispatchDecisionSource,
@@ -194,7 +210,7 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
     ...(decisionSource === null ? [] : [decisionSource]),
     ...(yield* Effect.all(options?.cardSources ?? pluginCardSources)),
   ];
-  const liveSources: ReadonlyArray<PluginLiveSource> = yield* Effect.all(
+  const liveSources: ReadonlyArray<Effect.Success<LiveSourceFactory>> = yield* Effect.all(
     options?.liveSources ?? [...builtInLiveSources, ...pluginLiveSources],
   );
 
@@ -444,7 +460,7 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
           [
             Effect.forEach(
               liveSources,
-              (source) => guard(source.snapshot, { initiatives: [], children: [] }, source.id),
+              (source) => guard(source.snapshot, emptyFragment, source.id),
               { concurrency: "unbounded" },
             ),
             decisionSource === null
@@ -469,9 +485,21 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
             ? [run.roles.supervisor.threadId]
             : [],
         );
-        const content: Omit<PluginLiveState, "asOf"> = {
+        const closedFragments = fragments.flatMap((fragment) =>
+          fragment.closedInitiatives === undefined ? [] : [fragment.closedInitiatives],
+        );
+        const readAt = fragments.find((fragment) => fragment.readAt !== undefined)?.readAt;
+        const readFailure = fragments.find(
+          (fragment) => fragment.readFailure !== undefined,
+        )?.readFailure;
+        const content: Omit<PluginLiveState, "asOf" | "readAt"> = {
           initiatives: fragments
             .flatMap((fragment) => fragment.initiatives)
+            .map((initiative) => ({
+              ...initiative,
+              lastDecisionActivityAt:
+                decisionFragment.lastActivityByInitiative.get(initiative.slug) ?? null,
+            }))
             .toSorted(byId((initiative) => initiative.slug)),
           children: fragments
             .flatMap((fragment) => fragment.children)
@@ -484,14 +512,25 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
             ? {}
             : { cliSessions: cliSessions.toSorted(byId((session) => session.threadId)) }),
           ...(runsFragment === null ? {} : { runs: sortedRuns, dispatch: runsFragment.dispatch }),
+          ...(closedFragments.length === 0
+            ? {}
+            : {
+                closedInitiatives: closedFragments.flat().toSorted(byId((closed) => closed.slug)),
+              }),
+          ...(readFailure === undefined ? {} : { readFailure }),
         };
         const current = yield* SubscriptionRef.get(live);
         if (current !== null) {
-          const { asOf: _asOf, ...previous } = current;
+          // Every successful dispatch read moves readAt, so it alone must not republish.
+          const { asOf: _asOf, readAt: _readAt, ...previous } = current;
           if (Equal.equals(previous, content)) return;
         }
         const asOf = DateTime.formatIso(yield* DateTime.now);
-        yield* SubscriptionRef.set(live, { asOf, ...content });
+        yield* SubscriptionRef.set(live, {
+          asOf,
+          ...content,
+          ...(readAt === undefined ? {} : { readAt }),
+        });
       }),
     )
     .pipe(Effect.withSpan("PluginCards.refreshLive"));

@@ -8,6 +8,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -48,7 +49,29 @@ const READ_CONCURRENCY = 8;
 /** Run rows kept per checkout, part and wave, so a long-running server's memory stays flat. */
 const RUNS_PER_PART_WAVE = 5;
 
-export type DispatchDecisionLive = Pick<PluginLiveState, "decisions" | "waitingThreadIds">;
+export type DispatchDecisionLive = Pick<PluginLiveState, "decisions" | "waitingThreadIds"> & {
+  /** Per initiative slug, the latest `raisedAt` or `resolvedAt` over every state of record. */
+  readonly lastActivityByInitiative: ReadonlyMap<string, string>;
+};
+
+const lastActivityByInitiative = (records: ReadonlyArray<DispatchDecisionRecord>) => {
+  const latest = new Map<string, number>();
+  for (const record of records) {
+    if (record.initiative === undefined || record.initiative === "") continue;
+    for (const at of [record.raisedAt, record.resolvedAt]) {
+      const millis = Date.parse(at);
+      if (Number.isNaN(millis)) continue;
+      const known = latest.get(record.initiative);
+      if (known === undefined || millis > known) latest.set(record.initiative, millis);
+    }
+  }
+  return new Map(
+    [...latest].map(([initiative, millis]) => [
+      initiative,
+      DateTime.formatIso(DateTime.makeUnsafe(millis)),
+    ]),
+  );
+};
 
 export interface MappedDecision {
   readonly record: DispatchDecisionRecord;
@@ -394,7 +417,14 @@ export const makeDispatchDecisionSource = Effect.fn("PluginCards.makeDispatchDec
           return cards;
         }),
       );
-      return { checkouts: new Set(lookup.checkouts), byId, byThread, mapRecord, open };
+      return {
+        checkouts: new Set(lookup.checkouts),
+        byId,
+        byThread,
+        mapRecord,
+        open,
+        lastActivityByInitiative: lastActivityByInitiative(records),
+      };
     }).pipe(Effect.provideContext(services), Effect.withSpan("PluginCards.scanDecisions"));
 
     const [snapshot, invalidate] = yield* Effect.cachedInvalidateWithTTL(scan, Duration.infinity);
@@ -474,7 +504,7 @@ export const makeDispatchDecisionSource = Effect.fn("PluginCards.makeDispatchDec
     });
 
     const live = Effect.gen(function* () {
-      const { open } = yield* snapshot;
+      const { open, lastActivityByInitiative } = yield* snapshot;
       const waiting = new Set<ThreadId>();
       const decisions: Array<PluginLiveDecision> = [];
       for (const { record, threadId } of open) {
@@ -506,6 +536,7 @@ export const makeDispatchDecisionSource = Effect.fn("PluginCards.makeDispatchDec
           left.cardId < right.cardId ? -1 : left.cardId > right.cardId ? 1 : 0,
         ),
         waitingThreadIds: [...waiting].toSorted(),
+        lastActivityByInitiative,
       } satisfies DispatchDecisionLive;
     }).pipe(Effect.withSpan("PluginCards.decisionLive"));
 

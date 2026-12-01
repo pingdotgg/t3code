@@ -30,15 +30,15 @@ import { listLiveInitiatives } from "../dispatch/liveRegistry.ts";
 import { isInitiativeSlug, isRegistryFileName, spendOf } from "../live/dispatchLiveSummary.ts";
 import { locateDp, runDpJson } from "./dpCommand.ts";
 import {
-  decodePairDigest,
   decodePairStatus,
+  derivePairFlags,
+  nextPairFlagChangeMs,
   parseLastCheckIn,
   type PairRecord,
 } from "./pairStatus.ts";
 import { buildPluginRun, roleSessions, type BuildPluginRunInput } from "./runState.ts";
 
 const QUIET_PERIOD = "250 millis";
-const DIGEST_INTERVAL_NS = 60_000_000_000n;
 const CLOSED_RETENTION_MS = 24 * 60 * 60 * 1000;
 const CHECK_IN_TAIL_BYTES = 4 * 1024;
 const DEFAULT_PAGE_SIZE = 50;
@@ -71,15 +71,9 @@ export interface RunsSource {
 
 interface ObservedPair {
   readonly record: PairRecord;
-  readonly digestPending: boolean;
+  readonly flags: NonNullable<BuildPluginRunInput["flags"]>;
   readonly registry: BuildPluginRunInput["registry"];
   readonly lastCheckIn: BuildPluginRunInput["lastCheckIn"];
-}
-
-interface Digest {
-  readonly nextAt: bigint;
-  readonly flags: BuildPluginRunInput["flags"];
-  readonly incompatible: string | null;
 }
 
 interface SourceState {
@@ -89,11 +83,10 @@ interface SourceState {
     readonly executable: string | null;
   } | null;
   readonly pairs: ReadonlyMap<string, ObservedPair>;
-  readonly digests: ReadonlyMap<string, Digest>;
   readonly statusIncompatible: string | null;
 }
 
-type RefreshSignal = "file" | "readiness" | "digest";
+type RefreshSignal = "file" | "readiness" | "clock";
 type WatchFilter = (name: string, event: FileSystem.WatchEvent) => boolean;
 type DirectoryIdentity = { readonly device: bigint; readonly inode: bigint | null };
 
@@ -102,6 +95,32 @@ const isRetained = (record: PairRecord, now: number) =>
   (record.closedAt !== null && Date.parse(record.closedAt) >= now - CLOSED_RETENTION_MS);
 
 const NO_PAIRS: ReadonlyMap<string, ObservedPair> = new Map();
+
+/** Keeps the earlier evaluation time while the flags are unchanged, so a quiet pair never republishes. */
+const evaluateFlags = (
+  record: PairRecord,
+  nowMs: number,
+  prior: ObservedPair["flags"] | undefined,
+): ObservedPair["flags"] => {
+  const flags = derivePairFlags(record, nowMs);
+  if (
+    prior !== undefined &&
+    prior.flags.length === flags.length &&
+    prior.flags.every((flag, position) => flag.raw === flags[position]?.raw)
+  ) {
+    return prior;
+  }
+  return { flags, at: DateTime.formatIso(DateTime.makeUnsafe(nowMs)) };
+};
+
+const nextFlagChangeMs = (pairs: ReadonlyMap<string, ObservedPair>, nowMs: number) => {
+  let next: number | null = null;
+  for (const { record } of pairs.values()) {
+    const due = nextPairFlagChangeMs(record, nowMs);
+    if (due !== null && (next === null || due < next)) next = due;
+  }
+  return next;
+};
 const withIncompatibility = (
   dispatch: PluginDispatchReadiness,
   detail: string | null,
@@ -128,7 +147,6 @@ export const makeRunsSource = Effect.fn("DispatchRuns.makeSource")(function* (op
   const state = yield* Ref.make<SourceState>({
     connection: null,
     pairs: new Map(),
-    digests: new Map(),
     statusIncompatible: null,
   });
   const threads = new Map<string, ThreadId>();
@@ -137,7 +155,7 @@ export const makeRunsSource = Effect.fn("DispatchRuns.makeSource")(function* (op
   const diskEvents = yield* Queue.sliding<void>(1);
   // The first subscriber may arrive while the live state is building its initial snapshot.
   const signals = yield* PubSub.sliding<void>({ capacity: 1, replay: 1 });
-  const digestDeadline = yield* SubscriptionRef.make<bigint | null>(null);
+  const flagDeadline = yield* SubscriptionRef.make<number | null>(null);
   const root = path.resolve(options.initiativesRoot);
   const pairsDir = path.join(root, ".pairs");
   const liveDir = path.join(root, ".live");
@@ -284,7 +302,6 @@ export const makeRunsSource = Effect.fn("DispatchRuns.makeSource")(function* (op
   const readRecords = Effect.fn("DispatchRuns.readRecords")(function* (
     executable: string,
     previous: SourceState,
-    reconnected: boolean,
   ) {
     const read = yield* runDpJson(
       executable,
@@ -324,12 +341,9 @@ export const makeRunsSource = Effect.fn("DispatchRuns.makeSource")(function* (op
           touched: Option.getOrNull(Option.map(DateTime.make(entry.touched), DateTime.formatIso)),
         };
       }
-      const retryIncompatible = reconnected && previous.digests.get(slug)?.incompatible != null;
       pairs.set(slug, {
         record,
-        digestPending:
-          record.state !== "closed" &&
-          (updated || prior?.digestPending === true || retryIncompatible),
+        flags: evaluateFlags(record, now, prior?.flags),
         registry,
         lastCheckIn: retained ? yield* readCheckIn(slug) : null,
       });
@@ -346,50 +360,6 @@ export const makeRunsSource = Effect.fn("DispatchRuns.makeSource")(function* (op
     };
   });
 
-  const updateDigests = Effect.fn("DispatchRuns.updateDigests")(function* (
-    executable: string,
-    current: SourceState,
-  ) {
-    const now = yield* Clock.monotonicTimeNanos;
-    const digests = new Map(
-      [...current.digests].filter(
-        ([slug, digest]) => current.pairs.has(slug) || digest.nextAt > now,
-      ),
-    );
-    const pairs = new Map(current.pairs);
-    let deadline: bigint | null = null;
-    for (const [slug, pair] of pairs) {
-      if (!pair.digestPending) continue;
-      const prior = digests.get(slug);
-      const due = prior?.nextAt;
-      if (due !== undefined && (yield* Clock.monotonicTimeNanos) < due) {
-        if (deadline === null || due < deadline) deadline = due;
-        continue;
-      }
-      if ((yield* options.readiness.current).dp.status !== "ok") break;
-      const attemptedAt = yield* Clock.monotonicTimeNanos;
-      const at = DateTime.formatIso(yield* DateTime.now);
-      const read = yield* runDpJson(
-        executable,
-        ["pair", "digest", slug, "--json"],
-        decodePairDigest,
-      );
-      digests.set(slug, {
-        nextAt: attemptedAt + DIGEST_INTERVAL_NS,
-        flags: read.kind === "ok" ? { flags: read.value.flags, at } : (prior?.flags ?? null),
-        incompatible:
-          read.kind === "ok"
-            ? null
-            : read.kind === "incompatible"
-              ? read.detail
-              : (prior?.incompatible ?? null),
-      });
-      pairs.set(slug, { ...pair, digestPending: false });
-    }
-    yield* SubscriptionRef.set(digestDeadline, deadline);
-    return { ...current, pairs, digests };
-  });
-
   const refresh = Effect.fn("DispatchRuns.refresh")(function* (event?: RefreshSignal) {
     if (event === "file") yield* syncWatchers();
     let current = yield* Ref.get(state);
@@ -397,9 +367,9 @@ export const makeRunsSource = Effect.fn("DispatchRuns.makeSource")(function* (op
     if (dispatch.dp.status !== "ok") {
       if (current.connection !== null) {
         yield* Ref.set(state, { ...current, connection: null });
-        yield* SubscriptionRef.set(digestDeadline, null);
+        yield* SubscriptionRef.set(flagDeadline, null);
       }
-      return { dispatch, pairs: NO_PAIRS, digests: current.digests };
+      return { dispatch, pairs: NO_PAIRS };
     }
 
     const { path: dpPath, version } = dispatch.dp;
@@ -413,7 +383,7 @@ export const makeRunsSource = Effect.fn("DispatchRuns.makeSource")(function* (op
     if (reconnect) current = { ...current, connection: { path: dpPath, version, executable } };
     if (executable === null) {
       if (reconnect) yield* Ref.set(state, current);
-      return { dispatch, pairs: NO_PAIRS, digests: current.digests };
+      return { dispatch, pairs: NO_PAIRS };
     }
 
     const reread =
@@ -422,44 +392,46 @@ export const makeRunsSource = Effect.fn("DispatchRuns.makeSource")(function* (op
       (event === "readiness" && current.statusIncompatible !== null);
     let changedSlugs: Iterable<string> = [];
     if (reread) {
-      const read = yield* readRecords(executable, current, reconnect);
+      const read = yield* readRecords(executable, current);
       current = { ...current, pairs: read.pairs, statusIncompatible: read.statusIncompatible };
       changedSlugs = read.changedSlugs;
     }
 
-    if (reread || event === "digest") {
-      if (current.statusIncompatible === null) current = yield* updateDigests(executable, current);
-      else yield* SubscriptionRef.set(digestDeadline, null);
+    if (reread || event === "clock") {
+      const now = yield* Clock.currentTimeMillis;
+      if (event === "clock") {
+        current = {
+          ...current,
+          pairs: new Map(
+            [...current.pairs].map(([slug, pair]) => [
+              slug,
+              { ...pair, flags: evaluateFlags(pair.record, now, pair.flags) },
+            ]),
+          ),
+        };
+      }
+      yield* SubscriptionRef.set(
+        flagDeadline,
+        current.statusIncompatible === null ? nextFlagChangeMs(current.pairs, now) : null,
+      );
       yield* Ref.set(state, current);
       dispatch = yield* options.readiness.current;
     }
 
-    if (dispatch.dp.status === "ok") {
-      let detail = current.statusIncompatible;
-      if (detail === null) {
-        for (const [slug, { incompatible }] of current.digests) {
-          if (incompatible === null) continue;
-          const pair = current.pairs.get(slug);
-          if (pair !== undefined && pair.record.state !== "closed") {
-            detail = incompatible;
-            break;
-          }
-        }
-      }
-      dispatch = withIncompatibility(dispatch, detail);
-    }
-    if (dispatch.dp.status !== "ok") return { dispatch, pairs: NO_PAIRS, digests: current.digests };
+    if (dispatch.dp.status === "ok")
+      dispatch = withIncompatibility(dispatch, current.statusIncompatible);
+    if (dispatch.dp.status !== "ok") return { dispatch, pairs: NO_PAIRS };
     for (const slug of changedSlugs) yield* options.queue.nudge(slug);
-    return { dispatch, pairs: current.pairs, digests: current.digests };
+    return { dispatch, pairs: current.pairs };
   });
 
   const snapshot = permit.withPermits(1)(
     Effect.gen(function* () {
-      const { dispatch, pairs, digests } = yield* refresh();
+      const { dispatch, pairs } = yield* refresh();
       const now = yield* Clock.currentTimeMillis;
       const runs: Array<PluginRun> = [];
       for (const [slug, pair] of pairs) {
-        const { record, registry, lastCheckIn } = pair;
+        const { record, registry, lastCheckIn, flags } = pair;
         if (!isRetained(record, now)) continue;
         for (const role of ["driver", "supervisor"] as const) {
           const { sessionId } = record.roles[role];
@@ -468,7 +440,7 @@ export const makeRunsSource = Effect.fn("DispatchRuns.makeSource")(function* (op
         runs.push(
           buildPluginRun({
             record,
-            flags: digests.get(slug)?.flags ?? null,
+            flags,
             registry,
             lastCheckIn,
             threadForSession: (sessionId) => threads.get(sessionId) ?? null,
@@ -521,16 +493,14 @@ export const makeRunsSource = Effect.fn("DispatchRuns.makeSource")(function* (op
     (effect) => permit.withPermits(1)(Effect.provideContext(effect, services)),
   );
 
-  const trailingDigests = SubscriptionRef.changes(digestDeadline).pipe(
+  const trailingFlagChecks = SubscriptionRef.changes(flagDeadline).pipe(
     Stream.changesWith((left, right) => left === right),
     Stream.switchMap((due) =>
       due === null
         ? Stream.empty
         : Stream.fromEffect(
-            Clock.monotonicTimeNanos.pipe(
-              Effect.flatMap((now) =>
-                Effect.sleep(Math.max(0, Math.ceil(Number(due - now) / 1_000_000))),
-              ),
+            Clock.currentTimeMillis.pipe(
+              Effect.flatMap((now) => Effect.sleep(Math.max(0, due - now))),
             ),
           ),
     ),
@@ -550,7 +520,7 @@ export const makeRunsSource = Effect.fn("DispatchRuns.makeSource")(function* (op
     [
       Stream.fromQueue(diskEvents).pipe(Stream.debounce(QUIET_PERIOD), Stream.as("file" as const)),
       options.readiness.changes.pipe(Stream.as("readiness" as const)),
-      trailingDigests.pipe(Stream.as("digest" as const)),
+      trailingFlagChecks.pipe(Stream.as("clock" as const)),
     ],
     { concurrency: "unbounded" },
   ).pipe(

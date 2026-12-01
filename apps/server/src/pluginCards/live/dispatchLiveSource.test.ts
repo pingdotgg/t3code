@@ -12,14 +12,14 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../../processRunner.ts";
-import type { PluginLiveSource } from "../core/PluginCardSource.ts";
 import { PluginThreadIndex } from "../core/PluginThreadIndex.ts";
 import { readInitiativeState } from "../dispatch/initiativeState.ts";
-import { makeDispatchLiveSource } from "./dispatchLiveSource.ts";
+import { type DispatchLiveSource, makeDispatchLiveSource } from "./dispatchLiveSource.ts";
 
 const NOW = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-11-21T12:00:00Z"));
 const at = (offsetMs: number) => DateTime.formatIso(DateTime.makeUnsafe(NOW + offsetMs));
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 
 const THREAD_ORCHESTRATOR = ThreadId.make("thread-orchestrator");
 const THREAD_RUN = ThreadId.make("thread-run");
@@ -123,7 +123,7 @@ interface Fixture {
 
 /** Real files under a temp root; a fake `dp` on PATH, a fake runner and a fake thread index. */
 const withSource = <A, E, R>(
-  body: (fixture: Fixture, source: PluginLiveSource) => Effect.Effect<A, E, R>,
+  body: (fixture: Fixture, source: DispatchLiveSource) => Effect.Effect<A, E, R>,
   options: { readonly dpInstalled?: boolean } = {},
 ) =>
   Effect.gen(function* () {
@@ -208,6 +208,29 @@ const writeLedger = (fixture: Fixture, slug: string, contents: string) =>
     const path = yield* Path.Path;
     yield* fs.makeDirectory(path.join(fixture.initiativesRoot, slug), { recursive: true });
     yield* fs.writeFileString(path.join(fixture.initiativesRoot, slug, "ledger.jsonl"), contents);
+  });
+
+const ledgerLine = (row: Record<string, unknown>) => `${JSON.stringify(row)}\n`;
+const createdLine = (slug: string, at: string = "2026-11-01T09:00:00Z") =>
+  ledgerLine({ type: "initiative-created", at, slug, title: `Ledger title of ${slug}` });
+const closedLine = (at: string, fields: Record<string, unknown>) =>
+  ledgerLine({ type: "initiative-closed", at, ...fields });
+
+const writePairRecord = (fixture: Fixture, slug: string, record: unknown) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = path.join(fixture.initiativesRoot, ".pairs", slug);
+    yield* fs.makeDirectory(dir, { recursive: true });
+    yield* fs.writeFileString(path.join(dir, "record.json"), JSON.stringify(record));
+  });
+
+/** Swaps the initiatives root for a plain file, so listing it fails with something other than NotFound. */
+const breakRoot = (fixture: Fixture) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    yield* fs.remove(fixture.initiativesRoot, { recursive: true });
+    yield* fs.writeFileString(fixture.initiativesRoot, "not a directory");
   });
 
 const markAlive = (fixture: Fixture, pid: number) =>
@@ -615,6 +638,310 @@ it.layer(NodeServices.layer)("dispatch live source", (it) => {
         yield* writeRegistry(fixture, "alpha.json", registryEntry("alpha"));
         fixture.shows.set("alpha", initiativeShow("alpha"));
         assert.strictEqual((yield* source.snapshot).initiatives[0]?.running, 2);
+        const signal = yield* Effect.forkChild(Stream.runHead(source.changes));
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust("29 seconds");
+        assert.isUndefined(signal.pollUnsafe());
+        yield* TestClock.adjust("1 second");
+        yield* TestClock.adjust("250 millis");
+        yield* Fiber.join(signal);
+      }),
+    ),
+  );
+  it.effect(
+    "lists an open initiative that has a ledger but no live entry, skipping dot directories",
+    () =>
+      withSource((fixture, source) =>
+        Effect.gen(function* () {
+          yield* writeRegistry(fixture, "alpha.json", registryEntry("alpha"));
+          fixture.shows.set("alpha", initiativeShow("alpha"));
+          yield* writeLedger(
+            fixture,
+            "solo",
+            createdLine("solo") +
+              ledgerLine({ type: "gate-pass", at: at(-3 * HOUR), part: "core" }),
+          );
+          fixture.shows.set("solo", initiativeShow("solo"));
+          yield* writeLedger(fixture, ".archive", createdLine(".archive"));
+          fixture.shows.set(".archive", initiativeShow(".archive"));
+
+          const { initiatives } = yield* source.snapshot;
+          assert.deepStrictEqual(
+            initiatives.map(({ slug, title, lastLedgerEventAt, running }) => ({
+              slug,
+              title,
+              lastLedgerEventAt,
+              running,
+            })),
+            [
+              { slug: "alpha", title: "Title of alpha", lastLedgerEventAt: null, running: 2 },
+              {
+                slug: "solo",
+                title: "Title of solo",
+                lastLedgerEventAt: at(-3 * HOUR),
+                running: 0,
+              },
+            ],
+          );
+          assert.deepStrictEqual(fixture.dpCalls.toSorted(), ["alpha", "solo"]);
+        }),
+      ),
+  );
+
+  it.effect("reports a ledger-only initiative even when a ledger line is malformed", () =>
+    withSource((fixture, source) =>
+      Effect.gen(function* () {
+        yield* writeLedger(
+          fixture,
+          "solo",
+          createdLine("solo") + '{"type":"nod",\n' + ledgerLine({ type: "nod", at: at(-HOUR) }),
+        );
+
+        const [initiative] = (yield* source.snapshot).initiatives;
+        assert.deepStrictEqual(
+          [initiative?.slug, initiative?.title, initiative?.lastLedgerEventAt],
+          ["solo", "Ledger title of solo", at(-HOUR)],
+        );
+      }),
+    ),
+  );
+
+  it.effect("lists closures from the last 90 days from the ledger alone, without running dp", () =>
+    withSource((fixture, source) =>
+      Effect.gen(function* () {
+        const repoRoot = "/work/verified-repo";
+        yield* writeRegistry(
+          fixture,
+          "verified.json",
+          registryEntry("verified", {
+            repos: [{ root: repoRoot, worktrees: ["/work/verified-wt"] }],
+          }),
+        );
+        yield* writeLedger(
+          fixture,
+          "verified",
+          createdLine("verified") +
+            closedLine(at(-10 * DAY), { outcome: "completed", verified: "gate passed on main" }),
+        );
+        yield* writeLedger(
+          fixture,
+          "unverified",
+          createdLine("unverified") +
+            closedLine(at(-2 * DAY), { outcome: "completed", unverified: "released, unused" }),
+        );
+        yield* writeLedger(
+          fixture,
+          "dropped",
+          createdLine("dropped") +
+            closedLine(at(-DAY), { outcome: "dropped", reason: "superseded" }),
+        );
+        yield* writeLedger(
+          fixture,
+          "twice",
+          createdLine("twice") +
+            closedLine(at(-5 * DAY), { outcome: "dropped", reason: "first close" }) +
+            "not json\n" +
+            closedLine(at(-4 * DAY), { outcome: "completed", verified: "second close" }),
+        );
+        yield* writeLedger(
+          fixture,
+          "edge",
+          createdLine("edge") + closedLine(at(-90 * DAY), { outcome: "dropped", reason: "edge" }),
+        );
+        yield* writeLedger(
+          fixture,
+          "old",
+          createdLine("old") +
+            closedLine(at(-90 * DAY - 1000), { outcome: "dropped", reason: "too old" }),
+        );
+        yield* writeLedger(
+          fixture,
+          "untimed",
+          createdLine("untimed") + ledgerLine({ type: "initiative-closed", outcome: "completed" }),
+        );
+
+        const snapshot = yield* source.snapshot;
+        assert.deepStrictEqual(snapshot.initiatives, []);
+        assert.deepStrictEqual(fixture.dpCalls, []);
+        assert.deepStrictEqual(snapshot.closedInitiatives, [
+          {
+            slug: "dropped",
+            title: "Ledger title of dropped",
+            outcome: "dropped",
+            closedAt: at(-DAY),
+            note: "superseded",
+            repoRoots: [],
+          },
+          {
+            slug: "edge",
+            title: "Ledger title of edge",
+            outcome: "dropped",
+            closedAt: at(-90 * DAY),
+            note: "edge",
+            repoRoots: [],
+          },
+          {
+            slug: "twice",
+            title: "Ledger title of twice",
+            outcome: "verified",
+            closedAt: at(-4 * DAY),
+            note: "second close",
+            repoRoots: [],
+          },
+          {
+            slug: "unverified",
+            title: "Ledger title of unverified",
+            outcome: "unverified",
+            closedAt: at(-2 * DAY),
+            note: "released, unused",
+            repoRoots: [],
+          },
+          {
+            slug: "verified",
+            title: "Ledger title of verified",
+            outcome: "verified",
+            closedAt: at(-10 * DAY),
+            note: "gate passed on main",
+            repoRoots: [repoRoot, "/work/verified-wt"],
+          },
+        ]);
+      }),
+    ),
+  );
+
+  it.effect(
+    "reports the pair record's dir as the checkout of an initiative with no live entry",
+    () =>
+      withSource((fixture, source) =>
+        Effect.gen(function* () {
+          yield* writeLedger(fixture, "solo", createdLine("solo"));
+          yield* writePairRecord(fixture, "solo", { dir: "/work/pair", state: "running" });
+          yield* writeRegistry(
+            fixture,
+            "alpha.json",
+            registryEntry("alpha", { orchestratorCwd: "/work/orchestrator" }),
+          );
+          yield* writePairRecord(fixture, "alpha", { dir: "/work/alpha-pair" });
+
+          const { initiatives } = yield* source.snapshot;
+          assert.deepStrictEqual(
+            initiatives.map(({ slug, checkout, repoRoots }) => ({ slug, checkout, repoRoots })),
+            [
+              { slug: "alpha", checkout: "/work/orchestrator", repoRoots: ["/work/orchestrator"] },
+              { slug: "solo", checkout: "/work/pair", repoRoots: ["/work/pair"] },
+            ],
+          );
+        }),
+      ),
+  );
+
+  it.effect("runs dp for a ledger-only initiative only when its ledger changes", () =>
+    withSource((fixture, source) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* writeLedger(fixture, "solo", createdLine("solo"));
+        fixture.shows.set("solo", initiativeShow("solo"));
+
+        yield* source.snapshot;
+        yield* TestClock.adjust("10 minutes");
+        yield* source.snapshot;
+        assert.deepStrictEqual(fixture.dpCalls, ["solo"]);
+
+        yield* fs.writeFileString(
+          path.join(fixture.initiativesRoot, "solo", "ledger.jsonl"),
+          ledgerLine({ type: "nod", at: at(0) }),
+          { flag: "a" },
+        );
+        const [initiative] = (yield* source.snapshot).initiatives;
+        assert.deepStrictEqual(fixture.dpCalls, ["solo", "solo"]);
+        assert.strictEqual(initiative?.lastLedgerEventAt, at(0));
+      }),
+    ),
+  );
+
+  it.effect("keeps the last initiatives and read time through a failed read, then recovers", () =>
+    withSource((fixture, source) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const seed = Effect.gen(function* () {
+          yield* fs.makeDirectory(path.join(fixture.initiativesRoot, ".live"), { recursive: true });
+          yield* writeLedger(fixture, "solo", createdLine("solo"));
+          yield* writeLedger(
+            fixture,
+            "gone",
+            createdLine("gone") + closedLine(at(-DAY), { outcome: "dropped", reason: "moot" }),
+          );
+        });
+        yield* seed;
+
+        const healthy = yield* source.snapshot;
+        assert.strictEqual(healthy.readAt, at(0));
+        assert.isNull(healthy.readFailure);
+        assert.deepStrictEqual(
+          healthy.initiatives.map((initiative) => initiative.slug),
+          ["solo"],
+        );
+
+        yield* breakRoot(fixture);
+        yield* TestClock.adjust("1 minute");
+        const failed = yield* source.snapshot;
+        assert.deepStrictEqual(failed.initiatives, healthy.initiatives);
+        assert.deepStrictEqual(failed.closedInitiatives, healthy.closedInitiatives);
+        assert.strictEqual(failed.readAt, at(0));
+        assert.strictEqual(failed.readFailure?.at, at(60_000));
+        assert.isAbove(failed.readFailure?.detail.length ?? 0, 0);
+
+        yield* TestClock.adjust("1 minute");
+        const stillFailed = yield* source.snapshot;
+        assert.strictEqual(stillFailed.readAt, at(0));
+        assert.strictEqual(stillFailed.readFailure?.at, at(120_000));
+
+        yield* fs.remove(fixture.initiativesRoot);
+        yield* seed;
+        yield* TestClock.adjust("1 minute");
+        const recovered = yield* source.snapshot;
+        assert.strictEqual(recovered.readAt, at(180_000));
+        assert.isNull(recovered.readFailure);
+        assert.deepStrictEqual(
+          recovered.initiatives.map((initiative) => initiative.slug),
+          ["solo"],
+        );
+      }),
+    ),
+  );
+
+  it.effect("reports no read time and no initiatives when the very first read fails", () =>
+    withSource((fixture, source) =>
+      Effect.gen(function* () {
+        yield* breakRoot(fixture);
+        const snapshot = yield* source.snapshot;
+        assert.isUndefined(snapshot.readAt);
+        assert.strictEqual(snapshot.readFailure?.at, at(0));
+        assert.deepStrictEqual([snapshot.initiatives, snapshot.closedInitiatives], [[], []]);
+      }),
+    ),
+  );
+
+  it.effect("treats a missing initiatives root as a successful read of nothing", () =>
+    withSource((fixture, source) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.remove(fixture.initiativesRoot, { recursive: true });
+        const snapshot = yield* source.snapshot;
+        assert.strictEqual(snapshot.readAt, at(0));
+        assert.isNull(snapshot.readFailure);
+        assert.deepStrictEqual([snapshot.initiatives, snapshot.closedInitiatives], [[], []]);
+      }),
+    ),
+  );
+
+  it.effect("re-checks on a timer while the last read failed", () =>
+    withSource((fixture, source) =>
+      Effect.gen(function* () {
+        yield* breakRoot(fixture);
+        assert.isNotNull((yield* source.snapshot).readFailure);
         const signal = yield* Effect.forkChild(Stream.runHead(source.changes));
         yield* Effect.yieldNow;
         yield* TestClock.adjust("29 seconds");

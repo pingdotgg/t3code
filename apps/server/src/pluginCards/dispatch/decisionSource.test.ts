@@ -763,6 +763,57 @@ it.effect("marks a chat waiting only for a decision without a default", () =>
   }),
 );
 
+it.effect("reports each initiative's latest decision raise or answer across checkouts", () =>
+  Effect.gen(function* () {
+    const { source, checkoutA, checkoutB, write } = yield* setup();
+    yield* write(
+      checkoutA,
+      decisionRecord("alpha-old", { initiative: "alpha", raisedAt: "2026-11-19T00:00:00Z" }),
+    );
+    yield* write(
+      checkoutB,
+      decisionRecord("alpha-answered", {
+        initiative: "alpha",
+        raisedAt: "2026-11-20T08:00:00Z",
+        state: "answered",
+        choice: "go",
+        chosenBy: "person",
+        resolvedAt: "2026-11-21T09:30:00+01:00",
+      }),
+    );
+    yield* write(
+      checkoutA,
+      decisionRecord("beta-answered", {
+        initiative: "beta",
+        raisedAt: "2026-11-18T00:00:00Z",
+        state: "answered",
+        resolvedAt: "2026-11-18T06:00:00Z",
+      }),
+    );
+    yield* write(
+      checkoutA,
+      decisionRecord("beta-raised", { initiative: "beta", raisedAt: "2026-11-22T00:00:00Z" }),
+    );
+    yield* write(
+      checkoutB,
+      decisionRecord("gamma-superseded", {
+        initiative: "gamma",
+        raisedAt: "2026-11-17T00:00:00Z",
+        state: "superseded",
+        resolvedAt: "",
+      }),
+    );
+    yield* write(checkoutA, decisionRecord("untagged", { raisedAt: "2026-11-25T00:00:00Z" }));
+
+    const live = yield* source.live;
+    assert.deepStrictEqual(Object.fromEntries(live.lastActivityByInitiative), {
+      alpha: "2026-11-21T08:30:00.000Z",
+      beta: "2026-11-22T00:00:00.000Z",
+      gamma: "2026-11-17T00:00:00.000Z",
+    });
+  }),
+);
+
 it.effect("recognises a decision id in dp design output as raised here", () =>
   Effect.gen(function* () {
     const { source } = yield* setup();

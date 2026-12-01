@@ -3,6 +3,15 @@
 # calls.log, and replays scripted outcomes <n>.out, <n>.err and <n>.code while next names one.
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 
+# The digest verb writes digest-state.json, so nothing that reads runs may reach it. This is checked
+# before any scripted reply so that a reply meant for another verb cannot hide the call.
+forbid_digest() {
+  if [ "$1 $2" = "pair digest" ]; then
+    printf 'dp: pair digest must not be called by tests of the runs view\nERROR_CODE=forbidden\n' >&2
+    exit 64
+  fi
+}
+
 if [ -n "${FAKE_DP_DIR:-}" ]; then
   tab=$(printf '\t')
   line=""
@@ -12,6 +21,7 @@ if [ -n "${FAKE_DP_DIR:-}" ]; then
     sep=$tab
   done
   printf '%s\n' "$line" >>"$FAKE_DP_DIR/calls.log"
+  forbid_digest "$@"
 
   if [ -f "$FAKE_DP_DIR/next" ]; then
     n=$(cat "$FAKE_DP_DIR/next")
@@ -31,9 +41,10 @@ if [ -n "${FAKE_DP_DIR:-}" ]; then
   fi
 fi
 
+forbid_digest "$@"
+
 case "$1 $2" in
   "pair status") cat "$here/pair-status.json" ;;
-  "pair digest") cat "$here/pair-digest.json" ;;
   "tab caps")
     printf '%s\n' '{"v":1,"type":"tab-caps","available":true,"reason":"ok","tmux_version":"3.8","socket":"/tmp/tmux-1000/default","inside_tmux":true,"caller_pane":"%54","session_id":"$17","session_name":"main","session_group":"main","claude_found":true,"claude_path":"/home/user/.local/bin/claude","claude_version":"2.1.332","messaging":{"usable":false,"reason":"probe_not_passed"}}'
     ;;
