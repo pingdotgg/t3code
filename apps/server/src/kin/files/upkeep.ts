@@ -4,7 +4,6 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { type KinChatError, KinDocFile, type KinOrgId, type KinPersonId } from "@t3tools/contracts";
-import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -18,7 +17,7 @@ import { CHARACTER_ORIGIN } from "../work/docs.ts";
 import { iso } from "../work/recordRows.ts";
 import { asChatError, disk, type FilesCore, ownersRole } from "./core.ts";
 import { type FilesActor, reachOf, roleRecord } from "./visibility.ts";
-import { checkName, fileNameOf, nameKey } from "./names.ts";
+import { checkName, fileNameOf } from "./names.ts";
 
 /**
  * Kin's own filing on top of the service: the folder a role files into, the Docs mirror, the
@@ -44,13 +43,11 @@ export const withUpkeep = (core: FilesCore) => {
     trashItems,
     restoreOne,
     replaceBytes,
-    record,
-    freeDiskName,
     checkChange,
-    placeOf,
-    commit,
-    relocate,
-    touched,
+    draftOf,
+    chainNow,
+    planMove,
+    run,
     trashedIn,
     starting,
   } = core.own;
@@ -115,13 +112,19 @@ export const withUpkeep = (core: FilesCore) => {
         AND v.version = (SELECT MAX(lv.version) FROM kin_doc_versions lv
           WHERE lv.org_id = r.org_id AND lv.record_id = r.record_id)
       WHERE r.org_id = ${orgId} AND r.record_id = ${recordId} AND r.register_id = 'docs'`;
-  /** Who wrote the version, as the change is recorded: Kin never guesses beyond that. */
-  const versionActor = (doc: DocRow): FilesActor =>
-    doc.actorKind === "person" && doc.actorId !== null
-      ? { _tag: "person", personId: doc.actorId as KinPersonId, ownTap: false }
-      : doc.actorKind === "agent" && doc.actorId !== null
-        ? { _tag: "agent", agentId: doc.actorId, people: [], wakeupId: doc.wakeupId ?? "" }
-        : { _tag: "system" };
+  /**
+   * The mirror files what Docs already holds, on Kin's own authority: Docs accepted the version,
+   * and who may read it stays Docs' to say. It is recorded as the change of whoever wrote it.
+   */
+  const versionActor = (doc: DocRow): FilesActor => ({
+    _tag: "system",
+    author:
+      doc.actorKind === "person" && doc.actorId !== null
+        ? { _tag: "person", personId: doc.actorId as KinPersonId, ownTap: false }
+        : doc.actorKind === "agent" && doc.actorId !== null
+          ? { _tag: "agent", agentId: doc.actorId, people: [], wakeupId: doc.wakeupId ?? "" }
+          : { _tag: "system" },
+  });
   /** Where Kin files a doc by role: mail, money by month, its project, client, company, Unfiled. */
   const homeOf = (doc: DocRow, file: KinDocFile | undefined) => {
     const month = iso(doc.versionAt).slice(0, 7);
@@ -227,52 +230,26 @@ export const withUpkeep = (core: FilesCore) => {
           );
           if (wrote === undefined) return false;
         }
-        const at = yield* Clock.currentTimeMillis;
-        chain = yield* chainOf(orgId, held.fileId);
-        const wanted = docName(doc, file);
-        if (!trashedIn(chain) && held.parentId !== null && held.name !== wanted) {
-          const name = wanted;
+        const draft = draftOf(orgId);
+        chain = yield* chainNow(draft, held.fileId);
+        const name = docName(doc, file);
+        const row = chain.at(-1)!;
+        if (!trashedIn(chain) && row.parentId !== null && row.name !== name) {
           yield* checkChange({
             orgId,
-            actor: system,
+            actor,
             viewer: { all: true },
             outcomes: [
-              {
-                before: reachOf(chain),
-                after: [...chain.slice(0, -1), { ...chain.at(-1)!, name }],
-              },
+              { before: reachOf(chain), after: [...chain.slice(0, -1), { ...row, name }] },
             ],
             whenWider: "require",
           });
-          const placed = yield* freeDiskName(orgId, held.parentId, name, held.fileId);
-          const from = yield* placeOf(orgId, chain);
-          const target = NodePath.join(NodePath.dirname(from), placed);
-          yield* commit(
-            placed === held.diskName
-              ? Effect.void
-              : relocate(from, target).pipe(Effect.mapError(asChatError)),
-            placed === held.diskName ? Effect.void : relocate(target, from),
-            Effect.gen(function* () {
-              yield* sql`UPDATE kin_files SET name = ${name}, name_key = ${nameKey(name)},
-                  disk_name = ${placed}, disk_key = ${nameKey(placed)}
-                WHERE org_id = ${orgId} AND file_id = ${held.fileId}`;
-              yield* touched(orgId, held.fileId, actor, at);
-              yield* record(
-                orgId,
-                actor,
-                newBatch(),
-                {
-                  fileId: held.fileId,
-                  op: "rename",
-                  fromParent: held.parentId,
-                  fromName: held.name,
-                  toParent: held.parentId,
-                  toName: name,
-                },
-                at,
-              );
-            }),
-          );
+          yield* planMove(draft, actor, newBatch(), chain, chain.slice(0, -1), {
+            op: "rename",
+            name,
+            audience: row.audience,
+          });
+          yield* run(draft.steps);
         }
         return true;
       }),
@@ -341,7 +318,10 @@ export const withUpkeep = (core: FilesCore) => {
             );
             yield* addFile(
               orgId,
-              { _tag: "person", personId: bill.addedBy, ownTap: false },
+              {
+                _tag: "system",
+                author: { _tag: "person", personId: bill.addedBy, ownTap: false },
+              },
               newBatch(),
               parent,
               {

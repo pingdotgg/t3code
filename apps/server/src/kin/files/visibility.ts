@@ -7,6 +7,8 @@ import {
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
@@ -28,8 +30,9 @@ export const TRASH_MS = KIN_FILES_TRASH_DAYS * DAY_MS;
 
 /**
  * Who asks: a person's own tap in a signed-in client, an agent for the people behind its turn,
- * a person's coding-agent key, or Kin itself (the backfill, the Docs mirror, the sweep). Only a
- * person's own tap may let more people see a file or delete one for good.
+ * a person's coding-agent key, or Kin itself (the backfill, the Docs mirror, the sweep). Kin
+ * filing what Docs or a bill already holds acts on its own authority and records `author` as the
+ * one who made it. Only a person's own tap may let more people see a file or delete one for good.
  */
 export type FilesActor =
   | { readonly _tag: "person"; readonly personId: KinPersonId; readonly ownTap: boolean }
@@ -41,7 +44,7 @@ export type FilesActor =
       readonly chatId?: string | undefined;
     }
   | { readonly _tag: "key"; readonly personId: KinPersonId }
-  | { readonly _tag: "system" };
+  | { readonly _tag: "system"; readonly author?: FilesActor };
 
 export type Kind = "folder" | "file";
 export type Audience = KinFileAudience | null;
@@ -180,11 +183,18 @@ export const recordsSeen = Effect.fn("KinFiles.recordsSeen")(function* (
   const seen = new Map<string, ReadonlySet<string>>();
   if (viewer.all) return seen;
   const all = [...rows];
-  const records = [...new Set(all.flatMap((row) => roleRecord(row.role) ?? []))];
-  const docs = [...new Set(all.flatMap((row) => (row.recordId === null ? [] : [row.recordId])))];
+  const records = all.flatMap((row) => roleRecord(row.role) ?? []);
+  const docs = all.flatMap((row) => (row.recordId === null ? [] : [row.recordId]));
+  // A trashed item is also held to the gates it had when it went to Trash.
+  for (const row of all)
+    for (const gate of reachIn(row)?.gates ?? []) {
+      const at = gate.indexOf("@");
+      if (at < 0) records.push(gate);
+      else docs.push(gate.slice(0, at));
+    }
   for (const person of viewer.people) {
-    const set = new Set(yield* teamVisible(orgId, person.personId, records));
-    for (const id of yield* docsSeen(orgId, person.personId, docs)) set.add(id);
+    const set = new Set(yield* teamVisible(orgId, person.personId, [...new Set(records)]));
+    for (const id of yield* docsSeen(orgId, person.personId, [...new Set(docs)])) set.add(id);
     seen.set(person.personId, set);
   }
   return seen;
@@ -203,6 +213,16 @@ export const reachOf = (chain: ReadonlyArray<Row>): Reach => ({
   owners: chain.some((node) => node.audience === "owners" || node.ownersOnly === 1),
   gates: [...new Set(chain.flatMap((node) => gateOf(node) ?? []))].toSorted(),
 });
+const ReachJson = Schema.fromJsonString(
+  Schema.Struct({ owners: Schema.Boolean, gates: Schema.Array(Schema.String) }),
+);
+export const encodeReach = Schema.encodeEffect(ReachJson);
+const readReach = Schema.decodeUnknownOption(ReachJson);
+/** The reach a trashed item had when it went to Trash; an unreadable record reads as the owners'. */
+export const reachIn = (row: Row): Reach | undefined =>
+  row.trashedReach === null
+    ? undefined
+    : Option.getOrElse(readReach(row.trashedReach), () => ({ owners: true, gates: [] }));
 /** `after` lets someone in that `before` kept out: the owners' no longer, or a gate gone. */
 export const exceeds = (after: Reach, before: Reach) =>
   !after.owners && (before.owners || before.gates.some((gate) => !after.gates.includes(gate)));
@@ -236,10 +256,14 @@ export const sees = (
           person.files &&
           chain.every((node) => {
             const gate = gateOf(node);
+            const held = seen.get(person.personId);
+            const trashed = reachIn(node);
             return (
               node.audience !== "owners" &&
               node.ownersOnly !== 1 &&
-              (gate === undefined || seen.get(person.personId)?.has(gate) === true)
+              (gate === undefined || held?.has(gate) === true) &&
+              (trashed === undefined ||
+                (!trashed.owners && trashed.gates.every((one) => held?.has(one) === true)))
             );
           }),
       )));
