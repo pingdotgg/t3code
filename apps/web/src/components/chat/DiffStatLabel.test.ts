@@ -9,4 +9,10 @@ describe("formatCompactDiffCount", () => {
     expect(formatCompactDiffCount(999_499_999)).toBe("999m");
     expect(formatCompactDiffCount(999_500_000)).toBe("1b");
   });
+
+  it("returns 0 for non-finite counts", () => {
+    expect(formatCompactDiffCount(Number.NaN)).toBe("0");
+    expect(formatCompactDiffCount(Number.POSITIVE_INFINITY)).toBe("0");
+    expect(formatCompactDiffCount(Number.NEGATIVE_INFINITY)).toBe("0");
+  });
 });
