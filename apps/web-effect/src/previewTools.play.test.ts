@@ -117,7 +117,11 @@ const HostedPreview = Html.component({
 }).make({
   init: () => null,
   update: ($) => $.model,
-  view: (h) => I18n(h, { props: {}, view: () => PreviewSurface(h, { props: h.props }) }),
+  view: (h) =>
+    I18n(h, {
+      props: {},
+      view: () => Toast.Provider(h, { children: [PreviewSurface(h, { props: h.props })] }),
+    }),
 });
 
 const HostedComposer = Html.component({
@@ -226,3 +230,34 @@ it.effect("a preview annotation's Send cites it in the draft and sends its recor
     ),
   );
 });
+
+it.effect("Mod+F opens find in a desktop-drawn preview, and Escape closes it", () =>
+  Effect.gen(function* () {
+    const snapshot: PreviewSessionSnapshot = {
+      threadId,
+      tabId: "tab-1",
+      navStatus: { _tag: "Success", url: "http://localhost:5173/", title: "Dashboard" },
+      canGoBack: false,
+      canGoForward: false,
+      runtime: "server",
+      updatedAt: "2026-11-30T00:00:00.000Z",
+    };
+    const play = yield* HtmlPlay.make(HostedPreview, { threadId, snapshot });
+    yield* play.keydown(HtmlLocator.role("button", { name: "Refresh" }), "f", { meta: true });
+    const find = HtmlLocator.role("searchbox", { name: "Find in page" });
+    yield* play.expect(HtmlLocator.role("search", { name: "Find in page" })).toExist();
+    yield* play.keydown(find, "Escape");
+    yield* play.expect(HtmlLocator.role("search", { name: "Find in page" })).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        fakeHost,
+        PreviewApi.layerMemory,
+        SettingsCoreApi.layerMemory,
+        ComposerApi.layerMemory,
+        Router.memory({ routes: AppRoute, url: "/" }),
+        TestHost.layer(),
+      ),
+    ),
+  ),
+);

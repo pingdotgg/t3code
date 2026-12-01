@@ -468,6 +468,14 @@ export function AppView(h: AppH, model: AppModel) {
                     theme: model.theme,
                     findRequest: model.findRequest,
                     ...(model.openFileRequest ? { openFileRequest: model.openFileRequest } : {}),
+                    ...(model.previewToggleRequest?.threadKey === rightPanelKey(model)
+                      ? {
+                          previewToggleRequest: {
+                            requestId: model.previewToggleRequest.requestId,
+                            show: model.previewToggleRequest.show,
+                          },
+                        }
+                      : {}),
                     ...(model.surfaceRequest?.threadKey === scopedThreadKey(shownThread)
                       ? {
                           openSurfaceRequest: {

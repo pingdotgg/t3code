@@ -127,6 +127,13 @@ export const DiffViewProps = Schema.Struct({
   /** apps/web's details-card Changes row: each new nonce shows the Diff tab. */
   openChangesRequest: Schema.optional(Schema.Number),
   /** Opens a surface as the "+" menu would, e.g. the panel opened on Linked items; a new `requestId` opens it again. */
+  /**
+   * apps/web's preview.toggle: each new `requestId` shows the preview, or closes the panel when
+   * the preview is already in front, unless `show` (the app just opened the panel for it).
+   */
+  previewToggleRequest: Schema.optional(
+    Schema.NullOr(Schema.Struct({ requestId: Schema.String, show: Schema.Boolean })),
+  ),
   openSurfaceRequest: Schema.optional(
     Schema.NullOr(Schema.Struct({ kind: SurfaceKind, requestId: Schema.String })),
   ),
@@ -255,6 +262,7 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   ToggledMaximize: {},
   ResizedPanel: { width: Schema.Number },
   PressedClose: {},
+  ReceivedPreviewToggle: { show: Schema.Boolean },
   PressedToggleTerminal: {},
   RequestedOpenFileFromPanel: { path: Schema.String, line: Schema.Number },
   RequestedRevealDiffFile: {},
@@ -1063,6 +1071,12 @@ export const DiffViewNoDeps = Html.component({
     },
     ResizedPanel: ($, { width }) => $.evolve({ width }).run(storedWidth.save(width)),
     PressedClose: ($) => $.emit(DiffViewEvents.RequestedClose()),
+    ReceivedPreviewToggle: ($, { show }) => {
+      const active = $.model.surfaces.find((surface) => surface.id === $.model.activeId);
+      if (!show && active?.kind === "preview") return $.emit(DiffViewEvents.RequestedClose());
+      const preview = $.model.surfaces.find((surface) => surface.kind === "preview");
+      return openSurface($, preview ?? browserNewSurface(""));
+    },
     PressedToggleTerminal: ($) => $.emit(DiffViewEvents.RequestedToggleTerminal()),
     RequestedOpenFileFromPanel: ($, { path, line }) => {
       const id = `file:${path}`;
@@ -1239,6 +1253,13 @@ export const DiffViewNoDeps = Html.component({
             ),
           ]
         : []),
+      props.previewToggleRequest &&
+        Subscription.make(
+          `preview-toggle-${props.previewToggleRequest.requestId}`,
+          Stream.make(
+            DiffViewMessage.ReceivedPreviewToggle({ show: props.previewToggleRequest.show }),
+          ),
+        ),
       props.openSurfaceRequest &&
         Subscription.make(
           `open-surface-${props.openSurfaceRequest.requestId}`,

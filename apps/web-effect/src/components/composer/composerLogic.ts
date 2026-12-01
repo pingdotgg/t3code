@@ -453,18 +453,55 @@ export const menuEmptyState = (
           : resolve(msg("No pull requests found in this repository."))
         : resolve(msg("No matching command."));
 
+/** The trigger at the caret whose menu is open: neither dismissed nor only reached by the caret. */
 export function activeTrigger(
   text: string,
   cursor: number | null,
   dismissedKey: string | null,
+  caretClosedKey: string | null = null,
 ): ComposerTrigger | null {
   const trigger = detectComposerTrigger(text, cursor ?? text.length);
   if (!trigger) return null;
-  return dismissedKey === triggerKey(trigger) ? null : trigger;
+  const key = triggerKey(trigger);
+  return key === dismissedKey || key === caretClosedKey ? null : trigger;
 }
 
-export const triggerKey = (trigger: ComposerTrigger) =>
-  `${trigger.kind}:${trigger.rangeStart}:${trigger.query}`;
+/** apps/web's isSameTrigger: one trigger as its query grows, so Escape keeps it closed. */
+export const triggerKey = (trigger: ComposerTrigger) => `${trigger.kind}:${trigger.rangeStart}`;
+
+/**
+ * apps/web's useComposerTriggerState after a caret move: the caret only closes menus, so a
+ * trigger it lands in stays shut until the next edit, and leaving a dismissed one forgets it.
+ */
+export function triggerStateAfterCaretMove(
+  text: string,
+  from: number | null,
+  to: number,
+  state: { readonly dismissedTrigger: string | null; readonly caretClosedTrigger: string | null },
+) {
+  const open = activeTrigger(text, from, state.dismissedTrigger, state.caretClosedTrigger);
+  const candidate = detectComposerTrigger(text, to);
+  const key = candidate === null ? null : triggerKey(candidate);
+  return {
+    dismissedTrigger:
+      key !== null && key === state.dismissedTrigger ? state.dismissedTrigger : null,
+    caretClosedTrigger: key === null || (open !== null && triggerKey(open) === key) ? null : key,
+  };
+}
+
+/** apps/web's setTrigger after an edit: edits open menus, except the one Escape dismissed. */
+export function triggerStateAfterEdit(
+  text: string,
+  cursor: number,
+  dismissedTrigger: string | null,
+) {
+  const candidate = detectComposerTrigger(text, cursor);
+  return {
+    dismissedTrigger:
+      candidate !== null && triggerKey(candidate) === dismissedTrigger ? dismissedTrigger : null,
+    caretClosedTrigger: null,
+  };
+}
 
 /** Inserting `@file ` before text swallows one space already after the range. */
 export function replaceRange(

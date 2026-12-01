@@ -23,6 +23,7 @@ import { PREVIEW_VIEWPORT_PRESETS } from "@t3tools/shared/previewViewport";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
@@ -37,6 +38,8 @@ import {
   ArrowLeft,
   ArrowRight,
   Camera,
+  ChevronDown,
+  ChevronUp,
   EllipsisVertical,
   MousePointerClick,
   PictureInPicture2,
@@ -52,7 +55,10 @@ import {
   type LucideIconNode,
   Menu,
   NativeSelect,
+  Toast,
 } from "../../ui/index.ts";
+import { desktopBridge } from "../../lib/desktop.ts";
+import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
 import { Icons } from "../Icons.ts";
 import * as DesktopPreviewHost from "../desktop/preview/DesktopPreviewHost.ts";
 import { hostsNatively } from "../desktop/preview/DesktopPreviewHost.ts";
@@ -82,6 +88,7 @@ export const PreviewSurfaceProps = Schema.Struct({
 export type PreviewSurfaceProps = typeof PreviewSurfaceProps.Type;
 
 const PREVIEW_SHORTCUTS: ReadonlySet<string> = new Set([
+  "preview.find",
   "preview.refresh",
   "preview.zoomIn",
   "preview.zoomOut",
@@ -90,6 +97,70 @@ const PREVIEW_SHORTCUTS: ReadonlySet<string> = new Set([
 ]);
 
 const UrlRef = Html.ref("PreviewSurfaceUrl", "input");
+
+/** What a preview shortcut, typed here or forwarded by the desktop, does to this surface. */
+const previewCommandMessage = (command: string): PreviewSurfaceMessage | undefined => {
+  switch (command) {
+    case "preview.refresh":
+      return PreviewSurfaceMessage.PressedReload();
+    case "preview.zoomIn":
+      return PreviewSurfaceMessage.PickedMoreItem({ value: "zoom-in" });
+    case "preview.zoomOut":
+      return PreviewSurfaceMessage.PickedMoreItem({ value: "zoom-out" });
+    case "preview.resetZoom":
+      return PreviewSurfaceMessage.PickedMoreItem({ value: "zoom-reset" });
+    case "preview.focusUrl":
+      return PreviewSurfaceMessage.PressedFocusUrl();
+    case "preview.find":
+      return PreviewSurfaceMessage.PressedFind();
+    default:
+      return undefined;
+  }
+};
+
+// Find on page is Chromium's, so only a tab the desktop draws in its own webview has it.
+const FindInPage = Command.make(
+  "t3/PreviewFindInPage",
+  {
+    args: {
+      tabId: Schema.String,
+      text: Schema.String,
+      forward: Schema.Boolean,
+      newSession: Schema.Boolean,
+    },
+  },
+  ({ tabId, text, forward, newSession }) =>
+    Effect.promise(() =>
+      (
+        desktopBridge?.preview?.findInPage(tabId, text, { forward, newSession }) ??
+        Promise.resolve()
+      ).catch(() => undefined),
+    ).pipe(Effect.as(Component.noop)),
+);
+
+const StopFindInPage = Command.make(
+  "t3/PreviewStopFindInPage",
+  { args: { tabId: Schema.String } },
+  ({ tabId }) =>
+    Effect.promise(() =>
+      (desktopBridge?.preview?.stopFindInPage(tabId) ?? Promise.resolve()).catch(() => undefined),
+    ).pipe(Effect.as(Component.noop)),
+);
+
+/** Focuses the find field with its query selected, and again on each find shortcut. */
+const FocusFindField = Mount.make(
+  "t3/PreviewFocusFindField",
+  { args: { request: Schema.Number } },
+  (input: HTMLInputElement, args, changes) =>
+    Stream.runForEach(Stream.concat(Stream.make(args), changes), () =>
+      Effect.sync(() => {
+        // TestHost nodes are not DOM elements.
+        if (typeof input.select !== "function") return;
+        input.focus();
+        input.select();
+      }),
+    ).pipe(Effect.as(Component.noop)),
+);
 
 /** apps/web's preview.focusUrl: the address with its text selected, ready to replace. */
 const FocusUrl = Command.make("t3/PreviewFocusUrl", { args: {} }, () =>
@@ -130,6 +201,16 @@ const AttachFailure = UiSchema.TaggedEnum({
 });
 
 export const PreviewSurfaceModel = Schema.Struct({
+  /** apps/web's PreviewFindBar: a new `request` refocuses it; counts are Chromium's. */
+  find: Schema.NullOr(
+    Schema.Struct({
+      request: Schema.Number,
+      query: Schema.String,
+      active: Schema.Number,
+      matches: Schema.Number,
+      counted: Schema.Boolean,
+    }),
+  ),
   /** The URL field while the user edits it; null shows the page's own URL. */
   urlDraft: Schema.NullOr(Schema.String),
   command: ServerBrowserCommand,
@@ -177,6 +258,11 @@ export const PreviewSurfaceMessage = UiSchema.TaggedEnum({
   PressedForward: {},
   PressedReload: {},
   PressedFocusUrl: {},
+  PressedFind: {},
+  ChangedFindQuery: { value: Schema.String },
+  PressedFindStep: { forward: Schema.Boolean },
+  ClosedFind: {},
+  ReceivedFindResult: { active: Schema.Number, matches: Schema.Number },
   PressedStop: {},
   PressedToggleControl: {},
   ToggledDeviceToolbar: {},
@@ -309,6 +395,7 @@ export const PreviewSurfaceNoDeps = Html.component({
     error: null,
     servers: [],
     desktopHosted: null,
+    find: null,
     tooltip: null,
     picking: false,
     pickOutcome: null,
@@ -382,6 +469,71 @@ export const PreviewSurfaceNoDeps = Html.component({
       );
     },
     PressedFocusUrl: ($) => $.run(FocusUrl.make({})),
+    PressedFind: ($) => {
+      if ($.model.desktopHosted !== true || !hostsNatively($.props.snapshot)) {
+        return $.send(
+          Toast.Owner,
+          Toast.add({
+            id: "preview-find-unavailable",
+            variant: "info",
+            title: messagesFor($.reads.i18n.locale)(
+              msg("Find on page isn't available for this page"),
+            ),
+          }),
+        );
+      }
+      const find = $.model.find;
+      return $.evolve({
+        find: {
+          request: (find?.request ?? 0) + 1,
+          query: find?.query ?? "",
+          active: find?.active ?? 0,
+          matches: find?.matches ?? 0,
+          counted: find?.counted ?? false,
+        },
+      });
+    },
+    ChangedFindQuery: ($, { value }) => {
+      const find = $.model.find;
+      if (find === null) return $;
+      const tabId = $.props.snapshot.tabId;
+      return value.length === 0
+        ? $.evolve({ find: { ...find, query: value, counted: false } }).run(
+            StopFindInPage.make({ tabId }),
+          )
+        : $.evolve({ find: { ...find, query: value } }).run(
+            FindInPage.make({ tabId, text: value, forward: true, newSession: true }),
+          );
+    },
+    PressedFindStep: ($, { forward }) => {
+      const find = $.model.find;
+      if (find === null || find.query.length === 0) return $;
+      return $.run(
+        FindInPage.make({
+          tabId: $.props.snapshot.tabId,
+          text: find.query,
+          forward,
+          newSession: false,
+        }),
+      );
+    },
+    ClosedFind: ($) =>
+      $.model.find === null
+        ? $
+        : $.evolve({ find: null }).run(StopFindInPage.make({ tabId: $.props.snapshot.tabId })),
+    // Chromium reports -1 for a field an update leaves unchanged.
+    ReceivedFindResult: ($, { active, matches }) => {
+      const find = $.model.find;
+      if (find === null) return $;
+      return $.evolve({
+        find: {
+          ...find,
+          active: active >= 0 ? active : find.active,
+          matches: matches >= 0 ? matches : find.matches,
+          counted: true,
+        },
+      });
+    },
     OpenedMoreMenu: ($) => $.evolve({ moreMenuOpen: true }),
     DismissedMoreMenu: ($) => $.evolve({ moreMenuOpen: false }),
     PickedMoreItem: ($, { value }) => {
@@ -538,7 +690,41 @@ export const PreviewSurfaceNoDeps = Html.component({
         : $.run(RevealCapture.make({ path: $.model.capture.artifact.path })),
     DismissedCapture: ($) => $.evolve({ capture: null, pickOutcome: null }),
   },
-  subscriptions: ({ props }) => [
+  subscriptions: ({ props, model }) => [
+    // A focused page swallows its own keys, so the desktop forwards these shortcuts as menu actions.
+    Subscription.make("preview-menu-actions", props.snapshot.tabId, () =>
+      Stream.unwrap(
+        Effect.map(Effect.serviceOption(DesktopShell.DesktopShell), (shell) =>
+          Option.isNone(shell)
+            ? Stream.empty
+            : shell.value.menuActions.pipe(
+                Stream.map(previewCommandMessage),
+                Stream.filter((message): message is PreviewSurfaceMessage => message !== undefined),
+              ),
+        ),
+      ),
+    ),
+    model.find !== null &&
+      Subscription.make("preview-find-results", props.snapshot.tabId, (tabId) =>
+        Stream.callback<PreviewSurfaceMessage>((queue) =>
+          Effect.acquireRelease(
+            Effect.sync(
+              () =>
+                desktopBridge?.preview?.onFindResult((event) => {
+                  if (event.tabId !== tabId) return;
+                  Queue.offerUnsafe(
+                    queue,
+                    PreviewSurfaceMessage.ReceivedFindResult({
+                      active: event.activeMatchOrdinal,
+                      matches: event.matches,
+                    }),
+                  );
+                }) ?? (() => {}),
+            ),
+            (unsubscribe) => Effect.sync(unsubscribe),
+          ),
+        ),
+      ),
     Subscription.make("preview-recording", props.snapshot.tabId, (tabId) =>
       Stream.unwrap(
         Effect.map(DesktopPreviewHost.DesktopPreviewHost, (host) =>
@@ -860,22 +1046,10 @@ export const PreviewSurfaceNoDeps = Html.component({
           "keydown",
           (press) => {
             if (press.composing || press.repeat) return undefined;
-            switch (
-              resolveHandledCommand(press, PREVIEW_SHORTCUTS, { context: { previewFocus: true } })
-            ) {
-              case "preview.refresh":
-                return PreviewSurfaceMessage.PressedReload();
-              case "preview.zoomIn":
-                return PreviewSurfaceMessage.PickedMoreItem({ value: "zoom-in" });
-              case "preview.zoomOut":
-                return PreviewSurfaceMessage.PickedMoreItem({ value: "zoom-out" });
-              case "preview.resetZoom":
-                return PreviewSurfaceMessage.PickedMoreItem({ value: "zoom-reset" });
-              case "preview.focusUrl":
-                return PreviewSurfaceMessage.PressedFocusUrl();
-              default:
-                return undefined;
-            }
+            const command = resolveHandledCommand(press, PREVIEW_SHORTCUTS, {
+              context: { previewFocus: true },
+            });
+            return command === null ? undefined : previewCommandMessage(command);
           },
           { preventDefault: true },
         )
@@ -910,6 +1084,7 @@ export const PreviewSurfaceNoDeps = Html.component({
                 )
             : null,
           h.div.class("relative flex min-h-0 flex-1 bg-background").children(
+            model.find !== null && native ? FindBar(h, model.find, m) : null,
             page ??
               (model.desktopHosted === null
                 ? null
@@ -1497,3 +1672,71 @@ export const PreviewSurface = PreviewSurfaceNoDeps.pipe(
     ),
   ),
 );
+
+/** apps/web's PreviewFindBar over the page: the query, its match count, and its steps. */
+const FindBar = (
+  h: Html.H<PreviewSurfaceMessage>,
+  find: NonNullable<PreviewSurfaceModel["find"]>,
+  m: MFunctionType,
+) => {
+  const hasQuery = find.query.length > 0;
+  const noResults = hasQuery && find.counted && find.matches === 0;
+  const navigationDisabled = !find.counted || find.matches === 0;
+  const step = (label: string, icon: LucideIconNode, message: PreviewSurfaceMessage) =>
+    Button(h, { variant: "ghost", size: "icon-xs", disabled: navigationDisabled, onPress: message })
+      .attr("aria-label", label)
+      .children(LucideIcon(h, icon, { size: 14 }));
+  return h.div
+    .key("find")
+    .attr("role", "search")
+    .attr("aria-label", m(msg("Find in page")))
+    .class(
+      "pointer-events-auto absolute top-3 right-3 z-40 flex h-9 w-[min(22rem,calc(100%-1.5rem))] items-center gap-1 rounded-lg border border-border bg-popover ps-3 pe-1 text-popover-foreground shadow-lg",
+    )
+    .children(
+      h.input
+        .attr("type", "search")
+        .attr("aria-label", m(msg("Find in page")))
+        .attr("placeholder", m(msg("Find in page")))
+        .attr("maxlength", "200")
+        .attr("spellcheck", "false")
+        .attr("autocomplete", "off")
+        .class("min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-placeholder")
+        .onMount(FocusFindField({ request: find.request }))
+        .value(find.query)
+        .on("input", ({ value }) => PreviewSurfaceMessage.ChangedFindQuery({ value }))
+        .on(
+          "keydown",
+          (press) =>
+            press.composing
+              ? undefined
+              : press.key === "Enter"
+                ? PreviewSurfaceMessage.PressedFindStep({ forward: !press.shift })
+                : press.key === "Escape"
+                  ? PreviewSurfaceMessage.ClosedFind()
+                  : undefined,
+          { preventDefault: true },
+        ),
+      h.span
+        .attr("aria-live", "polite")
+        .class(
+          `min-w-10 text-center text-xs tabular-nums ${noResults ? "text-destructive" : "text-muted-foreground"}`,
+        )
+        .children(
+          hasQuery && find.counted ? `${find.matches === 0 ? 0 : find.active}/${find.matches}` : "",
+        ),
+      step(
+        m(msg("Previous match")),
+        ChevronUp,
+        PreviewSurfaceMessage.PressedFindStep({ forward: false }),
+      ),
+      step(
+        m(msg("Next match")),
+        ChevronDown,
+        PreviewSurfaceMessage.PressedFindStep({ forward: true }),
+      ),
+      Button(h, { variant: "ghost", size: "icon-xs", onPress: PreviewSurfaceMessage.ClosedFind() })
+        .attr("aria-label", m(msg("Close find")))
+        .children(LucideIcon(h, X, { size: 14 })),
+    );
+};

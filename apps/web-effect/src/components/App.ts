@@ -259,6 +259,7 @@ export const App = Html.component({
         rightPanelOpenByThread: loadRightPanelOpen(),
         panelReopenRequests: {},
         surfaceRequest: null,
+        previewToggleRequest: null,
         terminalOpenByThread: loadTerminalOpen(),
         unlistedThread: null,
         commandPaletteOpen: false,
@@ -744,6 +745,19 @@ export const App = Html.component({
             return $.evolve({
               rightPanelOpenByThread: (byThread) => ({ ...byThread, [key]: open }),
             }).run(PersistRightPanel.make({ threadKey: key, open }));
+          }
+          case "preview.toggle": {
+            const key = rightPanelKey($.model);
+            if (key === null) return $;
+            const show = $.model.rightPanelOpenByThread[key] !== true;
+            return $.evolve({
+              rightPanelOpenByThread: (byThread) => ({ ...byThread, [key]: true }),
+              previewToggleRequest: (previous) => ({
+                threadKey: key,
+                requestId: String(Number(previous?.requestId ?? 0) + 1),
+                show,
+              }),
+            }).run(PersistRightPanel.make({ threadKey: key, open: true }));
           }
           case "view.reopenClosed": {
             const key = rightPanelKey($.model);

@@ -172,6 +172,10 @@ export const ThreadViewProps = Schema.Struct({
   openSurfaceRequest: Schema.optional(
     Schema.NullOr(Schema.Struct({ kind: SurfaceKind, requestId: Schema.String })),
   ),
+  /** The app's preview.toggle, handed to the right panel. */
+  previewToggleRequest: Schema.optional(
+    Schema.NullOr(Schema.Struct({ requestId: Schema.String, show: Schema.Boolean })),
+  ),
   /** The app's reopen-closed-tab shortcut, handed to the right panel until it says it acted. */
   panelReopenRequest: Schema.optional(Schema.Boolean),
 });
@@ -1452,11 +1456,23 @@ const ThreadViewBase = Html.component({
           press,
           model.keybindings === null ? undefined : { keybindings: model.keybindings },
         );
-        return command === "threadPanel.toggle"
-          ? ThreadViewMessage.ToggledDetailsCard()
-          : command === "editor.openFavorite"
-            ? ThreadViewMessage.PressedOpenFavoriteEditor()
-            : undefined;
+        switch (command) {
+          case "threadPanel.toggle":
+            return ThreadViewMessage.ToggledDetailsCard();
+          case "editor.openFavorite":
+            return ThreadViewMessage.PressedOpenFavoriteEditor();
+          // Bindable through the user's keymap, as in apps/web; neither has a default key.
+          case "thread.stop": {
+            const detail = model.snapshot?.detail ?? null;
+            return detail !== null && isThreadActiveStatus(detail.status)
+              ? ThreadViewMessage.RequestedStopComposer()
+              : undefined;
+          }
+          case "thread.regenerateTitle":
+            return ThreadViewMessage.PickedThreadAction({ value: "regenerate-title" });
+          default:
+            return undefined;
+        }
       }),
       model.snapshot?.meta.contextUsage?.driver === "claudeAgent" &&
         Subscription.make("idle-clock", props.threadId, () =>
@@ -2012,6 +2028,7 @@ const ThreadViewBase = Html.component({
               openSideChatRequest: model.sideChatRequest,
               openChangesRequest: model.changesRequest,
               openSurfaceRequest: h.props.openSurfaceRequest ?? null,
+              previewToggleRequest: h.props.previewToggleRequest ?? null,
               ...(meta?.startsSideChats === true
                 ? { sideChats: { hasMessages: derived.promptHistory.length > 0 } }
                 : {}),

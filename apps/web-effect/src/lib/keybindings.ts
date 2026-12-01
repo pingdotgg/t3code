@@ -270,6 +270,7 @@ export const APP_SHORTCUT_COMMANDS: ReadonlySet<string> = new Set<string>([
   "rightPanel.toggle",
   "view.reopenClosed",
   "themeEditor.toggle",
+  "preview.toggle",
 ]);
 
 export const SIDEBAR_SHORTCUT_COMMANDS: ReadonlySet<string> = new Set<string>([

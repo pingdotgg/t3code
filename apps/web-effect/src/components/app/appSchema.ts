@@ -84,6 +84,10 @@ export const AppModel = Schema.Struct({
   /** Reopen-closed-tab requests the thread's panel has not handled yet, by panel key. */
   panelReopenRequests: Schema.Record(Schema.String, Schema.Boolean),
   /** A right-panel surface to open on a thread, such as "Show linked items" asks for. */
+  /** apps/web's preview.toggle for a thread's right panel; `show` when the panel was closed. */
+  previewToggleRequest: Schema.NullOr(
+    Schema.Struct({ threadKey: Schema.String, requestId: Schema.String, show: Schema.Boolean }),
+  ),
   surfaceRequest: Schema.NullOr(
     Schema.Struct({ threadKey: Schema.String, kind: SurfaceKind, requestId: Schema.String }),
   ),

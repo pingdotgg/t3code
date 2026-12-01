@@ -153,6 +153,8 @@ export const ComposerModel = Schema.Struct({
     Schema.Struct({ id: Schema.String, previewUrl: Schema.NullOr(Schema.String) }),
   ),
   dismissedTrigger: Schema.NullOr(Schema.String),
+  /** A trigger the caret moved into, which stays closed until the next edit. */
+  caretClosedTrigger: Schema.NullOr(Schema.String),
   menuIndex: Schema.Number,
   fileQuery: Schema.NullOr(Schema.String),
   fileResults: Schema.Array(ProjectFileEntry),

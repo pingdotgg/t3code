@@ -122,6 +122,8 @@ import {
   replaceRange,
   sendIntentForKey,
   triggerKey,
+  triggerStateAfterCaretMove,
+  triggerStateAfterEdit,
   withCitationComment,
   withoutCitation,
   type ComposerMenuItem,
@@ -878,7 +880,12 @@ function menuStateOf(
   pullRequests: MentionablePullRequests,
   resolve: MFunctionType = mFallback,
 ) {
-  const trigger = activeTrigger(model.draft, model.cursor, model.dismissedTrigger);
+  const trigger = activeTrigger(
+    model.draft,
+    model.cursor,
+    model.dismissedTrigger,
+    model.caretClosedTrigger,
+  );
   const items =
     trigger === null
       ? []
@@ -1597,7 +1604,12 @@ const ComposerDef = Html.component({
       query: ListMentionablePullRequests,
       debounce: "180 millis",
       args: ({ model, props }) => {
-        const trigger = activeTrigger(model.draft, model.cursor, model.dismissedTrigger);
+        const trigger = activeTrigger(
+          model.draft,
+          model.cursor,
+          model.dismissedTrigger,
+          model.caretClosedTrigger,
+        );
         return trigger?.kind === "pull-request" && props.projectId
           ? mentionQueryArgs(
               { environmentId: props.environmentId, projectId: props.projectId },
@@ -1622,8 +1634,20 @@ const editPrompt = ($: ComposerStep, text: string, cursor: number) =>
   writeDraft($, text, cursor, { placeCaret: true }).evolve({
     menuIndex: 0,
     dismissedTrigger: null,
+    caretClosedTrigger: null,
     historyIndex: null,
   });
+
+/** A caret move without an edit, which can close a suggestion menu but never opens one. */
+const moveCaret = ($: ComposerStep, cursor: number) => {
+  if (cursor === $.model.cursor) return $.model;
+  const { commands, fields } = triggerSearches($, $.model.draft, cursor);
+  return $.evolve({
+    cursor,
+    ...fields,
+    ...triggerStateAfterCaretMove($.model.draft, $.model.cursor, cursor, $.model),
+  }).run(...commands);
+};
 
 /** The searches a trigger at the caret needs that have not run for its query yet. */
 const triggerSearches = ($: ComposerStep, text: string, cursor: number | null) => {
@@ -1675,6 +1699,7 @@ const writeDraft = (
     cursor,
     menuIndex: 0,
     dismissedTrigger: null,
+    caretClosedTrigger: null,
     historyIndex: null,
     ...fields,
   }).run(...commands);
@@ -1988,11 +2013,24 @@ const RECONNECT_WARNING_GRACE = "2 seconds";
 const COMPACT_TOGGLE =
   "flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--control-radius) px-2 font-medium text-base text-foreground/80 tabular-nums outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64 sm:text-sm aria-pressed:bg-accent/60 aria-pressed:text-foreground [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:text-muted-foreground";
 
+/** apps/web's model picker opens on the current model, so arrows step from it. */
+const currentModelIndex = ($: ComposerStep) => {
+  const current = modelKey($.props.provider, $.props.model);
+  const { rows } = visibleModelRows($.props.modelOptions, {
+    query: "",
+    provider: pickerTabOf({ ...$.model, pickerProvider: null }, $.props),
+    favorites: $.model.favorites,
+    expandedLegacy: $.model.expandedLegacy,
+    current,
+  });
+  return rows.findIndex((row) => modelKey(row.provider, row.model) === current);
+};
+
 const toggleModelPicker = ($: ComposerStep) =>
   $.evolve({
     panel: $.model.panel === "model" ? "none" : "model",
     modelQuery: "",
-    modelIndex: -1,
+    modelIndex: $.model.panel === "model" ? -1 : currentModelIndex($),
     pickerProvider: null,
     pickerPermissionsOpen: false,
   });
@@ -2174,6 +2212,7 @@ export const ComposerNoDeps = ComposerDef.make({
       uploadError: null,
       snapShotLandings: [],
       dismissedTrigger: null,
+      caretClosedTrigger: null,
       menuIndex: 0,
       fileQuery: null,
       fileResults: [],
@@ -2254,19 +2293,14 @@ export const ComposerNoDeps = ComposerDef.make({
           : {}),
       }),
     ReceivedCatalog: ($, { catalog }) => $.evolve({ catalog }),
-    MovedCaret: ($, { cursor }) => {
-      if (cursor === $.model.cursor) return $.model;
-      const { commands, fields } = triggerSearches($, $.model.draft, cursor);
-      return $.evolve({ cursor, ...fields }).run(...commands);
-    },
+    MovedCaret: ($, { cursor }) => moveCaret($, cursor),
     EditedPrompt: ($, { value, cursor, textChanged }) => {
-      if (!textChanged) {
-        if (cursor === $.model.cursor) return $.model;
-        const { commands, fields } = triggerSearches($, $.model.draft, cursor);
-        return $.evolve({ cursor, ...fields }).run(...commands);
-      }
+      if (!textChanged) return moveCaret($, cursor);
       // Typing in the prompt returns focus from any open panel.
-      return writeDraft($, value, cursor).evolve({ panel: "none" });
+      return writeDraft($, value, cursor).evolve({
+        panel: "none",
+        ...triggerStateAfterEdit(value, cursor, $.model.dismissedTrigger),
+      });
     },
     PressedEditKey: ($, { text, cursor }) => editPrompt($, text, cursor),
     PressedMention: ($, { path }) => $.emit(ComposerEvents.RequestedOpenFile({ path })),
@@ -2299,7 +2333,12 @@ export const ComposerNoDeps = ComposerDef.make({
     RequestedOpenPanel: ($, { panel }) =>
       panel === "runtime" && $.props.runtimeMode === undefined
         ? $.model
-        : $.evolve({ panel, modelQuery: "", modelIndex: -1, pickerProvider: null }),
+        : $.evolve({
+            panel,
+            modelQuery: "",
+            modelIndex: panel === "model" ? currentModelIndex($) : -1,
+            pickerProvider: null,
+          }),
     ChoseFiles: ($, { files }) => uploadFiles($, files),
     DroppedFiles: ($, { files }) =>
       $.evolve({ dragActive: false }).run(
