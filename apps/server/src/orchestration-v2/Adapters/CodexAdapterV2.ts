@@ -8532,20 +8532,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }
             // A bare objective gets echoed back, and "start this goal" gets a
             // create_goal call that Codex rejects because the goal already exists.
-            // A goal still active after its turn failed has nothing paused to reactivate, and Codex
-            // rejects an empty turn for it.
-            const prompt =
-              command.type === "set"
-                ? `This thread's goal is already set. Do not call create_goal. Start working on it now: ${command.objective}`
-                : current?.status === "active"
-                  ? "Continue working on this thread's goal."
-                  : undefined;
             yield* activateGoal(
               turnInput,
               threadId,
-              prompt === undefined
-                ? Effect.succeed([])
-                : toCodexInput({ ...turnInput, message: { ...turnInput.message, text: prompt } }),
+              command.type === "set"
+                ? toCodexInput({
+                    ...turnInput,
+                    message: {
+                      ...turnInput.message,
+                      text: `This thread's goal is already set. Do not call create_goal. Start working on it now: ${command.objective}`,
+                    },
+                  })
+                : Effect.succeed([]),
             );
           },
           (effect, turnInput) =>
@@ -8845,7 +8843,26 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const previousRoot = rootProviderThreads.get(nativeThreadId);
               rootProviderThreads.set(nativeThreadId, threadInput.providerThread);
               goalUpdatesHeld.add(nativeThreadId);
+              // A goal still active when its thread reloads (its process died mid-turn) would start a
+              // turn no run owns. Pause it first so the next turn resumes it, as after a wake.
+              const pauseActiveGoal =
+                threadInput.providerThread.goal?.status === "active"
+                  ? client
+                      .request("thread/goal/set", { threadId: nativeThreadId, status: "paused" })
+                      .pipe(
+                        Effect.tap(({ goal }) =>
+                          Effect.sync(() => {
+                            recordNativeGoal(nativeThreadId, providerGoalFromCodex(goal));
+                            goalsPausedForWake.add(nativeThreadId);
+                          }),
+                        ),
+                        Effect.catch((cause) =>
+                          Effect.logWarning("orchestration-v2.codex-goal-pause-failed", { cause }),
+                        ),
+                      )
+                  : Effect.void;
               const response = yield* ensureInitialized.pipe(
+                Effect.andThen(pauseActiveGoal),
                 Effect.andThen(appThreadId == null ? resume : reportingResume(appThreadId, resume)),
                 withAppServerDeadline("thread/resume"),
                 Effect.flatMap(decodeCodexResumeMetadata),

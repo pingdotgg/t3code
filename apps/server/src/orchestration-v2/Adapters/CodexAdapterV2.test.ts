@@ -14092,52 +14092,48 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
     );
 
-    it.effect("prompts /goal resume for a goal still active after its turn failed", () =>
+    it.effect("pauses a goal still active before Codex reloads its thread", () =>
       Effect.gen(function* () {
-        const transcript = makeCodexReplayTranscript({
-          scenario: "goal-resume-active",
-          entries: [
-            ...sessionStart,
-            ...request(
-              3,
-              "thread/goal/get",
-              { threadId: nativeThreadId },
-              { goal: codexGoal("active", 0) },
-            ),
-            ...withReplayRequestId(
-              codexReplayPreamble({
-                nativeThreadId,
-                nativeTurnId: "goal-turn-resumed",
-                prompt: "/goal resume",
-                sentPrompt: "Continue working on this thread's goal.",
-              }).slice(5),
-              4,
-            ),
-            ...request(
-              5,
-              "thread/goal/set",
-              { threadId: nativeThreadId, status: "active" },
-              { goal: codexGoal("active", 0) },
-            ),
-            notification("goal complete", "thread/goal/updated", {
-              threadId: nativeThreadId,
-              turnId: "goal-turn-resumed",
-              goal: codexGoal("complete", 0),
-            }),
-            notification("turn done", "turn/completed", {
-              threadId: nativeThreadId,
-              turn: makeCodexReplayTurn({ id: "goal-turn-resumed", status: "completed" }),
-            }),
-          ],
-        });
-        const harness = yield* makeCodexReplayHarness(transcript);
-        yield* harness.runtime.startTurn(yield* goalTurnInput(harness, "/goal resume"));
-        yield* harness.firstTerminal;
-
-        assert.deepEqual(
-          harness.terminalEvents().map((event) => event.status),
-          ["completed"],
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "goal-reload-active",
+            entries: [
+              ...sessionStart,
+              ...request(
+                3,
+                "config/read",
+                { cwd: CODEX_TEST_RUNTIME_POLICY.cwd, includeLayers: false },
+                { config: {} },
+              ),
+              ...request(
+                4,
+                "thread/goal/set",
+                { threadId: nativeThreadId, status: "paused" },
+                { goal: codexGoal("paused", 0) },
+              ),
+              ...request(
+                5,
+                "thread/resume",
+                {
+                  threadId: nativeThreadId,
+                  excludeTurns: true,
+                  cwd: CODEX_TEST_RUNTIME_POLICY.cwd,
+                  model: CODEX_TEST_MODEL_SELECTION.model,
+                  config: CodexAdapterV2.CODEX_THREAD_CONFIG,
+                },
+                { thread: { id: nativeThreadId, updatedAt: 1782622450, turns: [] } },
+              ),
+            ],
+          }),
         );
+        yield* harness.runtime.resumeThread({
+          providerThread: {
+            ...harness.providerThread,
+            goal: { objective, status: "active" },
+          },
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        });
       }).pipe(
         Effect.scoped,
         Effect.provide(
