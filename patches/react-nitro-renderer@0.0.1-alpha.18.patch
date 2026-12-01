@@ -375,10 +375,36 @@ index 017556a..9b7163e 100644
      needsTextUpdate = false
    }
 diff --git a/Sources/ReactNitroRenderer/Components/Image/CustomImageView.swift b/Sources/ReactNitroRenderer/Components/Image/CustomImageView.swift
-index b2635ed..eab5d38 100644
+index 31757fd..a117407 100644
 --- a/Sources/ReactNitroRenderer/Components/Image/CustomImageView.swift
 +++ b/Sources/ReactNitroRenderer/Components/Image/CustomImageView.swift
-@@ -85,7 +85,7 @@ final class CustomImageView: UIImageView, ShadowContentHost {
+@@ -7,7 +7,16 @@ final class CustomImageView: UIImageView, ShadowContentHost {
+   // The image as loaded. A tint shows it as a template image instead.
+   private var source: UIImage?
+   var tint: UIColor? {
+-    didSet { showImage() }
++    didSet {
++      guard tint != oldValue else { return }
++      if (tint == nil) != (oldValue == nil) {
++        showImage()
++      } else if let shadowChain {
++        shadowChain.imageView.tintColor = tint
++      } else {
++        super.tintColor = tint
++      }
++    }
+   }
+ 
+   // UIKit reads this getter to draw, so it returns the image as shown.
+@@ -17,6 +26,7 @@ final class CustomImageView: UIImageView, ShadowContentHost {
+       return super.image
+     }
+     set {
++      guard source !== newValue else { return }
+       source = newValue
+       showImage()
+     }
+@@ -102,7 +112,7 @@ final class CustomImageView: UIImageView, ShadowContentHost {
  
    override func layoutSubviews() {
      super.layoutSubviews()
@@ -387,7 +413,7 @@ index b2635ed..eab5d38 100644
      attachedSize = bounds.size
      do {
        try delegate?.layoutSizeDidChange()
-@@ -97,7 +97,10 @@ final class CustomImageView: UIImageView, ShadowContentHost {
+@@ -114,7 +124,10 @@ final class CustomImageView: UIImageView, ShadowContentHost {
    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
      super.traitCollectionDidChange(previousTraitCollection)
      if traitCollection.displayScale != previousTraitCollection?.displayScale { updateShadowRasterizationScale() }
@@ -599,10 +625,31 @@ index e3df4ec..892a0e8 100644
          guard isCurrent() else { return }
          UIErrorHandler.report(error)
 diff --git a/Sources/ReactNitroRenderer/Components/Image/HybridImageView.swift b/Sources/ReactNitroRenderer/Components/Image/HybridImageView.swift
-index 3ee8efc..e996745 100644
+index e793244..c4d45be 100644
 --- a/Sources/ReactNitroRenderer/Components/Image/HybridImageView.swift
 +++ b/Sources/ReactNitroRenderer/Components/Image/HybridImageView.swift
-@@ -78,24 +78,39 @@ final class HybridImageView: HybridImageViewSpec, ViewLifecycleDelegate {
+@@ -30,14 +30,20 @@ final class HybridImageView: HybridImageViewSpec, ViewLifecycleDelegate {
+     try imageView.setDropShadows(shadows)
+   }
+ 
++  private var tintRgba: UInt32?
++
+   func setTintColor(color: Double?) throws {
+     guard let color else {
++      guard tintRgba != nil else { return }
++      tintRgba = nil
+       imageView.tint = nil
+       return
+     }
+     guard let rgba = UInt32(exactly: color) else {
+       throw RuntimeError("Invalid tint color \(color): expected an integer between 0 and 0xffffffff in 0xRRGGBBAA format.")
+     }
++    guard tintRgba != rgba else { return }
++    tintRgba = rgba
+     imageView.tint = UIColor(rgba: rgba)
+   }
+ 
+@@ -89,24 +95,39 @@ final class HybridImageView: HybridImageViewSpec, ViewLifecycleDelegate {
    }
  
    private func updateImage() throws {
@@ -665,7 +712,7 @@ index ac64704..55d4c5f 100644
    let height: CGFloat
    let contain: Bool
 diff --git a/Sources/ReactNitroRenderer/Components/List/NativeListCell.swift b/Sources/ReactNitroRenderer/Components/List/NativeListCell.swift
-index a7f4140..62f0622 100644
+index 7a200d3..6d091ee 100644
 --- a/Sources/ReactNitroRenderer/Components/List/NativeListCell.swift
 +++ b/Sources/ReactNitroRenderer/Components/List/NativeListCell.swift
 @@ -6,6 +6,9 @@ final class NativeListCell: UICollectionViewCell {
@@ -692,7 +739,7 @@ index a7f4140..62f0622 100644
      var size = container.view.bounds.size
      if let width {
 @@ -37,7 +46,9 @@ final class NativeListCell: UICollectionViewCell {
-       NLSetHeight(node, .nan)
+       NLSetHeight(node, .nan, NLPoint)
      }
      let frame = CGRect(origin: .zero, size: size)
 -    container.view.frame = frame
@@ -713,16 +760,16 @@ index a7f4140..62f0622 100644
    }
  
 diff --git a/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift b/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift
-index 037ae35..a2765b6 100644
+index a48e0c6..27db2d4 100644
 --- a/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift
-@@ -1,14 +1,62 @@
+@@ -1,9 +1,56 @@
  internal import Dispatch
  internal import NitroModules
 +internal import QuartzCore
  internal import UIKit
  
--final class NativeListCollectionView: UICollectionView {
+-final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate {
 -  private let flowLayout: UICollectionViewFlowLayout
 +/// A List that can pin to its end like a chat, set from native modules that wrap it.
 +public protocol EndAnchoredList: AnyObject {
@@ -773,7 +820,9 @@ index 037ae35..a2765b6 100644
 +final class NativeListCollectionView: UICollectionView, UICollectionViewDelegateFlowLayout, EndAnchoredList {
 +  private let flowLayout: NativeListFlowLayout
    private var diffableDataSource: UICollectionViewDiffableDataSource<Int, String>!
-   private var snapshot: NativeListSnapshot?
+   private var anchorId: String?
+   private var anchorAlignment: CGFloat = 0
+@@ -11,6 +58,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    // UIKit can request outgoing identifiers until an animated snapshot finishes.
    private var itemsById: [String: ListItemDescriptor] = [:]
    private var indices: [String: Int] = [:]
@@ -781,7 +830,7 @@ index 037ae35..a2765b6 100644
    private var renderableIds: Set<String> = []
    private var registeredTypes: Set<String> = []
    private var nextCellId = 0.0
-@@ -17,21 +65,36 @@ final class NativeListCollectionView: UICollectionView {
+@@ -19,22 +67,36 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    private var applyGeneration = 0
    private weak var bindingCell: NativeListCell?
    private var hasScheduledLayoutInvalidation = false
@@ -795,9 +844,10 @@ index 037ae35..a2765b6 100644
      layout.minimumInteritemSpacing = 0
      flowLayout = layout
      super.init(frame: .zero, collectionViewLayout: layout)
-+    delegate = self
-     backgroundColor = .clear
+-    backgroundColor = .clear
 -    contentInsetAdjustmentBehavior = .never
+     delegate = self
++    backgroundColor = .clear
 +    // UIKit insets the list for the navigation bar, toolbars and home indicator, so its scroll edge
 +    // effects and title transitions behave natively. Only the scrolling axis is adjusted.
 +    contentInsetAdjustmentBehavior = .automatic
@@ -820,7 +870,17 @@ index 037ae35..a2765b6 100644
    required init?(coder: NSCoder) {
      fatalError("init(coder:) has not been implemented")
    }
-@@ -76,6 +139,12 @@ final class NativeListCollectionView: UICollectionView {
+@@ -65,8 +127,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+   // A cell can resize after its snapshot has finished applying. If it precedes the anchor,
+   // the anchor's frame can move without another snapshot. Read the frame after UIKit lays out
+   // the cells so the anchor stays aligned through those later size changes.
+-  override func layoutSubviews() {
+-    super.layoutSubviews()
++  private func alignAnchorItemIfNeeded() {
+     guard let anchorId, bounds.width > 0, bounds.height > 0,
+           let indexPath = diffableDataSource.indexPath(for: anchorId),
+           let attributes = flowLayout.layoutAttributesForItem(at: indexPath) else { return }
+@@ -134,6 +195,12 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    }
  
    func apply(_ update: NativeListUpdate, crossAxisChanged: Bool) {
@@ -833,7 +893,7 @@ index 037ae35..a2765b6 100644
      applyGeneration += 1
      let generation = applyGeneration
      var nativeSnapshot = NSDiffableDataSourceSnapshot<Int, String>()
-@@ -115,15 +184,244 @@ final class NativeListCollectionView: UICollectionView {
+@@ -173,15 +240,247 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        cellRenderer = nil
        onApplied = nil
        renderableIds.removeAll()
@@ -926,6 +986,9 @@ index 037ae35..a2765b6 100644
 +      }
 +    }
 +    super.layoutSubviews()
++    if anchorId != nil {
++      alignAnchorItemIfNeeded()
++    }
 +    let heightChanged = contentSize.height != heightBefore
 +    if heightChanged, let held, anchorsToEnd, !pinnedToEnd, !isTracking, !isDecelerating {
 +      if keepStill(held) {
@@ -1078,7 +1141,7 @@ index 037ae35..a2765b6 100644
    }
  
    func updateContentLayout(crossAxisChanged: Bool) {
-@@ -141,13 +439,32 @@ final class NativeListCollectionView: UICollectionView {
+@@ -199,13 +498,32 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      guard bindingCell !== cell else { return }
      let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
      guard mainAxisChanged else { return }
@@ -1112,7 +1175,7 @@ index 037ae35..a2765b6 100644
      }
    }
  
-@@ -157,9 +474,13 @@ final class NativeListCollectionView: UICollectionView {
+@@ -215,9 +533,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        itemsById = snapshot.itemsById
        indices = snapshot.indices
        renderableIds = Set(snapshot.indices.keys)
@@ -1126,7 +1189,7 @@ index 037ae35..a2765b6 100644
      }
      let completion = onApplied
      onApplied = nil
-@@ -197,14 +518,55 @@ final class NativeListCollectionView: UICollectionView {
+@@ -255,14 +577,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      } else {
        width = width ?? Double(crossAxisSize)
      }
@@ -1191,10 +1254,10 @@ index 037ae35..a2765b6 100644
    }
  }
 diff --git a/Sources/ReactNitroRenderer/Components/View.swift b/Sources/ReactNitroRenderer/Components/View.swift
-index 3395e86..2814fda 100644
+index 0485d81..96b0b48 100644
 --- a/Sources/ReactNitroRenderer/Components/View.swift
 +++ b/Sources/ReactNitroRenderer/Components/View.swift
-@@ -206,9 +206,14 @@ public extension View {
+@@ -236,9 +236,14 @@ public extension View {
    }
  
    func setFrame(frame: Frame) throws {
@@ -1359,7 +1422,7 @@ index af2fa86..c9124b0 100644
 -  view.afterUpdate();
  });
 diff --git a/src/components/List/List.tsx b/src/components/List/List.tsx
-index 1f1c542..f09977b 100644
+index 57ebe23..e9f5b89 100644
 --- a/src/components/List/List.tsx
 +++ b/src/components/List/List.tsx
 @@ -1,4 +1,4 @@
@@ -1407,7 +1470,7 @@ index 1f1c542..f09977b 100644
  }
  
  /** Renderers for {@linkcode List}. Component state belongs to the recycled cell. */
-@@ -66,14 +88,22 @@ function renderItem<Types, Type extends keyof Types & string>(
+@@ -74,14 +96,22 @@ function renderItem<Types, Type extends keyof Types & string>(
    return render({ item: item, index: index })
  }
  
@@ -1435,7 +1498,7 @@ index 1f1c542..f09977b 100644
  /** A recycling native list driven by stable, typed data-source snapshots. */
  export function List<Types>(props: ListProps<Types>) {
    const estimate = props.estimatedItemSize
-@@ -140,24 +170,21 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -149,25 +179,22 @@ function ListInstance<Types>(props: ListProps<Types>) {
          if (entry === undefined) {
            throw new Error(`Native List requested an item outside its snapshot: ${itemId}`)
          }
@@ -1445,6 +1508,7 @@ index 1f1c542..f09977b 100644
 +          return
 +        }
 +        const targetContainer: ReactRoot = existing?.container ?? { rootView: content }
+         const start = __DEV__ ? performance.now() : 0
          renderer.flushSync(() => {
 -          const existing = slots.get(cellId)
            if (existing === undefined) {
@@ -1467,10 +1531,10 @@ index 1f1c542..f09977b 100644
 -          setRevision((revision) => revision + 1)
 -        })
 +        }, targetContainer)
-       }, () => {
-         if (connected === false) {
-           return
-@@ -172,12 +199,16 @@ function ListInstance<Types>(props: ListProps<Types>) {
+         if (__DEV__ && warnedTypes !== undefined) {
+           const elapsed = performance.now() - start
+           const type = entry.item.type
+@@ -195,12 +222,16 @@ function ListInstance<Types>(props: ListProps<Types>) {
              entries.delete(id)
            }
          }
@@ -1489,7 +1553,7 @@ index 1f1c542..f09977b 100644
          applying = false
          const next = pending
          pending = undefined
-@@ -202,14 +233,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -225,14 +256,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
  
    const portals = []
    for (const slot of slots.values()) {
@@ -1506,14 +1570,14 @@ index 1f1c542..f09977b 100644
  
    return (
 diff --git a/src/index.ts b/src/index.ts
-index eb394a4..9038e22 100644
+index b9cfcfe..6ebac54 100644
 --- a/src/index.ts
 +++ b/src/index.ts
-@@ -28,6 +28,7 @@ export {
+@@ -29,6 +29,7 @@ export {
    type ListItem,
  } from './components/List/ListDataSource'
  export * from './getViewLayoutNode'
 +export { RootLayoutContext } from './contexts/RootLayoutContext'
  export * from './renderRoot'
+ export { useKeyboardInset } from './hooks/useKeyboardInset'
  export { useSafeAreaInsets } from './hooks/useSafeAreaInsets'
- export { useColorScheme } from './hooks/useColorScheme'

@@ -20,10 +20,7 @@ export function GroupedSection(props: {
           {props.title}
         </Text>
       )}
-      <View
-        style={{ background: theme.groupedCard, cornerRadius: 24 }}
-        layout={{ overflow: "hidden" }}
-      >
+      <View style={{ background: theme.groupedCard, cornerRadius: 24 }}>
         {rows.map((row, index) => (
           // Children.toArray gives each row a stable key.
           <Fragment key={isValidElement(row) ? row.key : null}>

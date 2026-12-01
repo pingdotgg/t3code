@@ -110,7 +110,11 @@ function faviconStoreFor(target: FaviconTarget): FaviconStore {
 }
 
 const imageLayoutBySize = new Map<number, { readonly width: number; readonly height: number }>();
-const imageStyleBySize = new Map<number, { readonly cornerRadius: number }>();
+const imageStyleByKey = new Map<
+  string,
+  { readonly cornerRadius: number; readonly opacity?: number }
+>();
+const opacityStyleByValue = new Map<number, { readonly opacity: number }>();
 const glyphLayoutBySize = new Map<
   number,
   {
@@ -121,16 +125,20 @@ const glyphLayoutBySize = new Map<
   }
 >();
 
-function sizeMetrics(size: number) {
+function sizeMetrics(size: number, opacity?: number) {
   let imageLayout = imageLayoutBySize.get(size);
   if (imageLayout === undefined) {
     imageLayout = { width: size, height: size };
     imageLayoutBySize.set(size, imageLayout);
   }
-  let imageStyle = imageStyleBySize.get(size);
+  const styleKey = opacity === undefined || opacity === 1 ? `${size}` : `${size}@${opacity}`;
+  let imageStyle = imageStyleByKey.get(styleKey);
   if (imageStyle === undefined) {
-    imageStyle = { cornerRadius: size * 0.16 };
-    imageStyleBySize.set(size, imageStyle);
+    imageStyle =
+      opacity === undefined || opacity === 1
+        ? { cornerRadius: size * 0.16 }
+        : { cornerRadius: size * 0.16, opacity };
+    imageStyleByKey.set(styleKey, imageStyle);
   }
   let glyphLayout = glyphLayoutBySize.get(size);
   if (glyphLayout === undefined) {
@@ -138,6 +146,26 @@ function sizeMetrics(size: number) {
     glyphLayoutBySize.set(size, glyphLayout);
   }
   return { imageLayout, imageStyle, glyphLayout };
+}
+
+function leafOpacityStyle(opacity?: number) {
+  if (opacity === undefined || opacity === 1) return undefined;
+  let style = opacityStyleByValue.get(opacity);
+  if (style === undefined) {
+    style = { opacity };
+    opacityStyleByValue.set(opacity, style);
+  }
+  return style;
+}
+
+function scaleHexAlpha(color: string, opacity?: number): string {
+  if (opacity === undefined || opacity === 1 || color.length !== 9 || !color.startsWith("#")) {
+    return color;
+  }
+  const baseAlpha = Number.parseInt(color.slice(7, 9), 16);
+  if (Number.isNaN(baseAlpha)) return color;
+  const scaled = Math.max(0, Math.min(255, Math.round(baseAlpha * opacity)));
+  return `${color.slice(0, 7)}${scaled.toString(16).padStart(2, "0")}`;
 }
 
 /**
@@ -151,6 +179,7 @@ function ProjectFaviconView(props: {
   readonly faviconPath?: string | null;
   readonly projectIcon?: ProjectIcon | null;
   readonly size: number;
+  readonly opacity?: number;
 }) {
   const scheme = useTheme().appearance;
   const icon = props.projectIcon ?? null;
@@ -164,10 +193,16 @@ function ProjectFaviconView(props: {
           scheme,
         });
   const loader = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-  const { imageLayout, imageStyle, glyphLayout } = sizeMetrics(props.size);
+  const { imageLayout, imageStyle, glyphLayout } = sizeMetrics(props.size, props.opacity);
   if (loader === null) {
     return (
-      <ProjectGlyph title={props.projectTitle} icon={icon} size={props.size} layout={glyphLayout} />
+      <ProjectGlyph
+        title={props.projectTitle}
+        icon={icon}
+        size={props.size}
+        layout={glyphLayout}
+        opacity={props.opacity}
+      />
     );
   }
   return <Image image={loader} resizeMode="contain" layout={imageLayout} style={imageStyle} />;
@@ -180,11 +215,12 @@ const monogramStyleCache = new Map<
   { readonly background: string; readonly cornerRadius: number }
 >();
 
-function monogramStyle(background: string, size: number) {
-  const key = `${background}:${size}`;
+function monogramStyle(background: string, size: number, opacity?: number) {
+  const effectiveBackground = scaleHexAlpha(background, opacity);
+  const key = `${effectiveBackground}:${size}`;
   let style = monogramStyleCache.get(key);
   if (style === undefined) {
-    style = { background, cornerRadius: size * 0.25 };
+    style = { background: effectiveBackground, cornerRadius: size * 0.25 };
     monogramStyleCache.set(key, style);
   }
   return style;
@@ -194,6 +230,7 @@ function ProjectGlyph(props: {
   readonly title: string;
   readonly icon: ProjectIcon | null;
   readonly size: number;
+  readonly opacity?: number;
   readonly layout: {
     readonly width: number;
     readonly height: number;
@@ -201,7 +238,8 @@ function ProjectGlyph(props: {
     readonly alignItems: "center";
   };
 }) {
-  const { icon, size, layout } = props;
+  const { icon, size, layout, opacity } = props;
+  const textOpacityStyle = leafOpacityStyle(opacity);
   const colors = projectChipColors(
     props.title,
     icon !== null && "color" in icon ? icon.color : undefined,
@@ -209,18 +247,24 @@ function ProjectGlyph(props: {
   if (icon?.kind === "emoji") {
     return (
       <View layout={layout}>
-        <Text fontSize={size * 0.8}>{icon.emoji}</Text>
+        <Text
+          fontSize={size * 0.8}
+          {...(textOpacityStyle === undefined ? {} : { style: textOpacityStyle })}
+        >
+          {icon.emoji}
+        </Text>
       </View>
     );
   }
   const text = icon?.kind === "monogram" ? icon.text : projectMonogram(props.title);
   return (
-    <View layout={layout} style={monogramStyle(colors.background, size)}>
+    <View layout={layout} style={monogramStyle(colors.background, size, opacity)}>
       <Text
         fontSize={size * ([...text].length === 1 ? 0.6 : 0.515625)}
         fontWeight="bold"
         color={colors.foreground}
         numberOfLines={1}
+        {...(textOpacityStyle === undefined ? {} : { style: textOpacityStyle })}
       >
         {text}
       </Text>

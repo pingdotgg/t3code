@@ -136,7 +136,8 @@ const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const DIVIDER_LAYOUT = { height: 1, marginLeft: 20 } as const;
 const OPACITY_FULL_STYLE = { opacity: 1 } as const;
 const OPACITY_DIM_STYLE = { opacity: 0.55 } as const;
-const OPACITY_SLIM_ICON_STYLE = { opacity: 0.4 } as const;
+const RECEDE_OPACITY = 0.55;
+const SLIM_ICON_OPACITY = 0.4;
 
 const themeRowStylesCache = new WeakMap<
   Theme,
@@ -279,13 +280,14 @@ function Duration(props: {
   readonly environmentId: EnvironmentId;
   readonly startedAt: string | null;
   readonly color: string;
+  readonly style?: { readonly opacity: number };
 }) {
   const m = useMessages();
   const startedAtMs = Date.parse(props.startedAt ?? "");
   const nowMs = useSecondClock(Number.isFinite(startedAtMs));
   if (!Number.isFinite(startedAtMs)) return null;
   return (
-    <Text fontSize={13} fontWeight="bold" color={props.color}>
+    <Text fontSize={13} fontWeight="bold" color={props.color} style={props.style}>
       {formatWorkingDurationLabel(toServerClock(props.environmentId, nowMs) - startedAtMs, m)}
     </Text>
   );
@@ -296,6 +298,7 @@ function SearchMatchExcerpt(props: {
   readonly match: EnvironmentThreadSearchMatch;
   readonly query: string;
   readonly fontSize: number;
+  readonly style?: { readonly opacity: number };
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -312,6 +315,7 @@ function SearchMatchExcerpt(props: {
         color={isUser ? theme.secondary : theme.online}
         numberOfLines={1}
         layout={{ flexShrink: 0 }}
+        style={props.style}
       >
         {isUser
           ? m(msg("You:", { $context: "label before a search snippet the user wrote" }))
@@ -325,6 +329,7 @@ function SearchMatchExcerpt(props: {
           color={part.highlighted ? theme.foreground : theme.muted}
           numberOfLines={1}
           layout={{ flexShrink: part.highlighted ? 0 : 1 }}
+          style={props.style}
         >
           {part.text}
         </Text>
@@ -596,54 +601,71 @@ function ThreadListRowView(props: ThreadRowData) {
   };
 
   const projectTitle = project?.title ?? "";
+  const recedeOpacity = recede ? RECEDE_OPACITY : 1;
+  const recedeStyle = recede ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
   const body =
     variant === "card" ? (
       <View layout={CARD_CONTAINER_LAYOUT}>
-        <View style={recede ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}>
-          <View layout={TOP_ROW_LAYOUT}>
-            {project === null ? null : (
-              <View layout={PROJECT_ICON_WRAP_LAYOUT}>
-                <ProjectFavicon
-                  environmentId={thread.environmentId}
-                  projectTitle={projectTitle}
-                  workspaceRoot={project.workspaceRoot}
-                  faviconPath={project.faviconPath}
-                  projectIcon={project.projectIcon}
-                  size={PROJECT_ICON_SIZE}
-                />
-              </View>
-            )}
-            <View
-              layout={FLEX_ONE_LAYOUT}
-              style={regenerating ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
-            >
-              <Text
-                fontSize={16}
-                lineHeight={TITLE_LINE_HEIGHT}
-                fontWeight={recede ? "regular" : "medium"}
-                color={theme.foreground}
-                numberOfLines={2}
-              >
-                {thread.title}
-              </Text>
+        <View layout={TOP_ROW_LAYOUT}>
+          {project === null ? null : (
+            <View layout={PROJECT_ICON_WRAP_LAYOUT}>
+              <ProjectFavicon
+                environmentId={thread.environmentId}
+                projectTitle={projectTitle}
+                workspaceRoot={project.workspaceRoot}
+                faviconPath={project.faviconPath}
+                projectIcon={project.projectIcon}
+                size={PROJECT_ICON_SIZE}
+                opacity={recedeOpacity}
+              />
             </View>
-            <View layout={STATUS_CLUSTER_LAYOUT}>
-              {item.hasQueuedMessages ? (
-                <Icon name="tray.and.arrow.up" size={12} color={theme.muted} />
-              ) : null}
-              {item.item.pinned ? <Icon name="pin" size={11} color={theme.muted} /> : null}
-              <Pressable
-                isUserInteractionEnabled={showsWoke}
-                onPress={() => {
-                  if (showsWoke) Actions.acknowledgeWoke(thread, item.item.wokeAt ?? "");
-                }}
-                layout={ROW_CENTER_LAYOUT}
-              >
-                <Icon
-                  name={
-                    showsWoke ? "bell.badge" : statusEntry === undefined ? "" : statusEntry.icon
-                  }
-                  size={showsWoke || statusEntry !== undefined ? 13 : 0}
+          )}
+          <Text
+            fontSize={16}
+            lineHeight={TITLE_LINE_HEIGHT}
+            fontWeight={recede ? "regular" : "medium"}
+            color={theme.foreground}
+            numberOfLines={2}
+            layout={FLEX_ONE_LAYOUT}
+            style={recede || regenerating ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
+          >
+            {thread.title}
+          </Text>
+          <View layout={STATUS_CLUSTER_LAYOUT}>
+            {item.hasQueuedMessages ? (
+              <Icon
+                name="tray.and.arrow.up"
+                size={12}
+                color={theme.muted}
+                opacity={recedeOpacity}
+              />
+            ) : null}
+            {item.item.pinned ? (
+              <Icon name="pin" size={11} color={theme.muted} opacity={recedeOpacity} />
+            ) : null}
+            <Pressable
+              isUserInteractionEnabled={showsWoke}
+              onPress={() => {
+                if (showsWoke) Actions.acknowledgeWoke(thread, item.item.wokeAt ?? "");
+              }}
+              layout={ROW_CENTER_LAYOUT}
+            >
+              <Icon
+                name={showsWoke ? "bell.badge" : statusEntry === undefined ? "" : statusEntry.icon}
+                size={showsWoke || statusEntry !== undefined ? 13 : 0}
+                color={
+                  showsWoke
+                    ? theme.warningForeground
+                    : statusEntry === undefined
+                      ? theme.tertiary
+                      : statusEntry.color(theme)
+                }
+                opacity={recedeOpacity}
+              />
+              {showsWoke || statusEntry === undefined || statusEntry.label !== null ? (
+                <Text
+                  fontSize={13}
+                  fontWeight={showsWoke || statusEntry !== undefined ? "bold" : "regular"}
                   color={
                     showsWoke
                       ? theme.warningForeground
@@ -651,179 +673,175 @@ function ThreadListRowView(props: ThreadRowData) {
                         ? theme.tertiary
                         : statusEntry.color(theme)
                   }
-                />
-                {showsWoke || statusEntry === undefined || statusEntry.label !== null ? (
-                  <Text
-                    fontSize={13}
-                    fontWeight={showsWoke || statusEntry !== undefined ? "bold" : "regular"}
-                    color={
-                      showsWoke
-                        ? theme.warningForeground
-                        : statusEntry === undefined
-                          ? theme.tertiary
-                          : statusEntry.color(theme)
+                  layout={showsWoke || statusEntry !== undefined ? MARGIN_LEFT_4_LAYOUT : undefined}
+                  style={recedeStyle}
+                >
+                  {showsWoke
+                    ? m(msg("Woke", { $context: "thread came back from snooze" }))
+                    : statusEntry === undefined
+                      ? item.timeLabel
+                      : m(statusEntry.label!)}
+                </Text>
+              ) : null}
+              {!showsWoke && (status === "working" || status === "waiting") ? (
+                <View layout={MARGIN_LEFT_4_LAYOUT}>
+                  <Duration
+                    environmentId={thread.environmentId}
+                    startedAt={
+                      status === "working"
+                        ? resolveThreadWorkingStartedAt(thread)
+                        : (thread.latestRun?.completedAt ?? null)
                     }
-                    layout={
-                      showsWoke || statusEntry !== undefined ? MARGIN_LEFT_4_LAYOUT : undefined
-                    }
-                  >
-                    {showsWoke
-                      ? m(msg("Woke", { $context: "thread came back from snooze" }))
-                      : statusEntry === undefined
-                        ? item.timeLabel
-                        : m(statusEntry.label!)}
-                  </Text>
-                ) : null}
-                {!showsWoke && (status === "working" || status === "waiting") ? (
-                  <View layout={MARGIN_LEFT_4_LAYOUT}>
-                    <Duration
-                      environmentId={thread.environmentId}
-                      startedAt={
-                        status === "working"
-                          ? resolveThreadWorkingStartedAt(thread)
-                          : (thread.latestRun?.completedAt ?? null)
-                      }
-                      color={statusEntry!.color(theme)}
-                    />
-                  </View>
-                ) : null}
-              </Pressable>
-            </View>
+                    color={statusEntry!.color(theme)}
+                    style={recedeStyle}
+                  />
+                </View>
+              ) : null}
+            </Pressable>
           </View>
-          {context.searchMatch === undefined ? null : (
-            <View layout={project === null ? SEARCH_FLUSH_LAYOUT : SEARCH_INSET_LAYOUT}>
-              <SearchMatchExcerpt
-                match={context.searchMatch}
-                query={context.searchQuery}
-                fontSize={13}
-              />
-            </View>
-          )}
-          <View layout={project === null ? SUB_ROW_FLUSH_LAYOUT : SUB_ROW_INSET_LAYOUT}>
-            {(rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError ? (
+        </View>
+        {context.searchMatch === undefined ? null : (
+          <View layout={project === null ? SEARCH_FLUSH_LAYOUT : SEARCH_INSET_LAYOUT}>
+            <SearchMatchExcerpt
+              match={context.searchMatch}
+              query={context.searchQuery}
+              fontSize={13}
+              style={recedeStyle}
+            />
+          </View>
+        )}
+        <View layout={project === null ? SUB_ROW_FLUSH_LAYOUT : SUB_ROW_INSET_LAYOUT}>
+          {(rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError ? (
+            <Text
+              fontSize={13}
+              color={status === "limited" ? theme.warningForeground : theme.danger}
+              numberOfLines={1}
+              layout={FLEX_ONE_LAYOUT}
+              style={recedeStyle}
+            >
+              {thread.runtime.lastError}
+            </Text>
+          ) : context.environmentLabel !== null ? (
+            <View layout={ENV_ROW_LAYOUT}>
+              {context.machine === undefined ? null : (
+                <Icon
+                  name={ENVIRONMENT_MACHINE_SYMBOLS[context.machine]}
+                  size={13}
+                  color={theme.tertiary}
+                  opacity={recedeOpacity}
+                />
+              )}
               <Text
                 fontSize={13}
-                color={status === "limited" ? theme.warningForeground : theme.danger}
+                color={theme.tertiary}
                 numberOfLines={1}
-                layout={FLEX_ONE_LAYOUT}
+                layout={FLEX_SHRINK_ONE_LAYOUT}
+                style={recedeStyle}
               >
-                {thread.runtime.lastError}
+                {context.environmentLabel}
               </Text>
-            ) : context.environmentLabel !== null ? (
-              <View layout={ENV_ROW_LAYOUT}>
-                {context.machine === undefined ? null : (
-                  <Icon
-                    name={ENVIRONMENT_MACHINE_SYMBOLS[context.machine]}
-                    size={13}
-                    color={theme.tertiary}
-                  />
-                )}
+            </View>
+          ) : (
+            <View layout={FLEX_ONE_LAYOUT} />
+          )}
+          <Pressable
+            isUserInteractionEnabled={pr !== null}
+            onPress={() => {
+              if (pr === null) return;
+              if (pr.opensList) {
+                navigation.push("ThreadPullRequests", {
+                  environmentId: thread.environmentId,
+                  threadId: thread.id,
+                });
+              } else {
+                navigation.push("PullRequest", {
+                  environmentId: thread.environmentId,
+                  projectId: thread.projectId,
+                  host: pr.host,
+                  repository: pr.repository,
+                  number: pr.number,
+                  title: pr.title,
+                });
+              }
+            }}
+            layout={pr === null ? COLLAPSED_LAYOUT : PR_PRESSABLE_LAYOUT}
+          >
+            <Icon
+              name={pr === null ? "" : pr.icon}
+              size={pr === null ? 0 : 12}
+              color={pr === null ? theme.muted : prColor(theme, pr)}
+              opacity={recedeOpacity}
+            />
+            <Text
+              fontSize={13}
+              color={pr === null ? theme.muted : prColor(theme, pr)}
+              style={recedeStyle}
+            >
+              {pr === null ? "" : pr.label}
+            </Text>
+          </Pressable>
+          {providerInstance === null ? null : (
+            <View layout={PROVIDER_CLUSTER_LAYOUT}>
+              {resolveThreadListV2ProviderDrivers(thread, context.providers)
+                .slice(0, -1)
+                .map((driver, index) => (
+                  <View
+                    // Provider history can repeat a driver; recycle slots in place by position.
+                    // oxlint-disable-next-line react/no-array-index-key
+                    key={index}
+                    layout={HISTORY_ICON_LAYOUT}
+                  >
+                    <ProviderIcon driver={driver} size={12} opacity={0.3 * recedeOpacity} />
+                  </View>
+                ))}
+              <ProviderInstanceIcon
+                driver={providerInstance.driverKind}
+                size={14}
+                iconUrl={providerIconUrl}
+                displayName={providerInstance.displayName}
+                accentColor={providerInstance.accentColor}
+                showBadge={providerInstance.showBadge}
+                opacity={recedeOpacity}
+              />
+              {providerNameLabel === null ? null : (
                 <Text
-                  fontSize={13}
+                  fontSize={12}
                   color={theme.tertiary}
                   numberOfLines={1}
-                  layout={FLEX_SHRINK_ONE_LAYOUT}
+                  ellipsizeMode="tail"
+                  layout={PROVIDER_NAME_LAYOUT}
+                  style={recedeStyle}
                 >
-                  {context.environmentLabel}
+                  {providerNameLabel}
                 </Text>
-              </View>
-            ) : (
-              <View layout={FLEX_ONE_LAYOUT} />
-            )}
-            <Pressable
-              isUserInteractionEnabled={pr !== null}
-              onPress={() => {
-                if (pr === null) return;
-                if (pr.opensList) {
-                  navigation.push("ThreadPullRequests", {
-                    environmentId: thread.environmentId,
-                    threadId: thread.id,
-                  });
-                } else {
-                  navigation.push("PullRequest", {
-                    environmentId: thread.environmentId,
-                    projectId: thread.projectId,
-                    host: pr.host,
-                    repository: pr.repository,
-                    number: pr.number,
-                    title: pr.title,
-                  });
-                }
-              }}
-              layout={pr === null ? COLLAPSED_LAYOUT : PR_PRESSABLE_LAYOUT}
-            >
-              <Icon
-                name={pr === null ? "" : pr.icon}
-                size={pr === null ? 0 : 12}
-                color={pr === null ? theme.muted : prColor(theme, pr)}
-              />
-              <Text fontSize={13} color={pr === null ? theme.muted : prColor(theme, pr)}>
-                {pr === null ? "" : pr.label}
-              </Text>
-            </Pressable>
-            {providerInstance === null ? null : (
-              <View layout={PROVIDER_CLUSTER_LAYOUT}>
-                {resolveThreadListV2ProviderDrivers(thread, context.providers)
-                  .slice(0, -1)
-                  .map((driver, index) => (
-                    <View
-                      // Provider history can repeat a driver; recycle slots in place by position.
-                      // oxlint-disable-next-line react/no-array-index-key
-                      key={index}
-                      layout={HISTORY_ICON_LAYOUT}
-                    >
-                      <ProviderIcon driver={driver} size={12} opacity={0.3} />
-                    </View>
-                  ))}
-                <ProviderInstanceIcon
-                  driver={providerInstance.driverKind}
-                  size={14}
-                  iconUrl={providerIconUrl}
-                  displayName={providerInstance.displayName}
-                  accentColor={providerInstance.accentColor}
-                  showBadge={providerInstance.showBadge}
-                />
-                {providerNameLabel === null ? null : (
-                  <Text
-                    fontSize={12}
-                    color={theme.tertiary}
-                    numberOfLines={1}
-                    ellipsizeMode="tail"
-                    layout={PROVIDER_NAME_LAYOUT}
-                  >
-                    {providerNameLabel}
-                  </Text>
-                )}
-              </View>
-            )}
-          </View>
+              )}
+            </View>
+          )}
         </View>
       </View>
     ) : (
       <View layout={SLIM_CONTAINER_LAYOUT}>
         {project === null ? null : (
-          <View style={OPACITY_SLIM_ICON_STYLE}>
-            <ProjectFavicon
-              environmentId={thread.environmentId}
-              projectTitle={projectTitle}
-              workspaceRoot={project.workspaceRoot}
-              faviconPath={project.faviconPath}
-              projectIcon={project.projectIcon}
-              size={PROJECT_ICON_SIZE}
-            />
-          </View>
+          <ProjectFavicon
+            environmentId={thread.environmentId}
+            projectTitle={projectTitle}
+            workspaceRoot={project.workspaceRoot}
+            faviconPath={project.faviconPath}
+            projectIcon={project.projectIcon}
+            size={PROJECT_ICON_SIZE}
+            opacity={SLIM_ICON_OPACITY}
+          />
         )}
         <View layout={FLEX_ONE_LAYOUT}>
-          <View style={regenerating ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}>
-            <Text
-              fontSize={16}
-              lineHeight={TITLE_LINE_HEIGHT}
-              color={theme.muted}
-              numberOfLines={1}
-            >
-              {thread.title}
-            </Text>
-          </View>
+          <Text
+            fontSize={16}
+            lineHeight={TITLE_LINE_HEIGHT}
+            color={theme.muted}
+            numberOfLines={1}
+            style={regenerating ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
+          >
+            {thread.title}
+          </Text>
           {context.searchMatch === undefined ? null : (
             <SearchMatchExcerpt
               match={context.searchMatch}

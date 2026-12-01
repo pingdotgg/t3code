@@ -38,12 +38,12 @@
     "effect": "catalog:",
     "gt-i18n": "1.0.40",
     "react": "catalog:",
-    "react-nitro-cli": "0.0.1-alpha.17",
-    "react-nitro-glass": "0.0.1-alpha.17",
-    "react-nitro-navigation": "0.0.1-alpha.17",
-    "react-nitro-networking": "0.0.1-alpha.17",
-    "react-nitro-renderer": "0.0.1-alpha.17",
-    "react-nitro-runtime": "0.0.1-alpha.17"
+    "react-nitro-cli": "0.0.1-alpha.18",
+    "react-nitro-glass": "0.0.1-alpha.18",
+    "react-nitro-navigation": "0.0.1-alpha.18",
+    "react-nitro-networking": "0.0.1-alpha.18",
+    "react-nitro-renderer": "0.0.1-alpha.18",
+    "react-nitro-runtime": "0.0.1-alpha.18"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",

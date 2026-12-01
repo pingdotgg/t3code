@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts";
 import { memo } from "react";
-import { Image, MaskedView, Text, View } from "react-nitro-renderer";
+import { Image, type ImageStyleProps, Text, View } from "react-nitro-renderer";
 
 import { Icon } from "../../ui/Icon.tsx";
 import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
@@ -40,6 +40,18 @@ const BADGE_PILL_LAYOUT = {
 };
 const OPACITY_STYLE_06 = { opacity: 0.6 } as const;
 const OPACITY_STYLE_03 = { opacity: 0.3 } as const;
+const acpStyleCache = new Map<string, ImageStyleProps>();
+
+function acpImageStyle(tintColor: string, opacity?: number): ImageStyleProps {
+  const key = opacity === undefined || opacity === 1 ? tintColor : `${tintColor}@${opacity}`;
+  let style = acpStyleCache.get(key);
+  if (style === undefined) {
+    if (acpStyleCache.size > 32) acpStyleCache.clear();
+    style = opacity === undefined || opacity === 1 ? { tintColor } : { tintColor, opacity };
+    acpStyleCache.set(key, style);
+  }
+  return style;
+}
 
 /**
  * The provider's mark from scripts/provider-icons.ts; drivers without one get a neutral glyph. An
@@ -54,7 +66,7 @@ export const ProviderIcon = memo(function ProviderIcon(props: {
   const theme = useTheme();
   const sizeLayout = boxLayout(props.size);
   const opacityStyle =
-    props.opacity === undefined
+    props.opacity === undefined || props.opacity === 1
       ? undefined
       : props.opacity === 0.6
         ? OPACITY_STYLE_06
@@ -65,19 +77,18 @@ export const ProviderIcon = memo(function ProviderIcon(props: {
     props.driver === "acpRegistry" ? resolveOfficialAcpRegistryIconUrl(props.iconUrl) : null;
   if (acpIconUrl !== null) {
     return (
-      <MaskedView
+      <Image
+        image={imageLoaderFor(acpIconUrl)}
+        resizeMode="contain"
         layout={sizeLayout}
-        {...(opacityStyle === undefined ? {} : { style: opacityStyle })}
-        maskElement={
-          <Image image={imageLoaderFor(acpIconUrl)} resizeMode="contain" layout={sizeLayout} />
-        }
-      >
-        <View layout={sizeLayout} style={{ background: theme.foreground }} />
-      </MaskedView>
+        style={acpImageStyle(theme.foreground, props.opacity)}
+      />
     );
   }
   const icon = providerIcons[props.driver];
-  if (icon === undefined) return <Icon name="cpu" size={props.size} color={theme.secondary} />;
+  if (icon === undefined) {
+    return <Icon name="cpu" size={props.size} color={theme.secondary} opacity={props.opacity} />;
+  }
   return (
     <Image
       image={icon[theme.appearance]}
@@ -99,17 +110,30 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   readonly displayName: string;
   readonly accentColor?: string | undefined;
   readonly showBadge: boolean;
+  readonly opacity?: number;
 }) {
   const theme = useTheme();
+  const iconOpacity = props.opacity === undefined ? 0.6 : 0.6 * props.opacity;
   if (!props.showBadge) {
     return (
-      <ProviderIcon driver={props.driver} size={props.size} iconUrl={props.iconUrl} opacity={0.6} />
+      <ProviderIcon
+        driver={props.driver}
+        size={props.size}
+        iconUrl={props.iconUrl}
+        opacity={iconOpacity}
+      />
     );
   }
   const accentColor = normalizeProviderAccentColor(props.accentColor);
+  const badgeDim = props.opacity !== undefined && props.opacity !== 1;
   return (
     <View layout={boxLayout(props.size)}>
-      <ProviderIcon driver={props.driver} size={props.size} iconUrl={props.iconUrl} opacity={0.6} />
+      <ProviderIcon
+        driver={props.driver}
+        size={props.size}
+        iconUrl={props.iconUrl}
+        opacity={iconOpacity}
+      />
       <View layout={BADGE_ANCHOR_LAYOUT}>
         <View
           layout={BADGE_PILL_LAYOUT}
@@ -117,6 +141,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
             background: accentColor ?? theme.card,
             borderColor: theme.screen,
             cornerRadius: 6,
+            ...(badgeDim ? { opacity: props.opacity } : {}),
           }}
         >
           <Text

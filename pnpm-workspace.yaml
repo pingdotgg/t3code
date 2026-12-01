@@ -325,10 +325,9 @@ patchedDependencies:
   # (tens of MB) blocked the server's event loop for seconds; it now scans only new text.
   "@opencode-ai/sdk@1.15.13": patches/@opencode-ai__sdk@1.15.13.patch
   # clerk-ios needs iOS 17, and the generated app package must not declare a lower floor than its modules.
-  react-nitro-cli@0.0.1-alpha.17: patches/react-nitro-cli@0.0.1-alpha.17.patch
-  react-nitro-networking@0.0.1-alpha.17: patches/react-nitro-networking@0.0.1-alpha.17.patch
-  react-nitro-renderer@0.0.1-alpha.17: patches/react-nitro-renderer@0.0.1-alpha.17.patch
-  react-nitro-navigation@0.0.1-alpha.17: patches/react-nitro-navigation@0.0.1-alpha.17.patch
+  react-nitro-cli@0.0.1-alpha.18: patches/react-nitro-cli@0.0.1-alpha.18.patch
+  react-nitro-renderer@0.0.1-alpha.18: patches/react-nitro-renderer@0.0.1-alpha.18.patch
+  react-nitro-navigation@0.0.1-alpha.18: patches/react-nitro-navigation@0.0.1-alpha.18.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
@@ -424,16 +423,18 @@ minimumReleaseAgeExclude:
   - gt-react-native@12.0.0-samsara.15
   - gt-react@12.0.0-samsara.15
   - gt@3.0.0-samsara.16
-  - react-nitro-bundler@0.0.1-alpha.17
-  - react-nitro-cli@0.0.1-alpha.17
-  - react-nitro-core@0.0.1-alpha.17
-  - react-nitro-dev@0.0.1-alpha.17
-  - react-nitro-harness@0.0.1-alpha.17
-  - react-nitro-hermes@0.0.1-alpha.17
-  - react-nitro-layout-starlight@0.0.1-alpha.17
-  - react-nitro-layout@0.0.1-alpha.17
-  - react-nitro-mmkv@0.0.1-alpha.17
-  - react-nitro-navigation@0.0.1-alpha.17
-  - react-nitro-networking@0.0.1-alpha.17
-  - react-nitro-renderer@0.0.1-alpha.17
-  - react-nitro-runtime@0.0.1-alpha.17
+  - react-nitro-bundler@0.0.1-alpha.18
+  - react-nitro-cli@0.0.1-alpha.18
+  - react-nitro-core@0.0.1-alpha.18
+  - react-nitro-dev@0.0.1-alpha.18
+  - react-nitro-glass@0.0.1-alpha.18
+  - react-nitro-harness@0.0.1-alpha.18
+  - react-nitro-hermes@0.0.1-alpha.18
+  - react-nitro-layout-starlight@0.0.1-alpha.18
+  - react-nitro-layout@0.0.1-alpha.18
+  - react-nitro-mmkv@0.0.1-alpha.18
+  - react-nitro-navigation@0.0.1-alpha.18
+  - react-nitro-networking@0.0.1-alpha.18
+  - react-nitro-renderer@0.0.1-alpha.18
+  - react-nitro-runtime@0.0.1-alpha.18
+  - react-nitro-hermes-darwin-arm64@0.0.0-g26fbb82fad39d9d06901adb1d6d630dacc84c877.bf29d80a32b5dce3b

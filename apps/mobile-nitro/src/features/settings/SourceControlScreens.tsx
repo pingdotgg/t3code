@@ -36,7 +36,7 @@ import { msg } from "gt-i18n";
 import { type ReactNode, useRef, useState } from "react";
 import { useNavigation, useRoute } from "react-nitro-navigation";
 import type { StackNavigationProp } from "react-nitro-navigation";
-import { Image, MaskedView, Text, TextInput, View } from "react-nitro-renderer";
+import { Image, Text, TextInput, View } from "react-nitro-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
@@ -83,18 +83,13 @@ function Mark(props: { readonly mark: string; readonly fallback: string }) {
   const theme = useTheme();
   const mark = sourceControlMarks[props.mark];
   if (mark === undefined) return <Icon name={props.fallback} size={MARK_SIZE} color={theme.icon} />;
-  const image = (
+  return (
     <Image
       image={mark.image}
       resizeMode="contain"
       layout={{ width: MARK_SIZE, height: MARK_SIZE }}
+      {...(mark.tinted ? { style: { tintColor: theme.icon } } : {})}
     />
-  );
-  if (!mark.tinted) return image;
-  return (
-    <MaskedView layout={{ width: MARK_SIZE, height: MARK_SIZE }} maskElement={image}>
-      <View layout={{ width: MARK_SIZE, height: MARK_SIZE }} style={{ background: theme.icon }} />
-    </MaskedView>
   );
 }
 

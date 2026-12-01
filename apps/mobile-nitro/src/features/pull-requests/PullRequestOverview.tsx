@@ -852,7 +852,7 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
   return (
     <View layout={{ gap: 8, padding: 12 }}>
       <View
-        layout={{ flexDirection: "row", overflow: "hidden" }}
+        layout={{ flexDirection: "row" }}
         style={{
           background: enabled ? theme.prominentAction : theme.subtleStrong,
           cornerRadius: 12,
