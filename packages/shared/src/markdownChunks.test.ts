@@ -850,6 +850,16 @@ describe("chunked Markdown footnotes", () => {
     },
   );
 
+  it.each([" \t", "  \t", "   \t"])(
+    "keeps a footnote-like reference in indented code after a list dedented with %j literal",
+    (indent) => {
+      const { footnotes } = splitMarkdown(
+        `Filler ${"x".repeat(4100)}\n\n123. item\n\n${indent}code\n\n    code[^a]\n\n[^a]: note`,
+      );
+      expect(footnotes).toBeUndefined();
+    },
+  );
+
   it("keeps task list offsets exact when footnote seed prefix is prepended", () => {
     const filler = Array.from({ length: 40 }, (_, i) => `Section ${i} ${"x".repeat(120)}`).join(
       "\n\n",
