@@ -1135,6 +1135,48 @@ it.effect("a rejected initial message leaves no title change and no new thread",
   }),
 );
 
+it.effect("a launch that reuses an empty thread applies its tags to that thread", () =>
+  Effect.gen(function* () {
+    const harness = makeHarness();
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const threadId = ThreadId.make("thread:launch:reused-tags");
+      yield* threads.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("command:launch:reused-tags:create"),
+        threadId,
+        projectId,
+        title: "Draft",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        tags: ["background"],
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+
+      const input = {
+        ...launchInput({
+          command: "command:launch:reused-tags",
+          thread: threadId,
+          message: "Start",
+        }),
+        reuseExistingThread: true,
+        tags: ["studio", "background", "studio"],
+      };
+      yield* launches.launch(input);
+      assert.deepEqual((yield* threads.getThreadShell(threadId))?.tags, ["background", "studio"]);
+
+      // A retry of the same launch replays its tag commands instead of tagging twice.
+      yield* launches.launch(input);
+      assert.deepEqual((yield* threads.getThreadShell(threadId))?.tags, ["background", "studio"]);
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
 // Stands `projectId` in for a plain folder, not a Git repository, so Git fails
 // there with the error a real one raises. It is the Scratch project unless
 // `scratch` is false.

@@ -479,6 +479,10 @@
       "types": "./src/state/threadUndo.ts",
       "default": "./src/state/threadUndo.ts"
     },
+    "./state/hidden-thread-tags": {
+      "types": "./src/state/hiddenThreadTags.ts",
+      "default": "./src/state/hiddenThreadTags.ts"
+    },
     "./state/thread-settled": {
       "types": "./src/state/threadSettled.ts",
       "default": "./src/state/threadSettled.ts"

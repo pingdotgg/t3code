@@ -70,7 +70,49 @@ vi.mock("../threads/thread-settings-options", () => ({
   withManagedRuntimeModeLimits: (choices: readonly unknown[]) => choices,
 }));
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
-vi.mock("../../components/ui/AppText", () => ({ AppText: Children }));
+vi.mock("../../components/ui/AppText", () => ({
+  AppText: Children,
+  AppTextInput: ({
+    accessibilityLabel,
+    value,
+    onChangeText,
+    onSubmitEditing,
+  }: {
+    accessibilityLabel: string;
+    value: string;
+    onChangeText: (text: string) => void;
+    onSubmitEditing: () => void;
+  }) => (
+    <input
+      aria-label={accessibilityLabel}
+      value={value}
+      onChange={(event) => onChangeText(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") onSubmitEditing();
+      }}
+    />
+  ),
+}));
+vi.mock("../../components/ui/IconButton", () => ({
+  IconButton: ({
+    accessibilityLabel,
+    disabled,
+    onPress,
+  }: {
+    accessibilityLabel: string;
+    disabled?: boolean;
+    onPress: () => void;
+  }) => <button aria-label={accessibilityLabel} disabled={disabled} onClick={onPress} />,
+}));
+vi.mock("../../components/ui/ListRowLayout", () => ({
+  ListRowLayout: (props: { label: string; description?: string; accessory?: ReactNode }) => (
+    <div>
+      {props.label}
+      {props.description}
+      {props.accessory}
+    </div>
+  ),
+}));
 vi.mock("../../components/ui/Button", () => ({
   Button: ({
     label,
@@ -147,7 +189,14 @@ import {
   SettingsWorktreesRouteScreen,
 } from "./SettingsServerControlsRouteScreen";
 
-function environment(environmentId: string, label: string) {
+function environment(
+  environmentId: string,
+  label: string,
+  tags: { readonly hiddenThreadTags: string[]; readonly hideTaggedThreads: boolean } = {
+    hiddenThreadTags: [],
+    hideTaggedThreads: false,
+  },
+) {
   return {
     environmentId,
     label,
@@ -157,6 +206,7 @@ function environment(environmentId: string, label: string) {
         ...DEFAULT_SERVER_SETTINGS,
         defaultAutoPull: false,
         sidebarAutoSettleOnMerge: false,
+        ...tags,
       },
       environment: {
         capabilities: { projectSettingsOverrides: true, threadAutoSettlement: true },
@@ -235,5 +285,57 @@ describe("SettingsServerControlsRouteScreen", () => {
       (button) => button.textContent === "Auto-settle merged threads",
     )!;
     expect(autoSettle.disabled).toBe(true);
+  });
+
+  it("changes the tag filter in each environment's own list", async () => {
+    mocks.targets = [
+      environment("local", "Local", { hiddenThreadTags: ["studio"], hideTaggedThreads: true }),
+      environment("remote", "Remote", { hiddenThreadTags: ["private"], hideTaggedThreads: false }),
+    ];
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+    const hide = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
+      (button) => button.textContent === "Hide tagged threads",
+    )!;
+    expect(hide.getAttribute("aria-checked")).toBe("mixed");
+    expect(container.textContent).toContain("Only on Remote");
+
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('[aria-label="Remove tag studio"]')!.click(),
+    );
+    expect(mocks.updateSettings).toHaveBeenCalledOnce();
+    expect(mocks.updateSettings).toHaveBeenLastCalledWith({
+      environmentId: "local",
+      input: { patch: { hiddenThreadTags: [] } },
+    });
+
+    mocks.updateSettings.mockClear();
+    const input = container.querySelector<HTMLInputElement>('[aria-label="Tag to hide"]')!;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    act(() => {
+      setValue.call(input, " review ");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () =>
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })),
+    );
+    expect(mocks.updateSettings.mock.calls.map(([call]) => call)).toEqual([
+      { environmentId: "local", input: { patch: { hiddenThreadTags: ["studio", "review"] } } },
+      { environmentId: "remote", input: { patch: { hiddenThreadTags: ["private", "review"] } } },
+    ]);
+    expect(input.value).toBe("");
+  });
+
+  it("refuses a tag the filter cannot use and keeps the text", () => {
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+    const input = container.querySelector<HTMLInputElement>('[aria-label="Tag to hide"]')!;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    act(() => {
+      setValue.call(input, "x".repeat(65));
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(mocks.updateSettings).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("A tag is one line of up to 64 characters.");
+    expect(input.value).toHaveLength(65);
   });
 });

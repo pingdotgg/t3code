@@ -31,6 +31,13 @@ export interface HomeListFilterMenuProject {
   readonly label: string;
 }
 
+export interface HomeListTagFilter {
+  /** Whether any environment's tag filter hides threads now. */
+  readonly hiding: boolean;
+  readonly tags: ReadonlyArray<string>;
+  readonly onToggle: () => void;
+}
+
 export function buildHomeListFilterMenuItems(
   props: {
     readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
@@ -39,6 +46,7 @@ export function buildHomeListFilterMenuItems(
     readonly selectedProjectKey: string | null;
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
     readonly onProjectChange: (projectKey: string | null) => void;
+    readonly tagFilter?: HomeListTagFilter | null;
   },
   resolve: MessageResolver = m,
 ): AppBarMenuItem[] {
@@ -82,6 +90,23 @@ export function buildHomeListFilterMenuItems(
           selected: props.selectedProjectKey === project.key,
           onPress: () => props.onProjectChange(project.key),
         })),
+      ],
+    });
+  }
+
+  const tagFilter = props.tagFilter;
+  if (tagFilter) {
+    items.push({
+      id: "tags",
+      title: resolve(msg("Tags", { $context: "filter menu heading" })),
+      items: [
+        {
+          id: "tags:show-hidden",
+          title: resolve(msg("Show tagged threads")),
+          subtitle: resolve(msg("Hidden tags: {tags}", { tags: tagFilter.tags.join(", ") })),
+          selected: !tagFilter.hiding,
+          onPress: tagFilter.onToggle,
+        },
       ],
     });
   }

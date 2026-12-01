@@ -489,6 +489,22 @@ export const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
   },
   {
+    id: "hide-tagged-threads",
+    title: msg("Hide tagged threads"),
+    to: "/settings/threads",
+    searchTerms: [msg("tag filter hidden tags background studio threads show")],
+    environmentOnly: true,
+    scope: "environment-defaults",
+  },
+  {
+    id: "hidden-thread-tags",
+    title: msg("Hidden tags"),
+    to: "/settings/threads",
+    searchTerms: [msg("tag filter hide threads background studio")],
+    environmentOnly: true,
+    scope: "environment-defaults",
+  },
+  {
     id: "snooze-limited-threads",
     title: msg("Snooze until limits reset"),
     to: "/settings/threads",

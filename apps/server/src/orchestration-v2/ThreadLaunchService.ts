@@ -1619,6 +1619,22 @@ const make = Effect.gen(function* () {
         if (committedThread?.projectId !== input.projectId) {
           return yield* mapError(input, "resolve-project", threadId)("Project identity changed.");
         }
+        // A reused thread was created without the launch's tags; tag it before its run starts,
+        // so the tag filter hides it as early as a new one. Per-tag command ids keep retries idempotent.
+        if (input.reuseExistingThread === true && input.tags !== undefined) {
+          for (const tag of new Set(input.tags)) {
+            if (committedThread.tags?.includes(tag) === true) continue;
+            yield* threads
+              .dispatch({
+                type: "thread.tag.set",
+                commandId: CommandId.make(`${input.commandId}:tag:${tag}`),
+                threadId,
+                tag,
+                tagged: true,
+              })
+              .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
+          }
+        }
         let runId: RunId | null = null;
         let messageSequence: number | undefined;
         let messageWasAlreadyAccepted = false;
