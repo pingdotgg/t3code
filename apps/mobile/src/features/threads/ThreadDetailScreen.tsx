@@ -119,7 +119,11 @@ import Animated, {
   FadeInDown,
   FadeOut,
   ReduceMotion,
+  measure,
+  runOnJS,
+  runOnUI,
   useAnimatedReaction,
+  useAnimatedRef,
   useAnimatedStyle,
   useDerivedValue,
   useReducedMotion,
@@ -220,6 +224,7 @@ import {
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
+import { resolveFeedLift } from "./feedLift";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadTurnSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
@@ -1096,13 +1101,63 @@ function ThreadDetailBody(
       : !keyboardStateSuspect;
   const estimatedOverlayHeight = composerOverlapHeight;
   const contentInsetEndAdjustment = useSharedValue(estimatedOverlayHeight);
-  const onComposerLayout = useCallback(
-    (event: LayoutChangeEvent) => {
-      // The composer already animates its measured height on each layout.
-      contentInsetEndAdjustment.set(event.nativeEvent.layout.height);
+  // Android animates the editor's height, and the list's scroll trails any inset change by a few
+  // frames. So the inset ignores the growth and the feed is translated by it instead, on the UI
+  // thread in the composer's frame (`resolveFeedLift`). Scrolled away from the end the lift fades
+  // out, so nothing is cut off at the top of a long thread.
+  const composerOverlayRef = useAnimatedRef<Animated.View>();
+  const feedDistanceFromEnd = useSharedValue(0);
+  const composerGrowth = useSharedValue(0);
+  const composerResizing = useSharedValue(false);
+  const composerResizingOnJs = useRef(false);
+  const composerResizeSettle = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const updateInsetBase = () => {
+    "worklet";
+    if (composerResizing.get()) return;
+    const measured = measure(composerOverlayRef);
+    if (measured === null) return;
+    const base = measured.height - composerGrowth.get();
+    if (Math.abs(base - contentInsetEndAdjustment.get()) > 0.5) contentInsetEndAdjustment.set(base);
+  };
+  const feedLiftStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: resolveFeedLift(composerGrowth.value, feedDistanceFromEnd.value) }],
+  }));
+  const handleComposerResizingChange = (resizing: boolean) => {
+    if (composerResizeSettle.current !== null) clearTimeout(composerResizeSettle.current);
+    if (resizing) {
+      composerResizeSettle.current = null;
+      composerResizingOnJs.current = true;
+      return;
+    }
+    // Layout events from the animation's last frames can still be in flight.
+    composerResizeSettle.current = setTimeout(() => {
+      composerResizeSettle.current = null;
+      composerResizingOnJs.current = false;
+      runOnUI(updateInsetBase)();
+      const state = listRef.current?.getState();
+      if (state) setIsAtEnd(state.isAtEnd || state.isFollowingEnd);
+    }, COMPOSER_HEIGHT_SETTLE_MS);
+  };
+  useAnimatedReaction(
+    () => composerResizing.get(),
+    (resizing, previous) => {
+      if (resizing !== previous) runOnJS(handleComposerResizingChange)(resizing);
     },
-    [contentInsetEndAdjustment],
+    [],
   );
+  const handleIsAtEndChange = (atEnd: boolean) => {
+    // The inset moving under the list is not the reader leaving the end.
+    if (!atEnd && composerResizingOnJs.current) return;
+    setIsAtEnd(atEnd);
+  };
+  const onComposerLayout = (event: LayoutChangeEvent) => {
+    if (Platform.OS === "android") {
+      // Layout events trail the animation; the inset base is measured fresh once it is still.
+      if (!composerResizingOnJs.current) runOnUI(updateInsetBase)();
+      return;
+    }
+    contentInsetEndAdjustment.set(event.nativeEvent.layout.height);
+  };
   // Android lays the screen out below its opaque header and reports a zero
   // header height, so the window height overstates the room by the header.
   const [screenHeight, setScreenHeight] = useState<number | null>(null);
@@ -1574,63 +1629,70 @@ function ThreadDetailBody(
             )}
           >
             <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
-              <ColumnWidth width={columnWidth}>
-                <ThreadFeed
-                  toolCallVisibility={toolCallVisibility}
-                  environmentId={props.environmentId}
-                  threadId={props.selectedThread.id}
-                  detailRef={props.selectedThreadDetailRef}
-                  workspaceRoot={props.threadCwd}
-                  feed={props.selectedThreadFeed}
-                  pendingHandoff={props.pendingHandoff}
-                  statusLines={statusLines}
-                  worktreeSetup={props.worktreeSetup}
-                  preparingWorktree={
-                    props.creationState?.kind === "preparing" &&
-                    props.creationState.preparingWorktree &&
-                    !props.worktreeSetup
-                  }
-                  queuedMessages={props.queuedMessages}
-                  dispatchingMessageId={props.dispatchingMessageId}
-                  // A native subagent has no composer to edit a pending message in;
-                  // Cancel on the edit banner would discard it.
-                  onEditPendingMessage={
-                    isProviderSubagent || pendingMessageEditBlocked
-                      ? null
-                      : handleEditPendingMessage
-                  }
-                  contentPresentation={props.contentPresentation}
-                  threadTitle={props.selectedThread.title}
-                  latestRun={props.activityRun}
-                  activeWorkStartedAt={props.activeWorkStartedAt}
-                  runlessWorkActive={props.runlessWorkActive ?? false}
-                  listRef={listRef}
-                  freeze={freeze}
-                  anchorMessageId={anchorMessageId}
-                  jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
-                  onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
-                  contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
-                  keyboardOffset={composerKeyboardOffset}
-                  sendingWithKeyboard={sendingWithKeyboard}
-                  fitShortFeedToViewport={questionInFlow && !isKeyboardVisible}
-                  contentBottomInset={
-                    questionInFlow
-                      ? 0
-                      : estimatedOverlayHeight +
-                        (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP)
-                  }
-                  contentMaxWidth={contentMaxWidth}
-                  historyControls={props.historyControls}
-                  contentSideInsets={deriveContentSideInsets(nativeMetrics)}
-                  layoutVariant={layoutVariant}
-                  usesAutomaticContentInsets={props.usesAutomaticContentInsets}
-                  onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
-                  onIsAtEndChange={setIsAtEnd}
-                  skills={selectedProviderSkills}
-                  onCiteAssistantText={canCiteAssistantText ? handleCiteAssistantText : undefined}
-                  onUseArtifactTemplate={handleUseArtifactTemplate}
-                />
-              </ColumnWidth>
+              <View style={{ flex: 1, overflow: "hidden" }}>
+                <Animated.View style={[{ flex: 1 }, feedLiftStyle]}>
+                  <ColumnWidth width={columnWidth}>
+                    <ThreadFeed
+                      toolCallVisibility={toolCallVisibility}
+                      environmentId={props.environmentId}
+                      threadId={props.selectedThread.id}
+                      detailRef={props.selectedThreadDetailRef}
+                      workspaceRoot={props.threadCwd}
+                      feed={props.selectedThreadFeed}
+                      pendingHandoff={props.pendingHandoff}
+                      statusLines={statusLines}
+                      worktreeSetup={props.worktreeSetup}
+                      preparingWorktree={
+                        props.creationState?.kind === "preparing" &&
+                        props.creationState.preparingWorktree &&
+                        !props.worktreeSetup
+                      }
+                      queuedMessages={props.queuedMessages}
+                      dispatchingMessageId={props.dispatchingMessageId}
+                      // A native subagent has no composer to edit a pending message in;
+                      // Cancel on the edit banner would discard it.
+                      onEditPendingMessage={
+                        isProviderSubagent || pendingMessageEditBlocked
+                          ? null
+                          : handleEditPendingMessage
+                      }
+                      contentPresentation={props.contentPresentation}
+                      threadTitle={props.selectedThread.title}
+                      latestRun={props.activityRun}
+                      activeWorkStartedAt={props.activeWorkStartedAt}
+                      runlessWorkActive={props.runlessWorkActive ?? false}
+                      listRef={listRef}
+                      freeze={freeze}
+                      anchorMessageId={anchorMessageId}
+                      jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
+                      onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
+                      contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
+                      keyboardOffset={composerKeyboardOffset}
+                      sendingWithKeyboard={sendingWithKeyboard}
+                      fitShortFeedToViewport={questionInFlow && !isKeyboardVisible}
+                      contentBottomInset={
+                        questionInFlow
+                          ? 0
+                          : estimatedOverlayHeight +
+                            (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP)
+                      }
+                      contentMaxWidth={contentMaxWidth}
+                      historyControls={props.historyControls}
+                      contentSideInsets={deriveContentSideInsets(nativeMetrics)}
+                      layoutVariant={layoutVariant}
+                      usesAutomaticContentInsets={props.usesAutomaticContentInsets}
+                      onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
+                      onIsAtEndChange={handleIsAtEndChange}
+                      onDistanceFromEndChange={(distance) => feedDistanceFromEnd.set(distance)}
+                      skills={selectedProviderSkills}
+                      onCiteAssistantText={
+                        canCiteAssistantText ? handleCiteAssistantText : undefined
+                      }
+                      onUseArtifactTemplate={handleUseArtifactTemplate}
+                    />
+                  </ColumnWidth>
+                </Animated.View>
+              </View>
             </WorkspaceMutationIdProvider>
           </RenderErrorBoundary>
         </View>
@@ -1707,7 +1769,12 @@ function ThreadDetailBody(
               {/* No paddingTop here: the overlay's measured height becomes the
                 list's bottom inset, so any padding above the pill/composer
                 pushes the resting content floor up by the same amount. */}
-              <View onLayout={handleComposerOverlayLayout} className="w-full">
+              <Animated.View
+                ref={composerOverlayRef}
+                collapsable={false}
+                onLayout={handleComposerOverlayLayout}
+                className="w-full"
+              >
                 <View className="w-full self-center" style={{ maxWidth: contentMaxWidth }}>
                   <FloatingWorkingControl
                     colorScheme={isDarkMode ? "dark" : "light"}
@@ -2054,12 +2121,14 @@ function ThreadDetailBody(
                         onShowUsageLimits={showUsageLimits}
                         canSwitchProvider={props.canSwitchThreadProvider}
                         onHeightChange={handleComposerHeightChange}
+                        resizingState={composerResizing}
+                        growthState={composerGrowth}
                         onEditorFocusChange={handleOwnedInputFocusChange}
                       />
                     </>
                   )}
                 </View>
-              </View>
+              </Animated.View>
             </Animated.View>
           </ComposerPopoverHost>
         </KeyboardStickyView>

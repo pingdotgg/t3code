@@ -13,7 +13,17 @@ import {
   type ViewStyle,
 } from "react-native";
 
-import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
+import Animated, {
+  Easing,
+  FadeIn,
+  ReduceMotion,
+  useAnimatedStyle,
+  useDerivedValue,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
 
 import { cn } from "../lib/cn";
 import { AppText as Text } from "./ui/AppText";
@@ -283,6 +293,18 @@ export function ComposerToolbarScroller(props: {
   );
 }
 
+const ACTION_ENABLE_TIMING = {
+  duration: 180,
+  easing: Easing.bezier(0.2, 0, 0, 1),
+  reduceMotion: ReduceMotion.System,
+} as const;
+const ACTION_PRESS_SPRING = {
+  damping: 18,
+  stiffness: 420,
+  mass: 0.6,
+  reduceMotion: ReduceMotion.System,
+} as const;
+
 export function ComposerActionButton(props: {
   readonly size?: "regular" | "large";
   readonly accessibilityLabel: string;
@@ -296,51 +318,109 @@ export function ComposerActionButton(props: {
 }) {
   const { scale, smallIconSize } = useAndroidControlSizing();
   const circleSize = Math.round((props.size === "large" ? 44 : 30) * scale);
+  const iconSize = props.size === "large" ? Math.round(20 * scale) : smallIconSize;
   const fadeIcon = props.disabled === true && props.variant !== "danger";
+  // Android morphs the circle between its idle and ready look, as Telegram's send button does, and
+  // gives the press a small spring. The enabled colour cross-fades instead of switching.
+  const animated = Platform.OS === "android" && props.variant !== "danger";
+  const ready = useDerivedValue(() =>
+    animated ? withTiming(props.disabled ? 0 : 1, ACTION_ENABLE_TIMING) : 1,
+  );
+  const pressed = useSharedValue(0);
+  const circleStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: (0.92 + 0.08 * ready.value) * (1 - 0.1 * pressed.value) }],
+  }));
+  const readyStyle = useAnimatedStyle(() => ({ opacity: ready.value }));
+  const idleIconStyle = useAnimatedStyle(() => ({ opacity: (1 - ready.value) * 0.38 }));
   return (
     <Pressable
       accessibilityLabel={props.accessibilityLabel}
       accessibilityRole="button"
       accessibilityState={{ disabled: props.disabled }}
-      className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
+      className={cn(
+        "size-[44px] shrink-0 items-center justify-center",
+        !animated && "active:opacity-70",
+      )}
       style={props.size === "large" ? { width: 62 } : undefined}
       disabled={props.disabled}
       onPress={props.onPress}
       onLongPress={props.onLongPress}
+      onPressIn={() => {
+        if (animated) pressed.set(withSpring(1, ACTION_PRESS_SPRING));
+      }}
+      onPressOut={() => {
+        if (animated) pressed.set(withSpring(0, ACTION_PRESS_SPRING));
+      }}
       onTouchStart={props.onTouchStart}
     >
-      <View
-        style={{ width: circleSize, height: circleSize }}
-        className={cn(
-          "items-center justify-center rounded-full",
-          props.variant === "danger"
-            ? "bg-danger"
-            : props.disabled
-              ? "bg-foreground/12"
-              : "bg-primary",
-        )}
-      >
-        {/* Fade the icon as one layer: a translucent tint, or opacity on a Tabler icon (which
-            copies it onto every path), stacks where the SVG strokes overlap. */}
-        <View
-          className={fadeIcon ? "opacity-38" : undefined}
-          needsOffscreenAlphaCompositing={fadeIcon}
+      {animated ? (
+        <Animated.View
+          style={[{ width: circleSize, height: circleSize }, circleStyle]}
+          className="items-center justify-center overflow-hidden rounded-full bg-foreground/12"
         >
-          <SymbolView
-            name={props.icon}
-            size={props.size === "large" ? Math.round(20 * scale) : smallIconSize}
-            weight="semibold"
-            tintColorClassName={
-              props.variant === "danger"
-                ? "accent-danger-foreground"
-                : props.disabled
-                  ? "accent-foreground"
-                  : "accent-primary-foreground"
-            }
-            type="monochrome"
-          />
+          <Animated.View style={readyStyle} className="absolute inset-0 bg-primary" />
+          {/* Each icon fades as one layer: a translucent tint stacks where the strokes overlap. */}
+          <Animated.View
+            style={idleIconStyle}
+            className="absolute items-center justify-center"
+            needsOffscreenAlphaCompositing
+          >
+            <SymbolView
+              name={props.icon}
+              size={iconSize}
+              weight="semibold"
+              tintColorClassName="accent-foreground"
+              type="monochrome"
+            />
+          </Animated.View>
+          <Animated.View
+            style={readyStyle}
+            className="absolute items-center justify-center"
+            needsOffscreenAlphaCompositing
+          >
+            <SymbolView
+              name={props.icon}
+              size={iconSize}
+              weight="semibold"
+              tintColorClassName="accent-primary-foreground"
+              type="monochrome"
+            />
+          </Animated.View>
+        </Animated.View>
+      ) : (
+        <View
+          style={{ width: circleSize, height: circleSize }}
+          className={cn(
+            "items-center justify-center rounded-full",
+            props.variant === "danger"
+              ? "bg-danger"
+              : props.disabled
+                ? "bg-foreground/12"
+                : "bg-primary",
+          )}
+        >
+          {/* Fade the icon as one layer: a translucent tint, or opacity on a Tabler icon (which
+              copies it onto every path), stacks where the SVG strokes overlap. */}
+          <View
+            className={fadeIcon ? "opacity-38" : undefined}
+            needsOffscreenAlphaCompositing={fadeIcon}
+          >
+            <SymbolView
+              name={props.icon}
+              size={iconSize}
+              weight="semibold"
+              tintColorClassName={
+                props.variant === "danger"
+                  ? "accent-danger-foreground"
+                  : props.disabled
+                    ? "accent-foreground"
+                    : "accent-primary-foreground"
+              }
+              type="monochrome"
+            />
+          </View>
         </View>
-      </View>
+      )}
     </Pressable>
   );
 }

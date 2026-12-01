@@ -39,7 +39,13 @@ import {
   composerAttachmentsStillUploading,
   composerAttachmentUploadsAtom,
 } from "../../state/composer-attachment-uploads";
-import Animated, { FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
+import Animated, {
+  FadeIn,
+  FadeOut,
+  ReduceMotion,
+  type SharedValue,
+  useAnimatedReaction,
+} from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
@@ -195,6 +201,10 @@ export interface ThreadComposerProps {
   readonly onShowUsageLimits: (report: UsageLimitsReport | null) => void;
   readonly canSwitchProvider: boolean;
   readonly onHeightChange?: (height: number) => void;
+  /** Set on the UI thread while the editor's height animation is still moving. */
+  readonly resizingState?: SharedValue<boolean>;
+  /** The editor's height above its one-line minimum, updated every animation frame. */
+  readonly growthState?: SharedValue<number>;
   readonly onEditorFocusChange?: (focused: boolean) => void;
 }
 
@@ -485,7 +495,24 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const compactEditor = useCompactComposerEditor(
     bodyText,
     draftMessage,
-    Platform.OS === "ios" && isFocused,
+    isFocused && (Platform.OS === "ios" || Platform.OS === "android"),
+    Platform.OS === "android",
+  );
+  const { resizingState, growthState } = props;
+  const { isResizing, growth } = compactEditor;
+  useAnimatedReaction(
+    () => isResizing.value,
+    (resizing) => {
+      if (resizingState) resizingState.set(resizing);
+    },
+    [resizingState],
+  );
+  useAnimatedReaction(
+    () => growth.value,
+    (current) => {
+      if (growthState) growthState.set(current);
+    },
+    [growthState],
   );
   const showsCompactDictation = isVoiceInputPresented;
   const isToolbarVisible = isVoiceInputPresented;
