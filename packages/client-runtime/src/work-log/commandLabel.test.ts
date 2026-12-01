@@ -236,6 +236,18 @@ describe("commandProgramName", () => {
     expect(commandProgramName(command)).toBe(program);
   });
 
+  it.each([
+    [": <<EOF\nbody\\\nEOF\necho wrong\nEOF\nprintf ok\n", "printf"],
+    [": <<-EOF\nbody\\\n\tEOF\necho wrong\n\tEOF\nprintf ok\n", "printf"],
+    [": <<'EOF'\nbody\\\nEOF\nprintf ok\n", "printf"],
+    [": <<EOF\nbody\\\\\nEOF\nprintf ok\n", "printf"],
+    [": <<EOF\nEO\\\nF\necho wrong\n: <<EOF\nEOF\nprintf ok\n", "printf"],
+    [": <<EOF\n\\\nEOF\nprintf ok\n", "printf"],
+    [": <<-EOF\n\t\\\nEOF\nprintf ok\n", "printf"],
+  ])("does not end an unquoted heredoc on a continued line: %s", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
+  });
+
   it("bounds nested shell unwrapping", () => {
     let command = "git status";
     for (let depth = 0; depth < 9; depth += 1) {
