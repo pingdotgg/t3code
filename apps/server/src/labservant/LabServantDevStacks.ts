@@ -18,6 +18,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -61,6 +62,11 @@ export class LabServantDevStacks extends Context.Service<
       environmentId: string,
       pid: number,
     ) => Effect.Effect<void, LabServantError>;
+    /**
+     * Stops every development process started outside LabServant inside `path`, whatever its
+     * environment's status, and waits briefly for them to end. Returns what it stopped.
+     */
+    readonly stopExternalIn: (path: string) => Effect.Effect<ReadonlyArray<ExternalProcess>>;
     /** The stack's output: the ring's tail, then appends. */
     readonly output: (
       environmentId: string,
@@ -76,6 +82,8 @@ const SETTLE_AFTER = "1500 millis";
 const APPEND_EVERY = "100 millis";
 const APPEND_LIMIT = 16 * 1024;
 const PROBE_TIMEOUT = "5 seconds";
+const EXTERNAL_EXIT_POLL = "250 millis";
+const EXTERNAL_EXIT_TRIES = 20;
 /** Development servers only: never agent helpers or desktop apps that happen to run in a checkout. */
 const DEV_PROCESS = /\bartisan\b|\/vite(\s|$)|\bnpm (run|exec)\b|\bcomposer (run|dev)\b/;
 const NOT_DEV_PROCESS = /\.app\/Contents\/|ls-manager|lsof|\/services\/reverb\//;
@@ -429,6 +437,24 @@ const make = Effect.gen(function* () {
       .pipe(Effect.ignore);
   });
 
+  const stopExternalIn = Effect.fn("LabServantDevStacks.stopExternalIn")(function* (path: string) {
+    const found = yield* externalProcesses([path]);
+    if (found.length === 0) return found;
+    yield* exec
+      .run(["kill", "-TERM", ...found.map((process) => String(process.pid))], {
+        cwd: "/",
+        timeout: PROBE_TIMEOUT,
+      })
+      .pipe(Effect.ignore);
+    // A process still writing into the folder (vite's dependency cache) breaks a delete.
+    yield* externalProcesses([path]).pipe(
+      Effect.flatMap((left) => (left.length === 0 ? Effect.void : Effect.fail("running"))),
+      Effect.retry({ schedule: Schedule.spaced(EXTERNAL_EXIT_POLL), times: EXTERNAL_EXIT_TRIES }),
+      Effect.ignore,
+    );
+    return found;
+  });
+
   const output = (environmentId: string): Stream.Stream<LabServantOutputEvent, LabServantError> =>
     Stream.unwrap(
       Effect.gen(function* () {
@@ -465,6 +491,7 @@ const make = Effect.gen(function* () {
     open,
     external,
     stopExternal,
+    stopExternalIn,
     output,
   });
 });

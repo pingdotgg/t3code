@@ -370,7 +370,9 @@ export const layer = McpToolAccess.toLayer(
             file: chosen,
             ...(errors === true ? { errorsOnly: true } : {}),
           });
-          return { file: chosen, files, entries: entries.slice(-(limit ?? DEFAULT_LOG_ENTRIES)) };
+          // logs.read lists newest first; the tool promises the newest entries, newest last.
+          const newest = entries.slice(0, limit ?? DEFAULT_LOG_ENTRIES).reverse();
+          return { file: chosen, files, entries: newest };
         }),
       ),
       tasks: McpToolAccess.reads(() =>

@@ -276,6 +276,7 @@ const withEnvironments = <A, E>(
           Layer.mock(LabServantDevStacks.LabServantDevStacks)({
             running: () => Effect.succeed(false),
             external: Effect.succeed({}),
+            stopExternalIn: () => Effect.succeed([]),
             ...options.dev,
           }),
           Layer.mock(LabServantSettings.LabServantSettings)({
@@ -346,6 +347,7 @@ describe("LabServantEnvironments removal", () => {
         expect(yield* fileExists(checkouts.sourcePath)).toBe(true);
         // Without Herd the site step explains itself instead of failing.
         expect(job.steps[0]?.output).toContain("Herd isn't available");
+        expect(job.steps[2]?.output).toBe("None running.\n");
       }),
     ),
   );
@@ -396,6 +398,54 @@ describe("LabServantEnvironments removal", () => {
         },
       );
     },
+  );
+
+  it.effect("stops vite or artisan started outside LabServant before deleting the checkout", () => {
+    const asked: string[] = [];
+    return withEnvironments(
+      ({ env, environments, settle }) =>
+        Effect.gen(function* () {
+          const job = yield* settle(yield* environments.remove(env.id, env.name));
+          expect(job.status).toBe("done");
+          expect(asked).toEqual([env.path]);
+          expect(job.steps[2]?.output).toBe("7 npm run dev\n");
+          expect(yield* fileExists(env.path)).toBe(false);
+        }),
+      {
+        dev: {
+          stopExternalIn: (target) =>
+            Effect.sync(() => {
+              asked.push(target);
+              return [{ pid: 7, command: "npm run dev", cwd: target }];
+            }),
+        },
+      },
+    );
+  });
+
+  it.effect.skipIf(process.getuid?.() === 0)(
+    "keeps the ownership marker when a delete fails halfway, so Remove can be retried",
+    () =>
+      withEnvironments(({ env, environments, settle }) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const locked = `${env.path}/node_modules/.vite`;
+          yield* fileSystem.makeDirectory(`${locked}/deps`, { recursive: true });
+          yield* fileSystem.writeFileString(`${locked}/deps/chunk.js`, "");
+          yield* fileSystem.chmod(locked, 0o500);
+          const failed = yield* settle(yield* environments.remove(env.id, env.name));
+          yield* fileSystem.chmod(locked, 0o700);
+          expect(failed.status).toBe("failed");
+          expect(failed.error).toContain(`Couldn't delete ${env.path}`);
+          expect(failed.error).not.toContain("moved or redirected");
+          expect(yield* readFile(`${env.path}/.ls-manager.json`)).toContain(env.id);
+
+          const retried = yield* settle(yield* environments.remove(env.id, env.name));
+          expect(retried.status).toBe("done");
+          expect(env.status).toBe("removed");
+          expect(yield* fileExists(env.path)).toBe(false);
+        }),
+      ),
   );
 
   it.effect("refuses a symlink redirect and an incorrect confirmation", () =>

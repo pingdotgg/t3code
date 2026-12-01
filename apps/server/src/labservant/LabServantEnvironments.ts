@@ -14,6 +14,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -953,6 +954,25 @@ const make = Effect.gen(function* () {
       : "Herd isn't available on this machine; nothing to unlink.";
   });
 
+  // The ownership marker goes last, so a delete that fails halfway can be retried.
+  const removeCheckout = Effect.fn("LabServantEnvironments.removeCheckout")(function* (
+    env: StoredEnvironment,
+  ) {
+    const failed = (error: PlatformError.PlatformError) =>
+      refusal(
+        "busy",
+        env,
+        `Couldn't delete ${env.path}: ${error.message}. Something may still be using the folder; stop it and remove again.`,
+      );
+    const entries = yield* fileSystem.readDirectory(env.path).pipe(Effect.mapError(failed));
+    yield* Effect.forEach(
+      entries.filter((entry) => entry !== MARKER_FILE),
+      (entry) => fileSystem.remove(path.join(env.path, entry), { recursive: true, force: true }),
+      { discard: true },
+    ).pipe(Effect.mapError(failed));
+    yield* fileSystem.remove(env.path, { recursive: true }).pipe(Effect.mapError(failed));
+  });
+
   const remove = Effect.fn("LabServantEnvironments.remove")(function* (
     environmentId: string,
     confirm: string,
@@ -986,13 +1006,27 @@ const make = Effect.gen(function* () {
             for (const database of env.ownedDatabases) yield* dropOwnedDatabase(env, database);
           }),
         );
+        // Herd or a terminal may run vite or artisan in the checkout, even
+        // after the site is gone; they would block the delete.
+        if (!missing)
+          yield* ctx.step("Stop processes started outside LabServant", (handle) =>
+            devStacks
+              .stopExternalIn(env.path)
+              .pipe(
+                Effect.flatMap((stopped) =>
+                  handle.output(
+                    stopped.length === 0
+                      ? "None running.\n"
+                      : stopped.map((process) => `${process.pid} ${process.command}\n`).join(""),
+                  ),
+                ),
+              ),
+          );
         yield* ctx.step("Remove the managed checkout", () =>
           Effect.gen(function* () {
             if (yield* core.missingUnprovisionedPath(env)) return;
             yield* core.ownedPath(env);
-            yield* fileSystem
-              .remove(env.path, { recursive: true })
-              .pipe(Effect.mapError(() => refusal("redirected-path", env)));
+            yield* removeCheckout(env);
           }),
         );
         yield* record(env, (value) => {

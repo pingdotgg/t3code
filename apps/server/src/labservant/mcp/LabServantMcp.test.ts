@@ -146,7 +146,14 @@ const makeFacade = Effect.fn("test.makeFacade")(function* () {
             file: query.file,
             size: 10,
             from: 0,
-            entries: [],
+            entries: ["12:03", "12:02", "12:01"].map((time, offset) => ({
+              time,
+              level: "ERROR",
+              channel: "local",
+              message: time,
+              details: "",
+              offset,
+            })),
             truncated: false,
             cursor: { file: query.file, offset: 10, size: 10 },
             rotated: false,
@@ -387,9 +394,13 @@ describe("labservant MCP tools", () => {
           { _tag: "import", stateFile: "/ls-manager/state.json", dryRun: false },
           { _tag: "import", stateFile: "/elsewhere/state.json", dryRun: false },
         ]);
-        expect(yield* harness.call("logs", { environment: "ghent" }, clientScope())).toMatchObject({
-          result: { file: "storage/logs/laravel.log", entries: [] },
-        });
+        const logs = yield* harness.call("logs", { environment: "ghent", limit: 2 }, clientScope());
+        expect(logs).toMatchObject({ result: { file: "storage/logs/laravel.log" } });
+        expect(
+          (logs as { result: { entries: Array<{ time: string }> } }).result.entries.map(
+            (entry) => entry.time,
+          ),
+        ).toEqual(["12:02", "12:03"]);
       }).pipe(Effect.provide(McpProviderSessions.layer)),
   );
 

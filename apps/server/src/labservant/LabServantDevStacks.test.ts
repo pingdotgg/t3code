@@ -312,6 +312,45 @@ describe("LabServantDevStacks", () => {
     },
   );
 
+  it.effect("stops every outside process in a checkout and waits until they are gone", () => {
+    let checkoutPath = "";
+    const killed = new Set<string>();
+    const fake = LabServantExec.makeFake({
+      run: {
+        ps: () =>
+          Effect.succeed(
+            [
+              "  101     1 npm run dev",
+              "  102     1 php artisan pail",
+              "  104     1 php artisan serve",
+            ]
+              .filter((line) => !killed.has(line.trim().split(/\s+/)[0] ?? ""))
+              .join("\n"),
+          ),
+        lsof: () =>
+          Effect.succeed(
+            `p101\nn${checkoutPath}\np102\nn${checkoutPath}/app\np104\nn/tmp/elsewhere\n`,
+          ),
+        kill: ({ argv }) =>
+          Effect.sync(() => {
+            for (const pid of argv.slice(2)) killed.add(pid);
+            return "";
+          }),
+      },
+    });
+    return withStacks(fake, ({ stacks, checkout }) =>
+      Effect.gen(function* () {
+        checkoutPath = checkout;
+        const stopped = yield* stacks.stopExternalIn(checkout);
+        expect(stopped.map((process) => process.pid)).toEqual([101, 102]);
+        expect(
+          fake.calls.filter((call) => call.argv[0] === "kill").map((call) => call.argv),
+        ).toEqual([["kill", "-TERM", "101", "102"]]);
+        expect(yield* stacks.stopExternalIn(checkout)).toEqual([]);
+      }),
+    );
+  });
+
   it.effect("children of a stack LabServant runs are not reported as external", () => {
     let checkoutPath = "";
     const fake: LabServantExec.FakeExec = LabServantExec.makeFake({
