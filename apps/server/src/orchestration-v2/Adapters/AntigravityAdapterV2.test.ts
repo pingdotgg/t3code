@@ -3998,26 +3998,8 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         yield* Queue.clear(scheduledFinalizes);
         yield* Queue.clear(promptSettledWithBackgroundWork);
 
-        // Turn 2 reactivates the worker and settles its prompt while the worker is still working.
+        // Turn 2 reactivates the worker, whose restarted follower projects its Round 2 reply.
         yield* startTurn(2, false);
-        yield* writeMembers("working");
-        yield* send({
-          sessionUpdate: "tool_call",
-          toolCallId: "call_post_round2",
-          kind: "other",
-          title: "Run post_message",
-          status: "completed",
-          rawInput: { text: "@author continue after settle" },
-        });
-        yield* send({
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "Waiting on @author after settle." },
-        });
-        yield* send(usage);
-        yield* releaseSteer;
-        yield* Queue.take(promptSettledWithBackgroundWork);
-
-        // Worker writes its Round 2 reply and parks without any further root usage_update or tool call.
         yield* writeTranscript([
           ...roundOneSteps,
           {
@@ -4027,6 +4009,33 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             content: "Round 2 done after prompt settlement.",
           },
         ]);
+        yield* writeMembers("working");
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: "call_post_round2",
+          kind: "other",
+          title: "Run post_message",
+          status: "completed",
+          rawInput: { text: "@author continue after settle" },
+        });
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.text === "Round 2 done after prompt settlement.",
+        );
+        // Root updates share the follower's callback permit, so this echo means the follower
+        // finished its file reads and is waiting on the test clock before the clock moves.
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Waiting on @author after settle." },
+        });
+        yield* until((event) => JSON.stringify(event).includes("Waiting on @author after settle."));
+        yield* send(usage);
+        yield* releaseSteer;
+        yield* Queue.take(promptSettledWithBackgroundWork);
+
+        // The worker parks without any further root usage_update or tool call.
         yield* writeMembers("mentions");
         yield* TestClock.adjust("5 seconds");
         assert.equal(yield* Queue.take(scheduledFinalizes), "3000 millis");
