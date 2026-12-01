@@ -135,7 +135,7 @@ const parse = (text: string) => {
   return rates.size < MIN_CURRENCIES ? undefined : { day, rates: [...rates] };
 };
 
-/** The guard's own refusals carry no cause; its lookup's is `EgressRefused` under undici's. */
+/** The guard's own refusals carry no cause; its lookup can leave `EgressRefused` in the cause chain. */
 const refused = (error: HttpClientError.HttpClientError) => {
   if (error.reason._tag !== "TransportError") return false;
   let cause: unknown = error.reason.cause;

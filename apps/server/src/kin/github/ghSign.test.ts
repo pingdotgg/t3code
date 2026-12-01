@@ -1020,12 +1020,10 @@ describe("kin-as-owner", () => {
     expect(shell.ownerUses().map((use) => use[4])).toEqual(["gh pr list -R invented-co/app"]);
   });
 
-  // Root writes through any mode, so the chmod below cannot make the record unwritable.
-  it.skipIf(process.getuid?.() === 0)("refuses to run what Kin can't record", () => {
+  it("refuses to run what Kin can't record", () => {
     using shell = makeShell({ app: true });
-    NodeFS.chmodSync(shell.app, 0o500);
+    NodeFS.mkdirSync(NodePath.join(shell.app, OWNER_USES_FILE));
     const result = shell.run("kin-as-owner", ["gh", "pr", "list"], { name: "Tech lead" });
-    NodeFS.chmodSync(shell.app, 0o700);
     expect(result.status).toBe(1);
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain("couldn't record");

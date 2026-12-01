@@ -21,6 +21,8 @@ import {
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
+import { browserSocketTrace } from "./vite/browserSocketTrace";
+import { tracedPlaywright } from "./vite/browserPageTrace";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
@@ -103,9 +105,11 @@ const unitTestProject = {
 // Hash checkout paths to ports 20000-23999; Vitest's fixed port collides under inherited strictPort.
 // Stay below ephemeral ranges: Windows reserves Hyper-V/WSL blocks there and EACCES is not skipped.
 const browserTestApiPort = 20_000 + ((Hash.string(import.meta.dirname) >>> 0) % 4_000);
+const traceBrowser = process.env.T3CODE_CI_BROWSER_SOCKET_TRACE === "1";
 
 const browserTestProject = {
   extends: true,
+  plugins: traceBrowser ? [browserSocketTrace()] : [],
   // Pre-bundle lazy browser and worker dependencies to avoid mid-run reloads.
   optimizeDeps: {
     include: [
@@ -144,7 +148,7 @@ const browserTestProject = {
     browser: {
       enabled: true,
       headless: true,
-      provider: playwright(),
+      provider: traceBrowser ? tracedPlaywright() : playwright(),
       instances: [{ browser: "chromium" }],
       screenshotFailures: false,
       commands: {

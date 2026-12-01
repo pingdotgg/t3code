@@ -30,6 +30,10 @@ jobs:
       desktop_launch: ${{ steps.detect.outputs.desktop_launch }}
       test: ${{ steps.detect.outputs.test }}
       test_packages: ${{ steps.detect.outputs.test_packages }}
+      test_mobile: >-
+        ${{ steps.detect.outputs.test != 'false' &&
+          (steps.detect.outputs.test_packages == '' ||
+            contains(format(' {0} ', steps.detect.outputs.test_packages), ' @t3tools/mobile ')) }}
       test_web: ${{ steps.detect.outputs.test_web }}
       test_server: ${{ steps.detect.outputs.test_server }}
       rust: ${{ steps.detect.outputs.rust }}
@@ -276,12 +280,8 @@ jobs:
           cat "$RUNNER_TEMP/typecheck.log"
           exit "$(cat "$RUNNER_TEMP/typecheck-status")"
 
-  # Everything except `t3` (apps/server) and the web app, which has its own job
-  # below. `--parallel` drops the package dependency ordering that `vp run`
-  # applies by default: these `test` tasks declare no `dependsOn` and resolve
-  # workspace deps from source, so ordering only bought us idle runners between
-  # dependency layers. The concurrency limit stays at the default 4 so peak load
-  # per runner is unchanged.
+  # Server, web and mobile have their own runners. These package tests read workspace
+  # dependencies from source and do not need dependency ordering.
   test:
     permissions:
       contents: read
@@ -290,7 +290,10 @@ jobs:
     needs: changes
     if: ${{ !startsWith(github.head_ref, 'kin/worker/') && (!cancelled() && needs.changes.outputs.test != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # The other packages alone reached 9m28s including setup in PR #1121.
+    timeout-minutes: 15
+    env:
+      TEST_DESKTOP: ${{ needs.changes.outputs.test_packages == '' || contains(format(' {0} ', needs.changes.outputs.test_packages), ' @t3tools/desktop ') }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -302,10 +305,12 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/setup-apt-mirrors
+        if: env.TEST_DESKTOP == 'true'
 
       # The desktop tests compile the browser secret helper. The install runs in
       # the background while Vite+ installs; the step before the tests waits for it.
       - name: Start installing browser secret helper build libraries
+        if: env.TEST_DESKTOP == 'true'
         run: |
           # Fetch only the indexes these main and universe packages need. The full set is ~42 MB,
           # which a slow mirror can stretch past the wait below.
@@ -323,17 +328,21 @@ jobs:
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
         with:
+          # A mobile-only change still runs the release checks above the package suites.
+          install: ${{ needs.changes.outputs.test_packages != '@t3tools/mobile' }}
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
 
       # electron's install.js (run by ensure:electron) reads this cache before it
       # downloads from GitHub. The key changes only with the Electron version.
       - name: Cache Electron download
+        if: env.TEST_DESKTOP == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/electron
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
 
       - name: Ensure Electron runtime is installed
+        if: env.TEST_DESKTOP == 'true'
         run: vp run --filter @t3tools/desktop ensure:electron
 
       - name: Test preview artifact validation
@@ -343,6 +352,7 @@ jobs:
         run: node --test .github/scripts/check-nightly-release.test.cjs .github/scripts/vercel-deployment-output.test.cjs .github/scripts/mobile-preview-comment.test.cjs .github/scripts/mobile-ios-preview-record.test.cjs .github/scripts/test-delta.test.cjs .github/scripts/workflow-credentials.test.cjs
 
       - name: Finish installing browser secret helper build libraries
+        if: env.TEST_DESKTOP == 'true'
         timeout-minutes: 5
         run: |
           until test -s "$RUNNER_TEMP/apt-status"; do sleep 1; done
@@ -351,14 +361,17 @@ jobs:
 
       # `changes` lists the affected packages, or nothing when all of them are.
       - name: Test
+        if: needs.changes.outputs.test_packages != '@t3tools/mobile'
         env:
           TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
         run: |
           set -o pipefail
-          filters=(--filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web')
+          filters=(--filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' --filter '!@t3tools/mobile')
           if [[ -n "$TEST_PACKAGES" ]]; then
             filters=()
-            for package in $TEST_PACKAGES; do filters+=(--filter "$package"); done
+            for package in $TEST_PACKAGES; do
+              if [[ "$package" != '@t3tools/mobile' ]]; then filters+=(--filter "$package"); fi
+            done
           fi
           # The runner's trace writer can crash on surrogate pairs in test output.
           vp run --parallel --concurrency-limit 4 "${filters[@]}" test 2>&1 | python3 -u -c '
@@ -367,11 +380,43 @@ jobs:
               sys.stdout.write(line.encode("ascii", "backslashreplace").decode("ascii"))
           '
 
-  # The web suite is the largest outside the server. In the shared Test job it
-  # started last and ran alone for about 40s after everything else finished.
-  # Browser tests are bound by the Vite server transforming modules for each
-  # file, not by Chromium, so a second runner (and Vite server) halves the job
-  # that gated every run. release.yml mirrors this test, test_web, and test_server split.
+  # The mobile tests were still running 5m54s after starting on the shared runner.
+  test_mobile:
+    permissions:
+      contents: read
+    name: Test Mobile
+    needs: changes
+    if: ${{ !startsWith(github.head_ref, 'kin/worker/') && !cancelled() && needs.changes.outputs.test_mobile != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
+
+      - name: Test
+        run: |
+          set -o pipefail
+          # The runner's trace writer can crash on surrogate pairs in test output.
+          vp run --filter @t3tools/mobile test 2>&1 | python3 -u -c '
+          import sys
+          for line in sys.stdin:
+              sys.stdout.write(line.encode("ascii", "backslashreplace").decode("ascii"))
+          '
+
+  # Split Vite transforms across runners and limit the number of test iframes
+  # each long-lived Chromium renderer sees. A disappearing page was still
+  # accumulating heap and documents shortly before it lost its connection.
   test_web:
     permissions:
       contents: read
@@ -384,7 +429,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -426,7 +471,40 @@ jobs:
           fi
 
       - name: Test
-        run: vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        env:
+          DEBUG: vitest:browser:playwright,vitest:browser:pool,pw:browser,vite:deps
+          T3CODE_CI_BROWSER_SOCKET_TRACE: "1"
+        run: |
+          echo "Disk before tests:"
+          df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
+          samples="$RUNNER_TEMP/web-memory.log"
+          : > "$samples"
+          (
+            trap 'if [[ -n "${delay:-}" ]]; then kill "$delay" 2>/dev/null || true; fi; exit' TERM
+            while true; do
+              memory=$(awk '/^(MemAvailable|SwapFree):/ { sub(/:$/, "", $1); printf "%s=%sKiB ", $1, $2 }' /proc/meminfo)
+              chromium=$(ps -eo comm=,rss= | awk '$1 ~ /^(chrome|chromium)($|[-_])/ { count++; rss += $2 }
+                END { printf "chromium_processes=%d chromium_rss=%dKiB", count, rss }')
+              printf '%s %s%s\n' "$(date -u +%FT%TZ)" "$memory" "$chromium"
+              sleep 10 &
+              delay=$!
+              wait "$delay"
+              unset delay
+            done
+          ) >> "$samples" &
+          sampler=$!
+          report_web_diagnostics() {
+            kill "$sampler" 2>/dev/null || true
+            wait "$sampler" 2>/dev/null || true
+            echo "Web memory samples:"
+            tail -n 60 "$samples" || true
+            echo "Recent kernel messages:"
+            (set -o pipefail; dmesg 2>/dev/null | tail -n 40) || journalctl -k -n 40 --no-pager 2>/dev/null || true
+            echo "Disk after tests:"
+            df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP" || true
+          }
+          trap report_web_diagnostics EXIT
+          vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
   # apps/server sets `fileParallelism: false`, so its test files run strictly
   # one at a time. Sharding spreads them over separate runners instead of
@@ -520,10 +598,13 @@ jobs:
           T3CODE_TRANSFER_BUDGET_RESULT_PATH: ${{ runner.temp }}/thread-transfer-result.json
           T3CODE_TRANSFER_BUDGET_SCENARIOS_PATH: ${{ runner.temp }}/thread-transfer-scenarios.json
         # One process per file spends ~2s starting before its tests run; one file per vCPU overlaps that.
-        run: >-
-          vp run test:cached -- --shard ${{ matrix.shard }}/${{ strategy.job-total }} --concurrency 4
-          --uncached apps/server/integration/transferBudgetV2.integration.test.ts
-          --verify-hits 1 apps/server
+        run: |
+          echo "Disk before tests:"
+          df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
+          trap 'echo "Disk after tests:"; df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"' EXIT
+          vp run test:cached -- --shard ${{ matrix.shard }}/${{ strategy.job-total }} --concurrency 4 \
+            --uncached apps/server/integration/transferBudgetV2.integration.test.ts \
+            --verify-hits 1 apps/server
 
       - name: Save Vitest module cache
         if: github.event_name == 'push' && steps.changes.outputs.test_server != 'false'
@@ -673,6 +754,7 @@ jobs:
         lint,
         build,
         test,
+        test_mobile,
         test_web,
         test_server,
         rust,

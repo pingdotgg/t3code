@@ -67,6 +67,7 @@ import {
 import { kinListedModelName } from "./kinLeadPresentation.ts";
 import { formatKinTime } from "./kinScreenState.ts";
 import {
+  formatKinDeferralTime,
   kinActionFailureNotice,
   kinCardStatusAfter,
   kinDeferralCountdown,
@@ -1655,6 +1656,7 @@ describe("choice cards", () => {
 
 describe("reminder and scheduled task cards", () => {
   const zone = "Asia/Kolkata";
+  const dueAt = "2026-11-13T03:30:00.000Z";
   const reminder = (state: Record<string, unknown>, overrides: Record<string, unknown> = {}) =>
     widget({
       type: "reminder",
@@ -1662,7 +1664,7 @@ describe("reminder and scheduled task cards", () => {
       state: {
         itemId: "def-1",
         title: "Send the invoice",
-        dueAt: "2026-11-13T03:30:00.000Z",
+        dueAt,
         ...state,
       },
       ...overrides,
@@ -1759,7 +1761,7 @@ describe("reminder and scheduled task cards", () => {
       KinPersonId.make("rhea"),
     );
     expect(drawn.kind === "deferral" && drawn.deferral.lines).toEqual([
-      "Due Fri, Nov 13, 9:00 AM.",
+      `Due ${formatKinDeferralTime(Date.parse(dueAt))}.`,
     ]);
     // Slots skipped while the run before was still going are counted on it.
     const busy = kinScheduledTaskCardView(

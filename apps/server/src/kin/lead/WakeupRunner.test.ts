@@ -1217,6 +1217,22 @@ describe("WakeupRunner", () => {
           SELECT wakeup_id AS "wakeupId", thread_id AS "threadId", run_id AS "runId"
           FROM kin_wakeups WHERE org_id = ${orgId} AND status = 'running' ORDER BY wakeup_id`;
       assert.isDefined(wake);
+      yield* threads
+        .streamStoredEventsFrom({
+          threadId: wake!.threadId,
+          afterSequence: 0,
+          eventType: "run.updated",
+        })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "run.updated" &&
+              event.payload.id === wake!.runId &&
+              event.payload.status === "running",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+        );
       const providerRun = threads.getThreadRecords(wake!.threadId, ["runs"], {
         runIds: [wake!.runId],
       });
