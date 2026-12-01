@@ -129,3 +129,37 @@ it("starts a keyboard-sourced menu on its first action when the opener was focus
   void createLocalApi().contextMenu.show(items, { x: 0, y: 0 }, "keyboard");
   expect(label()).toBe("Rename");
 });
+
+it("keeps focus on the parent menu when leaving a submenu onto a non-action area", async () => {
+  using fixture = setup();
+  const result = showContextMenuFallback(items);
+  const parentMenu = document.querySelector<HTMLElement>(
+    '[data-context-menu="true"][data-level="0"]',
+  )!;
+  const copyTrigger = [...parentMenu.querySelectorAll("button")].find(
+    (button) => button.textContent === "Copy",
+  )!;
+  await userEvent.hover(copyTrigger);
+
+  const submenu = document.querySelector<HTMLElement>(
+    '[data-context-menu="true"][data-level="1"]',
+  )!;
+  const pathButton = [...submenu.querySelectorAll("button")].find(
+    (button) => button.textContent === "Path",
+  )!;
+  await userEvent.hover(pathButton);
+  expect(label()).toBe("Path");
+
+  const separator = parentMenu.querySelector<HTMLElement>('[data-context-menu-separator="true"]')!;
+  await userEvent.hover(separator);
+
+  expect(document.querySelector('[data-context-menu="true"][data-level="1"]')).toBeNull();
+  expect(isContextMenuOpen()).toBe(true);
+  expect(document.activeElement).toBe(parentMenu);
+
+  press("ArrowDown");
+  expect(label()).toBe("Rename");
+  press("Escape");
+  expect(document.activeElement).toBe(fixture.origin);
+  await expect(result).resolves.toBeNull();
+});

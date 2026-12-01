@@ -374,6 +374,8 @@
   "c74296822829ad9d": "{count, plural, one {Versucht, {count} Pull Request zu lesen} other {Versucht, {count} Pull Requests zu lesen}}",
   "833fc9b60bf40749": "{count, plural, one {Pull Requests {count}-mal aufgelistet} other {Pull Requests {count}-mal aufgelistet}}",
   "ccae2617d4c92f7d": "{count, plural, one {Versucht, Pull Requests {count}-mal aufzulisten} other {Versucht, Pull Requests {count}-mal aufzulisten}}",
+  "47d674b1232b75b5": "{count, plural, =1 {Pull Requests gesucht} other {{count}-mal nach Pull Requests gesucht}}",
+  "bd9130b2a7ca2500": "{count, plural, =1 {Versucht, nach Pull Requests zu suchen} other {{count}-mal versucht, nach Pull Requests zu suchen}}",
   "630a8e9a6597b5de": "{count, plural, one {Versucht, {count} Pull Request zu öffnen} other {Versucht, {count} Pull Requests zu öffnen}}",
   "af6bb8e1d69c255f": "{count, plural, one {{count} offenen Pull Request gefunden} other {{count} offene Pull Requests gefunden}}",
   "c1751c0d62ccacb0": "{count, plural, one {{count} Pull Request geöffnet} other {{count} Pull Requests geöffnet}}",
@@ -531,7 +533,7 @@
   "f5bf314f4bd18441": "Dieses Gerät wartet auf die Genehmigung auf dem Host.",
   "94c2caab0a9d17a6": "Die Umgebung konnte die Verbindung nicht autorisieren.",
   "d084f7f88e5bf041": "{host} war {seconds} s lang eingefroren",
-  "ca97b6934f016952": "Die CPU ist überlastet (Last {load} auf {cpuCount} Kernen).",
+  "08b9f06856f3c309": "Die CPU ist überlastet (Last {load} auf {cpuCount, plural, one {{cpuCount} Kern} other {{cpuCount} Kernen}}).",
   "93e37fedae7eaa5b": "T3 Code auf {host} war zu beschäftigt, um zu antworten.",
   "5c5941732d5dfac6": "Die Kopplungsdaten sind ungültig.",
   "b8ca23ad7dda376e": "Diese Adresse führt zu {host}, einem anderen Rechner. Füge sie stattdessen als eigene Umgebung hinzu.",
@@ -1004,6 +1006,7 @@
   "466ac7fcdb97bb76": "{count, plural, one {{count} Datei geändert} other {{count} Dateien geändert}}",
   "85e7e6dd7b82b428": "{count, plural, one {{count} Befehl ausgeführt} other {{count} Befehle ausgeführt}}",
   "2f32bc94342dfe05": "{count, plural, one {{count}-mal im Web gesucht} other {{count}-mal im Web gesucht}}",
+  "2347343505185c49": "Dateien durchsucht",
   "7e912e12cb98dc12": "{count, plural, one {{count}-mal im Code gesucht} other {{count}-mal im Code gesucht}}",
   "caf1f6469208ea0d": "{count, plural, one {{count} Tool verwendet} other {{count} Tools verwendet}}",
   "8607edc6cc0ea393": "{count, plural, one {{count} Update erhalten} other {{count} Updates erhalten}}",
@@ -1027,6 +1030,7 @@
   "df27c56c829d5571": "{status, select, inProgress {Beobachtung von {changeRequest} #{number} wird beendet} completed {Beobachtung von {changeRequest} #{number} beendet} failed {Beobachtung von {changeRequest} #{number} konnte nicht beendet werden} declined {Beenden der Beobachtung von {changeRequest} #{number} abgelehnt} stopped {Beenden der Beobachtung von {changeRequest} #{number} abgebrochen} other {Beobachtung von {changeRequest} #{number} wird beendet}}",
   "5c5950e4810eee12": "{status, select, inProgress {Review-Leitfäden werden geschrieben} completed {Schreiben von Review-Leitfäden gestartet} failed {Review-Leitfäden konnten nicht geschrieben werden} declined {Schreiben von Review-Leitfäden abgelehnt} stopped {Schreiben von Review-Leitfäden abgebrochen} other {Review-Leitfäden werden geschrieben}}",
   "fffd51054a4240ab": "{status, select, inProgress {Review-Leitfaden wird gelesen} completed {Review-Leitfaden gelesen} failed {Review-Leitfaden konnte nicht gelesen werden} declined {Lesen eines Review-Leitfadens abgelehnt} stopped {Lesen eines Review-Leitfadens abgebrochen} other {Review-Leitfaden wird gelesen}}",
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Pull Requests werden gesucht} completed {Pull Requests gesucht} failed {Suche nach Pull Requests fehlgeschlagen} declined {Suche nach Pull Requests abgelehnt} stopped {Suche nach Pull Requests beendet} other {Pull Requests werden gesucht}}",
   "7d5c3318ee189f43": "{status, select, inProgress {Issues werden aufgelistet} completed {Issues aufgelistet} failed {Issues konnten nicht aufgelistet werden} declined {Auflisten von Issues abgelehnt} stopped {Auflisten von Issues abgebrochen} other {Issues werden aufgelistet}}",
   "6c1281a3cfade2ce": "{status, select, inProgress {Issue wird gelesen} completed {Issue gelesen} failed {Issue konnte nicht gelesen werden} declined {Lesen eines Issues abgelehnt} stopped {Lesen eines Issues abgebrochen} other {Issue wird gelesen}}",
   "28cddfd86d9c8ff5": "{status, select, inProgress {Issue wird erstellt} completed {Issue erstellt} failed {Issue konnte nicht erstellt werden} declined {Erstellen eines Issues abgelehnt} stopped {Erstellen eines Issues abgebrochen} other {Issue wird erstellt}}",
@@ -1211,6 +1215,7 @@
   "722d3fd5ecc61ff3": "Review-Leitfaden lesen",
   "96d54fd56d8b65ce": "Pull Request lesen",
   "1af212db47b37813": "Pull Requests auflisten",
+  "484cd83bb303bab8": "Pull Requests durchsuchen",
   "a01b71c7c36d05f5": "Pull Request öffnen",
   "5ddfea667ccceecf": "Pull Request aktualisieren",
   "c87d85c418b791a5": "Auf Pull Request antworten",
@@ -1594,7 +1599,6 @@
   "a06eb47a82969918": "Subagent",
   "f72e78f3cb4463f0": "Befehl",
   "fc933cf9b3edd743": "{fileName} geändert",
-  "2347343505185c49": "Dateien durchsucht",
   "bfdcde44fbbbb6b0": "Im Web gesucht",
   "add64ee99ad07f1d": "Genehmigung angefordert",
   "67a9640050c45ddc": "Eingabe angefordert",
@@ -1977,8 +1981,8 @@
   "c2f0e285ba21bf0f": "Schwebende Vorschau schließen",
   "2f38f2e60ed18790": "{count, plural, =1 {Browser ansehen} other {{count} Browser-Tabs ansehen}}",
   "50abaf3c0482c1fb": "In diesem Thread geöffnete Browser-Tabs ansehen und steuern",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
+  "be8cbe3b104ce8c6": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -1996,7 +2000,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "4d1f68ef069c7a0b": "Neuer Tab",
@@ -2210,8 +2214,8 @@
   "2301668017451371": "Verbindung zum Gerät wird hergestellt...",
   "763b01de7b957db6": "{count, plural, =1 {Gerät ansehen} other {{count} Geräte ansehen}}",
   "1fce83f5af71f632": "In diesem Thread geöffnete Geräte ansehen und steuern",
-  "459a156e0efc23f2": {
-    "t": "Plural",
+  "bf40ed08f61a3624": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -2229,7 +2233,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "9ecbf9cadd5bbf7f": "Abstürze beim Start",
@@ -2592,6 +2596,7 @@
   "0cfebee8b40cdf6e": "Archivierter Thread",
   "ab8222ce9132da09": "Beschreibung",
   "051acc34eaf9d1df": "Aktivität",
+  "a315f1af55e1949b": "Kommentare konnten nicht geladen werden.",
   "9d82ebf35bfb4043": "Hier ist noch nichts passiert.",
   "6a717189b43e9f0e": "Offen",
   "f8700aef3eb2cf71": "Geschlossen",
@@ -4940,7 +4945,17 @@
   "62180f6d3648fd2f": "Keine wartenden Nachrichten in dieser Warteschlange.",
   "d506b798402041ab": "Jetzt senden",
   "9a62f694ba5c35c5": "Thread wird geöffnet…",
-  "bb24a2960c689a20": "Dieser Thread ist im aktuellen mobilen Snapshot nicht verfügbar.",
+  "8b07116d3502d01d": "Umgebung nicht hinzugefügt",
+  "01b15b01b63e66c4": "Füge sie hinzu, um diesen Thread zu öffnen.",
+  "8a9fd44539c96376": "{environment} ist ausgeschaltet",
+  "cc4f72bc59354e2e": "Thread nicht gefunden",
+  "ef9ea9003dc0a8db": "Schalte sie ein, um diesen Thread zu öffnen.",
+  "7016fc23e61e3575": "Er wurde vielleicht gelöscht oder ist nicht auf {environment}.",
+  "1acc1aa4f6d58bd2": "Einschalten",
+  "64f95b70a04aef95": "Verbindung zu {environment} wird hergestellt",
+  "d1c609a7014144ce": "{environment} nicht erreichbar",
+  "e23ad820b25becae": "Der Thread wird geöffnet, sobald die Verbindung steht.",
+  "c8d660336f72b272": "Erneuter Versuch…",
   "41ca8f475c481866": "Subagent von {title}",
   "f3e00e6c416eab38": "Von {origin}",
   "bdfb9e7660ab25d3": "Thread konnte nicht fortgesetzt werden",
@@ -4956,6 +4971,7 @@
   "cbc2606e931511dd": "{provider}, {count, plural, one {{count} Modell} other {{count} Modelle}}",
   "15033b76c4b20e76": "Modell nicht verfügbar",
   "ed063bb30064ac7e": "Richte diesen Anbieter im Web oder auf dem Desktop ein oder wähle ein anderes Modell.",
+  "f8cfb0a4af931a49": "Favoriten",
   "440285ac659c7832": "Laufzeit",
   "a83559c38e1cd470": "Katalog",
   "16839051320ad525": "Ausgeblendete Modelle verwalten",
@@ -5020,7 +5036,7 @@
   "c6339e4d34ec73c1": "Zeigt den vollständigen Pi-Status",
   "18c6460bce3132af": "Agenten öffnen, {agents}",
   "5e3c9bba8874ee07": "Öffnet die Subagenten dieser Runde",
-  "033b171a794d21df": "{count, plural, one {Warteschlange öffnen, {count} Nachricht} other {Warteschlange öffnen, {count} Nachrichten}}",
+  "ef04b61d1fb828c5": "{count, plural, one {Warteschlange öffnen, {count} Nachricht} other {Warteschlange öffnen, {count} Nachrichten}}",
   "8b860386e64fd37e": "Öffnet eingereihte Nachrichten, um sie jetzt zu senden, zu bearbeiten oder zu entfernen",
   "9d95dabc4cf982ea": "{count, plural, one {{count} eingereiht} other {{count} eingereiht}}",
   "9073907c0a93baa1": "Zum Ende scrollen",
@@ -5387,7 +5403,7 @@
   "ea4beda46b22b8b0": "Verarbeitete Tokens",
   "212d974007cacf3f": "* bei Abrechnung zum vollen API-Preis",
   "45340a7dc1f89d51": "{count, plural, one {Über {sessions} Sitzung} other {Über {sessions} Sitzungen}}",
-  "2a57181a9d128463": "{share} der Kosten · {tokens} Tokens",
+  "1f72a25fddc7ab59": "{share} der Kosten · {tokens} {n, plural, one {Token} other {Tokens}}",
   "d8a6a99fbdda0d3e": "{share} der Tokens · {cost}",
   "19a3f4f2ba09e787": "Summen",
   "fcc03ac164ca00af": "{tokens} pro aktiver Stunde",
@@ -5416,7 +5432,7 @@
   "acdde9c11660b3e7": "{cost} Aufpreis",
   "52eb4ae22e3de46b": "Nach Modell",
   "0f806caee7d50d39": "{share} der Tokens · keine bekannten Preise",
-  "fa8c94215417c702": "keine bekannten Preise · {tokens} Tokens",
+  "dcd7939cdfa2b1d1": "keine bekannten Preise · {tokens} {n, plural, one {Token} other {Tokens}}",
   "77798cfa0f392e89": "Ohne Preis",
   "ab4208cfa3aa2c7c": [
     "Einmal gezählt über Umgebungen mit gemeinsamem Transkriptverzeichnis:",
@@ -5579,7 +5595,6 @@
   "45a94c724845ec1d": "Sonstige",
   "fceb81aa6685fb47": "Chats",
   "86798f07ba2d7f4d": "Issues durchsuchen",
-  "484cd83bb303bab8": "Pull Requests durchsuchen",
   "75ed31fcea4f741a": "Issues filtern",
   "cf53f68b6139955b": "Pull Requests filtern",
   "872d420b3ec7b32e": "{list, select, pullRequest {PR-Ansicht konnte nicht angewendet werden} other {Issue-Ansicht konnte nicht angewendet werden}}",
@@ -5808,7 +5823,6 @@
   "b294ba924b8cd9c1": "{term, select, mr {Einen Merge Request per URL oder Nummer anhängen} cr {Eine Änderungsanfrage per URL oder Nummer anhängen} other {Einen Pull Request per URL oder Nummer anhängen}}",
   "a7ae53d702ca2548": "Aus diesem Thread entfernen",
   "ae76dd262f9f5a43": "Das Repository wird weiterhin vom Projekt verfolgt",
-  "518ca475a032d313": "Verknüpfte {terms}",
   "28dd3410a8843fed": "Worktree",
   "a46d99e72af41cd4": "Repository-Status aktualisieren",
   "94662355bd93e456": "Kein Git-Repository",
