@@ -90,6 +90,14 @@ describe("terminal shell integration", () => {
         // The host's own startup files can print too; look for this test's line.
         expect(result.stdout).toContain(`FROM=1 1 ${zdotdir}\n`);
         expect(result.stderr).toContain(`${PROMPT_START}themed > ${INPUT_START}`);
+        // zsh reads the global zshrc right after this file, and macOS's sets HISTFILE from
+        // ZDOTDIR there, so the user's value is back by the time the file ends.
+        const afterZshenv = NodeChildProcess.spawnSync(
+          "zsh",
+          ["-f", "-i", "-c", 'source "$ZDOTDIR/.zshenv"; print -r -- "AFTER=${ZDOTDIR-unset}"'],
+          { env: { PATH, HOME: home, ZDOTDIR: paths.zdotdir }, encoding: "utf8" },
+        );
+        expect(afterZshenv.stdout).toContain("AFTER=unset\n");
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 

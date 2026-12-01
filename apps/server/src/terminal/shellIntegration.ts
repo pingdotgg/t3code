@@ -8,56 +8,40 @@ import * as Path from "effect/Path";
 // Shells T3 Code starts mark their prompts with OSC 133, so libghostty-vt
 // clears the prompt rows the shell redraws after a resize instead of keeping
 // a stale copy.
-const ZSHENV = `# T3 Code points ZDOTDIR here so zsh reads this file, then this folder's
-# .zshrc, and each hands over to the user's own startup file.
-__t3code_dir="$ZDOTDIR"
+const ZSHENV = `# T3 Code points ZDOTDIR here so zsh reads this file first. It puts the user's
+# ZDOTDIR back before anything else runs, as Ghostty's shell integration does:
+# the global zshrc that zsh reads next derives HISTFILE from ZDOTDIR.
 if (( $+T3CODE_ZSH_ZDOTDIR )); then
   builtin export ZDOTDIR="$T3CODE_ZSH_ZDOTDIR"
   builtin unset T3CODE_ZSH_ZDOTDIR
 else
   builtin unset ZDOTDIR
 fi
-if [[ -r "\${ZDOTDIR:-$HOME}/.zshenv" ]]; then
-  builtin source "\${ZDOTDIR:-$HOME}/.zshenv"
-fi
-# Only an interactive non-login shell goes on to this folder's .zshrc; a
-# login shell would read .zprofile and .zlogin from here too.
-if [[ -o interactive && ! -o login ]]; then
-  if (( $+ZDOTDIR )); then
-    __t3code_user_zdotdir="$ZDOTDIR"
+{
+  if [[ -r "\${ZDOTDIR-$HOME}/.zshenv" ]]; then
+    builtin source -- "\${ZDOTDIR-$HOME}/.zshenv"
   fi
-  builtin export ZDOTDIR="$__t3code_dir"
-fi
-builtin unset __t3code_dir
-`;
-
-const ZSHRC = `if (( $+__t3code_user_zdotdir )); then
-  builtin export ZDOTDIR="$__t3code_user_zdotdir"
-  builtin unset __t3code_user_zdotdir
-else
-  builtin unset ZDOTDIR
-fi
-if [[ -r "\${ZDOTDIR:-$HOME}/.zshrc" ]]; then
-  builtin source "\${ZDOTDIR:-$HOME}/.zshrc"
-fi
-
-# Mark the prompt with OSC 133 so the terminal knows which rows zsh redraws
-# after a resize and clears them first. A starts the prompt, and redraw=1 says
-# zsh redraws it, which libghostty-vt doesn't assume unless told. I starts the
-# input, which ends at the end of the line, where the command's output starts.
-__t3code_mark_prompt() {
-  builtin local ret=$?
-  # Prompt themes rebuild PS1 in their own precmd, so this one runs last.
-  if [[ "\${precmd_functions[-1]}" != __t3code_mark_prompt ]]; then
-    precmd_functions=("\${(@)precmd_functions:#__t3code_mark_prompt}" __t3code_mark_prompt)
+} always {
+  if [[ -o interactive ]]; then
+    # Mark the prompt with OSC 133 so the terminal knows which rows zsh redraws
+    # after a resize and clears them first. A starts the prompt, and redraw=1 says
+    # zsh redraws it, which libghostty-vt doesn't assume unless told. I starts the
+    # input, which ends at the end of the line, where the command's output starts.
+    __t3code_mark_prompt() {
+      builtin local ret=$?
+      # Prompt themes rebuild PS1 in their own precmd, so this one runs last.
+      if [[ "\${precmd_functions[-1]}" != __t3code_mark_prompt ]]; then
+        precmd_functions=("\${(@)precmd_functions:#__t3code_mark_prompt}" __t3code_mark_prompt)
+      fi
+      if [[ -o prompt_percent && "$PS1" != *$'\\e]133;A;redraw=1\\a'* ]]; then
+        PS1=$'%{\\e]133;A;redraw=1\\a%}'"$PS1"$'%{\\e]133;I\\a%}'
+      fi
+      return $ret
+    }
+    builtin typeset -ga precmd_functions
+    precmd_functions+=(__t3code_mark_prompt)
   fi
-  if [[ -o prompt_percent && "$PS1" != *$'\\e]133;A;redraw=1\\a'* ]]; then
-    PS1=$'%{\\e]133;A;redraw=1\\a%}'"$PS1"$'%{\\e]133;I\\a%}'
-  fi
-  return $ret
 }
-builtin typeset -ga precmd_functions
-precmd_functions+=(__t3code_mark_prompt)
 `;
 
 const BASH_RCFILE = `# T3 Code starts bash in POSIX mode with ENV pointing here, as Ghostty's shell
@@ -138,7 +122,6 @@ fi
 
 const FILES = [
   ["zsh/.zshenv", ZSHENV],
-  ["zsh/.zshrc", ZSHRC],
   ["bash/t3code.bash", BASH_RCFILE],
 ] as const;
 
