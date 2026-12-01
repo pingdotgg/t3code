@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { type EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type WorkflowRunsSnapshot,
+  type WorkflowRunSubject,
+} from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { WorkflowIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
@@ -10,6 +14,7 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { isElectron } from "../../env";
 import { isTerminalFocused } from "../../lib/terminalFocus";
 import {
+  closeWorkflowRunTab,
   selectThreadRightPanelState,
   useRightPanelStore,
   WORKFLOWS_PANEL_REF,
@@ -53,6 +58,10 @@ import {
 const EMPTY_SET: ReadonlySet<string> = new Set();
 const EMPTY_RECORD = {} as const;
 const EMPTY_MAP = new Map<string, string>();
+const EMPTY_SNAPSHOT: WorkflowRunsSnapshot = { runs: [], workflows: [], questions: [] };
+
+const runRowFocusOrigin = (origin: HTMLElement | null) =>
+  origin?.hasAttribute("data-workflow-run-row") ? origin : null;
 
 export function getWorkflowsShortcutContext() {
   return {
@@ -126,10 +135,15 @@ export function WorkflowRunsView({
   readonly shownTab: WorkflowPaneTab | null;
   readonly onSelect: (runId: string | null) => void;
   readonly onOpenThread: (runId: string, thread: WorkflowThreadTarget) => void;
-  readonly onOpenReference: (runId: string, reference: WorkflowRunSubject) => void;
+  readonly onOpenReference: (
+    runId: string,
+    reference: WorkflowRunSubject,
+    opener: HTMLButtonElement,
+  ) => void;
   readonly onOpenDefinitions: () => void;
 }) {
   const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
+  const snapshot = live.data ?? EMPTY_SNAPSHOT;
   const [pickedTab, setPickedTab] = useState<WorkflowListTab | null>(null);
   const [workflow, setWorkflow] = useState(EVERY_WORKFLOW);
   const [pickedKind, setPickedKind] = useLocalStorage(QUESTION_KIND_KEY, EVERY_KIND, Schema.String);
@@ -139,20 +153,18 @@ export function WorkflowRunsView({
   const wide = useMediaQuery("md");
   // Mirrors the list's own breakpoints below: where it shows, the run sits beside it.
   const listBeside = useMediaQuery(paneOpen ? "xl" : "md");
-  const panelOpen = useRightPanelStore(
-    (state) => selectThreadRightPanelState(state.byThreadKey, WORKFLOWS_PANEL_REF).isOpen,
+  const panel = useRightPanelStore((state) =>
+    selectThreadRightPanelState(state.byThreadKey, WORKFLOWS_PANEL_REF),
   );
-  const snapshot = live.data;
-  if (live.error) {
-    return <WorkflowsEmpty title={gt("Could not load workflow runs")} description={live.error} />;
-  }
-  if (!snapshot) {
-    return (
-      <p className="p-6 text-sm text-muted-foreground" role="status">
-        <T>Loading workflow runs…</T>
-      </p>
-    );
-  }
+  const panelOpen = panel.isOpen;
+  const surface = panel.surfaces[0];
+  const panelRun =
+    surface?.kind === "workflow-run" && surface.environmentId === environmentId ? surface : null;
+  const panelRunExists =
+    panelRun !== null && snapshot.runs.some((run) => run.runId === panelRun.runId);
+  const rememberedRunId =
+    !panelOpen && selectedRunId === null && panelRunExists ? panelRun.runId : null;
+  const staleSurfaceId = selectedRunId === null && !panelRunExists ? panelRun?.id : undefined;
   // A broken file is said even where nothing has run, or its workflows would just seem missing.
   const problemAlert =
     snapshot.definition?.problem == null ? null : (
@@ -199,39 +211,6 @@ export function WorkflowRunsView({
       }
     />
   );
-  // A link to a run says it is not here, even where nothing has run at all.
-  if (snapshot.runs.length === 0 && snapshot.workflows.length === 0 && selectedRunId !== null) {
-    return withProblem(notHere);
-  }
-  if (snapshot.runs.length === 0 && snapshot.workflows.length === 0) {
-    return withProblem(
-      <WorkflowsEmpty
-        title={gt("No workflow runs yet")}
-        description={
-          <T>
-            A workflow ties agents, code, schedules and questions to you into one run that survives
-            restarts. Write one under{" "}
-            <button
-              type="button"
-              className="underline underline-offset-2 hover:text-foreground"
-              onClick={onOpenDefinitions}
-            >
-              Definitions
-            </button>
-            , or ask an agent to.{" "}
-            <a
-              href={WORKFLOWS_GUIDE_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="underline underline-offset-2 hover:text-foreground"
-            >
-              Read the guide
-            </a>
-          </T>
-        }
-      />,
-    );
-  }
   // A skipped run opened by its link is shown all the same.
   const openedSkipped = snapshot.runs.some(
     (run) => run.runId === selectedRunId && run.status === "skipped",
@@ -318,7 +297,73 @@ export function WorkflowRunsView({
     const row = kind === EVERY_KIND ? undefined : listed.find((node) => node.run.runId === runId);
     onSelect((row === undefined ? null : askingKind([row], kind)?.run.runId) ?? runId);
   };
-  const currentRunId = listedFor(shown);
+  const empty = snapshot.runs.length === 0 && snapshot.workflows.length === 0;
+  const targetRunId =
+    empty || (selectedRunId === null && !wide) ? null : (shown?.run.runId ?? selectedRunId);
+  const targetTitle = shown?.run.title ?? gt("Workflow run");
+  const ready = Boolean(live.data && !live.error);
+  const named = selectedRunId !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the right panel store's tab on the run shown
+  useEffect(() => {
+    if (!ready || rememberedRunId !== null) return;
+    const panels = useRightPanelStore.getState();
+    if (targetRunId !== null) {
+      panels.openWorkflowRun(WORKFLOWS_PANEL_REF, {
+        environmentId,
+        runId: targetRunId,
+        title: targetTitle,
+      });
+      if (named) panels.show(WORKFLOWS_PANEL_REF);
+    } else if (staleSurfaceId !== undefined) {
+      panels.closeSurface(WORKFLOWS_PANEL_REF, staleSurfaceId);
+    }
+  }, [environmentId, named, ready, rememberedRunId, staleSurfaceId, targetRunId, targetTitle]);
+  if (live.error) {
+    return <WorkflowsEmpty title={gt("Could not load workflow runs")} description={live.error} />;
+  }
+  if (!live.data) {
+    return (
+      <p className="p-6 text-sm text-muted-foreground" role="status">
+        <T>Loading workflow runs…</T>
+      </p>
+    );
+  }
+  // A link to a run says it is not here, even where nothing has run at all.
+  if (empty && selectedRunId !== null) {
+    return withProblem(notHere);
+  }
+  if (empty) {
+    return withProblem(
+      <WorkflowsEmpty
+        title={gt("No workflow runs yet")}
+        description={
+          <T>
+            A workflow ties agents, code, schedules and questions to you into one run that survives
+            restarts. Write one under{" "}
+            <button
+              type="button"
+              className="underline underline-offset-2 hover:text-foreground"
+              onClick={onOpenDefinitions}
+            >
+              Definitions
+            </button>
+            , or ask an agent to.{" "}
+            <a
+              href={WORKFLOWS_GUIDE_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="underline underline-offset-2 hover:text-foreground"
+            >
+              Read the guide
+            </a>
+          </T>
+        }
+      />,
+    );
+  }
+  const currentRunId = listedFor(
+    panelOpen || named ? shown : (all.find((node) => node.run.runId === rememberedRunId) ?? null),
+  );
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {problemAlert}
@@ -453,7 +498,9 @@ export function WorkflowRunsView({
                         node.run.runId === selectedRunId && subjectShows(node.run.subject, shownTab)
                       }
                       onSelect={openListed}
-                      onOpenSubject={(subject) => onOpenReference(node.run.runId, subject)}
+                      onOpenSubject={(subject, opener) =>
+                        onOpenReference(node.run.runId, subject, opener)
+                      }
                     />
                   ))}
                 </ul>
@@ -473,10 +520,7 @@ export function WorkflowRunsView({
         {(shown === null && selectedRunId === null) || (selectedRunId === null && !wide) ? null : (
           <WorkflowRunPanel
             environmentId={environmentId}
-            runId={shown?.run.runId ?? selectedRunId ?? ""}
-            title={shown?.run.title ?? gt("Workflow run")}
             mode={selectedRunId === null || listBeside ? "inline" : "embedded"}
-            named={selectedRunId !== null}
             onClose={() => onSelect(null)}
           >
             <ScrollArea className="@container/feed min-h-0 min-w-0 flex-1">
@@ -491,7 +535,9 @@ export function WorkflowRunsView({
                   shownTab={shownTab}
                   onSelect={onSelect}
                   onOpenThread={(thread) => onOpenThread(shown.run.runId, thread)}
-                  onOpenReference={(reference) => onOpenReference(shown.run.runId, reference)}
+                  onOpenReference={(reference, opener) =>
+                    onOpenReference(shown.run.runId, reference, opener)
+                  }
                 />
               )}
             </ScrollArea>
@@ -502,25 +548,15 @@ export function WorkflowRunsView({
   );
 }
 
-/**
- * The app's right panel, holding the run shown as its one tab. Closing it closes the run; a run
- * the address names opens it again, however the address came to name it.
- */
+/** The app's right panel, holding the run shown as its one tab. */
 function WorkflowRunPanel({
   environmentId,
-  runId,
-  title,
   mode,
-  named,
   onClose,
   children,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly runId: string;
-  readonly title: string;
   readonly mode: "inline" | "embedded";
-  /** The address names this run, so it shows even after the panel was closed. */
-  readonly named: boolean;
   readonly onClose: () => void;
   readonly children: ReactNode;
 }) {
@@ -528,21 +564,16 @@ function WorkflowRunPanel({
   const panel = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, WORKFLOWS_PANEL_REF),
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the right panel store's tab on the run shown
-  useEffect(() => {
-    const panels = useRightPanelStore.getState();
-    panels.openWorkflowRun(WORKFLOWS_PANEL_REF, { environmentId, runId, title });
-    if (named) panels.show(WORKFLOWS_PANEL_REF);
-  }, [environmentId, runId, title, named]);
   const surface = panel.surfaces[0];
   if (!panel.isOpen || surface?.kind !== "workflow-run") return null;
   const close = () => {
-    useRightPanelStore.getState().close(WORKFLOWS_PANEL_REF);
+    closeWorkflowRunTab();
     onClose();
   };
   return (
     <RightPanelTabs
       mode={mode}
+      restoreFocusOnUnmount={runRowFocusOrigin}
       keybindings={keybindings}
       getShortcutContext={getWorkflowsShortcutContext}
       widthStorageKey="t3code:workflow-run-panel-width"
@@ -603,7 +634,7 @@ function WorkflowRunListItem({
   /** The run's subject shows beside it now. */
   readonly subjectOpen: boolean;
   readonly onSelect: (runId: string | null) => void;
-  readonly onOpenSubject: (subject: WorkflowRunSubject) => void;
+  readonly onOpenSubject: (subject: WorkflowRunSubject, opener: HTMLButtonElement) => void;
 }) {
   const { run } = node;
   const about = run.subject;
@@ -612,6 +643,7 @@ function WorkflowRunListItem({
     <li className={cn("rounded-lg", current ? "bg-accent" : undefined)}>
       <button
         type="button"
+        data-workflow-run-row
         aria-current={current ? "true" : undefined}
         className={cn(
           "flex w-full cursor-pointer flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:outline-none focus-visible:ring-inset",
@@ -638,7 +670,7 @@ function WorkflowRunListItem({
             reference={about}
             small
             open={subjectOpen}
-            onOpen={() => onOpenSubject(about)}
+            onOpen={(opener) => onOpenSubject(about, opener)}
           />
         </div>
       )}

@@ -988,7 +988,9 @@ function insightSource(text: string, options: RenderOptions): InsightSource | nu
         const inCode = code.some(([start, end]) => original >= start && original < end);
         let output = line;
         if (indent === undefined) {
-          const opening = inCode ? null : INSIGHT_OPENING.exec(value);
+          const opening = inCode
+            ? null
+            : INSIGHT_OPENING.exec(lineIndex === 0 ? value.replace(/^\uFEFF/u, "") : value);
           if (opening && !skipped.has(lineIndex)) {
             indent = opening[1] ?? "";
             opened++;
@@ -1447,10 +1449,13 @@ export function markdownHtmlComments(markdown: string): Array<{ start: number; e
 export function markdownReferenceDefinitions(markdown: string): string[] {
   const labels = new Map<string, string>();
   for (const match of markdown.matchAll(/\[((?:[^\\[\]]|\\.){1,999})\]:/g)) {
-    const label = match[1]!.replace(/[ \t\r\n\f\v]+/g, " ");
-    const key = label.trim().toLowerCase();
-    // `[^1]:` is a footnote.
-    if (key !== "" && !key.startsWith("^") && !labels.has(key)) labels.set(key, label);
+    // A label wrapped inside a blockquote continues after `>` prefixes, which may also be text.
+    for (const raw of [match[1]!, match[1]!.replace(/(\r\n?|\n)(?:[ \t]*>)+/g, "$1")]) {
+      const label = raw.replace(/[ \t\r\n\f\v]+/g, " ");
+      const key = label.trim().toLowerCase();
+      // `[^1]:` is a footnote.
+      if (key !== "" && !key.startsWith("^") && !labels.has(key)) labels.set(key, label);
+    }
   }
   if (labels.size === 0) return [];
   let probe = "";
