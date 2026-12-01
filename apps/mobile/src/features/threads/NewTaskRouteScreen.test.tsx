@@ -86,6 +86,11 @@ vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicato
 vi.mock("../../components/ui/AppBar", () => ({ AppBar: () => null }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/Button", () => ({ Button: () => null }));
+vi.mock("../../components/ui/Menu", () => ({
+  Menu: ({ children }: { children?: ReactNode }) => <>{children}</>,
+}));
+vi.mock("../../components/ui/SearchField", () => ({ SearchField: () => null }));
+vi.mock("../settings/settings-navigation", () => ({ openSettings: vi.fn() }));
 vi.mock("../../components/ui/ScreenContent", () => ({
   ScreenContent: ({ children }: { children?: ReactNode }) => <>{children}</>,
 }));
@@ -100,6 +105,7 @@ vi.mock("../connection/environmentStatusText", () => ({ runtimeConnectionErrorTe
 vi.mock("../../state/entities", () => ({
   useProjects: () => [regular, scratch],
   useServerConfigs: () => new Map([[environmentId, { scratchWorkspaceRoot: "/scratch" }]]),
+  useThreadShells: () => [],
 }));
 vi.mock("../../state/projects", () => ({ projectEnvironment: { openScratch: {} } }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => harness.openScratch }));

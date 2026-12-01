@@ -855,13 +855,10 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const handleRetryPreview = () => {
     void assetPreview.refresh().finally(() => setPreviewRevision((current) => current + 1));
   };
-  // iOS only: Android lays out a whole-file selectable TextView on the UI thread, which stalls.
+  // Android uses the sandboxed WebView selection surface in SourceFileSurface so large files
+  // don't stall the UI thread; both platforms cap selectable mode at the 1 MB preview.
   const canSelectText =
-    Platform.OS === "ios" &&
-    resolvedActiveMode === "source" &&
-    fileContents !== null &&
-    // One selectable view lays out the whole text; past the 1 MB preview that stalls.
-    fileContents.length <= 1024 * 1024;
+    resolvedActiveMode === "source" && fileContents !== null && fileContents.length <= 1024 * 1024;
   const selectingText = canSelectText && textSelectionPath === relativePath;
 
   const handleSelectFile = (path: string) => {

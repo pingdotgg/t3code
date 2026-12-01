@@ -7,6 +7,8 @@ import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTu
 import { useWorktreeSetup } from "./use-worktree-setup";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { AppBar } from "../../components/ui/AppBar";
+import type { AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
+import { useAtomValue } from "@effect/atom-react";
 import {
   StackActions,
   useIsFocused,
@@ -25,6 +27,12 @@ import {
 } from "react";
 import { useGT, useMessages } from "gt-react-native";
 import * as Option from "effect/Option";
+import {
+  canSnooze,
+  effectiveSnoozed,
+  resolveSnoozePresets,
+} from "@t3tools/client-runtime/state/thread-settled";
+import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import {
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
@@ -57,7 +65,16 @@ import { HeaderHeightContext } from "@react-navigation/elements";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
-import { scopedThreadKey } from "../../lib/scopedEntities";
+import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
+import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { copyThreadReference } from "../../lib/copyThreadReference";
+import { threadListEnvironmentsAtom } from "../../state/presentation";
+import { useThreadListActions } from "../home/useThreadListActions";
+import { openSettings } from "../settings/settings-navigation";
+import { threadCanArchive } from "../home/threadArchive";
+import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
+import { getThreadListV2NewBranchMenuTitle } from "./thread-list-v2-row-appearance";
+import { useThreadListNow } from "./use-thread-list-now";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { connectionRetryLabel } from "./floating-working-status";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -641,6 +658,23 @@ function ThreadRouteContent(
     label: "resume queue",
     reportFailure: false,
   });
+  const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
+  const goBackToList = useWorkspaceBackNavigation();
+  const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
+  const {
+    archiveThread,
+    confirmDeleteThread,
+    settleThread,
+    snoozeThread,
+    unsnoozeThread,
+    unsettleThread,
+    pinThread,
+    unpinThread,
+    renameThread,
+    regenerateThreadTitle,
+  } = useThreadListActions();
+  const [customSnoozeOpen, setCustomSnoozeOpen] = useState(false);
+  const threadListNow = useThreadListNow(selectedThread ? [selectedThread] : []);
   const continueThreadRun = useAtomCommand(threadEnvironment.startTurn, {
     label: "continue thread",
     reportFailure: false,
@@ -1257,6 +1291,254 @@ function ThreadRouteContent(
   }
 
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
+  const threadActionsMenu: AppBarMenu | null = (() => {
+    if (props.inspectorPresentation) return null;
+    const thread = selectedThread;
+    const nowIso = threadListNow;
+    const isPinned = thread.pinnedAt != null;
+    const isSnoozed =
+      listEnvironments.snoozeEnvironmentIds.has(thread.environmentId) &&
+      effectiveSnoozed(thread, { now: nowIso });
+    const isSettled =
+      listEnvironments.settlementEnvironmentIds.has(thread.environmentId) &&
+      thread.settledOverride === "settled";
+    const pinningSupported = listEnvironments.pinningEnvironmentIds.has(thread.environmentId);
+    const settlementSupported = listEnvironments.settlementEnvironmentIds.has(thread.environmentId);
+    const snoozeSupported =
+      listEnvironments.snoozeEnvironmentIds.has(thread.environmentId) &&
+      !isSnoozed &&
+      canSnooze(thread, { now: nowIso });
+    const titleRegenerationSupported = listEnvironments.titleRegenerationEnvironmentIds.has(
+      thread.environmentId,
+    );
+    const isRegeneratingTitle = thread.titleRegeneration != null;
+    const snoozePresets = snoozeSupported
+      ? resolveSnoozePresets(
+          new Date(nowIso),
+          listEnvironments.snoozePresetsByEnvironmentId.get(thread.environmentId)
+            ? { presets: listEnvironments.snoozePresetsByEnvironmentId.get(thread.environmentId)! }
+            : {},
+          m,
+        )
+      : [];
+    const items: AppBarMenuItem[] = [];
+
+    if (canOperateThread) {
+      if (pinningSupported) {
+        items.push({
+          id: isPinned ? "unpin" : "pin",
+          title: isPinned
+            ? gt("Unpin", { $context: "verb, thread action" })
+            : gt("Pin", { $context: "verb, thread action" }),
+          icon: isPinned ? "pin.slash" : "pin",
+          onPress: () => {
+            void (isPinned ? unpinThread(thread) : pinThread(thread));
+          },
+        });
+      }
+      if (isSnoozed) {
+        items.push({
+          id: "unsnooze",
+          title: gt("Wake thread"),
+          icon: "clock",
+          onPress: () => {
+            void unsnoozeThread(thread);
+          },
+        });
+      } else if (settlementSupported) {
+        items.push({
+          id: isSettled ? "unsettle" : "settle",
+          title: isSettled
+            ? gt("Un-settle", { $context: "verb, thread action" })
+            : gt("Settle", { $context: "verb, thread action" }),
+          icon: isSettled ? "arrow.uturn.backward" : "checkmark",
+          onPress: () => {
+            void (isSettled ? unsettleThread(thread) : settleThread(thread));
+          },
+        });
+      }
+      if (snoozeSupported) {
+        items.push({
+          id: "snooze",
+          title: gt("Snooze", { $context: "verb, thread action" }),
+          icon: "clock",
+          items: [
+            ...snoozePresets.map((preset) => ({
+              id: `snooze:${preset.id}`,
+              title: preset.label,
+              subtitle: preset.whenLabel,
+              onPress: () => {
+                void snoozeThread(thread, preset.snoozedUntil);
+              },
+            })),
+            {
+              id: "snooze:custom",
+              title: gt("Custom…", { $context: "custom snooze time" }),
+              icon: "calendar.badge.clock",
+              onPress: () => setCustomSnoozeOpen(true),
+            },
+          ],
+        });
+      }
+      items.push({
+        id: "rename",
+        title: gt("Rename", { $context: "verb, thread action" }),
+        icon: "square.and.pencil",
+        onPress: () => renameThread(thread),
+      });
+      if (titleRegenerationSupported) {
+        items.push({
+          id: "regenerate-title",
+          title: isRegeneratingTitle ? gt("Regenerating title…") : gt("Regenerate title"),
+          icon: "arrow.clockwise",
+          disabled: isRegeneratingTitle,
+          onPress: () => {
+            void regenerateThreadTitle(thread);
+          },
+        });
+      }
+      if (thread.latestRun?.completedAt != null && threadCanArchive(thread.runtime)) {
+        items.push({
+          id: "mark-unread",
+          title: gt("Mark unread"),
+          icon: "envelope.badge",
+          onPress: () => {
+            void markThreadUnread({
+              environmentId: thread.environmentId,
+              input: { threadId: thread.id },
+            });
+          },
+        });
+      }
+    }
+
+    if (selectedThreadProject) {
+      items.push({
+        id: "new-thread-in-project",
+        title: gt("New thread in {project}", { project: selectedThreadProject.title }),
+        icon: "plus.bubble",
+        onPress: () => {
+          selectDetail({
+            name: "Thread",
+            params: {
+              draft: {
+                requestId: uuidv4(),
+                environmentId: String(selectedThreadProject.environmentId),
+                projectId: String(selectedThreadProject.id),
+                title: selectedThreadProject.title,
+              },
+            },
+          });
+        },
+      });
+    }
+    if (thread.branch) {
+      items.push({
+        id: "new-thread-on-branch",
+        title: getThreadListV2NewBranchMenuTitle(thread.branch, m),
+        icon: "arrow.triangle.branch",
+        onPress: () => {
+          selectDetail({
+            name: "Thread",
+            params: {
+              draft: {
+                requestId: uuidv4(),
+                environmentId: String(thread.environmentId),
+                projectId: String(thread.projectId),
+                branch: thread.branch,
+                worktreePath: thread.worktreePath,
+              },
+            },
+          });
+        },
+      });
+    }
+
+    items.push(
+      {
+        id: "copy-thread",
+        title: gt("Copy thread"),
+        icon: "text.bubble",
+        onPress: () => {
+          const target = threadChipCopyTarget(
+            { environmentId: thread.environmentId, threadId: thread.id },
+            thread.title,
+            undefined,
+            m,
+          );
+          void copyThreadReference(target).then((didCopy) => {
+            if (!didCopy) Dialog.alert(target.failureTitle, gt("Try copying this thread again."));
+          });
+        },
+      },
+      {
+        id: "copy-thread-id",
+        title: gt("Copy thread ID"),
+        icon: "doc.on.doc",
+        onPress: () => copyTextWithHaptic(thread.id, { target: "thread-id" }),
+      },
+    );
+
+    if (selectedThreadProject) {
+      items.push({
+        id: "manage-project",
+        title: gt("Manage project"),
+        icon: "folder",
+        onPress: () => {
+          openSettings(navigation, "SettingsProjectOverview", {
+            projectKey: scopedProjectKey(
+              selectedThreadProject.environmentId,
+              selectedThreadProject.id,
+            ),
+          });
+        },
+      });
+    }
+
+    if (canOperateThread) {
+      items.push(
+        {
+          id: "archive",
+          title: gt("Archive", { $context: "verb, thread action" }),
+          icon: "archivebox",
+          onPress: () => {
+            const archivedEnvironmentId = String(thread.environmentId);
+            const archivedThreadId = String(thread.id);
+            void archiveThread(thread).then((archived) => {
+              if (!archived || !navigation.isFocused()) return;
+              const currentState = navigation.getState();
+              const activeRoute = currentState?.routes[currentState.index];
+              const params = activeRoute?.params as Record<string, unknown> | undefined;
+              if (
+                activeRoute?.name === "Thread" &&
+                params?.environmentId === archivedEnvironmentId &&
+                params?.threadId === archivedThreadId
+              ) {
+                goBackToList();
+              }
+            });
+          },
+        },
+        {
+          id: "delete",
+          title: gt("Delete", { $context: "verb, thread action" }),
+          icon: "trash",
+          destructive: true,
+          onPress: () => confirmDeleteThread(thread),
+        },
+      );
+    }
+
+    return {
+      title: gt("Thread actions"),
+      icon:
+        Platform.OS === "android"
+          ? { ios: "ellipsis.circle", android: "more_vert" }
+          : "ellipsis.circle",
+      items,
+    };
+  })();
+
   return (
     <>
       {inspectorHeader}
@@ -1271,6 +1553,14 @@ function ThreadRouteContent(
           content={inspectorContent}
         />
       ) : null}
+      {customSnoozeOpen ? (
+        <CustomSnoozeSheet
+          onClose={() => setCustomSnoozeOpen(false)}
+          onSnooze={(snoozedUntil) => {
+            void snoozeThread(selectedThread, snoozedUntil);
+          }}
+        />
+      ) : null}
       <GitActionProgressOverlay
         progress={gitActionProgress}
         onDismiss={() => dismissGitActionResult(gitActionThreadRef)}
@@ -1283,6 +1573,7 @@ function ThreadRouteContent(
               title={selectedThread.title}
               subtitle={threadStatusLabel ?? headerSubtitle}
               gitControls={threadGitControlProps}
+              threadMenu={threadActionsMenu}
               hasThreadCwd={selectedThreadCwd !== null}
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}

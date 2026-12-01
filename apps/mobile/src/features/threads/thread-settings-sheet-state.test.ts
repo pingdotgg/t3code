@@ -12,9 +12,9 @@ import {
   withRememberedModelOptions,
 } from "../../state/use-model-option-memory";
 import {
-  canCommitPendingModel,
+  canSelectModelOption,
   favoriteCatalogModels,
-  pendingModelAfterPress,
+  resolveSelectedModelOption,
   visibleCatalogModels,
 } from "./thread-settings-sheet-state";
 
@@ -74,21 +74,7 @@ afterEach(() => {
 });
 
 describe("thread settings sheet state", () => {
-  it("preserves in-progress edits when the staged model is pressed again", () => {
-    rememberModelOptions("codex", "gpt-next", [{ id: "effort", value: "medium" }]);
-    const pending = modelOption("gpt-next", [{ id: "effort", value: "high" }]);
-
-    expect(
-      pendingModelAfterPress({
-        current: pending,
-        pressed: modelOption("gpt-next"),
-        pressedIsApplied: false,
-        restoreSelection: withRememberedModelOptions,
-      })?.selection.options,
-    ).toEqual([{ id: "effort", value: "high" }]);
-  });
-
-  it("previews remembered options before Save when switching models", () => {
+  it("restores remembered options immediately when switching models", () => {
     const remembered = [
       { id: "effort", value: "high" },
       { id: "serviceTier", value: "priority" },
@@ -96,22 +82,20 @@ describe("thread settings sheet state", () => {
     rememberModelOptions("codex", "gpt-other", remembered);
     const pressed = modelOption("gpt-other");
 
-    const pending = pendingModelAfterPress({
-      current: modelOption("gpt-next"),
+    const selected = resolveSelectedModelOption({
       pressed,
-      pressedIsApplied: false,
       restoreSelection: withRememberedModelOptions,
     });
 
-    expect(pending?.selection).toEqual({ ...pressed.selection, options: remembered });
+    expect(selected.selection).toEqual({ ...pressed.selection, options: remembered });
     const preview = getProviderOptionDescriptors({
       caps: pressed.capabilities!,
-      selections: pending?.selection.options,
+      selections: selected.selection.options,
     });
     expect(preview.map(({ id, currentValue }) => ({ id, value: currentValue }))).toEqual(
       remembered,
     );
-    expect(pending?.selection).toEqual(withRememberedModelOptions(pressed.selection));
+    expect(selected.selection).toEqual(withRememberedModelOptions(pressed.selection));
   });
 
   it("keeps catalog defaults for scheduled-task picks even when options are remembered", () => {
@@ -121,16 +105,14 @@ describe("thread settings sheet state", () => {
     ]);
     const pressed = modelOption("gpt-other");
 
-    const pending = pendingModelAfterPress({
-      current: modelOption("gpt-next"),
+    const selected = resolveSelectedModelOption({
       pressed,
-      pressedIsApplied: false,
     });
 
-    expect(pending?.selection).toEqual(pressed.selection);
+    expect(selected.selection).toEqual(pressed.selection);
     const preview = getProviderOptionDescriptors({
       caps: pressed.capabilities!,
-      selections: pending?.selection.options,
+      selections: selected.selection.options,
     });
     expect(preview.map(({ id, currentValue }) => ({ id, value: currentValue }))).toEqual([
       { id: "effort", value: "medium" },
@@ -140,25 +122,25 @@ describe("thread settings sheet state", () => {
 
   // regression: #16816 sync model favorites and visibility across clients
   it("cannot select a hidden model exposed only for visibility management", () => {
-    const pending = modelOption("gpt-next");
+    const option = modelOption("gpt-next");
     expect(
-      canCommitPendingModel(pending, [
-        { providerKey: "codex", providerLabel: "Codex", models: [{ ...pending, isHidden: true }] },
+      canSelectModelOption(option, [
+        { providerKey: "codex", providerLabel: "Codex", models: [{ ...option, isHidden: true }] },
       ]),
     ).toBe(false);
   });
 
-  it("cannot save a staged model after sign-out removes it from the catalog", () => {
-    const pending = modelOption("gemini-native");
-    const group = { providerKey: "codex", providerLabel: "Codex", models: [pending] };
+  it("cannot select a model after sign-out removes it from the catalog", () => {
+    const option = modelOption("gemini-native");
+    const group = { providerKey: "codex", providerLabel: "Codex", models: [option] };
 
-    expect(canCommitPendingModel(pending, [group])).toBe(true);
-    expect(canCommitPendingModel(pending, [])).toBe(false);
+    expect(canSelectModelOption(option, [group])).toBe(true);
+    expect(canSelectModelOption(option, [])).toBe(false);
     expect(
-      canCommitPendingModel(pending, [
+      canSelectModelOption(option, [
         {
           ...group,
-          models: [{ ...pending, isUnavailable: true }],
+          models: [{ ...option, isUnavailable: true }],
         },
       ]),
     ).toBe(false);

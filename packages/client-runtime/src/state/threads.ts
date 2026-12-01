@@ -407,29 +407,29 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     );
   });
 
-  yield* Effect.addFinalizer(() =>
-    Effect.suspend(() => {
-      const { state: current, sequence: snapshotSequence } = committed;
-      return Option.match(current.data, {
-        onNone: () => Effect.void,
-        onSome: (projection) =>
-          !current.history.expanded
-            ? persist(
-                snapshotToPersist(
-                  snapshotSequence,
-                  projection,
-                  current.history,
-                  committed.acceptsBoundedSnapshots === true,
-                ),
-              )
-            : // The consumer may still be waiting out its delay; an expanded thread queues
-              // only cache repairs, which must survive leaving the thread.
-              queuedSnapshot !== undefined && queuedSnapshot !== savedSnapshot
-              ? persist(queuedSnapshot)
-              : Effect.void,
-      });
-    }),
-  );
+  const flushCommitted = Effect.suspend(() => {
+    const { state: current, sequence: snapshotSequence } = committed;
+    return Option.match(current.data, {
+      onNone: () => Effect.void,
+      onSome: (projection) =>
+        !current.history.expanded
+          ? persist(
+              snapshotToPersist(
+                snapshotSequence,
+                projection,
+                current.history,
+                committed.acceptsBoundedSnapshots === true,
+              ),
+            )
+          : // The consumer may still be waiting out its delay; an expanded thread queues
+            // only cache repairs, which must survive leaving the thread.
+            queuedSnapshot !== undefined && queuedSnapshot !== savedSnapshot
+            ? persist(queuedSnapshot)
+            : Effect.void,
+    });
+  });
+
+  yield* Effect.addFinalizer(() => flushCommitted);
 
   yield* runCachePersistence(persistence, persist).pipe(Effect.forkScoped);
 
@@ -457,6 +457,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ...current,
       status: current.status === "deleted" ? current.status : statusWithoutLiveData(current.data),
     }));
+    // A disconnect can be the last moment this process runs; keep the cache the next open uses.
+    yield* flushCommitted.pipe(Effect.forkScoped);
   });
   const setStreamError = (message: string) =>
     Ref.set(awaitingCompletion, false).pipe(
@@ -1108,7 +1110,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const markSynchronizing = Effect.gen(function* () {
     if (yield* Ref.get(resumingLive)) return;
     yield* SubscriptionRef.update(state, (current) =>
-      current.status === "deleted"
+      current.status === "deleted" ||
+      (current.status === "live" && Option.isSome(current.data) && Option.isNone(current.error))
         ? current
         : { ...current, status: "synchronizing" as const, error: Option.none() },
     );
