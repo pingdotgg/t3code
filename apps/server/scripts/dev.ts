@@ -18,15 +18,17 @@ let startedAt = 0;
 let restartPending = false;
 let stopping = false;
 let debounce: NodeJS.Timeout | undefined;
-const changedPaths = new Set<string>();
+const changedPaths = new Map<string, NodeFS.WatchEventType>();
 
 // `node --watch` cannot be used: on Windows, libuv reports NTFS last-access updates as changes,
 // so merely reading a source file (or an installed dependency directory) restarted the server.
 // A path counts as changed only when it is gone or written since the running server started.
-const isWrittenSinceStart = (path: string) => {
+// A moved-in directory counts via its rename: its files may report nothing or keep older timestamps.
+const isWrittenSinceStart = ([path, event]: [string, NodeFS.WatchEventType]) => {
   try {
     const stats = NodeFS.statSync(path);
-    return !stats.isDirectory() && Math.max(stats.mtimeMs, stats.ctimeMs) >= startedAt;
+    if (stats.isDirectory()) return event === "rename" && NodeFS.lstatSync(path).isDirectory();
+    return Math.max(stats.mtimeMs, stats.ctimeMs) >= startedAt;
   } catch {
     return true;
   }
@@ -55,7 +57,7 @@ const start = () => {
 
 const flush = () => {
   debounce = undefined;
-  const changed = [...changedPaths].find(isWrittenSinceStart);
+  const [changed] = [...changedPaths].find(isWrittenSinceStart) ?? [];
   changedPaths.clear();
   if (changed === undefined || stopping || restartPending) return;
   console.log(`[dev] Restarting '${entry}': ${NodePath.relative(serverDir, changed)} changed`);
@@ -64,8 +66,8 @@ const flush = () => {
   child.kill("SIGTERM");
 };
 
-const onChange = (path: string) => {
-  changedPaths.add(path);
+const onChange = (path: string, event: NodeFS.WatchEventType) => {
+  if (changedPaths.get(path) !== "rename") changedPaths.set(path, event);
   debounce ??= setTimeout(flush, 200);
 };
 
@@ -73,13 +75,13 @@ const onChange = (path: string) => {
 const watchers = packageDirs.flatMap((dir) => {
   const src = NodePath.join(dir, "src");
   return [
-    NodeFS.watch(dir, (_event, name) => {
-      if (name === "package.json") onChange(NodePath.join(dir, name));
+    NodeFS.watch(dir, (event, name) => {
+      if (name === "package.json") onChange(NodePath.join(dir, name), event);
     }),
     ...(NodeFS.existsSync(src)
       ? [
-          NodeFS.watch(src, { recursive: true }, (_event, name) =>
-            onChange(name ? NodePath.join(src, name) : src),
+          NodeFS.watch(src, { recursive: true }, (event, name) =>
+            onChange(name ? NodePath.join(src, name) : src, event),
           ),
         ]
       : []),

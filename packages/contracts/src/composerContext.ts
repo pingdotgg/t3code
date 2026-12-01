@@ -46,6 +46,7 @@ export const COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS = 16_000;
 export const COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS = 32_000;
 export const COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS = 8_000;
 export const COMPOSER_CONTEXT_PAGE_URL_MAX_CHARS = 2_048;
+export const COMPOSER_CONTEXT_PAGE_TITLE_MAX_CHARS = 2_048;
 
 export const ComposerContextId = TrimmedNonEmptyString.check(
   Schema.isMaxLength(CONTEXT_ID_MAX_CHARS),
@@ -74,6 +75,7 @@ const BoundedString = (max: number) => Schema.String.check(Schema.isMaxLength(ma
 const ShortString = BoundedString(2_048);
 const NullableShortString = Schema.NullOr(ShortString);
 const PageUrl = BoundedString(COMPOSER_CONTEXT_PAGE_URL_MAX_CHARS);
+const PageTitle = Schema.NullOr(BoundedString(COMPOSER_CONTEXT_PAGE_TITLE_MAX_CHARS));
 
 export const PullRequestContextMetadata = Schema.Struct({
   number: PositiveInt,
@@ -135,7 +137,7 @@ export type ElementContextSource = typeof ElementContextSource.Type;
 
 export const ElementContextDetails = Schema.Struct({
   pageUrl: PageUrl,
-  pageTitle: NullableShortString,
+  pageTitle: PageTitle,
   tagName: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
   selector: NullableShortString,
   htmlPreview: BoundedString(COMPOSER_CONTEXT_ELEMENT_HTML_MAX_CHARS),
@@ -158,7 +160,7 @@ export const PreviewAnnotationContextRecord = Schema.Struct({
   kind: Schema.Literal("preview-annotation"),
   annotationId: ShortString,
   pageUrl: PageUrl,
-  pageTitle: NullableShortString,
+  pageTitle: PageTitle,
   comment: BoundedString(COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS),
   targetSummary: ShortString,
   styleChanges: Schema.Array(ShortString).check(Schema.isMaxLength(200)),
