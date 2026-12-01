@@ -78,8 +78,26 @@ const perfInput = (kind: string) => perf?.inputs.push({ kind, at: performance.no
  */
 const timeline: Array<{ readonly at: number; readonly mark: string }> = [];
 const TIMELINE_LIMIT = 2_000;
+// Where a launch is judged, the timeline also says what Hermes's collections cost up to there.
+const GC_MARKS = new Set(["splash-hidden", "home-rows-committed"]);
 const mark = (name: string) => {
-  if (timeline.length < TIMELINE_LIMIT) timeline.push({ at: performance.now(), mark: name });
+  if (timeline.length >= TIMELINE_LIMIT) return;
+  timeline.push({ at: performance.now(), mark: name });
+  if (!GC_MARKS.has(name)) return;
+  const hermes = (
+    globalThis as {
+      HermesInternal?: {
+        getInstrumentedStats?: () => Record<string, number>;
+        ttiReached?: unknown;
+      };
+    }
+  ).HermesInternal;
+  const stats = hermes?.getInstrumentedStats?.();
+  if (!stats) return;
+  timeline.push({
+    at: performance.now(),
+    mark: `gc:${stats.js_numGCs}:${Math.round((stats.js_gcTime ?? 0) * 1000)}ms:heap${Math.round((stats.js_heapSize ?? 0) / 1048576)}mb:alloc${Math.round((stats.js_totalAllocatedBytes ?? 0) / 1048576)}mb:tti-${typeof hermes?.ttiReached}`,
+  });
 };
 mark("js-start");
 timelineMark = mark;
