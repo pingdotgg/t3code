@@ -545,8 +545,10 @@ const listCreate = define({
         definition_json AS json, defined_at AS "definedAt" FROM kin_list_proposals
       WHERE org_id = ${ctx.tap.orgId} AND proposal_id = ${plan.proposalId}
         AND agent_id = ${plan.draw.agentId}`;
-    if (row === undefined || row.definedAt !== null || row.json !== plan.definition)
-      return yield* stale("that list was made or changed since this was offered");
+    // As `defineProposed` says them: a changed proposal, or a list made already.
+    if (row === undefined || row.json !== plan.definition)
+      return yield* stale("the proposal changed");
+    if (row.definedAt !== null) return yield* stale("the list was already made");
   }),
   run: Effect.fn("KinActionCatalogue.runList")(function* (
     plan: PlanOf<"create_list">,
