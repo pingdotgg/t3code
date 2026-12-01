@@ -1,4 +1,5 @@
 import {
+  EnvironmentId,
   SlackChannelId,
   SlackError,
   SlackTs,
@@ -12,6 +13,7 @@ import {
   SLACK_SEARCH_QUERY_MAX_CHARS,
   groupSlackActivityRows,
   groupSlackSearchRows,
+  slackEnvironmentChoice,
   slackHeldFreshKeys,
   slackHoldFreshRows,
   slackKnownUnread,
@@ -394,5 +396,77 @@ describe("slackRateLimit", () => {
     expect(slackRateLimit(null)).toBeNull();
     expect(slackRateLimit(undefined)).toBeNull();
     expect(slackRateLimit({ reason: "rate-limited" })).toBeNull();
+  });
+});
+
+describe("slackEnvironmentChoice", () => {
+  const primary = EnvironmentId.make("primary");
+  const secondary = EnvironmentId.make("secondary");
+  const tertiary = EnvironmentId.make("tertiary");
+  const entry = (environmentId: EnvironmentId, slackGateway: boolean | undefined) => ({
+    environmentId,
+    slackGateway,
+  });
+
+  it.each([
+    ["primary has the gateway", primary, [entry(secondary, true), entry(primary, true)], primary],
+    [
+      "only a secondary has it",
+      primary,
+      [entry(primary, false), entry(secondary, true)],
+      secondary,
+    ],
+    [
+      "the first of several secondaries wins",
+      primary,
+      [entry(primary, false), entry(secondary, true), entry(tertiary, true)],
+      secondary,
+    ],
+    [
+      "none has it, so the primary stays to explain the missing tool",
+      primary,
+      [entry(secondary, false), entry(primary, false)],
+      primary,
+    ],
+    [
+      "all report nothing, so the primary stays",
+      primary,
+      [entry(secondary, undefined), entry(primary, undefined)],
+      primary,
+    ],
+    [
+      "an unknown primary never beats a secondary that has it",
+      primary,
+      [entry(primary, undefined), entry(secondary, true)],
+      secondary,
+    ],
+    [
+      "no primary and none has it, so the first connected stays",
+      null,
+      [entry(secondary, false), entry(tertiary, false)],
+      secondary,
+    ],
+    [
+      "no primary, a later one has it",
+      null,
+      [entry(secondary, false), entry(tertiary, true)],
+      tertiary,
+    ],
+    [
+      "a primary that is not connected is not chosen over a capable one",
+      primary,
+      [entry(secondary, true)],
+      secondary,
+    ],
+    [
+      "a primary that is not connected stays when none has it",
+      primary,
+      [entry(secondary, false)],
+      primary,
+    ],
+    ["no environments", null, [], null],
+    ["a primary and nothing connected", primary, [], primary],
+  ] as const)("%s", (_name, primaryId, connected, expected) => {
+    expect(slackEnvironmentChoice(primaryId, connected)).toBe(expected);
   });
 });
