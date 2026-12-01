@@ -425,14 +425,18 @@ export function scopeThreadShell(
   return presentThreadShell(environmentId, thread);
 }
 
-const THREAD_PROVIDER_STACK_LIMIT = 3;
-
-export function resolveThreadProviderStack(
+/** The newest earlier provider the lookup still knows; removed instances are skipped. */
+export function resolveThreadPreviousProvider<T>(
   thread: Pick<EnvironmentThreadShell, "providerInstanceHistory" | "modelSelection" | "runtime">,
-): ReadonlyArray<ProviderInstanceId> {
+  lookup: (instanceId: ProviderInstanceId) => T | undefined,
+): T | null {
   const current = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
-  const previous = thread.providerInstanceHistory.filter((instanceId) => instanceId !== current);
-  return [...previous.slice(-(THREAD_PROVIDER_STACK_LIMIT - 1)), current];
+  for (const instanceId of [...thread.providerInstanceHistory].reverse()) {
+    if (instanceId === current) continue;
+    const provider = lookup(instanceId);
+    if (provider !== undefined) return provider;
+  }
+  return null;
 }
 
 /**

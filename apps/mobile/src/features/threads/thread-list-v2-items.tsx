@@ -86,7 +86,7 @@ import {
   threadHasUnseenCompletion,
   resolveThreadListV2RowStatus,
   resolveThreadListV2Status,
-  resolveThreadListV2ProviderStack,
+  resolveThreadListV2PreviousProvider,
   resolveThreadListV2SwipeActions,
   layoutThreadListV2RowMenuActions,
   threadListV2RowAccessibilityLabel,
@@ -951,14 +951,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const dormant = useSwipeRowDormant(props.activationKey);
 
   const selectThread = () => onSelectThread(thread);
-  const { providerStack, providerIconUrl } = useMemo(() => {
+  const { previousProvider, providerIconUrl } = useMemo(() => {
     const provider = props.providers?.find(
       (candidate) =>
         candidate.instanceId ===
         (thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId),
     );
     return {
-      providerStack: resolveThreadListV2ProviderStack(thread, props.providers),
+      previousProvider: resolveThreadListV2PreviousProvider(thread, props.providers),
       providerIconUrl: provider?.iconUrl,
     };
   }, [thread, props.providers]);
@@ -1535,7 +1535,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           instance: providerInstance,
           iconUrl: providerIconUrl,
           nameLabel: providerNameLabel,
-          earlier: providerStack.slice(0, -1),
+          previous: previousProvider,
         }
       : null,
     subagents: thread.pendingBackgroundTasks.filter((task) => task.kind === "subagent").length,
@@ -1862,8 +1862,8 @@ export interface ThreadRowItemContent {
     readonly instance: ThreadRowProviderInstance;
     readonly iconUrl: string | null | undefined;
     readonly nameLabel: string | null;
-    /** Providers the thread was handed off from, oldest first. */
-    readonly earlier?: ReadonlyArray<ThreadListProvider>;
+    /** The provider the thread was last handed off from. */
+    readonly previous?: ThreadListProvider | null;
   } | null;
   /** Subagents the thread is running. */
   readonly subagents: number;
@@ -2014,13 +2014,24 @@ export function threadRowItemNode(
     case "agents":
       return agents ? (
         <View className="flex-row items-center">
-          {agents.earlier?.map((provider) => (
-            // Clipped, not covered: the next logo starts 6px in, and a clip holds on any row
-            // background, including the hover one.
-            <View key={provider.instanceId} className="mr-px w-[5px] overflow-hidden opacity-30">
-              <ProviderIcon provider={provider.driver} iconUrl={provider.iconUrl} size={12} />
-            </View>
-          ))}
+          {agents.previous ? (
+            <>
+              <View className="opacity-40">
+                <ProviderIcon
+                  provider={agents.previous.driver}
+                  iconUrl={agents.previous.iconUrl}
+                  size={12}
+                />
+              </View>
+              <SymbolView
+                name="chevron.right"
+                size={9}
+                tintColorClassName={tone.icon}
+                type="monochrome"
+                style={{ marginHorizontal: 2 }}
+              />
+            </>
+          ) : null}
           <ProviderInstanceIcon
             iconUrl={agents.iconUrl}
             provider={agents.instance.driverKind}
