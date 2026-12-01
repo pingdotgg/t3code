@@ -257,6 +257,12 @@
   ],
   "packageOverrides": [
     {
+      "name": "@gils/analytics",
+      "license": "LicenseRef-Gils-Studio",
+      "sourceUrl": "https://github.com/gils-studio/gils-analytics",
+      "noticeFile": "packages/client-runtime/deps/gils-analytics.NOTICE"
+    },
+    {
       "name": "entities",
       "version": "8.1.0",
       "license": "BSD-2-Clause",

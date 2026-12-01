@@ -22,6 +22,7 @@ import {
   connectionTracesAvailable,
 } from "../observability/ConnectionTracesSwitch";
 import { crashReportingAvailable, setCrashReportsEnabled } from "../observability/observe";
+import { ProblemReportsSetting } from "./ProblemReportsSetting";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
@@ -107,6 +108,7 @@ export function SettingsDiagnosticsRouteScreen() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
+        <ProblemReportsSetting />
         {crashReportingAvailable ? <CrashReportsSetting /> : null}
         {connectionTracesAvailable ? <ConnectionTracesSetting /> : null}
 

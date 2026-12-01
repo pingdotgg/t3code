@@ -20,5 +20,13 @@
     // pins the sum; change both together.
     "DAILY_CAP_SECONDS": "12000",
   },
+  // T3 Code's problem analytics (gils-studio/t3code#239): hosts forward their clients' batches here,
+  // the only way into Gils Analytics. Production only, like the rest of this Worker.
+  "services": [
+    { "binding": "ANALYTICS", "service": "gils-analytics", "entrypoint": "AnalyticsIngest" },
+  ],
+  // The plan lives in packages/client-runtime; its SDK import resolves to this package's copy, so a
+  // deploy needs only this folder installed.
+  "alias": { "@gils/analytics/plan": "./node_modules/@gils/analytics/dist/plan.js" },
   "observability": { "enabled": true },
 }

@@ -36,6 +36,7 @@ import {
   type VoiceServerClient,
 } from "./voiceOutbox";
 import { voiceOutboxFileStore } from "./voiceOutboxStore";
+import { reportVoiceOutcome } from "../observability/problemAnalytics";
 import {
   threadVoiceStatus,
   VOICE_MESSAGE_LABEL,
@@ -178,6 +179,7 @@ export const voiceOutbox = new VoiceOutbox({
   language: deviceLanguage,
   speaker: currentMessageAuthorName,
   now: Date.now,
+  reportOutcome: reportVoiceOutcome,
 });
 
 function applyServers(next: VoiceServers): void {

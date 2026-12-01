@@ -114,6 +114,7 @@ import * as FleetReservations from "./fleet/FleetReservations.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as VoiceAttestations from "./voice/VoiceAttestations.ts";
 import * as VoiceProxy from "./voice/VoiceProxy.ts";
+import * as ProblemAnalytics from "./problemAnalytics/ProblemAnalytics.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
@@ -906,6 +907,7 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(layerResourceDiagnostics),
   Layer.provideMerge(TraceDiagnostics.layer),
   Layer.provideMerge(TriageService.layer.pipe(Layer.provide(GitVcsDriver.layer))),
+  Layer.provideMerge(ProblemAnalytics.layer),
   // Layers memoize by reference, so this is the same policy the settings layer reads.
   Layer.provideMerge(AnalyticsService.layer.pipe(Layer.provide(ManagedPolicy.layer))),
   Layer.provideMerge(ExternalLauncher.layer),
