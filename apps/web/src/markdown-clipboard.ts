@@ -190,7 +190,8 @@ function numberedListItems(list: Element): { item: Element; number: number }[] {
 function serializeList(list: Element, ordered: boolean, inTableCell: boolean): string {
   const items = numberedListItems(list);
   if (items.length === 0) return "";
-  // Markers past nine digits read as text; numbers counted on from a valid marker follow it anyway.
+  // CommonMark markers stop at nine digits and only the first sets the numbering, so items
+  // counted on from a valid marker stay at the limit instead of turning into paragraph text.
   let cap = Infinity;
   return `${items
     .map(({ item, number }, index) => {

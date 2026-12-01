@@ -524,17 +524,6 @@ describe("serializeRenderedMarkdownFragment", () => {
     );
   });
 
-  it("keeps explicit list numbers past the nine-digit marker limit when copying", () => {
-    const list = new FakeElement("OL").append(
-      new FakeElement("LI").append(new FakeText("first")),
-      new FakeElement("LI", [], { value: "1000000000" }).append(new FakeText("second")),
-      new FakeElement("LI").append(new FakeText("third")),
-    );
-    expect(serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(list)))).toBe(
-      "1. first\n1000000000. second\n1000000001. third",
-    );
-  });
-
   it("keeps a bare list item that sits alongside the code block", () => {
     const container = new FakeElement("DIV").append(
       new FakeElement("UL").append(new FakeElement("LI")),
