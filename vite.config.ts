@@ -15,9 +15,9 @@ const TEST_EXCLUDE = [
   // The Conn Server (Rust) has its own checks; its tools/*.test.ts run inside apps/server.
   "apps/conn-server/**",
   // The standalone API panel uses bun:test.
-  "apps/panels/api/tests/**",
+  "apps/conn-gpui/panels/api/tests/**",
   // The standalone panel starter runs these with bun:test.
-  "apps/panels/starter/tests/**",
+  "tools/panel-starter/tests/**",
 ];
 
 // Directories whose tests belong to a package's own test config. desktop also
@@ -194,9 +194,7 @@ export default defineConfig({
       // The native SwiftUI iPhone app (Xcode project, asset catalogs, generated bindings).
       "apps/ios/**",
       // The design labs are a standalone npm package that CI does not check.
-      "apps/lab-*/**",
-      "apps/package.json",
-      "apps/package-lock.json",
+      "tools/design-labs/**",
       "crates/**",
       "infra/task-cache/vendor/**",
       // Macroscope requires one glob per line; Markdown formatting corrupts it.
@@ -237,7 +235,7 @@ export default defineConfig({
       "apps/conn-server/**",
       "apps/conn-gpui/**",
       "apps/ios/**",
-      "apps/lab-*/**",
+      "tools/design-labs/**",
       "crates/**",
       "infra/task-cache/vendor/**",
       "dist",
