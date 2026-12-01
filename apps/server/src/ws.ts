@@ -29,6 +29,8 @@ import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
 import {
   AcpRegistryOperationError,
+  type BoardCard,
+  BoardError,
   CommandId,
   authScopeResponse,
   AuthAccessStreamError,
@@ -52,7 +54,7 @@ import {
   type OrchestrationV2Command,
   type GitActionProgressEvent,
   type GitManagerServiceError,
-  type MessageId,
+  MessageId,
   type AcpRegistryDeleteSessionInput,
   type AcpRegistryDisableProviderInput,
   type AcpRegistryListProvidersInput,
@@ -137,6 +139,7 @@ import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as ThreadFolders from "./threadFolders/ThreadFolderService.ts";
 import * as ThreadSideTasks from "./threadSideTasks/ThreadSideTaskService.ts";
+import * as BoardBrief from "./board/BoardBrief.ts";
 import * as Board from "./board/BoardService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
@@ -1516,6 +1519,7 @@ export const layerWsRpc = (
       const threadFolders = yield* ThreadFolders.ThreadFolderService;
       const threadSideTasks = yield* ThreadSideTasks.ThreadSideTaskService;
       const board = yield* Board.BoardService;
+      const boardBrief = yield* BoardBrief.BoardBriefService;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -1544,6 +1548,33 @@ export const layerWsRpc = (
           Effect.orDie,
           Effect.map((id) => CommandId.make(`server:${tag}:${id}`)),
         );
+      // A card sent back carries on in its newest thread, with the user's note as the next message.
+      const sendBackToThread = Effect.fn("ws.boardSendBack")(
+        function* (
+          mutation: { readonly cardId: string; readonly note: string },
+          cards: ReadonlyArray<BoardCard>,
+        ) {
+          const note = mutation.note.trim();
+          const threadId = cards.find((card) => card.id === mutation.cardId)?.threadIds.at(-1);
+          if (note.length === 0 || threadId === undefined) return;
+          const id = yield* random.uuidV4().pipe(Effect.orDie);
+          yield* orchestrationEngine.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`server:board-send-back:${id}`),
+            threadId,
+            messageId: MessageId.make(`message:board-send-back:${id}`),
+            text: note,
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+        },
+        Effect.mapError(
+          (cause) =>
+            new BoardError({ message: "The card moved back, but the note was not sent.", cause }),
+        ),
+      );
       const resolvePullRequestSyncKey = (reference: PullRequestRef) =>
         reference.host !== undefined && reference.repository.includes("/")
           ? Effect.succeed(pullRequestSyncKey(reference))
@@ -2415,7 +2446,20 @@ export const layerWsRpc = (
         [WS_METHODS.threadSideTasksSubscribe]: (_input) => threadSideTasks.subscribeList(),
         [WS_METHODS.threadSideTasksMutate]: (input) => threadSideTasks.mutate(input),
         [WS_METHODS.boardSubscribe]: (_input) => board.subscribeList(),
-        [WS_METHODS.boardMutate]: (input) => board.mutate(input),
+        [WS_METHODS.boardMutate]: (input) =>
+          board
+            .mutate(input)
+            .pipe(
+              Effect.tap((result) =>
+                input.type === "card.sendBack"
+                  ? sendBackToThread(input, result.cards)
+                  : Effect.void,
+              ),
+            ),
+        [WS_METHODS.boardCardSummaries]: (input) => board.cardSummaries(input.cardId),
+        [WS_METHODS.boardDecisions]: (_input) => board.decisions(),
+        [WS_METHODS.boardBrief]: (input) =>
+          board.list().pipe(Effect.flatMap(({ cards }) => boardBrief.brief(input, cards))),
         [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
           providerSessionManager.subscribePromptSuggestion(input.threadId),
         [WS_METHODS.workflowsSubscribe]: (input) =>

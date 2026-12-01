@@ -145,6 +145,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadSideTasks: Schema.optionalKey(Schema.Boolean),
   /** The board of notes and agent work, over `board.*` RPCs. */
   board: Schema.optionalKey(Schema.Boolean),
+  /** Board requirements with tasks, dependencies and summaries (`board.cardSummaries`, `board.decisions`, `board.brief`). */
+  boardTasks: Schema.optionalKey(Schema.Boolean),
   threadAutoSettleOptOut: Schema.optionalKey(Schema.Boolean),
   threadProjectFromScratch: Schema.optionalKey(Schema.Boolean),
   threadTitleRegeneration: Schema.optionalKey(Schema.Boolean),

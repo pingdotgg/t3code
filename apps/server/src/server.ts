@@ -8,7 +8,10 @@ import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.t
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as ThreadFolderAutoFileReactor from "./threadFolders/ThreadFolderAutoFileReactor.ts";
+import * as BoardAutoAdvanceReactor from "./board/BoardAutoAdvanceReactor.ts";
 import * as BoardAutoFlowReactor from "./board/BoardAutoFlowReactor.ts";
+import * as BoardBriefScheduler from "./board/BoardBriefScheduler.ts";
+import * as BoardDocs from "./board/BoardDocs.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
@@ -750,6 +753,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerThreadPullRequestWorker,
   ThreadFolderAutoFileReactor.layer,
   BoardAutoFlowReactor.layer,
+  BoardAutoAdvanceReactor.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+  BoardDocs.layer,
+  BoardBriefScheduler.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
   KeepAwake.layer,
 
   DelegatedTaskAnalytics.layer,

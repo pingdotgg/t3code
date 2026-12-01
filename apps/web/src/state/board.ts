@@ -10,6 +10,7 @@ import {
   type BoardCard,
   BoardCardId,
   type BoardListResult,
+  type BoardModule,
   type BoardMutation,
   type EnvironmentId,
 } from "@t3tools/contracts";
@@ -23,6 +24,11 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { readEnvironmentScope } from "./session";
 
+/** A module and the environment that keeps it. */
+export interface EnvironmentBoardModule extends BoardModule {
+  readonly environmentId: EnvironmentId;
+}
+
 /** A card and the environment that keeps it. */
 export interface EnvironmentBoardCard extends BoardCard {
   readonly environmentId: EnvironmentId;
@@ -30,11 +36,27 @@ export interface EnvironmentBoardCard extends BoardCard {
 
 interface EnvironmentBoard {
   readonly cards: ReadonlyArray<EnvironmentBoardCard>;
+  /** Plans an agent proposed that the user has not taken; kept off every other view. */
+  readonly drafts: ReadonlyArray<EnvironmentBoardCard>;
+  readonly modules: ReadonlyArray<EnvironmentBoardModule>;
   readonly autoFlow: boolean;
+  /** The document library's folder on that environment's machine. */
+  readonly docsDir: string | null;
+  readonly briefEnabled: boolean;
+  readonly briefTime: string | null;
   readonly loaded: boolean;
 }
 
-const EMPTY_BOARD: EnvironmentBoard = Object.freeze({ cards: [], autoFlow: true, loaded: false });
+const EMPTY_BOARD: EnvironmentBoard = Object.freeze({
+  cards: [],
+  drafts: [],
+  modules: [],
+  autoFlow: true,
+  docsDir: null,
+  briefEnabled: false,
+  briefTime: null,
+  loaded: false,
+});
 
 /** An environment's board; environments without the feature never subscribe. */
 const environmentBoardAtomFamily = Atom.family((environmentId: EnvironmentId) => {
@@ -46,9 +68,15 @@ const environmentBoardAtomFamily = Atom.family((environmentId: EnvironmentId) =>
     const result = get(serverEnvironment.boardLive({ environmentId, input: {} }));
     if (!AsyncResult.isSuccess(result) || result.value === previousList) return previous;
     previousList = result.value;
+    const all = result.value.cards.map((card) => ({ ...card, environmentId }));
     previous = {
-      cards: result.value.cards.map((card) => ({ ...card, environmentId })),
+      cards: all.filter((card) => !card.draft),
+      drafts: all.filter((card) => card.draft),
+      modules: result.value.modules.map((module) => ({ ...module, environmentId })),
       autoFlow: result.value.autoFlow,
+      docsDir: result.value.docsDir,
+      briefEnabled: result.value.briefEnabled,
+      briefTime: result.value.briefTime,
       loaded: true,
     };
     return previous;
@@ -68,10 +96,25 @@ let previousIds: ReadonlyArray<EnvironmentId> = [];
 let previousBoards: ReadonlyArray<EnvironmentBoard> = [];
 let previousMerged: {
   cards: ReadonlyArray<EnvironmentBoardCard>;
+  drafts: ReadonlyArray<EnvironmentBoardCard>;
+  modules: ReadonlyArray<EnvironmentBoardModule>;
   environmentIds: ReadonlyArray<EnvironmentId>;
   autoFlow: boolean;
+  docsDirs: ReadonlyMap<EnvironmentId, string>;
+  briefEnabled: boolean;
+  briefTime: string | null;
   loaded: boolean;
-} = { cards: [], environmentIds: [], autoFlow: true, loaded: false };
+} = {
+  cards: [],
+  drafts: [],
+  modules: [],
+  environmentIds: [],
+  autoFlow: true,
+  docsDirs: new Map(),
+  briefEnabled: false,
+  briefTime: null,
+  loaded: false,
+};
 
 const boardAtom = Atom.make((get) => {
   const ids = get(boardEnvironmentIdsAtom);
@@ -84,9 +127,19 @@ const boardAtom = Atom.make((get) => {
   previousBoards = boards;
   previousMerged = {
     cards: boards.flatMap((board) => board.cards),
+    drafts: boards.flatMap((board) => board.drafts),
+    modules: boards.flatMap((board) => board.modules),
     environmentIds: ids,
     // The switch is per server; the first one speaks for the board.
     autoFlow: boards[0]?.autoFlow ?? true,
+    briefEnabled: boards[0]?.briefEnabled ?? false,
+    briefTime: boards[0]?.briefTime ?? null,
+    docsDirs: new Map(
+      ids.flatMap((id, i) => {
+        const dir = boards[i]?.docsDir ?? null;
+        return dir === null ? [] : [[id, dir] as const];
+      }),
+    ),
     loaded: boards.length > 0 && boards.every((board) => board.loaded),
   };
   return previousMerged;
