@@ -9,6 +9,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
   CheckpointId,
+  ChatAttachment,
+  ChatAttachmentId,
+  ChatImageAttachment,
   CodexSettings,
   EnvironmentId,
   MessageId,
@@ -45,13 +48,15 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
-import { resolveAttachmentPathById } from "../../attachmentStore.ts";
+import { attachmentRelativePath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as ServerConfig from "../../config.ts";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
@@ -681,6 +686,7 @@ function makeCodexTestTurnInput(input: {
   readonly now: DateTime.Utc;
   readonly attemptId: RunAttemptId;
   readonly text: string;
+  readonly attachments?: ReadonlyArray<ChatAttachment>;
 }): ProviderAdapter.ProviderAdapterV2TurnInput {
   return {
     appThread: makeCodexTestAppThread(input),
@@ -696,7 +702,7 @@ function makeCodexTestTurnInput(input: {
       creationSource: "web",
       messageId: MessageId.make(`message-${input.attemptId}`),
       text: input.text,
-      attachments: [],
+      attachments: input.attachments ?? [],
     },
     modelSelection: CODEX_TEST_MODEL_SELECTION,
     runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
@@ -726,6 +732,10 @@ function codexReplayPreamble(input: {
   readonly nativeTurnId: string;
   readonly prompt: string;
   readonly sentPrompt?: string;
+  readonly turnInput?: ReadonlyArray<unknown>;
+  readonly additionalContext?:
+    | typeof CodexClient.V2TurnStartParams.Type.additionalContext
+    | undefined;
   readonly effort?: string;
   readonly interactionMode?: "plan" | "default";
   readonly turnPolicy?: Pick<
@@ -823,13 +833,14 @@ function codexReplayPreamble(input: {
         method: "turn/start",
         params: {
           threadId: input.nativeThreadId,
-          input: [{ type: "text", text: input.sentPrompt ?? input.prompt }],
+          input: input.turnInput ?? [{ type: "text", text: input.sentPrompt ?? input.prompt }],
           cwd: "/workspace",
           model: "gpt-5.4",
           approvalPolicy: "never",
           approvalsReviewer: "user",
           sandboxPolicy: { type: "dangerFullAccess" },
           ...input.turnPolicy,
+          ...(input.additionalContext ? { additionalContext: input.additionalContext } : {}),
           summary: "auto",
           ...(input.effort === undefined ? {} : { effort: input.effort }),
           collaborationMode: {
@@ -1764,13 +1775,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     promptSuggestions: Effect.Effect<boolean> = Effect.succeed(false),
     onNotification: (method: string) => Effect.Effect<void> = () => Effect.void,
     models?: CodexAdapterV2.CodexAdapterV2Options["models"],
+    serverConfigOverride?: ServerConfig.ServerConfig["Service"],
   ) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const serverConfig = yield* ProviderReplayHarness.makeReplayServerConfig(
-        transcript.scenario,
-      ).pipe(Effect.orDie);
+      const serverConfig =
+        serverConfigOverride ??
+        (yield* ProviderReplayHarness.makeReplayServerConfig(transcript.scenario).pipe(
+          Effect.orDie,
+        ));
       const changes = yield* makeChangeSignal;
       const continuationRequests: Array<ProviderContinuationRequests.ProviderContinuationRequest> =
         [];
@@ -3891,6 +3905,158 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           event.type === "prompt_suggestion.updated" ? [event.text] : [],
         ),
         ["add tests for subtract"],
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("suppresses a sample that repeats the text sent with a screenshot", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "suggest-attachment-thread";
+      const nativeTurnId = "suggest-attachment-turn";
+      const prompt = "Explain this";
+      const screenshot = ChatImageAttachment.make({
+        type: "image",
+        id: ChatAttachmentId.make("codex-suggested-prompt-screenshot"),
+        name: "screenshot.png",
+        mimeType: "image/png",
+        sizeBytes: 4,
+      });
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const serverConfig = yield* ProviderReplayHarness.makeReplayServerConfig(
+        "prompt-suggestion-attachment",
+      );
+      const attachmentPath = path.join(
+        serverConfig.attachmentsDir,
+        attachmentRelativePath(screenshot)!,
+      );
+      yield* fileSystem.makeDirectory(serverConfig.attachmentsDir, { recursive: true });
+      yield* fileSystem.writeFile(
+        attachmentPath,
+        Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]),
+      );
+      const turnStartParams = yield* CodexAdapterV2.buildCodexTurnStartParams({
+        nativeThreadId,
+        codexInput: [
+          {
+            type: "text",
+            text:
+              'Explain this\n\n[Attached image "screenshot.png" is saved at: ' +
+              attachmentPath +
+              "]",
+          },
+          {
+            type: "image",
+            url: "data:image/png;base64,iVBORw0KGgoBAgME",
+          },
+        ],
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        hasT3Mcp: true,
+      });
+      const transcript = makeCodexReplayTranscript({
+        scenario: "prompt-suggestion-attachment",
+        entries: [
+          ...codexReplayPreamble({
+            nativeThreadId,
+            nativeTurnId,
+            prompt,
+            turnInput: turnStartParams.input,
+            additionalContext: turnStartParams.additionalContext,
+          }),
+          {
+            type: "emit_inbound",
+            label: "turn/completed",
+            frame: {
+              method: "turn/completed",
+              params: {
+                threadId: nativeThreadId,
+                turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            label: "thread/sample",
+            frame: {
+              id: 4,
+              method: "thread/sample",
+              params: {
+                threadId: nativeThreadId,
+                expectedTurnId: nativeTurnId,
+                prompt: CodexAdapterV2.CODEX_PROMPT_SUGGESTION_PROMPT,
+                effort: "low",
+              },
+            },
+          },
+          {
+            type: "emit_inbound",
+            label: "thread/sample",
+            frame: {
+              id: 4,
+              result: {
+                sourceTurnId: nativeTurnId,
+                responseId: "resp-suggest-attachment",
+                text: " explain this ",
+                inputTokens: 11448,
+                cachedInputTokens: 11264,
+                outputTokens: 16,
+              },
+            },
+          },
+        ],
+      });
+      const harness = yield* makeCodexReplayHarness(
+        transcript,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        Effect.succeed(true),
+        undefined,
+        undefined,
+        serverConfig,
+      );
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("environment-codex-suggest-attachment"),
+        threadId: harness.threadId,
+        providerSessionId: "suggest-attachment-session",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer test",
+        browserToolsAvailable: true,
+      });
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("suggest-attachment-attempt"),
+          text: prompt,
+          attachments: [screenshot],
+        }),
+      );
+      yield* harness.awaitTerminal(1);
+      yield* harness.until(
+        () => harness.events.some((event) => event.type === "turn.terminal"),
+        () => false,
+      );
+      assert.deepEqual(
+        harness.events.flatMap((event) =>
+          event.type === "prompt_suggestion.updated" ? [event.text] : [],
+        ),
+        [],
       );
     }).pipe(
       Effect.scoped,
