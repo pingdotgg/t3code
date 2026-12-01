@@ -20,6 +20,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Result from "effect/Result";
@@ -628,39 +629,36 @@ const make = Effect.gen(function* () {
     const resolveLinkTarget = resolveSymlinkTarget(keybindingsConfigPath).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
-      Effect.orElseSucceed(() => keybindingsConfigPathResolved),
+      Effect.option,
+      Effect.map(Option.getOrUndefined),
     );
     const linkTargetReady = yield* Deferred.make<void>();
-    const watchLinkTargetOnce = Stream.unwrap(
-      Effect.gen(function* () {
-        const linkTargetPath = yield* resolveLinkTarget;
-        if (linkTargetPath === keybindingsConfigPathResolved) {
-          return Stream.fromEffect(Deferred.succeed(linkTargetReady, undefined)).pipe(Stream.drain);
-        }
-        return watchDirectoryReplacements(
-          (parentReady) => watchFileChanges(path.dirname(linkTargetPath), parentReady),
-          Stream.unwrap(
-            Effect.gen(function* () {
-              const registered = yield* Deferred.make<void>();
-              return Stream.merge(
-                watchFileChanges(linkTargetPath, registered).pipe(
-                  Stream.ignoreCause({ log: true }),
+    // `undefined` is an unresolvable chain (a cycle mid-retarget): nothing to watch yet, but keep polling.
+    const watchLinkTarget = (linkTargetPath: string | undefined) => {
+      if (linkTargetPath === undefined || linkTargetPath === keybindingsConfigPathResolved) {
+        return Stream.fromEffect(Deferred.succeed(linkTargetReady, undefined)).pipe(Stream.drain);
+      }
+      return watchDirectoryReplacements(
+        (parentReady) => watchFileChanges(path.dirname(linkTargetPath), parentReady),
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const registered = yield* Deferred.make<void>();
+            return Stream.merge(
+              watchFileChanges(linkTargetPath, registered).pipe(Stream.ignoreCause({ log: true })),
+              // Startup reloads once ready. Later watches trigger their own reload.
+              Stream.fromEffect(
+                Deferred.await(registered).pipe(
+                  Effect.andThen(Deferred.succeed(linkTargetReady, undefined)),
                 ),
-                // Startup reloads once ready. Later watches trigger their own reload.
-                Stream.fromEffect(
-                  Deferred.await(registered).pipe(
-                    Effect.andThen(Deferred.succeed(linkTargetReady, undefined)),
-                  ),
-                ).pipe(
-                  Stream.filter((completedStartup) => !completedStartup),
-                  Stream.as(undefined),
-                ),
-              );
-            }),
-          ),
-        );
-      }),
-    );
+              ).pipe(
+                Stream.filter((completedStartup) => !completedStartup),
+                Stream.as(undefined),
+              ),
+            );
+          }),
+        ),
+      );
+    };
     // A link further along the chain is replaced where no watch here sees it, so poll for it.
     const linkTargetWatch = Stream.unwrap(
       Effect.gen(function* () {
@@ -673,7 +671,10 @@ const make = Effect.gen(function* () {
                 Stream.filter((next) => next !== linkTargetPath),
                 Stream.as(true),
               );
-        return Stream.merge(watchLinkTargetOnce.pipe(Stream.as(false)), retargeted).pipe(
+        return Stream.merge(
+          watchLinkTarget(linkTargetPath).pipe(Stream.as(false)),
+          retargeted,
+        ).pipe(
           Stream.takeUntil((moved) => moved),
           Stream.as(undefined),
         );
