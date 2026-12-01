@@ -764,7 +764,8 @@ type ClaudeAgentSdkThreadIdentity =
   | {
       readonly sessionId?: never;
       readonly resume: string;
-    };
+    }
+  | { readonly sessionId: string; readonly resume: string; readonly forkSession: true };
 
 export type ClaudeAgentSdkQueryOptions = Omit<
   ClaudeQueryOptions,

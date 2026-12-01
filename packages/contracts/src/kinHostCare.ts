@@ -414,6 +414,9 @@ export const KinCacheDailyResult = Schema.Struct({
   carried: NonNegativeInt,
   fresh: NonNegativeInt,
   freshByReason: Schema.Record(Schema.String, NonNegativeInt),
+  forked: Schema.optionalKey(NonNegativeInt),
+  forkMissed: Schema.optionalKey(NonNegativeInt),
+  throwaway: Schema.optionalKey(NonNegativeInt),
   turnBudgetUnits: CacheAmount,
   // Ledger-based USD estimate; null means that some turn usage could not be priced.
   turnCostUsd: Schema.NullOr(CacheAmount),
@@ -422,6 +425,30 @@ export const KinCacheDailyResult = Schema.Struct({
     ...CacheUpkeep,
     byKind: Schema.Array(Schema.Struct({ kind: Schema.String, ...CacheUpkeep })),
   }),
+  byWake: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        kind: Schema.String,
+        turns: NonNegativeInt,
+        carried: NonNegativeInt,
+        forkMissed: Schema.optionalKey(NonNegativeInt),
+        fresh: NonNegativeInt,
+        postedNothing: NonNegativeInt,
+        tokens: CacheTokens,
+        costUsd: Schema.NullOr(CacheAmount),
+      }),
+    ),
+  ),
+  otherRoads: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        kind: Schema.Literals(["helpers", "dream"]),
+        threads: NonNegativeInt,
+        tokens: CacheTokens,
+        costUsd: Schema.NullOr(CacheAmount),
+      }),
+    ),
+  ),
 });
 export type KinCacheDailyResult = typeof KinCacheDailyResult.Type;
 

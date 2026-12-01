@@ -53,6 +53,18 @@ export const storedRoster = (scope: McpThreadInvocationScope, url: string, sha: 
   },
 });
 
+export const savedScope = (
+  saved: typeof SavedRoster.Type,
+  settings: ServerSettings,
+): McpThreadInvocationScope => ({
+  ...saved.scope,
+  capabilities: new Set(saved.scope.capabilities),
+  client: undefined,
+  agentFeedback: settings.agentFeedback.mode,
+  linkedEnvironments: settings.linkedEnvironmentsEnabled,
+  workflows: settings.workflowsEnabled,
+});
+
 export const verifyRoster = Effect.fn("KinSessionRoster.verify")(
   function* (
     cache: KinCacheSessions["Service"],
@@ -69,17 +81,7 @@ export const verifyRoster = Effect.fn("KinSessionRoster.verify")(
       !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)
     )
       return null;
-    const lease = yield* cache.lease({
-      sha: saved.sha,
-      scope: {
-        ...saved.scope,
-        capabilities: new Set(saved.scope.capabilities),
-        client: undefined,
-        agentFeedback: settings.agentFeedback.mode,
-        linkedEnvironments: settings.linkedEnvironmentsEnabled,
-        workflows: settings.workflowsEnabled,
-      },
-    });
+    const lease = yield* cache.lease({ sha: saved.sha, scope: savedScope(saved, settings) });
     const protocolVersion = McpProtocol.v2026_07_28.protocolVersion;
     const request = yield* HttpClientRequest.post(url).pipe(
       HttpClientRequest.setHeaders({
