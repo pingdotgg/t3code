@@ -215,12 +215,12 @@ export function WorkflowsPage() {
       className="h-full min-h-0 overflow-hidden overscroll-y-none"
       {...workspaceAreaProps("workflows", 20)}
     >
-      <div className="flex min-h-0 min-w-0 flex-1">
-        {/* Below md there is room for one thing, and an open pane is that thing. */}
+      <div className="@container/page flex min-h-0 min-w-0 flex-1">
+        {/* A page narrower than 48rem has room for one thing, and an open pane is that thing. */}
         <div
           className={cn(
             "pane-mobile-chrome min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden",
-            paneOpen ? "hidden md:flex" : "flex",
+            paneOpen ? "hidden @3xl/page:flex" : "flex",
           )}
         >
           <SettingsPaneHeader transparent trailingEdge={!paneOpen}>
@@ -417,7 +417,7 @@ export function WorkflowsPage() {
         {environmentId === null || !paneOpen ? null : (
           <aside
             aria-label={gt("Beside the run")}
-            className="min-h-0 w-full shrink-0 md:w-1/2 md:max-w-2xl md:border-s md:border-divider"
+            className="min-h-0 w-full shrink-0 @3xl/page:w-1/2 @3xl/page:max-w-2xl @3xl/page:border-s @3xl/page:border-divider"
           >
             <WorkflowPane
               electron={isElectron}
