@@ -1,5 +1,6 @@
 import {
   defaultInstanceIdForDriver,
+  providerInstanceConfigEnabledFlag,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
   type UsageAccessRequest,
@@ -36,11 +37,14 @@ import * as ServerSettings from "../serverSettings.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
 import type { ProviderDriver } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import { discoverCliproxySessionDirs } from "@t3tools/provider-core/server/cliproxySessionDirs";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import type {
   ProviderUsageInstance,
   TranscriptUsageFormat,
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
+import { grokUsageFormat } from "./grokTranscriptUsage.ts";
 import {
   canonicalModelFilter,
   resolveModelAliases,
@@ -88,6 +92,13 @@ const STALE_TEMP_DIRECTORY_MS = 60 * 60 * 1000;
 
 const TRANSCRIPT_READ_CONCURRENCY = 4;
 
+const GROK_LEGACY_USAGE_ENV_NAMES: ReadonlySet<string> = new Set([
+  "GROK_HOME",
+  "CLIPROXY_API_AUTH_DIR",
+  "CLIPROXY_AUTH_DIR",
+  "CLIPROXY_HOME",
+]);
+
 const transcriptReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
   driver.usage?.kind === "transcripts" ? [{ driver, reader: driver.usage }] : [],
 );
@@ -105,6 +116,7 @@ const providerRateModels = new Map(
 const transcriptFormats = new Map(
   transcriptReaders.map(({ reader }) => [reader.provider, reader.format] as const),
 );
+transcriptFormats.set("grok", grokUsageFormat);
 
 interface TranscriptSource {
   readonly provider: UsageProviderKind;
@@ -437,13 +449,62 @@ export const make = Effect.gen(function* () {
     const dirs: Array<TranscriptSource> = [];
     const pending: Array<ScannedDir> = [];
     const seen = new Set<string>();
-    for (const { driver, reader } of transcriptReaders) {
-      const { provider, format } = reader;
-      const directories = yield* Effect.forEach(
-        yield* usageInstances(driver, settings),
-        (instance) => reader.directories(instance, { awaitRefresh }),
-      );
-      for (const { dir: directory, fileName, refreshing } of directories.flat()) {
+    const sources = yield* Effect.forEach(transcriptReaders, ({ driver, reader }) =>
+      Effect.gen(function* () {
+        const directories = yield* Effect.forEach(
+          yield* usageInstances(driver, settings),
+          (instance) => reader.directories(instance, { awaitRefresh }),
+        );
+        return {
+          provider: reader.provider,
+          format: reader.format,
+          directories: directories.flat(),
+        };
+      }),
+    );
+    // The retired ACP driver still has transcripts on disk. Honor existing usage grants.
+    const grokDirectories = yield* Effect.forEach(
+      Object.values(settings.providerInstances).filter(
+        (instance) =>
+          instance.driver === "grok" &&
+          instance.usageAccess === "allowed" &&
+          instance.enabled !== false &&
+          providerInstanceConfigEnabledFlag(instance.config) !== false &&
+          (instance.enabled === true ||
+            providerInstanceConfigEnabledFlag(instance.config) === true),
+      ),
+      (instance) =>
+        Effect.gen(function* () {
+          const environment = yield* mergeProviderInstanceEnvironment(
+            instance.environment?.filter(({ name }) =>
+              GROK_LEGACY_USAGE_ENV_NAMES.has(name.toUpperCase()),
+            ),
+            hostEnvironment,
+          );
+          const home = yield* HostProcess.HomeDirectory;
+          const sessionsDir = path.resolve(
+            expandHomePath(environment.GROK_HOME?.trim() || path.join(home, ".grok"), home),
+            "sessions",
+          );
+          const cliproxyDirs = yield* discoverCliproxySessionDirs({
+            environment,
+            leafName: "sessions",
+            filePattern: /^updates\.jsonl$/,
+            exclude: [sessionsDir],
+          });
+          return [
+            { dir: sessionsDir, fileName: "updates.jsonl" },
+            ...cliproxyDirs.map((dir) => ({ dir, fileName: "updates.jsonl" })),
+          ];
+        }),
+    );
+    sources.push({
+      provider: "grok",
+      format: grokUsageFormat,
+      directories: grokDirectories.flat(),
+    });
+    for (const { provider, format, directories } of sources) {
+      for (const { dir: directory, fileName, refreshing } of directories) {
         if (refreshing) {
           const key = `${provider}\0${directory}`;
           if (seen.has(key)) continue;

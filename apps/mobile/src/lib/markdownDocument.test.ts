@@ -5,6 +5,7 @@ import {
   markdownForNativeRendering,
   markdownWithFileEmbeds,
   markdownWithTextDirection,
+  parseMarkdownDocument,
 } from "./markdownDocument";
 
 const BOM = "\uFEFF";
@@ -34,9 +35,13 @@ describe("a leading byte-order mark", () => {
 
   it("is kept when the rewrite ends in a second table-break pass", () => {
     const markdown = "Intro text\n| a | c |\n|---|---|\n| `./a\\|b.ts` | b |";
-    expect(render(markdown)).toBe(
-      "Intro text\n\n| a | c |\n|---|---|\n| [./a|b.ts](<./a|b.ts>) | b |",
-    );
-    expect(render(`${BOM}${markdown}`)).toBe(`${BOM}${render(markdown)}`);
+    const rendered = render(markdown);
+    expect(rendered).toContain("Intro text\n\n| a | c |");
+    const table = parseMarkdownDocument(rendered).children[1];
+    expect(table?.type === "table" && table.children[1]?.children).toMatchObject([
+      { children: [{ type: "link", url: "./a|b.ts", children: [{ value: "./a|b.ts" }] }] },
+      { children: [{ type: "text", value: "b" }] },
+    ]);
+    expect(render(`${BOM}${markdown}`)).toBe(`${BOM}${rendered}`);
   });
 });

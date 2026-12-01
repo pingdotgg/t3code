@@ -301,13 +301,18 @@ function withReferencedContextFiles(
   };
 }
 
+type ComposerDraftContextHistoryFiles = Map<
+  string,
+  { attachment: FileBackedComposerAttachment; release: () => void }
+>;
+// A native cut leaves its file only in undo history; a paste must still find it there.
+const contextHistoryFiles = new Set<ComposerDraftContextHistoryFiles>();
+
 /** Retains file bytes while native text undo can restore their references. */
 export function createComposerDraftContextHistory() {
   const restoreContext = createComposerContextHistory();
-  const files = new Map<
-    string,
-    { attachment: FileBackedComposerAttachment; release: () => void }
-  >();
+  const files: ComposerDraftContextHistoryFiles = new Map();
+  contextHistoryFiles.add(files);
   return {
     restore(text: string, draft: ComposerDraft) {
       for (const attachment of draft.attachments) {
@@ -351,6 +356,7 @@ export function createComposerDraftContextHistory() {
     dispose() {
       for (const file of files.values()) file.release();
       files.clear();
+      contextHistoryFiles.delete(files);
     },
   };
 }
@@ -940,10 +946,21 @@ export function findLocalComposerClipboardAttachment(
     const attachment = draft.attachments.find((entry) => entry.id === id);
     if (attachment) return attachment;
   }
-  return queuedMessages
+  const queued = queuedMessages
     .filter((message) => message.environmentId === environmentId)
     .flatMap((message) => message.attachments)
     .find((attachment) => attachment.id === id);
+  if (queued) return queued;
+  for (const files of contextHistoryFiles) {
+    for (const { attachment } of files.values()) {
+      if (
+        attachment.id === id ||
+        (attachment.uploadEnvironmentId === environmentId && attachment.uploadedAttachmentId === id)
+      )
+        return attachment;
+    }
+  }
+  return undefined;
 }
 
 function isComposerAttachmentFileReferenced(fileUri: string): boolean {

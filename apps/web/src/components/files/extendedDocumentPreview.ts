@@ -1,16 +1,14 @@
 import { pipe } from "effect/Function";
 import { IMAGE_DIMENSIONS_HEADER_BYTES } from "@t3tools/shared/imageDimensions";
-import { notebookOutputGroups } from "@t3tools/shared/notebookOutput";
+import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
 import { decodeHTMLAttribute } from "entities";
 import type JSZip from "jszip";
-import {
-  terminalOutputCollapseRedraws,
-  terminalOutputPlainText,
-} from "@t3tools/shared/terminalOutput";
+import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 
 import { type OfficeWorkerResult, type NotebookCell } from "./officePreviewProtocol";
 import { isPreviewError, PreviewError } from "./previewFailure";
 import { officeXmlDecoder } from "./officeArchive";
+import { isSignedNumberDisplay } from "./office/sheet-cells";
 import {
   archivePath,
   escape,
@@ -24,6 +22,8 @@ import {
 
 const TABLE_PREVIEW_MAX_ROWS = 500;
 const TABLE_PREVIEW_MAX_COLUMNS = 50;
+// Window-title (OSC) controls; terminalOutputPlainText strips only CSI.
+const NOTEBOOK_OSC_PATTERN = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/gu;
 
 function base64ImageFits(base64: string) {
   return (
@@ -184,7 +184,9 @@ async function odfHtml(
       "text:bibliography-source",
       "table:covered-table-cell",
     ].includes(node.name) ||
-    (node.name === "text:section" && node.attrs["text:display"]?.trim() === "none")
+    (node.name === "text:section" && node.attrs["text:display"]?.trim() === "none") ||
+    // LibreOffice marks objects hidden on screen "none", or "printer" when they still print.
+    ["none", "printer"].includes(node.attrs["drawooo:display"]?.trim() ?? "")
   )
     return "";
   const childImageAlt =
@@ -315,10 +317,24 @@ function odsCellText(cell: XmlNode): string {
     .map(text);
   return paragraphs.some(Boolean) ? paragraphs.join("\n") : "";
 }
+function odsColumnRunEnd(node: XmlNode, start: number): number {
+  const end = start + repeat(node.attrs["table:number-columns-repeated"], Number.MAX_SAFE_INTEGER);
+  if (!Number.isSafeInteger(end)) throw new PreviewError({ code: "repeated-content-invalid" });
+  return end;
+}
+
+export type ParsedOdsWorkbook = {
+  readonly type: "ods";
+  readonly sheets: (Extract<OfficeWorkerResult, { type: "ods" }>["sheets"][number] & {
+    /** Visible row and column offsets of signed numeric values. */
+    readonly signedNumberColumns: Partial<Record<number, number[]>>;
+  })[];
+};
+
 export async function openDocument(
   archive: JSZip,
   kind: "odt" | "ods" | "odp",
-): Promise<OfficeWorkerResult> {
+): Promise<Extract<OfficeWorkerResult, { type: "document" }> | ParsedOdsWorkbook> {
   markupBytes = 0;
   odfNotes.length = 0;
   const content = await archive.file("content.xml")?.async("uint8array");
@@ -339,6 +355,7 @@ export async function openDocument(
       type: "ods",
       sheets: visible.map((table) => {
         const rows: string[][] = [];
+        const signedNumberColumns: Record<number, number[]> = {};
         const rowIndexes: number[] = [];
         let truncated = false;
         const pendingEmptyRows: number[] = [];
@@ -346,15 +363,23 @@ export async function openDocument(
         // them and labels the rest with their real positions, so addresses still match Calc.
         const shown = (node: XmlNode) =>
           !["collapse", "filter"].includes(node.attrs["table:visibility"]?.trim() ?? "");
-        const hiddenColumns: boolean[] = [];
-        for (const column of find(table, "table:table-column")) {
-          const count = repeat(column.attrs["table:number-columns-repeated"], 1024);
-          for (let i = 0; i < count && hiddenColumns.length < 1024; i++)
-            hiddenColumns.push(!shown(column));
-        }
         const columnIndexes: number[] = [];
-        for (let i = 0; columnIndexes.length < TABLE_PREVIEW_MAX_COLUMNS; i++)
-          if (!hiddenColumns[i]) columnIndexes.push(i);
+        const omittedColumns: { start: number; end: number }[] = [];
+        const addVisibleColumns = (start: number, end: number) => {
+          while (start < end && columnIndexes.length < TABLE_PREVIEW_MAX_COLUMNS)
+            columnIndexes.push(start++);
+          if (start < end) omittedColumns.push({ start, end });
+        };
+        // Skip hidden runs without expanding them into individual columns.
+        let sourceColumn = 0;
+        let hidesColumns = false;
+        for (const column of find(table, "table:table-column")) {
+          const end = odsColumnRunEnd(column, sourceColumn);
+          if (shown(column)) addVisibleColumns(sourceColumn, end);
+          else hidesColumns = true;
+          sourceColumn = end;
+        }
+        addVisibleColumns(sourceColumn, Number.MAX_SAFE_INTEGER);
         let sourceRow = 0;
         let hidesRows = false;
         for (const row of find(table, "table:table-row")) {
@@ -365,6 +390,7 @@ export async function openDocument(
             continue;
           }
           const cells: string[] = [];
+          const signedColumns: number[] = [];
           let column = 0;
           for (const cell of row.children.filter((child) =>
             ["table:table-cell", "table:covered-table-cell"].includes(child.name),
@@ -379,13 +405,29 @@ export async function openDocument(
                   cell.attrs["office:boolean-value"] ||
                   cell.attrs["office:string-value"] ||
                   "";
-            const count = repeat(cell.attrs["table:number-columns-repeated"], 1024);
-            if (value && cells.length + count > TABLE_PREVIEW_MAX_COLUMNS) truncated = true;
-            for (let i = 0; i < count && cells.length < TABLE_PREVIEW_MAX_COLUMNS; i++) {
-              if (value.length > 10_000) throw new PreviewError({ code: "ods-cell-too-large" });
-              if (!hiddenColumns[column + i]) cells.push(value);
+            const end = odsColumnRunEnd(cell, column);
+            if ((columnIndexes[cells.length] ?? Infinity) < end && value.length > 10_000)
+              throw new PreviewError({ code: "ods-cell-too-large" });
+            const type = cell.attrs["office:value-type"];
+            const signedNumber =
+              (type === "float" || type === "percentage" || type === "currency") &&
+              isSignedNumberDisplay(value);
+            while ((columnIndexes[cells.length] ?? Infinity) < end) {
+              if (signedNumber) signedColumns.push(cells.length);
+              cells.push(value);
             }
-            column += count;
+            if (value && !truncated) {
+              // Find the first omitted range whose exclusive end is after this run starts.
+              let lower = 0;
+              let upper = omittedColumns.length;
+              while (lower < upper) {
+                const middle = Math.floor((lower + upper) / 2);
+                if (omittedColumns[middle]!.end <= column) lower = middle + 1;
+                else upper = middle;
+              }
+              truncated = (omittedColumns[lower]?.start ?? Infinity) < end;
+            }
+            column = end;
           }
           while (cells.at(-1) === "") cells.pop();
           const count = Math.min(sourceRow - firstRow, TABLE_PREVIEW_MAX_ROWS + 1);
@@ -405,18 +447,20 @@ export async function openDocument(
           for (let i = 0; i < count && rows.length < TABLE_PREVIEW_MAX_ROWS; i++) {
             cellBytes += cells.reduce((size, cell) => size + cell.length, 0);
             if (cellBytes > 8 * 1024 * 1024) throw new PreviewError({ code: "ods-too-much-text" });
+            if (signedColumns.length) signedNumberColumns[rows.length] = signedColumns;
             rows.push(cells);
             rowIndexes.push(firstRow + i);
           }
         }
         return {
-          name: table.attrs["table:name"] || undefined,
+          name: table.attrs["table:name"]?.trim() ? table.attrs["table:name"] : undefined,
           rows,
+          signedNumberColumns,
           rowCount: rows.length,
           columns: rows.length && rows.reduce((columns, row) => Math.max(columns, row.length), 1),
           truncated,
           rowIndexes: hidesRows ? rowIndexes : undefined,
-          columnIndexes: hiddenColumns.includes(true) ? columnIndexes : undefined,
+          columnIndexes: hidesColumns ? columnIndexes : undefined,
         };
       }),
     };
@@ -453,7 +497,7 @@ export async function openDocument(
   for (const page of pages) {
     const html = await odfHtml(page, archive, listStyles);
     rendered.push({
-      title: page.attrs["draw:name"] || undefined,
+      title: page.attrs["draw:name"]?.trim() ? page.attrs["draw:name"] : undefined,
       html: odfNotes.length
         ? `${html}${boundedMarkup("<hr>")}${odfNotes.splice(0).join("")}`
         : html,
@@ -519,7 +563,7 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         if (group.kind === "stream") {
           return {
             kind: "text" as const,
-            text: terminalOutputCollapseRedraws(terminalOutputPlainText(group.text)),
+            text: notebookStreamText(group.text),
           };
         }
         const output = record(group.output);
@@ -533,15 +577,18 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         }
         const html = notebookText(data["text/html"]);
         if (html.trim() && htmlImagesFit(html)) return { kind: "html" as const, text: html };
-        const plain = terminalOutputPlainText(
-          notebookText(
-            output.text ??
-              data["text/plain"] ??
-              data["text/markdown"] ??
-              tracebackLines(output.traceback),
-          ),
+        // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
+        const plainIsBlank = !terminalOutputPlainText(notebookText(data["text/plain"]))
+          .replaceAll(NOTEBOOK_OSC_PATTERN, "")
+          .trim();
+        const raw = notebookText(
+          output.text ??
+            (plainIsBlank ? undefined : data["text/plain"]) ??
+            data["text/markdown"] ??
+            tracebackLines(output.traceback),
         );
-        const text = output.output_type === "stream" ? terminalOutputCollapseRedraws(plain) : plain;
+        const text =
+          output.output_type === "stream" ? notebookStreamText(raw) : terminalOutputPlainText(raw);
         if (text.trim() || output.output_type !== "error") return { kind: "text" as const, text };
         const summary = [output.ename, output.evalue]
           .filter((part) => typeof part === "string")
@@ -691,13 +738,32 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     else if (!hidden()) encoded[encodedLength++] = value;
   };
   const nestedTablePropertiesHeader = /[\r\n]*\\\*[\r\n]*\\nesttableprops(?![A-Za-z])/y;
+  const keptOptionalDestination = /\*[\r\n]*\\(?:shpinst|footnote)(?![A-Za-z])/y;
+  // \upr pairs an ANSI group with a {\*\ud} Unicode group; find where the Unicode text starts.
+  const rtfToken = /[{}]|\\(?:bin(\d+) ?|[^])/g;
+  const unicodeHeader = /[\r\n]*\{[\r\n]*\\\*[\r\n]*\\ud(?![A-Za-z]|-?\d) ?/y;
+  const unicodeBody = (start: number) => {
+    let depth = 0;
+    rtfToken.lastIndex = start;
+    for (let token; (token = rtfToken.exec(source)) && (depth || token[0] === "{");) {
+      if (token[0] === "{") depth++;
+      else if (token[1]) rtfToken.lastIndex += Number(token[1]);
+      else if (token[0] === "}" && !--depth) {
+        unicodeHeader.lastIndex = rtfToken.lastIndex;
+        return unicodeHeader.test(source) ? unicodeHeader.lastIndex : undefined;
+      }
+    }
+  };
+  const enterGroup = () => {
+    if (stack.length > 100) throw new PreviewError({ code: "rtf-too-deep" });
+    stack.push({ ...state });
+  };
   for (let i = 0; i < source.length;) {
     const char = source[i++];
     if (char === "{") {
       flush();
       fallback = 0;
-      if (stack.length > 100) throw new PreviewError({ code: "rtf-too-deep" });
-      stack.push({ ...state });
+      enterGroup();
       // Only this destination's own row marker can render while its contents are skipped.
       nestedTablePropertiesHeader.lastIndex = i;
       state.nestedTableProperties = !state.skip && nestedTablePropertiesHeader.test(source);
@@ -732,8 +798,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       }
       if (next === "*") {
         // Shape instructions are an optional destination, but a text box keeps its text there.
-        if (!/^\*[\r\n]*\\(?:shpinst|footnote)(?![a-z])/i.test(source.slice(i, i + 16)))
-          state.skip = true;
+        keptOptionalDestination.lastIndex = i;
+        if (!keptOptionalDestination.test(source)) state.skip = true;
         i++;
         continue;
       }
@@ -790,7 +856,14 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         )[arg];
         if (label) fonts.set(state.font, new TextDecoder(label));
       } else if (word === "fontfile") state.fontFile = true;
-      else if (word === "cpg" && state.fontTable && !state.fontFile) {
+      else if (word === "upr") {
+        const body = unicodeBody(i);
+        // Skip the ANSI group and enter the Unicode group as if its header were read.
+        if (body !== undefined) {
+          enterGroup();
+          i = body;
+        }
+      } else if (word === "cpg" && state.fontTable && !state.fontFile) {
         try {
           fonts.set(state.font, new TextDecoder(rtfCodePageLabel(arg)));
         } catch {

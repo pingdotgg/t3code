@@ -3132,6 +3132,50 @@ describe("UsageService", () => {
       }),
   );
 
+  it.effect("reads legacy Grok transcripts discovered under CLIProxyAPI data dirs", () =>
+    Effect.gen(function* () {
+      const { settings, home } = yield* setup;
+      const proxySessions = NodePath.join(home, ".cli-proxy-api", "grok-home", "sessions");
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(NodePath.join(proxySessions, "session"), { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(proxySessions, "session", "updates.jsonl"),
+          encodeUnknownJsonString({
+            timestamp: Date.parse("2026-08-01T10:00:00Z") / 1000,
+            method: "_x.ai/session/update",
+            params: {
+              sessionId: "cliproxy-grok-session",
+              update: {
+                sessionUpdate: "turn_completed",
+                prompt_id: "prompt-1",
+                usage: { inputTokens: 10, outputTokens: 13 },
+              },
+            },
+          }) + "\n",
+        );
+      });
+      const summary = yield* UsageService.make.pipe(
+        Effect.flatMap((service) => service.readSummary(WINDOW)),
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-cliproxy-grok-test",
+            home,
+            settings: {
+              ...settings,
+              providerInstances: {
+                [ProviderInstanceId.make("grok")]: { driver: ProviderDriverKind.make("grok") },
+              },
+            },
+          }),
+        ),
+      );
+      assert.strictEqual(totalOutputTokens(summary), 13);
+      assert.isTrue(
+        summary.sources.some((source) => source.fingerprint.resolvedHomePath === proxySessions),
+      );
+    }),
+  );
+
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
     "reports unreadable transcripts as partial and recovers once they can be read",
     () =>

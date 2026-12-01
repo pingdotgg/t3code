@@ -812,6 +812,18 @@ it("titles from a long first line without cutting a combining mark off its lette
   assert.strictEqual(decomposed, `${"a".repeat(78)}…`);
 });
 
+it("titles from a long first line without cutting a mark outside the BMP off its letter", () => {
+  // Chakma KAA plus vowel sign A: both letter and mark are two code units each.
+  const title = titleFromMessage(
+    `${"a".repeat(77)}\u{11107}\u{11127} and the rest of a long first line`,
+  );
+  assert.strictEqual(title, `${"a".repeat(77)}…`);
+  const midMark = titleFromMessage(
+    `${"a".repeat(76)}\u{11107}\u{11127} and the rest of a long first line`,
+  );
+  assert.strictEqual(midMark, `${"a".repeat(76)}…`);
+});
+
 const git = Effect.fn("test.git")(function* (cwd: string, args: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const exitCode = yield* spawner.exitCode(ChildProcess.make("git", args, { cwd }));
