@@ -123,6 +123,7 @@ import {
   THREAD_HISTORY_DETACHED_LEAD_TURNS,
   THREAD_HISTORY_DETACHED_PAGE_POLICY,
   THREAD_HISTORY_DETACHED_TRAILING_ROWS,
+  WORK_HISTORY_ITEM_TYPES,
   THREAD_HISTORY_MAX_RAW_TURNS,
   missingInterruptRequests,
   DEFERRED_WORK_ITEM_TYPES,
@@ -954,6 +955,8 @@ type ProjectionWindow = Omit<
 > & {
   readonly suppressLocal?: boolean | undefined;
   readonly forkRunIdsJson?: string | undefined;
+  /** Leaves tool work and reasoning out, so the window's limits count only what a chat shows. */
+  readonly conversationOnly?: boolean | undefined;
   readonly historyAnchor?: { readonly threadId: ThreadId; readonly itemId: TurnItemId } | undefined;
 };
 
@@ -3594,6 +3597,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       ORDER BY attempt_ordinal DESC LIMIT 1
                     )
                   WHERE item.thread_id = ${threadId}
+                    AND (
+                      ${window.conversationOnly ? 1 : 0} = 0
+                      OR item.type NOT IN ${sql.in(WORK_HISTORY_ITEM_TYPES)}
+                    )
                     AND item.ordinal <= COALESCE(
                       (
                         SELECT ordinal
@@ -8229,7 +8236,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       threadId: ThreadId,
       cursor: string,
       throughEntryId?: string,
-      conversationOnly?: boolean,
+      requestedConversationOnly?: boolean,
       mode?: "deferred" | "work" | "detached",
       /** Replaces the policy an older page takes from its cursor and target. */
       pagePolicy?: ThreadHistoryPagePolicy,
@@ -8241,6 +8248,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             // A client that can hold a gap still takes deferred pages; only a far jump differs.
             const detach = mode === "detached";
             const workMode = detach ? "deferred" : mode;
+            const conversationOnly =
+              requestedConversationOnly === true ||
+              (workMode !== "work" && (yield* isBotThread(threadId)));
             const withWork = workMode !== undefined;
             // A jump to a target entry selects from the whole index.
             const local =
@@ -8918,6 +8928,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ),
         );
 
+    const isBotThread = (threadId: ThreadId) =>
+      sql<{ readonly bot: number }>`
+        SELECT 1 AS bot FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${threadId}
+          AND json_extract(payload_json, '$.botConfig') IS NOT NULL
+          AND json_extract(payload_json, '$.lineage.parentThreadId') IS NULL
+      `.pipe(Effect.map((rows) => rows.length > 0));
+
     const getThreadSnapshotWindow: ProjectionStoreV2Shape["getThreadSnapshotWindow"] = (
       threadId,
       options,
@@ -8944,6 +8962,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               rowLimit: options.rowLimit,
               userTurnLimit: options.userTurnLimit,
               deferWork: options.deferWork,
+              // A Bot's chat shows no tool work, and its wakes pile that work onto the user's
+              // latest turn; counting it would leave only the last few turns in the window.
+              conversationOnly: yield* isBotThread(threadId),
               ...(historyAnchor?.threadId === threadId
                 ? { anchorItemId: historyAnchor.itemId }
                 : {}),

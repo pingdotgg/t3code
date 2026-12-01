@@ -12944,3 +12944,100 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 });
+
+it.effect("a Bot's snapshot window counts only what its chat shows", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const nowIso = DateTime.formatIso(now);
+    // The user's message, then wake turns whose tool calls outgrow a turn's row budget.
+    const seed = Effect.fn(function* (name: string, bot: boolean) {
+      const threadId = ThreadId.make(`thread:${name}`);
+      yield* store.apply({
+        id: EventId.make(`event:${name}:thread`),
+        type: "thread.created",
+        threadId,
+        occurredAt: now,
+        payload: {
+          createdBy: "user",
+          creationSource: "web",
+          id: threadId,
+          projectId: ProjectId.make("project:bot-window"),
+          title: name,
+          providerInstanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+          ...(bot ? { botConfig: { enabled: true } } : {}),
+        },
+      });
+      for (let ordinal = 1; ordinal <= 700; ordinal += 1) {
+        const id = `turn-item:${name}:${ordinal}`;
+        const message = ordinal === 1;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_turn_items (
+            turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
+            parent_item_id, ordinal, type, status, updated_at, payload_json
+          ) VALUES (
+            ${id}, ${threadId}, NULL, NULL, NULL, NULL, NULL, ${ordinal},
+            ${message ? "user_message" : "command_execution"}, 'completed', ${nowIso},
+            ${encodeUnknownJsonString({
+              id,
+              threadId,
+              runId: null,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal,
+              status: "completed",
+              title: `command ${ordinal}`,
+              input: `echo ${ordinal}`,
+              output: "ok",
+              exitCode: 0,
+              startedAt: nowIso,
+              completedAt: nowIso,
+              updatedAt: nowIso,
+              ...(message
+                ? {
+                    type: "user_message",
+                    createdBy: "user",
+                    creationSource: "web",
+                    messageId: `message:${name}`,
+                    inputIntent: "turn_start",
+                    text: "Watch my PRs",
+                    attachments: [],
+                  }
+                : { type: "command_execution" }),
+            })}
+          )
+        `;
+      }
+      const snapshot = yield* store.getThreadSnapshotWindow(threadId, {
+        rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+        userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+        deferWork: true,
+      });
+      return snapshot.projection.turnItems.map((item) => item.id);
+    });
+    assert.include(yield* seed("bot-window", true), TurnItemId.make("turn-item:bot-window:1"));
+    assert.notInclude(
+      yield* seed("coding-window", false),
+      TurnItemId.make("turn-item:coding-window:1"),
+    );
+  }).pipe(Effect.provide(layerTest)),
+);

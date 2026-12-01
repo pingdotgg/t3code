@@ -35,8 +35,16 @@ export const OLDER_THREAD_HISTORY_PAGE_POLICY = {
   maxEncodedBytes: 2 * 1_048_576,
 } as const;
 
+/** Tool work and reasoning: what a conversation-only view, such as a Bot's chat, leaves out. */
+export const WORK_HISTORY_ITEM_TYPES = [
+  "command_execution",
+  "reasoning",
+  "file_change",
+  "dynamic_tool",
+] as const satisfies ReadonlyArray<OrchestrationV2TurnItem["type"]>;
+
 export function isConversationHistoryItem(item: Pick<OrchestrationV2TurnItem, "type">): boolean {
-  return !["command_execution", "reasoning", "file_change", "dynamic_tool"].includes(item.type);
+  return !(WORK_HISTORY_ITEM_TYPES as ReadonlyArray<string>).includes(item.type);
 }
 
 /**
