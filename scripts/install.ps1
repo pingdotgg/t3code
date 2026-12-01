@@ -169,6 +169,9 @@ if (-not $version) {
   if (-not $tag) { Fail "could not find a $channel release; set T3CODE_VERSION" }
   $version = $tag.Substring(1)
 }
+if ($version -notmatch '\A[0-9A-Za-z]+([.-][0-9A-Za-z]+)*\z') {
+  Fail "T3CODE_VERSION must contain only alphanumeric segments separated by dots or hyphens"
+}
 if ($version -match '-preview\.') {
   Write-Warning "t3 $version is a preview build. Preview builds are cut by maintainers from unreleased branches to exercise the release pipeline. They can be broken, receive no fixes, and are never offered as updates. Set T3CODE_CHANNEL=stable (the default) for a supported build."
   if ($channel -ne "preview" -and -not $env:T3CODE_VERSION) {

@@ -208,6 +208,11 @@ if [ -z "$version" ]; then
   rm -f "$tmp_index"
   [ -n "$version" ] || fail "could not find a ${channel} release; set T3CODE_VERSION"
 fi
+version_error="T3CODE_VERSION must contain only alphanumeric segments separated by dots or hyphens"
+case "$version" in
+  *[!0-9A-Za-z.-]*) fail "$version_error" ;;
+esac
+printf '%s\n' "$version" | grep -Eq '^[0-9A-Za-z]+([.-][0-9A-Za-z]+)*$' || fail "$version_error"
 case "$version" in
   *-preview.*)
     printf '%s\n' \
