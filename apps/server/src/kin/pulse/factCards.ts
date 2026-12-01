@@ -169,6 +169,16 @@ const closedOutcome = (plan: FactCardPlan): KinChoiceOutcome => {
 };
 
 type CardOption = { readonly label: string; readonly plan?: FactCardPlan };
+/**
+ * The kinds whose card is an ask (`KinAsks`): every answer is sealed. Stuck and Give notice wake
+ * their agent through the card's own tap (`ChatWake.wakeFactCard`), which an ask's answer can't
+ * carry, and None of these has no outcome, so those cards stay plain choice cards.
+ */
+const ASKED_KINDS: ReadonlySet<FactCardPlan["kind"]> = new Set([
+  "waited_answer",
+  "move_due",
+  "keep_due",
+]);
 
 /** Every fact card's sealed plans in the org, with whether its card is still open. */
 const factCardRows = Effect.fn("KinFactCards.rows")(function* (orgId: KinOrgId) {
@@ -367,6 +377,33 @@ export const postFactCard = Effect.fn("KinFactCards.post")(function* (input: {
           }))
         )
           return undefined;
+        const clientId = `kin-fact-card:${input.factKey}:${input.round}:${personId}${tries === 0 ? "" : `:${tries}`}`;
+        const sealed = input.options.flatMap((one) => (one.plan === undefined ? [] : [one.plan]));
+        if (
+          sealed.length === input.options.length &&
+          sealed.every((plan) => ASKED_KINDS.has(plan.kind))
+        ) {
+          // Kin's own ask: no agent asked it, so none is told; its subject closing ends it.
+          const card = yield* chat.openHostAsk({
+            source: "host",
+            orgId,
+            agentId: via,
+            to: personId,
+            about: [sealed[0]!.key],
+            clientId,
+            render: () => ({
+              question: clamp(input.question, QUESTION_MAX),
+              ...(input.detail === undefined ? {} : { detail: input.detail }),
+              options: sealed.map((plan) => ({
+                label: factCardShown(plan).label,
+                kind: undefined,
+              })),
+              plans: sealed.map((plan) => ({ plan, ...factCardShown(plan) })),
+              ...(input.whileOpen === undefined ? {} : { extras: { whileOpen: input.whileOpen } }),
+            }),
+          });
+          return { widgetId: card.widgetId, messageId: card.messageId };
+        }
         const shown = input.options.map((one) =>
           one.plan === undefined ||
           (one.plan.kind === "invoice_choice" && one.plan.payment === null)
@@ -384,7 +421,7 @@ export const postFactCard = Effect.fn("KinFactCards.post")(function* (input: {
           },
           {
             chatId,
-            clientMessageId: `kin-fact-card:${input.factKey}:${input.round}:${personId}${tries === 0 ? "" : `:${tries}`}`,
+            clientMessageId: clientId,
             question: clamp(input.question, QUESTION_MAX),
             ...(input.detail === undefined ? {} : { detail: input.detail }),
             ...(input.whileOpen === undefined ? {} : { whileOpen: input.whileOpen }),
@@ -404,7 +441,7 @@ export const postFactCard = Effect.fn("KinFactCards.post")(function* (input: {
           ),
           now: at,
         });
-        return card;
+        return { widgetId: card.widgetId, messageId: card.messageId };
       }),
     )
     .pipe(

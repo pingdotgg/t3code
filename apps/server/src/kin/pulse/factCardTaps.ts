@@ -14,13 +14,14 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { ownerLevel } from "../people/KinAccess.ts";
 import * as KinShell from "../shell/KinShell.ts";
 import { sectionOfKey, sectionOfSense } from "../shell/sections.ts";
-import type {
-  DuePlan,
-  FactCardPlan,
-  InvoiceChoicePlan,
-  NoticePlan,
-  StallPlan,
-  WaitedPlan,
+import {
+  type DuePlan,
+  type FactCardPlan,
+  type InvoiceChoicePlan,
+  markStalePlan,
+  type NoticePlan,
+  type StallPlan,
+  type WaitedPlan,
 } from "../widgets/cardPlans.ts";
 import type { KinRecords } from "../work/KinRecords.ts";
 import { insertComment, requestHashOf } from "../work/recordComments.ts";
@@ -46,10 +47,12 @@ type FactTap = {
   readonly now: number;
 };
 
-const nothingDone = (why: string): KinChoiceOutcome => ({
-  title: DID_NOTHING,
-  text: `${why.charAt(0).toUpperCase()}${why.slice(1)}, so nothing was done.`,
-});
+/** On an ask, a tap that did nothing is stale (`markStalePlan`): never asked, so asked again. */
+const nothingDone = (why: string): KinChoiceOutcome =>
+  markStalePlan({
+    title: DID_NOTHING,
+    text: `${why.charAt(0).toUpperCase()}${why.slice(1)}, so nothing was done.`,
+  });
 
 /**
  * Has the fact in hand on the tapper's word: `theirs` hides it from them alone, `company` also

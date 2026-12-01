@@ -35,6 +35,13 @@ import { toolAdmitted } from "../lead/SharedTools.ts";
 import { ownerLevel } from "../people/KinAccess.ts";
 import { retell } from "../pulse/KinPulse.ts";
 import { billPaidFactKey } from "../work/statements/debitBill.ts";
+import * as BillSenders from "../work/billMail/billSenders.ts";
+import { leaverShown, runLeaver } from "../people/leaver.ts";
+import { factCardShown } from "../pulse/factCards.ts";
+import { runFactCard } from "../pulse/factCardTaps.ts";
+import { recommendShown, runRecommend } from "../recommend/card.ts";
+import { onlyOwner, storedRows } from "../recommend/ledger.ts";
+import { LEAVER_OWNERS_ONLY } from "../work/deals.ts";
 import { KinRecords } from "../work/KinRecords.ts";
 import { homeCurrency } from "../work/companyProfile.ts";
 import { paymentChange } from "../work/leadMoney.ts";
@@ -101,12 +108,18 @@ import {
   type ApplyPlan,
   type BillPaidPlan,
   type BillPlan,
+  type BillSenderPlan,
   type CardDraw,
-  type CardPlan,
+  CardPlan,
   type CorrectPlan,
+  type DuePlan,
+  type FactCardPlan,
+  type LeaverPlan,
+  type RecommendPlan,
   type InvoiceAmountPlan,
   type PaymentPlan,
   type RepaidPlan,
+  type WaitedPlan,
   RepaidUndoPlan,
   markStalePlan,
   sealPlans,
@@ -847,6 +860,266 @@ const markBillPaidEntry = define({
   }),
 });
 
+/*
+ * Kin's own cards. The host hands in the plan it drew from its own record (`HostPlan`); `prepare`
+ * refuses one that no longer holds. Each runs as that card's own tap always ran it.
+ */
+const HostPlan = Schema.Struct({ plan: CardPlan });
+const notTheKind = () => refuse("That action's details don't fit it.");
+
+const billSenderShown = (plan: BillSenderPlan) => ({
+  button: BillSenders.decisionLabel(plan.state),
+  line: `${BillSenders.decisionLabel(plan.state)} · ${plan.address}`,
+});
+const billSenderWaits = Effect.fn("KinActionCatalogue.billSenderWaits")(function* (
+  orgId: KinOrgId,
+  address: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [row] = yield* sql<{ state: string; widgetId: string | null }>`SELECT state,
+      widget_id AS "widgetId" FROM kin_bill_senders WHERE org_id = ${orgId} AND address = ${address}`;
+  return row?.state === "candidate" ? row : undefined;
+});
+
+const billSenderEntry = define({
+  name: "bills.sender",
+  kind: "bill_sender",
+  protected: false,
+  tapper: "owner_level",
+  sealedBy: "host",
+  input: HostPlan,
+  shown: (plan: BillSenderPlan) => billSenderShown(plan),
+  prepare: Effect.fn("KinActionCatalogue.prepareBillSender")(function* (
+    input: typeof HostPlan.Type,
+    ctx: HostCtx,
+  ) {
+    const plan = input.plan;
+    if (plan.kind !== "bill_sender") return yield* notTheKind();
+    if ((yield* billSenderWaits(ctx.orgId, plan.address)) === undefined)
+      return yield* refuse(`${plan.address} isn't waiting for a decision.`);
+    return { plan, ...billSenderShown(plan) };
+  }),
+  check: Effect.fn("KinActionCatalogue.checkBillSender")(function* (
+    plan: BillSenderPlan,
+    ctx: TapCtx,
+  ) {
+    if (!ctx.owner) return yield* notAllowed(BillSenders.BILL_SENDERS_OWNER_ONLY);
+    const row = yield* billSenderWaits(ctx.tap.orgId, plan.address);
+    if (row?.widgetId !== ctx.tap.widget.widgetId)
+      return yield* stale(`${plan.address} was decided since this card was made`);
+  }),
+  run: Effect.fn("KinActionCatalogue.runBillSender")(function* (plan: BillSenderPlan, ctx: TapCtx) {
+    yield* BillSenders.decide(
+      ctx.tap.orgId,
+      ctx.tap.personId,
+      plan.address,
+      plan.state,
+      ctx.tap.widget.widgetId,
+    );
+    return BillSenders.decisionOutcome(plan.state, plan.address);
+  }),
+});
+
+const leaverPlanShown = (plan: LeaverPlan) => {
+  const shown = leaverShown(plan);
+  return { button: shown.label, line: shown.line };
+};
+/** When the removal the plan was drawn for still stands: a leaver back since is someone else's. */
+const stillGone = Effect.fn("KinActionCatalogue.stillGone")(function* (
+  orgId: KinOrgId,
+  plan: LeaverPlan,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [row] = yield* sql<{ removedAt: number | null }>`SELECT removed_at AS "removedAt"
+    FROM kin_people WHERE org_id = ${orgId} AND person_id = ${plan.personId}`;
+  return row?.removedAt === plan.removedAt;
+});
+
+const leaverEntry = define({
+  name: "people.leaver",
+  kind: "leaver",
+  protected: true,
+  tapper: "owner_level",
+  sealedBy: "host",
+  input: HostPlan,
+  shown: (plan: LeaverPlan) => leaverPlanShown(plan),
+  prepare: Effect.fn("KinActionCatalogue.prepareLeaver")(function* (
+    input: typeof HostPlan.Type,
+    ctx: HostCtx,
+  ) {
+    const plan = input.plan;
+    if (plan.kind !== "leaver") return yield* notTheKind();
+    if (!(yield* stillGone(ctx.orgId, plan)))
+      return yield* refuse(`${plan.personName} is back on the team.`);
+    return { plan, ...leaverPlanShown(plan) };
+  }),
+  check: Effect.fn("KinActionCatalogue.checkLeaver")(function* (plan: LeaverPlan, ctx: TapCtx) {
+    if (!ctx.owner) return yield* LEAVER_OWNERS_ONLY;
+    if (!(yield* stillGone(ctx.tap.orgId, plan)))
+      return yield* stale(`${plan.personName} is back on the team`);
+  }),
+  run: Effect.fn("KinActionCatalogue.runLeaver")(function* (plan: LeaverPlan, ctx: TapCtx) {
+    return yield* runLeaver(ctx.tap, plan, ctx.chat);
+  }),
+});
+
+const factShown = (plan: FactCardPlan) => {
+  const shown = factCardShown(plan);
+  return { button: shown.label, line: shown.line };
+};
+/** The record a fact card's plan stands on, as its tap reads it (`factCardTaps.ts`). */
+const factRecord = Effect.fn("KinActionCatalogue.factRecord")(function* (
+  orgId: KinOrgId,
+  recordId: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [row] = yield* sql<{
+    state: string;
+    dueAt: number | null;
+    waitingKind: string | null;
+    waitingId: string | null;
+  }>`SELECT state, due_at AS "dueAt", waiting_on_kind AS "waitingKind",
+      waiting_on_id AS "waitingId"
+    FROM kin_records WHERE org_id = ${orgId} AND record_id = ${recordId}`;
+  return row;
+});
+const stillWaits = Effect.fn("KinActionCatalogue.stillWaits")(function* (
+  orgId: KinOrgId,
+  plan: WaitedPlan,
+) {
+  const row = yield* factRecord(orgId, plan.recordId);
+  return (
+    row?.state === "waiting" && row.waitingKind === "person" && row.waitingId === plan.personId
+  );
+});
+const stillDue = Effect.fn("KinActionCatalogue.stillDue")(function* (
+  orgId: KinOrgId,
+  plan: DuePlan,
+) {
+  const row = yield* factRecord(orgId, plan.recordId);
+  return row?.state === "open" && row.dueAt === plan.from;
+});
+/** Only the person Kin's card about a fact asks may answer it, as `runFactCard` holds. */
+const notTheirs = (ctx: TapCtx, plan: FactCardPlan) =>
+  ctx.tap.personId === plan.personId
+    ? Effect.void
+    : Effect.fail(notAllowed("Only the person this card asks can answer it."));
+/** A fact card's tap, as it always ran: every plan here has its outcome. */
+const runFact = (plan: FactCardPlan, ctx: TapCtx) =>
+  runFactCard(ctx.tap, plan, ctx.records).pipe(
+    Effect.map((outcome) => outcome ?? nothingDone(`${plan.key} changed since this was offered`)),
+  );
+
+const waitedEntry = define({
+  name: "facts.waited",
+  kind: "waited_answer",
+  protected: false,
+  tapper: "turn_people",
+  sealedBy: "host",
+  input: HostPlan,
+  shown: (plan: WaitedPlan) => factShown(plan),
+  prepare: Effect.fn("KinActionCatalogue.prepareWaited")(function* (
+    input: typeof HostPlan.Type,
+    ctx: HostCtx,
+  ) {
+    const plan = input.plan;
+    if (plan.kind !== "waited_answer") return yield* notTheKind();
+    if (!(yield* stillWaits(ctx.orgId, plan)))
+      return yield* refuse(`${plan.key} no longer waits on ${plan.personName}.`);
+    return { plan, ...factShown(plan) };
+  }),
+  check: Effect.fn("KinActionCatalogue.checkWaited")(function* (plan: WaitedPlan, ctx: TapCtx) {
+    yield* notTheirs(ctx, plan);
+    if (!(yield* stillWaits(ctx.tap.orgId, plan)))
+      return yield* stale(`${plan.key} no longer waits on you`);
+  }),
+  run: Effect.fn("KinActionCatalogue.runWaited")(function* (plan: WaitedPlan, ctx: TapCtx) {
+    return yield* runFact(plan, ctx);
+  }),
+});
+
+const dueEntry = (name: "facts.move_due" | "facts.keep_due", kind: DuePlan["kind"]) =>
+  define({
+    name,
+    kind,
+    protected: false,
+    tapper: "turn_people",
+    sealedBy: "host",
+    input: HostPlan,
+    shown: (plan: DuePlan) => factShown(plan),
+    prepare: Effect.fn("KinActionCatalogue.prepareDue")(function* (
+      input: typeof HostPlan.Type,
+      ctx: HostCtx,
+    ) {
+      const plan = input.plan;
+      if (plan.kind !== kind) return yield* notTheKind();
+      if (!(yield* stillDue(ctx.orgId, plan)))
+        return yield* refuse(`${plan.key} no longer needs a new date.`);
+      return { plan, ...factShown(plan) };
+    }),
+    check: Effect.fn("KinActionCatalogue.checkDue")(function* (plan: DuePlan, ctx: TapCtx) {
+      yield* notTheirs(ctx, plan);
+      if (!(yield* stillDue(ctx.tap.orgId, plan)))
+        return yield* stale(`${plan.key} or its tasks changed since this was offered`);
+    }),
+    run: Effect.fn("KinActionCatalogue.runDue")(function* (plan: DuePlan, ctx: TapCtx) {
+      return yield* runFact(plan, ctx);
+    }),
+  });
+
+const suggestionShown = (plan: RecommendPlan) => {
+  const shown = recommendShown(plan);
+  return { button: shown.label, line: shown.line };
+};
+/** A suggestion's row while it still waits: none yet while its card is being drawn. */
+const suggestionWaits = Effect.fn("KinActionCatalogue.suggestionWaits")(function* (
+  orgId: KinOrgId,
+  plan: RecommendPlan,
+) {
+  const [row] = yield* storedRows(orgId, { recId: plan.recId }, 1);
+  return row === undefined || row.state === "open";
+});
+
+const suggestionEntry = define({
+  name: "recommend.suggestion",
+  kind: "recommend",
+  protected: true,
+  tapper: "owner_level",
+  sealedBy: "host",
+  input: HostPlan,
+  shown: (plan: RecommendPlan) => suggestionShown(plan),
+  prepare: Effect.fn("KinActionCatalogue.prepareSuggestion")(function* (
+    input: typeof HostPlan.Type,
+    ctx: HostCtx,
+  ) {
+    const plan = input.plan;
+    if (plan.kind !== "recommend") return yield* notTheKind();
+    if (!(yield* suggestionWaits(ctx.orgId, plan)))
+      return yield* refuse("This suggestion was already answered.");
+    return { plan, ...suggestionShown(plan) };
+  }),
+  check: Effect.fn("KinActionCatalogue.checkSuggestion")(function* (
+    plan: RecommendPlan,
+    ctx: TapCtx,
+  ) {
+    yield* onlyOwner(ctx.tap.orgId, ctx.tap.personId);
+    if (!(yield* suggestionWaits(ctx.tap.orgId, plan)))
+      return yield* stale("this was already answered");
+  }),
+  run: Effect.fn("KinActionCatalogue.runSuggestion")(function* (plan: RecommendPlan, ctx: TapCtx) {
+    return yield* runRecommend(ctx.tap, plan);
+  }),
+});
+
+const KIN_CARD_ENTRIES = [
+  billSenderEntry,
+  leaverEntry,
+  waitedEntry,
+  dueEntry("facts.move_due", "move_due"),
+  dueEntry("facts.keep_due", "keep_due"),
+  suggestionEntry,
+] as const;
+
 /** What only an agent's live call can seal: its turn's own chat and writer go into the plan. */
 const liveCall = (ctx: AgentCtx) =>
   ctx.live === undefined
@@ -1233,6 +1506,7 @@ const invoiceAmountEntry = define({
 });
 
 const ENTRIES = [
+  ...KIN_CARD_ENTRIES,
   TASKS.done,
   TASKS.drop,
   listCreate,
@@ -1360,5 +1634,8 @@ export const runTap = Effect.fn("KinActionCatalogue.runTap")(function* (
     );
   if (refused === undefined) return yield* entry.run(plan, ctx);
   if (refused.retell !== undefined) yield* retell(ctx.tap.orgId, refused.retell);
-  return refused.outcome ?? nothingDone(refused.why, refused.retell);
+  // A stale refusal is stale in its entry's own words too: an ask ends as stale, never answered.
+  return refused.outcome === undefined
+    ? nothingDone(refused.why, refused.retell)
+    : markStalePlan(refused.outcome, refused.retell);
 });

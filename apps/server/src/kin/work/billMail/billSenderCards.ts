@@ -1,4 +1,4 @@
-import { formatKinWhen, KIN_TEXT_LOCALE, type KinOrgId, ThreadId } from "@t3tools/contracts";
+import { formatKinWhen, KIN_TEXT_LOCALE, type KinOrgId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -8,7 +8,7 @@ import { chatShared } from "../../chat/sharing.ts";
 import { isOrgPaused } from "../../lead/orgState.ts";
 import { isOwnerHimself } from "../../people/KinAccess.ts";
 import { sectionOnFor } from "../../shell/KinShell.ts";
-import { type BillSenderPlan, sealPlans } from "../../widgets/cardPlans.ts";
+import type { BillSenderPlan } from "../../widgets/cardPlans.ts";
 import { dayIn } from "../money.ts";
 import { ownerZone } from "../recordRows.ts";
 import { billReader } from "../billReader.ts";
@@ -75,18 +75,16 @@ export const offer = Effect.fn("KinBillSenders.offerCards")(function* (
               state,
             }) satisfies BillSenderPlan,
         );
-        const widget = yield* chat.ask(
-          {
-            _tag: "agent",
-            hostPosted: true,
-            orgId,
-            agentId: reader.agentId,
-            ownerPersonId: reader.ownerPersonId,
-            threadId: ThreadId.make(thread.threadId),
-          },
-          {
-            chatId,
-            clientMessageId: `kin-bill-sender:${address}`,
+        // Kin's own card, to the owner level: it wakes no agent, and a decision made in Settings
+        // ends it (`billSenders.ts` moots it by its address).
+        const widget = yield* chat.openHostAsk({
+          source: "host",
+          orgId,
+          agentId: reader.agentId,
+          to: { level: "owner" },
+          about: [address],
+          clientId: `kin-bill-sender:${address}`,
+          render: () => ({
             question: question.length <= 240 ? question : "Read bills from this address?",
             detail: [
               ...(question.length <= 240 ? [] : [address]),
@@ -96,16 +94,13 @@ export const offer = Effect.fn("KinBillSenders.offerCards")(function* (
               "Approving also reads the mail Kin held from it in the last 30 days.",
               "Nothing counts in Money until you keep it.",
             ].join(" "),
-            options: plans.map((plan) => ({ label: decisionLabel(plan.state) })),
-            silent: true,
-          },
-        );
-        yield* sealPlans({
-          orgId,
-          chatId,
-          widgetId: widget.widgetId,
-          plans: plans.map((plan, i) => ({ optionId: `option-${i + 1}`, plan })),
-          now,
+            options: plans.map((plan) => ({ label: decisionLabel(plan.state), kind: undefined })),
+            plans: plans.map((plan) => ({
+              plan,
+              label: decisionLabel(plan.state),
+              line: `${decisionLabel(plan.state)} · ${address}`,
+            })),
+          }),
         });
         yield* sql`UPDATE kin_bill_senders SET widget_id = ${widget.widgetId}, card_day = ${day}
         WHERE org_id = ${orgId} AND address = ${address}`;
