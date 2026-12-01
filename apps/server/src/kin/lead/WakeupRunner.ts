@@ -2740,6 +2740,7 @@ const make = Effect.gen(function* () {
               const facts = yield* carryFacts(row, {
                 threadId: carryThreadId,
                 ownerThread: ownerScoped,
+                copies: hostSettings.kinSessionFork,
                 ...(ownerClaude && chatId !== null && ownerAtBuild !== undefined
                   ? {
                       ownerChat: {

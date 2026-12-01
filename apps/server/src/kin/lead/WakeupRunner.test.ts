@@ -5287,6 +5287,92 @@ describe("WakeupRunner", () => {
     );
   });
 
+  it.effect(
+    "with copying off, rows an earlier copy left change no carry, compaction or text",
+    () => {
+      const fixture = outsideFixture();
+      const road = (copyRows: boolean, context: number) => {
+        let sessions: KinSessionContext["Service"];
+        return Effect.gen(function* () {
+          const sql = yield* seedCarry;
+          fixture.use(sql);
+          sessions = yield* KinSessionContext;
+          yield* wake("tidewater-first");
+          yield* wake("tidewater-work");
+          const [first, work] = yield* carryRows;
+          yield* sql`UPDATE kin_wakeups SET cache_measurement = '{"read":30000,"written":3000}'
+          WHERE wakeup_id = ${first!.wakeupId}`;
+          yield* sql`UPDATE kin_wakeups SET context_tokens = ${context}, cache_part = 'parent-part'
+          WHERE wakeup_id = ${work!.wakeupId}`;
+          yield* sql`UPDATE kin_wakeups SET carry_json = json_set(carry_json, '$.missed', json('false'))
+          WHERE kind = 'turn'`;
+          const last = work!.lastRequestAt!;
+          yield* sql`INSERT INTO kin_cache_parts VALUES ('parent-part', ${orgId}, 'owner', ${agentId},
+          ${selection.model}, ${last}, ${last})`;
+          if (copyRows) {
+            // What a copy made while the host had copying on: its thread and its sent turn.
+            const at = last + 60_000;
+            yield* sql`INSERT INTO kin_agent_threads (thread_id, org_id, agent_id, chat_id, started_at, ended_at)
+            VALUES ('kin:owner-fork:earlier', ${orgId}, ${agentId}, 'direct',
+              ${DateTime.formatIso(DateTime.makeUnsafe(at))}, ${DateTime.formatIso(DateTime.makeUnsafe(at))})`;
+            yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, model, started_at, ended_at,
+              status, event_ids, kind, thread_id, last_request_at, carry_json)
+            VALUES ('earlier-copy', ${orgId}, ${agentId}, ${selection.model}, ${at}, ${at}, 'completed',
+              '[]', 'turn', 'kin:owner-fork:earlier', ${at},
+              '{"sent":"fork","outsideAtBuild":true,"carriedFrom":"parent"}')`;
+          }
+          yield* TestClock.adjust("52 minutes");
+          let requests = 0;
+          yield* SessionCompaction.check({
+            now: Clock.currentTimeMillis,
+            settings: (yield* ServerSettings.ServerSettingsService).getSettings,
+            roster: () => "a".repeat(64),
+            request: Effect.fn("test.compact")(function* (_candidate, _session, stillDue) {
+              assert.isTrue(yield* stillDue);
+              requests++;
+              return {
+                status: "completed" as const,
+                summary: "OFF-PARITY summary of the work.",
+                usage: { read: 36000, written: 34, input: 5, output: 310, cost: 0.012 },
+              };
+            }),
+          });
+          yield* TestClock.adjust("2 hours");
+          yield* wake("tidewater-later");
+          const later = (yield* carryRows).at(-1)!;
+          return {
+            compactions: requests,
+            later: { sent: later.sent, reason: later.reason, threadId: later.threadId },
+            text: carriedSend(yield* carryProjection).text,
+          };
+        }).pipe(
+          Effect.provide(
+            carryHarness({
+              prepare: fixture.prepare,
+              settings: { kinSessionFork: false, kinSessionUpkeep: true },
+              toolOutputs: [{ tool: "memory_search", output: "Invented record key W-6" }],
+              beforeTurn: ({ threadId }) => readCarryHook(threadId, sessions).pipe(Effect.asVoid),
+            }),
+          ),
+          provideDeterministicTestRuntime,
+        );
+      };
+      return Effect.gen(function* () {
+        // 13,000 conversation tokens are worth compacting; 3,000 are carried even when cold.
+        for (const [context, compactions, sent] of [
+          [46_000, 1, "fresh"],
+          [36_000, 0, "carried"],
+        ] as const) {
+          const base = yield* road(false, context);
+          assert.include(base, { compactions });
+          assert.strictEqual(base.later.sent, sent);
+          // The same state plus an earlier copy's rows: with the switch off, nothing X added reads them.
+          assert.deepStrictEqual(yield* road(true, context), base);
+        }
+      });
+    },
+  );
+
   it.effect("with the host's own defaults, an outside wake takes today's road", () => {
     const fixture = outsideFixture();
     return Effect.gen(function* () {

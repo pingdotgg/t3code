@@ -233,6 +233,8 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
       readonly seenAudience?: string;
     };
     readonly summaryAvailable?: boolean;
+    /** The host's copy switch; off, nothing a copy left behind is read. */
+    readonly copies?: boolean;
     readonly toolListSha: string | null;
     /** The briefing's standing parts besides the rulebook, whose edits arrive as a note. */
     readonly standing: string | null;
@@ -400,7 +402,7 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
   // Any outside wake on a disposable thread since this session's last turn would have marked it
   // today. Only a real copy that sent its request read this session's prefix and kept it warm.
   const [copied] =
-    previous === undefined || chat === null
+    input.copies !== true || previous === undefined || chat === null
       ? []
       : yield* sql<{ any: number; read: number | null }>`
         SELECT COUNT(*) AS any,
