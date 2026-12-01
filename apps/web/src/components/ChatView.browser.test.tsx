@@ -1014,6 +1014,40 @@ it("a shortcut conditioned on rightPanelOpen sees the thread's open right panel"
   await expect.element(toggle).toHaveAttribute("aria-pressed", "true");
 });
 
+it("reopening the right panel keeps it maximized", async () => {
+  await page.viewport(1280, 800);
+  const thread = threadWithHistory("thread-panel-keeps-maximized", 1);
+  using _environment = installFakeEnvironment([thread]);
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const toggle = page.getByRole("button", { name: "Toggle right panel", exact: true });
+  await toggle.click();
+  await page.getByRole("button", { name: /^Files/ }).click();
+  await page.getByRole("button", { name: "Maximize panel", exact: true }).click();
+  await expect
+    .element(page.getByRole("button", { name: "Restore panel size", exact: true }))
+    .toBeVisible();
+
+  await toggle.click();
+  await expect.element(toggle).toHaveAttribute("aria-pressed", "false");
+  await toggle.click();
+
+  await expect
+    .element(page.getByRole("button", { name: "Restore panel size", exact: true }))
+    .toBeVisible();
+});
+
 it("Cmd+W closes the selected right-panel tabs together", async () => {
   await page.viewport(1280, 800);
   const thread = threadWithHistory("thread-close-selected-tabs", 1);
