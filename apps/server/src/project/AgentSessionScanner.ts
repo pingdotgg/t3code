@@ -870,21 +870,48 @@ function createClaudeHistoryWindow() {
   };
 }
 
-// Codex records a prompt both as an event and as a response copy in the same turn,
-// so its window drops whole turns (an assistant message and the user records after
-// it) and counts each dropped turn's messages the way the parser dedupes them.
+// Codex records a prompt as an event plus response copies (the prompt and generated
+// context under its turn ID), so the window drops whole turns (an assistant message
+// and the user records after it) and counts a completed turn the way the parser does.
 function createCodexHistoryWindow() {
-  const held: Array<DecodedTranscriptRecord | undefined> = [];
-  const turns: Array<{
+  type Turn = {
     readonly indices: Array<number>;
     bytes: number;
-    messageCount: number;
-    readonly eventTexts: Set<string>;
-    readonly responseTexts: Array<string>;
-  }> = [];
+    assistantMessages: number;
+    readonly events: Array<string>;
+    readonly responses: Array<{ readonly text: string; readonly turnId: string | null }>;
+  };
+  const newTurn = (): Turn => ({
+    indices: [],
+    bytes: 0,
+    assistantMessages: 0,
+    events: [],
+    responses: [],
+  });
+  // Mirrors parseAgentSessionRecords' Codex dedupe within one turn.
+  const messageCount = (turn: Turn) => {
+    const eventTexts = new Set(turn.events);
+    const canonicalTurnIds = new Set(
+      turn.responses.flatMap((response) =>
+        response.turnId !== null && eventTexts.has(response.text) ? [response.turnId] : [],
+      ),
+    );
+    return (
+      turn.assistantMessages +
+      turn.events.length +
+      turn.responses.filter(
+        (response) =>
+          !eventTexts.has(response.text) &&
+          (response.turnId === null || !canonicalTurnIds.has(response.turnId)),
+      ).length
+    );
+  };
+  const held: Array<DecodedTranscriptRecord | undefined> = [];
+  const completed: Array<{ readonly turn: Turn; readonly messageCount: number }> = [];
+  let current: Turn | undefined;
   let pinningFirstTurn = true;
   let seenUser = false;
-  let windowMessageCount = 0;
+  let completedMessageCount = 0;
   let droppedMessageCount = 0;
   return {
     // Takes a record shouldRetainDecodedRecord kept; returns the bytes it released.
@@ -899,51 +926,41 @@ function createCodexHistoryWindow() {
       if (pinningFirstTurn && role === "assistant" && seenUser) pinningFirstTurn = false;
       seenUser ||= isEvent || role === "user";
       if (pinningFirstTurn) return 0;
+      let released = 0;
       if (role === "assistant") {
-        turns.push({
-          indices: [],
-          bytes: 0,
-          messageCount: 0,
-          eventTexts: new Set(),
-          responseTexts: [],
-        });
+        if (current !== undefined) {
+          const count = messageCount(current);
+          completed.push({ turn: current, messageCount: count });
+          completedMessageCount += count;
+        }
+        current = newTurn();
+        for (
+          let oldest = completed[0];
+          oldest !== undefined &&
+          completedMessageCount - oldest.messageCount >= MAX_IMPORTED_MESSAGES;
+          oldest = completed[0]
+        ) {
+          completed.shift();
+          for (const heldIndex of oldest.turn.indices) held[heldIndex] = undefined;
+          completedMessageCount -= oldest.messageCount;
+          droppedMessageCount += oldest.messageCount;
+          released += oldest.turn.bytes;
+        }
       }
-      const turn = turns.at(-1);
-      if (turn === undefined) return 0;
-      turn.indices.push(index);
-      turn.bytes += bytes;
+      if (current === undefined) return released;
+      current.indices.push(index);
+      current.bytes += bytes;
       const text = (
         isEvent ? (record.payload?.message ?? "") : extractText(record.payload?.content)
       ).trim();
-      let added = 0;
-      if (text.length > 0) {
-        if (role === "assistant") {
-          added = 1;
-        } else if (isEvent) {
-          turn.eventTexts.add(text);
-          const copy = turn.responseTexts.indexOf(text);
-          if (copy !== -1) turn.responseTexts.splice(copy, 1);
-          added = copy === -1 ? 1 : 0;
-        } else if (!turn.eventTexts.has(text)) {
-          turn.responseTexts.push(text);
-          added = 1;
-        }
-      }
-      turn.messageCount += added;
-      windowMessageCount += added;
-      let released = 0;
-      for (
-        let oldest = turns[0];
-        oldest !== undefined &&
-        turns.length > 1 &&
-        windowMessageCount - oldest.messageCount >= MAX_IMPORTED_MESSAGES;
-        oldest = turns[0]
-      ) {
-        turns.shift();
-        for (const heldIndex of oldest.indices) held[heldIndex] = undefined;
-        windowMessageCount -= oldest.messageCount;
-        droppedMessageCount += oldest.messageCount;
-        released += oldest.bytes;
+      if (text.length === 0) return released;
+      if (role === "assistant") current.assistantMessages += 1;
+      else if (isEvent) current.events.push(text);
+      else {
+        current.responses.push({
+          text,
+          turnId: codexTurnId(record.payload?.internal_chat_message_metadata_passthrough),
+        });
       }
       return released;
     },

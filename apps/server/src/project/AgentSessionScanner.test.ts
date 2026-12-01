@@ -3286,7 +3286,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
-    it.effect("counts a dropped Codex prompt and its response copy as one message", () =>
+    it.effect("counts a dropped Codex prompt once with its copies and context", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
@@ -3295,7 +3295,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const codexHomePath = yield* makeTempDir("t3code-codex-copies-codex-");
         const workspace = yield* makeTempDir("t3code-codex-copies-workspace-");
         const sessionId = "019a5f00-0000-7000-8000-0000000000ab";
-        const message = (role: "user" | "assistant", text: string) =>
+        const message = (role: "user" | "assistant", text: string, turnId?: string) =>
           encodeTranscriptRecord({
             type: "response_item",
             timestamp: "2026-08-20T10:00:00.000Z",
@@ -3303,15 +3303,20 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
               type: "message",
               role,
               content: [{ type: role === "user" ? "input_text" : "output_text", text }],
+              ...(turnId === undefined
+                ? {}
+                : { internal_chat_message_metadata_passthrough: { turn_id: turnId } }),
             },
           });
+        // Codex sends generated context and the prompt's copy under the prompt's turn ID.
         const prompt = (text: string) => [
+          message("user", `<environment_context>cwd ${text}</environment_context>`, text),
           encodeTranscriptRecord({
             type: "event_msg",
             timestamp: "2026-08-20T10:00:00.000Z",
             payload: { type: "user_message", message: text },
           }),
-          message("user", text),
+          message("user", text, text),
         ];
         const turnCount = 300;
         yield* writeTranscript({
