@@ -1,6 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalDateInEffect:off -- The file system under test is Node's own over a temp folder, and the clock is a fixed Date.
-import * as NodeFs from "node:fs";
-import * as NodeOs from "node:os";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { afterEach, describe, expect, it } from "@effect/vitest";
@@ -42,7 +42,7 @@ const node = <A>(method: string, path: string, run: () => A) =>
       }),
   });
 
-const toInfo = (stats: NodeFs.Stats): FileSystem.File.Info => ({
+const toInfo = (stats: NodeFS.Stats): FileSystem.File.Info => ({
   type: stats.isFile() ? "File" : stats.isDirectory() ? "Directory" : "Unknown",
   mtime: Option.some(stats.mtime),
   atime: Option.some(stats.atime),
@@ -62,31 +62,31 @@ const toInfo = (stats: NodeFs.Stats): FileSystem.File.Info => ({
 // Node's file system behind Effect's service: this package cannot depend on the platform-node
 // package without a lockfile change, and every method the tracker uses is a one-line Node call.
 const nodeFileSystem = FileSystem.makeNoop({
-  access: (path) => node("access", path, () => NodeFs.accessSync(path)),
-  exists: (path) => Effect.sync(() => NodeFs.existsSync(path)),
-  copyFile: (from, to) => node("copyFile", from, () => NodeFs.copyFileSync(from, to)),
+  access: (path) => node("access", path, () => NodeFS.accessSync(path)),
+  exists: (path) => Effect.sync(() => NodeFS.existsSync(path)),
+  copyFile: (from, to) => node("copyFile", from, () => NodeFS.copyFileSync(from, to)),
   makeDirectory: (path, options) =>
     node("makeDirectory", path, () => {
-      NodeFs.mkdirSync(path, { recursive: options?.recursive ?? false });
+      NodeFS.mkdirSync(path, { recursive: options?.recursive ?? false });
     }),
-  readDirectory: (path) => node("readDirectory", path, () => NodeFs.readdirSync(path)),
-  readFileString: (path) => node("readFileString", path, () => NodeFs.readFileSync(path, "utf8")),
+  readDirectory: (path) => node("readDirectory", path, () => NodeFS.readdirSync(path)),
+  readFileString: (path) => node("readFileString", path, () => NodeFS.readFileSync(path, "utf8")),
   remove: (path, options) =>
     node("remove", path, () =>
-      NodeFs.rmSync(path, {
+      NodeFS.rmSync(path, {
         recursive: options?.recursive ?? false,
         force: options?.force ?? false,
       }),
     ),
-  rename: (from, to) => node("rename", from, () => NodeFs.renameSync(from, to)),
-  stat: (path) => node("stat", path, () => toInfo(NodeFs.statSync(path))),
+  rename: (from, to) => node("rename", from, () => NodeFS.renameSync(from, to)),
+  stat: (path) => node("stat", path, () => toInfo(NodeFS.statSync(path))),
   writeFileString: (path, data) =>
-    node("writeFileString", path, () => NodeFs.writeFileSync(path, data)),
+    node("writeFileString", path, () => NodeFS.writeFileSync(path, data)),
 });
 
 const roots: string[] = [];
 afterEach(() => {
-  for (const root of roots.splice(0)) NodeFs.rmSync(root, { recursive: true, force: true });
+  for (const root of roots.splice(0)) NodeFS.rmSync(root, { recursive: true, force: true });
 });
 
 const T0 = "2026-11-30T12:00:00.000Z";
@@ -104,7 +104,7 @@ type NotesApi = IssueTrackerApi &
   Required<Pick<IssueTrackerApi, "create" | "update" | "setState" | "listAttachments">>;
 
 function setup(input: { readonly random?: () => number } = {}) {
-  const root = NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "notes-tracker-"));
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notes-tracker-"));
   roots.push(root);
   const notes = NodePath.join(root, "nested", "notes");
   const clock = { current: new Date(T0) };
@@ -134,8 +134,8 @@ const KEY_B = "2026-11-30-11111111";
 const KEY_C = "2026-11-30-22222222";
 
 const writeNote = (notes: string, name: string, text: string) => {
-  NodeFs.mkdirSync(notes, { recursive: true });
-  NodeFs.writeFileSync(NodePath.join(notes, name), text);
+  NodeFS.mkdirSync(notes, { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(notes, name), text);
 };
 
 describe("NotesIssueTracker", () => {
@@ -145,8 +145,8 @@ describe("NotesIssueTracker", () => {
       const api = yield* tracker;
       const shot = NodePath.join(root, "upload-1");
       const log = NodePath.join(root, "upload-2");
-      NodeFs.writeFileSync(shot, "png bytes");
-      NodeFs.writeFileSync(log, "line one\nline two\n");
+      NodeFS.writeFileSync(shot, "png bytes");
+      NodeFS.writeFileSync(log, "line one\nline two\n");
 
       const created = yield* api.create({
         ...createInput,
@@ -161,9 +161,9 @@ describe("NotesIssueTracker", () => {
       });
       const url = `file://${notes}/${KEY_A}.md`;
       expect(created).toEqual({ key: KEY_A, displayKey: KEY_A, url });
-      expect(NodeFs.readdirSync(notes).toSorted()).toEqual([`${KEY_A}.md`, "attachments"]);
-      expect(NodeFs.readdirSync(NodePath.join(notes, "attachments"))).toEqual([KEY_A]);
-      expect(NodeFs.readFileSync(NodePath.join(notes, `${KEY_A}.md`), "utf8")).toMatch(
+      expect(NodeFS.readdirSync(notes).toSorted()).toEqual([`${KEY_A}.md`, "attachments"]);
+      expect(NodeFS.readdirSync(NodePath.join(notes, "attachments"))).toEqual([KEY_A]);
+      expect(NodeFS.readFileSync(NodePath.join(notes, `${KEY_A}.md`), "utf8")).toMatch(
         new RegExp(`^---\\nid: ${KEY_A}\\n`, "u"),
       );
 
@@ -229,7 +229,7 @@ describe("NotesIssueTracker", () => {
           path: NodePath.join(folder, "screen.png"),
         },
       ]);
-      expect(NodeFs.readFileSync(NodePath.join(folder, "screen.png"), "utf8")).toBe("png bytes");
+      expect(NodeFS.readFileSync(NodePath.join(folder, "screen.png"), "utf8")).toBe("png bytes");
     }),
   );
 
@@ -249,7 +249,7 @@ describe("NotesIssueTracker", () => {
       const { root, notes, tracker } = setup();
       const api = yield* tracker;
       const upload = NodePath.join(root, "upload");
-      NodeFs.writeFileSync(upload, "x");
+      NodeFS.writeFileSync(upload, "x");
       yield* api.create({
         ...createInput,
         title: "Names",
@@ -269,8 +269,8 @@ describe("NotesIssueTracker", () => {
         ["shot-2.png", "image/png"],
         ["shot.png", "image/png"],
       ]);
-      expect(NodeFs.existsSync(NodePath.join(notes, "escape.png"))).toBe(false);
-      expect(NodeFs.existsSync(NodePath.join(root, "nested", "escape.png"))).toBe(false);
+      expect(NodeFS.existsSync(NodePath.join(notes, "escape.png"))).toBe(false);
+      expect(NodeFS.existsSync(NodePath.join(root, "nested", "escape.png"))).toBe(false);
     }),
   );
 
@@ -279,7 +279,7 @@ describe("NotesIssueTracker", () => {
       const { root, tracker } = setup();
       const api = yield* tracker;
       const upload = NodePath.join(root, "upload");
-      NodeFs.writeFileSync(upload, "x");
+      NodeFS.writeFileSync(upload, "x");
       yield* api.create({
         ...createInput,
         title: "Long",
@@ -290,7 +290,7 @@ describe("NotesIssueTracker", () => {
       expect(file?.name.startsWith("画画画")).toBe(true);
       expect(file?.name.endsWith(".png")).toBe(true);
       expect(Buffer.byteLength(file?.name ?? "")).toBeLessThanOrEqual(255);
-      expect(NodeFs.readFileSync(file?.path ?? "", "utf8")).toBe("x");
+      expect(NodeFS.readFileSync(file?.path ?? "", "utf8")).toBe("x");
     }),
   );
 
@@ -299,7 +299,7 @@ describe("NotesIssueTracker", () => {
       const { root, notes, tracker } = setup();
       const api = yield* tracker;
       const upload = NodePath.join(root, "upload");
-      NodeFs.writeFileSync(upload, "x");
+      NodeFS.writeFileSync(upload, "x");
       const refused = yield* api
         .create({
           ...createInput,
@@ -311,8 +311,8 @@ describe("NotesIssueTracker", () => {
         })
         .pipe(Effect.flip);
       expect(refused.reason).toBe("failed");
-      expect(NodeFs.existsSync(NodePath.join(notes, `${KEY_A}.md`))).toBe(false);
-      expect(NodeFs.existsSync(NodePath.join(notes, "attachments", KEY_A))).toBe(false);
+      expect(NodeFS.existsSync(NodePath.join(notes, `${KEY_A}.md`))).toBe(false);
+      expect(NodeFS.existsSync(NodePath.join(notes, "attachments", KEY_A))).toBe(false);
       expect(yield* api.listIssues(listInput)).toEqual({ items: [], nextCursor: null });
     }),
   );
@@ -324,7 +324,7 @@ describe("NotesIssueTracker", () => {
       const api = yield* tracker;
       const refused = yield* api.create({ ...createInput, title: "Clash" }).pipe(Effect.flip);
       expect(refused.reason).toBe("failed");
-      expect(NodeFs.readFileSync(NodePath.join(notes, `${KEY_A}.md`), "utf8")).toBe(
+      expect(NodeFS.readFileSync(NodePath.join(notes, `${KEY_A}.md`), "utf8")).toBe(
         "# Already here\n",
       );
     }),
@@ -337,7 +337,7 @@ describe("NotesIssueTracker", () => {
       const api = yield* tracker;
       const created = yield* api.create({ ...createInput, title: "Second" });
       expect(created.key).toBe(KEY_B);
-      expect(NodeFs.readFileSync(NodePath.join(notes, `${KEY_A}.md`), "utf8")).toBe(
+      expect(NodeFS.readFileSync(NodePath.join(notes, `${KEY_A}.md`), "utf8")).toBe(
         "# Already here\n",
       );
     }),
@@ -358,7 +358,7 @@ describe("NotesIssueTracker", () => {
         updatedAt: T1,
         closedAt: null,
       });
-      expect(NodeFs.readFileSync(file, "utf8")).toContain("state: in-progress\n");
+      expect(NodeFS.readFileSync(file, "utf8")).toContain("state: in-progress\n");
 
       clock.current = new Date(T2);
       yield* api.setState({ ...target, key: KEY_A, state: "Done" });
@@ -367,7 +367,7 @@ describe("NotesIssueTracker", () => {
         updatedAt: T2,
         closedAt: T2,
       });
-      expect(NodeFs.readFileSync(file, "utf8")).toContain("state: done\n");
+      expect(NodeFS.readFileSync(file, "utf8")).toContain("state: done\n");
 
       clock.current = new Date(T3);
       yield* api.setState({ ...target, key: KEY_A, state: "Open" });
@@ -376,7 +376,7 @@ describe("NotesIssueTracker", () => {
         updatedAt: T3,
         closedAt: null,
       });
-      expect(NodeFs.readFileSync(file, "utf8")).toContain("state: open\n");
+      expect(NodeFS.readFileSync(file, "utf8")).toContain("state: open\n");
     }),
   );
 
@@ -386,13 +386,13 @@ describe("NotesIssueTracker", () => {
       const api = yield* tracker;
       yield* api.create({ ...createInput, title: "Stay" });
       const file = NodePath.join(notes, `${KEY_A}.md`);
-      const before = NodeFs.readFileSync(file, "utf8");
+      const before = NodeFS.readFileSync(file, "utf8");
       clock.current = new Date(T1);
       for (const state of ["Closed", "in-progress", "done"]) {
         const refused = yield* api.setState({ ...target, key: KEY_A, state }).pipe(Effect.flip);
         expect(refused.reason).toBe("failed");
       }
-      expect(NodeFs.readFileSync(file, "utf8")).toBe(before);
+      expect(NodeFS.readFileSync(file, "utf8")).toBe(before);
 
       const missing = yield* api
         .setState({ ...target, key: KEY_B, state: "Done" })
@@ -409,25 +409,25 @@ describe("NotesIssueTracker", () => {
       expect((yield* api.listIssues(listInput)).items[0]?.title).toBe("Before");
 
       const file = NodePath.join(notes, `${KEY_A}.md`);
-      const { mtime } = NodeFs.statSync(file);
-      NodeFs.writeFileSync(
+      const { mtime } = NodeFS.statSync(file);
+      NodeFS.writeFileSync(
         file,
-        NodeFs.readFileSync(file, "utf8").replace("title: Before", "title: After, longer"),
+        NodeFS.readFileSync(file, "utf8").replace("title: Before", "title: After, longer"),
       );
       // Same modification time as the cached read, so only the changed size can reveal it.
-      NodeFs.utimesSync(file, mtime, mtime);
+      NodeFS.utimesSync(file, mtime, mtime);
       expect((yield* api.listIssues(listInput)).items[0]?.title).toBe("After, longer");
 
       // Same size as the last write, so only the changed modification time can reveal it.
-      NodeFs.writeFileSync(
+      NodeFS.writeFileSync(
         file,
-        NodeFs.readFileSync(file, "utf8").replace("After, longer", "Second, edit!"),
+        NodeFS.readFileSync(file, "utf8").replace("After, longer", "Second, edit!"),
       );
       const later = new Date(Date.parse(T0) + 60_000);
-      NodeFs.utimesSync(file, later, later);
+      NodeFS.utimesSync(file, later, later);
       expect((yield* api.listIssues(listInput)).items[0]?.title).toBe("Second, edit!");
 
-      NodeFs.writeFileSync(file, NodeFs.readFileSync(file, "utf8").replace(/old$/u, "new body"));
+      NodeFS.writeFileSync(file, NodeFS.readFileSync(file, "utf8").replace(/old$/u, "new body"));
       expect((yield* api.getIssue({ ...target, key: KEY_A })).body).toBe("new body");
     }),
   );
@@ -438,16 +438,16 @@ describe("NotesIssueTracker", () => {
       const api = yield* tracker;
       yield* api.create({ ...createInput, title: "Labels", body: "first", labels: ["a"] });
       const file = NodePath.join(notes, `${KEY_A}.md`);
-      NodeFs.writeFileSync(
+      NodeFS.writeFileSync(
         file,
-        NodeFs.readFileSync(file, "utf8")
+        NodeFS.readFileSync(file, "utf8")
           .replace("labels:", "# kept by hand\npriority: high\nlabels:")
           .replace(/first$/u, "edited elsewhere\n"),
       );
 
       clock.current = new Date(T1);
       yield* api.update({ ...target, key: KEY_A, labels: ["b", "c"] });
-      const text = NodeFs.readFileSync(file, "utf8");
+      const text = NodeFS.readFileSync(file, "utf8");
       expect(text.endsWith("---\nedited elsewhere\n")).toBe(true);
       expect(text).toContain("# kept by hand\npriority: high\n");
       const detail = yield* api.getIssue({ ...target, key: KEY_A });
@@ -516,11 +516,11 @@ describe("NotesIssueTracker", () => {
       writeNote(notes, "readme.txt", "# Not a note\n");
       writeNote(notes, "padded .md", "# Padded\n");
       writeNote(notes, "broken.md", "---\ntitle: [unclosed\n---\nBody\n");
-      NodeFs.symlinkSync(
+      NodeFS.symlinkSync(
         NodePath.join(notes, "missing-target.md"),
         NodePath.join(notes, "gone.md"),
       );
-      NodeFs.mkdirSync(NodePath.join(notes, "folder.md"));
+      NodeFS.mkdirSync(NodePath.join(notes, "folder.md"));
 
       const page = yield* api.listIssues({ ...listInput, sort: "created" });
       expect(page.items.map((item) => [item.key, item.title]).toSorted()).toEqual([
@@ -535,13 +535,13 @@ describe("NotesIssueTracker", () => {
       const { notes, tracker } = setup();
       const api = yield* tracker;
       expect(yield* api.listIssues(listInput)).toEqual({ items: [], nextCursor: null });
-      expect(NodeFs.existsSync(notes)).toBe(false);
+      expect(NodeFS.existsSync(notes)).toBe(false);
       const missing = yield* api.getIssue({ ...target, key: KEY_A }).pipe(Effect.flip);
       expect(missing.reason).toBe("not-found");
-      expect(NodeFs.existsSync(notes)).toBe(false);
+      expect(NodeFS.existsSync(notes)).toBe(false);
 
       yield* api.create({ ...createInput, title: "First" });
-      expect(NodeFs.existsSync(NodePath.join(notes, `${KEY_A}.md`))).toBe(true);
+      expect(NodeFS.existsSync(NodePath.join(notes, `${KEY_A}.md`))).toBe(true);
       expect((yield* api.listIssues(listInput)).items.map((item) => item.title)).toEqual(["First"]);
     }),
   );
@@ -560,10 +560,10 @@ describe("NotesIssueTracker", () => {
         const write = yield* api.update({ ...target, key, title: "Hijack" }).pipe(Effect.flip);
         expect(write.reason).toBe("not-found");
       }
-      expect(NodeFs.readFileSync(NodePath.join(root, "nested", "outside.md"), "utf8")).toBe(
+      expect(NodeFS.readFileSync(NodePath.join(root, "nested", "outside.md"), "utf8")).toBe(
         "# Outside\n",
       );
-      expect(NodeFs.readdirSync(notes).toSorted()).toEqual([`${KEY_A}.md`]);
+      expect(NodeFS.readdirSync(notes).toSorted()).toEqual([`${KEY_A}.md`]);
     }),
   );
 
