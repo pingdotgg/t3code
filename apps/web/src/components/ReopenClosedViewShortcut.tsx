@@ -164,8 +164,8 @@ export function ReopenClosedViewShortcut() {
         useClosedViewStore.getState().defer(restore.id);
         return;
       }
+      useClosedViewStore.getState().remove(restore.id);
     }
-    useClosedViewStore.getState().remove(restore.id);
     if (router.history.location !== request.location) return;
 
     let destination;
@@ -201,6 +201,7 @@ export function ReopenClosedViewShortcut() {
     if (router.buildLocation(destination).publicHref === history.location.href) {
       const { reopenedViewId } = history.location.state;
       await navigate({ ...destination, state: reopenedViewId ? { reopenedViewId } : {} });
+      if (workflowRun) useClosedViewStore.getState().remove(restore.id);
       return;
     }
 
@@ -210,6 +211,8 @@ export function ReopenClosedViewShortcut() {
       unsubscribe();
       if (action.type === "PUSH" && location.state.reopenedViewId === restore.id) {
         request.location = location;
+        // The workflow run is reopened by navigation, which an unsaved draft can block.
+        if (workflowRun) useClosedViewStore.getState().remove(restore.id);
       }
     });
     try {

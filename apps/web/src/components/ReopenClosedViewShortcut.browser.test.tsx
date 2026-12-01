@@ -88,6 +88,7 @@ import {
   PULL_REQUESTS_PANEL_REF,
   selectThreadRightPanelState,
   useRightPanelStore,
+  WORKFLOWS_PANEL_REF,
 } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { writePullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
@@ -461,6 +462,57 @@ describe("root reopen shortcut", () => {
       selectedHost: "github.com",
       selectedEnvironmentId: "remote",
     });
+  });
+
+  it("keeps a closed workflow run retryable when navigation is canceled", async () => {
+    setup();
+    useClosedViewStore.getState().remember({
+      kind: "panel-tab",
+      threadRef: WORKFLOWS_PANEL_REF,
+      surface: {
+        kind: "workflow-run",
+        id: "workflow-run:remote:run-1",
+        environmentId: "remote",
+        runId: "run-1",
+        title: "Quarterly report",
+      },
+    });
+
+    const history = createMemoryHistory({
+      initialEntries: ["/workflows?env=local&definitions=true&file=draft.ts"],
+    });
+    const root = createRootRoute({
+      component: () => (
+        <>
+          <ReopenClosedViewShortcut />
+          <Outlet />
+        </>
+      ),
+    });
+    const router = createRouter({
+      history,
+      routeTree: root.addChildren([createRoute({ getParentRoute: () => root, path: "workflows" })]),
+    });
+    state.navigate.mockImplementation(router.navigate);
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    await using _view = await render(<RouterProvider router={router} />, { router: false });
+    let block = true;
+    using _blocker = {
+      [Symbol.dispose]: history.block({ blockerFn: async () => block, enableBeforeUnload: false }),
+    };
+
+    await act(() => {
+      press();
+    });
+    expect(router.state.location.search).toMatchObject({ file: "draft.ts" });
+    expect(useClosedViewStore.getState().entries).toHaveLength(1);
+
+    block = false;
+    await act(() => {
+      press();
+    });
+    expect(router.state.location.search).toEqual({ env: "remote", run: "run-1" });
+    expect(useClosedViewStore.getState().entries).toEqual([]);
   });
 
   it("forwards address-bar focus, zoom, and panel new and close from a focused desktop page", async () => {
