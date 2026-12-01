@@ -281,6 +281,16 @@ describe("splitMarkdown", () => {
     expect(splitMarkdown(preview).chunks.map((chunk) => chunk.text)).toEqual([preview]);
   });
 
+  it("ends an unclosed HTML block in a list item with the list", () => {
+    const list = "- Item\n\n  <pre>\n  short example\n";
+    const headings = Array.from({ length: 45 }, (_, i) => `# Heading ${i}\n\n${"x".repeat(3050)}`);
+    const { chunks } = splitMarkdown([list, ...headings].join("\n\n"));
+    expect(chunks.map((chunk) => chunk.text.length <= LARGE_MARKDOWN_CHUNK_MAX_CHARS)).toEqual(
+      chunks.map(() => true),
+    );
+    expect(chunks[1]?.text.startsWith("# Heading ")).toBe(true);
+  });
+
   it("preserves an oversized ambiguous region for source display", () => {
     const oversized = ["x".repeat(LARGE_MARKDOWN_CHUNK_MAX_CHARS), "<span>", "# Heading"].join(
       "\n",
