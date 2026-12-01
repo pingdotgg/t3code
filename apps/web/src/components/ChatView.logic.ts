@@ -1154,7 +1154,7 @@ export function hasServerAcknowledgedLocalDispatch(input: {
 // Window return puts the caret in the composer unless focus or a selection is deliberate: another
 // text field, a terminal, an open dialog, menu, or popup, a region, timeline, or sidebar row reached
 // from the keyboard, a region with its own keys (aria-keyshortcuts), or selected text the composer
-// would clear. A plain button or clicked row yields, unless Tab out of an embedded page put it there.
+// would clear. A plain button or clicked row yields, unless Tab out of the browser page put it there.
 export function shouldRefocusComposerOnWindowFocus(
   activeElement:
     | (Pick<Element, "tagName" | "closest" | "getAttribute"> & { isContentEditable?: boolean })

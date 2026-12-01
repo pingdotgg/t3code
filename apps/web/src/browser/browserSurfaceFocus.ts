@@ -3,6 +3,16 @@ import { browserSurfaceElementId } from "./browserSurfaceStore";
 const TABBABLE_SELECTOR =
   'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [contenteditable="true"], [tabindex]';
 
+// Tab out of the guest returns focus to the window, so ChatView must not treat it as a window return.
+let lastExitTarget: HTMLElement | null = null;
+
+/** Returns the control Tab out of the page focused, at most once. */
+export function takeBrowserSurfaceExitTarget() {
+  const target = lastExitTarget;
+  lastExitTarget = null;
+  return target;
+}
+
 // The webview draws in a fixed layer at the end of #root, so Tab order would follow that layer
 // rather than the panel. The slot stands in for the page in the Tab order and hands focus across.
 export function focusBrowserSurfacePage(tabId: string) {
@@ -32,5 +42,7 @@ export function focusBrowserSurfaceNeighbor(tabId: string, direction: "forward" 
       : (tabbables.findLast(
           (element) => slot.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_PRECEDING,
         ) ?? tabbables.at(-1));
-  target?.focus();
+  if (!target) return;
+  lastExitTarget = target;
+  target.focus();
 }

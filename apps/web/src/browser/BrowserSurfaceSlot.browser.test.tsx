@@ -6,7 +6,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../test/render";
 import { RightPanelSheet } from "../components/RightPanelSheet";
 import { BrowserSurfaceSlot } from "./BrowserSurfaceSlot";
-import { focusBrowserSurfaceNeighbor } from "./browserSurfaceFocus";
+import { focusBrowserSurfaceNeighbor, takeBrowserSurfaceExitTarget } from "./browserSurfaceFocus";
 import { browserSurfaceElementId, useBrowserSurfaceStore } from "./browserSurfaceStore";
 
 it("presents a webview in the right panel sheet above the sheet, and its overlays above the webview", async () => {
@@ -86,6 +86,8 @@ it("puts the page in the Tab order where the slot is, not where its layer is", a
 
   focusBrowserSurfaceNeighbor("tab-order", "forward");
   expect(document.activeElement).toBe(page.getByRole("button", { name: "Composer" }).element());
+  expect(takeBrowserSurfaceExitTarget()).toBe(document.activeElement);
+  expect(takeBrowserSurfaceExitTarget()).toBeNull();
   focusBrowserSurfaceNeighbor("tab-order", "backward");
   expect(document.activeElement).toBe(page.getByRole("button", { name: "Preview menu" }).element());
 });
