@@ -328,6 +328,22 @@ export function makeThreadPullRequests(
         ];
   }
 
+  /** Unlinking the branch's own pull request leaves a tombstone, so it no longer stands in. */
+  function isThreadPullRequestDismissed(
+    links: ReadonlyArray<ThreadPullRequestLink>,
+    url: string,
+  ): boolean {
+    const tombstones = links.filter((link) => link.source === "stack-dismissed");
+    if (tombstones.length === 0) return false;
+    const parsed = parse(url);
+    const target = url.toLowerCase();
+    return tombstones.some(
+      (link) =>
+        link.url.toLowerCase() === target ||
+        (parsed !== null && threadPullRequestKeysEqual(link, parsed)),
+    );
+  }
+
   function applyThreadPullRequestLinkUpdate(
     thread: OrchestrationV2AppThread,
     updated: ThreadPullRequestLink,
@@ -350,6 +366,7 @@ export function makeThreadPullRequests(
     resolveThreadPullRequestChains,
     resolveThreadPullRequestBadge,
     threadPullRequestsOf,
+    isThreadPullRequestDismissed,
     applyThreadPullRequestLinkUpdate,
   };
 }
