@@ -5,11 +5,13 @@ import * as Schema from "effect/Schema";
 import { useState, type ReactNode } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
+import { PreviewPanelShell } from "../preview/PreviewPanelShell";
 import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
@@ -110,6 +112,9 @@ export function WorkflowRunsView({
   const gt = useGT();
   const m = useMessages();
   const [showSkipped, setShowSkipped] = useState(false);
+  const wide = useMediaQuery("md");
+  // Mirrors the list's own breakpoints below: where it shows, the run sits beside it.
+  const listBeside = useMediaQuery(paneOpen ? "xl" : "md");
   const snapshot = live.data;
   if (live.error) {
     return <WorkflowsEmpty title={gt("Could not load workflow runs")} description={live.error} />;
@@ -294,7 +299,7 @@ export function WorkflowRunsView({
         {/* Below md there is room for one of the two: the list, or the run picked from it. */}
         <div
           className={cn(
-            "min-h-0 w-full shrink-0 flex-col md:w-72 md:border-e 2xl:w-[clamp(24rem,20vw,32rem)]",
+            "min-h-0 min-w-0 flex-1 flex-col",
             selectedRunId === null ? "flex" : "hidden",
             paneOpen ? "xl:flex" : "md:flex",
           )}
@@ -438,29 +443,30 @@ export function WorkflowRunsView({
             </nav>
           </ScrollArea>
         </div>
-        <ScrollArea
-          className={cn(
-            "@container/feed min-h-0 min-w-0 flex-1",
-            selectedRunId === null ? "hidden md:block" : "block",
-          )}
-        >
-          {shown === null ? (
-            selectedRunId === null ? null : (
-              notHere
-            )
-          ) : (
-            <WorkflowRunFeed
-              key={shown.run.runId}
-              environmentId={environmentId}
-              node={shown}
-              parent={all.find((node) => node.run.runId === shown.run.parentRunId)?.run ?? null}
-              shownTab={shownTab}
-              onSelect={onSelect}
-              onOpenThread={(thread) => onOpenThread(shown.run.runId, thread)}
-              onOpenReference={(reference) => onOpenReference(shown.run.runId, reference)}
-            />
-          )}
-        </ScrollArea>
+        {(shown === null && selectedRunId === null) || (selectedRunId === null && !wide) ? null : (
+          <PreviewPanelShell
+            mode={selectedRunId === null || listBeside ? "inline" : "embedded"}
+            widthStorageKey="t3code:workflow-run-panel-width"
+            defaultWidth={typeof window === "undefined" ? 640 : Math.floor(window.innerWidth / 2)}
+          >
+            <ScrollArea className="@container/feed min-h-0 min-w-0 flex-1">
+              {shown === null ? (
+                notHere
+              ) : (
+                <WorkflowRunFeed
+                  key={shown.run.runId}
+                  environmentId={environmentId}
+                  node={shown}
+                  parent={all.find((node) => node.run.runId === shown.run.parentRunId)?.run ?? null}
+                  shownTab={shownTab}
+                  onSelect={onSelect}
+                  onOpenThread={(thread) => onOpenThread(shown.run.runId, thread)}
+                  onOpenReference={(reference) => onOpenReference(shown.run.runId, reference)}
+                />
+              )}
+            </ScrollArea>
+          </PreviewPanelShell>
+        )}
       </div>
     </div>
   );

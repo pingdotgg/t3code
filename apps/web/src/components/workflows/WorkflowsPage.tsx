@@ -7,6 +7,7 @@ import { lazy, Suspense, useState, type MouseEvent } from "react";
 
 import { isElectron } from "~/env";
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { readLocalApi } from "../../localApi";
@@ -18,6 +19,7 @@ import {
   usePrimaryEnvironmentId,
 } from "../../state/environments";
 import { useWorkflowEnvironmentIds } from "./useWorkflowEnvironmentIds";
+import { PreviewPanelShell } from "../preview/PreviewPanelShell";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset } from "../ui/sidebar";
@@ -92,6 +94,7 @@ export function WorkflowsPage() {
   // An open file stays open while its environment is away, so a draft in it is not lost.
   const fileEnvironmentId =
     environmentId ?? (search.file === undefined || turnedOff ? null : asked);
+  const wide = useMediaQuery("md");
   const [fileActions, setFileActions] = useState<HTMLElement | null>(null);
   const definitions = useEnvironmentQuery(
     fileEnvironmentId === null || search.file === undefined
@@ -327,18 +330,23 @@ export function WorkflowsPage() {
           )}
         </div>
         {environmentId === null || !paneOpen ? null : (
-          <aside
-            aria-label={gt("Beside the run")}
-            className="min-h-0 w-full shrink-0 bg-background md:w-1/2 md:max-w-2xl md:border-s"
+          <PreviewPanelShell
+            mode={wide ? "inline" : "embedded"}
+            widthStorageKey="t3code:workflow-pane-width"
+            defaultWidth={
+              typeof window === "undefined" ? 640 : Math.min(672, Math.floor(window.innerWidth / 2))
+            }
           >
-            <WorkflowPane
-              electron={isElectron}
-              environmentId={environmentId}
-              runId={search.run ?? null}
-              state={pane}
-              onChange={(next) => select({ ...env, ...run, ...next })}
-            />
-          </aside>
+            <aside aria-label={gt("Beside the run")} className="flex min-h-0 flex-1 flex-col">
+              <WorkflowPane
+                electron={isElectron}
+                environmentId={environmentId}
+                runId={search.run ?? null}
+                state={pane}
+                onChange={(next) => select({ ...env, ...run, ...next })}
+              />
+            </aside>
+          </PreviewPanelShell>
         )}
       </div>
     </SidebarInset>
