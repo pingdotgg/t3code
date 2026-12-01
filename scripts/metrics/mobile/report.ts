@@ -139,6 +139,7 @@ export const WORKLOAD_KEYS = [
   "build",
   "platform",
   "seeded",
+  "reopenThread",
   "latencyMs",
   "https",
 ] as const;
@@ -236,7 +237,10 @@ export function reopenOf(
     readonly messages?: number;
   },
 ): Reopen {
-  const start = timeline.marks.findLast((entry) => entry.mark === "js-start")?.at;
+  const jsStart = timeline.marks.findLast((entry) => entry.mark === "js-start")?.at;
+  // The bundle's first statement runs a few milliseconds before the probe's own first mark.
+  const start =
+    jsStart === undefined ? undefined : Math.min(jsStart, timeline.bundleStart ?? jsStart);
   const since = (found: (mark: string) => boolean) => {
     if (start === undefined) return null;
     const at = timeline.marks.find((entry) => entry.at >= start && found(entry.mark))?.at;

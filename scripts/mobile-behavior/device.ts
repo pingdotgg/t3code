@@ -256,6 +256,14 @@ export function makeDevice(options: DeviceOptions) {
     },
     Effect.scoped,
     Effect.provide(NodeWS.layerWebSocketConstructor),
+    // An inspector that stays connected but stops answering would hold a pull past the deadline.
+    (profile, _expression: string, _done: (value: unknown) => boolean, timeoutMs: number) =>
+      profile.pipe(
+        Effect.timeoutOrElse({
+          duration: timeoutMs + 5_000,
+          orElse: () => Effect.fail(new DeviceError({ message: "The profiler did not answer." })),
+        }),
+      ),
     Effect.mapError((error) =>
       error._tag === "DeviceError"
         ? error

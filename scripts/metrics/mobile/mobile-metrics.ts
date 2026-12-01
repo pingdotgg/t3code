@@ -429,6 +429,7 @@ const metaFor = Effect.fn("mobileMetrics.metaFor")(function* (
     readonly platform: Platform;
     readonly build: Build;
     readonly seedDatabase: Option.Option<string>;
+    readonly reopenThread: Option.Option<string>;
     readonly latencyMs: number;
     readonly https: boolean;
   },
@@ -443,6 +444,7 @@ const metaFor = Effect.fn("mobileMetrics.metaFor")(function* (
     longTurns: workload.longTurns,
     renders: workload.renders,
     seeded: Option.isSome(workload.seedDatabase),
+    reopenThread: Option.getOrNull(workload.reopenThread),
     latencyMs: workload.latencyMs,
     https: workload.https,
     loadBefore: yield* machineLoad,

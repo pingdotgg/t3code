@@ -341,9 +341,12 @@ const reopen = (name: "reopen-cold" | "reopen-cold-thread") =>
         .map((entry) => `${Math.round(entry.at - (start ?? 0))} ${entry.mark}`)
         .join(" | ")}`,
     );
-    if (result === null || (result.freshMs === null && result.shellMs === null))
+    // The thread case times its thread, so a live list alone is not its result.
+    if (result === null || (result.freshMs === null && (!sends || result.shellMs === null)))
       return yield* new CaseFailure({
-        message: `${name}: neither the thread nor the thread list showed live data after it.`,
+        message: sends
+          ? `${name}: neither the thread nor the thread list showed live data after it.`
+          : `${name}: the thread did not show live data after it.`,
       });
     ctx.reopens.push(result);
     const steps: Step[] = [];

@@ -42,21 +42,32 @@ export const latencyProxy = Effect.fn("route.latencyProxy")(function* (
     Effect.sync(() => {
       const sockets = new Set<NodeNet.Socket>();
       // Without noDelay, Nagle holds TLS's small records for a delayed ACK on top of the delay.
-      const server = NodeNet.createServer({ noDelay: true }, (client) => {
-        const upstream = NodeNet.connect({ port: target, host: "127.0.0.1", noDelay: true });
+      // Half-open, so one side's end does not close the other side's delayed bytes.
+      const server = NodeNet.createServer({ noDelay: true, allowHalfOpen: true }, (client) => {
+        const upstream = NodeNet.connect({
+          port: target,
+          host: "127.0.0.1",
+          noDelay: true,
+          allowHalfOpen: true,
+        });
         const opened = performance.now();
         for (const [from, to] of [
           [client, upstream],
           [upstream, client],
         ] as const) {
           sockets.add(from);
+          let lastWriteAt = 0;
           from.on("data", (chunk) => {
             // Timers of one length fire in the order set, so chunks keep their order.
             const handshake =
               from === client ? Math.max(0, opened + 2 * latencyMs - performance.now()) : 0;
+            lastWriteAt = performance.now() + latencyMs + handshake;
             setTimeout(() => to.writable && to.write(chunk), latencyMs + handshake);
           });
-          from.on("end", () => setTimeout(() => to.end(), latencyMs));
+          // The first bytes wait one more round trip, so the end must not pass them.
+          from.on("end", () =>
+            setTimeout(() => to.end(), Math.max(latencyMs, lastWriteAt - performance.now() + 1)),
+          );
           from.on("error", () => to.destroy());
           from.on("close", () => sockets.delete(from));
         }

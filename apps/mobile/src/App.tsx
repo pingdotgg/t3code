@@ -138,7 +138,7 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
 }
 
 async function readInitialURL() {
-  const link = await readLaunchLink();
+  const link = await readLaunchLink().catch(() => null);
   perfProbe?.mark("nav-link-read");
   const url = link ?? (await launchWorkspaceURL());
   perfProbe?.mark(
