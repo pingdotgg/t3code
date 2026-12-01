@@ -583,6 +583,8 @@ describe("Kin migrations", () => {
       yield* sql`ALTER TABLE kin_handoffs DROP COLUMN asked_message_id`;
       yield* sql`ALTER TABLE kin_handoffs DROP COLUMN route_widget_id`;
       yield* sql`ALTER TABLE kin_handoffs DROP COLUMN route_state`;
+      // K251 adds it again on the rerun, after the columns below.
+      yield* sql`ALTER TABLE kin_messages DROP COLUMN file_refs_json`;
       yield* undoLapsedTextQuestions;
       yield* sql`ALTER TABLE kin_messages DROP COLUMN withdrawn_json`;
       yield* sql`ALTER TABLE kin_messages DROP COLUMN origin_json`;

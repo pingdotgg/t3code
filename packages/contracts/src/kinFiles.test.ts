@@ -21,9 +21,9 @@ import {
 import { KIN_RPC_AGGREGATES, kinAccessAllows, kinRpcAccess } from "./kinRpcs.ts";
 
 const accepts = <S extends Schema.Top>(schema: S) =>
-  Schema.is(Schema.toType(schema as Schema.Codec<unknown>));
+  Schema.is(Schema.toType(schema as unknown as Schema.Codec<unknown>));
 const decode = <S extends Schema.Top>(schema: S) =>
-  Schema.decodeUnknownSync(Schema.toCodecJson(schema as Schema.Codec<unknown, unknown>));
+  Schema.decodeUnknownSync(Schema.toCodecJson(schema as unknown as Schema.Codec<unknown, unknown>));
 
 // The owner level's own taps: deleting for good, and who may open a folder or a file.
 const OWNER_LEVEL = [
