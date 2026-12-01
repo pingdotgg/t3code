@@ -49,6 +49,7 @@ const runInteractive = (input: {
 
 const fixture = Effect.fn("shellIntegration.test.fixture")(function* (
   files: Record<string, string>,
+  integrationDir = "shell-integration",
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -58,7 +59,7 @@ const fixture = Effect.fn("shellIntegration.test.fixture")(function* (
     yield* fs.makeDirectory(path.dirname(path.join(home, name)), { recursive: true });
     yield* fs.writeFileString(path.join(home, name), contents);
   }
-  const paths = yield* writeShellIntegration(path.join(root, "shell-integration"));
+  const paths = yield* writeShellIntegration(path.join(root, integrationDir));
   return { home, paths, path };
 });
 
@@ -69,7 +70,7 @@ describe("terminal shell integration", () => {
       Effect.gen(function* () {
         const { home, paths, path } = yield* fixture({
           "zdot/.zshenv": "FROM_ZSHENV=1\n",
-          "zdot/.zshrc": "FROM_ZSHRC=1\ntheme() { PS1='themed %# '; }\nprecmd_functions+=(theme)\n",
+          "zdot/.zshrc": "FROM_ZSHRC=1\ntheme() { PS1='themed > '; }\nprecmd_functions+=(theme)\n",
         });
         const zdotdir = path.join(home, "zdot");
         const result = runInteractive({
@@ -86,7 +87,7 @@ describe("terminal shell integration", () => {
         });
         // The host's own startup files can print too; look for this test's line.
         expect(result.stdout).toContain(`FROM=1 1 ${zdotdir}\n`);
-        expect(result.stderr).toContain(`${PROMPT_START}themed % ${INPUT_START}`);
+        expect(result.stderr).toContain(`${PROMPT_START}themed > ${INPUT_START}`);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
@@ -143,14 +144,31 @@ describe("terminal shell integration", () => {
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  // bash expands ENV, and a T3 home may have a $ in its path.
+  it.live.skipIf(!bashIntegrated)(
+    "bash finds the integration in a folder with a $ in its name",
+    () =>
+      Effect.gen(function* () {
+        const { home, paths } = yield* fixture(
+          { ".bashrc": "unset PROMPT_COMMAND\nFROM=bashrc\n" },
+          "t3-$unset",
+        );
+        const commands = 'echo "FROM=$FROM"\nshopt -qo posix && echo POSIX=on || echo POSIX=off\n';
+        expect(startupLines(runBash({ paths, home, login: false, commands }).stdout)).toEqual([
+          "FROM=bashrc",
+          "POSIX=off",
+        ]);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.live.skipIf(!bashIntegrated)("bash marks only the last line of the prompt", () =>
     Effect.gen(function* () {
       const { home, paths } = yield* bashFixture;
       expect(
-        runBash({ paths, home, login: true, commands: "PS1='top\\nlast\\$ '\n" }).stderr,
-      ).toContain(`${PROMPT_START}top\r\n${PROMPT_LINE_START}last$ ${INPUT_START}`);
-      expect(runBash({ paths, home, login: false, commands: "PS1='rc\\$ '\n" }).stderr).toContain(
-        `${PROMPT_START}${PROMPT_LINE_START}rc$ ${INPUT_START}`,
+        runBash({ paths, home, login: true, commands: "PS1='top\\nlast> '\n" }).stderr,
+      ).toContain(`${PROMPT_START}top\r\n${PROMPT_LINE_START}last> ${INPUT_START}`);
+      expect(runBash({ paths, home, login: false, commands: "PS1='rc> '\n" }).stderr).toContain(
+        `${PROMPT_START}${PROMPT_LINE_START}rc> ${INPUT_START}`,
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -160,22 +178,23 @@ describe("terminal shell integration", () => {
     () =>
       Effect.gen(function* () {
         const { home, paths } = yield* bashFixture;
-        for (const prompt of ['$(printf "sub\\nst")\\$ ', 'q`printf "sub\\nst"`\\$ ']) {
+        for (const prompt of ['$(printf "sub\\nst")> ', 'q`printf "sub\\nst"`> ']) {
           const { stderr } = runBash({ paths, home, login: false, commands: `PS1='${prompt}'\n` });
-          const drawnAt = stderr.indexOf("sub\r\nst$ ");
+          const drawnAt = stderr.indexOf("sub\r\nst> ");
           expect.soft(drawnAt, prompt).toBeGreaterThan(0);
           const drawn = stderr.slice(stderr.lastIndexOf("\n", drawnAt - 1));
           expect.soft(drawn, prompt).not.toContain(PROMPT_LINE_START);
           expect.soft(drawn, prompt).not.toContain(INPUT_START);
         }
-        // A substitution that closes before the last \n still gets the marks.
-        const marked = runBash({
-          paths,
-          home,
-          login: false,
-          commands: `PS1='$(printf "(%s)" main)\\n\\$ '\n`,
-        });
-        expect(marked.stderr).toContain(`(main)\r\n${PROMPT_LINE_START}$ ${INPUT_START}`);
+        // A substitution that closes before the last \n still gets the marks, even
+        // when the last line has a parenthesis of its own.
+        for (const [prompt, last] of [
+          ['$(printf "(%s)" main)\\n> ', "> "],
+          ["$(printf main)\\n:) ", ":) "],
+        ] as const) {
+          const { stderr } = runBash({ paths, home, login: false, commands: `PS1='${prompt}'\n` });
+          expect.soft(stderr, prompt).toContain(`\r\n${PROMPT_LINE_START}${last}${INPUT_START}`);
+        }
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
@@ -207,7 +226,8 @@ describe("terminal shell integration", () => {
       args: ["--posix", "-l"],
       env: {
         HOME: "/home/user",
-        ENV: "/t3/bash/t3code.bash",
+        ENV: "$T3CODE_BASH_RCFILE",
+        T3CODE_BASH_RCFILE: "/t3/bash/t3code.bash",
         T3CODE_BASH_INJECT: "1",
         HISTFILE: "/home/user/.bash_history",
         T3CODE_BASH_UNEXPORT_HISTFILE: "1",

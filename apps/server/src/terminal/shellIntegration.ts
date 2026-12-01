@@ -65,7 +65,7 @@ const BASH_RCFILE = `# T3 Code starts bash in POSIX mode with ENV pointing here,
 # mode off and reads the startup files bash would have read. A login shell
 # stays one: \`shopt login_shell\` is on and ~/.bash_logout runs on exit.
 if [[ -n "$T3CODE_BASH_INJECT" ]]; then
-  builtin unset ENV T3CODE_BASH_INJECT
+  builtin unset ENV T3CODE_BASH_INJECT T3CODE_BASH_RCFILE
   if [[ -n "$T3CODE_BASH_ENV" ]]; then
     builtin export ENV="$T3CODE_BASH_ENV"
     builtin unset T3CODE_BASH_ENV
@@ -104,18 +104,28 @@ fi
 # it, which libghostty-vt doesn't assume unless told. bash 3.2's readline
 # miscounts a wrapped prompt's marks, so its prompts stay unmarked.
 __t3code_mark_prompt() {
-  builtin local ret=$? last opened closed ticks
+  builtin local ret=$? head i depth=0 ticks=0
   case "$PS1" in
     *'\\e]133;P;k=i\\a'*) ;;
     # A literal newline may sit inside $(...), where a mark would break it.
     *$'\\n'*) return $ret ;;
     *'\\n'*)
-      # So may the last \\n: then the text after it closes more parentheses than
-      # it opens, or holds an odd number of backquotes, and the prompt stays unmarked.
-      last="\${PS1##*'\\n'}"
-      opened="\${last//[^(]/}" closed="\${last//[^)]/}" ticks="\${last//[^\\\`]/}"
-      if (( \${#closed} > \${#opened} || \${#ticks} % 2 )); then return $ret; fi
-      PS1="\${PS1%'\\n'*}"'\\n\\[\\e]133;P;k=i\\a\\]'"$last"'\\[\\e]133;I\\a\\]' ;;
+      # So may the last \\n. The text before it then leaves a $(...) or a backquote
+      # open, and the prompt stays unmarked.
+      head="\${PS1%'\\n'*}"
+      case "$head" in
+        *'$('* | *'\`'*)
+          for (( i = 0; i < \${#head}; i++ )); do
+            case "\${head:i:1}" in
+              '\`') (( ticks ^= 1 )) ;;
+              '(') if (( depth )) || [[ $i -gt 0 && "\${head:i-1:1}" == '$' ]]; then (( depth += 1 )); fi ;;
+              ')') if (( depth )); then (( depth -= 1 )); fi ;;
+            esac
+          done
+          ;;
+      esac
+      if (( depth || ticks )); then return $ret; fi
+      PS1="$head"'\\n\\[\\e]133;P;k=i\\a\\]'"\${PS1##*'\\n'}"'\\[\\e]133;I\\a\\]' ;;
     *) PS1='\\[\\e]133;P;k=i\\a\\]'"$PS1"'\\[\\e]133;I\\a\\]' ;;
   esac
   builtin printf '\\e]133;A;redraw=1\\a' >&2
@@ -189,7 +199,9 @@ export function withShellIntegration(input: {
       args: ["--posix", ...args],
       env: {
         ...env,
-        ENV: paths.bashRcfile,
+        // bash expands ENV, so it names the file through a variable it won't expand again.
+        ENV: "$T3CODE_BASH_RCFILE",
+        T3CODE_BASH_RCFILE: paths.bashRcfile,
         T3CODE_BASH_INJECT: "1",
         ...(env.ENV === undefined ? {} : { T3CODE_BASH_ENV: env.ENV }),
         // POSIX mode would keep history in ~/.sh_history.
