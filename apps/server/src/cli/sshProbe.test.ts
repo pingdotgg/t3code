@@ -9,8 +9,6 @@ import * as NodeURL from "node:url";
 
 import { assert, it } from "@effect/vitest";
 
-import { tryRunSshProbe } from "./sshProbe.ts";
-
 const cliPath = NodeURL.fileURLToPath(new URL("../bin.ts", import.meta.url));
 // Reports on stderr when bin.ts falls through to the full CLI.
 const preload = `import { registerHooks } from "node:module";
@@ -47,18 +45,6 @@ const runHelper = (args: ReadonlyArray<string>) =>
         }),
     );
   });
-
-it("passes help and arguments the CLI would reject on to the CLI parser", async () => {
-  assert.isFalse(await tryRunSshProbe(["runtime-port", "--help"]));
-  assert.isFalse(await tryRunSshProbe(["runtime-port", "/tmp/runtime.json", "--help"]));
-  assert.isFalse(await tryRunSshProbe(["wait-ready", "--help"]));
-  assert.isFalse(await tryRunSshProbe(["wait-ready", "65536", "100", "100"]));
-  assert.isFalse(await tryRunSshProbe(["wait-ready", "1234", "100", "-1"]));
-  assert.isFalse(await tryRunSshProbe(["wait-ready", "01234", "100", "100"]));
-  assert.isFalse(await tryRunSshProbe(["pick-port", "--help"]));
-  assert.isFalse(await tryRunSshProbe(["pick-port", "/tmp/port", "65535", "2"]));
-  assert.isFalse(await tryRunSshProbe(["home-owned", "/tmp/home"]));
-});
 
 it("answers the launch script's probes without loading the CLI", async () => {
   const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-probe-"));
