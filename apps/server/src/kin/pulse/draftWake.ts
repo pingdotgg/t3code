@@ -21,7 +21,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 
 import { KinChatService } from "../chat/KinChatService.ts";
-import { personConnections } from "../connections/ConnectionRows.ts";
+import { personConnections, proposalWaits } from "../connections/ConnectionRows.ts";
 import * as KinEventQueue from "../lead/KinEventQueue.ts";
 import { CHIEF_OF_STAFF_DOMAIN, liveLead } from "../lead/orgLeads.ts";
 import * as Reach from "../lead/Reach.ts";
@@ -149,7 +149,8 @@ const stillDue = Effect.fnUntraced(function* (
       -- A card a former holder's mailbox drew doesn't stand for theirs.
       EXISTS (SELECT 1 FROM kin_connection_asks k JOIN kin_connections c
           ON c.org_id = k.org_id AND c.connection_id = k.connection_id
-        WHERE k.org_id = r.org_id AND k.entry_record_id = r.record_id AND k.state = 'open'
+        WHERE k.org_id = r.org_id AND k.entry_record_id = r.record_id
+          AND ${proposalWaits(sql, "k", at)}
           AND (c.person_id IS NULL OR c.person_id = ${personId})) AS carded,
       -- Only a doc they can open counts as its first piece.
       (SELECT MAX(l.created_at) FROM kin_record_links l
@@ -227,7 +228,7 @@ const stillQuiet = Effect.fnUntraced(function* (
       -- A deal's mail names no entry (only tasks are named): a card from its own wake counts.
       EXISTS (SELECT 1 FROM kin_connection_asks k JOIN kin_connections c
           ON c.org_id = k.org_id AND c.connection_id = k.connection_id
-        WHERE k.org_id = r.org_id AND k.state = 'open'
+        WHERE k.org_id = r.org_id AND ${proposalWaits(sql, "k", at)}
           AND (c.person_id IS NULL OR c.person_id = ${personId})
           AND (k.entry_record_id = r.record_id OR k.wakeup_id IN (SELECT e.wakeup_id
             FROM kin_events e WHERE e.org_id = r.org_id AND e.wakeup_id IS NOT NULL
@@ -347,7 +348,8 @@ const stillPassed = Effect.fnUntraced(function* (
         AND (' ' || q.about || ' ') LIKE ('% ' || m.key || ' %')) AS asked,
       EXISTS (SELECT 1 FROM kin_connection_asks k JOIN kin_connections c
           ON c.org_id = k.org_id AND c.connection_id = k.connection_id
-        WHERE k.org_id = m.org_id AND k.entry_record_id = m.record_id AND k.state = 'open'
+        WHERE k.org_id = m.org_id AND k.entry_record_id = m.record_id
+          AND ${proposalWaits(sql, "k", at)}
           AND (c.person_id IS NULL OR c.person_id = ${personId})) AS carded
     FROM kin_records m
     JOIN kin_people p ON p.org_id = m.org_id AND p.person_id = ${personId}

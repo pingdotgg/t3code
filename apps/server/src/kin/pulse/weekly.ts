@@ -3,6 +3,7 @@ import type { KinChatId, KinEvent, KinMoney, KinOrgId } from "@t3tools/contracts
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { proposalWaits } from "../connections/ConnectionRows.ts";
 import { sentMail } from "../connections/Sending.ts";
 import { goalLine, goalsNow } from "../work/goals.ts";
 import { billedParty } from "../work/billTo.ts";
@@ -183,8 +184,9 @@ const weekRows = Effect.fn("KinWeekly.rows")(function* (input: {
     const waiting =
       thread === null
         ? []
-        : yield* sql`SELECT 1 FROM kin_connection_asks WHERE org_id = ${orgId}
-            AND state = 'open' AND json_extract(payload_json, '$.threadId') = ${thread} LIMIT 1`;
+        : yield* sql`SELECT 1 FROM kin_connection_asks k WHERE k.org_id = ${orgId}
+            AND ${proposalWaits(sql, "k", now)}
+            AND json_extract(k.payload_json, '$.threadId') = ${thread} LIMIT 1`;
     return [
       `sent ${dayIn(Date.parse(first.at), zone)} from ${first.from}`,
       later === undefined

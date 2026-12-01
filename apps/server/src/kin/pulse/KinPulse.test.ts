@@ -1334,6 +1334,91 @@ describe("KinPulse", () => {
       }).pipe(Effect.provide(chatLayer)),
   );
 
+  // E2: a company mailbox's Confirm card is an ask to the owners; the ask ends (expired, moot,
+  // replaced) while its kin_connection_asks row stays 'open', so a reader reads the ask's state.
+  it.effect("a company mail card whose ask expired no longer stands for the late task", () =>
+    Effect.gen(function* () {
+      yield* salesDay;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO kin_connections (org_id, connection_id, preset, label, kind,
+            url_host, auth, reach, state, account_label, created_at, updated_at, person_id)
+          VALUES (${orgId}, 'conn-mate', 'google', 'meera@invented.example', 'builtin',
+            'gmail.googleapis.com', 'oauth', 'closed', 'active', 'meera@invented.example', 0, 0,
+            ${mate})`;
+      yield* sql`INSERT INTO kin_connections (org_id, connection_id, preset, label, kind,
+            url_host, auth, reach, state, account_label, created_at, updated_at)
+          VALUES (${orgId}, 'conn-co', 'google', 'hello@invented.example', 'builtin',
+            'gmail.googleapis.com', 'oauth', 'closed', 'active', 'hello@invented.example', 0, 0)`;
+      const key = `task_late:W-30:due=${B + 2 * DAY}`;
+      const drafted = Effect.fn("test.drafted")(function* (at: number) {
+        yield* TestClock.setTime(at);
+        return (yield* KinPulse.tick(orgId, at)).drafted.map((one) => one.key);
+      });
+      // A company mail for W-30 waits on its Confirm card, an ask to the owners: it stands.
+      yield* sql`INSERT INTO kin_connection_asks (org_id, ask_id, connection_id, tool_name,
+            pin_digest, payload_json, agent_id, wakeup_id, chat_id, entry_record_id, proposed_at,
+            widget_id)
+          VALUES (${orgId}, 'ask-co', 'conn-co', 'mail_send', 'p', '{}', ${growth}, 'w', 'c',
+            'r-W-30', 0, 'card-co')`;
+      yield* sql`INSERT INTO kin_asks (org_id, ask_id, serial, agent_id, asker_chat_id,
+            person_id, recipient, chat_id, widget_id, request_key, about_json, question, due_at,
+            expires_at, asked_at, agent_name, person_name, chat_name, buttons_json, protected)
+          VALUES (${orgId}, 'ASK-PRB2', 902, ${growth}, 'c', ${owner}, 'owner_level', 'c-owner',
+            'card-co', '["host","card-co"]', '[]', 'Send this mail?', ${NOON_LA + DAY},
+            ${NOON_LA + 8 * DAY}, ${NOON_LA - DAY}, 'Growth', 'the owners', 'Growth',
+            '["Confirm","Cancel"]', 1)`;
+      assert.deepStrictEqual(yield* drafted(NOON_LA), []);
+      // Its ask expired with nothing sent (the row stays 'open', as E2 leaves it): no card is
+      // open on W-30 any more, so the chase is drafted.
+      yield* sql`UPDATE kin_asks SET ending = 'expired', ended_at = ${NOON_LA}
+          WHERE widget_id = 'card-co'`;
+      yield* sql`DELETE FROM kin_pulse_told WHERE person_id = ${`draft:${mate}`}`;
+      assert.deepStrictEqual(yield* drafted(NOON_LA + HOUR), [key]);
+    }).pipe(Effect.provide(chatLayer)),
+  );
+
+  it.effect("with the dead card's row gone, the same tick drafts the chase", () =>
+    Effect.gen(function* () {
+      yield* salesDay;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO kin_connections (org_id, connection_id, preset, label, kind,
+            url_host, auth, reach, state, account_label, created_at, updated_at, person_id)
+          VALUES (${orgId}, 'conn-mate', 'google', 'meera@invented.example', 'builtin',
+            'gmail.googleapis.com', 'oauth', 'closed', 'active', 'meera@invented.example', 0, 0,
+            ${mate})`;
+      yield* sql`INSERT INTO kin_connections (org_id, connection_id, preset, label, kind,
+            url_host, auth, reach, state, account_label, created_at, updated_at)
+          VALUES (${orgId}, 'conn-co', 'google', 'hello@invented.example', 'builtin',
+            'gmail.googleapis.com', 'oauth', 'closed', 'active', 'hello@invented.example', 0, 0)`;
+      const key = `task_late:W-30:due=${B + 2 * DAY}`;
+      const drafted = Effect.fn("test.drafted")(function* (at: number) {
+        yield* TestClock.setTime(at);
+        return (yield* KinPulse.tick(orgId, at)).drafted.map((one) => one.key);
+      });
+      // A company mail for W-30 waits on its Confirm card, an ask to the owners: it stands.
+      yield* sql`INSERT INTO kin_connection_asks (org_id, ask_id, connection_id, tool_name,
+            pin_digest, payload_json, agent_id, wakeup_id, chat_id, entry_record_id, proposed_at,
+            widget_id)
+          VALUES (${orgId}, 'ask-co', 'conn-co', 'mail_send', 'p', '{}', ${growth}, 'w', 'c',
+            'r-W-30', 0, 'card-co')`;
+      yield* sql`INSERT INTO kin_asks (org_id, ask_id, serial, agent_id, asker_chat_id,
+            person_id, recipient, chat_id, widget_id, request_key, about_json, question, due_at,
+            expires_at, asked_at, agent_name, person_name, chat_name, buttons_json, protected)
+          VALUES (${orgId}, 'ASK-PRB2', 902, ${growth}, 'c', ${owner}, 'owner_level', 'c-owner',
+            'card-co', '["host","card-co"]', '[]', 'Send this mail?', ${NOON_LA + DAY},
+            ${NOON_LA + 8 * DAY}, ${NOON_LA - DAY}, 'Growth', 'the owners', 'Growth',
+            '["Confirm","Cancel"]', 1)`;
+      assert.deepStrictEqual(yield* drafted(NOON_LA), []);
+      // Its ask expired with nothing sent (the row stays 'open', as E2 leaves it): no card is
+      // open on W-30 any more, so the chase is drafted.
+      yield* sql`UPDATE kin_asks SET ending = 'expired', ended_at = ${NOON_LA}
+          WHERE widget_id = 'card-co'`;
+      yield* sql`DELETE FROM kin_connection_asks WHERE ask_id = 'ask-co'`;
+      yield* sql`DELETE FROM kin_pulse_told WHERE person_id = ${`draft:${mate}`}`;
+      assert.deepStrictEqual(yield* drafted(NOON_LA + HOUR), [key]);
+    }).pipe(Effect.provide(chatLayer)),
+  );
+
   it.effect("our own late follow-up is not drafted again within 3 days of its mail going", () =>
     Effect.gen(function* () {
       yield* salesDay;
@@ -3690,6 +3775,128 @@ describe("KinPulse", () => {
       assert.include(named, "Open quotes:\n- Q 2026 7 (QT-1): €600,000.00, sent, no answer yet");
       assert.include(named, "Invoices not yet due:\n- AM/26-27/002 (INV-9): ₹2,000.00 due");
     }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("a reply whose Confirm card's ask expired no longer waits on the owner's Confirm", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      const at = B + 15 * DAY;
+      yield* sql`INSERT INTO kin_connections (org_id, connection_id, label, kind, url_host, auth,
+            reach, state, created_at, updated_at)
+          VALUES (${orgId}, 'mail', 'Outlook', 'remote', 'graph.example', 'none', 'open', 'active', 1, 1)`;
+      const ask = (id: string, state: string, doneAt: number | null, attachments: unknown[]) =>
+        sql`INSERT INTO kin_connection_asks (org_id, ask_id, connection_id, tool_name, pin_digest,
+              payload_json, agent_id, wakeup_id, chat_id, state, result_json, proposed_at, done_at,
+              widget_id)
+            VALUES (${orgId}, ${id}, 'mail', ${attachments.length > 0 ? "mail_send" : "mail_reply"},
+              'pin', ${JSON.stringify({
+                _tag: "email",
+                from: { address: "hello@studio.example", name: null },
+                to: ["accounts@client.example"],
+                cc: [],
+                subject: "Invoice INV-1",
+                body: "Attached.",
+                threadId: attachments.length > 0 ? null : "t-1",
+                inReplyTo: null,
+                references: null,
+                attachments,
+              })}, ${finance}, 'w', 'c', ${state},
+              ${state === "sent" ? JSON.stringify({ threadId: "t-1" }) : null}, 0, ${doneAt},
+              ${`card-${id}`})`;
+      yield* ask("invoice", "sent", B, [
+        {
+          key: "D-1",
+          recordId: "r-D-1",
+          version: 1,
+          attachmentId: "a",
+          sha256: "s",
+          name: "INV-1.pdf",
+          mimeType: "application/pdf",
+          bytes: 1,
+          label: null,
+          entryRecordId: "r-INV-1",
+        },
+      ]);
+      const overdueLine = Effect.map(weeklyFigures({ orgId, now: at }), (now) =>
+        now.split("\n").find((line) => line.startsWith("- INV-1:")),
+      );
+      yield* ask("draft", "open", null, []);
+      assert.match(String(yield* overdueLine), /a reply waits on the owner's Confirm$/);
+      // Its card is an ask to the owners (E2), and that ask expired with nothing sent.
+      yield* sql`INSERT INTO kin_asks (org_id, ask_id, serial, agent_id, asker_chat_id, person_id,
+            recipient, chat_id, widget_id, request_key, about_json, question, due_at, expires_at,
+            asked_at, agent_name, person_name, chat_name, buttons_json, protected, ending, ended_at)
+          VALUES (${orgId}, 'ASK-PRB1', 901, ${finance}, 'c', ${owner}, 'owner_level', 'c-owner',
+            'card-draft', '["host","card-draft"]', '[]', 'Send this reply?', ${at - 9 * DAY},
+            ${at - 2 * DAY}, ${at - 10 * DAY}, 'Finance', 'the owners', 'Finance',
+            '["Confirm","Cancel"]', 1, 'expired', ${at - 2 * DAY})`;
+      assert.notMatch(String(yield* overdueLine), /a reply waits on the owner's Confirm/);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "a reply whose card from before asks lapsed after a day no longer waits on the owner's Confirm",
+    () =>
+      Effect.gen(function* () {
+        yield* seed;
+        const sql = yield* SqlClient.SqlClient;
+        const at = B + 15 * DAY;
+        yield* sql`INSERT INTO kin_connections (org_id, connection_id, label, kind, url_host, auth,
+            reach, state, created_at, updated_at)
+          VALUES (${orgId}, 'mail', 'Outlook', 'remote', 'graph.example', 'none', 'open', 'active', 1, 1)`;
+        const ask = (id: string, state: string, doneAt: number | null, attachments: unknown[]) =>
+          sql`INSERT INTO kin_connection_asks (org_id, ask_id, connection_id, tool_name, pin_digest,
+              payload_json, agent_id, wakeup_id, chat_id, state, result_json, proposed_at, done_at,
+              widget_id)
+            VALUES (${orgId}, ${id}, 'mail', ${attachments.length > 0 ? "mail_send" : "mail_reply"},
+              'pin', ${JSON.stringify({
+                _tag: "email",
+                from: { address: "hello@studio.example", name: null },
+                to: ["accounts@client.example"],
+                cc: [],
+                subject: "Invoice INV-1",
+                body: "Attached.",
+                threadId: attachments.length > 0 ? null : "t-1",
+                inReplyTo: null,
+                references: null,
+                attachments,
+              })}, ${finance}, 'w', 'c', ${state},
+              ${state === "sent" ? JSON.stringify({ threadId: "t-1" }) : null}, 0, ${doneAt},
+              ${`card-${id}`})`;
+        yield* ask("invoice", "sent", B, [
+          {
+            key: "D-1",
+            recordId: "r-D-1",
+            version: 1,
+            attachmentId: "a",
+            sha256: "s",
+            name: "INV-1.pdf",
+            mimeType: "application/pdf",
+            bytes: 1,
+            label: null,
+            entryRecordId: "r-INV-1",
+          },
+        ]);
+        const overdueLine = Effect.map(weeklyFigures({ orgId, now: at }), (now) =>
+          now.split("\n").find((line) => line.startsWith("- INV-1:")),
+        );
+        yield* ask("draft", "open", null, []);
+        assert.match(String(yield* overdueLine), /a reply waits on the owner's Confirm$/);
+        // Its card is from before asks: unanswered, it took taps for a day after it was posted.
+        yield* sql`INSERT INTO kin_chats (chat_id, org_id, kind, direct_key, last_seq, created_at)
+          VALUES ('c', ${orgId}, 'direct', 'lapsed-card', 1, ${stamp})`;
+        yield* sql`INSERT INTO kin_messages (message_id, org_id, chat_id, seq, author_kind,
+            author_role, kind, body, mentions_json, status, created_at)
+          VALUES ('m-card-draft', ${orgId}, 'c', 1, 'system', 'member', 'text', '', '[]', 'posted',
+            ${stamp})`;
+        yield* sql`INSERT INTO kin_widgets (widget_id, org_id, chat_id, message_id, widget_class,
+            type, revision, state_json, awaiting_json, updated_at)
+          VALUES ('card-draft', ${orgId}, 'c', 'm-card-draft', 'native', 'choice', 1,
+            '{"question":"Send this reply?","options":[],"answer":null}', '[]',
+            ${new Date(at - 2 * DAY).toISOString()})`;
+        assert.notMatch(String(yield* overdueLine), /a reply waits on the owner's Confirm/);
+      }).pipe(Effect.provide(layer)),
   );
 
   it.effect(

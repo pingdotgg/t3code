@@ -30,6 +30,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { markedKey } from "./keyCall.ts";
+import { proposalWaits } from "../connections/ConnectionRows.ts";
 import { PreparedJson, shownMail } from "../connections/Sending.ts";
 import { ownerLevel } from "../people/KinAccess.ts";
 import { CODING_AGENT_NAME } from "./recordRows.ts";
@@ -497,11 +498,8 @@ export const waitingCards = Effect.fn("KinRecordComments.waitingCards")(function
       k.payload_json AS payload, k.proposed_at AS at
     FROM kin_connection_asks k
     JOIN kin_widgets w ON w.org_id = k.org_id AND w.widget_id = k.widget_id
-    WHERE k.org_id = ${orgId} AND k.state = 'open' AND w.closed_at IS NULL
+    WHERE k.org_id = ${orgId} AND ${proposalWaits(sql, "k", now)}
       AND k.entry_record_id IN ${sql.in(records.map((record) => record.recordId))}
-      -- An ask's card offers nothing once its ask ended or is past its expiry.
-      AND NOT EXISTS (SELECT 1 FROM kin_asks e WHERE e.org_id = w.org_id
-        AND e.widget_id = w.widget_id AND (e.ending IS NOT NULL OR e.expires_at <= ${now}))
       AND (${reads("w")} OR (${owner ? 1 : 0} = 1 AND EXISTS (SELECT 1 FROM kin_asks a
         WHERE a.org_id = w.org_id AND a.widget_id = w.widget_id
           AND a.recipient = 'owner_level' AND a.ending IS NULL)))
