@@ -42,30 +42,38 @@ async function gunzipMember(bytes: Uint8Array<ArrayBuffer>, limit: number) {
   return new Uint8Array(await new Blob(chunks).arrayBuffer());
 }
 
-// `cat a.gz b.gz` is valid gzip, but DecompressionStream rejects the second member as junk. Cut at
-// each gzip header and decode that slice; a header-like run inside compressed data only makes the
-// slice end early, so it fails as truncated and the slice grows to the next header.
+// `cat a.gz b.gz` is valid gzip, but DecompressionStream rejects the second member as junk. When the
+// rest does not decode whole, cut it at each gzip header: a header-like run inside compressed data
+// only ends the slice early, so it fails as truncated. Trying whole first keeps one decode for a
+// single member, such as a .tar.gz of .gz files, whose stored blocks hold many such runs.
 async function gunzip(bytes: ArrayBuffer) {
   const data = new Uint8Array(bytes);
   const limit = Math.min(BINARY_PREVIEW_MAX_BYTES, data.length * ARCHIVE_MAX_RATIO);
+  const isHeader = (at: number) => data[at] === 0x1f && data[at + 1] === 0x8b && data[at + 2] === 8;
   const members: Uint8Array<ArrayBuffer>[] = [];
   let length = 0;
-  for (let start = 0, end = 0; ;) {
-    do end++;
-    while (
-      end < data.length &&
-      !(data[end] === 0x1f && data[end + 1] === 0x8b && data[end + 2] === 8)
-    );
-    try {
-      const member = await gunzipMember(data.subarray(start, end), limit - length);
-      members.push(member);
-      length += member.length;
-      start = end;
-      if (start >= data.length) break;
-    } catch (cause) {
-      if (end >= data.length || isPreviewError(cause)) throw cause;
+  let start = 0;
+  do {
+    const decode = (end: number) =>
+      gunzipMember(data.subarray(start, end), limit - length).then(
+        (bytes) => ({ bytes, cause: null }),
+        (cause: unknown) => ({ bytes: null, cause }),
+      );
+    const whole = await decode(data.length);
+    let member = whole;
+    let end = data.length;
+    for (let cut = start; member.bytes === null;) {
+      if (isPreviewError(member.cause)) throw member.cause;
+      do cut++;
+      while (cut < data.length && !isHeader(cut));
+      if (cut >= data.length) throw whole.cause;
+      end = cut;
+      member = await decode(end);
     }
-  }
+    members.push(member.bytes);
+    length += member.bytes.length;
+    start = end;
+  } while (start < data.length);
   return new Uint8Array(await new Blob(members).arrayBuffer());
 }
 
