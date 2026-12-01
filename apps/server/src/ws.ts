@@ -314,6 +314,7 @@ import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
+const DIRECT_ENDPOINTS_TIMEOUT = Duration.seconds(3);
 const isProviderUploadFeedbackError = Schema.is(ProviderUploadFeedbackError);
 
 const resolveDiscoveryForConfig = <A, E, R>(
@@ -1957,7 +1958,13 @@ export const layerWsRpc = (
             : remoteOpenTargets.resolveTargets(),
           directEndpoints: options.deferOpenDiscovery
             ? directEndpoints.resolveAvailable()
-            : directEndpoints.resolve(),
+            : directEndpoints.resolve().pipe(
+                // A new Serve route's probe can take tens of seconds; drop only the tailnet name.
+                Effect.timeoutOrElse({
+                  duration: DIRECT_ENDPOINTS_TIMEOUT,
+                  orElse: () => directEndpoints.resolveAvailable(),
+                }),
+              ),
         });
 
         return {
