@@ -320,10 +320,15 @@ it("does not name a kept batch copy after an earlier single file", async () => {
   await userEvent.upload(input, themeFile("Unrelated"));
   await expect.element(page.getByText("Unrelated.json")).toBeVisible();
   await userEvent.upload(input, [themeFile("Dawn"), themeFile("Dusk", "#f97316")]);
+  // The redesign stages files until Add theme, so the earlier file is added with the batch.
+  await userEvent.click(page.getByRole("button", { name: "Add theme", exact: true }));
   await expect.element(page.getByText("Already installed")).toBeVisible();
   await page.getByRole("button", { name: "Keep both" }).click();
 
-  expect(getCustomThemes().map((theme) => theme.label)).toEqual(["Dusk", "Dawn", "Dusk (1)"]);
+  expect(getCustomThemes().map((theme) => theme.label)).toEqual(
+    expect.arrayContaining(["Dusk", "Dawn", "Unrelated", "Dusk (1)"]),
+  );
+  expect(getCustomThemes()).toHaveLength(4);
 });
 
 function isolateThemes() {
