@@ -20,6 +20,7 @@ const mockState = vi.hoisted(() => ({
   boardError: null as string | null,
   boardQueryCalls: 0,
   boardRefreshCalls: 0,
+  detailQueryCalls: 0,
   taskReadResults: new Map<string, AnytaskTaskReadResult>(),
 }));
 
@@ -61,7 +62,9 @@ vi.mock(import("../../state/query"), async (importOriginal) => {
       }
       const label = String((atom as { label?: unknown }).label ?? "");
       if (label.includes("anytask-task-detail")) {
-        const taskId = Array.from(mockState.taskReadResults.keys())[0] ?? "t-1";
+        mockState.detailQueryCalls += 1;
+        const matchedTaskId = label.match(/\b(t-[1-9][0-9]*)\b/)?.[1];
+        const taskId = matchedTaskId ?? Array.from(mockState.taskReadResults.keys())[0] ?? "t-1";
         return {
           data: mockState.taskReadResults.get(taskId) ?? null,
           isPending: false,
@@ -97,6 +100,7 @@ const threadRef = {
 function makeTask(overrides: Partial<AnytaskSummary> & { id: string }): AnytaskSummary {
   return {
     title: `Task ${overrides.id}`,
+    overview: null,
     state: "todo",
     projects: ["t3code"],
     threadKey: null,
@@ -115,10 +119,12 @@ function resetMockState() {
   mockState.boardError = null;
   mockState.boardQueryCalls = 0;
   mockState.boardRefreshCalls = 0;
+  mockState.detailQueryCalls = 0;
   mockState.taskReadResults = new Map();
   useTaskboardUiStore.setState({
     selectedProjectByEnv: {},
     expandedTaskIdsByEnv: {},
+    detailsExpandedTaskIdsByEnv: {},
     sectionOpenByEnv: {},
   });
   useRightPanelStore.setState({ byThreadKey: {} });
@@ -400,5 +406,166 @@ describe("TaskboardPanel", () => {
       ).toBeNull();
       window.getSelection()?.removeAllRanges();
     }
+  });
+
+  it("shows overview directly, keeps the body behind Details until clicked, and resets Details on collapse", async () => {
+    resetMockState();
+    useTaskboardUiStore.setState({
+      sectionOpenByEnv: { [threadRef.environmentId]: { todo: true, in_progress: true } },
+    });
+    mockState.boardSnapshot = {
+      status: "ready",
+      tasks: [
+        makeTask({
+          id: "t-10",
+          title: "Ship overview",
+          state: "in_progress",
+          overview: "Adds a qualitative overview line for each task.",
+          status: "Testing",
+          hasBody: true,
+        }),
+        makeTask({ id: "t-11", title: "Overview only", overview: "Just an overview." }),
+        makeTask({ id: "t-12", title: "Legacy card", hasBody: true }),
+      ],
+      totalDoneCount: 0,
+      message: null,
+    };
+    mockState.taskReadResults = new Map([
+      [
+        "t-10",
+        {
+          status: "ok",
+          detail: { id: "t-10", updatedAt: "2026-11-29T12:00:00.000000Z", body: "Agent log body" },
+          message: null,
+        },
+      ],
+      [
+        "t-12",
+        {
+          status: "ok",
+          detail: {
+            id: "t-12",
+            updatedAt: "2026-11-29T12:00:00.000000Z",
+            body: "Legacy card body",
+          },
+          message: null,
+        },
+      ],
+    ]);
+    await using screen = await render(<TaskboardPanel threadRef={threadRef} />);
+    const rowOf = (id: string) =>
+      screen.container.querySelector<HTMLElement>(
+        `[data-slot="anytask-row"][data-task-id="${id}"]`,
+      );
+
+    const overviewRowButton = screen.getByRole("button", { name: "Ship overview" });
+    await overviewRowButton.click();
+    await expect
+      .element(screen.getByText("Adds a qualitative overview line for each task."))
+      .toBeVisible();
+    expect(rowOf("t-10")?.textContent).toContain("Testing");
+    expect(screen.container.textContent).not.toContain("Agent log body");
+    expect(mockState.detailQueryCalls).toBe(0);
+
+    const detailsButton = screen.getByRole("button", { name: "Details" });
+    expect(detailsButton.element().getAttribute("aria-expanded")).toBe("false");
+    await detailsButton.click();
+    await expect.element(screen.getByText("Agent log body")).toBeVisible();
+    expect(detailsButton.element().getAttribute("aria-expanded")).toBe("true");
+    expect(mockState.detailQueryCalls).toBeGreaterThan(0);
+
+    // Moving a task to another open section keeps Details expanded.
+    mockState.boardSnapshot = {
+      ...mockState.boardSnapshot,
+      tasks: mockState.boardSnapshot.tasks.map((task) =>
+        task.id === "t-10" ? { ...task, state: "todo" as const } : task,
+      ),
+    };
+    await screen.rerender(<TaskboardPanel threadRef={threadRef} />);
+    await expect
+      .element(screen.getByRole("button", { name: "Details" }))
+      .toHaveAttribute("aria-expanded", "true");
+    await expect.element(screen.getByText("Agent log body")).toBeVisible();
+
+    // Collapsing and re-expanding the row starts with Details collapsed again.
+    await screen.getByRole("button", { name: "Ship overview" }).click();
+    expect(screen.container.textContent).not.toContain("Adds a qualitative overview line");
+    await screen.getByRole("button", { name: "Ship overview" }).click();
+    await expect
+      .element(screen.getByRole("button", { name: "Details" }))
+      .toHaveAttribute("aria-expanded", "false");
+    expect(screen.container.textContent).not.toContain("Agent log body");
+    await screen.getByRole("button", { name: "Ship overview" }).click();
+
+    // An overview without body, status, or ask needs no fallback text.
+    await screen.getByRole("button", { name: "Overview only" }).click();
+    expect(rowOf("t-11")?.textContent).toContain("Just an overview.");
+    expect(rowOf("t-11")?.textContent).not.toContain("No additional details.");
+    await screen.getByRole("button", { name: "Overview only" }).click();
+
+    // A legacy card without overview renders its body directly, with no Details toggle.
+    await screen.getByRole("button", { name: "Legacy card" }).click();
+    await expect.element(screen.getByText("Legacy card body")).toBeVisible();
+    expect(
+      Array.from(rowOf("t-12")?.querySelectorAll("button") ?? []).some(
+        (button) => button.textContent === "Details",
+      ),
+    ).toBe(false);
+  });
+
+  it("shows the overview in the hover preview and supports citing overview text", async () => {
+    resetMockState();
+    const onCite = vi.fn(() => true);
+    useTaskboardUiStore.setState({
+      sectionOpenByEnv: { [threadRef.environmentId]: { in_progress: true } },
+    });
+    mockState.boardSnapshot = {
+      status: "ready",
+      tasks: [
+        makeTask({
+          id: "t-20",
+          title: "Hover overview task",
+          state: "in_progress",
+          overview: "Overview shown on hover and when expanded.",
+          status: "Working",
+          hasBody: true,
+        }),
+      ],
+      totalDoneCount: 0,
+      message: null,
+    };
+    await using screen = await render(
+      <div style={{ width: 360, height: 480 }}>
+        <TaskboardPanel threadRef={threadRef} onCiteAssistantText={onCite} />
+      </div>,
+    );
+
+    const rowButton = screen.getByRole("button", { name: "Hover overview task" });
+    await userEvent.hover(rowButton);
+    const hoverOverview = page.getByText("Overview shown on hover and when expanded.");
+    await expect.element(hoverOverview).toBeVisible();
+    expect(hoverOverview.element().classList.contains("line-clamp-3")).toBe(true);
+    await userEvent.unhover(rowButton);
+
+    await rowButton.click();
+    const source = screen.container.querySelector<HTMLElement>(
+      '[data-assistant-citation-source="taskboard-task-t-20"]',
+    );
+    expect(source?.textContent).toContain("Overview shown on hover and when expanded.");
+    const overviewText = "Overview shown on hover and when expanded.";
+    const range = resolveAssistantCitationRange(source!, {
+      text: overviewText,
+      start: 0,
+      end: overviewText.length,
+      prefix: "",
+      suffix: "",
+    });
+    expect(range).not.toBeNull();
+
+    await userEvent.tripleClick(screen.getByText(overviewText));
+    await expect
+      .element(page.getByRole("button", { name: "Cite selection in composer" }))
+      .toBeVisible();
+    window.getSelection()?.removeAllRanges();
   });
 });

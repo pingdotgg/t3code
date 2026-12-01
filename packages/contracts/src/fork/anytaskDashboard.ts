@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import { Rpc } from "effect/rpc";
 import * as Schema from "effect/Schema";
 
@@ -13,6 +14,8 @@ export type AnytaskTaskId = typeof AnytaskTaskId.Type;
 export const AnytaskSummary = Schema.Struct({
   id: AnytaskTaskId,
   title: Schema.String,
+  /** Older servers omit `overview`; decode missing keys as `null`. */
+  overview: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   state: AnytaskState,
   projects: Schema.Array(Schema.String),
   threadKey: Schema.NullOr(Schema.String),

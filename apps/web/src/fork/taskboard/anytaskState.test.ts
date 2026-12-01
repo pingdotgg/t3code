@@ -33,6 +33,7 @@ const runtimeMock = vi.hoisted(() => ({
       {
         id: "t-1",
         title: "Expanded task",
+        overview: null,
         state: "in_progress",
         projects: ["t3code"],
         threadKey: null,
@@ -139,6 +140,7 @@ function makeSummary(overrides: Partial<AnytaskSummary> = {}): AnytaskSummary {
   return {
     id: "t-1",
     title: "Task",
+    overview: null,
     state: "todo",
     projects: [],
     threadKey: null,

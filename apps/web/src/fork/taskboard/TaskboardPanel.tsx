@@ -128,15 +128,23 @@ function TaskBodyDetail(props: {
   );
 }
 
+function taskOverview(task: AnytaskSummary): string | null {
+  return task.overview !== null && task.overview.trim().length > 0 ? task.overview : null;
+}
+
 function TaskHoverPreview(props: { readonly task: AnytaskSummary }) {
   const { task } = props;
   const age = formatRelativeAge(task.updatedAt);
   const showAsk = task.state === "blocked" && Boolean(task.ask);
+  const overview = taskOverview(task);
   const metaParts = [task.id, ...task.projects, ...(age ? [age] : [])];
 
   return (
     <div className="flex flex-col gap-1">
       <div className="font-medium text-foreground [overflow-wrap:anywhere]">{task.title}</div>
+      {overview ? (
+        <div className="line-clamp-3 text-foreground/90 [overflow-wrap:anywhere]">{overview}</div>
+      ) : null}
       {showAsk ? (
         <div className="text-foreground">
           <span className="font-medium text-warning-foreground">Ask: </span>
@@ -163,8 +171,6 @@ function TaskRow(props: {
   readonly onSelectProject: (project: string | null) => void;
 }) {
   const { task, expanded, visible, selectedProject, threadRef, onToggle, onSelectProject } = props;
-  const age = formatRelativeAge(task.updatedAt);
-  const showAsk = task.state === "blocked" && Boolean(task.ask);
 
   const rowButton = (
     <button
@@ -223,49 +229,101 @@ function TaskRow(props: {
         )}
       </Tooltip>
       {expanded ? (
-        <div
-          className="flex flex-col gap-2 px-3 pt-1.5 pb-2.5 text-xs"
-          {...taskboardCitationSourceProps(threadRef, task.id)}
-        >
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge size="sm" variant="outline">
-              {task.id}
-            </Badge>
-            {task.projects.map((project) => (
-              <Badge
-                key={project}
-                size="sm"
-                variant={selectedProject === project ? "default" : "secondary"}
-                render={
-                  <button
-                    type="button"
-                    onClick={() => onSelectProject(selectedProject === project ? null : project)}
-                  />
-                }
-              >
-                {project}
-              </Badge>
-            ))}
-            {age ? <span className="ml-auto text-2xs text-muted-foreground">{age}</span> : null}
-          </div>
-          {showAsk ? (
-            <div className="rounded-md border border-warning/30 bg-warning/8 px-2.5 py-2 text-xs">
-              <div className="mb-0.5 font-medium text-2xs text-warning-foreground">Ask</div>
-              <div className="whitespace-pre-wrap text-foreground">{task.ask}</div>
-            </div>
-          ) : null}
-          {task.status ? (
-            <div className="text-muted-foreground">
-              <span className="font-medium text-foreground/80">Status: </span>
-              <span>{task.status}</span>
-            </div>
-          ) : null}
-          {task.hasBody ? (
-            <TaskBodyDetail task={task} threadRef={threadRef} visible={visible} />
-          ) : !task.status && !showAsk ? (
-            <p className="text-muted-foreground text-xs">No additional details.</p>
-          ) : null}
+        <TaskRowDetails
+          task={task}
+          visible={visible}
+          selectedProject={selectedProject}
+          threadRef={threadRef}
+          onSelectProject={onSelectProject}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function TaskRowDetails(props: {
+  readonly task: AnytaskSummary;
+  readonly visible: boolean;
+  readonly selectedProject: string | null;
+  readonly threadRef: ScopedThreadRef;
+  readonly onSelectProject: (project: string | null) => void;
+}) {
+  const { task, visible, selectedProject, threadRef, onSelectProject } = props;
+  const detailsExpanded = useTaskboardUiStore(
+    (state) => state.detailsExpandedTaskIdsByEnv[threadRef.environmentId]?.[task.id] === true,
+  );
+  const toggleTaskDetailsExpanded = useTaskboardUiStore((state) => state.toggleTaskDetailsExpanded);
+  const age = formatRelativeAge(task.updatedAt);
+  const showAsk = task.state === "blocked" && Boolean(task.ask);
+  const overview = taskOverview(task);
+
+  return (
+    <div
+      className="flex flex-col gap-2 px-3 pt-1.5 pb-2.5 text-xs"
+      {...taskboardCitationSourceProps(threadRef, task.id)}
+    >
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge size="sm" variant="outline">
+          {task.id}
+        </Badge>
+        {task.projects.map((project) => (
+          <Badge
+            key={project}
+            size="sm"
+            variant={selectedProject === project ? "default" : "secondary"}
+            render={
+              <button
+                type="button"
+                onClick={() => onSelectProject(selectedProject === project ? null : project)}
+              />
+            }
+          >
+            {project}
+          </Badge>
+        ))}
+        {age ? <span className="ml-auto text-2xs text-muted-foreground">{age}</span> : null}
+      </div>
+      {showAsk ? (
+        <div className="rounded-md border border-warning/30 bg-warning/8 px-2.5 py-2 text-xs">
+          <div className="mb-0.5 font-medium text-2xs text-warning-foreground">Ask</div>
+          <div className="whitespace-pre-wrap text-foreground">{task.ask}</div>
         </div>
+      ) : null}
+      {task.status ? (
+        <div className="text-muted-foreground">
+          <span className="font-medium text-foreground/80">Status: </span>
+          <span>{task.status}</span>
+        </div>
+      ) : null}
+      {overview ? (
+        <div className="whitespace-pre-wrap text-foreground/90 [overflow-wrap:anywhere]">
+          {overview}
+        </div>
+      ) : null}
+      {task.hasBody ? (
+        overview ? (
+          <div className="flex flex-col gap-1">
+            <button
+              type="button"
+              aria-expanded={detailsExpanded}
+              onClick={() => toggleTaskDetailsExpanded(threadRef.environmentId, task.id)}
+              className="flex w-fit cursor-pointer items-center gap-1 rounded-sm text-2xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+            >
+              <ChevronRightIcon
+                aria-hidden="true"
+                className={cn("size-3 transition-transform", detailsExpanded && "rotate-90")}
+              />
+              Details
+            </button>
+            {detailsExpanded ? (
+              <TaskBodyDetail task={task} threadRef={threadRef} visible={visible} />
+            ) : null}
+          </div>
+        ) : (
+          <TaskBodyDetail task={task} threadRef={threadRef} visible={visible} />
+        )
+      ) : !overview && !task.status && !showAsk ? (
+        <p className="text-muted-foreground text-xs">No additional details.</p>
       ) : null}
     </div>
   );

@@ -44,6 +44,8 @@ const ACTIVE_STATE_PRIORITY: Record<AnytaskSummary["state"], number> = {
 const RawAnytaskTask = Schema.Struct({
   id: AnytaskTaskId,
   title: Schema.String,
+  // Older anytask builds omit `overview`; newer builds emit `string | null`.
+  overview: Schema.optionalKey(Schema.NullOr(Schema.String)),
   state: AnytaskState,
   projects: Schema.Array(Schema.String),
   thread_key: Schema.NullOr(Schema.String),
@@ -276,6 +278,7 @@ function toSummary(raw: RawAnytaskTask): AnytaskSummary {
   return {
     id: raw.id,
     title: raw.title,
+    overview: raw.overview ?? null,
     state: raw.state,
     projects: raw.projects,
     threadKey: raw.thread_key,

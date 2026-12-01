@@ -26,21 +26,24 @@ export const SECTION_DEFAULT_OPEN: Readonly<Record<AnytaskState, boolean>> = {
 interface TaskboardUiState {
   readonly selectedProjectByEnv: Readonly<Record<string, string | null>>;
   readonly expandedTaskIdsByEnv: Readonly<Record<string, Readonly<Record<string, true>>>>;
+  readonly detailsExpandedTaskIdsByEnv: Readonly<Record<string, Readonly<Record<string, true>>>>;
   readonly sectionOpenByEnv: Readonly<
     Record<string, Readonly<Partial<Record<AnytaskState, boolean>>>>
   >;
   readonly setSelectedProject: (environmentId: EnvironmentId, project: string | null) => void;
   readonly toggleTaskExpanded: (environmentId: EnvironmentId, taskId: string) => void;
+  readonly toggleTaskDetailsExpanded: (environmentId: EnvironmentId, taskId: string) => void;
   readonly toggleSectionOpen: (environmentId: EnvironmentId, state: AnytaskState) => void;
 }
 
 /**
- * In-memory UI state scoped by environment so switching right-panel tabs preserves the selected
- * project filter, expanded task rows, and section collapse state without leaking across hosts.
+ * In-memory UI state scoped by environment so switching right-panel tabs or moving tasks between
+ * sections preserves filters, expanded rows, open Details, and section states per host.
  */
 export const useTaskboardUiStore = create<TaskboardUiState>((set) => ({
   selectedProjectByEnv: {},
   expandedTaskIdsByEnv: {},
+  detailsExpandedTaskIdsByEnv: {},
   sectionOpenByEnv: {},
   setSelectedProject: (environmentId, project) =>
     set((state) => ({
@@ -54,6 +57,20 @@ export const useTaskboardUiStore = create<TaskboardUiState>((set) => ({
       const current = state.expandedTaskIdsByEnv[environmentId] ?? {};
       if (current[taskId]) {
         const { [taskId]: _removed, ...rest } = current;
+        const currentDetails = state.detailsExpandedTaskIdsByEnv[environmentId];
+        if (currentDetails?.[taskId]) {
+          const { [taskId]: _removedDetails, ...restDetails } = currentDetails;
+          return {
+            expandedTaskIdsByEnv: {
+              ...state.expandedTaskIdsByEnv,
+              [environmentId]: rest,
+            },
+            detailsExpandedTaskIdsByEnv: {
+              ...state.detailsExpandedTaskIdsByEnv,
+              [environmentId]: restDetails,
+            },
+          };
+        }
         return {
           expandedTaskIdsByEnv: {
             ...state.expandedTaskIdsByEnv,
@@ -64,6 +81,25 @@ export const useTaskboardUiStore = create<TaskboardUiState>((set) => ({
       return {
         expandedTaskIdsByEnv: {
           ...state.expandedTaskIdsByEnv,
+          [environmentId]: { ...current, [taskId]: true },
+        },
+      };
+    }),
+  toggleTaskDetailsExpanded: (environmentId, taskId) =>
+    set((state) => {
+      const current = state.detailsExpandedTaskIdsByEnv[environmentId] ?? {};
+      if (current[taskId]) {
+        const { [taskId]: _removed, ...rest } = current;
+        return {
+          detailsExpandedTaskIdsByEnv: {
+            ...state.detailsExpandedTaskIdsByEnv,
+            [environmentId]: rest,
+          },
+        };
+      }
+      return {
+        detailsExpandedTaskIdsByEnv: {
+          ...state.detailsExpandedTaskIdsByEnv,
           [environmentId]: { ...current, [taskId]: true },
         },
       };
