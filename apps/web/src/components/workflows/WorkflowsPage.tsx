@@ -172,11 +172,17 @@ export function WorkflowsPage() {
     } else selectRun(panelRun.runId);
   };
   const onRightPanelKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || isCommandPaletteOpen() || !runPanelAvailable) return;
+    if (
+      event.defaultPrevented ||
+      isCommandPaletteOpen() ||
+      isContextMenuOpen() ||
+      !runPanelAvailable
+    )
+      return;
     const command = resolveShortcutCommand(event, keybindings, {
       context: { ...getWorkflowsShortcutContext(), rightPanelOpen: runPanelOpen },
     });
-    if (command === "rightPanel.close" && (!runPanelOpen || isContextMenuOpen())) return;
+    if (command === "rightPanel.close" && !runPanelOpen) return;
     if (command !== "rightPanel.toggle" && command !== "rightPanel.close") return;
     event.preventDefault();
     event.stopPropagation();
