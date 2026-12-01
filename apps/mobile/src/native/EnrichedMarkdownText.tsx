@@ -30,7 +30,7 @@ import { Menu } from "../components/ui/Menu";
 import { useEnrichedLinkVariants } from "./useEnrichedLinkVariants";
 import { useRetryingImageSource } from "./useRetryingImageSource";
 import * as Dialog from "../components/ui/Dialog";
-import { writeComposerContextClipboard } from "../lib/composerContextClipboard";
+import { attachComposerContextClipboard } from "../lib/composerContextClipboard";
 import { writeCopiedSelectionComposerContext } from "./selectionCopyComposerContext";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import type { HighlightScheme } from "../lib/highlights";
@@ -377,7 +377,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         writeCopiedSelectionComposerContext(
           event,
           contextClipboardFragment,
-          writeComposerContextClipboard,
+          attachComposerContextClipboard,
         );
       }
     : undefined;
