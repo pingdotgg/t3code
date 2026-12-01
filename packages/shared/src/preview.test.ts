@@ -79,6 +79,13 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("192.168.1.5:3000")).toBe("https://192.168.1.5:3000/");
   });
 
+  it("opens schemeless addresses whose path contains spaces", () => {
+    expect(resolveAddressBarInput("127.0.0.1:44605/my file?probe=1")).toBe(
+      "http://127.0.0.1:44605/my%20file?probe=1",
+    );
+    expect(resolveAddressBarInput("example.com/a b")).toBe("https://example.com/a%20b");
+  });
+
   it("searches for text that is not an address", () => {
     expect(resolveAddressBarInput("weather")).toBe("https://duckduckgo.com/?q=weather");
     expect(resolveAddressBarInput("how to center a div")).toBe(
@@ -95,6 +102,15 @@ describe("resolveAddressBarInput", () => {
     );
     expect(resolveAddressBarInput("note: buy milk")).toBe(
       "https://duckduckgo.com/?q=note%3A%20buy%20milk",
+    );
+    expect(resolveAddressBarInput("site:example.com/docs install guide")).toBe(
+      "https://duckduckgo.com/?q=site%3Aexample.com%2Fdocs%20install%20guide",
+    );
+    expect(resolveAddressBarInput("node.js? how do I install it")).toBe(
+      "https://duckduckgo.com/?q=node.js%3F%20how%20do%20I%20install%20it",
+    );
+    expect(resolveAddressBarInput("C:/Program Files")).toBe(
+      "https://duckduckgo.com/?q=C%3A%2FProgram%20Files",
     );
   });
 

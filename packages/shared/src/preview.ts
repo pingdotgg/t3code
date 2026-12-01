@@ -154,13 +154,15 @@ export function resolveAddressBarInput(
   const trimmed = rawInput.trim();
   if (URL_SCHEME_WITH_AUTHORITY_PATTERN.test(trimmed) || trimmed.length === 0)
     return normalizePreviewUrl(trimmed);
-  if (!/\s/.test(trimmed)) {
+  const authority = trimmed.split(/[/?#]/, 1)[0] ?? "";
+  if (/^[^\s/?#]*(?:\/[^?#]*)?(?:[?#]\S*)?$/.test(trimmed)) {
     // Reject explicit schemes before URL normalization can misread mailto as bare-host credentials.
     const protocol = previewUrlProtocol(trimmed);
     if (
       protocol !== undefined &&
       (KNOWN_NON_WEB_SCHEMES.has(protocol) || !BARE_HOST_PORT_PATTERN.test(trimmed))
     ) {
+      if (/\s/.test(trimmed)) return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
       if (protocol !== "http:" && protocol !== "https:") {
         throw new PreviewUrlNormalizationError({
           inputLength: rawInput.length,
@@ -170,7 +172,6 @@ export function resolveAddressBarInput(
       }
       return normalizePreviewUrl(trimmed);
     }
-    const authority = trimmed.split(/[/?#]/, 1)[0] ?? "";
     const host = authority.replace(/^[^@]*@/, "").replace(/:\d+$/, "");
     const hasPort = host.length < authority.replace(/^[^@]*@/, "").length;
     if (hasPort || ADDRESS_HOST_PATTERN.test(host) || /^[^.]+(?:\.[^.]+)+\.?$/.test(host)) {
