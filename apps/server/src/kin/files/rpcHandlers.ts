@@ -1,9 +1,11 @@
-import { KinChatError, KinFilesRpcs, type KinOrgId } from "@t3tools/contracts";
+import { KinChatError, KinFilesRpcs, type KinOrgId, type KinPersonId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as RpcGroup from "effect/rpc/RpcGroup";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import { sessionUploadOwner } from "../../assets/AttachmentUpload.ts";
@@ -19,10 +21,24 @@ const isKinChatError = Schema.is(KinChatError);
 const asKinError = (error: unknown) => (isKinChatError(error) ? error : unavailable);
 
 /**
- * A person's own tap: a signed-in browser or a device bound to its key. An issued API key (a
- * plain bearer token) acts as its person but can never widen who sees a file or empty Trash.
+ * A person's own tap: a live session a pairing recorded, the proof standing rules ask for. The
+ * dev credential, a device migrated before Kin recorded pairings, an API key and every agent
+ * path read and file as their person, but never widen who sees a file or empty Trash.
  */
-export const ownTapOf = (session: AuthenticatedSession) => session.method !== "bearer-access-token";
+export const ownTapOf = Effect.fn("KinFiles.ownTap")(
+  function* (session: AuthenticatedSession, orgId: KinOrgId, personId: KinPersonId) {
+    const sql = yield* SqlClient.SqlClient;
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const [row] = yield* sql`SELECT 1 FROM auth_sessions s
+      JOIN kin_auth_paired_sessions paired ON paired.session_id = s.session_id
+      JOIN kin_people p ON p.org_id = ${orgId} AND p.person_id = ${personId}
+      WHERE s.session_id = ${session.sessionId} AND s.subject = ${session.subject}
+        AND s.method = ${session.method} AND s.revoked_at IS NULL AND s.expires_at > ${now}
+        AND p.removed_at IS NULL AND paired.via IN ('one-time-token', 'desktop-bootstrap')`;
+    return row !== undefined;
+  },
+  Effect.orElseSucceed(() => false),
+);
 
 /** Thin transport: the session's person in the asked company, then one `KinFiles` call. */
 export const makeKinFilesHandlers = Effect.fn("makeKinFilesHandlers")(function* (
@@ -39,7 +55,9 @@ export const makeKinFilesHandlers = Effect.fn("makeKinFilesHandlers")(function* 
     const actor: FilesActor = {
       _tag: "person",
       personId: caller.personId,
-      ownTap: ownTapOf(session),
+      ownTap: yield* ownTapOf(session, orgId, caller.personId).pipe(
+        Effect.provideContext(services.value),
+      ),
     };
     return { services: services.value, files: Context.get(services.value, KinFiles), actor };
   });
