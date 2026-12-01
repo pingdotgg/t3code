@@ -9926,6 +9926,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                         threadId: subagentThreadId,
                         turnId: context.nativeTurnId,
                       }),
+                    ).pipe(
+                      // Codex rejects the interrupt when the turn ended on its own meanwhile.
+                      Effect.catch((cause) =>
+                        Ref.get(activeTurns).pipe(
+                          Effect.flatMap((turns) =>
+                            turns.get(context.nativeTurnId) === context
+                              ? Effect.fail(cause)
+                              : Effect.void,
+                          ),
+                        ),
+                      ),
                     ),
                   { concurrency: "unbounded", discard: true },
                 ).pipe(Effect.timeoutOption("10 seconds"));
