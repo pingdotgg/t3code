@@ -1807,12 +1807,12 @@ export function useComposerSend(input: ComposerSendInput) {
           }
         }
         // Attachments sent beside the text get a chip, so the copy carries every one of them.
-        const failedText =
-          standaloneReferences.length === 0
-            ? sendSnapshot.draftText
-            : `${sendSnapshot.draftText}\n${standaloneReferences.join(" ")}`.trimStart();
+        const typedText = sendSnapshot.draftText.trim().length > 0 ? sendSnapshot.draftText : "";
+        const failedText = [typedText, standaloneReferences.join(" ")]
+          .filter((part) => part.length > 0)
+          .join("\n");
         // An image-only message copies as its chips.
-        const hasText = failedText.trim().length > 0;
+        const canCopy = failedText.length > 0;
         const failedFragment =
           failedRecords.length === 0
             ? null
@@ -1821,20 +1821,20 @@ export function useComposerSend(input: ComposerSendInput) {
                 source: { environmentId, threadId: threadIdForSend },
                 records: failedRecords,
               });
-        // An image-only message has nothing to copy, but its failure still needs a notice.
+        // A message with nothing copyable still needs a failure notice.
         toastManager.add(
           stackedThreadToast({
             type: "error",
             title: isAtomCommandInterrupted(failure)
               ? m(msg("Message may not have been sent"))
               : m(msg("Message not sent")),
-            description: hasText
+            description: canCopy
               ? m(msg("Your new draft was kept. Copy the failed message to send it again."))
               : m(msg("Your new draft was kept.")),
             // The toast holds the only trace of the failed message, so it stays until dismissed.
             timeout: 0,
             data: { hideCopyButton: true },
-            ...(hasText
+            ...(canCopy
               ? {
                   actionProps: {
                     children: m(msg("Copy message")),
