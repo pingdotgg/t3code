@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { decodeKinAskBlocks, KinChoiceCardState } from "@t3tools/contracts";
+import { decodeKinAskBlocks, KinChoiceCardState, type KinWidget } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -112,8 +112,12 @@ it.effect("lists valid kinds and refuses a different addressee after outside tex
     const unknown = yield* refuse("move_cash");
     assert.match(unknown.message, /^Kinds: .*record_payment.*bank_line_change/);
     assert.strictEqual(
-      (yield* refuse("correct_payment")).message,
+      (yield* refuse("handed_over")).message,
       "Nothing was put to anyone: that kind isn't built yet. Say in one line that this change can't be made from here yet, and leave the entry as it is.",
+    );
+    assert.strictEqual(
+      (yield* refuse("invoice_amount")).message,
+      "Use kind, target, amount, to for this kind.",
     );
     yield* markOutside(lead, "mail:test");
     assert.strictEqual(
@@ -121,4 +125,90 @@ it.effect("lists valid kinds and refuses a different addressee after outside tex
       "This turn read outside text, so it can only ask Rhea here.",
     );
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "invoice_amount posts a before/after card; Meera's tap changes it once; a payment recorded since makes the tap refuse",
+  () =>
+    Effect.gen(function* () {
+      const { direct, chat, records, sql } = yield* seed();
+      const writer = {
+        actor: { _tag: "person", personId: rhea.personId },
+        askedBy: rhea.personId,
+        via: "owner",
+      } as const;
+      const owner = { _tag: "person", personId: rhea.personId } as const;
+      yield* defineList(orgId, yield* proposalFor(orgId, { template: "invoices" }), started);
+      const { row: invoice } = yield* records.create(orgId, writer, {
+        list: "invoices",
+        title: "Juniper Cold Chain cold storage",
+        owner,
+        amount: { minor: 400_00, currency: "INR" },
+        originKey: "invoice",
+      });
+      yield* sql`UPDATE kin_records SET state = 'waiting', date_at = ${started - 10 * DAY_MS},
+        fields_json = json_set(fields_json, '$.number', 'INV/26-27/031')
+        WHERE org_id = ${orgId} AND record_id = ${invoice.recordId}`;
+      const lead = yield* askTurn("Juniper's invoice should be 450", direct.chatId);
+      const opened = yield* proposeMoney(lead, {
+        kind: "invoice_amount",
+        target: invoice.key,
+        amount: "450",
+      });
+      const { widget } = yield* chat.readAsk([meera], opened.askId);
+      const state = decode(widget.state);
+      assert.deepStrictEqual(state.addressedTo, { kind: "owner_level" });
+      const blocks = decodeKinAskBlocks(state.blocks)!;
+      assert.deepStrictEqual(blocks.show[0], {
+        type: "table",
+        rows: [
+          { label: "Amount", value: "₹450.00", was: "₹400.00" },
+          { label: "Still owed", value: "₹450.00", was: "₹400.00" },
+        ],
+        fallback: "INV/26-27/031: ₹400.00 becomes ₹450.00; ₹450.00 stays owed on it",
+      });
+      assert.deepInclude(blocks.buttons[0], {
+        label: "Change INV/26-27/031 to ₹450.00",
+        main: true,
+        protected: true,
+        does: { action: "money.invoice_amount" },
+      });
+      const tap = (card: Pick<KinWidget, "widgetId" | "revision">) => ({
+        widgetId: card.widgetId,
+        revision: card.revision,
+        actionId: "choose",
+        value: "option-1",
+      });
+      const first = tap(widget);
+      const refused = yield* chat
+        .act(zoya, { ...first, clientActionId: "member" })
+        .pipe(Effect.flip);
+      assert.include(refused, { reason: "not_found" });
+      yield* chat.act(meera, { ...first, clientActionId: "co-owner" });
+      yield* chat.act(rhea, { ...first, clientActionId: "again" }).pipe(Effect.exit);
+      const changed = (yield* records.get(orgId, invoice.key))!;
+      assert.strictEqual(changed.amountMinor, 450_00);
+      assert.include(changed.fieldsJson, "INV/26-27/031");
+      assert.deepStrictEqual(
+        yield* sql`SELECT actor_id AS actor FROM kin_record_changes
+          WHERE org_id = ${orgId} AND record_id = ${invoice.recordId} AND rev > ${invoice.rev}
+            AND EXISTS (SELECT 1 FROM json_each(fields_json) f
+              WHERE json_extract(f.value, '$.field') = 'amount')`,
+        [{ actor: meera.personId }],
+      );
+
+      const later = yield* proposeMoney(lead, {
+        kind: "invoice_amount",
+        target: invoice.key,
+        amount: "500",
+      });
+      const card = (yield* chat.readAsk([meera], later.askId)).widget;
+      yield* records.pay(orgId, writer, invoice.key, {
+        amount: { minor: 100_00, currency: "INR" },
+        paidOn: "2026-11-26",
+        originKey: "juniper-part",
+      });
+      yield* chat.act(meera, { ...tap(card), clientActionId: "after-payment" }).pipe(Effect.exit);
+      assert.strictEqual((yield* records.get(orgId, invoice.key))!.amountMinor, 450_00);
+    }).pipe(Effect.provide(layer)),
 );

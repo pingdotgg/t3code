@@ -79,6 +79,7 @@ import {
   checkFor,
   encodeFieldValues,
   type FieldValue,
+  fieldText,
   isMoney,
   LISTS,
   type ListName,
@@ -764,6 +765,8 @@ const recordsMoney = (
 ) =>
   (amount !== undefined && amount !== null) ||
   Object.values(fields ?? {}).some((value) => value !== null && isMoney(value));
+const INVOICE_AMOUNT_ON_A_CARD =
+  "An issued invoice's amount changes on a card: money_propose invoice_amount.";
 const NUMBERS_ARE_ISSUED =
   "Kin gives this list's entries their numbers when they are issued, so nothing else sets one. Issue the entry instead; an invoice numbered elsewhere keeps that number in its notes.";
 /** A receipt's payment, invoice and number are Kin's own (`gendocs/receipts.ts` writes them). */
@@ -2976,6 +2979,20 @@ const make = Effect.gen(function* () {
                 : `Nothing was changed: ${row.key} is Paid and its payments still count. To reopen it, take the payment back with payment_record void; the owner's tap on that card reopens it.`,
             );
         }
+        // An issued invoice's amount changes only on an owner's tap (`money.invoice_amount`); the
+        // first amount issuing writes, and a draft's, stay free.
+        if (
+          writer.actor._tag === "agent" &&
+          list === "invoices" &&
+          patch.amount !== undefined &&
+          row.amountMinor !== null &&
+          (patch.amount?.minor !== row.amountMinor || patch.amount?.currency !== row.currency) &&
+          !isSuggestion(row) &&
+          ((fieldText(parseFields(row.fieldsJson), "number") ?? "").trim() !== "" ||
+            (yield* sql`SELECT 1 FROM kin_issued_numbers
+              WHERE org_id = ${orgId} AND record_id = ${row.recordId} LIMIT 1`).length > 0)
+        )
+          return yield* invalid(INVOICE_AMOUNT_ON_A_CARD);
         // An agent never issues or settles an invoice by its state: Issue gives it its number.
         const unissued =
           writer.actor._tag === "agent" &&

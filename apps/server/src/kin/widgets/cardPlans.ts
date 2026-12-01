@@ -27,8 +27,14 @@ export const MONEY_ACTIONS = {
   record_bill: "money.record_bill",
   mark_repaid: "money.mark_repaid",
   mark_bill_paid: "money.mark_bill_paid",
+  correct_payment: "money.correct_payment",
+  invoice_amount: "money.invoice_amount",
 } as const;
 
+/**
+ * The action catalogue's name index (`actionCatalogue.ts`): every name a button may carry, and the
+ * one plan kind it runs. The catalogue holds exactly these names; nothing else can be tapped.
+ */
 export const ASK_ACTIONS = {
   [ASK_RUNS.done]: "done",
   [ASK_RUNS.drop]: "drop",
@@ -37,8 +43,12 @@ export const ASK_ACTIONS = {
   [MONEY_ACTIONS.apply_credit]: "apply_credit",
   [MONEY_ACTIONS.record_bill]: "record_bill",
   [MONEY_ACTIONS.mark_repaid]: "mark_repaid",
+  "money.undo_repaid": "undo_repaid",
   [MONEY_ACTIONS.mark_bill_paid]: "mark_bill_paid",
+  [MONEY_ACTIONS.correct_payment]: "correct_payment",
+  [MONEY_ACTIONS.invoice_amount]: "invoice_amount",
 } as const;
+export type ActionName = keyof typeof ASK_ACTIONS;
 
 export const isCompanyAskPlan = (plan: CardPlan) => Object.hasOwn(MONEY_ACTIONS, plan.kind);
 
@@ -200,7 +210,7 @@ const RepaidUndoRecord = Schema.Struct({
   rev: Schema.Number,
   change: Schema.Number,
 });
-const RepaidUndoPlan = Schema.Struct({
+export const RepaidUndoPlan = Schema.Struct({
   kind: Schema.Literal("undo_repaid"),
   personId: KinPersonId,
   bank: Schema.Struct({
@@ -263,6 +273,35 @@ const BillPaidPlan = Schema.Struct({
   draw: CardDraw,
 });
 export type BillPaidPlan = typeof BillPaidPlan.Type;
+/**
+ * A recorded payment corrected on one card: release one's receipt proposal (`receiptProposals.ts`)
+ * holds the request and the figures the card showed; the tap runs that proposal's correction.
+ */
+const CorrectPlan = Schema.Struct({
+  kind: Schema.Literal("correct_payment"),
+  proposalId: Schema.String,
+  key: Schema.String,
+  paymentId: Schema.String,
+  draw: CardDraw,
+});
+export type CorrectPlan = typeof CorrectPlan.Type;
+/**
+ * An issued invoice's amount changed from `from` to `to`, as the card showed it: the invoice at its
+ * revision, with what was paid on it then. Its number and history stay as they are.
+ */
+const InvoiceAmountPlan = Schema.Struct({
+  kind: Schema.Literal("invoice_amount"),
+  recordId: Schema.String,
+  key: Schema.String,
+  number: Schema.String,
+  rev: Schema.Number,
+  from: KinMoney,
+  to: KinMoney,
+  paidMinor: Schema.Number,
+  payments: Schema.Number,
+  draw: CardDraw,
+});
+export type InvoiceAmountPlan = typeof InvoiceAmountPlan.Type;
 const RunPlan = Schema.Union([
   RecordPlan,
   StartPlan,
@@ -524,6 +563,8 @@ export const CardPlan = Schema.Union([
   BillPlan,
   BillPaidPlan,
   QuietPlan,
+  CorrectPlan,
+  InvoiceAmountPlan,
 ]);
 export type CardPlan = typeof CardPlan.Type;
 export type FactCardPlan = WaitedPlan | StallPlan | DuePlan | NoticePlan | InvoiceChoicePlan;

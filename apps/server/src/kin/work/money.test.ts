@@ -2711,15 +2711,23 @@ describe("invoices", () => {
         paidOn: "2026-11-07",
       }).pipe(Effect.flip);
       assert.lengthOf(yield* marked("wake-7"), 1);
+      // An issued invoice's amount is the owner's to change, on a card.
+      const agentAmount = yield* LeadWork.update(scope, {
+        sourceEventId: overpaid,
+        key: "INV-1",
+        amount: "60,000",
+      }).pipe(Effect.flip);
+      assert.strictEqual(
+        agentAmount.message,
+        "An issued invoice's amount changes on a card: money_propose invoice_amount.",
+      );
       // An amount down to what was received is paid; up again, it is owed again.
-      for (const [amount, state] of [
-        ["60,000", "done"],
-        ["70,000", "waiting"],
+      for (const [minor, state] of [
+        [6_000_000, "done"],
+        [7_000_000, "waiting"],
       ] as const) {
-        const changed = yield* LeadWork.update(scope, {
-          sourceEventId: overpaid,
-          key: "INV-1",
-          amount,
+        const changed = yield* records.update(orgId, system, "INV-1", {
+          amount: { minor, currency: "INR" },
         });
         assert.strictEqual(changed.state, state);
       }
