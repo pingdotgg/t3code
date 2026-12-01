@@ -116,45 +116,60 @@ describe("FileSaveCoordinator", () => {
     expect(persist).toHaveBeenLastCalledWith("latest");
   });
 
-  it("retries a failed write when the editor closes", async () => {
-    vi.useFakeTimers();
-    const persist = vi
-      .fn()
-      .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("write failed"))))
-      .mockResolvedValue(AsyncResult.success(undefined));
-    const coordinator = new FileSaveCoordinator({
-      debounceMs: 500,
-      persist,
-      onPendingChange: vi.fn(),
-      onConfirmed: vi.fn(),
-    });
+  it.each([false, true])(
+    "retries a failed write when the editor closes (closes before the failure: %s)",
+    async (closeBeforeFailure) => {
+      vi.useFakeTimers();
+      const firstWrite = Promise.withResolvers<AtomCommandResult<void, Error>>();
+      let diskContents = "original";
+      const persist = vi
+        .fn<(contents: string) => Promise<AtomCommandResult<void, Error>>>(async (contents) => {
+          diskContents = contents;
+          return AsyncResult.success(undefined);
+        })
+        .mockReturnValueOnce(firstWrite.promise);
+      const coordinator = new FileSaveCoordinator({
+        debounceMs: 500,
+        persist,
+        onPendingChange: vi.fn(),
+        onConfirmed: vi.fn(),
+      });
 
-    coordinator.change("latest");
-    await vi.advanceTimersByTimeAsync(500);
-    expect(persist).toHaveBeenCalledOnce();
+      coordinator.change("latest");
+      await vi.advanceTimersByTimeAsync(500);
+      if (closeBeforeFailure) coordinator.flush();
+      expect(persist).toHaveBeenCalledOnce();
+      firstWrite.resolve(AsyncResult.failure(Cause.fail(new Error("write failed"))));
+      await vi.runAllTimersAsync();
+      if (!closeBeforeFailure) {
+        expect(persist).toHaveBeenCalledOnce();
+        coordinator.flush();
+      }
+      await vi.runAllTimersAsync();
 
-    coordinator.dispose();
-    await vi.runAllTimersAsync();
-
-    expect(persist).toHaveBeenCalledTimes(2);
-    expect(persist).toHaveBeenLastCalledWith("latest");
-  });
+      expect(diskContents).toBe("latest");
+      expect(persist).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it("leaves the file pending when the latest write fails", async () => {
     vi.useFakeTimers();
     const onPendingChange = vi.fn();
+    const persist = vi
+      .fn()
+      .mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("write failed"))));
     const coordinator = new FileSaveCoordinator({
       debounceMs: 500,
-      persist: vi
-        .fn()
-        .mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("write failed")))),
+      persist,
       onPendingChange,
       onConfirmed: vi.fn(),
     });
 
     coordinator.change("latest");
-    await vi.advanceTimersByTimeAsync(500);
-    await Promise.resolve();
+    vi.advanceTimersByTime(500);
+    coordinator.dispose();
+    await vi.runAllTimersAsync();
+    expect(persist).toHaveBeenCalledTimes(2);
     expect(onPendingChange).toHaveBeenCalledWith(true);
     expect(onPendingChange).not.toHaveBeenCalledWith(false);
   });
