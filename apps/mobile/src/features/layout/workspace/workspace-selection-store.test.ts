@@ -1,3 +1,4 @@
+import * as Linking from "expo-linking";
 import * as NodeModule from "node:module";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -14,7 +15,7 @@ const MCP_THREAD_ID = "mcp:7b5c0f3e-2a41-4c8e-9d6b-1f2e3a4b5c6d";
 vi.mock("react-native", () => ({
   AppState: { addEventListener: vi.fn() },
   Dimensions: { get: () => ({ width: 1180, height: 820 }) },
-  Platform: { OS: "ios" },
+  Platform: { OS: "android" },
 }));
 // The real createURL, configured as a development build with the dev scheme.
 const expoLinking = await vi.hoisted(async () => {
@@ -33,12 +34,21 @@ vi.mock("expo-constants", () => ({
   ExecutionEnvironment: { Bare: "bare", Standalone: "standalone", StoreClient: "storeClient" },
 }));
 vi.mock("expo/internal/bundle-origin", () => ({ getBundleOrigin: () => null }));
-vi.mock("expo-linking", () => import(expoLinking.createURL));
+vi.mock("expo-linking", async () => ({
+  ...(await import(expoLinking.createURL)),
+  getInitialURL: vi.fn<() => Promise<string | null>>(),
+}));
+const persistence = vi.hoisted(() => ({
+  savePreferencesPatch: vi.fn<(patch: unknown) => Promise<void>>(async () => undefined),
+}));
 vi.mock("../../../persistence/imperative", () => ({
   loadPreferences: async () => ({
-    workspaceSelections: { threads: { environmentId: ENVIRONMENT_ID, threadId: MCP_THREAD_ID } },
+    workspaceSelections: {
+      threads: { environmentId: ENVIRONMENT_ID, threadId: MCP_THREAD_ID },
+      threadOpen: true,
+    },
   }),
-  savePreferencesPatch: async () => undefined,
+  savePreferencesPatch: persistence.savePreferencesPatch,
 }));
 vi.mock("../../../native/native-layout-metrics", () => ({
   currentNativeLayoutMetrics: () => null,
@@ -63,18 +73,122 @@ vi.mock("../../../state/threads", () => ({
   threadEnvironment: { snapshotAtom: () => undefined },
 }));
 
-import { launchWorkspaceURL } from "./workspace-selection-store";
+import {
+  currentWorkspaceSelections,
+  launchWorkspaceURL,
+  recordWorkspaceSelections,
+  shouldReopenWorkspaceThread,
+} from "./workspace-selection-store";
 
-it("reopens a remembered chat whose id has reserved characters at that same chat", async () => {
-  const url = await launchWorkspaceURL();
-  expect(url).not.toBeNull();
+it.each([null, "t3code-dev://expo-development-client/?url=http%3A%2F%2F10.0.2.2%3A8081"])(
+  "restores the same open Android thread after launch with %s",
+  async (initialUrl) => {
+    vi.mocked(Linking.getInitialURL).mockResolvedValueOnce(initialUrl);
+    const url = await launchWorkspaceURL(false);
+    expect(url).not.toBeNull();
 
-  const state = getStateFromPath(url!.replace(/^t3code-dev:\/\//, ""), {
-    screens: { Thread: "threads/:environmentId/:threadId" },
+    const state = getStateFromPath(url!.replace(/^t3code-dev:\/\//, ""), {
+      screens: { Thread: "threads/:environmentId/:threadId" },
+    });
+
+    expect(state?.routes.at(-1)).toMatchObject({
+      name: "Thread",
+      params: { environmentId: ENVIRONMENT_ID, threadId: MCP_THREAD_ID },
+    });
+  },
+);
+
+it("opens a requested thread link even when another thread was saved", async () => {
+  const initialUrl = "t3code-dev://threads/environment-1/requested-thread";
+  vi.mocked(Linking.getInitialURL).mockResolvedValueOnce(initialUrl);
+  expect(await launchWorkspaceURL(false)).toBe(initialUrl);
+});
+
+it("decides when to reopen a saved thread across compact Android and iOS split-view launches", () => {
+  expect(
+    shouldReopenWorkspaceThread({ platform: "android", hasColumns: false, threadOpen: true }),
+  ).toBe(true);
+  expect(
+    shouldReopenWorkspaceThread({ platform: "android", hasColumns: false, threadOpen: false }),
+  ).toBe(false);
+  expect(
+    shouldReopenWorkspaceThread({ platform: "android", hasColumns: false, threadOpen: undefined }),
+  ).toBe(false);
+  expect(
+    shouldReopenWorkspaceThread({ platform: "ios", hasColumns: true, threadOpen: false }),
+  ).toBe(true);
+  expect(
+    shouldReopenWorkspaceThread({ platform: "ios", hasColumns: false, threadOpen: true }),
+  ).toBe(true);
+  expect(
+    shouldReopenWorkspaceThread({ platform: "ios", hasColumns: false, threadOpen: false }),
+  ).toBe(false);
+});
+
+it("records threadOpen only when a saved thread is the active workspace route", () => {
+  recordWorkspaceSelections({
+    index: 1,
+    key: "root",
+    routeNames: ["Home", "Thread"],
+    routes: [
+      { key: "home", name: "Home" },
+      {
+        key: "thread-1",
+        name: "Thread",
+        params: { environmentId: ENVIRONMENT_ID, threadId: MCP_THREAD_ID },
+      },
+    ],
+    stale: false,
+    type: "stack",
   });
+  expect(currentWorkspaceSelections().threadOpen).toBe(true);
 
-  expect(state?.routes.at(-1)).toMatchObject({
-    name: "Thread",
-    params: { environmentId: ENVIRONMENT_ID, threadId: MCP_THREAD_ID },
+  recordWorkspaceSelections({
+    index: 0,
+    key: "root",
+    routeNames: ["Home", "Thread"],
+    routes: [{ key: "home", name: "Home" }],
+    stale: false,
+    type: "stack",
+  });
+  expect(currentWorkspaceSelections().threadOpen).toBe(false);
+  expect(currentWorkspaceSelections().threads).toMatchObject({
+    environmentId: ENVIRONMENT_ID,
+    threadId: MCP_THREAD_ID,
+  });
+});
+
+it("saves a thread opened by a launch link before the saved selections finish loading", async () => {
+  vi.resetModules();
+  const store = await import("./workspace-selection-store");
+  persistence.savePreferencesPatch.mockClear();
+
+  store.recordWorkspaceSelections({
+    index: 1,
+    key: "root",
+    routeNames: ["Home", "Thread"],
+    routes: [
+      { key: "home", name: "Home" },
+      {
+        key: "thread-linked",
+        name: "Thread",
+        params: { environmentId: ENVIRONMENT_ID, threadId: "linked-thread" },
+      },
+    ],
+    stale: false,
+    type: "stack",
+  });
+  expect(persistence.savePreferencesPatch).not.toHaveBeenCalled();
+
+  await store.hydrateWorkspaceSelections();
+
+  expect(persistence.savePreferencesPatch).toHaveBeenLastCalledWith({
+    workspaceSelections: expect.objectContaining({
+      threads: expect.objectContaining({
+        environmentId: ENVIRONMENT_ID,
+        threadId: "linked-thread",
+      }),
+      threadOpen: true,
+    }),
   });
 });

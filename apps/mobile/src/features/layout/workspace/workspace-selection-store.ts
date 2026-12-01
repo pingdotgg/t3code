@@ -4,6 +4,7 @@ import * as Linking from "expo-linking";
 import { AppState, Dimensions, Platform } from "react-native";
 
 import { environmentCatalog } from "../../../connection/catalog";
+import { shouldHandleAppLink } from "../../../lib/appLinking";
 import { deriveLayout } from "../../../lib/layout";
 import {
   NATIVE_METRICS_TIMEOUT_MS,
@@ -30,16 +31,18 @@ import {
   type WorkspaceSelectionCheck,
 } from "./workspace-tab-navigation";
 
-// Only iOS columns reopen a remembered page; Android always opens a tab on its list.
-const REMEMBERS = Platform.OS === "ios";
-
 // Read synchronously when a tab opens, so it lives in memory and is saved when the app leaves
-// the foreground rather than on every chat switch.
+// the foreground rather than on every chat switch. Android also writes immediately, where a
+// background process kill can otherwise beat an async write.
 let selections: WorkspaceSelections = {};
 let saved = selections;
 let hydration: Promise<void> | null = null;
+let hydrated = false;
 
 function save() {
+  // Before hydration resolves, selections do not include the saved pages yet; writing then
+  // would erase them from disk.
+  if (!hydrated) return;
   const writing = selections;
   if (saved === writing) return;
   // Marked saved only once written, so a failed write is retried on the next background.
@@ -73,14 +76,18 @@ function withoutRouteKeys(saved: WorkspaceSelections | undefined): WorkspaceSele
 
 /** Loads the saved selections once; pages visited before it resolves win over saved ones. */
 export function hydrateWorkspaceSelections() {
-  if (!REMEMBERS) return Promise.resolve();
   hydration ??= loadPreferences()
     .then((preferences) => {
-      selections = { ...withoutRouteKeys(preferences.workspaceSelections), ...selections };
-      saved = selections;
+      const stored = withoutRouteKeys(preferences.workspaceSelections);
+      const visited = selections;
+      selections = { ...stored, ...visited };
+      // Only what is on disk counts as saved; pages visited before hydration still need a write.
+      saved = Object.keys(visited).length === 0 ? selections : stored;
+      hydrated = true;
       AppState.addEventListener("change", (status) => {
         if (status !== "active") save();
       });
+      if (Platform.OS === "android") save();
     })
     .catch(() => undefined);
   return hydration;
@@ -90,13 +97,29 @@ export function currentWorkspaceSelections() {
   return selections;
 }
 
+function hasOpenSavedThread(routes: NavigationState["routes"]): boolean {
+  const { workspace } = workspaceRoutesOf(routes);
+  const top = workspace.at(-1);
+  if (top?.name !== "Thread") return false;
+  const params = top.params as Record<string, unknown> | undefined;
+  return typeof params?.environmentId === "string" && typeof params?.threadId === "string";
+}
+
 /**
  * The navigation container's `onReady` and `onStateChange`: remembers the page each tab is
- * showing. The initial state, such as a cold start's reopened chat, reaches only `onReady`.
+ * showing and whether a saved thread was open when leaving the app. The initial state, such as
+ * a cold start's reopened chat, reaches only `onReady`.
  */
 export function recordWorkspaceSelections(state: NavigationState | undefined) {
-  if (!REMEMBERS || !state) return;
-  selections = workspaceSelectionsIn(state.routes.slice(0, state.index + 1), selections);
+  if (!state) return;
+  const activeRoutes = state.routes.slice(0, state.index + 1);
+  const nextSelections = workspaceSelectionsIn(activeRoutes, selections);
+  const threadOpen = hasOpenSavedThread(activeRoutes);
+  const next =
+    nextSelections.threadOpen === threadOpen ? nextSelections : { ...nextSelections, threadOpen };
+  if (next === selections) return;
+  selections = next;
+  if (Platform.OS === "android") save();
 }
 
 function environmentRemoved(environmentId: string) {
@@ -140,28 +163,50 @@ export function workspaceHasColumns() {
 
 /** The Settings page a bare `settings` link opens beside the list when there are columns. */
 export function settingsLinkPage() {
-  return REMEMBERS && workspaceHasColumns() ? rememberedSettingsPage(selections) : undefined;
+  return workspaceHasColumns() ? rememberedSettingsPage(selections) : undefined;
+}
+
+export function shouldReopenWorkspaceThread(input: {
+  readonly platform: string;
+  readonly hasColumns: boolean;
+  readonly threadOpen: boolean | undefined;
+}): boolean {
+  return input.threadOpen === true || (input.platform === "ios" && input.hasColumns);
 }
 
 /**
- * Where a cold start without a link opens. A window that starts with columns reopens the last
- * chat beside the list instead of an empty detail column; a compact window opens on the list.
- * It waits for the first layout metrics as long as the workspace itself does.
+ * Where a cold start without a navigable link opens. Restores a thread that was open when the
+ * app was backgrounded or killed (compact Android and iOS included), and on iOS split-view
+ * columns reopens the last chat beside the list instead of an empty detail column. The launch
+ * URL the OS hands back, such as the Expo dev client's, is used only when it is app navigation.
  */
-export async function launchWorkspaceURL(): Promise<string | null> {
-  if (!REMEMBERS) return null;
-  const metrics = firstNativeLayoutMetrics(NATIVE_METRICS_TIMEOUT_MS);
+export async function launchWorkspaceURL(cloudConfigured: boolean): Promise<string | null> {
+  const initialUrl = await Linking.getInitialURL();
+  if (initialUrl !== null && shouldHandleAppLink(initialUrl, cloudConfigured)) return initialUrl;
+
+  const metrics =
+    Platform.OS === "ios" ? firstNativeLayoutMetrics(NATIVE_METRICS_TIMEOUT_MS) : null;
   await hydrateWorkspaceSelections();
   const thread = selections.threads;
   // Read the chat's cached copy while the layout metrics are still on their way.
-  if (thread) {
+  if (thread && (selections.threadOpen === true || Platform.OS === "ios")) {
     startOpeningEnvironmentThread(
       thread.environmentId as EnvironmentId,
       thread.threadId as ThreadId,
     );
   }
-  await metrics;
-  if (!thread || !workspaceHasColumns() || !workspaceSelectionCheck.thread(thread)) return null;
+  if (metrics !== null) await metrics;
+  if (
+    !thread ||
+    !shouldReopenWorkspaceThread({
+      platform: Platform.OS,
+      hasColumns: workspaceHasColumns(),
+      threadOpen: selections.threadOpen,
+    }) ||
+    !workspaceSelectionCheck.thread(thread)
+  ) {
+    return null;
+  }
   // createURL runs encodeURI over its path, which would encode each segment a second time.
   return `${Linking.createURL("/")}threads/${encodeURIComponent(thread.environmentId)}/${encodeURIComponent(thread.threadId)}`;
 }
