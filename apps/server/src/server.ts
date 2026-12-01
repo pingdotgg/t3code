@@ -1207,6 +1207,7 @@ const layerMakeServer = Layer.unwrap(
     const layerCloudDesiredLinkReconcile = Layer.effectDiscard(
       Effect.gen(function* () {
         const cloudLink = yield* CloudLink.CloudLink;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
         // CloudLink unlinks on startup when the policy turns Connect off; nothing to restore.
         if (!ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy)) {
           yield* Deferred.succeed(cloudLinkParked, undefined).pipe(Effect.orDie);
@@ -1359,7 +1360,13 @@ const layerMakeServer = Layer.unwrap(
               ),
             );
             // Jitter registrations so update waves do not hit the relay simultaneously.
-            if (!startedConfirmed && desiredCliLinkMode !== "publish_only") {
+            // Without a stored tunnel (released on shutdown) registration makes no relay
+            // request, so waiting would only delay reprovisioning.
+            const hasStoredTunnel = yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG).pipe(
+              Effect.map(Option.isSome),
+              Effect.orElseSucceed(() => true),
+            );
+            if (!startedConfirmed && hasStoredTunnel && desiredCliLinkMode !== "publish_only") {
               const jitter = yield* Random.nextIntBetween(
                 0,
                 Duration.toMillis(MANAGED_TUNNEL_FIRST_REGISTRATION_JITTER),
