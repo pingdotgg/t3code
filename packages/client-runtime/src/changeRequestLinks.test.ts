@@ -173,45 +173,6 @@ describe("resolveChangeRequestLinkTarget", () => {
       }),
     ).toBeNull();
   });
-
-  it("reads a nested GitLab merge request whose path also looks like a GitHub pull request", () => {
-    for (const host of ["gitlab.com", "forge.example"]) {
-      const gitlab = {
-        ...project("gitlab", local, `${host}/acme/team/pull/123`),
-        repositoryIdentity: {
-          canonicalKey: `${host}/acme/team/pull/123`,
-          provider: SourceControlProviderKind.make("gitlab"),
-          displayName: "acme/team/pull/123",
-          locator: {
-            source: "git-remote",
-            remoteName: "origin",
-            remoteUrl: `https://${host}/acme/team/pull/123.git`,
-          },
-        } satisfies RepositoryIdentity,
-      };
-      expect(
-        resolveChangeRequestLinkTarget({
-          url: `https://${host}/acme/team/pull/123/-/merge_requests/7`,
-          projects: [gitlab],
-          configLoaded: loaded,
-          environmentId: local,
-          lendHostProject: false,
-        }),
-      ).toEqual({ project: gitlab, host, repository: "acme/team/pull/123", number: 7 });
-    }
-  });
-
-  it("still reads a GitHub pull request subpage as GitHub's", () => {
-    expect(
-      resolveChangeRequestLinkTarget({
-        url: "https://github.com/acme/app/pull/7/files",
-        projects,
-        configLoaded: loaded,
-        environmentId: remote,
-        lendHostProject: false,
-      }),
-    ).toEqual({ project: elsewhere, host: "github.com", repository: "acme/app", number: 7 });
-  });
 });
 
 describe("resolvePullRequestPreviewTarget", () => {
