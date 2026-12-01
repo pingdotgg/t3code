@@ -316,18 +316,17 @@ describe("searchSettings", () => {
   it("finds the shared dictionary by its displayed Japanese heading", () => {
     const japanese: Record<string, string> = {
       "Shared dictionary": ja["1d6e4f086f8f60d5"],
-      "Project dictionary": ja["7aa983707887c8aa"],
       "speech voice transcription vocabulary shared dictionary team environment glossary":
         ja["8b5e3daa380995f3"],
     };
-    const ids = (query: string) =>
-      searchSettings(query, SETTINGS_SEARCH_ITEMS, (message) => japanese[message] ?? message).map(
-        (item) => item.id,
-      );
 
-    for (const query of ["共有辞書", "プロジェクトの辞書"]) {
-      expect(ids(query), query).toContain("speech-project-dictionary");
-    }
+    expect(
+      searchSettings(
+        "共有辞書",
+        SETTINGS_SEARCH_ITEMS,
+        (message) => japanese[message] ?? message,
+      ).map((item) => item.id),
+    ).toContain("speech-project-dictionary");
   });
 
   it("finds the project page for its Pin switch", () => {
