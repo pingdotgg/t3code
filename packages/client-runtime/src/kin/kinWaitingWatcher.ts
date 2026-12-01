@@ -7,6 +7,7 @@ import { KIN_COMPOSER_COPY, KIN_MESSAGE_MAX_LENGTH } from "./kinOutbox.ts";
 import { kinNowMs } from "./kinNow.ts";
 import type { KinSynced } from "./kinStreams.ts";
 import {
+  KIN_WAITING_AWAY_MS,
   KIN_WAITING_EMPTY,
   kinWaitingAway,
   kinWaitingChat,
@@ -64,31 +65,34 @@ export function createKinWaitingWatcher(options: {
   readonly connected: (environmentId: string) => Atom.Atom<boolean>;
   /** The ordinary send: the outbox, as Send uses it. */
   readonly send: (key: KinWaitingChatKey, body: string) => Promise<KinWaitingSendResult>;
+  /** This device's clock. */
+  readonly now?: () => number;
 }) {
   const { store, registry } = options;
   const { session } = store;
-  // Each return to the front starts a new period; what was read before it is stale.
-  let front = 0;
-  const open = new Map<string, KinWaitingOpenChat & { readonly front: number }>();
-  /** The period in which each host's Chats list last changed. */
-  const heard = new Map<string, number>();
+  const now = options.now ?? kinNowMs;
+  const open = new Map<string, KinWaitingOpenChat>();
   const seen = new Map<string, ReadonlyArray<KinMessage>>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const hosts = new Map<string, () => void>();
   let foreground = true;
+  // When the app stopped being in front, by this device's clock; null while it is in front.
+  let leftAt: number | null = null;
+  // Returns that held everything: a send decided before one of them doesn't go.
+  let longReturns = 0;
   // People signing out of a host right now: nothing of theirs goes out until that settles.
   const leaving = new Set<(key: KinWaitingChatKey) => boolean>();
 
   /**
    * The wall, checked after the claim is won and just before the outbox: a forgotten chat's
-   * message goes with the rest; one whose person is leaving, or (sent by itself) whose app left
-   * since it was decided, is held.
+   * message goes with the rest; one whose person is leaving, or (sent by itself) whose app is
+   * not in front or came back from a long absence since it was decided, is held.
    */
   const wall = (key: KinWaitingChatKey, decidedIn: number | null) =>
     store.forgotten(key)
       ? ("forget" as const)
       : [...leaving].some((matches) => matches(key)) ||
-          (decidedIn !== null && (!foreground || front !== decidedIn))
+          (decidedIn !== null && (!foreground || longReturns !== decidedIn))
         ? ("hold" as const)
         : null;
 
@@ -116,7 +120,7 @@ export function createKinWaitingWatcher(options: {
         agentId: chat.agentId,
         summary,
         seen: seen.get(id) ?? [],
-        now: kinNowMs(),
+        now: now(),
       }),
       drop: false,
     };
@@ -172,7 +176,6 @@ export function createKinWaitingWatcher(options: {
     const current = store.read(key);
     const shown = open.get(id);
     let view: KinWaitingView | null = null;
-    const stale = (shown?.front ?? heard.get(key.environmentId)) !== front;
     if (shown !== undefined) {
       if (shown.chat?.kind === "other") return store.write(key, { ...current, items: [] });
       if (shown.chat?.kind === "direct")
@@ -182,7 +185,7 @@ export function createKinWaitingWatcher(options: {
           agentId: shown.chat.agentId,
           presence: shown.presence,
           messages: shown.messages,
-          now: kinNowMs(),
+          now: now(),
         });
     } else {
       const list = listView(key);
@@ -190,19 +193,19 @@ export function createKinWaitingWatcher(options: {
       view = list.view;
     }
     if (view === null) return;
-    const next = kinWaitingStep(current, stale ? { ...view, stale: true } : view);
+    const next = kinWaitingStep(current, view);
     clearTimeout(timers.get(id));
     timers.delete(id);
     if (next.wakeAt !== null)
       timers.set(
         id,
-        setTimeout(() => step(id), Math.max(0, next.wakeAt - kinNowMs())),
+        setTimeout(() => step(id), Math.max(0, next.wakeAt - now())),
       );
     if (next.send !== null) {
       // Claimed in storage before it leaves `items`, so no other window can take it too.
       const claimed = store.claim(key, next.send.id);
       store.write(key, next.state);
-      await deliver(key, next.send, claimed, front);
+      await deliver(key, next.send, claimed, longReturns);
     } else if (next.state !== current) store.write(key, next.state);
   };
 
@@ -231,12 +234,12 @@ export function createKinWaitingWatcher(options: {
       }
     for (const environmentId of needed) {
       if (hosts.has(environmentId)) continue;
-      const changed = () => {
-        heard.set(environmentId, front);
-        stepHost(environmentId);
-      };
-      const stopInbox = registry.subscribe(options.inbox(environmentId), changed);
-      const stopLink = registry.subscribe(options.connected(environmentId), changed);
+      const stopInbox = registry.subscribe(options.inbox(environmentId), () =>
+        stepHost(environmentId),
+      );
+      const stopLink = registry.subscribe(options.connected(environmentId), () =>
+        stepHost(environmentId),
+      );
       hosts.set(environmentId, () => {
         stopInbox();
         stopLink();
@@ -268,18 +271,27 @@ export function createKinWaitingWatcher(options: {
     timers.clear();
   };
 
+  /** The app stopped being in front (the first inactive or background report): nothing sends. */
   const pause = () => {
     if (!foreground) return;
     foreground = false;
+    leftAt = now();
     stopTimers();
-    for (const { key } of store.chats()) void change(key, kinWaitingAway);
     followHosts();
   };
-  /** Any report of being in front ends a break, even one the app wasn't told began. */
+  /**
+   * Back in front. Away 30 s or more, or since an unknown moment: everything waiting is held at
+   * once, whatever any chat shows now or later. Less: it carries on as if it had stayed.
+   */
   const resume = () => {
-    front += 1;
-    if (foreground) for (const { key } of store.chats()) void change(key, kinWaitingAway);
+    const away = foreground || leftAt === null ? Infinity : now() - leftAt;
     foreground = true;
+    leftAt = null;
+    if (away >= KIN_WAITING_AWAY_MS) {
+      longReturns += 1;
+      for (const { key } of store.chats())
+        void change(key, (current) => kinWaitingAway(current, session));
+    }
     followHosts();
     for (const { key } of store.chats()) step(idOf(key));
   };
@@ -304,7 +316,7 @@ export function createKinWaitingWatcher(options: {
     },
     /** An open chat's view of its runs; it is watched from it until `hide`. */
     show: (key: KinWaitingChatKey, chat: KinWaitingOpenChat) => {
-      open.set(idOf(key), { ...chat, front });
+      open.set(idOf(key), chat);
       step(idOf(key));
     },
     /** The chat left the screen: its list row watches on, from the newest messages it held. */
