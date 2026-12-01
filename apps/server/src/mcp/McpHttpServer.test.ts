@@ -2414,7 +2414,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         oversizedTool,
         smallBudgetTool,
         disabledTool,
-        tool("t3_theme_set", "Restyles T3 Code.").annotate(McpToolExposure.Pack, "customization"),
+        tool("t3_accent_set", "Restyles T3 Code.").annotate(McpToolExposure.Pack, "customization"),
       );
       const reads = McpToolAccess.reads(() => Effect.succeed({ ok: true }));
       const pngBytes = new Uint8Array([
@@ -2431,7 +2431,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
               oversized_budget_tool: reads,
               small_budget_tool: reads,
               disabled_secret: reads,
-              t3_theme_set: reads,
+              t3_accent_set: reads,
             }),
           ),
           McpHttpServer.layerDeviceToolkit,
@@ -2565,7 +2565,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "preview_open",
         "schedule_task",
         "small_budget_tool",
-        "t3_theme_set",
+        "t3_accent_set",
       ];
       expect(yield* other.listed).toEqual(everything);
       // Unlisted tools stay callable.
@@ -2665,14 +2665,13 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(
         (yield* deferring.call("tool_search", { query: "customization" })).result
           ?.structuredContent,
-      ).toEqual({ tools: [{ name: "t3_theme_set", description: "Restyles T3 Code." }] });
+      ).toEqual({ tools: [{ name: "t3_accent_set", description: "Restyles T3 Code." }] });
       expect(
-        (yield* proxying.call("tool_search", { query: "customization" })).result
-          ?.structuredContent,
+        (yield* proxying.call("tool_search", { query: "customization" })).result?.structuredContent,
       ).toEqual({
         tools: [
           {
-            name: "t3_theme_set",
+            name: "t3_accent_set",
             description: "Restyles T3 Code.",
             inputSchema: expect.objectContaining({ type: "object" }),
           },
@@ -2681,7 +2680,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(yield* deferring.listed).toEqual([
         "delegate_task",
         "preview_open",
-        "t3_theme_set",
+        "t3_accent_set",
         "tool_search",
       ]);
     }),

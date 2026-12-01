@@ -176,8 +176,7 @@ it.effect("agent context matches the committed budget", () =>
               return (
                 enabledWhen !== McpInvocationContext.hiddenFromThreads &&
                 enabledWhen !== McpInvocationContext.linkedCallersOnly &&
-                (Context.getOrUndefined(annotations, McpToolExposure.Pack) !== undefined) ===
-                  inPack
+                (Context.getOrUndefined(annotations, McpToolExposure.Pack) !== undefined) === inPack
               );
             })
             .map(({ tool }) => ({

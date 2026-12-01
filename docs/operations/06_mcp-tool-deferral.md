@@ -9,7 +9,7 @@ T3 can list only a few MCP tools to a harness and reveal the rest through `tool_
 3. The harness passes when the log shows `mcp.tool-search.relisted` and then `the model called the hidden tool` in the same turn.
 4. Restart the probe before the next run: a search stays loaded for the life of the process.
 
-A harness that passes can take `deferMcpTools`. One that does not stays on the full list.
+A harness that passes can take `deferMcpTools: true`. One that does not stays on the full list, or takes `deferMcpTools: "proxy"`, which needs no second listing.
 
 The live server writes the same `mcp.tool-search.relisted` line at debug level. It warns with `mcp.tool-search.not-relisted` when a session searches again without ever having listed after a search, which is how a harness that stopped listing shows up in the field.
 
@@ -24,7 +24,7 @@ Checked 2026-11-23. Harnesses change, so re-run the probe rather than trust a ro
 | Copilot CLI  | Yes, same turn                                                                       | T3's `tool_search`        | Probe (#34245)     |
 | Pi           | No: T3's extension lists once                                                        | Pi's own `tool_search`    | Source             |
 | OpenCode     | Yes, same turn; the next step can race it                                            | Full list                 | Source, not probed |
-| Antigravity  | Yes; same turn unknown                                                               | Full list                 | Binary symbols     |
+| Antigravity  | No: its toolbox is fixed for the turn                                                | T3's `tool_call` proxy    | #39362             |
 | Kiro         | Unknown; its open-source ancestor did                                                | Full list                 | Strings            |
 | Grok         | Unknown                                                                              | Full list                 | Strings            |
 | fx           | Not from a POST response; yes over stdio                                             | Full list                 | Source             |

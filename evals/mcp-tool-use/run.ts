@@ -524,6 +524,7 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
 const t3SearchCatalog = t3SourceTools.map((tool) => ({
   name: tool.name,
   description: Tool.getDescription(tool) ?? "",
+  inputSchema: advertisedJsonSchema(tool),
   pack: Context.getOrUndefined(tool.annotations, McpToolExposure.Pack),
 }));
 const searchCaller = {
