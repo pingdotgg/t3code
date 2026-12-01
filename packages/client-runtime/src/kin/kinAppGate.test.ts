@@ -1,5 +1,7 @@
-import { KinChatError, type KinAppRequirement } from "@t3tools/contracts";
+import { KinAppRequirement, KinChatError } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Exit from "effect/Exit";
+import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -30,6 +32,15 @@ describe("kinAppGate", () => {
       { _tag: "updateNeeded", link: null, minimumLevel: 3 },
     ],
     [
+      "an earlier answer is being read again after a reconnect",
+      AsyncResult.success<KinAppRequirement>(
+        { minimumLevel: 3, link: testflight, hostVersion: "0.0.1" },
+        { waiting: true },
+      ),
+      2,
+      { _tag: "checking" },
+    ],
+    [
       "the host predates the requirement",
       failed(Cause.die(new Error("Unknown request tag: kin.app.requirement"))),
       1,
@@ -43,5 +54,19 @@ describe("kinAppGate", () => {
     ],
   ] as const)("%s", (_, result, ownLevel, gate) => {
     expect(kinAppGate({ requirement: result, ownLevel })).toEqual(gate);
+  });
+});
+
+describe("the requirement on the wire", () => {
+  const decode = Schema.decodeUnknownExit(KinAppRequirement);
+  it.each([
+    ["the lowest level", 1, true],
+    ["the highest level", 1_000_000, true],
+    ["a minimum the host could never set", 1_000_001, false],
+    ["zero", 0, false],
+  ])("%s", (_, minimumLevel, decodes) => {
+    expect(Exit.isSuccess(decode({ minimumLevel, link: null, hostVersion: "0.0.1" }))).toBe(
+      decodes,
+    );
   });
 });
