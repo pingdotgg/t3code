@@ -119,7 +119,9 @@ function CloseDialogBody({
           </p>
         )}
         <DialogDescription>
-          {gt("Closing can't be undone: dispatch has no way to reopen an initiative.")}
+          {gt("Closing is recorded in the dispatch ledger. To reopen it, run {command}.", {
+            command: `dp initiative reopen ${target.slug}`,
+          })}
         </DialogDescription>
       </DialogHeader>
       <DialogPanel>
@@ -140,7 +142,7 @@ function CloseDialogBody({
               <span className="flex flex-col">
                 {gt("Verified")}
                 <span className="text-xs text-muted-foreground">
-                  {gt("The review check ran and passed.")}
+                  {gt("The result was used. The evidence is recorded.")}
                 </span>
               </span>
             </label>
@@ -149,7 +151,7 @@ function CloseDialogBody({
               <span className="flex flex-col">
                 {gt("Unverified")}
                 <span className="text-xs text-muted-foreground">
-                  {gt("Closing without the review check.")}
+                  {gt("Finished, but the result has not been used yet.")}
                 </span>
               </span>
             </label>
@@ -157,7 +159,7 @@ function CloseDialogBody({
         )}
         {target.kind === "dropped" && (
           <p className="text-xs text-muted-foreground">
-            {gt("Dropped: abandoned, nothing merged to keep.")}
+            {gt("Dropped: the work was abandoned. The review check is skipped.")}
           </p>
         )}
         <div className="flex flex-col gap-1.5">

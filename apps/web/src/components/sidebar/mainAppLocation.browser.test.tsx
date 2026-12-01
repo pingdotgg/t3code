@@ -208,11 +208,11 @@ describe("sidebar Board entry", () => {
             ),
         };
       },
-      show: () =>
+      show: (hiddenDecisionCount = 0) =>
         render(
           <RegistryContext.Provider value={registry}>
             <SidebarProvider>
-              <SidebarChromeFooter />
+              <SidebarChromeFooter hiddenDecisionCount={hiddenDecisionCount} />
             </SidebarProvider>
           </RegistryContext.Provider>,
         ),
@@ -270,6 +270,25 @@ describe("sidebar Board entry", () => {
 
     await expect
       .element(screen.getByRole("button", { name: "Board, 3 decisions waiting", exact: true }))
+      .toBeVisible();
+  });
+
+  it("counts decisions no listed thread row can carry beside those with no thread", async () => {
+    using setup = footer();
+    await setup.environment().deliver([decision("a")]);
+    await using screen = await setup.show(2);
+
+    await expect
+      .element(screen.getByRole("button", { name: "Board, 3 decisions waiting", exact: true }))
+      .toBeVisible();
+  });
+
+  it("shows the dot when only decisions no listed thread row can carry are waiting", async () => {
+    using setup = footer();
+    await using screen = await setup.show(1);
+
+    await expect
+      .element(screen.getByRole("button", { name: "Board, 1 decision waiting", exact: true }))
       .toBeVisible();
   });
 

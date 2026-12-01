@@ -1118,30 +1118,55 @@ export function filterSidebarSectionsToWaiting<T>(
   };
 }
 
+function decisionRowKey(
+  parentByKey: ReadonlyMap<string, string | null>,
+  decisionKey: string,
+  isListed: (key: string) => boolean,
+): string | null {
+  const visited = new Set<string>();
+  let key: string | null = decisionKey;
+  while (key !== null && parentByKey.has(key) && !visited.has(key)) {
+    if (isListed(key)) return key;
+    visited.add(key);
+    key = parentByKey.get(key) ?? null;
+  }
+  return null;
+}
+
+interface SidebarDecisionRowsInput {
+  readonly threads: ReadonlyArray<{ readonly key: string; readonly parentKey: string | null }>;
+  readonly decisionThreadKeys: ReadonlySet<string>;
+  readonly isListed: (key: string) => boolean;
+}
+
 /**
  * The listed rows that carry a dispatch decision. A decision on a thread the sidebar does not
  * list (a delegated child) belongs to its nearest listed ancestor, found through `parentKey`.
  */
-export function resolveSidebarDecisionRowKeys(input: {
-  readonly threads: ReadonlyArray<{ readonly key: string; readonly parentKey: string | null }>;
-  readonly decisionThreadKeys: ReadonlySet<string>;
-  readonly isListed: (key: string) => boolean;
-}): ReadonlySet<string> {
+export function resolveSidebarDecisionRowKeys(
+  input: SidebarDecisionRowsInput,
+): ReadonlySet<string> {
   const parentByKey = new Map(input.threads.map((thread) => [thread.key, thread.parentKey]));
   const rows = new Set<string>();
   for (const decisionKey of input.decisionThreadKeys) {
-    const visited = new Set<string>();
-    let key: string | null = decisionKey;
-    while (key !== null && parentByKey.has(key) && !visited.has(key)) {
-      if (input.isListed(key)) {
-        rows.add(key);
-        break;
-      }
-      visited.add(key);
-      key = parentByKey.get(key) ?? null;
-    }
+    const row = decisionRowKey(parentByKey, decisionKey, input.isListed);
+    if (row !== null) rows.add(row);
   }
   return rows;
+}
+
+/** Waiting decisions no listed row can carry, such as those on an archived thread. */
+export function countUncarriedSidebarDecisions(
+  input: Omit<SidebarDecisionRowsInput, "decisionThreadKeys"> & {
+    readonly decisionCounts: ReadonlyMap<string, number>;
+  },
+): number {
+  const parentByKey = new Map(input.threads.map((thread) => [thread.key, thread.parentKey]));
+  let total = 0;
+  for (const [decisionKey, count] of input.decisionCounts) {
+    if (decisionRowKey(parentByKey, decisionKey, input.isListed) === null) total += count;
+  }
+  return total;
 }
 
 /**

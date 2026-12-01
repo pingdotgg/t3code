@@ -40,6 +40,7 @@ import {
   groupSidebarThreadsByProject,
   resolveSidebarFolderDot,
   resolveSidebarDecisionRowKeys,
+  countUncarriedSidebarDecisions,
   filterSidebarSectionsToWaiting,
   sidebarStatusCountsAsWaiting,
   type SidebarThreadStatus,
@@ -1960,6 +1961,53 @@ describe("resolveSidebarDecisionRowKeys", () => {
 
   it("terminates on a parent cycle with no listed member", () => {
     expect(resolve(["cycle-a"])).toEqual([]);
+  });
+});
+
+describe("countUncarriedSidebarDecisions", () => {
+  const threads = [
+    { key: "root", parentKey: null },
+    { key: "child", parentKey: "root" },
+    { key: "archived", parentKey: null },
+    { key: "archived-child", parentKey: "archived" },
+  ];
+  const count = (decisions: ReadonlyArray<[string, number]>, listed: ReadonlyArray<string>) =>
+    countUncarriedSidebarDecisions({
+      threads,
+      decisionCounts: new Map(decisions),
+      isListed: (key) => listed.includes(key),
+    });
+
+  it("counts every decision on an archived thread that no listed ancestor can carry", () => {
+    expect(count([["archived", 2]], ["root"])).toBe(2);
+    expect(count([["archived-child", 1]], ["root"])).toBe(1);
+  });
+
+  it("leaves out decisions a listed row carries, itself or through an ancestor", () => {
+    expect(count([["root", 1]], ["root"])).toBe(0);
+    expect(count([["child", 3]], ["root"])).toBe(0);
+    expect(count([["archived-child", 1]], ["archived"])).toBe(0);
+  });
+
+  it("adds only the uncarried decisions when both kinds are waiting", () => {
+    expect(
+      count(
+        [
+          ["root", 1],
+          ["archived", 2],
+          ["archived-child", 1],
+        ],
+        ["root"],
+      ),
+    ).toBe(3);
+  });
+
+  it("counts a decision on a thread the sidebar has no record of", () => {
+    expect(count([["nobody", 1]], ["root"])).toBe(1);
+  });
+
+  it("counts nothing when no decision waits", () => {
+    expect(count([], ["root"])).toBe(0);
   });
 });
 

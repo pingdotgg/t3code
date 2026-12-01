@@ -786,9 +786,14 @@ describe("closeDialogTarget", () => {
     });
   });
 
-  it("suggests Dropped for a quiet card with parts still open", () => {
-    const quiet = boardCard({ section: "quiet", partsMerged: 1, partsTotal: 3 });
+  it("suggests Dropped for a quiet card with nothing merged", () => {
+    const quiet = boardCard({ section: "quiet", partsMerged: 0, partsTotal: 3 });
     expect(closeDialogTarget(quiet, "dropped", null, true).suggested).toBe("dropped");
+  });
+
+  it("suggests Unverified for a quiet card with some parts merged", () => {
+    const quiet = boardCard({ section: "quiet", partsMerged: 1, partsTotal: 3 });
+    expect(closeDialogTarget(quiet, "done", null, true).suggested).toBe("unverified");
   });
 
   it("suggests Unverified once every part merged", () => {
@@ -813,11 +818,8 @@ describe("closeDialogTarget", () => {
 describe("reviewCloseKind", () => {
   it.each([
     ["every part merged", { partsMerged: 2, partsTotal: 2 }, "done"],
-    [
-      "one part still open and quiet",
-      { section: "quiet", partsMerged: 1, partsTotal: 2 },
-      "dropped",
-    ],
+    ["one part still open and quiet", { section: "quiet", partsMerged: 1, partsTotal: 2 }, "done"],
+    ["no part merged and quiet", { section: "quiet", partsMerged: 0, partsTotal: 2 }, "dropped"],
     ["no parts at all and quiet", { section: "quiet", partsMerged: 0, partsTotal: 0 }, "dropped"],
     [
       "one part still open and not quiet",

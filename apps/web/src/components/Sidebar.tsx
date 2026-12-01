@@ -148,7 +148,10 @@ import {
   useEnvironmentMachines,
   usePrimaryEnvironmentId,
 } from "../state/environments";
-import { useDispatchDecisionThreadKeys } from "../pluginCards/live/liveAtoms";
+import {
+  useDispatchDecisionCounts,
+  useDispatchDecisionThreadKeys,
+} from "../pluginCards/live/liveAtoms";
 import {
   readThreadShell,
   useAllEnvironmentProjectSnapshotsReady,
@@ -199,6 +202,7 @@ import {
   filterSidebarProjectScopeItems,
   firstValidTimestampMs,
   isSidebarNestedLinkClick,
+  countUncarriedSidebarDecisions,
   isTrailingDoubleClick,
   orderItemsByPreferredIds,
   planSidebarThreadDrop,
@@ -459,6 +463,7 @@ function useSidebarThreads(input: {
   // Keeps folders with no active threads, so a project the user filtered to or pinned can start one.
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
   readonly decisionThreadKeys: ReadonlySet<string>;
+  readonly decisionCounts: ReadonlyMap<string, number>;
   readonly waitingFilterOn: boolean;
 }) {
   const {
@@ -474,6 +479,7 @@ function useSidebarThreads(input: {
     folderGroups,
     keepEmptyFolders,
     decisionThreadKeys,
+    decisionCounts,
     waitingFilterOn,
   } = input;
   const keepEmpty = waitingFilterOn ? () => false : keepEmptyFolders;
@@ -531,16 +537,23 @@ function useSidebarThreads(input: {
   });
 
   const visibleThreadKeys = new Set(partition.visibleThreads.map(threadShellKey));
+  const decisionThreads = threads.map((thread) => ({
+    key: threadShellKey(thread),
+    parentKey:
+      thread.lineage.parentThreadId === null
+        ? null
+        : scopedThreadKey(scopeThreadRef(thread.environmentId, thread.lineage.parentThreadId)),
+  }));
+  const isListed = (key: string) => visibleThreadKeys.has(key);
   const decisionRowKeys = resolveSidebarDecisionRowKeys({
-    threads: threads.map((thread) => ({
-      key: threadShellKey(thread),
-      parentKey:
-        thread.lineage.parentThreadId === null
-          ? null
-          : scopedThreadKey(scopeThreadRef(thread.environmentId, thread.lineage.parentThreadId)),
-    })),
+    threads: decisionThreads,
     decisionThreadKeys,
-    isListed: (key) => visibleThreadKeys.has(key),
+    isListed,
+  });
+  const uncarriedDecisionCount = countUncarriedSidebarDecisions({
+    threads: decisionThreads,
+    decisionCounts,
+    isListed,
   });
   // The same inputs each row resolves its status word from, so the count matches the words.
   const waitingThreadKeys = new Set(
@@ -666,6 +679,7 @@ function useSidebarThreads(input: {
     snoozedThreads,
     settledThreads,
     decisionRowKeys,
+    uncarriedDecisionCount,
     waitingThreadKeys,
     threads,
     workingShelfEnabled,
@@ -1145,6 +1159,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ...connectedEnvironmentIds,
     ]),
   ]);
+  const decisionCounts = useDispatchDecisionCounts([
+    ...new Set([
+      ...environmentIdentities.map(({ environmentId }) => environmentId),
+      ...connectedEnvironmentIds,
+    ]),
+  ]);
   const [waitingFilterOn, setWaitingFilterOn] = useState(false);
   const queuePendingFileDrop = useSidebarPendingFileDropStore((s) => s.queuePendingFileDrop);
   const clearPendingFileDrop = useSidebarPendingFileDropStore((s) => s.clearPendingFileDrop);
@@ -1474,6 +1494,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     pinnedKeysById,
     activeKeysById,
     decisionRowKeys,
+    uncarriedDecisionCount,
     waitingThreadKeys,
   } = useSidebarThreads({
     projectScopeKey,
@@ -1494,6 +1515,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
     decisionThreadKeys,
+    decisionCounts,
     waitingFilterOn,
   });
 
@@ -3818,6 +3840,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               group={folder.group}
                               collapsed={folder.collapsed}
                               hiddenThreads={folder.hiddenThreads}
+                              decisionRowKeys={decisionRowKeys}
                               onToggle={toggleProjectFolder}
                               onNewThread={startThreadInProjectFolder}
                               onContextMenu={handleProjectFolderContextMenu}
@@ -4005,7 +4028,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
         </SidebarGroup>
       </SidebarContent>
-      <SidebarChromeFooter />
+      <SidebarChromeFooter hiddenDecisionCount={uncarriedDecisionCount} />
     </SidebarFolderDrop>
   );
 }
