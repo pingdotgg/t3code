@@ -75,6 +75,9 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput(" https://example.com/a b ")).toBe("https://example.com/a%20b");
     expect(resolveAddressBarInput("example.com:8080")).toBe("https://example.com:8080/");
     expect(resolveAddressBarInput("[::1]:3000")).toBe("http://[::1]:3000/");
+    expect(resolveAddressBarInput("app.localhost:5173")).toBe("http://app.localhost:5173/");
+    expect(resolveAddressBarInput("localhost./health")).toBe("http://localhost./health");
+    expect(resolveAddressBarInput("localhost.?debug=1")).toBe("http://localhost./?debug=1");
     expect(resolveAddressBarInput("192.168.1.5:3000")).toBe("https://192.168.1.5:3000/");
   });
 
@@ -155,7 +158,26 @@ describe("normalizePreviewUrl", () => {
     ["0x7f.0.0.2:3000", "http://127.0.0.2:3000/"],
     ["127.0.0.2.example.com:3000", "https://127.0.0.2.example.com:3000/"],
     ["https://127.0.0.2:80/path", "https://127.0.0.2:80/path"],
+    ["app.localhost:5173", "http://app.localhost:5173/"],
+    ["https://app.localhost:5173", "https://app.localhost:5173/"],
+    ["localhost.example.com:3000", "https://localhost.example.com:3000/"],
   ])("infers the scheme for loopback-looking %s", (input, expected) => {
+    expect(normalizePreviewUrl(input)).toBe(expected);
+  });
+
+  it.each([
+    ["0.0.0.0.:44605/health", "http://0.0.0.0:44605/health"],
+    ["0.0.0.0?debug=1", "http://0.0.0.0/?debug=1"],
+    ["[::]#health", "http://[::]/#health"],
+    ["[::0]:443/health", "http://[::]:443/health"],
+  ])("infers http for wildcard address %s", (input, expected) => {
+    expect(normalizePreviewUrl(input)).toBe(expected);
+  });
+
+  it.each([
+    ["http:/127.0.0.1:44605/health?probe=1", "http://127.0.0.1:44605/health?probe=1"],
+    ["https:/example.com/path", "https://example.com/path"],
+  ])("keeps the host of single-slash %s", (input, expected) => {
     expect(normalizePreviewUrl(input)).toBe(expected);
   });
 

@@ -5,6 +5,7 @@ import { memo } from "react";
 import { cn } from "~/lib/utils";
 
 import {
+  PULL_REQUEST_PAGE_ROW_CLASS,
   PULL_REQUEST_ROW_CLASS,
   PULL_REQUEST_ROW_NUMBER_CLASS,
   PullRequestRowAuthor,
@@ -45,14 +46,20 @@ function IssueRowImpl({
     <div
       className={cn(
         "flex items-center rounded-md [content-visibility:auto] [contain-intrinsic-block-size:56.5px]",
-        selected ? "bg-accent" : "hover:bg-accent/60",
+        // The browser anchors scrolling on the selected row; a write that moves it to the top
+        // would drag the list there with it.
+        selected ? "bg-accent [overflow-anchor:none]" : "hover:bg-accent/60",
       )}
     >
       <button
         type="button"
         aria-current={selected ? "true" : undefined}
         onClick={() => onSelect(entry)}
-        className={cn(PULL_REQUEST_ROW_CLASS, "@container/issue-row-meta px-3 py-2.5")}
+        className={cn(
+          PULL_REQUEST_ROW_CLASS,
+          PULL_REQUEST_PAGE_ROW_CLASS,
+          "@container/issue-row-meta",
+        )}
       >
         <IssueStateGlyph state={entry.state} />
         <PullRequestRowLines
