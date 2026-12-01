@@ -8795,3 +8795,78 @@ it.effect(
       assert.strictEqual(yield* amountOf(draft.key), 120_00);
     }).pipe(Effect.provide(AsksKit.layer)),
 );
+
+/** Rhea's issued invoice INV/26-27/031 (no amount when `minor` is null) and a draft beside it. */
+const issuedAndDraft = Effect.fn("KinRecordsTest.issuedAndDraft")(function* (minor: number | null) {
+  yield* AsksKit.seed();
+  const records = yield* KinRecords.KinRecords;
+  const sql = yield* SqlClient.SqlClient;
+  const rhea = {
+    actor: { _tag: "person", personId: AsksKit.rhea.personId },
+    askedBy: AsksKit.rhea.personId,
+    via: "owner",
+  } as const;
+  const owner = { _tag: "person", personId: AsksKit.rhea.personId } as const;
+  yield* defineList(
+    AsksKit.orgId,
+    yield* proposalFor(AsksKit.orgId, { template: "invoices" }),
+    AsksKit.started,
+  );
+  const invoice = (title: string, amount: number | null) =>
+    records
+      .create(AsksKit.orgId, rhea, {
+        list: "invoices",
+        title,
+        owner,
+        ...(amount === null ? {} : { amount: { minor: amount, currency: "INR" } }),
+        originKey: title,
+      })
+      .pipe(Effect.map(({ row }) => row));
+  const issued = yield* invoice("Juniper Cold Chain cold storage", minor);
+  yield* sql`UPDATE kin_records SET state = 'waiting',
+    fields_json = json_set(fields_json, '$.number', 'INV/26-27/031')
+    WHERE org_id = ${AsksKit.orgId} AND record_id = ${issued.recordId}`;
+  const draft = yield* invoice("Juniper Cold Chain audit", minor);
+  const agent = { actor: { _tag: "agent", agentId: AsksKit.agentId }, via: "lead" } as const;
+  return { records, rhea, agent, issued, draft };
+});
+
+it.effect(
+  "an agent can't set INV/26-27/031's first amount either; Rhea's own edit and a draft's still save",
+  () =>
+    Effect.gen(function* () {
+      const { records, rhea, agent, issued, draft } = yield* issuedAndDraft(null);
+      const amount = { amount: { minor: 450_00, currency: "INR" } };
+      const refused = yield* Effect.flip(records.update(AsksKit.orgId, agent, issued.key, amount));
+      assert.strictEqual(
+        refused.message,
+        "An issued invoice's amount changes on a card: money_propose invoice_amount.",
+      );
+      assert.isNull((yield* records.get(AsksKit.orgId, issued.key))!.amountMinor);
+      yield* records.update(AsksKit.orgId, agent, draft.key, amount);
+      assert.strictEqual((yield* records.get(AsksKit.orgId, draft.key))!.amountMinor, 450_00);
+      yield* records.update(AsksKit.orgId, rhea, issued.key, amount);
+      assert.strictEqual((yield* records.get(AsksKit.orgId, issued.key))!.amountMinor, 450_00);
+    }).pipe(Effect.provide(AsksKit.layer)),
+);
+
+it.effect(
+  "an agent's change to INV/26-27/031's tax is refused; Rhea's own edit and a draft's tax still save",
+  () =>
+    Effect.gen(function* () {
+      const { records, rhea, agent, issued, draft } = yield* issuedAndDraft(472_00);
+      const tax = { fields: { tax: { minor: 72_00, currency: "INR" } } };
+      const taxOf = (key: string) =>
+        records.get(AsksKit.orgId, key).pipe(Effect.map((row) => JSON.parse(row!.fieldsJson).tax));
+      const refused = yield* Effect.flip(records.update(AsksKit.orgId, agent, issued.key, tax));
+      assert.strictEqual(
+        refused.message,
+        "An issued invoice's tax stays as it was issued: a person changes it on the invoice in Money. Nothing changed.",
+      );
+      assert.isUndefined(yield* taxOf(issued.key));
+      yield* records.update(AsksKit.orgId, agent, draft.key, tax);
+      assert.deepStrictEqual(yield* taxOf(draft.key), tax.fields.tax);
+      yield* records.update(AsksKit.orgId, rhea, issued.key, tax);
+      assert.deepStrictEqual(yield* taxOf(issued.key), tax.fields.tax);
+    }).pipe(Effect.provide(AsksKit.layer)),
+);

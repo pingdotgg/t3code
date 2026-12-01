@@ -117,6 +117,24 @@ export const proposeMoney = (
       const hasLongFacts = prepared.line.length > 200;
       const line = hasLongFacts ? "See the exact figures above." : prepared.line;
       const label = prepared.button;
+      // A client that draws no blocks shows the detail: it states every figure the blocks do.
+      const facts = (prepared.show ?? []).flatMap((block) =>
+        "text" in block
+          ? [block.text]
+          : "rows" in block
+            ? block.rows.map((row) =>
+                row.was === undefined
+                  ? `${row.label}: ${row.value}`
+                  : `${row.label}: ${row.was} → ${row.value}`,
+              )
+            : [],
+      );
+      const detail =
+        facts.length > 0
+          ? [prepared.line, ...facts].join("\n").slice(0, 2000)
+          : hasLongFacts
+            ? prepared.line
+            : undefined;
       const blocks: KinAskBlocks = {
         v: KIN_ASK_BLOCKS_VERSION,
         show: [
@@ -148,7 +166,7 @@ export const proposeMoney = (
         ...request,
         question: label + "?",
         options: [{ label }, { label: "Not now" }],
-        ...(hasLongFacts ? { detail: prepared.line } : {}),
+        ...(detail === undefined ? {} : { detail }),
         about: [primary],
         plans: [{ plan, label, line }],
         blocks,

@@ -511,3 +511,46 @@ it("who may tap each action is the owner level, but for a task's own people", ()
     },
   );
 });
+
+it.effect("a stale list card says whether the list was made or the proposal changed", () =>
+  Effect.gen(function* () {
+    const seeded = yield* seed();
+    const lead = yield* askTurn("Track the reefer checks", seeded.direct.chatId);
+    const env: Env = { ...seeded, lead };
+    const ctx = yield* agentCtx(env);
+    const entry = CATALOGUE.get("list.create")!;
+    const proposed = Effect.fn("test.proposed")(function* (name: string, prefix: string) {
+      const proposalId = yield* propose({
+        orgId,
+        agentId: lead.agentId,
+        wakeupId: lead.wakeupId,
+        chatId: seeded.direct.chatId,
+        proposal: yield* proposalFor(orgId, {
+          name,
+          noun: "check",
+          prefix,
+          fields: [{ label: "Truck", type: "text" }],
+        }),
+        now: started,
+      });
+      const { plan } = yield* prepare("list.create", target(proposalId), ctx);
+      return { proposalId, plan };
+    });
+    const made = yield* proposed("Reefer checks", "RFC");
+    yield* seeded.sql`UPDATE kin_list_proposals SET defined_at = ${started}
+      WHERE org_id = ${orgId} AND proposal_id = ${made.proposalId}`;
+    const changed = yield* proposed("Dock checks", "DCK");
+    yield* seeded.sql`UPDATE kin_list_proposals SET definition_json = '{}'
+      WHERE org_id = ${orgId} AND proposal_id = ${changed.proposalId}`;
+    const tap = (plan: CardPlan, id: string) =>
+      runTap(entry, plan, tapCtx(env, widgetIn(env, id), plan));
+    assert.strictEqual(
+      (yield* tap(made.plan, "made")).text,
+      "The list was already made, so nothing was done.",
+    );
+    assert.strictEqual(
+      (yield* tap(changed.plan, "changed")).text,
+      "The proposal changed, so nothing was done.",
+    );
+  }).pipe(Effect.provide(layer)),
+);

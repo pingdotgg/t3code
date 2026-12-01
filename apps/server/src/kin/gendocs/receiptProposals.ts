@@ -376,6 +376,28 @@ const paymentLines = (snapshot: Snapshot, received: Received, noBankEvidence: bo
 
 const takingOf = (snapshot: Snapshot) => ("taking" in snapshot ? snapshot.taking : undefined);
 
+/**
+ * A correction's before and after, as its card states them: the old payment as Kin's records
+ * hold it (`snapshotOf`, read again at the tap), and the replacement it would record.
+ */
+export const correctionFigures = (
+  snapshot: Snapshot,
+  correct: NonNullable<ReceiptRequest["correct"]>,
+) => {
+  const taking = takingOf(snapshot);
+  const to = correct.to.amount ?? correct.to.withheld;
+  if (taking === undefined || to === undefined) return undefined;
+  return {
+    was: {
+      minor: taking.minor,
+      currency: taking.currency,
+      paidOn: taking.paidOn,
+      key: correct.from.key,
+    },
+    now: { minor: to.minor, currency: to.currency, paidOn: correct.to.paidOn, key: correct.to.key },
+  };
+};
+
 /** The question on a card that takes a payment back. */
 export const takeBackQuestion = (snapshot: Snapshot, key: string) => {
   const taking = takingOf(snapshot);

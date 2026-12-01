@@ -167,6 +167,7 @@ it.effect(
         ],
         fallback: "INV/26-27/031: ₹400.00 becomes ₹450.00; ₹450.00 stays owed on it",
       });
+      assert.include(state.detail, "Amount: ₹400.00 → ₹450.00");
       assert.deepInclude(blocks.buttons[0], {
         label: "Change INV/26-27/031 to ₹450.00",
         main: true,
@@ -211,4 +212,132 @@ it.effect(
       yield* chat.act(meera, { ...tap(card), clientActionId: "after-payment" }).pipe(Effect.exit);
       assert.strictEqual((yield* records.get(orgId, invoice.key))!.amountMinor, 450_00);
     }).pipe(Effect.provide(layer)),
+);
+
+/** Rhea's records: Juniper Cold Chain with an issued invoice of `minor` (none for null). */
+const juniperInvoice = Effect.fn("test.juniperInvoice")(function* (minor: number | null) {
+  const seeded = yield* seed();
+  const { records, sql } = seeded;
+  const writer = {
+    actor: { _tag: "person", personId: rhea.personId },
+    askedBy: rhea.personId,
+    via: "owner",
+  } as const;
+  const owner = { _tag: "person", personId: rhea.personId } as const;
+  yield* defineList(orgId, yield* proposalFor(orgId, { template: "invoices" }), started);
+  const { row: client } = yield* records.create(orgId, writer, {
+    list: "clients",
+    title: "Juniper Cold Chain",
+    owner,
+    originKey: "client",
+  });
+  const { row: invoice } = yield* records.create(orgId, writer, {
+    list: "invoices",
+    title: "Shipment audit",
+    owner,
+    partyId: client.recordId,
+    ...(minor === null ? {} : { amount: { minor, currency: "INR" } }),
+    originKey: "invoice",
+  });
+  yield* sql`UPDATE kin_records SET state = 'waiting', date_at = ${started - 10 * DAY_MS},
+    fields_json = json_set(fields_json, '$.number', 'INV/26-27/031')
+    WHERE org_id = ${orgId} AND record_id = ${invoice.recordId}`;
+  return { ...seeded, writer, owner, client, invoice };
+});
+
+const tapOf = (card: Pick<KinWidget, "widgetId" | "revision">, clientActionId: string) => ({
+  widgetId: card.widgetId,
+  revision: card.revision,
+  actionId: "choose",
+  value: "option-1",
+  clientActionId,
+});
+
+it.effect(
+  "a bank payment card drawn for one client records nothing once the invoice moves to another",
+  () =>
+    Effect.gen(function* () {
+      const { direct, chat, records, writer, owner, invoice } = yield* juniperInvoice(400_00);
+      const bankList = yield* ensureBankList(orgId, started);
+      const { row: credit } = yield* records.create(
+        orgId,
+        { actor: { _tag: "system" }, via: "owner" },
+        {
+          list: bankList.id,
+          title: "CR JUNIPER COLD CHAIN INV/26-27/031",
+          owner,
+          amount: { minor: 400_00, currency: "INR" },
+          dateAt: started - DAY_MS,
+          fields: {
+            direction: "credit",
+            reference: "INVENTED-00031",
+            account: "Invented Bank 0001",
+          },
+          originKey: "credit",
+        },
+      );
+      const lead = yield* askTurn("bank-check", direct.chatId);
+      const opened = yield* proposeMoney(lead, { kind: "record_payment", target: credit.key });
+      const { widget } = yield* chat.readAsk([meera], opened.askId);
+      const { row: other } = yield* records.create(orgId, writer, {
+        list: "clients",
+        title: "Meridian Reefers",
+        owner,
+        originKey: "other-client",
+      });
+      yield* records.update(orgId, writer, invoice.key, { partyId: other.recordId });
+      yield* chat.act(meera, tapOf(widget, "after-move")).pipe(Effect.exit);
+      assert.strictEqual((yield* records.get(orgId, invoice.key))!.paid, 0);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("invoice_amount puts a first amount on an issued invoice that has none, on a card", () =>
+  Effect.gen(function* () {
+    const { direct, chat, records, invoice } = yield* juniperInvoice(null);
+    const lead = yield* askTurn("INV/26-27/031 is 450", direct.chatId);
+    const opened = yield* proposeMoney(lead, {
+      kind: "invoice_amount",
+      target: invoice.key,
+      amount: "450",
+    });
+    const { widget } = yield* chat.readAsk([meera], opened.askId);
+    const state = decode(widget.state);
+    const blocks = decodeKinAskBlocks(state.blocks)!;
+    assert.deepStrictEqual(blocks.show[0], {
+      type: "table",
+      rows: [
+        { label: "Amount", value: "₹450.00", was: "No amount" },
+        { label: "Still owed", value: "₹450.00", was: "Nothing" },
+      ],
+      fallback: "INV/26-27/031: no amount yet becomes ₹450.00; ₹450.00 stays owed on it",
+    });
+    yield* chat.act(meera, tapOf(widget, "first-amount"));
+    assert.strictEqual((yield* records.get(orgId, invoice.key))!.amountMinor, 450_00);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a payment correction card states the old and new figures in every client's text", () =>
+  Effect.gen(function* () {
+    const { direct, chat, records, writer, invoice } = yield* juniperInvoice(400_00);
+    const paid = yield* records.pay(orgId, writer, invoice.key, {
+      amount: { minor: 350_00, currency: "INR" },
+      paidOn: "2026-11-20",
+      originKey: "manual",
+    });
+    const lead = yield* askTurn("It was 300, not 350", direct.chatId);
+    const opened = yield* proposeMoney(lead, {
+      kind: "correct_payment",
+      target: `${invoice.key} ${paid.paymentId}`,
+      amount: "300",
+    });
+    const { widget } = yield* chat.readAsk([meera], opened.askId);
+    const state = decode(widget.state);
+    const blocks = decodeKinAskBlocks(state.blocks)!;
+    for (const text of [state.detail ?? "", blocks.buttons[0]!.line ?? ""]) {
+      assert.include(text, "₹350.00");
+      assert.include(text, "₹300.00");
+    }
+    yield* chat.act(meera, tapOf(widget, "correct"));
+    assert.deepStrictEqual((yield* records.get(orgId, invoice.key))!.paid, 300_00);
+  }).pipe(Effect.provide(layer)),
 );

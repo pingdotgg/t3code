@@ -79,7 +79,6 @@ import {
   checkFor,
   encodeFieldValues,
   type FieldValue,
-  fieldText,
   isMoney,
   LISTS,
   type ListName,
@@ -118,6 +117,7 @@ import {
   type Principal,
   invoiceDue,
   isClosed,
+  issuedInvoice,
   isSuggestion,
   keptEntry,
   stillSuggestion,
@@ -765,6 +765,12 @@ const recordsMoney = (
 ) =>
   (amount !== undefined && amount !== null) ||
   Object.values(fields ?? {}).some((value) => value !== null && isMoney(value));
+const ISSUED_TAX_STAYS =
+  "An issued invoice's tax stays as it was issued: a person changes it on the invoice in Money. Nothing changed.";
+const sameTax = (a: FieldValue | null | undefined, b: FieldValue | null | undefined) =>
+  a != null && b != null && isMoney(a) && isMoney(b)
+    ? a.minor === b.minor && a.currency === b.currency
+    : JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const INVOICE_AMOUNT_ON_A_CARD =
   "An issued invoice's amount changes on a card: money_propose invoice_amount.";
 const NUMBERS_ARE_ISSUED =
@@ -2979,20 +2985,29 @@ const make = Effect.gen(function* () {
                 : `Nothing was changed: ${row.key} is Paid and its payments still count. To reopen it, take the payment back with payment_record void; the owner's tap on that card reopens it.`,
             );
         }
-        // An issued invoice's amount changes only on an owner's tap (`money.invoice_amount`); the
-        // first amount issuing writes, and a draft's, stay free.
+        // An issued invoice's amount, first or changed, is an owner's tap (`money.invoice_amount`).
+        // A draft's stays free, as does what the issuing write itself sets (`also` numbers it).
         if (
           writer.actor._tag === "agent" &&
           list === "invoices" &&
-          patch.amount !== undefined &&
-          row.amountMinor !== null &&
-          (patch.amount?.minor !== row.amountMinor || patch.amount?.currency !== row.currency) &&
-          !isSuggestion(row) &&
-          ((fieldText(parseFields(row.fieldsJson), "number") ?? "").trim() !== "" ||
-            (yield* sql`SELECT 1 FROM kin_issued_numbers
-              WHERE org_id = ${orgId} AND record_id = ${row.recordId} LIMIT 1`).length > 0)
+          amountChanged &&
+          !also.some((change) => change.field === "number") &&
+          (yield* issuedInvoice(orgId, row).pipe(provideSql))
         )
           return yield* invalid(INVOICE_AMOUNT_ON_A_CARD);
+        // Its tax too, which no card carries: a person changes it on the invoice in Money.
+        const storedTax = parseFields(row.fieldsJson).tax;
+        const givenTax = patch.fields?.tax;
+        if (
+          writer.actor._tag === "agent" &&
+          list === "invoices" &&
+          patch.fields !== undefined &&
+          Object.hasOwn(patch.fields, "tax") &&
+          !sameTax(storedTax, givenTax) &&
+          !also.some((change) => change.field === "number") &&
+          (yield* issuedInvoice(orgId, row).pipe(provideSql))
+        )
+          return yield* invalid(ISSUED_TAX_STAYS);
         // An agent never issues or settles an invoice by its state: Issue gives it its number.
         const unissued =
           writer.actor._tag === "agent" &&
