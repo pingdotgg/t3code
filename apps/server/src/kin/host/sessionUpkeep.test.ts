@@ -29,7 +29,7 @@ import { KEEP_WARM_PROMPT, KinLeadPrompt } from "../lead/LeadPrompt.ts";
 import * as MemoryCache from "../memory/MemoryCache.ts";
 import { makeMigratedSqliteLayer } from "../persistence/migratedSqlite.testkit.ts";
 import * as CacheParts from "./cacheParts.ts";
-import { KinCacheSessions } from "./cacheSessions.ts";
+import { KinCacheSessions, recordCopyRequest } from "./cacheSessions.ts";
 import * as Compaction from "./sessionCompaction.ts";
 import * as Upkeep from "./sessionUpkeep.ts";
 import * as Query from "./sessionUpkeepQuery.ts";
@@ -919,4 +919,176 @@ it.effect.each(["ping", "compaction"] as const)(
         });
       }
     }),
+);
+
+it.effect.each(["today's wake on the parent", "a copy that sent its request"] as const)(
+  "after %s 30 minutes on, keep-warm still pings the parent's opening, once",
+  (road) =>
+    Effect.gen(function* () {
+      yield* seed([]);
+      const cache = yield* KinCacheSessions;
+      const settings = Layer.mock(ServerSettingsService)({
+        getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, kinSessionUpkeep: true }),
+      });
+      let sends = 0;
+      using _compaction = vi.spyOn(Compaction, "tick").mockImplementation(() => Effect.void);
+      using _send = vi.spyOn(Query, "send").mockImplementation((_cache, _session, stillDue) =>
+        Effect.gen(function* () {
+          assert.isTrue(yield* stillDue);
+          sends++;
+          return { status: "completed", usage } as const;
+        }),
+      );
+      const jobs: Effect.Effect<void>[] = [];
+      const scheduler = Scheduler.of({
+        register: <E, R>(_name: string, work: Effect.Effect<void, E, R>) =>
+          Effect.context<R>().pipe(
+            Effect.tap((context) =>
+              Effect.sync(() => {
+                jobs.push(work.pipe(Effect.provideContext(context), Effect.orDie));
+              }),
+            ),
+            Effect.asVoid,
+          ),
+      });
+      yield* Layer.build(
+        Upkeep.layer.pipe(
+          Layer.provide(Layer.succeed(Scheduler, scheduler)),
+          Layer.provide(Layer.succeed(KinCacheSessions, cache)),
+          Layer.provide(settings),
+          Layer.provide(Layer.mock(KinLeadPrompt)({})),
+        ),
+      );
+      const tick = jobs[0]!;
+      const unused = Effect.die("unexpected SDK operation");
+      const query = yield* cache.observeQuery(
+        {
+          options: {
+            model,
+            sessionId: "fixture",
+            tools: [],
+            permissionMode: "default",
+            mcpServers: {
+              "t3-code": {
+                type: "http",
+                url: "http://127.0.0.1/kin/mcp",
+                headers: { Authorization: "Bearer invented-fixture" },
+              },
+            },
+          },
+          threadId,
+          seat: part.seat,
+          block: {
+            type: "text",
+            text: "Fixture instructions",
+            cache_control: { type: "ephemeral", ttl: "1h" },
+          },
+        },
+        DEFAULT_SERVER_SETTINGS,
+        {
+          offer: () => Effect.void,
+          messages: Stream.make(startFrame),
+          setModel: () => unused,
+          applyFlagSettings: () => unused,
+          setPermissionMode: () => unused,
+          renameSession: () => unused,
+          stopTask: () => unused,
+          backgroundTasks: () => unused,
+          mcpServerStatus: unused,
+          readMcpResource: () => unused,
+          mcpAuthenticate: () => unused,
+          mcpSubmitOAuthCallbackUrl: () => unused,
+          reconnectMcpServer: () => unused,
+          callMcpTool: () => unused,
+          listPermissionRules: unused,
+          interrupt: unused,
+          close: unused,
+        } satisfies ClaudeAgentSdkQuerySession,
+      );
+      yield* cache.observeList(
+        {
+          environmentId: EnvironmentId.make("tidewater"),
+          requestNamespace: "fixture",
+          issuedAt: 0,
+          client: undefined,
+          capabilities: new Set(),
+          thread: {
+            threadId,
+            providerSessionId: "fixture",
+            providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          },
+        },
+        "Bearer invented-fixture",
+        "fixture-roster",
+      );
+      const sql = yield* SqlClient.SqlClient;
+      const turn = Effect.fn("probe.turn")(function* (wakeupId: string, on: ThreadId) {
+        const at = yield* Clock.currentTimeMillis;
+        yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, model, started_at, ended_at, status, event_ids, thread_id, last_request_at)
+          VALUES (${wakeupId}, ${orgId}, ${agentId}, ${model}, ${at}, ${at}, 'completed', '[]', ${on}, ${at})`;
+        return at;
+      });
+      const parentAt = yield* turn("parent-turn", threadId);
+      yield* query.offer({
+        type: "user",
+        message: { role: "user", content: "Ready?" },
+        session_id: "fixture",
+        parent_tool_use_id: null,
+      });
+      yield* Stream.runDrain(query.messages);
+      yield* cache.recordTurn({
+        orgId,
+        agentId,
+        threadId,
+        wakeupId: KinWakeupId.make("parent-turn"),
+        lastRequestAt: parentAt,
+      });
+      const [parent] = yield* sql<{ fingerprint: string }>`SELECT cache_part AS fingerprint
+        FROM kin_wakeups WHERE wakeup_id = 'parent-turn'`;
+      // Thirty minutes later an outside wake runs.
+      yield* TestClock.adjust("30 minutes");
+      if (road === "today's wake on the parent") {
+        const at = yield* turn("outside-wake", threadId);
+        yield* query.offer({
+          type: "user",
+          message: { role: "user", content: "Outside event" },
+          session_id: "fixture",
+          parent_tool_use_id: null,
+        });
+        yield* Stream.runDrain(query.messages);
+        yield* cache.recordTurn({
+          orgId,
+          agentId,
+          threadId,
+          wakeupId: KinWakeupId.make("outside-wake"),
+          lastRequestAt: at,
+        });
+      } else {
+        // What WakeupRunner.capture does for a copy that sent its request.
+        const fork = ThreadId.make("kin:owner-fork:probe");
+        const at = yield* turn("outside-wake", fork);
+        yield* cache.recordTurn({
+          orgId,
+          agentId,
+          threadId: fork,
+          wakeupId: KinWakeupId.make("outside-wake"),
+          lastRequestAt: at,
+        });
+        yield* recordCopyRequest(
+          { ...part, fingerprint: parent!.fingerprint },
+          { wakeupId: KinWakeupId.make("outside-wake"), startedAt: at, lastRequestAt: at },
+        );
+      }
+      assert.deepEqual(
+        yield* sql`SELECT last_request_at AS at FROM kin_cache_parts WHERE fingerprint = ${parent!.fingerprint}`,
+        [{ at: parentAt + 30 * minute }],
+      );
+      // The scheduler's five-minute ticks through the next hour.
+      for (let i = 0; i < 13; i++) {
+        yield* tick;
+        yield* TestClock.adjust("5 minutes");
+      }
+      // Today the wake's request keeps the opening warm and the job pings it 50 minutes later.
+      assert.equal(sends, 1, `${road}: keep-warm pings`);
+    }).pipe(Effect.provide(Layer.mergeAll(layer, KinCacheSessions.layer))),
 );

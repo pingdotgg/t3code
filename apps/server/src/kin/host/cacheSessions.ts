@@ -308,6 +308,15 @@ const make = () => {
       if (sessions.get(key) === session)
         sessions.set(key, { ...session, expiresAt: at + CACHE_LIFETIME_MS });
     },
+    /** A request elsewhere read this part's opening: its template lives as long as that cache. */
+    extendPart: (fingerprint: string, at: number) => {
+      for (const [key, session] of sessions)
+        if (session.part.fingerprint === fingerprint)
+          sessions.set(key, {
+            ...session,
+            expiresAt: Math.max(session.expiresAt, at + CACHE_LIFETIME_MS),
+          });
+    },
     lease: (session: ObservedList) =>
       Effect.acquireRelease(
         Effect.sync(() => {
@@ -344,6 +353,23 @@ export const cacheSessionsOf = (kin: KinServer["Service"] | undefined) =>
       Context.getOption(services, KinCacheSessions),
     ),
   );
+
+/**
+ * A copy's request that went out opened with its parent chat's opening, as the same wake on the
+ * parent would today: it counts on the parent's part, and keeps that part's template warm as long.
+ */
+export const recordCopyRequest = Effect.fn("KinSessionUpkeep.recordCopyRequest")(function* (
+  part: CachePart,
+  turn: {
+    readonly wakeupId: KinWakeupId;
+    readonly startedAt: number;
+    readonly lastRequestAt: number;
+  },
+) {
+  yield* recordUse(part, turn);
+  const service = Option.getOrUndefined(yield* Effect.serviceOption(KinCacheSessions));
+  service?.extendPart(part.fingerprint, turn.lastRequestAt);
+});
 
 export const recordTurn = Effect.fn("KinSessionUpkeep.recordTurn")(
   function* (
