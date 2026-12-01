@@ -42,6 +42,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { knownProviderFailureMessage } from "@t3tools/provider-core/server/failure";
 import { resolveProviderCompatibility } from "../providerCompatibility.ts";
+import { writeProviderStatusCache } from "../providerStatusCache.ts";
 import { AntigravityDriver } from "./AntigravityDriver.ts";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
@@ -73,6 +74,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     readonly enabled?: boolean;
     /** Extra instance variables, such as ones a parent T3 turn already exported. */
     readonly environment?: ReadonlyArray<{ readonly name: string; readonly value: string }>;
+    /** Provider status saved by an earlier server run. */
+    readonly statusCache?: (instanceId: ProviderInstanceId) => ServerProvider;
+    readonly pathRuntime?: boolean;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -144,7 +148,11 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     selected: AntigravityInstallation.AntigravityExecutable;
     failResolution: boolean;
     beforeAcquire: Effect.Effect<void>;
-  } = { selected: first, failResolution: false, beforeAcquire: Effect.void };
+  } = {
+    selected: options.pathRuntime ? { ...first, source: "path", version: null } : first,
+    failResolution: false,
+    beforeAcquire: Effect.void,
+  };
   const acquisitions: Array<{ binaryPath: string | undefined; path: string | undefined }> = [];
   const releases: Array<string | null> = [];
   const launches: Array<{
@@ -157,7 +165,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     forceFileStorage: string | undefined;
     credentialKeys: ReadonlyArray<string>;
     geminiApiKey: string | undefined;
-    tempDirectory: string | undefined;
+    agent: boolean;
     handle: ChildProcessSpawner.ChildProcessHandle;
   }> = [];
 
@@ -222,12 +230,18 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
           blockedCredentialKeys.has(key.toUpperCase()),
         ),
         geminiApiKey: env("GEMINI_API_KEY"),
-        tempDirectory: agentExecutables.has(command.command) ? env("TMPDIR") : undefined,
+        agent: agentExecutables.has(command.command),
         handle,
       });
       return handle;
     }),
   );
+  if (options.statusCache) {
+    yield* writeProviderStatusCache({
+      filePath: path.join(config.providerStatusCacheDir, `${instanceId}.json`),
+      provider: options.statusCache(instanceId),
+    });
+  }
   const instance = yield* AntigravityDriver.create({
     instanceId,
     displayName: "Google test account",
@@ -263,7 +277,6 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       yield* launch.handle.exitCode.pipe(Effect.ignore);
       expect(yield* launch.handle.isRunning).toBe(false);
       if (launch.cwd) expect(yield* fs.exists(launch.cwd)).toBe(false);
-      if (launch.tempDirectory) expect(yield* fs.exists(launch.tempDirectory)).toBe(false);
     }
   });
   return {
@@ -313,6 +326,61 @@ const layerTest = ProviderHostLive.layer.pipe(
 );
 
 it.layer(layerTest)("AntigravityDriver", (it) => {
+  it.effect("starts a PATH agy from the version and commands in the saved provider status", () =>
+    Effect.gen(function* () {
+      const saved = (instanceId: ProviderInstanceId, type = "oauth-personal") =>
+        ({
+          instanceId,
+          driver: ProviderDriverKind.make("antigravity"),
+          status: "ready",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated", type },
+          checkedAt: "2026-11-30T00:00:00.000Z",
+          version: "1.5.20",
+          models: [],
+          slashCommands: [{ name: "compact" }],
+          skills: [],
+        }) satisfies ServerProvider;
+
+      const h = yield* makeHarness({ statusCache: saved, pathRuntime: true });
+      expect(yield* h.instance.snapshot.refresh).toMatchObject({
+        installed: true,
+        version: "1.5.20",
+        slashCommands: [{ name: "compact" }],
+      });
+      expect(h.launches.filter((launch) => launch.agent)).toEqual([]);
+
+      const otherSignIn = yield* makeHarness({
+        statusCache: (instanceId) => saved(instanceId, "gemini-api-key"),
+        pathRuntime: true,
+      });
+      expect(yield* otherSignIn.instance.snapshot.refresh).toMatchObject({
+        version: null,
+        slashCommands: [],
+      });
+    }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "reports an incompatible managed runtime during a health check",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        yield* h.refresh();
+        const installed = yield* h.makeExecutable("1.5.0", { agentVersion: "1.5.0" });
+        h.controls.selected = installed;
+        const rejected = yield* h.refresh().pipe(Effect.flip);
+        expect(rejected.detail).toContain("Update it in Antigravity setup");
+
+        expect(yield* h.instance.snapshot.refresh).toMatchObject({
+          status: "error",
+          version: "1.5.0",
+          message: rejected.detail,
+        });
+      }),
+  );
+
   it.effect.skipIf(windowsHost)(
     "refreshes the selected executable and limits form capabilities to chat",
     () =>
@@ -337,7 +405,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           { binaryPath: "", path: h.instancePath },
           { binaryPath: "", path: h.instancePath },
         ]);
-        const agentLaunches = h.launches.filter((launch) => launch.tempDirectory !== undefined);
+        const agentLaunches = h.launches.filter((launch) => launch.agent);
         expect(agentLaunches.map((launch) => launch.command)).toEqual([
           h.first.executablePath,
           h.second.executablePath,
@@ -536,41 +604,52 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
-  it.effect.skipIf(windowsHost)(
-    "refuses to open a session on a PATH executable older than 1.5",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* makeHarness();
-        const old = yield* h.makeExecutable("runtime old", { agentVersion: "1.4.5" });
-        h.controls.selected = { ...old, source: "path", version: null };
-        const threadId = ThreadId.make("thread-antigravity-old-runtime");
-        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
-        const error = yield* Effect.scoped(
-          Effect.gen(function* () {
-            const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-old-runtime-" });
-            const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-              runtimeMode: "approval-required",
-              interactionMode: "default",
-              cwd: workspace,
-            });
-            const session = yield* h.instance.orchestrationAdapter.openSession({
-              threadId,
-              providerSessionId: ProviderSessionId.make("provider-session-antigravity-old-runtime"),
-              modelSelection,
-              runtimePolicy,
-            });
-            yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
-          }),
-        ).pipe(Effect.flip);
-        const message = `Antigravity 1.4.5 does not work with this T3 Code release. Update the Antigravity executable at ${old.executablePath} to >=1.5.12 <2, then retry.`;
-        expect(knownProviderFailureMessage(error)).toBe(message);
-        expect((yield* h.refresh().pipe(Effect.flip)).detail).toBe(message);
-        const methods = (yield* h.readRequests).map((request) => request.method);
-        expect(methods).toContain("initialize");
-        expect(methods).not.toContain("session/new");
-        yield* h.assertClosed;
-      }),
-  );
+  for (const [agentVersion, expected] of [
+    ["1.4.5", "does not work with this T3 Code release"],
+    // 1.5.0 offers Claude and GPT only to allowlisted editors such as Zed.
+    ["1.5.0", "only serves allowlisted editors, not T3 Code"],
+  ] as const) {
+    it.effect.skipIf(windowsHost)(
+      `refuses to open a session on a PATH executable at ${agentVersion}`,
+      () =>
+        Effect.gen(function* () {
+          const h = yield* makeHarness();
+          const old = yield* h.makeExecutable("runtime old", { agentVersion });
+          h.controls.selected = { ...old, source: "path", version: null };
+          const threadId = ThreadId.make("thread-antigravity-old-runtime");
+          const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+          const error = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const workspace = yield* h.fs.makeTempDirectoryScoped({
+                prefix: "t3-ag-old-runtime-",
+              });
+              const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+                runtimeMode: "approval-required",
+                interactionMode: "default",
+                cwd: workspace,
+              });
+              const session = yield* h.instance.orchestrationAdapter.openSession({
+                threadId,
+                providerSessionId: ProviderSessionId.make(
+                  "provider-session-antigravity-old-runtime",
+                ),
+                modelSelection,
+                runtimePolicy,
+              });
+              yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+            }),
+          ).pipe(Effect.flip);
+          const target = agentVersion === "1.4.5" ? ">=1.5.12 <2" : "1.5.1 or newer";
+          const message = `Antigravity ${agentVersion} ${expected}. Update the Antigravity executable at ${old.executablePath} to ${target}, then retry.`;
+          expect(knownProviderFailureMessage(error)).toBe(message);
+          expect((yield* h.refresh().pipe(Effect.flip)).detail).toBe(message);
+          const methods = (yield* h.readRequests).map((request) => request.method);
+          expect(methods).toContain("initialize");
+          expect(methods).not.toContain("session/new");
+          yield* h.assertClosed;
+        }),
+    );
+  }
 
   it.effect.skipIf(windowsHost)(
     "closes refresh processes and clears account metadata when Google sign-in is required",

@@ -6,6 +6,7 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { DiffThemeName } from "~/lib/diffRendering";
 import { languageOfInfoString } from "~/composer-code-languages";
 import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
+import { subscribeToThemeSyntax } from "~/themePalette";
 import { highlighterLanguageOf } from "./chat/MarkdownCodeBlock.logic";
 
 type ColorDecoration = { from: number; to: number; color: string };
@@ -150,6 +151,7 @@ export function composerCodeBlockHighlight(options: {
             themeObserver.observe(document.documentElement, {
               attributeFilter: ["class"],
             });
+            const unsubscribeSyntax = subscribeToThemeSyntax(() => refresh(false));
 
             return {
               update: () => refresh(true),
@@ -157,6 +159,7 @@ export function composerCodeBlockHighlight(options: {
                 disposed = true;
                 clearTimeout(deferredRefresh);
                 themeObserver.disconnect();
+                unsubscribeSyntax();
               },
             };
           },

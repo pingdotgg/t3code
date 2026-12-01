@@ -30,6 +30,7 @@ import {
   deriveTimelineEntriesFromVisibleTurnItemsWithState,
   deriveRevertTurnCountByUserMessageId,
   derivePhase,
+  findLatestTaskList,
   findRevertCheckpoint,
   isLatestRunSettled,
   selectHandoffImageResources,
@@ -415,6 +416,42 @@ describe("V2 session presentation", () => {
       );
     });
 
+    it("hides edit for the first run after a history gap until its predecessor loads", () => {
+      const prompt = makeStreamingTimelineFixture().visibleTurnItems[0]!;
+      if (prompt.item.type !== "user_message") throw new Error("Expected a user message fixture.");
+      const item = prompt.item;
+      const userRow = (ordinal: number) => {
+        const id = TurnItemId.make(`prompt-${ordinal}`);
+        return {
+          ...prompt,
+          position: ordinal,
+          sourceItemId: id,
+          item: {
+            ...item,
+            id,
+            ordinal,
+            runId: runId(ordinal),
+            messageId: MessageId.make(`user-${ordinal}`),
+          },
+        };
+      };
+      const rewindTargets = (ordinals: number[], hasGap: boolean) =>
+        Object.fromEntries(
+          deriveRevertTurnCountByUserMessageId({
+            timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+              visibleTurnItems: ordinals.map(userRow),
+              optimisticMessages: [],
+            }),
+            checkpoints: [checkpoint(1), checkpoint(99), checkpoint(100)],
+            historyGaps: hasGap ? [{ seamItemId: "prompt-100", ordinal: 100 }] : undefined,
+            threadStartCheckpointAvailable: true,
+            availableRevertTurnCounts: new Set([0, 1, 99, 100]),
+          }),
+        );
+      expect(rewindTargets([1, 100, 101], true)).toEqual({ "user-1": 0, "user-101": 100 });
+      expect(rewindTargets([1, 99, 100, 101], false)["user-100"]).toBe(99);
+    });
+
     it("can edit a cancelled run but cannot target its checkpoint without a provider turn", () => {
       expect(
         Object.fromEntries(
@@ -718,6 +755,48 @@ describe("V2 session presentation", () => {
       ]);
     },
   );
+
+  it("finds the newest task list by run order, not snapshot order", () => {
+    const projection = makeThreadProjectionFixture();
+    const run = (ordinal: number) => ({
+      id: RunId.make(`run-${ordinal}`),
+      threadId: projection.thread.id,
+      ordinal,
+      providerInstanceId: projection.thread.providerInstanceId,
+      modelSelection: projection.thread.modelSelection,
+      providerThreadId: null,
+      userMessageId: MessageId.make(`message-${ordinal}`),
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "completed" as const,
+      requestedAt: projection.updatedAt,
+      startedAt: projection.updatedAt,
+      completedAt: projection.updatedAt,
+      checkpointId: null,
+      contextHandoffId: null,
+    });
+    const plan = (ordinal: number, text: string, status: "active" | "superseded" = "active") => ({
+      id: PlanId.make(`plan-${ordinal}-${status}`),
+      threadId: projection.thread.id,
+      runId: RunId.make(`run-${ordinal}`),
+      nodeId: NodeId.make(`node-${ordinal}`),
+      kind: "todo_list" as const,
+      status,
+      steps: text === "" ? [] : [{ id: `step-${ordinal}`, text, status: "pending" as const }],
+    });
+    const runs = [run(1), run(2), run(3)];
+
+    expect(
+      findLatestTaskList({
+        ...projection,
+        runs,
+        plans: [plan(2, "Newest"), plan(1, "Older"), plan(3, "Replaced", "superseded")],
+      })?.steps[0]?.text,
+    ).toBe("Newest");
+    expect(
+      findLatestTaskList({ ...projection, runs, plans: [plan(1, "Older"), plan(2, "")] }),
+    ).toBeNull();
+  });
 
   it("waits for a dispatched turn item before adding queued input to the timeline", () => {
     const projection = makeThreadProjectionFixture();

@@ -43,7 +43,12 @@ export function threadSearchPullRequests(thread: {
     const newestFirst = [...visibleThreadPullRequests(thread.pullRequests)].sort(
       (left, right) => threadPullRequestUpdatedAtMs(right) - threadPullRequestUpdatedAtMs(left),
     );
-    return branch.concat(
+    // The synced link carries the title, so the same PR from the branch would only shadow it.
+    // Only the URL names the host; another forge can share the repository path and number.
+    const branchUrl = thread.branchPullRequest?.url.toLowerCase();
+    // An unlinked branch pull request leaves a tombstone and should not match either.
+    const branchIsListed = thread.pullRequests.some((link) => link.url.toLowerCase() === branchUrl);
+    return (branchIsListed ? [] : branch).concat(
       newestFirst.map((link, index) =>
         entry(link, index < SEARCHED_PULL_REQUEST_TITLES ? (link.snapshot?.title ?? null) : null),
       ),

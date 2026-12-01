@@ -14,7 +14,9 @@ vi.mock(import("../lib/addProjectToMachine"), async (original) => ({
 }));
 vi.mock(import("../state/projectClones"), async (original) => ({
   ...(await original()),
-  useEnvironmentProjectClones: snapshots,
+  // Clones land on the target machine only.
+  useEnvironmentProjectClones: (environmentId) =>
+    environmentId === "environment-2" ? snapshots() : [],
 }));
 
 const project = vi.hoisted(() => {
@@ -51,9 +53,31 @@ vi.mock(import("../state/entities"), async (original) => {
 vi.mock(import("../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironments: (() => ({
-    environments: [{ environmentId: EnvironmentId.make("environment-2") }],
+    environments: [
+      { environmentId: EnvironmentId.make("environment-2") },
+      {
+        environmentId: EnvironmentId.make("environment-3"),
+        serverConfig: {
+          environment: {
+            platform: { machine: "linux" },
+            capabilities: { ignoredFileListing: true, ignoredFileSearch: true },
+          },
+        },
+      },
+    ],
   })) as never,
 }));
+vi.mock(import("../state/projects"), async (original) => {
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  const actual = await original();
+  const listing = Atom.make(
+    AsyncResult.success({ files: [{ path: ".env", byteLength: 12 }], truncated: true }),
+  );
+  return {
+    ...actual,
+    projectEnvironment: { ...actual.projectEnvironment, listIgnoredFiles: () => listing },
+  };
+});
 vi.mock(import("../hooks/useHandleNewThread"), async (original) => ({
   ...(await original()),
   useNewThreadHandler: (() => () => undefined) as never,
@@ -83,6 +107,11 @@ import { ToastProvider } from "./ui/toast";
 const environmentId = EnvironmentId.make("environment-1");
 const projectRef = scopeProjectRef(environmentId, ProjectId.make("project-1"));
 const nextProjectRef = scopeProjectRef(environmentId, ProjectId.make("project-2"));
+// Only environment-3 can list ignored files.
+const searchableProjectRef = scopeProjectRef(
+  EnvironmentId.make("environment-3"),
+  ProjectId.make("project-3"),
+);
 const PROJECT = {
   environmentId,
   id: projectRef.projectId,
@@ -149,6 +178,21 @@ describe("AddProjectToMachineDialog", () => {
     await expect.element(screen.getByText(/Clone Next repo/)).toBeVisible();
   });
 
+  it("drops a clone error once the folder is edited", async () => {
+    project.setup(PROJECT);
+    clone.mockRejectedValueOnce(new Error("Destination already exists."));
+    await using screen = await render(<AddProjectToMachineDialogHost />);
+
+    await act(() => openAddProjectToMachine({ projectRef, targetEnvironmentId: null }));
+    const folder = screen.getByRole("textbox", { name: /^Folder on/ });
+    await folder.fill("/checkout");
+    await userEvent.keyboard("{Enter}");
+    const failed = screen.getByText("Destination already exists.");
+    await expect.element(failed).toBeVisible();
+    await folder.fill("/checkout-2");
+    await expect.element(failed).not.toBeInTheDocument();
+  });
+
   it("closes when its project goes away", async () => {
     project.setup(PROJECT);
     await using screen = await render(<AddProjectToMachineDialogHost />);
@@ -172,5 +216,80 @@ describe("AddProjectToMachineDialog", () => {
     await act(() => project.set(PROJECT));
 
     await expect.element(screen.getByText("Add to another machine")).not.toBeInTheDocument();
+  });
+
+  it("keeps the move waiting in the clone dialog until project setup finishes", async () => {
+    project.setup(PROJECT);
+    const ready = Promise.withResolvers<ProjectId>();
+    clone.mockImplementationOnce(() => ready.promise);
+    const onReady = vi.fn();
+    const targetEnvironmentId = EnvironmentId.make("environment-2");
+    await using screen = await render(<AddProjectToMachineDialogHost />);
+
+    await act(() => openAddProjectToMachine({ projectRef, targetEnvironmentId, onReady }));
+    await screen.getByRole("textbox", { name: /^Folder on/ }).fill("/checkout");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByRole("button", { name: "Starting…" })).toBeDisabled();
+    expect(onReady).not.toHaveBeenCalled();
+    const projectId = ProjectId.make("cloned-project");
+    await act(() => ready.resolve(projectId));
+    await expect.element(screen.getByRole("dialog")).not.toBeInTheDocument();
+    expect(onReady).toHaveBeenCalledWith(scopeProjectRef(targetEnvironmentId, projectId));
+  });
+
+  it("clears the ignored file search on Escape before closing", async () => {
+    project.setup({
+      ...PROJECT,
+      environmentId: searchableProjectRef.environmentId,
+      id: searchableProjectRef.projectId,
+    });
+    await using screen = await render(<AddProjectToMachineDialogHost />);
+
+    await act(() =>
+      openAddProjectToMachine({ projectRef: searchableProjectRef, targetEnvironmentId: null }),
+    );
+    const file = screen.getByRole("checkbox", { name: /\.env/ });
+    await file.click();
+    await expect.element(file).not.toBeChecked();
+    const dialog = screen.getByRole("dialog", { name: "Add to another machine" });
+    const search = screen.getByRole("searchbox", { name: "Search ignored files" });
+    await search.fill("env");
+    for (const composition of [
+      { key: "Escape", isComposing: true, keyCode: 27 },
+      { key: "Escape", isComposing: false, keyCode: 229 },
+    ]) {
+      // Safari ends the composition just before the Escape keydown.
+      await act(() => {
+        search.element().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+        search
+          .element()
+          .dispatchEvent(
+            new KeyboardEvent("keydown", { ...composition, bubbles: true, cancelable: true }),
+          );
+      });
+      await expect.element(search).toHaveValue("env");
+      await expect.element(dialog).toHaveAttribute("data-open");
+    }
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(search).toHaveValue("");
+    await expect.element(search).toHaveFocus();
+    await expect.element(search).toHaveAttribute("type", "text");
+    await expect.element(file).not.toBeChecked();
+    // Holding Escape repeats the keydown, which must not also close the dialog.
+    await act(() => {
+      search.element().dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          repeat: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await expect.element(dialog).toHaveAttribute("data-open");
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).not.toBeInTheDocument();
   });
 });
