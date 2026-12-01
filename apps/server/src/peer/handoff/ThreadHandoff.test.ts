@@ -221,18 +221,18 @@ const unusedServices = Layer.mergeAll(
   Layer.mock(ThreadHandoff.ThreadHandoff)({}),
 );
 
-/** The box: its real tools on a real /mcp, with uploads, on its own repo. */
-const serveBox = (
-  boxRepo: string,
+/** An environment's real tools on a real /mcp, with uploads, on its own repo. */
+const serveEnvironment = (
+  descriptor: typeof box,
+  name: string,
+  repo: string,
   stateDir: string,
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
-  projects: ReadonlyArray<Project> = [projectAt("project:box", boxRepo)],
+  projects: ReadonlyArray<Project>,
 ) =>
   Effect.gen(function* () {
     const core = yield* Layer.mergeAll(
-      ThreadImportService.layer.pipe(
-        Layer.provideMerge(layerOrchestration("box", boxRepo, captured)),
-      ),
+      ThreadImportService.layer.pipe(Layer.provideMerge(layerOrchestration(name, repo, captured))),
       VcsProcess.layer,
     ).pipe(
       Layer.provide(NodeCrypto.layer),
@@ -277,15 +277,24 @@ const serveBox = (
       Layer.provide(layerUploads),
       Layer.provide(NodeCrypto.layer),
     );
-    const served = yield* servePeer(box, tools, ServerHttp.layerAttachmentUploadRoute).pipe(
+    const served = yield* servePeer(descriptor, tools, ServerHttp.layerAttachmentUploadRoute).pipe(
       Effect.provide(Layer.merge(layerCore, layerUploads)),
     );
     return {
       ...served,
+      core,
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
       settings: Context.get(core, ServerSettings.ServerSettingsService),
     };
   });
+
+/** The box: its real tools on a real /mcp, with uploads, on its own repo. */
+const serveBox = (
+  boxRepo: string,
+  stateDir: string,
+  captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
+  projects: ReadonlyArray<Project> = [projectAt("project:box", boxRepo)],
+) => serveEnvironment(box, "box", boxRepo, stateDir, captured, projects);
 
 /** The laptop: a real orchestrator with a thread mid-conversation, linked to the box. */
 const makeLaptop = (
@@ -401,7 +410,7 @@ const threadId = ThreadId.make("thread:laptop-login");
 
 /** The laptop's thread: one finished turn about the bug, on the laptop's checkout. */
 const createThread = (
-  laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>,
+  laptopEnv: { readonly orchestrator: Orchestrator.OrchestratorV2["Service"] },
   laptopRepo: string,
 ) =>
   laptopEnv.orchestrator.dispatch({
@@ -419,7 +428,10 @@ const createThread = (
     worktreePath: laptopRepo,
   });
 
-const seedThread = (laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>, laptopRepo: string) =>
+const seedThread = (
+  laptopEnv: { readonly orchestrator: Orchestrator.OrchestratorV2["Service"] },
+  laptopRepo: string,
+) =>
   Effect.gen(function* () {
     yield* laptopEnv.orchestrator.dispatch({
       type: "thread.create",
@@ -773,6 +785,8 @@ it.live.each(["branch diverged", "worktree unavailable"] as const)(
         );
         const here = yield* a.orchestrator.getThreadProjection(threadId);
         expect(here.thread.handoff).toMatchObject({ state: "failed" });
+        // A move that will not happen keeps nothing for a return.
+        expect(yield* git(laptopRepo, ["for-each-ref", "refs/t3code/"])).toBe("");
         // Released: the thread takes turns here again.
         yield* a.orchestrator.dispatch({
           type: "message.dispatch",
@@ -1275,6 +1289,249 @@ it.live("a move waiting for its turn is released when a wave run appears in the 
           shell.title.includes("Flaky"),
         ),
       ).toEqual([]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+/**
+ * An environment that both takes moves on its served /mcp and starts them, on one orchestrator:
+ * what a thread moving back needs at each end.
+ */
+const makeTwoWayEnvironment = (input: {
+  readonly descriptor: typeof box;
+  readonly name: string;
+  readonly repo: string;
+  readonly projectId: string;
+  readonly stateDir: string;
+  readonly captured: Ref.Ref<ReadonlyArray<CapturedTurn>>;
+}) =>
+  Effect.gen(function* () {
+    const projects = [projectAt(input.projectId, input.repo)];
+    const served = yield* serveEnvironment(
+      input.descriptor,
+      input.name,
+      input.repo,
+      input.stateDir,
+      input.captured,
+      projects,
+    );
+    const initiativesDir = yield* FileSystem.FileSystem.pipe(
+      Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "t3-handoff-initiatives-" })),
+    );
+    const linking = yield* layerLinkingEnvironment(input.descriptor).pipe(Layer.build);
+    const here = yield* ThreadHandoff.layer.pipe(
+      Layer.provideMerge(PeerForwarding.layer),
+      Layer.provide(HandoffGit.layer),
+      Layer.provide(
+        layerProjects(projects).pipe(Layer.provideMerge(RepositoryIdentityResolver.layer)),
+      ),
+      Layer.provide(
+        Layer.succeed(ServerEnvironment.ServerEnvironment, {
+          getEnvironmentId: Effect.succeed(input.descriptor.environmentId),
+          getDescriptor: Effect.succeed(input.descriptor),
+        }),
+      ),
+      Layer.provide(Layer.succeedContext(linking)),
+      Layer.provide(Layer.succeedContext(served.core)),
+      Layer.provide(Layer.succeed(ThreadHandoff.InitiativesDir, initiativesDir)),
+      Layer.provide(VcsProcess.layer),
+      Layer.provide(NodeCrypto.layer),
+      Layer.provide(FetchHttpClient.layer),
+      Layer.provideMerge(NodeServices.layer),
+      Layer.fresh,
+      Layer.build,
+    );
+    return {
+      ...served,
+      links: Context.get(linking, PeerLinks.PeerLinks),
+      handoff: Context.get(here, ThreadHandoff.ThreadHandoff),
+    };
+  });
+
+/** The laptop and the box, each served on its own socket and linked to the other. */
+const makeRoundTrip = Effect.gen(function* () {
+  const path = yield* Path.Path;
+  const { root, laptopRepo, boxRepo } = yield* makeRepos;
+  const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+  const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+  const laptopSocket = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
+  const a = yield* makeTwoWayEnvironment({
+    descriptor: laptop,
+    name: "laptop",
+    repo: laptopRepo,
+    projectId: "project:laptop",
+    stateDir: path.join(root, "laptop-state"),
+    captured: laptopTurns,
+  }).pipe(Effect.provide(laptopSocket));
+  const b = yield* makeTwoWayEnvironment({
+    descriptor: box,
+    name: "box",
+    repo: boxRepo,
+    projectId: "project:box",
+    stateDir: path.join(root, "box-state"),
+    captured: boxTurns,
+  });
+  yield* linkTo(a.links, b, "full-access");
+  yield* linkTo(b.links, a, "full-access");
+  yield* seedThread(a, laptopRepo);
+  // The thread's work on the laptop: an unpushed commit, then an uncommitted edit.
+  const fileSystem = yield* FileSystem.FileSystem;
+  yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
+  yield* fileSystem.writeFileString(path.join(laptopRepo, "app.ts"), "export const version = 2;\n");
+  yield* git(laptopRepo, ["commit", "--quiet", "-am", "unpushed fix"]);
+  yield* fileSystem.writeFileString(path.join(laptopRepo, "app.ts"), "export const version = 3;\n");
+  const tip = (yield* git(laptopRepo, ["rev-parse", "HEAD"])).trim();
+
+  const moved = yield* a.handoff.start({
+    threadId,
+    environmentId: box.environmentId,
+    projectId: ProjectId.make("project:box"),
+  });
+  if (moved.state !== "departed") return yield* Effect.die("not departed");
+  const boxThreadId = moved.threadId;
+  const there = yield* idle(b.orchestrator, boxThreadId);
+  const boxCheckout = there.thread.worktreePath!;
+  // Work on the box: a message and its reply, and a change to the checkout.
+  yield* b.orchestrator.dispatch({
+    type: "message.dispatch",
+    createdBy: "user",
+    creationSource: "web",
+    commandId: CommandId.make("command:send:on-the-box"),
+    threadId: boxThreadId,
+    messageId: MessageId.make("message:on-the-box"),
+    text: "BOX_FOLLOWUP: also fix the logout test.",
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+  });
+  yield* until(
+    b.orchestrator,
+    boxThreadId,
+    (projection) =>
+      projection.runs.length === 2 && projection.runs.every((run) => run.status === "completed"),
+  );
+  yield* fileSystem.writeFileString(
+    path.join(boxCheckout, "app.ts"),
+    "export const version = 4;\n",
+  );
+  yield* fileSystem.writeFileString(
+    path.join(boxCheckout, "logout.ts"),
+    "export const logout = 1;\n",
+  );
+  return { root, laptopRepo, tip, laptopTurns, a, b, boxThreadId };
+});
+
+/** The thread there moving back to the laptop. */
+const moveBack = (trip: Effect.Success<typeof makeRoundTrip>) =>
+  trip.b.handoff.start({
+    threadId: trip.boxThreadId,
+    environmentId: laptop.environmentId,
+    projectId: ProjectId.make("project:laptop"),
+  });
+
+it.live("a thread moved back continues as itself in the checkout it left", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const trip = yield* makeRoundTrip;
+      const { a, b, laptopRepo } = trip;
+
+      const back = yield* moveBack(trip);
+      expect(back).toMatchObject({ state: "departed", threadId });
+
+      // The laptop's own thread is live again, and its next run starts from the box's work.
+      const here = yield* until(
+        a.orchestrator,
+        threadId,
+        (projection) =>
+          projection.thread.handoff === undefined &&
+          projection.runs.length === 2 &&
+          projection.runs.every((run) => run.status === "completed"),
+      );
+      expect(here.thread.worktreePath).toBe(laptopRepo);
+      const [, returned, ...more] = yield* Ref.get(trip.laptopTurns);
+      expect(more).toEqual([]);
+      expect(returned?.threadId).toBe(threadId);
+      expect(returned?.text).toContain("BOX_FOLLOWUP");
+      // The box's opening is not part of what was written there; the prompt closes the message.
+      expect(returned?.text.split(ThreadImportService.DEFAULT_CONTINUATION).length).toBe(2);
+      expect(returned?.text.endsWith(ThreadImportService.DEFAULT_CONTINUATION)).toBe(true);
+      expect(returned?.text).not.toContain("LAPTOP_QUESTION");
+      expect(
+        (yield* a.orchestrator.getShellSnapshot()).threads.filter((shell) =>
+          shell.title.includes("Flaky"),
+        ),
+      ).toMatchObject([{ id: threadId }]);
+
+      // The same checkout, on the same commit, with the box's changes still uncommitted.
+      expect((yield* git(laptopRepo, ["rev-parse", "HEAD"])).trim()).toBe(trip.tip);
+      expect((yield* git(laptopRepo, ["symbolic-ref", "--short", "HEAD"])).trim()).toBe(
+        "fix/login",
+      );
+      expect(yield* fileSystem.readFileString(path.join(laptopRepo, "app.ts"))).toBe(
+        "export const version = 4;\n",
+      );
+      expect(yield* fileSystem.readFileString(path.join(laptopRepo, "logout.ts"))).toBe(
+        "export const logout = 1;\n",
+      );
+      expect(
+        (yield* git(laptopRepo, ["status", "--porcelain", "--untracked-files=all"]))
+          .split("\n")
+          .filter((line) => line !== "")
+          .toSorted(),
+      ).toEqual([" M app.ts", "?? logout.ts"]);
+
+      // The box's copy only reads now, pointing back at the laptop's thread.
+      expect(
+        (yield* b.orchestrator.getThreadProjection(trip.boxThreadId)).thread.handoff,
+      ).toMatchObject({
+        state: "departed",
+        threadId,
+      });
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a thread moved back to a checkout changed since it left lands on a fresh branch", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const trip = yield* makeRoundTrip;
+      const { a, b, laptopRepo } = trip;
+      // Someone kept working in the laptop's checkout while the thread was away.
+      yield* fileSystem.writeFileString(
+        path.join(laptopRepo, "app.ts"),
+        "export const version = 9;\n",
+      );
+
+      const back = yield* moveBack(trip);
+      if (back.state !== "departed") return yield* Effect.die("not departed");
+      expect(back.threadId).not.toBe(threadId);
+      const returning = (yield* b.orchestrator.getThreadProjection(trip.boxThreadId)).thread
+        .handoff;
+      const freshBranch = `fix/login-${returning?.handoffId.slice(0, 8)}`;
+
+      const landed = yield* a.orchestrator.getThreadProjection(back.threadId);
+      expect(landed.thread.branch).toBe(freshBranch);
+      expect(landed.thread.worktreePath).not.toBe(laptopRepo);
+      const reason = landed.messages.find((message) =>
+        message.text.includes("changed after this thread left"),
+      );
+      expect(reason?.text).toContain(laptopRepo);
+      expect(reason?.text).toContain(freshBranch);
+      expect(
+        yield* fileSystem.readFileString(path.join(landed.thread.worktreePath!, "app.ts")),
+      ).toBe("export const version = 4;\n");
+
+      // The original stays departed, and the laptop's checkout keeps its own edit.
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toMatchObject({
+        state: "departed",
+        threadId: trip.boxThreadId,
+      });
+      expect(yield* fileSystem.readFileString(path.join(laptopRepo, "app.ts"))).toBe(
+        "export const version = 9;\n",
+      );
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

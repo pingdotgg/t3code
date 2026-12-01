@@ -30,13 +30,16 @@ import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as NodeOS from "node:os";
-import * as NodePath from "node:path";
 
 import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import {
+  DEFAULT_CONTINUATION,
+  DEFAULT_CONVERSATION_CONTINUATION,
+} from "../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
@@ -47,15 +50,11 @@ import * as PeerLinks from "../PeerLinks.ts";
 import { liveDispatchRunIn } from "./checkoutInUse.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 
-/** What the thread there starts with, unless the move names its own. */
-const DEFAULT_CONTINUATION =
-  "This thread was just moved here from another machine, with its conversation and its uncommitted work. Continue where it left off.";
-
 type HandoffState = OrchestrationV2ThreadHandoff["state"];
 
 /** Where dispatch keeps its open initiatives; tests point it at a temp directory. */
 export const InitiativesDir = Context.Reference<string>("t3/peer/handoff/InitiativesDir", {
-  defaultValue: () => NodePath.join(NodeOS.homedir(), ".claude", "initiatives"),
+  defaultValue: () => `${NodeOS.homedir()}/.claude/initiatives`,
 });
 
 const holdsCheckout = (run: { readonly status: string }) =>
@@ -377,6 +376,22 @@ const make = Effect.gen(function* () {
     return prepared.attachmentId;
   });
 
+  const checkoutOf = (thread: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">) =>
+    projects.getById(thread.projectId).pipe(
+      Effect.map(Option.getOrUndefined),
+      Effect.orElseSucceed(() => undefined),
+      Effect.map((project) => thread.worktreePath ?? project?.workspaceRoot),
+    );
+
+  /** A move that will not happen keeps no snapshot for a return. */
+  const forgetDeparture = Effect.fn("ThreadHandoff.forgetDeparture")(function* (
+    thread: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">,
+    handoffId: string,
+  ) {
+    const cwd = yield* checkoutOf(thread);
+    if (cwd !== undefined) yield* git.forgetDeparture({ cwd, handoffId });
+  });
+
   /** The move itself, from `departing`: package, send, import, then mark departed. */
   const recovering = new Map<ThreadId, string>();
   const departOnce = Effect.fn("ThreadHandoff.depart")(function* (
@@ -397,11 +412,7 @@ const make = Effect.gen(function* () {
         thread.projectId,
         handoff.projectId,
       );
-      const project = yield* projects.getById(thread.projectId).pipe(
-        Effect.map(Option.getOrUndefined),
-        Effect.orElseSucceed(() => undefined),
-      );
-      const cwd = thread.worktreePath ?? project?.workspaceRoot;
+      const cwd = yield* checkoutOf(thread);
       const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }).pipe(
         Effect.mapError(
           () =>
@@ -443,9 +454,7 @@ const make = Effect.gen(function* () {
           messages: yield* conversation(threadId),
           continuationPrompt:
             handoff.continuationPrompt ??
-            (packed === undefined
-              ? "This thread was moved here with its conversation. Continue where it left off."
-              : DEFAULT_CONTINUATION),
+            (packed === undefined ? DEFAULT_CONVERSATION_CONTINUATION : DEFAULT_CONTINUATION),
           ...(packed === undefined || attachmentId === undefined
             ? {}
             : {
@@ -491,6 +500,7 @@ const make = Effect.gen(function* () {
         "failed",
       );
       stopRecovering();
+      yield* forgetDeparture(thread, handoff.handoffId);
       return yield* result.failure;
     }
     const departed: OrchestrationV2ThreadHandoff = {
@@ -978,6 +988,7 @@ const make = Effect.gen(function* () {
             { ...failed, state: "failed", lastError: blocked },
             "failed",
           );
+          yield* forgetDeparture(records.thread, handoff.handoffId);
           return;
         }
         const { acceptedAt: _accepted, ...moving } = handoff;
