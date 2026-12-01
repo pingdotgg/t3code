@@ -5015,6 +5015,134 @@ describe("WakeupRunner", () => {
     },
   );
 
+  it.effect.each(["a person's wake", "an outside wake"] as const)(
+    "%s after a throwaway outside wake, once the parent is cold, costs no more than today",
+    (late) => {
+      const fixture = outsideFixture();
+      const road = (fork: boolean) => {
+        let sessions: KinSessionContext["Service"];
+        let broken = false;
+        return Effect.gen(function* () {
+          const sql = yield* seedCarry;
+          fixture.use(sql);
+          sessions = yield* KinSessionContext;
+          yield* wake("tidewater-first");
+          yield* wake("tidewater-work");
+          const [first, work] = yield* carryRows;
+          // A small conversation: 3,000 tokens past the session's first request.
+          yield* sql`UPDATE kin_wakeups SET cache_measurement = '{"read":30000,"written":3000}'
+            WHERE wakeup_id = ${first!.wakeupId}`;
+          yield* sql`UPDATE kin_wakeups SET context_tokens = 36000 WHERE wakeup_id = ${work!.wakeupId}`;
+          yield* sql`UPDATE kin_wakeups SET carry_json = json_set(carry_json, '$.missed', json('false'))
+            WHERE kind = 'turn'`;
+          // Warm: the outside wake would copy, but its preparation breaks once.
+          yield* TestClock.adjust("50 minutes");
+          broken = true;
+          yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside-one"));
+          yield* Fiber.await(yield* run());
+          broken = false;
+          const outside = (yield* carryRows).at(-1)!;
+          yield* sql`UPDATE kin_wakeups SET carry_json = json_set(carry_json, '$.missed', json('false'))
+            WHERE kind = 'turn'`;
+          // Past the hour since the parent's last request; the throwaway never read that session.
+          yield* TestClock.adjust("12 minutes");
+          if (late === "a person's wake") yield* wake("tidewater-later");
+          else {
+            yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside-later"));
+            yield* Fiber.join(yield* run());
+          }
+          const later = (yield* carryRows).at(-1)!;
+          return {
+            outside: {
+              throwaway: outside.threadId.startsWith(forkPrefix),
+              sent: outside.sent,
+              reason: outside.reason,
+            },
+            later: { sent: later.sent, reason: later.reason, gapMs: later.gapMs },
+          };
+        }).pipe(
+          Effect.provide(
+            carryHarness(
+              {
+                prepare: fixture.prepare,
+                settings: { kinSessionFork: fork },
+                toolOutputs: [{ tool: "memory_search", output: "Invented record key W-6" }],
+                beforeTurn: ({ threadId }) => readCarryHook(threadId, sessions).pipe(Effect.asVoid),
+              },
+              undefined,
+              undefined,
+              Layer.succeed(KinSessionFileProbe, {
+                present: () =>
+                  broken ? Effect.die("fixture preparation broke") : Effect.succeed(true),
+              }),
+            ),
+          ),
+          provideDeterministicTestRuntime,
+        );
+      };
+      return Effect.gen(function* () {
+        const today = yield* road(false);
+        const forked = yield* road(true);
+        const all = JSON.stringify({ today, forked });
+        assert.isFalse(today.outside.throwaway, all);
+        assert.include(
+          forked.outside,
+          { throwaway: true, sent: "fresh", reason: "fork_prepare" },
+          all,
+        );
+        // Today the outside read reset the chat, so the late wake sends the fresh briefing. Carrying
+        // or copying the cold parent re-writes its old briefing and conversation instead.
+        assert.strictEqual(forked.later.sent, today.later.sent, all);
+      });
+    },
+  );
+
+  it.effect("a cold parent's fresh start after a copy carries no outside marks or summary", () => {
+    const fixture = outsideFixture();
+    let sessions: KinSessionContext["Service"];
+    return Effect.gen(function* () {
+      const sql = yield* seedCarry;
+      fixture.use(sql);
+      sessions = yield* KinSessionContext;
+      yield* wake("tidewater-first");
+      yield* wake("tidewater-work");
+      const [first, work] = yield* carryRows;
+      yield* sql`UPDATE kin_wakeups SET cache_measurement = '{"read":30000,"written":3000}'
+          WHERE wakeup_id = ${first!.wakeupId}`;
+      yield* sql`UPDATE kin_wakeups SET context_tokens = 36000 WHERE wakeup_id = ${work!.wakeupId}`;
+      yield* sql`UPDATE kin_wakeups SET carry_json = json_set(carry_json, '$.missed', json('false'))
+          WHERE kind = 'turn'`;
+      yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside-one"));
+      yield* Fiber.join(yield* run());
+      const copy = (yield* carryRows).at(-1)!;
+      assert.include(copy, { sent: "fork" });
+      yield* sql`UPDATE kin_wakeups SET carry_json = json_set(carry_json, '$.missed', json('false'))
+          WHERE kind = 'turn'`;
+      yield* TestClock.adjust("2 hours");
+      yield* wake("tidewater-later");
+      const later = (yield* carryRows).at(-1)!;
+      assert.include(later, { sent: "fresh", reason: "copied_cold", threadId: work!.threadId });
+      assert.isFalse(yield* outsideRead({ orgId, wakeupId: later.wakeupId }));
+      assert.notOk(yield* outsideStamp({ orgId, wakeupId: later.wakeupId }));
+      const sent = carriedSend(yield* carryProjection).text ?? "";
+      assert.notInclude(sent, "SENTINEL-JUNIPER-7731");
+      // A clean turn after it carries as usual.
+      yield* sql`UPDATE kin_wakeups SET carry_json = json_set(carry_json, '$.missed', json('false'))
+          WHERE kind = 'turn'`;
+      yield* wake("tidewater-again");
+      assert.include((yield* carryRows).at(-1)!, { sent: "carried" });
+    }).pipe(
+      Effect.provide(
+        carryHarness({
+          prepare: fixture.prepare,
+          toolOutputs: [{ tool: "memory_search", output: "Invented record key W-6" }],
+          beforeTurn: ({ threadId }) => readCarryHook(threadId, sessions).pipe(Effect.asVoid),
+        }),
+      ),
+      provideDeterministicTestRuntime,
+    );
+  });
+
   it.effect("with the host's own defaults, an outside wake takes today's road", () => {
     const fixture = outsideFixture();
     return Effect.gen(function* () {

@@ -397,20 +397,25 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
   const conversationTokens =
     last?.contextTokens == null || base == null ? null : Math.max(0, last.contextTokens - base);
   const gapMs = last?.lastRequest == null ? null : input.wallNow - last.lastRequest;
-  // A copy's request reads this session's prefix, so it stays warm from the later of the two.
+  // Any outside wake on a disposable thread since this session's last turn would have marked it
+  // today. Only a real copy that sent its request read this session's prefix and kept it warm.
   const [copied] =
     previous === undefined || chat === null
       ? []
-      : yield* sql<{ last: number | null }>`
-        SELECT MAX(COALESCE(f.last_request_at, f.started_at)) AS last FROM kin_wakeups f
+      : yield* sql<{ any: number; read: number | null }>`
+        SELECT COUNT(*) AS any,
+          MAX(CASE WHEN json_extract(f.carry_json, '$.sent') = 'fork'
+            THEN f.last_request_at END) AS read
+        FROM kin_wakeups f
         JOIN kin_agent_threads ft ON ft.org_id = f.org_id AND ft.thread_id = f.thread_id
         WHERE f.org_id = ${orgId} AND f.agent_id = ${agentId} AND f.kind = 'turn'
           AND f.wakeup_id <> ${wakeupId} AND ft.chat_id = ${chat}
           AND substr(f.thread_id, 1, ${OWNER_FORK_THREAD_PREFIX.length}) = ${OWNER_FORK_THREAD_PREFIX}
           AND f.started_at > ${previous.startedAt}`;
+  const warmSince = Math.max(copied?.read ?? -Infinity, last?.lastRequest ?? -Infinity);
   const copiedCold =
-    copied?.last != null &&
-    !warmSession(input.wallNow - Math.max(copied.last, last?.lastRequest ?? copied.last));
+    (copied?.any ?? 0) > 0 &&
+    (!Number.isFinite(warmSince) || !warmSession(input.wallNow - warmSince));
   const companyGapMs =
     prior?.ageClock !== 2 || last?.lastRequestKin == null ? null : input.now - last.lastRequestKin;
   const ownerThread =
