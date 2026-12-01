@@ -391,16 +391,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   ) {
     const activeRoute = lease.activeRoute;
     if (activeRoute === undefined) return;
-    let handled: string | undefined;
+    let handled: ReadonlyArray<ReportedEndpoint> | undefined;
     let pendingRetry: { cancel: Deferred.Deferred<void>; fiber: Fiber.Fiber<void> } | undefined;
-    const save = Effect.fnUntraced(function* (
-      reported: ReadonlyArray<ReportedEndpoint>,
-      fingerprint: string,
-    ) {
+    const save = Effect.fnUntraced(function* (reported: ReadonlyArray<ReportedEndpoint>) {
       const updated = yield* learn({ activeRoute, reported }).pipe(
         Effect.orElseSucceed(() => undefined),
       );
-      handled = updated === undefined ? undefined : fingerprint;
+      handled = updated === undefined ? undefined : reported;
       if (updated === undefined) return false;
       if (Option.isSome(updated)) {
         yield* Ref.set(currentEntry, updated.value);
@@ -412,25 +409,25 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Stream.filter((event) => event.type === "snapshot"),
       Stream.map((event) => event.config.directEndpoints),
       Stream.filter((reported) => reported !== undefined),
-      Stream.changesWith(reportedEndpointsEqual),
+      // Every report reaches the handler: a repeat must cancel a pending retry save,
+      // so endpoint equality is checked inside instead of with Stream.changesWith.
       Stream.runForEach((reported) =>
         Effect.gen(function* () {
-          const fingerprint = JSON.stringify(reported);
           if (pendingRetry !== undefined) {
             // Cancel the delay, or let an in-flight save finish before applying the newer report.
             yield* Deferred.succeed(pendingRetry.cancel, undefined);
             yield* Fiber.join(pendingRetry.fiber);
             pendingRetry = undefined;
           }
-          if (fingerprint === handled) return;
-          if (yield* save(reported, fingerprint)) return;
+          if (handled !== undefined && reportedEndpointsEqual(handled, reported)) return;
+          if (yield* save(reported)) return;
           const cancel = yield* Deferred.make<void>();
           const fiber = yield* Effect.gen(function* () {
             let delay = LEARNED_ROUTE_SAVE_RETRY_DELAY_MS;
             while (true) {
               const canceled = yield* Deferred.await(cancel).pipe(Effect.timeoutOption(delay));
               if (Option.isSome(canceled)) return;
-              if (yield* save(reported, fingerprint)) return;
+              if (yield* save(reported)) return;
               delay = Math.min(delay * 2, RETRY_MAX_DELAY_MS);
             }
           }).pipe(Effect.forkChild);
