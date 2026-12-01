@@ -3870,7 +3870,16 @@ it.effect(
           answer(Clients.history([person], { orgId, key: "C-1" })),
           answer(Clients.projects([person], { orgId, party: "C-1" })),
           ...["quotes", "invoices", "receipts"].map((list) =>
-            answer(OwnerWork.list([person], { orgId, list, party: "C-1", totalsBy: "none" })),
+            answer(
+              OwnerWork.list([person], {
+                orgId,
+                list,
+                party: "C-1",
+                totalsBy: "none",
+                stateCounts: true,
+                partyTotals: true,
+              }),
+            ),
           ),
           answer(OwnerMoney.money([person], { orgId, upcomingRows: false, party: "C-1" })),
           answer(OwnerDocs.list([person], { orgId, party: "C-1" })),
@@ -3889,8 +3898,30 @@ it.effect(
         ...keys,
       ]);
       // Money off: none of it, whichever of its projects they lead, Clients on or off.
-      for (const id of ["onLead", "offLead", "mate"])
+      for (const id of ["onLead", "offLead", "mate"]) {
         assert.deepStrictEqual(money(yield* pageReads(who(id))), [], id);
+        // Nor a count per tab or a client's owed line: a teammate without Money gets nothing.
+        const page = yield* OwnerWork.list([who(id)], {
+          orgId,
+          list: "invoices",
+          party: "C-1",
+          stateCounts: true,
+          partyTotals: true,
+        });
+        assert.deepStrictEqual(
+          [page.stateCounts, page.parties, page.total],
+          [undefined, undefined, 0],
+        );
+      }
+      // With Money on, a teammate counts the tabs over what they see, and gets no client lines.
+      const both = yield* OwnerWork.list([who("both")], {
+        orgId,
+        list: "invoices",
+        party: "C-1",
+        stateCounts: true,
+        partyTotals: true,
+      });
+      assert.deepStrictEqual([both.stateCounts?.all, both.parties], [both.total, undefined]);
       // The name-only page still carries the client and the project its lead sees.
       const named = yield* Clients.party([who("offLead")], { orgId, key: "C-1" });
       assert.deepStrictEqual(
@@ -3943,6 +3974,19 @@ it.effect(
         list: "invoices",
         party: "C-1",
         totalsBy: "none",
+        stateCounts: true,
+        partyTotals: true,
+      });
+      // Each tab's count is what that tab lists; the client's owed is Money's own line for it.
+      assert.deepStrictEqual(invoices.stateCounts, {
+        all: 4,
+        states: [
+          { state: "open", count: 1 },
+          { state: "waiting", count: 2 },
+          { state: "done", count: 0 },
+          { state: "dropped", count: 1 },
+        ],
+        late: invoices.records.filter((row) => row.late).length,
       });
       assert.sameMembers(
         invoices.records.map((row) => row.state),
@@ -3987,6 +4031,13 @@ it.effect(
       assert.strictEqual(header?.invoices, owing.length);
       assert.lengthOf(header?.owed ?? [], 2);
       assert.sameDeepMembers([...header!.owed], sum(owing.map((row) => row.balance)));
+      // The list's own client line says what Money's line for the client says.
+      assert.deepInclude(invoices.parties?.[0], {
+        party: { key: "C-1", title: "Invented Acme" },
+        count: 3,
+      });
+      assert.sameDeepMembers([...invoices.parties![0]!.owed], [...header!.owed]);
+      assert.sameDeepMembers([...invoices.parties![0]!.overdue], [...header!.overdue]);
       assert.sameDeepMembers(
         [...header!.overdue],
         sum(owing.filter((row) => row.late).map((row) => row.balance)),

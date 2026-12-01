@@ -8324,6 +8324,21 @@ describe("money answers", () => {
           ["Invented open", "HDFC Bank ••4821", "unexplained"],
         ],
       );
+      // The bank list says the same of every row it pages, by what each was matched to.
+      const bank = { orgId, list: "bank_transactions", matches: true as const };
+      assert.sameDeepMembers(
+        [...((yield* OwnerWork.list(people, bank)).matched ?? [])],
+        [
+          { key: credit.key, to: [{ key: paidByLink.key, title: "Invented linked" }] },
+          { key: confirmed.key, to: [{ key: paidByStatement.key, title: "Invented statement" }] },
+        ],
+      );
+      // It names other lists' entries: a teammate is told none of it.
+      yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at)
+        VALUES ('zoya', ${orgId}, 'zoya', 'Zoya Rao', ${at})`;
+      const zoya = [{ _tag: "person" as const, orgId, personId: KinPersonId.make("zoya") }];
+      const seen = yield* Effect.result(OwnerWork.list(zoya, bank));
+      assert.isUndefined(seen._tag === "Success" ? seen.success.matched : undefined);
     }).pipe(Effect.provide(layer)),
   );
 

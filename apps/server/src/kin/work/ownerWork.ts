@@ -61,6 +61,8 @@ import * as Looks from "./looks.ts";
 import { milestoneLinks, principalText } from "./projectSpine.ts";
 import { keyNamedFor, personSeesRecord, sheetExtras } from "./recordComments.ts";
 import { movePage, nudge as nudgeHolder } from "./workMoves.ts";
+import { bankMatches } from "./bankMatches.ts";
+import { findBankList } from "./statements/bankList.ts";
 import { checkedFrom, dealFor, dealLink, theirsHolder } from "./promises.ts";
 import { isBuiltIn, listDef, listEntryFor, unknownList } from "./registers.ts";
 import { type AssignNotice, movedNotices, tellOnTasks, toldWhenBack } from "./assignNotices.ts";
@@ -634,6 +636,24 @@ const listAs = Effect.fn("KinWork.listAs")(function* (
           input.totalsBy === "none" ? undefined : input.totalsBy,
           true,
         );
+  const firstPage = !nothing && input.cursor === undefined && !byMove;
+  const stateCounts =
+    firstPage && input.stateCounts === true && input.list !== undefined
+      ? yield* tabCounts(input.orgId, input.list, { ...filter, ...internal })
+      : undefined;
+  // Per client and bank matches name entries of other lists: the owner level's, as Money is.
+  const parties =
+    firstPage &&
+    input.partyTotals === true &&
+    input.list !== undefined &&
+    !isBuiltIn(input.list) &&
+    !viewer.teammate
+      ? yield* partyTotalsOf(input.orgId, input.list, filter)
+      : undefined;
+  const matched =
+    !nothing && input.matches === true && !viewer.teammate && page.rows.length > 0
+      ? yield* matchesOf(input.orgId, input.list, page.rows)
+      : undefined;
   const next = cursor.offset + page.rows.length;
   const answer = {
     records: yield* shownRecords(viewer, input.orgId, page.rows, at),
@@ -644,8 +664,97 @@ const listAs = Effect.fn("KinWork.listAs")(function* (
     ...(totals === undefined || totals.withheld === true ? {} : { totals: listTotals(totals) }),
     ...("moves" in page && page.moves !== undefined ? { moves: page.moves } : {}),
     ...("counts" in page && page.counts !== undefined ? { counts: page.counts } : {}),
+    ...(stateCounts === undefined ? {} : { stateCounts }),
+    ...(parties === undefined ? {} : { parties }),
+    ...(matched === undefined ? {} : { matched }),
   };
   return input.acceptCompactRows === true ? kinCompactWorkList(answer) : answer;
+});
+
+/** Each tab's count: the filter as it is but for its state and late, as the tab would ask. */
+const tabCounts = Effect.fn("KinWork.tabCounts")(function* (
+  orgId: KinOrgId,
+  list: string,
+  filter: QueryInput,
+) {
+  const records = yield* KinRecords;
+  const def = yield* listDef(orgId, list).pipe(workFailure);
+  const { states: _states, open: _open, late: _late, ...rest } = filter;
+  const count = (narrow: Pick<QueryInput, "states" | "late">) =>
+    records
+      .query(orgId, { ...rest, ...narrow, offset: 0, limit: 1 })
+      .pipe(Effect.map((page) => page.total));
+  return {
+    all: yield* count({}),
+    states: yield* Effect.forEach(def?.states ?? [], (state) =>
+      count({ states: [state] }).pipe(Effect.map((n) => ({ state, count: n }))),
+    ),
+    late: yield* count({ late: true }),
+  };
+});
+
+/** Per client: how many entries, what is owed, and of that what is overdue as Money counts it. */
+const partyTotalsOf = Effect.fn("KinWork.partyTotals")(function* (
+  orgId: KinOrgId,
+  list: string,
+  filter: QueryInput,
+) {
+  const records = yield* KinRecords;
+  const owed = yield* records.totals(orgId, filter, "party", true);
+  if (owed.withheld === true) return undefined;
+  // An invoice falls due by its terms too, as Overdue counts it, only among kept entries.
+  const late = yield* records.totals(
+    orgId,
+    { ...filter, late: true, ...(list === "invoices" ? { kept: true } : {}) },
+    "party",
+  );
+  const overdue = new Map((late.groups ?? []).map((group) => [group.group, group.owed ?? []]));
+  const ids = (owed.groups ?? []).flatMap((group) => (group.group === null ? [] : [group.group]));
+  const sql = yield* SqlClient.SqlClient;
+  const named =
+    ids.length === 0
+      ? []
+      : yield* sql<{ id: string; key: string; title: string }>`SELECT record_id AS id, key, title
+          FROM kin_records WHERE org_id = ${orgId} AND record_id IN ${sql.in(ids)}
+          ORDER BY record_id`.pipe(workFailure);
+  const refs = new Map(named.map((one) => [one.id, { key: one.key, title: one.title }]));
+  return (owed.groups ?? []).flatMap((group) => {
+    const party = group.group === null ? null : refs.get(group.group);
+    if (party === undefined) return [];
+    return [
+      {
+        party,
+        count: group.count,
+        owed: group.owed ?? [],
+        overdue: overdue.get(group.group) ?? [],
+      },
+    ];
+  });
+});
+
+/** For the bank list's rows only: the entries each explained one links. */
+const matchesOf = Effect.fn("KinWork.matches")(function* (
+  orgId: KinOrgId,
+  list: string | undefined,
+  rows: ReadonlyArray<RecordRow>,
+) {
+  const bank = yield* findBankList(orgId).pipe(workFailure);
+  if (bank === undefined || list !== bank.id) return undefined;
+  const found = yield* bankMatches(
+    orgId,
+    rows.filter((row) => row.state === "done").map((row) => row.recordId),
+  ).pipe(workFailure);
+  const keys = new Map(rows.map((row) => [row.recordId, row.key]));
+  const grouped = new Map<string, Array<{ key: string; title: string }>>();
+  for (const one of found) {
+    const to = grouped.get(one.bank) ?? [];
+    to.push({ key: one.key, title: one.title });
+    grouped.set(one.bank, to);
+  }
+  return [...grouped].flatMap(([id, to]) => {
+    const key = keys.get(id);
+    return key === undefined ? [] : [{ key, to }];
+  });
 });
 
 /**

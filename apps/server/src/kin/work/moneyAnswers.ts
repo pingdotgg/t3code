@@ -38,6 +38,7 @@ import {
   periodOf,
   sameAccounts,
 } from "./statements/bankAccounts.ts";
+import { bankMatches } from "./bankMatches.ts";
 import { directionOf, findBankList } from "./statements/bankList.ts";
 import { fieldText, parseFields } from "./lists.ts";
 import type { ListDef } from "./registers.ts";
@@ -786,17 +787,10 @@ export const recentMoney = Effect.fn("KinMoneyAnswers.recent")(function* (
           AND r.amount_minor IS NOT NULL
         ORDER BY at DESC, r.key DESC LIMIT ${RECENT}`;
   if (rows.length > 0) {
-    const ids = rows.map((row) => row.recordId);
-    // What a row was explained by: the entry it links, or the one a statement confirmed it as.
-    const linked = yield* sql<{ bank: string; key: string }>`SELECT x.bank, r.key FROM (
-        SELECT l.record_id AS bank, l.target FROM kin_record_links l
-        WHERE l.org_id = ${orgId} AND l.kind = 'record' AND l.relation = 'relates'
-          AND l.record_id IN ${sql.in(ids)}
-        UNION SELECT e.bank_record_id, e.target_record_id FROM kin_bank_statement_entries e
-        WHERE e.org_id = ${orgId} AND e.target_record_id IS NOT NULL
-          AND e.bank_record_id IN ${sql.in(ids)}) x
-      JOIN kin_records r ON r.org_id = ${orgId} AND r.record_id = x.target AND ${countedEntry(sql)}
-      ORDER BY x.bank, r.key`;
+    const linked = yield* bankMatches(
+      orgId,
+      rows.map((row) => row.recordId),
+    );
     const explanation = (row: (typeof rows)[number]) => {
       if (row.state !== "done" && row.state !== "dropped") return undefined;
       const keys = linked.filter((one) => one.bank === row.recordId).map((one) => one.key);
