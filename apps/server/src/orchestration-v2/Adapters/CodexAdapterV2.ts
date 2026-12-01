@@ -9969,6 +9969,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       "Codex did not confirm stopping the thread's running subagents within 10 seconds; rollback was not applied.",
                     );
                   }
+                  // Codex leaves a turn's unified exec commands running after turn/interrupt.
+                  const runningItems = yield* Ref.get(runningCommandItemsByTurn);
+                  for (const context of runningSubagentTurns) {
+                    const subagentThreadId = yield* getNativeThreadId(context.providerThread);
+                    for (const item of runningItems.get(context.nativeTurnId)?.values() ?? []) {
+                      if (item.processId === undefined) continue;
+                      yield* terminateBackgroundTerminal(subagentThreadId, item.processId);
+                    }
+                  }
                   const completedAt = yield* DateTime.now;
                   for (const context of runningSubagentTurns) {
                     stoppedSubagentTurns.add(context);
@@ -9982,13 +9991,25 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 }
               }).pipe(
                 Effect.ensuring(
-                  Ref.update(interruptingNativeTurns, (current) => {
-                    const updated = new Set(current);
-                    for (const nativeTurnId of markedInterruptingNativeTurns) {
-                      updated.delete(nativeTurnId);
-                    }
-                    return updated;
-                  }),
+                  Effect.all([
+                    Ref.update(interruptingNativeTurns, (current) => {
+                      const updated = new Set(current);
+                      for (const nativeTurnId of markedInterruptingNativeTurns) {
+                        updated.delete(nativeTurnId);
+                      }
+                      return updated;
+                    }),
+                    // finalizeCodexTurn keeps these while the turn is marked interrupting.
+                    Ref.update(runningCommandItemsByTurn, (current) => {
+                      const updated = new Map(current);
+                      for (const context of stoppedSubagentTurns) {
+                        if (markedInterruptingNativeTurns.has(context.nativeTurnId)) {
+                          updated.delete(context.nativeTurnId);
+                        }
+                      }
+                      return updated;
+                    }),
+                  ]),
                 ),
               );
               const { historyMode, loaded } = yield* ensureInitialized.pipe(

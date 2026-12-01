@@ -10159,9 +10159,23 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         { type: "emit_inbound", label: "turn/interrupt/child", frame: { id: 4, result: {} } },
         {
           type: "expect_outbound",
-          label: "thread/read",
+          label: "thread/backgroundTerminals/terminate/child",
           frame: {
             id: 5,
+            method: "thread/backgroundTerminals/terminate",
+            params: { threadId: INTERRUPT_CHILD_NATIVE_THREAD, processId: "57682" },
+          },
+        },
+        {
+          type: "emit_inbound",
+          label: "thread/backgroundTerminals/terminate/child",
+          frame: { id: 5, result: { terminated: true } },
+        },
+        {
+          type: "expect_outbound",
+          label: "thread/read",
+          frame: {
+            id: 6,
             method: "thread/read",
             params: { threadId: INTERRUPT_NATIVE_THREAD, includeTurns: false },
           },
@@ -10170,7 +10184,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           type: "emit_inbound",
           label: "thread/read",
           frame: {
-            id: 5,
+            id: 6,
             result: {
               thread: {
                 id: INTERRUPT_NATIVE_THREAD,
@@ -10184,7 +10198,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           type: "expect_outbound",
           label: "thread/turns/list",
           frame: {
-            id: 6,
+            id: 7,
             method: "thread/turns/list",
             params: {
               threadId: INTERRUPT_NATIVE_THREAD,
@@ -10199,7 +10213,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           type: "emit_inbound",
           label: "thread/turns/list",
           frame: {
-            id: 6,
+            id: 7,
             result: {
               data: [{ id: INTERRUPT_NATIVE_TURN, items: [], status: "completed", error: null }],
               nextCursor: null,
@@ -10210,7 +10224,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           type: "expect_outbound",
           label: "thread/revert",
           frame: {
-            id: 7,
+            id: 8,
             method: "thread/revert",
             params: { threadId: INTERRUPT_NATIVE_THREAD, beforeTurnId: INTERRUPT_NATIVE_TURN },
           },
@@ -10219,7 +10233,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           type: "emit_inbound",
           label: "thread/revert",
           frame: {
-            id: 7,
+            id: 8,
             result: codexReplayThreadResult({
               nativeThreadId: INTERRUPT_NATIVE_THREAD,
               forkedFromId: null,
