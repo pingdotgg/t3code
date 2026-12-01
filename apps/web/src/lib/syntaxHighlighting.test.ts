@@ -40,6 +40,18 @@ describe("dialect file types", () => {
   });
 });
 
+describe("upper-case file extensions", () => {
+  it.each([
+    ["docs/MAIN.PY", "python"],
+    ["config/DATA.JSON", "json"],
+    ["src/APP.TSX", "tsx"],
+    ["src/INDEX.HTML", "html"],
+    ["src/foo.D.TS", "typescript"],
+  ])("%s highlights as %s", (path, language) => {
+    expect(getFiletypeFromFileName(path)).toBe(language);
+  });
+});
+
 const SAMPLES = [
   {
     name: "assembly",
