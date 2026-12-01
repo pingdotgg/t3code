@@ -13231,7 +13231,6 @@
   "fe58cbefbe807434": "このプロンプトを一時保存する前に、失敗したファイルのアップロードを再試行するか削除してください",
   "987dc6b9898eff50": "ワークフローの実行",
   "cc33fdbe7deb587e": "先に実行を選択してください",
-  "d71301bec8fe8f75": "{provider} のリセットは {expires} 後に期限切れ",
-  "399a3eaec63dc6ab": "リセットクレジット",
-  "ca15b48a9327a7d0": "{name} の{credit}は {expires} 後に期限切れになります。失効する前に使用状況から使ってください。"
+  "31155f66067af910": "{count, plural, other {保存済みリセット {count} 件}} · {provider} のリセットは {expires} 後に期限切れ",
+  "0b44082b42912eee": "{count, plural, other {保存済みリセット {count} 件}}"
 }

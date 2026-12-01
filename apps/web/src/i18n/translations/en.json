@@ -13303,7 +13303,6 @@
   "fe58cbefbe807434": "Retry or remove failed file uploads before stashing this prompt",
   "987dc6b9898eff50": "Workflow run",
   "cc33fdbe7deb587e": "Select a run first",
-  "d71301bec8fe8f75": "{provider} reset expires in {expires}",
-  "399a3eaec63dc6ab": "Reset credit",
-  "ca15b48a9327a7d0": "{credit} on {name} expires in {expires}. Use it from Usage before it is lost."
+  "31155f66067af910": "{count, plural, one {{count} reset banked} other {{count} resets banked}} · {provider} reset expires in {expires}",
+  "0b44082b42912eee": "{count, plural, one {{count} reset banked} other {{count} resets banked}}"
 }

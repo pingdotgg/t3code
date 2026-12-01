@@ -13228,7 +13228,6 @@
   "fe58cbefbe807434": "이 프롬프트를 임시 저장하기 전에 실패한 파일 업로드를 다시 시도하거나 제거하세요",
   "987dc6b9898eff50": "워크플로 실행",
   "cc33fdbe7deb587e": "먼저 실행을 선택하세요",
-  "d71301bec8fe8f75": "{provider} 초기화가 {expires} 후 만료됨",
-  "399a3eaec63dc6ab": "초기화 크레딧",
-  "ca15b48a9327a7d0": "{name}의 {credit}이(가) {expires} 후 만료됩니다. 사라지기 전에 사용량에서 사용하세요."
+  "31155f66067af910": "{count, plural, other {보관된 초기화 {count}개}} · {provider} 초기화가 {expires} 후 만료됨",
+  "0b44082b42912eee": "{count, plural, other {보관된 초기화 {count}개}}"
 }

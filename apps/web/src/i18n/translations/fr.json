@@ -13295,7 +13295,6 @@
   "fe58cbefbe807434": "Réessayez ou supprimez les téléversements de fichiers échoués avant de mettre ce prompt de côté",
   "987dc6b9898eff50": "Exécution du workflow",
   "cc33fdbe7deb587e": "Sélectionnez d’abord une exécution",
-  "d71301bec8fe8f75": "La réinitialisation {provider} expire dans {expires}",
-  "399a3eaec63dc6ab": "Crédit de réinitialisation",
-  "ca15b48a9327a7d0": "{credit} sur {name} expire dans {expires}. Utilisez-le depuis Utilisation avant de le perdre."
+  "31155f66067af910": "{count, plural, one {{count} réinitialisation en réserve} other {{count} réinitialisations en réserve}} · La réinitialisation {provider} expire dans {expires}",
+  "0b44082b42912eee": "{count, plural, one {{count} réinitialisation en réserve} other {{count} réinitialisations en réserve}}"
 }

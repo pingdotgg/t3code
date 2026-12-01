@@ -23,7 +23,7 @@ import {
   collectLimitPools,
   elapsedShare,
   exhaustedUsageWindow,
-  expiringResetCredit,
+  bankedResets,
   paceOf,
   paceRemainingPercent,
   usesChatGptSharing,
@@ -2084,7 +2084,7 @@ describe("ChatGPT sharing presentation", () => {
   });
 });
 
-describe("expiringResetCredit", () => {
+describe("bankedResets", () => {
   const hour = 60 * 60_000;
   const at = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(now + ms));
   const account = (
@@ -2102,44 +2102,47 @@ describe("expiringResetCredit", () => {
     redeem: null,
     limits: { checkedAt: at(0), windows: [], resetCredits },
   });
+  const option = (creditId: string, availableCount: number, expiresAt?: string) => ({
+    creditId,
+    label: `${creditId} reset`,
+    description: "Clears a window.",
+    availableCount,
+    ...(expiresAt ? { expiresAt } : {}),
+  });
 
-  it("picks the soonest banked reset inside the window across accounts and credit kinds", () => {
-    const result = expiringResetCredit(
+  it("counts unexpired resets across accounts and kinds and finds the soonest expiry", () => {
+    const result = bankedResets(
       [
-        account("later", { availableCount: 1, nextExpiresAt: at(48 * hour) }),
+        account("later", { availableCount: 2, nextExpiresAt: at(100 * hour) }),
         account("kinds", {
-          availableCount: 2,
-          options: [
-            {
-              creditId: "weekly",
-              label: "Weekly reset",
-              description: "Clears the weekly window.",
-              availableCount: 1,
-              expiresAt: at(30 * hour),
-            },
-            {
-              creditId: "fable",
-              label: "Fable reset",
-              description: "Clears the Fable window.",
-              availableCount: 1,
-              expiresAt: at(10 * hour),
-            },
-          ],
+          availableCount: 3,
+          options: [option("Weekly", 1, at(30 * hour)), option("Fable", 1, at(10 * hour))],
         }),
+        account("used", { availableCount: 0, nextExpiresAt: at(hour) }),
+        account("lapsed", { availableCount: 1, nextExpiresAt: at(-hour) }),
+        account("undated", { availableCount: 1 }),
       ],
       now,
     );
     expect(
-      result && { key: result.account.key, label: result.label, at: result.expiresAt },
-    ).toEqual({ key: "kinds", label: "Fable reset", at: now + 10 * hour });
+      result && {
+        count: result.count,
+        key: result.soonest?.account.key,
+        label: result.soonest?.label,
+        at: result.soonest?.expiresAt,
+      },
+    ).toEqual({ count: 5, key: "kinds", label: "Fable reset", at: now + 10 * hour });
   });
 
-  it.each([
-    ["no credit left", { availableCount: 0, nextExpiresAt: at(hour) }],
-    ["already expired", { availableCount: 1, nextExpiresAt: at(-hour) }],
-    ["more than three days away", { availableCount: 1, nextExpiresAt: at(73 * hour) }],
-    ["no expiry", { availableCount: 1 }],
-  ])("ignores a reset with %s", (_, credits) => {
-    expect(expiringResetCredit([account("a", credits)], now)).toBeNull();
+  it("is null when nothing is left to spend", () => {
+    expect(
+      bankedResets(
+        [
+          account("used", { availableCount: 0, nextExpiresAt: at(hour) }),
+          account("lapsed", { availableCount: 1, nextExpiresAt: at(-hour) }),
+        ],
+        now,
+      ),
+    ).toBeNull();
   });
 });

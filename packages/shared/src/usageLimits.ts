@@ -815,48 +815,47 @@ export interface ResetCreditChoice {
   readonly input: ProviderConsumeResetCreditInput;
 }
 
-const RESET_CREDIT_EXPIRY_WARNING_MS = 3 * 24 * 60 * MINUTE;
+/** A banked reset closer than this to expiring is flagged, so it can be spent before it is lost. */
+export const RESET_CREDIT_EXPIRY_WARNING_MS = 3 * 24 * 60 * MINUTE;
 
-export interface ExpiringResetCredit {
-  readonly account: LimitAccount;
-  /** The credit kind's own name when the account banks several kinds, such as a Fable-only reset. */
-  readonly label: string | null;
-  readonly availableCount: number;
-  readonly expiresAt: number;
+export interface BankedResets {
+  readonly count: number;
+  /** The reset that expires soonest; null when no banked reset reports an expiry. */
+  readonly soonest: {
+    readonly account: LimitAccount;
+    /** The credit kind's own name when the account banks several kinds, such as a Fable-only reset. */
+    readonly label: string | null;
+    readonly expiresAt: number;
+  } | null;
 }
 
-/** The banked reset that expires soonest within `withinMs`, so it can be spent before it is lost. */
-export function expiringResetCredit(
+/** Every unexpired banked reset across accounts, or null when there is none to spend. */
+export function bankedResets(
   accounts: ReadonlyArray<LimitAccount>,
   now: number,
-  withinMs = RESET_CREDIT_EXPIRY_WARNING_MS,
-): ExpiringResetCredit | null {
-  let soonest: ExpiringResetCredit | null = null;
+): BankedResets | null {
+  let count = 0;
+  let soonest: BankedResets["soonest"] = null;
   for (const account of accounts) {
     const credits = account.limits.resetCredits;
     if (!credits) continue;
-    const candidates = credits.options
+    const kinds = credits.options
       ? credits.options.map((option) => ({
           label: option.label,
           availableCount: option.availableCount,
           expiresAt: option.expiresAt,
         }))
-      : [
-          {
-            label: null,
-            availableCount: credits.availableCount,
-            expiresAt: credits.nextExpiresAt,
-          },
-        ];
-    for (const candidate of candidates) {
-      if (candidate.availableCount === 0 || !candidate.expiresAt) continue;
-      const expiresAt = Date.parse(candidate.expiresAt);
-      if (!(expiresAt > now && expiresAt - now <= withinMs)) continue;
-      if (soonest && soonest.expiresAt <= expiresAt) continue;
-      soonest = { account, ...candidate, expiresAt };
+      : [{ label: null, availableCount: credits.availableCount, expiresAt: credits.nextExpiresAt }];
+    for (const kind of kinds) {
+      const expiresAt = kind.expiresAt ? Date.parse(kind.expiresAt) : null;
+      if (kind.availableCount === 0 || (expiresAt !== null && expiresAt <= now)) continue;
+      count += kind.availableCount;
+      if (expiresAt !== null && (!soonest || expiresAt < soonest.expiresAt)) {
+        soonest = { account, label: kind.label, expiresAt };
+      }
     }
   }
-  return soonest;
+  return count > 0 ? { count, soonest } : null;
 }
 
 export type ResetCountdown =

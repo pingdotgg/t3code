@@ -13295,7 +13295,6 @@
   "fe58cbefbe807434": "Versuche fehlgeschlagene Datei-Uploads erneut oder entferne sie, bevor du diesen Prompt ablegst",
   "987dc6b9898eff50": "Workflow-Lauf",
   "cc33fdbe7deb587e": "Wähle zuerst einen Lauf aus",
-  "d71301bec8fe8f75": "{provider}-Reset läuft in {expires} ab",
-  "399a3eaec63dc6ab": "Reset-Guthaben",
-  "ca15b48a9327a7d0": "{credit} für {name} läuft in {expires} ab. Löse es unter Nutzung ein, bevor es verfällt."
+  "31155f66067af910": "{count, plural, one {{count} Reset gespeichert} other {{count} Resets gespeichert}} · {provider}-Reset läuft in {expires} ab",
+  "0b44082b42912eee": "{count, plural, one {{count} Reset gespeichert} other {{count} Resets gespeichert}}"
 }

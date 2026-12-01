@@ -13309,7 +13309,6 @@
   "fe58cbefbe807434": "暂存此提示词前，请重试或移除上传失败的文件",
   "987dc6b9898eff50": "工作流运行",
   "cc33fdbe7deb587e": "请先选择一次运行",
-  "d71301bec8fe8f75": "{provider} 重置将在 {expires} 后过期",
-  "399a3eaec63dc6ab": "重置额度",
-  "ca15b48a9327a7d0": "{name} 上的{credit}将在 {expires} 后过期。请在失效前从“用量”中使用。"
+  "31155f66067af910": "{count, plural, other {已存 {count} 次重置}} · {provider} 重置将在 {expires} 后过期",
+  "0b44082b42912eee": "{count, plural, other {已存 {count} 次重置}}"
 }

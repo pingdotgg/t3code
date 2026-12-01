@@ -13295,7 +13295,6 @@
   "fe58cbefbe807434": "Tente novamente ou remova os uploads de arquivos que falharam antes de guardar este prompt",
   "987dc6b9898eff50": "Execução do fluxo de trabalho",
   "cc33fdbe7deb587e": "Selecione uma execução primeiro",
-  "d71301bec8fe8f75": "A redefinição do {provider} expira em {expires}",
-  "399a3eaec63dc6ab": "Crédito de redefinição",
-  "ca15b48a9327a7d0": "{credit} em {name} expira em {expires}. Use-o em Uso antes que seja perdido."
+  "31155f66067af910": "{count, plural, one {{count} redefinição guardada} other {{count} redefinições guardadas}} · A redefinição do {provider} expira em {expires}",
+  "0b44082b42912eee": "{count, plural, one {{count} redefinição guardada} other {{count} redefinições guardadas}}"
 }

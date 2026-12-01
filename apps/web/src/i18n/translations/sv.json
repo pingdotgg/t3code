@@ -13302,7 +13302,6 @@
   "fe58cbefbe807434": "Försök igen eller ta bort misslyckade filuppladdningar innan du sparar denna prompt",
   "987dc6b9898eff50": "Arbetsflödeskörning",
   "cc33fdbe7deb587e": "Välj en körning först",
-  "d71301bec8fe8f75": "{provider}-återställningen går ut om {expires}",
-  "399a3eaec63dc6ab": "Återställningskredit",
-  "ca15b48a9327a7d0": "{credit} på {name} går ut om {expires}. Använd den från Användning innan den försvinner."
+  "31155f66067af910": "{count, plural, one {{count} sparad återställning} other {{count} sparade återställningar}} · {provider}-återställningen går ut om {expires}",
+  "0b44082b42912eee": "{count, plural, one {{count} sparad återställning} other {{count} sparade återställningar}}"
 }
