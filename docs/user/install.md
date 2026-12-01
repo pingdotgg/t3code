@@ -220,6 +220,10 @@ TRAE login and models. To use another account or configuration, set **TRAE_HOME
 path** on that provider instance and sign in with `TRAE_HOME` set to the same
 directory. Update the CLI with `traecli update` on the server's machine.
 
+For TRAE models that offer a larger context window, enable **Max Mode** in the
+model options. The choice is saved with the thread; turn it off to return to the
+standard backend. Models without a Max backend do not show this option.
+
 T3 Code warns when a provider version has known compatibility problems with your
 release. Check **Settings → Providers** on that environment for the recommended
 version or range. When its package manager supports installing a specific version,

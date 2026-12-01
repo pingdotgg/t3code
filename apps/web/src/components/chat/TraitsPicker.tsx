@@ -236,6 +236,7 @@ export function getTraitsSectionVisibility(input: {
       showFastMode ||
       showContextWindow ||
       showAgent ||
+      selected.booleanDescriptors.length > 0 ||
       (selected.modelIsUnavailable && selected.descriptors.length > 0),
   };
 }

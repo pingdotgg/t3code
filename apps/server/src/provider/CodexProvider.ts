@@ -191,7 +191,7 @@ const CYBER_ACCESS_PROGRAM_LABELS: Readonly<Record<string, string>> = {
   daybreakRed: "Daybreak Red",
 };
 
-function reasoningEffortLabel(reasoningEffort: string): string {
+export function reasoningEffortLabel(reasoningEffort: string): string {
   return REASONING_EFFORT_LABELS[reasoningEffort] ?? reasoningEffort;
 }
 

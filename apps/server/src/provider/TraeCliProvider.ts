@@ -2,13 +2,19 @@ import {
   type ServerProviderAuth,
   type ServerProviderModel,
   type TraeCliSettings,
+  type ModelSelection,
 } from "@t3tools/contracts";
-import { createModelCapabilities } from "@t3tools/shared/model";
+import {
+  createModelCapabilities,
+  getModelSelectionBooleanOptionValue,
+} from "@t3tools/shared/model";
+import type { CodexAppServerClient } from "effect-codex-app-server/client";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import { providerModelsFromSettings } from "@t3tools/provider-core/server/snapshotProbe";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Predicate from "effect/Predicate";
+import { reasoningEffortLabel } from "./CodexProvider.ts";
 
 export function normalizeTraeCliPayload(method: string, payload: unknown): unknown {
   if (!Predicate.isObject(payload) || Array.isArray(payload)) return payload;
@@ -73,6 +79,13 @@ const TraeCliModelListResponse = Schema.Struct({
       model: Schema.String,
       displayName: Schema.String,
       isDefault: Schema.Boolean,
+      businessMetadata: Schema.optionalKey(
+        Schema.Struct({
+          variants: Schema.optionalKey(
+            Schema.Struct({ max_key: Schema.optionalKey(Schema.NullOr(Schema.String)) }),
+          ),
+        }),
+      ),
       defaultReasoningEffort: Schema.optionalKey(Schema.NullOr(Schema.String)),
       supportedReasoningEfforts: Schema.optionalKey(
         Schema.Array(Schema.Struct({ reasoningEffort: Schema.String, description: Schema.String })),
@@ -95,35 +108,66 @@ export const parseTraeCliModels = Effect.fn("TraeCliProvider.parseModels")(funct
     isDefault: model.isDefault,
     supportsTextGeneration: false,
     capabilities: createModelCapabilities({
-      optionDescriptors: model.supportedReasoningEfforts?.length
-        ? [
-            {
-              id: "reasoningEffort",
-              label: "Reasoning Effort",
-              type: "select",
-              ...(model.defaultReasoningEffort
-                ? { currentValue: model.defaultReasoningEffort }
-                : {}),
-              options: model.supportedReasoningEfforts.map((effort) => ({
-                id: effort.reasoningEffort,
-                label: effort.reasoningEffort,
-                description: effort.description,
-                isDefault: effort.reasoningEffort === model.defaultReasoningEffort,
-              })),
-            },
-          ]
-        : [],
+      optionDescriptors: [
+        ...(model.supportedReasoningEfforts?.length
+          ? [
+              {
+                id: "reasoningEffort",
+                label: "Reasoning",
+                type: "select" as const,
+                ...(model.defaultReasoningEffort
+                  ? { currentValue: model.defaultReasoningEffort }
+                  : {}),
+                options: model.supportedReasoningEfforts.map((effort) => ({
+                  id: effort.reasoningEffort,
+                  label: reasoningEffortLabel(effort.reasoningEffort),
+                  description: effort.description,
+                  isDefault: effort.reasoningEffort === model.defaultReasoningEffort,
+                })),
+              },
+            ]
+          : []),
+        ...(model.businessMetadata?.variants?.max_key?.trim()
+          ? [{ id: "maxMode", label: "Max Mode", type: "boolean" as const, currentValue: false }]
+          : []),
+      ],
     }),
   }));
   return { models, nextCursor: page.nextCursor };
 });
 
+export const applyTraeCliModelSelection = Effect.fn("TraeCliProvider.applyModelSelection")(
+  function* (
+    client: CodexAppServerClient["Service"],
+    threadId: string,
+    modelSelection: ModelSelection | undefined,
+  ) {
+    if (modelSelection === undefined) return;
+    yield* client.raw.request("thread/settings/update", {
+      threadId,
+      model: modelSelection.model,
+      modelBackendVariant:
+        getModelSelectionBooleanOptionValue(modelSelection, "maxMode") === true
+          ? "max"
+          : "standard",
+    });
+  },
+);
+
 export function traeCliModelsWithCustom(
   models: ReadonlyArray<ServerProviderModel>,
   settings: TraeCliSettings,
 ) {
-  const fallback =
+  const defaultCapabilities =
     models.find((model) => model.isDefault)?.capabilities ?? models[0]?.capabilities ?? null;
+  const fallback = defaultCapabilities
+    ? {
+        ...defaultCapabilities,
+        optionDescriptors: defaultCapabilities.optionDescriptors?.filter(
+          ({ id }) => id !== "maxMode",
+        ),
+      }
+    : null;
   return providerModelsFromSettings(models, settings.customModels, fallback).map((model) => ({
     ...model,
     supportsTextGeneration: false,

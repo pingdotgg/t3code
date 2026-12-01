@@ -44,11 +44,11 @@ import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import {
-  makeCodexAdapterV2,
-  makeCodexAppServerProtocolLogger,
-  makeCodexAppServerSpawnCommand,
-  type CodexAppServerClientFactoryShape,
-} from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+  makeTraeCliAdapterV2,
+  makeTraeCliAppServerProtocolLogger,
+  makeTraeCliAppServerSpawnCommand,
+  type TraeCliAppServerClientFactoryShape,
+} from "../../orchestration-v2/Adapters/TraeCliAdapterV2.ts";
 import * as ServerConfig from "../../config.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { buildCodexInitializeParams } from "../CodexProvider.ts";
@@ -145,9 +145,9 @@ export const TraeCliDriver: ProviderDriver<TraeCliSettings, TraeCliDriverEnv> = 
       );
       return yield* Effect.service(CodexClient.CodexAppServerClient).pipe(Effect.provide(context));
     });
-    const openClient: CodexAppServerClientFactoryShape["open"] = Effect.fn("TraeCliDriver.open")(
+    const openClient: TraeCliAppServerClientFactoryShape["open"] = Effect.fn("TraeCliDriver.open")(
       function* (openInput) {
-        const command = yield* makeCodexAppServerSpawnCommand({
+        const command = yield* makeTraeCliAppServerSpawnCommand({
           driver: DRIVER,
           command: config.binaryPath,
           args,
@@ -159,7 +159,7 @@ export const TraeCliDriver: ProviderDriver<TraeCliSettings, TraeCliDriverEnv> = 
         yield* Effect.acquireRelease(Effect.sync(portDiscovery.trackAgent), (release) =>
           Effect.sync(release),
         );
-        const logger = makeCodexAppServerProtocolLogger({
+        const logger = makeTraeCliAppServerProtocolLogger({
           driver: DRIVER,
           nativeEventLogger: loggers.native,
           providerSessionId: openInput.providerSessionId,
@@ -316,7 +316,7 @@ export const TraeCliDriver: ProviderDriver<TraeCliSettings, TraeCliDriverEnv> = 
           }),
       ),
     );
-    const orchestrationAdapter = yield* makeCodexAdapterV2({
+    const orchestrationAdapter = yield* makeTraeCliAdapterV2({
       driver: DRIVER,
       instanceId: input.instanceId,
       settings: adapterSettings,

@@ -1,7 +1,10 @@
-import { TraeCliSettings } from "@t3tools/contracts";
+import { ProviderInstanceId, TraeCliSettings } from "@t3tools/contracts";
+import * as CodexClient from "effect-codex-app-server/client";
+import * as CodexReplay from "effect-codex-app-server/replay";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Ref from "effect/Ref";
 import {
   parseTraeCliAccount,
   parseTraeCliModels,
@@ -9,12 +12,54 @@ import {
   traeCliAppServerArgs,
   traeCliEnvironment,
   traeCliModelsWithCustom,
+  applyTraeCliModelSelection,
 } from "./TraeCliProvider.ts";
 
 const decodeSettings = Schema.decodeSync(TraeCliSettings);
 const customSettings = decodeSettings({ customModels: ["custom-model"] });
 
 describe("TRAE native protocol", () => {
+  it.effect("switches Max per thread and explicitly restores the standard backend", () =>
+    Effect.gen(function* () {
+      const selections = [
+        { threadId: "thread-a", value: true, backend: "max" },
+        { threadId: "thread-b", value: undefined, backend: "standard" },
+        { threadId: "thread-a", value: false, backend: "standard" },
+        { threadId: "thread-a", value: undefined, backend: "standard" },
+      ];
+      const driver = yield* CodexReplay.makeReplayDriver({
+        provider: "codex",
+        protocol: "codex.app-server",
+        version: "0.144.0",
+        scenario: "trae-max-mode",
+        entries: selections.flatMap(({ threadId, backend }, index) => [
+          {
+            type: "expect_outbound" as const,
+            frame: {
+              id: index + 1,
+              method: "thread/settings/update",
+              params: { threadId, model: "seed-code", modelBackendVariant: backend },
+            },
+          },
+          { type: "emit_inbound" as const, frame: { id: index + 1, result: {} } },
+        ]),
+      });
+      yield* Effect.gen(function* () {
+        const client = yield* CodexClient.CodexAppServerClient;
+        for (const { threadId, value } of selections) {
+          yield* applyTraeCliModelSelection(client, threadId, {
+            instanceId: ProviderInstanceId.make("traecli"),
+            model: "seed-code",
+            options: value === undefined ? [] : [{ id: "maxMode", value }],
+          });
+        }
+        yield* applyTraeCliModelSelection(client, "thread-a", undefined);
+        const state = yield* Ref.get(driver.state);
+        assert.isNull(state.failure);
+        assert.equal(state.cursor, driver.transcript.entries.length);
+      }).pipe(Effect.provide(CodexReplay.layerReplayWithDriver(driver)));
+    }),
+  );
   it("adds only missing shared-protocol metadata without changing native identity", () => {
     const thread = { id: "native-trae-thread", turns: [] };
     assert.deepEqual(normalizeTraeCliPayload("thread/start", { thread }), {
@@ -92,6 +137,7 @@ describe("TRAE native protocol", () => {
               { reasoningEffort: "high", description: "Thorough" },
             ],
             traeBusiness: { backendVariants: ["native"] },
+            businessMetadata: { variants: { max_key: "seed-code__max" } },
           },
         ],
         nextCursor: "page-2",
@@ -102,16 +148,41 @@ describe("TRAE native protocol", () => {
       assert.isTrue(model.isDefault);
       assert.deepEqual(model.capabilities?.optionDescriptors?.[0], {
         id: "reasoningEffort",
-        label: "Reasoning Effort",
+        label: "Reasoning",
         type: "select",
         currentValue: "high",
         options: [
-          { id: "low", label: "low", description: "Quick", isDefault: false },
-          { id: "high", label: "high", description: "Thorough", isDefault: true },
+          { id: "low", label: "Low", description: "Quick", isDefault: false },
+          { id: "high", label: "High", description: "Thorough", isDefault: true },
         ],
       });
+      assert.deepEqual(model.capabilities?.optionDescriptors?.[1], {
+        id: "maxMode",
+        label: "Max Mode",
+        type: "boolean",
+        currentValue: false,
+      });
+      for (const businessMetadata of [undefined, { variants: { max_key: null } }]) {
+        const standard = yield* parseTraeCliModels({
+          data: [
+            {
+              model: "standard",
+              displayName: "Standard",
+              isDefault: false,
+              ...(businessMetadata ? { businessMetadata } : {}),
+            },
+          ],
+        });
+        assert.deepEqual(standard.models[0]?.capabilities?.optionDescriptors, []);
+      }
       const models = traeCliModelsWithCustom(page.models, customSettings);
-      assert.deepEqual(models[1]?.capabilities, model.capabilities);
+      assert.deepEqual(models[0]?.capabilities, model.capabilities);
+      assert.deepEqual(models[1]?.capabilities, {
+        ...model.capabilities,
+        optionDescriptors: model.capabilities?.optionDescriptors?.filter(
+          ({ id }) => id !== "maxMode",
+        ),
+      });
       assert.deepEqual(
         models.map((entry) => entry.supportsTextGeneration),
         [false, false],

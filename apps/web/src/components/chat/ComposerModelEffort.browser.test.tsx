@@ -74,18 +74,55 @@ function traitsInput(
   };
 }
 
-function Column() {
+function Column({ maxOnly = false }: { maxOnly?: boolean }) {
   const [options, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>([]);
-  const traits = traitsInput(options, (next) => setOptions(next ?? []));
+  const traits = {
+    ...traitsInput(options, (next) => setOptions(next ?? [])),
+    ...(maxOnly
+      ? {
+          provider: ProviderDriverKind.make("traecli"),
+          model: "gpt-5.6-luna",
+          models: [
+            {
+              slug: "gpt-5.6-luna",
+              name: "GPT-5.6-Luna",
+              isCustom: false,
+              capabilities: createModelCapabilities({
+                optionDescriptors: [
+                  { id: "maxMode", label: "Max Mode", type: "boolean", currentValue: false },
+                ],
+              }),
+            },
+          ],
+        }
+      : {}),
+  };
   return (
     <>
       <div data-model-picker-effort>
         <ComposerEffortColumn traits={traits} />
       </div>
-      <p role="status">{describeComposerEffort(traits, "bars", "sm").suffix}</p>
+      <p role="status">
+        {maxOnly
+          ? describeComposerEffort(traits, "bars", "sm").detail
+          : describeComposerEffort(traits, "bars", "sm").suffix}
+      </p>
     </>
   );
 }
+
+it("keeps Max Mode usable without reasoning levels and allows switching it back off", async () => {
+  await using screen = await render(<Column maxOnly />, { router: false }); // no routes involved
+  const toggle = screen.getByRole("switch", { name: "Max Mode" });
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Max Mode Off");
+  await expect.element(toggle).toHaveAttribute("aria-checked", "false");
+  await userEvent.click(screen.getByText("Max Mode", { exact: true }));
+  await expect.element(toggle).toHaveAttribute("aria-checked", "true");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Max Mode On");
+  await userEvent.click(screen.getByText("Max Mode", { exact: true }));
+  await expect.element(toggle).toHaveAttribute("aria-checked", "false");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Max Mode Off");
+});
 
 it("draws an agent's reasoning as bars and keeps its mode out of the levels", async () => {
   await using screen = await render(<Column />, { router: false }); // no routes involved

@@ -37,6 +37,7 @@ import {
 import { assert, describe, it } from "@effect/vitest";
 import * as CodexClient from "effect-codex-app-server/client";
 import * as CodexReplay from "effect-codex-app-server/replay";
+import { makeTraeCliAdapterV2 } from "./TraeCliAdapterV2.ts";
 import * as CodexError from "effect-codex-app-server/errors";
 import type * as CodexSchema from "effect-codex-app-server/schema";
 import * as DateTime from "effect/DateTime";
@@ -972,6 +973,10 @@ describe("CodexAdapterV2 process exit", () => {
                   const frame = JSON.parse(
                     typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk),
                   ) as { readonly id?: number; readonly method: string };
+                  if (frame.method === "thread/settings/update") {
+                    yield* emit({ id: frame.id, result: {} });
+                    return;
+                  }
                   const response = preamble.find(
                     (entry) =>
                       entry.type === "emit_inbound" &&
@@ -989,7 +994,9 @@ describe("CodexAdapterV2 process exit", () => {
           {},
           Effect.succeed(terminationError),
         );
-        const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
+        const makeAdapter =
+          driver === "traecli" ? makeTraeCliAdapterV2 : CodexAdapterV2.makeCodexAdapterV2;
+        const adapter = yield* makeAdapter({
           driver: ProviderDriverKind.make(driver),
           instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
           settings: DEFAULT_CODEX_SETTINGS,
