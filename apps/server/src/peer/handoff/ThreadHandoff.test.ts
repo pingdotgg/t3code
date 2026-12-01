@@ -367,6 +367,112 @@ it.live.each(["branch diverged", "worktree unavailable"] as const)(
     ).pipe(Effect.provide(layerTestHost)),
 );
 
+/** What a server finds on restart after dying between sending an import and hearing back. */
+const seedRestartedDeparture = (a: Environment) =>
+  a.threads.dispatch({
+    type: "thread.handoff.update",
+    commandId: CommandId.make("command:restarted-departure-departure"),
+    threadId,
+    expected: null,
+    handoff: {
+      state: "departing",
+      handoffId: "restarted-departure",
+      environmentId: box.environmentId,
+      label: "Box",
+      projectId: ProjectId.make("project:box"),
+      confirmingImport: true,
+    },
+  });
+
+const flakyThreadsOn = (environment: Environment) =>
+  environment.orchestrator
+    .getShellSnapshot()
+    .pipe(
+      Effect.map((snapshot) =>
+        snapshot.threads.filter((shell) => shell.title.includes("Flaky")).map((shell) => shell.id),
+      ),
+    );
+
+it.live("a departure restarted mid-import and then refused releases the source thread", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* makeEnvironment(box, { root, repo: boxRepo, captured: turns });
+      const a = yield* makeEnvironment(laptop, { root, repo: laptopRepo, captured: turns });
+      yield* link(a, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
+      yield* fileSystem.writeFileString(
+        path.join(laptopRepo, "app.ts"),
+        "export const version = 2;\n",
+      );
+      yield* git(laptopRepo, ["commit", "--quiet", "-am", "laptop fix"]);
+      yield* git(boxRepo, ["checkout", "--quiet", "-b", "fix/login"]);
+      yield* fileSystem.writeFileString(path.join(boxRepo, "box.ts"), "export const b = 1;\n");
+      yield* git(boxRepo, ["add", "."]);
+      yield* git(boxRepo, ["commit", "--quiet", "-m", "box fix"]);
+      yield* git(boxRepo, ["checkout", "--quiet", "main"]);
+      yield* seedRestartedDeparture(a);
+
+      yield* a.handoff.settle(threadId);
+
+      const refused = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      expect(refused).toMatchObject({ state: "failed", handoffId: "restarted-departure" });
+      expect(yield* git(laptopRepo, ["for-each-ref", "refs/t3code/"])).toBe("");
+      // Forgotten: the next sweep has nothing to retry, and the thread takes turns again.
+      yield* a.handoff.settle(threadId);
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toEqual(refused);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:after-restarted-refusal"),
+        threadId,
+        messageId: MessageId.make("message:after-restarted-refusal"),
+        text: "Keep going here then.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      expect(yield* flakyThreadsOn(b)).toEqual([]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a departure restarted mid-import stays departing while the answer is unknown", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* makeEnvironment(box, { root, repo: boxRepo, captured: turns });
+      const silent = yield* Ref.make(2);
+      const a = yield* makeEnvironment(laptop, {
+        root,
+        repo: laptopRepo,
+        captured: turns,
+        lostImportReplies: silent,
+      });
+      yield* link(a, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      yield* seedRestartedDeparture(a);
+
+      yield* a.handoff.settle(threadId);
+
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toMatchObject({
+        state: "departing",
+        handoffId: "restarted-departure",
+      });
+      // The sweep that follows asks again, and the answer that arrives settles the move.
+      yield* a.handoff.settle(threadId);
+      const after = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      expect(after).toMatchObject({ state: "departed", handoffId: "restarted-departure" });
+      expect(yield* flakyThreadsOn(b)).toEqual([after?.state === "departed" ? after.threadId : ""]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live(
   "an agent's move waits for the user to accept and for its turn to end, and a message before then cancels it",
   () =>
