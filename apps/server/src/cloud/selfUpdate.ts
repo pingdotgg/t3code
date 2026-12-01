@@ -45,10 +45,25 @@ import { runStagedServicePreflight } from "./servicePreflight.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
 import { decodeServiceUnit, isExactServiceVersion } from "./serviceProtocol.ts";
 
+export const DISABLE_SELF_UPDATE_ENV = "T3CODE_DISABLE_SELF_UPDATE";
+
+export const isSelfUpdateDisabled = Config.String(DISABLE_SELF_UPDATE_ENV).pipe(
+  Config.option,
+  Effect.map((value) =>
+    Option.match(value, {
+      onNone: () => false,
+      onSome: (raw) => /^(1|true|yes|on)$/i.test(raw.trim()),
+    }),
+  ),
+  Effect.orElseSucceed(() => false),
+);
+
 export function resolveServerSelfUpdateCapability(input: {
   readonly desktopManaged: boolean;
   readonly launcherManaged: boolean;
+  readonly disabled?: boolean;
 }): ServerSelfUpdateCapability | null {
+  if (input.disabled === true) return null;
   if (input.desktopManaged) return "desktop-managed" as const;
   return input.launcherManaged ? ("boot-service" as const) : null;
 }
@@ -154,8 +169,12 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     Effect.forkScoped,
   );
 
-  const capability: ServerSelfUpdateCapability | null =
-    serverConfig.mode === "desktop" ? "desktop-managed" : launcher.managed ? "boot-service" : null;
+  const selfUpdateDisabled = yield* isSelfUpdateDisabled;
+  const capability = resolveServerSelfUpdateCapability({
+    desktopManaged: serverConfig.mode === "desktop",
+    launcherManaged: launcher.managed,
+    disabled: selfUpdateDisabled,
+  });
   const failWith = (reason: string, cause?: unknown) =>
     cause === undefined
       ? new ServerSelfUpdateError({ reason })
@@ -172,6 +191,11 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   const update: ServerSelfUpdate["Service"]["update"] = Effect.fn(
     "cloud.server_self_update.update",
   )(function* (input, reportProgress = () => Effect.void, onHandoffAccepted = () => Effect.void) {
+    if (selfUpdateDisabled) {
+      return yield* failWith(
+        "Remote self-updates are disabled on this server (T3CODE_DISABLE_SELF_UPDATE).",
+      );
+    }
     const policyRefusal = managedUpdateRefusal(
       policy.document,
       capability === "boot-service" ? cliReleaseChannelOf(input.targetVersion.trim()) : undefined,

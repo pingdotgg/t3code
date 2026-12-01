@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -583,3 +584,45 @@ it("a host crosses tracks only to a release that knows its whole database", () =
     }),
   ).toContain("Cannot confirm");
 });
+
+it("resolveServerSelfUpdateCapability returns null when disabled", () => {
+  expect(
+    ServerSelfUpdate.resolveServerSelfUpdateCapability({
+      desktopManaged: false,
+      launcherManaged: true,
+      disabled: true,
+    }),
+  ).toBeNull();
+  expect(
+    ServerSelfUpdate.resolveServerSelfUpdateCapability({
+      desktopManaged: true,
+      launcherManaged: false,
+      disabled: true,
+    }),
+  ).toBeNull();
+  expect(
+    ServerSelfUpdate.resolveServerSelfUpdateCapability({
+      desktopManaged: false,
+      launcherManaged: true,
+      disabled: false,
+    }),
+  ).toBe("boot-service");
+});
+
+it.effect("refuses remote self-update when T3CODE_DISABLE_SELF_UPDATE is enabled", () =>
+  Effect.gen(function* () {
+    const { selfUpdate, urls } = yield* makeHarness({ managed: true });
+    const error = yield* selfUpdate.update({ targetVersion: "1.1.0" }).pipe(Effect.flip);
+    expect(error.reason).toContain("T3CODE_DISABLE_SELF_UPDATE");
+    expect(urls).toEqual([]);
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        ConfigProvider.layer(
+          ConfigProvider.fromUnknown({ [ServerSelfUpdate.DISABLE_SELF_UPDATE_ENV]: "1" }),
+        ),
+        NodeServices.layer,
+      ),
+    ),
+  ),
+);
