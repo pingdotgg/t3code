@@ -104,16 +104,26 @@ function odfStyleMarks(styles: Map<string, XmlNode>, family: "text" | "paragraph
       "fo:font-style",
       "style:text-underline-style",
       "style:text-line-through-style",
+      "style:text-position",
     ])
       found[key] ??= properties[key]?.trim();
     style = styles.get(`common\n${family}\n${style.attrs["style:parent-style-name"] ?? ""}`);
   }
+  const position = found["style:text-position"] ?? "";
+  const raised = position.startsWith("super")
+    ? 1
+    : position.startsWith("sub")
+      ? -1
+      : Math.sign(parseFloat(position) || 0);
   const on = (key: string) => !!found[key] && found[key] !== "none" && found[key] !== "normal";
   const marks = [
     ...(/^(?:bold|[6-9]00)$/.test(found["fo:font-weight"] ?? "") ? ["strong"] : []),
     ...(on("fo:font-style") ? ["em"] : []),
     ...(on("style:text-underline-style") ? ["u"] : []),
     ...(on("style:text-line-through-style") ? ["s"] : []),
+    // Writer saves raised and lowered text as "super", "sub" or a signed percentage, like RTF's \super and \sub.
+    ...(raised > 0 ? ["sup"] : []),
+    ...(raised < 0 ? ["sub"] : []),
   ];
   return {
     marks,
