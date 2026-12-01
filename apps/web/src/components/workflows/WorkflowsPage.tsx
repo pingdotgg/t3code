@@ -162,7 +162,7 @@ export function WorkflowsPage() {
     !editing &&
     panelRun?.kind === "workflow-run" &&
     panelRun.environmentId === environmentId;
-  const runPanelOpen = runPanelAvailable && runPanel.isOpen;
+  const runPanelOpen = runPanelAvailable && runPanel.isOpen && (wide || search.run !== undefined);
   const toggleRunPanel = () => {
     if (!runPanelAvailable) return;
     if (runPanelOpen) {
