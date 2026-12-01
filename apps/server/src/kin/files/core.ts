@@ -371,20 +371,19 @@ export function build(
       }),
     );
   /** Puts `write`'s result at `target`, never over anything there: a temp beside it, then a link. */
-  const placeNew = (target: string, write: (temp: string) => Promise<unknown>) =>
-    disk("place", async () => {
-      const temp = NodePath.join(
-        NodePath.dirname(target),
-        `${TEMP_PREFIX}${NodeCrypto.randomUUID()}`,
-      );
-      try {
-        await write(temp);
-        await NodeFS.promises.link(temp, target);
-      } finally {
-        await NodeFS.promises.rm(temp, { force: true });
-      }
-      return (await NodeFS.promises.lstat(target)).ino;
-    });
+  const placeNow = async (target: string, write: (temp: string) => Promise<unknown>) => {
+    const temp = NodePath.join(
+      NodePath.dirname(target),
+      `${TEMP_PREFIX}${NodeCrypto.randomUUID()}`,
+    );
+    try {
+      await write(temp);
+      await NodeFS.promises.link(temp, target);
+    } finally {
+      await NodeFS.promises.rm(temp, { force: true });
+    }
+    return (await NodeFS.promises.lstat(target)).ino;
+  };
   const cloneTo = (source: string) => (temp: string) =>
     NodeFS.promises.copyFile(source, temp, NodeFS.constants.COPYFILE_FICLONE);
   /**
@@ -392,32 +391,33 @@ export function build(
    * and a folder only into an empty name; on any failure the item is back where it was. A
    * case-only rename goes the same way, through a temp name beside it.
    */
-  const relocate = (from: string, to: string) =>
-    disk("relocate", async () => {
-      const info = await NodeFS.promises.lstat(from);
-      if (info.isSymbolicLink()) throw fail("LINK");
-      await NodeFS.promises.mkdir(NodePath.dirname(to), { recursive: true });
-      const temp = NodePath.join(
-        NodePath.dirname(from),
-        `${TEMP_PREFIX}${NodeCrypto.randomUUID()}`,
-      );
-      await NodeFS.promises.rename(from, temp);
-      let linked = false;
-      try {
-        if (info.isDirectory()) {
-          if ((await lstatOrNone(to)) !== undefined) throw fail("EEXIST");
-          await NodeFS.promises.rename(temp, to);
-        } else {
-          await NodeFS.promises.link(temp, to);
-          linked = true;
-          await NodeFS.promises.unlink(temp);
-        }
-      } catch (cause) {
-        if (linked) await NodeFS.promises.unlink(to).catch(() => undefined);
-        await NodeFS.promises.rename(temp, from).catch(() => undefined);
-        throw cause;
+  const relocateNow = async (from: string, to: string) => {
+    const info = await NodeFS.promises.lstat(from);
+    if (info.isSymbolicLink()) throw fail("LINK");
+    await NodeFS.promises.mkdir(NodePath.dirname(to), { recursive: true });
+    const temp = NodePath.join(NodePath.dirname(from), `${TEMP_PREFIX}${NodeCrypto.randomUUID()}`);
+    await NodeFS.promises.rename(from, temp);
+    let linked = false;
+    try {
+      if (info.isDirectory()) {
+        if ((await lstatOrNone(to)) !== undefined) throw fail("EEXIST");
+        await NodeFS.promises.rename(temp, to);
+      } else {
+        await NodeFS.promises.link(temp, to);
+        linked = true;
+        await NodeFS.promises.unlink(temp);
       }
-    });
+    } catch (cause) {
+      if (linked) await NodeFS.promises.unlink(to).catch(() => undefined);
+      await NodeFS.promises.rename(temp, from).catch(() => undefined);
+      throw cause;
+    }
+  };
+  /** An item moved from `from` to `to` as a step's act, with its way back. */
+  const relocating = (from: string, to: string) => async () => {
+    await relocateNow(from, to);
+    return () => relocateNow(to, from);
+  };
   /** Deleting for good happens only in Kin's Trash folder, at a slot that is no link. */
   const removeInTrash = (orgId: KinOrgId, fileId: string) =>
     disk("remove", async () => {
@@ -434,6 +434,8 @@ export function build(
           relativePath: `${attachmentId}.${extension}`,
         });
   };
+  /** Restore copies whose removal is in flight, by `org/sha256`. */
+  const dropping = new Set<string>();
   const copyOf = Effect.fn("KinFiles.copyOf")(function* (orgId: KinOrgId, sha: string | null) {
     if (sha === null) return undefined;
     const [row] = yield* sql<{ attachmentId: string; bytes: number }>`SELECT
@@ -457,7 +459,8 @@ export function build(
   ) {
     if (content.bytes > COPY_MAX_BYTES) return undefined;
     const held = yield* copyOf(orgId, content.sha256);
-    if (held !== undefined) return held.attachmentId;
+    // A copy whose removal may still land is never adopted: the content gets a fresh one.
+    if (held !== undefined && !dropping.has(`${orgId}/${content.sha256}`)) return held.attachmentId;
     const extension = NodePath.extname(source.name).slice(1) || "bin";
     const attachmentId = createAttachmentId("kin-chat", extension);
     const target = attachmentId === null ? null : copyPath(attachmentId);
@@ -481,7 +484,8 @@ export function build(
     const now = yield* Clock.currentTimeMillis;
     yield* sql`INSERT INTO kin_file_copies (org_id, sha256, attachment_id, bytes, made_at)
       VALUES (${orgId}, ${content.sha256}, ${attachmentId}, ${content.bytes}, ${now})
-      ON CONFLICT (org_id, sha256) DO NOTHING`;
+      ON CONFLICT (org_id, sha256) DO UPDATE SET attachment_id = excluded.attachment_id,
+        bytes = excluded.bytes, made_at = excluded.made_at`;
     return attachmentId;
   });
   /** Copies no file and no change of the last 30 days still names: only time, or emptying Trash. */
@@ -493,13 +497,22 @@ export function build(
         AND NOT EXISTS (SELECT 1 FROM kin_files f WHERE f.org_id = c.org_id AND f.sha256 = c.sha256)
         AND NOT EXISTS (SELECT 1 FROM kin_file_changes h WHERE h.org_id = c.org_id
           AND h.at > ${now - TRASH_MS} AND c.sha256 IN (h.before_sha, h.after_sha))`;
-    // A copy stays recorded until its bytes are gone, so a failed removal is tried again.
+    // A copy stays recorded until its bytes are gone, so a failed removal is tried again; one
+    // given up on but still running is marked until it settles, so nothing adopts it meanwhile.
     for (const copy of unused) {
       const path = copyPath(copy.attachmentId);
+      const key = `${orgId}/${copy.sha256}`;
       const removed =
         path === null
           ? true
-          : yield* disk("dropCopy", () => NodeFS.promises.rm(path, { force: true })).pipe(
+          : yield* disk("dropCopy", async () => {
+              dropping.add(key);
+              try {
+                await NodeFS.promises.rm(path, { force: true });
+              } finally {
+                dropping.delete(key);
+              }
+            }).pipe(
               Effect.as(true),
               Effect.orElseSucceed(() => false),
             );
@@ -614,6 +627,8 @@ export function build(
   /** One step of a change: what it does on disk, how to put that back, and its index rows. */
   type Step = {
     readonly onDisk: Effect.Effect<void, KinChatError>;
+    /** Told the run gave up before its commit: disk work that lands later undoes itself. */
+    readonly giveUp?: () => void;
     readonly putBack: Effect.Effect<void, DiskFailure>;
     readonly index: Effect.Effect<void, KinChatError | SqlError>;
     /** Tidying once the index has taken the change; it never undoes anything. */
@@ -700,11 +715,42 @@ export function build(
    * done are put back newest first; then the index takes every step in one transaction, and if
    * that fails the disk is put back too.
    */
+  /**
+   * A step's disk work: `act` does it and returns its way back. If the run gives up while `act`
+   * is still going (a timeout, an interrupted tap), `act` lands later and goes back by itself:
+   * the act, the run's put-back and this flag share one thread, so nothing falls between them.
+   */
+  const diskAct = (
+    label: string,
+    act: () => Promise<(() => Promise<unknown>) | undefined>,
+    failed: (failure: DiskFailure) => KinChatError = asChatError,
+  ): Pick<Step, "onDisk" | "giveUp" | "putBack"> => {
+    let gaveUp = false;
+    let undo: (() => Promise<unknown>) | undefined;
+    return {
+      onDisk: disk(label, async () => {
+        const back = await act();
+        if (back === undefined) return;
+        if (gaveUp) await back();
+        else undo = back;
+      }).pipe(Effect.mapError(failed)),
+      giveUp: () => void (gaveUp = true),
+      putBack: Effect.suspend(() =>
+        undo === undefined ? Effect.void : disk(`${label}.back`, undo).pipe(Effect.asVoid),
+      ),
+    };
+  };
+  /**
+   * Runs a planned change whole or not at all, on one decision, the commit (known by the first
+   * after-commit callback): before it, any failure or interruption puts everything back, a step
+   * in flight included; after it, nothing goes back and only `settle` runs, interrupted or not.
+   */
   const run = Effect.fn("KinFiles.run")(function* (steps: ReadonlyArray<Step>) {
-    const done: Array<Step> = [];
-    const putBack = Effect.suspend(() =>
-      Effect.forEach(
-        done.toReversed(),
+    let committed = false;
+    const putBack = Effect.suspend(() => {
+      for (const step of steps) step.giveUp?.();
+      return Effect.forEach(
+        steps.toReversed(),
         (step) =>
           step.putBack.pipe(
             Effect.catchCause((cause) =>
@@ -712,24 +758,24 @@ export function build(
             ),
           ),
         { discard: true },
-      ),
+      );
+    });
+    const settle = Effect.suspend(() =>
+      committed
+        ? Effect.forEach(steps, (step) => step.settle ?? Effect.void, { discard: true })
+        : Effect.void,
     );
-    // One decision: before the commit, any failure or interruption puts everything back; once
-    // the database has committed, nothing is put back (only reclaiming is left). The commit is
-    // known by the first after-commit callback, which runs only if COMMIT succeeded.
-    let committed = false;
     yield* Effect.gen(function* () {
-      for (const step of steps)
-        yield* Effect.uninterruptibleMask((restore) =>
-          restore(step.onDisk).pipe(Effect.tap(() => Effect.sync(() => void done.push(step)))),
-        );
+      for (const step of steps) yield* step.onDisk;
       yield* sql.withTransaction(
         sql
           .afterCommit(Effect.sync(() => void (committed = true)))
           .pipe(Effect.andThen(Effect.forEach(steps, (step) => step.index, { discard: true }))),
       );
-    }).pipe(Effect.onError(() => Effect.suspend(() => (committed ? Effect.void : putBack))));
-    for (const step of steps) if (step.settle !== undefined) yield* step.settle;
+    }).pipe(
+      Effect.onError(() => Effect.suspend(() => (committed ? Effect.void : putBack))),
+      Effect.ensuring(settle),
+    );
   });
   /** Whether the turn behind this change read text from outside the company. */
   const readOutside = Effect.fn("KinFiles.readOutside")(function* (
@@ -1252,21 +1298,16 @@ export function build(
     draft.rows.set(fileId, row);
     let inode: number | null = null;
     draft.steps.push({
-      onDisk:
-        source === undefined
-          ? // A role's folder takes over one left on disk by a change that never reached the index.
-            disk("mkdir", () =>
-              NodeFS.promises.mkdir(target, { recursive: fields.role != null }),
-            ).pipe(Effect.asVoid, Effect.mapError(asChatError))
-          : placeNew(target, cloneTo(source.path)).pipe(
-              Effect.tap((ino) => Effect.sync(() => (inode = ino))),
-              Effect.asVoid,
-              Effect.mapError(asChatError),
-            ),
-      putBack:
-        source === undefined
-          ? disk("rmdir", () => NodeFS.promises.rmdir(target))
-          : disk("unplace", () => NodeFS.promises.rm(target, { force: true })),
+      ...(source === undefined
+        ? // A role's folder takes over one left on disk by a change that never reached the index.
+          diskAct("mkdir", async () => {
+            await NodeFS.promises.mkdir(target, { recursive: fields.role != null });
+            return () => NodeFS.promises.rmdir(target);
+          })
+        : diskAct("place", async () => {
+            inode = await placeNow(target, cloneTo(source.path));
+            return () => NodeFS.promises.rm(target, { force: true });
+          })),
       index: Effect.gen(function* () {
         const at = yield* Clock.currentTimeMillis;
         yield* insertRow(
@@ -1779,9 +1820,9 @@ export function build(
       audience: change.audience,
     });
     draft.steps.push({
-      onDisk:
-        from === target ? Effect.void : relocate(from, target).pipe(Effect.mapError(asChatError)),
-      putBack: from === target ? Effect.void : relocate(target, from),
+      ...(from === target
+        ? { onDisk: Effect.void, putBack: Effect.void }
+        : diskAct("relocate", relocating(from, target))),
       index: Effect.gen(function* () {
         const at = yield* Clock.currentTimeMillis;
         yield* sql`UPDATE kin_files SET parent_id = ${toId}, name = ${change.name},
@@ -2032,8 +2073,7 @@ export function build(
       trashedReach: reach,
     });
     draft.steps.push({
-      onDisk: relocate(from, slot).pipe(Effect.mapError(asChatError)),
-      putBack: relocate(slot, from),
+      ...diskAct("trash", relocating(from, slot)),
       index: Effect.gen(function* () {
         const at = yield* Clock.currentTimeMillis;
         const by = actorColumns(actor);
@@ -2177,8 +2217,7 @@ export function build(
     const target = NodePath.join(yield* placeOf(orgId, homeChain), name);
     draft.rows.set(row.fileId, { ...landed, diskName: name, audience });
     draft.steps.push({
-      onDisk: relocate(from, target).pipe(Effect.mapError(asChatError)),
-      putBack: relocate(target, from),
+      ...diskAct("restore", relocating(from, target)),
       index: Effect.gen(function* () {
         const at = yield* Clock.currentTimeMillis;
         yield* sql`UPDATE kin_files SET trashed_at = NULL, trashed_by_kind = NULL,
@@ -2287,26 +2326,28 @@ export function build(
   const recoverHolds = Effect.fn("KinFiles.recoverHolds")(function* (orgId: KinOrgId) {
     const found = yield* disk("findHolds", async () => {
       const base = await anchor({ kind: "trash", orgId, parts: [] });
-      const holds = (await NodeFS.promises.readdir(base)).filter((name) =>
-        name.startsWith(HOLD_PREFIX),
+      const names = await NodeFS.promises.readdir(base);
+      const holds = await Promise.all(
+        names
+          .filter((name) => name.startsWith(HOLD_PREFIX))
+          .map(async (hold) => ({
+            hold,
+            ids: await NodeFS.promises.readdir(
+              await anchor({ kind: "trash", orgId, parts: [hold] }),
+            ),
+          })),
       );
-      return Promise.all(
-        holds.map(async (hold) => ({
-          hold,
-          ids: await NodeFS.promises.readdir(await anchor({ kind: "trash", orgId, parts: [hold] })),
-        })),
-      );
-    }).pipe(Effect.orElseSucceed(() => []));
-    if (found.length === 0) return;
-    const ids = found.flatMap(({ ids }) => ids);
-    const kept = new Set(
-      ids.length === 0
-        ? []
-        : (yield* sql<{ fileId: string }>`SELECT file_id AS "fileId" FROM kin_files
-            WHERE org_id = ${orgId} AND file_id IN ${sql.in(ids)}`).map((row) => row.fileId),
-    );
+      return { holds, slots: names.filter((name) => !name.startsWith(TEMP_PREFIX)) };
+    }).pipe(Effect.orElseSucceed(() => ({ holds: [], slots: [] })));
+    const ids = [...found.holds.flatMap(({ ids }) => ids), ...found.slots];
+    if (ids.length === 0) return;
+    const rows = yield* sql<{ fileId: string; trashed: number }>`SELECT file_id AS "fileId",
+        trashed_at IS NOT NULL AS trashed FROM kin_files
+      WHERE org_id = ${orgId} AND file_id IN ${sql.in(ids)}`;
+    const kept = new Set(rows.map((row) => row.fileId));
+    const inTrash = new Set(rows.flatMap((row) => (row.trashed === 1 ? [row.fileId] : [])));
     yield* disk("recoverHolds", async () => {
-      for (const { hold, ids } of found) {
+      for (const { hold, ids } of found.holds) {
         for (const id of ids) {
           const aside = await anchor({ kind: "trash", orgId, parts: [hold, id] });
           const slot = await anchor({ kind: "trash", orgId, parts: [id] });
@@ -2316,6 +2357,13 @@ export function build(
         }
         const place = await anchor({ kind: "trash", orgId, parts: [hold] });
         await NodeFS.promises.rmdir(place).catch(() => undefined);
+      }
+      // A slot left by a Restore or a purge that stopped after its commit: no row is in Trash
+      // for it, and it is empty. Never one that still holds anything.
+      for (const id of found.slots) {
+        if (inTrash.has(id)) continue;
+        const slot = await anchor({ kind: "trash", orgId, parts: [id] });
+        await NodeFS.promises.rmdir(slot).catch(() => undefined);
       }
     }).pipe(
       Effect.catchCause((cause) =>
@@ -2339,61 +2387,52 @@ export function build(
     const hold = `${HOLD_PREFIX}${NodeCrypto.randomUUID()}`;
     const notEmptied = (failure: DiskFailure) =>
       invalid(diskMessage(failure, "Trash wasn't emptied"));
-    // A staging step given up on (a slow disk, a dropped tap) still finishes on disk: once the
-    // purge has given up, whatever lands late moves itself straight back.
-    let givenUp = false;
-    const steps = rows.map((row): Step => {
-      let held: { readonly slot: string; readonly aside: string } | undefined;
-      return {
-        onDisk: disk("holdAside", async () => {
+    // A staging step given up on (a slow disk, a dropped tap) still finishes on disk: the
+    // runner's put-back covers it, landing late or not.
+    const steps = rows.map((row): Step => ({
+      ...diskAct(
+        "holdAside",
+        async () => {
           const slot = await anchor({ kind: "trash", orgId, parts: [row.fileId] });
           const aside = await anchor({ kind: "trash", orgId, parts: [hold, row.fileId] });
-          if (givenUp || (await lstatOrNone(slot)) === undefined) return;
+          if ((await lstatOrNone(slot)) === undefined) return undefined;
           await NodeFS.promises.mkdir(NodePath.dirname(aside), { recursive: true });
           await NodeFS.promises.rename(slot, aside);
-          if (!givenUp) {
-            held = { slot, aside };
-            return;
-          }
-          await NodeFS.promises.rename(aside, slot);
-          await NodeFS.promises.rmdir(NodePath.dirname(aside)).catch(() => undefined);
-        }).pipe(
-          Effect.onError(() => Effect.sync(() => void (givenUp = true))),
-          Effect.mapError(notEmptied),
-        ),
-        putBack: disk("putBackAside", async () => {
-          if (held !== undefined) await NodeFS.promises.rename(held.aside, held.slot);
-        }),
-        index: Effect.gen(function* () {
-          const at = yield* Clock.currentTimeMillis;
-          yield* record(
-            orgId,
-            actor,
-            batchId,
-            {
-              fileId: row.fileId,
-              op: "purge",
-              fromParent: row.parentId,
-              fromName: row.name,
-              beforeSha: row.sha256,
-            },
-            at,
-          );
-          yield* sql`WITH RECURSIVE down(file_id) AS (
+          return async () => {
+            await NodeFS.promises.rename(aside, slot);
+            await NodeFS.promises.rmdir(NodePath.dirname(aside)).catch(() => undefined);
+          };
+        },
+        notEmptied,
+      ),
+      index: Effect.gen(function* () {
+        const at = yield* Clock.currentTimeMillis;
+        yield* record(
+          orgId,
+          actor,
+          batchId,
+          {
+            fileId: row.fileId,
+            op: "purge",
+            fromParent: row.parentId,
+            fromName: row.name,
+            beforeSha: row.sha256,
+          },
+          at,
+        );
+        yield* sql`WITH RECURSIVE down(file_id) AS (
               SELECT ${row.fileId}
               UNION SELECT k.file_id FROM kin_files k JOIN down ON k.parent_id = down.file_id
                 WHERE k.org_id = ${orgId} AND k.trashed_at IS NULL
             )
             DELETE FROM kin_files WHERE org_id = ${orgId} AND file_id IN (SELECT file_id FROM down)`;
-        }),
-      };
-    });
+      }),
+    }));
     const aside = disk("hold", () => anchor({ kind: "trash", orgId, parts: [hold] }));
     yield* run(steps).pipe(
       // Put back, the hold is empty: remove it only if so, never what failed to go back.
       Effect.onError(() =>
-        Effect.sync(() => void (givenUp = true)).pipe(
-          Effect.andThen(aside),
+        aside.pipe(
           Effect.flatMap((path) => disk("dropHold", () => NodeFS.promises.rmdir(path))),
           Effect.ignore,
         ),
@@ -2788,19 +2827,18 @@ export function build(
       untrusted: untrusted ? 1 : 0,
     });
     draft.steps.push({
-      onDisk: disk("replace", async () => {
-        await NodeFS.promises.copyFile(source, temp, NodeFS.constants.COPYFILE_FICLONE);
-        await NodeFS.promises.rename(temp, target);
-      }).pipe(
-        Effect.tapError(() =>
-          disk("cleanup", () => NodeFS.promises.rm(temp, { force: true })).pipe(Effect.ignore),
-        ),
-        Effect.mapError(asChatError),
-      ),
-      putBack:
-        previous === undefined
-          ? Effect.void
-          : disk("unreplace", () => NodeFS.promises.copyFile(previous.path, target)),
+      ...diskAct("replace", async () => {
+        try {
+          await NodeFS.promises.copyFile(source, temp, NodeFS.constants.COPYFILE_FICLONE);
+          await NodeFS.promises.rename(temp, target);
+        } catch (cause) {
+          await NodeFS.promises.rm(temp, { force: true }).catch(() => undefined);
+          throw cause;
+        }
+        return previous === undefined
+          ? undefined
+          : () => NodeFS.promises.copyFile(previous.path, target);
+      }),
       index: Effect.gen(function* () {
         const at = yield* Clock.currentTimeMillis;
         yield* sql`UPDATE kin_files SET sha256 = ${content.sha256}, bytes = ${content.bytes},

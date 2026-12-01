@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- the tests look at the real tree Kin writes, in a fresh temp folder.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -229,5 +230,204 @@ describe("Files, fix 4b", () => {
         NodeFS.existsSync(blockedCopy),
         "the copy lost its record after a failed removal",
       );
+    }));
+});
+
+// Adversarial pass 1 on fix 4b, each finding a test.
+/** Every path under a folder, files and folders, relative to it. */
+const tree = (dir: string): Array<string> =>
+  NodeFS.readdirSync(dir, { recursive: true, encoding: "utf8" }).toSorted();
+
+describe("Files, fix 4b's first pass", () => {
+  test("4b-1 P1. a move interrupted while its disk step is in flight leaves the file where its row says", () =>
+    Effect.gen(function* () {
+      const { files, roleOf, upload, onDisk } = yield* setup;
+      const company = yield* roleOf("company");
+      const dest = itemOf(yield* files.makeFolder(orgId, owner, company, "Dest"));
+      const note = yield* upload(owner, company, "Note.txt", "note");
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const rename = NodeFS.promises.rename.bind(NodeFS.promises);
+      let held = false;
+      const spy = vi.spyOn(NodeFS.promises, "rename").mockImplementation(async (...args) => {
+        if (!held && String(args[0]).endsWith(`${NodePath.sep}Note.txt`)) {
+          held = true;
+          started.resolve();
+          await release.promise;
+        }
+        return rename(...args);
+      });
+      try {
+        const run = yield* files.move(orgId, owner, [note.id], dest.id).pipe(Effect.forkChild);
+        yield* Effect.promise(() => started.promise);
+        yield* Effect.sync(() => run.interruptUnsafe());
+        assert.strictEqual((yield* Fiber.await(run))._tag, "Failure");
+      } finally {
+        release.resolve();
+        yield* diskSettled;
+        spy.mockRestore();
+      }
+      // Not committed: the row stays in Company, so the bytes must be back in Company too.
+      assert.strictEqual((yield* files.get(orgId, owner, { id: note.id })).item.parentId, company);
+      assert.isFalse(
+        NodeFS.existsSync(onDisk("Company", "Dest", "Note.txt")),
+        "the interrupted move landed in Dest after the tap was put back",
+      );
+      assert.strictEqual(NodeFS.readFileSync(onDisk("Company", "Note.txt"), "utf8"), "note");
+    }));
+
+  test("4b-1 P1b. a move whose disk step times out and lands later leaves the file where its row says", () =>
+    Effect.gen(function* () {
+      const { files, roleOf, upload } = yield* setup;
+      const company = yield* roleOf("company");
+      const dest = itemOf(yield* files.makeFolder(orgId, owner, company, "Dest"));
+      const note = yield* upload(owner, company, "Note.txt", "note");
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const rename = NodeFS.promises.rename.bind(NodeFS.promises);
+      let held = false;
+      const spy = vi.spyOn(NodeFS.promises, "rename").mockImplementation(async (...args) => {
+        if (!held && String(args[0]).endsWith(`${NodePath.sep}Note.txt`)) {
+          held = true;
+          started.resolve();
+          await release.promise;
+        }
+        return rename(...args);
+      });
+      try {
+        const run = yield* files
+          .move(orgId, owner, [note.id], dest.id)
+          .pipe(Effect.exit, Effect.forkChild);
+        yield* Effect.promise(() => started.promise);
+        yield* TestClock.adjust("31 seconds");
+        assert.strictEqual((yield* Fiber.join(run))._tag, "Failure");
+      } finally {
+        release.resolve();
+        yield* diskSettled;
+        spy.mockRestore();
+      }
+      yield* files.purgeExpired(orgId);
+      assert.strictEqual((yield* files.get(orgId, owner, { id: note.id })).item.parentId, company);
+      assert.deepStrictEqual(
+        (yield* files.check(orgId, owner)).problems,
+        [],
+        "a timed out move landed after its failure: the index and the disk disagree",
+      );
+    }));
+
+  test("4b-1 P2. a copy interrupted while its disk step is in flight leaves no file without a row", () =>
+    Effect.gen(function* () {
+      const { files, roleOf, upload, onDisk } = yield* setup;
+      const company = yield* roleOf("company");
+      const dest = itemOf(yield* files.makeFolder(orgId, owner, company, "Dest"));
+      const note = yield* upload(owner, company, "Note.txt", "note");
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const link = NodeFS.promises.link.bind(NodeFS.promises);
+      let held = false;
+      const spy = vi.spyOn(NodeFS.promises, "link").mockImplementation(async (...args) => {
+        if (!held && String(args[1]).endsWith(`Dest${NodePath.sep}Note.txt`)) {
+          held = true;
+          started.resolve();
+          await release.promise;
+        }
+        return link(...args);
+      });
+      try {
+        const run = yield* files.copy(orgId, owner, [note.id], dest.id).pipe(Effect.forkChild);
+        yield* Effect.promise(() => started.promise);
+        yield* Effect.sync(() => run.interruptUnsafe());
+        assert.strictEqual((yield* Fiber.await(run))._tag, "Failure");
+      } finally {
+        release.resolve();
+        yield* diskSettled;
+        spy.mockRestore();
+      }
+      assert.isEmpty((yield* files.list(orgId, owner, { folderId: dest.id })).items);
+      assert.deepStrictEqual(
+        tree(onDisk("Company", "Dest")),
+        [],
+        "the interrupted copy left a file in Dest that no row names",
+      );
+    }));
+
+  // B1, after the commit: only reclaim remains, and the sweep must do it.
+  test("4b-1 P3. a Restore interrupted after its commit leaves no Trash slot that no sweep reclaims", () =>
+    Effect.gen(function* () {
+      const { files, sql, a, b, base, onDisk } = yield* sample;
+      const hold = holdAfterCommit(sql);
+      try {
+        const run = yield* files.restore(orgId, owner, [a.id, b.id]).pipe(Effect.forkChild);
+        yield* Effect.promise(() => hold.committed.promise);
+        yield* Effect.sync(() => run.interruptUnsafe());
+        hold.finish.resolve();
+        yield* Fiber.await(run);
+      } finally {
+        hold.finish.resolve();
+        hold.spy.mockRestore();
+      }
+      assert.strictEqual(NodeFS.readFileSync(onDisk("Company", "A.txt"), "utf8"), "alpha");
+      assert.strictEqual(NodeFS.readFileSync(onDisk("Company", "B.txt"), "utf8"), "bravo");
+      assert.isEmpty((yield* files.list(orgId, owner, { view: "trash" })).items);
+      yield* files.purgeExpired(orgId);
+      assert.deepStrictEqual(
+        tree(base),
+        [],
+        "restored items' Trash slots stay on disk with no trashed row",
+      );
+    }));
+
+  // B4: removal that is given up on (timeout) but lands later.
+  test("4b-1 P4. a copy removal that times out and lands later never leaves a tracked copy with no bytes", () =>
+    Effect.gen(function* () {
+      const { files, sql, stateDir, roleOf, upload } = yield* sample;
+      const attachmentsDir = NodePath.join(stateDir, "attachments");
+      assert.deepStrictEqual(yield* files.emptyTrash(orgId, owner, 2), { removed: 2 });
+      yield* TestClock.adjust(31 * DAY);
+      const alpha = NodeCrypto.createHash("sha256").update("alpha").digest("hex");
+      const [row] = yield* sql<{ id: string }>`SELECT attachment_id AS id FROM kin_file_copies
+        WHERE org_id = ${orgId} AND sha256 = ${alpha}`;
+      const slowCopy = NodeFS.readdirSync(attachmentsDir)
+        .map((name) => NodePath.join(attachmentsDir, name))
+        .find((path) => NodePath.basename(path).startsWith(row!.id))!;
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const rm = NodeFS.promises.rm.bind(NodeFS.promises);
+      let held = false;
+      const spy = vi.spyOn(NodeFS.promises, "rm").mockImplementation(async (...args) => {
+        if (!held && String(args[0]) === slowCopy) {
+          held = true;
+          started.resolve();
+          await release.promise;
+        }
+        return rm(...args);
+      });
+      try {
+        const sweep = yield* files.purgeExpired(orgId).pipe(Effect.forkChild);
+        yield* Effect.promise(() => started.promise);
+        yield* TestClock.adjust("31 seconds");
+        yield* Fiber.join(sweep);
+        // Someone uploads the same bytes again before the slow removal lands.
+        yield* upload(owner, yield* roleOf("company"), "Again.txt", "alpha");
+      } finally {
+        release.resolve();
+        yield* diskSettled;
+        spy.mockRestore();
+      }
+      const kept = yield* sql<{ id: string }>`SELECT attachment_id AS id FROM kin_file_copies
+        WHERE org_id = ${orgId} AND sha256 = ${alpha}`;
+      for (const copy of kept)
+        assert.isTrue(
+          NodeFS.readdirSync(attachmentsDir).some((name) => name.startsWith(copy.id)),
+          "a tracked restore copy has no bytes behind it",
+        );
+      yield* files.purgeExpired(orgId);
+      const again = yield* sql<{ id: string }>`SELECT attachment_id AS id FROM kin_file_copies
+        WHERE org_id = ${orgId} AND sha256 = ${alpha}`;
+      for (const copy of again)
+        assert.isTrue(
+          NodeFS.readdirSync(attachmentsDir).some((name) => name.startsWith(copy.id)),
+          "the sweep keeps a tracked restore copy with no bytes",
+        );
     }));
 });
