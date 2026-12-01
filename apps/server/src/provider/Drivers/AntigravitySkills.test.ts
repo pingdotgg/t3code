@@ -66,6 +66,42 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
     }),
   );
 
+  it.effect("reads user skills from ~/.agents/skills, below ~/.gemini on name collisions", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const geminiReview = yield* writeSkill(
+        path.join(input.userHome, ".gemini", "config", "skills", "review"),
+        "---\nname: review\ndescription: From ~/.gemini.\n---\n",
+      );
+      yield* writeSkill(
+        path.join(input.userHome, ".agents", "skills", "review"),
+        "---\nname: review\ndescription: From ~/.agents.\n---\n",
+      );
+      const shared = yield* writeSkill(
+        path.join(input.userHome, ".agents", "skills", "shared"),
+        "---\nname: shared\ndescription: Cross-tool skill.\n---\n",
+      );
+
+      assert.deepEqual(yield* discoverAntigravitySkills(input), [
+        {
+          name: "review",
+          description: "From ~/.gemini.",
+          path: geminiReview,
+          scope: "user",
+          enabled: true,
+        },
+        {
+          name: "shared",
+          description: "Cross-tool skill.",
+          path: shared,
+          scope: "user",
+          enabled: true,
+        },
+      ]);
+    }),
+  );
+
   it.effect("reads skill names, descriptions and paths from the current native roots", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
