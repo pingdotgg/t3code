@@ -19,6 +19,7 @@ import {
   KIN_CHOICE_DISMISS_ACTION,
   type EnvironmentId,
   type KinAskId,
+  type KinPersonId,
   type KinWaitingItem,
   type KinWidget,
 } from "@t3tools/contracts";
@@ -39,6 +40,8 @@ interface KinWaitingAskProps {
   readonly ask: KinWaitingAskView;
   /** The row as the host last sent it; a new one is a fresh read. */
   readonly item: KinWaitingItem;
+  /** Who answers: the viewer, not always the row's person (a co-owner's owner-level ask). */
+  readonly viewerPersonId: KinPersonId | null;
   readonly environmentId: EnvironmentId;
   /** Reads Waiting on you again from the host. */
   readonly onReread: () => void;
@@ -73,7 +76,7 @@ function KinWaitingOneAsk(props: KinWaitingAskProps & { readonly askId: KinAskId
   const read = kinClient.askCard({ environmentId, input: { askId: props.askId } });
   const result = useAtomValue(read);
   const card = Option.getOrNull(AsyncResult.value(result));
-  const viewer = useKinAskViewer(environmentId, item.personId);
+  const viewer = useKinAskViewer(environmentId, props.viewerPersonId);
   const canAct = useAtomValue(kinClient.widgetAction.permissionAtom(environmentId));
   const post = useAtomCommand(kinClient.widgetAction, { reportFailure: false });
   const [open, setOpen] = useState(false);
@@ -158,7 +161,7 @@ function KinWaitingOneAsk(props: KinWaitingAskProps & { readonly askId: KinAskId
                 widget={widget}
                 environmentId={environmentId}
                 orgId={item.orgId}
-                viewerPersonId={item.personId}
+                viewerPersonId={props.viewerPersonId}
                 heldFor={null}
                 onTapped={() => appAtomRegistry.refresh(read)}
               />

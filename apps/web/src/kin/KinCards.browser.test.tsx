@@ -1063,6 +1063,7 @@ describe("an ask in Waiting on you", () => {
         <KinWaitingAsk
           ask={ask}
           item={item}
+          viewerPersonId={item.personId}
           environmentId={EnvironmentId.make("env-1")}
           onReread={() => {}}
         />

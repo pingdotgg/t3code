@@ -15,6 +15,7 @@ import {
   KIN_CHOICE_DISMISS_ACTION,
   type EnvironmentId,
   type KinAskId,
+  type KinPersonId,
   type KinWaitingItem,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -36,6 +37,8 @@ interface KinWaitingAskProps {
   readonly ask: KinWaitingAskView;
   /** The row as the host last sent it; a new one is a fresh read. */
   readonly item: KinWaitingItem;
+  /** Who answers: the viewer, not always the row's person (a co-owner's owner-level ask). */
+  readonly viewerPersonId: KinPersonId | null;
   readonly environmentId: EnvironmentId;
   /** Reads Waiting on you again from the host. */
   readonly onReread: () => void;
@@ -66,7 +69,7 @@ function KinWaitingAskFacts(props: { readonly ask: KinWaitingAskView }) {
  * Nothing is read while the list scrolls.
  */
 function KinWaitingOneAsk(props: KinWaitingAskProps & { readonly askId: KinAskId }) {
-  const { item, environmentId } = props;
+  const { environmentId } = props;
   const [open, setOpen] = useState(false);
   return (
     <View className="gap-2 px-4 pb-3">
@@ -82,7 +85,7 @@ function KinWaitingOneAsk(props: KinWaitingAskProps & { readonly askId: KinAskId
         <KinAskSheet
           askId={props.askId}
           environmentId={environmentId}
-          viewerPersonId={item.personId}
+          viewerPersonId={props.viewerPersonId}
           onOpenLink={NO_LINK}
           onClose={() => setOpen(false)}
           onTapped={props.onReread}

@@ -913,10 +913,32 @@ it.effect(
       });
       const { widget } = yield* asks.read(asked.askId, [meera]);
       assert.strictEqual(widget.chatId, direct.chatId);
+      // Hers to answer, so it sits in her own Waiting on you, and leaves it once answered.
+      const list = yield* Stream.toQueue(
+        chat
+          .subscribeChats([meera], { orgId, acceptWaitsFor: true })
+          .pipe(
+            Stream.filter(
+              (event) =>
+                event._tag === "snapshot" ||
+                (event._tag === "waiting" && event.item.widgetId === widget.widgetId),
+            ),
+          ),
+        { capacity: "unbounded" },
+      );
+      const first = yield* Queue.take(list);
+      const row =
+        first._tag === "snapshot"
+          ? first.waiting.find((item) => item.widgetId === widget.widgetId)
+          : undefined;
+      assert.strictEqual(row?.askId, asked.askId);
+      assert.isUndefined(row?.waitsFor);
       yield* chat.attachChoiceAnswers(() =>
         Effect.succeed({ title: "Payment recorded", text: "Recorded." }),
       );
       yield* chat.act([meera], tap(widget));
+      const left = yield* Queue.take(list);
+      assert.isTrue(left._tag === "waiting" && left.item.resolvedAt !== null);
       yield* sql`UPDATE kin_wakeups SET status = 'completed' WHERE wakeup_id = ${wakeupId}`;
       const [ready] = yield* queue.readyLeads(orgId);
       yield* TestClock.setTime(ready!.readyAt);
@@ -927,7 +949,7 @@ it.effect(
         [direct.chatId],
       );
       assert.strictEqual(yield* turnAudience(turn), "owner_only");
-    }).pipe(Effect.provide(layer)),
+    }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
 const taskTurn = Effect.fn("test.taskTurn")(function* (id: string) {
