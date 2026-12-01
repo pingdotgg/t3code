@@ -6,7 +6,7 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
 import { linkOptions, useNavigate, useParams, useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef } from "react";
@@ -17,6 +17,7 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentCatalog } from "../connection/catalog";
 import { effectiveShortcutsForCommand, resolveShortcutCommand } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
+import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
@@ -33,7 +34,6 @@ import {
   selectSelectedRightPanelSurface,
   selectThreadRightPanelState,
   useRightPanelStore,
-  WORKFLOWS_PANEL_REF,
 } from "../rightPanelStore";
 import { serverEnvironment } from "../state/server";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -51,6 +51,7 @@ import {
 import { toastManager } from "./ui/toast";
 import { readIssueListPreferences } from "./issue/issueListPreferences";
 import { readPullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
+import { readWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -77,9 +78,6 @@ const isGlobalPullRequests = (ref: ScopedThreadRef) =>
   scopedThreadKey(ref) === scopedThreadKey(PULL_REQUESTS_PANEL_REF);
 const isGlobalIssues = (ref: ScopedThreadRef) =>
   scopedThreadKey(ref) === scopedThreadKey(ISSUES_PANEL_REF);
-const isGlobalWorkflows = (ref: ScopedThreadRef) =>
-  scopedThreadKey(ref) === scopedThreadKey(WORKFLOWS_PANEL_REF);
-
 export function ReopenClosedViewShortcut() {
   const gt = useGT();
   const navigate = useNavigate();
@@ -116,7 +114,18 @@ export function ReopenClosedViewShortcut() {
     const { drop, restore } = planNextReopen(useClosedViewStore.getState().entries, (entry) => {
       const ref = entry.threadRef;
       const panel = selectThreadRightPanelState(panelsByThread, ref);
-      if (isGlobalPullRequests(ref) || isGlobalIssues(ref) || isGlobalWorkflows(ref)) {
+      if (entry.kind === "panel-tab" && entry.surface.kind === "workflow-run") {
+        const id = EnvironmentId.make(entry.surface.environmentId);
+        return {
+          environmentKnown: !catalog.isReady || catalog.entries.has(id),
+          catalogReady: catalog.isReady,
+          ownerExists: readWorkflowEnvironmentIds().includes(id),
+          sideChatExists: true,
+          shellLive: true,
+          panel,
+        };
+      }
+      if (isGlobalPullRequests(ref) || isGlobalIssues(ref)) {
         return {
           environmentKnown: true,
           catalogReady: true,
@@ -166,6 +175,8 @@ export function ReopenClosedViewShortcut() {
       }
       useClosedViewStore.getState().remove(restore.id);
     }
+    // Workflows need a navigation to restore. Leave the entry for the next press
+    // if the user has already moved elsewhere.
     if (router.history.location !== request.location) return;
 
     let destination;
@@ -215,13 +226,20 @@ export function ReopenClosedViewShortcut() {
         if (workflowRun) useClosedViewStore.getState().remove(restore.id);
       }
     });
+    // TanStack leaves navigate pending when a history blocker declines the push.
+    const canceled = Promise.withResolvers<void>();
+    const unsubscribeBlocked = onNavigationBlocked(history, (state) => {
+      if (state.reopenedViewId === restore.id) canceled.resolve();
+    });
     try {
-      await navigate({ ...destination, state: { reopenedViewId: restore.id } });
-    } catch (error) {
+      await Promise.race([
+        navigate({ ...destination, state: { reopenedViewId: restore.id } }),
+        canceled.promise,
+      ]);
+    } finally {
+      unsubscribeBlocked();
       unsubscribe();
-      throw error;
     }
-    unsubscribe();
   });
 
   const enqueueReopen = useEffectEvent(() => {

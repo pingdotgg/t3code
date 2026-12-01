@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import type { ResolvedKeybindingsConfig, ScopedThreadRef } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import {
@@ -22,8 +23,12 @@ const state = vi.hoisted(() => ({
   openPreview: vi.fn(),
   setShortcuts: vi.fn(async () => undefined),
   toast: vi.fn(),
+  workflowIds: ["remote"],
 }));
 
+vi.mock(import("./workflows/useWorkflowEnvironmentIds"), () => ({
+  readWorkflowEnvironmentIds: () => state.workflowIds.map((id) => EnvironmentId.make(id)),
+}));
 vi.mock(import("./preview/openPreviewSession"), async (original) => ({
   ...(await original()),
   openPreviewSession: state.openPreview,
@@ -83,6 +88,7 @@ vi.mock(import("./ui/toast"), async (original) => {
 });
 
 import { useClosedViewStore } from "../closedViewStore";
+import { observeNavigationBlockers } from "../lib/navigationBlockers";
 import {
   ISSUES_PANEL_REF,
   PULL_REQUESTS_PANEL_REF,
@@ -95,6 +101,17 @@ import { writePullRequestListPreferences } from "./pullRequest/pullRequestListPr
 import { ReopenClosedViewShortcut } from "./ReopenClosedViewShortcut";
 
 const ref = { environmentId: "remote", threadId: "thread-1" } as ScopedThreadRef;
+const workflowTab = {
+  kind: "panel-tab",
+  threadRef: WORKFLOWS_PANEL_REF,
+  surface: {
+    kind: "workflow-run",
+    id: "workflow-run:remote:run-1",
+    environmentId: "remote",
+    runId: "run-1",
+    title: "Quarterly report",
+  },
+} as const;
 const snapshot = {
   threadId: ref.threadId,
   tabId: "closed-tab",
@@ -111,6 +128,7 @@ function setup() {
     keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
     params: {},
     workspaceAvailable: true,
+    workflowIds: ["remote"],
   });
   state.navigate.mockResolvedValue(undefined);
   state.openPreview.mockReset();
@@ -165,14 +183,19 @@ function press(target: Element = document.body) {
 
 describe("root reopen shortcut", () => {
   it.each([
-    { action: "switch routes", goBack: false, expectedPath: "/newer" },
-    { action: "leave and return", goBack: true, expectedPath: "/" },
+    { action: "switch routes", goBack: false, expectedPath: "/newer", second: "diff" },
+    { action: "leave and return", goBack: true, expectedPath: "/", second: "diff" },
+    { action: "switch routes", goBack: false, expectedPath: "/newer", second: "workflow" },
   ])(
-    "restores both queued views without navigating when you $action during the reopen",
-    async ({ goBack, expectedPath }) => {
+    "keeps your destination when you $action during a queued $second reopen",
+    async ({ goBack, expectedPath, second }) => {
       setup();
       const store = useClosedViewStore.getState();
-      store.remember({ kind: "panel-tab", threadRef: ref, surface: { kind: "diff", id: "diff" } });
+      const id = store.remember(
+        second === "workflow"
+          ? workflowTab
+          : { kind: "panel-tab", threadRef: ref, surface: { kind: "diff", id: "diff" } },
+      );
       store.remember({ kind: "browser", threadRef: ref, snapshot });
       const result = Promise.withResolvers<ReturnType<typeof AsyncResult.success>>();
       state.openPreview.mockReturnValue(result.promise);
@@ -192,10 +215,14 @@ describe("root reopen shortcut", () => {
       });
       await act(() => result.resolve(AsyncResult.success({ tabId: "new-tab" })));
 
-      expect(useClosedViewStore.getState().entries).toEqual([]);
+      expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toEqual(
+        second === "workflow" ? [id] : [],
+      );
       const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref);
       expect(panel.surfaces.map((surface) => surface.id)).toEqual(
-        expect.arrayContaining(["browser:new-tab", "diff"]),
+        expect.arrayContaining(
+          second === "workflow" ? ["browser:new-tab"] : ["browser:new-tab", "diff"],
+        ),
       );
       expect(history.location.pathname).toBe(expectedPath);
     },
@@ -464,23 +491,15 @@ describe("root reopen shortcut", () => {
     });
   });
 
-  it("keeps a closed workflow run in history when navigation is canceled", async () => {
+  it("can retry a closed workflow run from the same editor after canceling navigation", async () => {
     setup();
-    useClosedViewStore.getState().remember({
-      kind: "panel-tab",
-      threadRef: WORKFLOWS_PANEL_REF,
-      surface: {
-        kind: "workflow-run",
-        id: "workflow-run:remote:run-1",
-        environmentId: "remote",
-        runId: "run-1",
-        title: "Quarterly report",
-      },
-    });
+    useClosedViewStore.getState().remember(workflowTab);
 
-    const history = createMemoryHistory({
-      initialEntries: ["/workflows?env=local&definitions=true&file=draft.ts"],
-    });
+    const history = observeNavigationBlockers(
+      createMemoryHistory({
+        initialEntries: ["/workflows?env=local&definitions=true&file=draft.ts"],
+      }),
+    );
     const root = createRootRoute({
       component: () => (
         <>
@@ -508,15 +527,45 @@ describe("root reopen shortcut", () => {
     expect(useClosedViewStore.getState().entries).toHaveLength(1);
 
     block = false;
-    await act(async () => {
-      await router.navigate({ to: "/workflows", search: { env: "local" } });
-    });
     await act(() => {
       press();
     });
     expect(router.state.location.search).toEqual({ env: "remote", run: "run-1" });
     expect(useClosedViewStore.getState().entries).toEqual([]);
   });
+
+  it.each([
+    { environmentId: "remote", retryable: true },
+    { environmentId: "removed", retryable: false },
+  ])(
+    "reopens older history when a workflow environment is unavailable: $environmentId",
+    async ({ environmentId, retryable }) => {
+      setup();
+      state.workflowIds = [];
+      const store = useClosedViewStore.getState();
+      store.remember({ kind: "panel-tab", threadRef: ref, surface: { kind: "diff", id: "diff" } });
+      const id = store.remember({
+        ...workflowTab,
+        surface: { ...workflowTab.surface, environmentId },
+      });
+      await using _view = await renderShortcut();
+
+      await act(() => menuAction?.("view.reopenClosed"));
+      expect(state.navigate).toHaveBeenLastCalledWith(
+        expect.objectContaining({ to: "/$environmentId/$threadId" }),
+      );
+      expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toEqual(
+        retryable ? [id] : [],
+      );
+      if (retryable) {
+        state.workflowIds = ["remote"];
+        await act(() => menuAction?.("view.reopenClosed"));
+        expect(state.navigate).toHaveBeenLastCalledWith(
+          expect.objectContaining({ to: "/workflows", search: { env: "remote", run: "run-1" } }),
+        );
+      }
+    },
+  );
 
   it("forwards address-bar focus, zoom, and panel new and close from a focused desktop page", async () => {
     setup();
