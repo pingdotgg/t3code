@@ -84,6 +84,7 @@ import {
   outsideRead,
   renderSource,
 } from "../lead/OutsideContent.ts";
+import * as Numbers from "../gendocs/numbering.ts";
 import * as AsksKit from "../questions/KinAsks.testkit.ts";
 import * as KinRecords from "./KinRecords.ts";
 import * as LeadDocs from "./leadDocs.ts";
@@ -8868,5 +8869,36 @@ it.effect(
       assert.deepStrictEqual(yield* taxOf(draft.key), tax.fields.tax);
       yield* records.update(AsksKit.orgId, rhea, issued.key, tax);
       assert.deepStrictEqual(yield* taxOf(issued.key), tax.fields.tax);
+    }).pipe(Effect.provide(AsksKit.layer)),
+);
+
+it.effect(
+  "Issue leaves REEFER-31, printed but never issued by Kin, as it is; a true draft still issues and prices",
+  () =>
+    Effect.gen(function* () {
+      const { records, rhea, issued, draft } = yield* issuedAndDraft(null);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE kin_records SET fields_json = json_set(fields_json, '$.number', 'REEFER-31')
+        WHERE org_id = ${AsksKit.orgId} AND record_id = ${issued.recordId}`;
+      const figures = {
+        _tag: "figures" as const,
+        figures: {
+          total: { minor: 450_00, currency: "INR" },
+          tax: { minor: 50_00, currency: "INR" },
+          taxes: [],
+        },
+      };
+      const refused = yield* Effect.flip(Numbers.issue(AsksKit.orgId, rhea, issued.key, figures));
+      assert.strictEqual(
+        refused.message,
+        `${issued.key} is already issued as REEFER-31, so it keeps that number and its figures. Nothing was issued.`,
+      );
+      const kept = (yield* records.get(AsksKit.orgId, issued.key))!;
+      assert.strictEqual(JSON.parse(kept.fieldsJson).number, "REEFER-31");
+      assert.isNull(kept.amountMinor);
+      assert.isUndefined(JSON.parse(kept.fieldsJson).tax);
+      const made = yield* Numbers.issue(AsksKit.orgId, rhea, draft.key, figures);
+      assert.isTrue(made.issued);
+      assert.strictEqual((yield* records.get(AsksKit.orgId, draft.key))!.amountMinor, 450_00);
     }).pipe(Effect.provide(AsksKit.layer)),
 );
