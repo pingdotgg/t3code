@@ -7,6 +7,7 @@ import {
   type PluginInitiativePart,
   type PluginInitiativeWave,
   type PluginLiveInitiative,
+  type PluginLiveState,
 } from "@t3tools/contracts";
 import {
   createMemoryHistory,
@@ -23,6 +24,7 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { ToastProvider } from "~/components/ui/toast";
 import * as pluginCardsRpc from "~/rpc/pluginCards";
+import { runsAtoms } from "~/rpc/runs";
 import * as environments from "~/state/environments";
 
 import { act, clickWithFakeTimers, fakeTimers, render } from "../../../test/render";
@@ -31,8 +33,8 @@ import { InitiativeDetailsSection } from "./InitiativeDetailsSection";
 import { InitiativeBoard } from "./board/InitiativeBoard";
 import { boardSearchFromUrl } from "./boardSearch";
 import * as liveAtoms from "./liveAtoms";
-import type { InitiativeBoardView } from "./liveAtoms";
-import { boardInitiatives, type InitiativeNeedsYouItem } from "./liveStateIndex";
+import type { BoardEnvironmentLive, InitiativeBoardView } from "./liveAtoms";
+import type { InitiativeNeedsYouItem } from "./liveStateIndex";
 
 import "~/index.css";
 
@@ -45,11 +47,7 @@ const secondEnvironmentId = EnvironmentId.make("env-b");
 const now = "2026-11-21T09:05:00Z";
 const asOf = "2026-11-21T09:04:00Z";
 const mrUrl = "https://example.test/acme/app/-/merge_requests/12";
-const loadingList = {
-  status: "loading",
-  initiatives: [],
-} satisfies ReturnType<typeof liveAtoms.useBoardInitiatives>;
-const BoardList = createContext<ReturnType<typeof liveAtoms.useBoardInitiatives>>(loadingList);
+const BoardEnvironments = createContext<ReadonlyArray<BoardEnvironmentLive>>([]);
 const ConnectedEnvironments = createContext<ReadonlyArray<EnvironmentId>>([]);
 
 function part(id: string, overrides: Partial<PluginInitiativePart> = {}): PluginInitiativePart {
@@ -143,13 +141,31 @@ function liveInitiative(slug: string, title: string | null): PluginLiveInitiativ
   };
 }
 
-function openInitiatives(entries: ReadonlyArray<readonly [EnvironmentId, PluginLiveInitiative]>) {
-  return boardInitiatives(
-    entries.map(([id, initiative]) => ({
-      environmentId: id,
-      state: { asOf, children: [], decisions: [], waitingThreadIds: [], initiatives: [initiative] },
-    })),
-  );
+function loadingEnvironment(id: EnvironmentId): BoardEnvironmentLive {
+  return { environmentId: id, status: "loading", state: null, memberActivity: new Map() };
+}
+
+function readyEnvironment(
+  id: EnvironmentId,
+  initiatives: ReadonlyArray<PluginLiveInitiative>,
+  overrides: Partial<PluginLiveState> = {},
+): BoardEnvironmentLive {
+  return {
+    environmentId: id,
+    status: "ready",
+    state: {
+      asOf,
+      children: [],
+      decisions: [],
+      waitingThreadIds: [],
+      initiatives,
+      board: { revision: 3, placements: [], quietAfterDays: 7 },
+      readAt: asOf,
+      readFailure: null,
+      ...overrides,
+    },
+    memberActivity: new Map(),
+  };
 }
 
 function boardRouter(initialPath: string) {
@@ -184,13 +200,12 @@ it("opens the initiative named by the details link, even when another initiative
   using _connected = vi
     .spyOn(environments, "useConnectedEnvironmentIds")
     .mockReturnValue([environmentId, secondEnvironmentId]);
-  using _list = vi.spyOn(liveAtoms, "useBoardInitiatives").mockReturnValue({
-    status: "ready",
-    initiatives: openInitiatives([
-      [environmentId, liveInitiative("alpha", "Alpha")],
-      [secondEnvironmentId, beta],
-    ]),
-  });
+  using _list = vi
+    .spyOn(liveAtoms, "useBoardEnvironments")
+    .mockReturnValue([
+      readyEnvironment(environmentId, [liveInitiative("alpha", "Alpha")]),
+      readyEnvironment(secondEnvironmentId, [beta]),
+    ]);
   using subscription = vi
     .spyOn(liveAtoms, "useInitiativeBoard")
     .mockReturnValue(board({ slug: "beta", title: "Beta" }));
@@ -207,38 +222,44 @@ it("opens the initiative named by the details link, even when another initiative
     .toHaveAttribute("href", "/board");
 });
 
-it("settles bare Board from the loading list to the only open initiative", async () => {
+it("settles bare Board from loading to the sectioned list without opening the only initiative", async () => {
   using _connected = vi
     .spyOn(environments, "useConnectedEnvironmentIds")
     .mockReturnValue([environmentId]);
-  using _list = vi.spyOn(liveAtoms, "useBoardInitiatives").mockImplementation(() => use(BoardList));
+  using _list = vi
+    .spyOn(liveAtoms, "useBoardEnvironments")
+    .mockImplementation(() => use(BoardEnvironments));
   using subscription = vi.spyOn(liveAtoms, "useInitiativeBoard").mockReturnValue(board());
   const router = boardRouter("/board");
   // This fixture supplies the board route.
   await using screen = await render(
-    <BoardList value={loadingList}>
+    <BoardEnvironments value={[loadingEnvironment(environmentId)]}>
       <RouterProvider router={router} />
-    </BoardList>,
+    </BoardEnvironments>,
     { router: false },
   );
   await vi.waitFor(() => {
     expect(screen.container.querySelector('[aria-busy="true"]')).toBeVisible();
   });
   await screen.rerender(
-    <BoardList
-      value={{
-        status: "ready",
-        initiatives: openInitiatives([[environmentId, liveInitiative("alpha", "Alpha")]]),
-      }}
+    <BoardEnvironments
+      value={[readyEnvironment(environmentId, [liveInitiative("alpha", "Alpha")])]}
     >
       <RouterProvider router={router} />
-    </BoardList>,
+    </BoardEnvironments>,
   );
-  await expect.element(screen.getByRole("heading", { level: 1, name: "Alpha" })).toBeVisible();
-  expect(subscription).toHaveBeenCalledWith(environmentId, "alpha");
+  const next = screen.getByRole("region", { name: "Next" });
+  await expect
+    .element(next.getByRole("link", { name: /^Alpha/ }))
+    .toHaveAttribute("href", "/board?environmentId=env-a&slug=alpha");
+  for (const name of ["Now", "Later", "Parked", "Quiet", "Done", "Dropped"]) {
+    await expect.element(screen.getByRole("region", { name })).toBeVisible();
+  }
+  await expect.element(screen.getByRole("heading", { level: 1, name: "Board" })).toBeVisible();
+  expect(subscription).not.toHaveBeenCalled();
 });
 
-it("lists several open initiatives with their own environment, slug and part counts", async () => {
+it("lists initiatives from several environments with their environment and merged parts", async () => {
   using _connected = vi
     .spyOn(environments, "useConnectedEnvironmentIds")
     .mockReturnValue([environmentId, secondEnvironmentId]);
@@ -246,36 +267,30 @@ it("lists several open initiatives with their own environment, slug and part cou
     { environmentId, label: "Laptop" },
     { environmentId: secondEnvironmentId, label: "Workspace" },
   ]);
-  using _list = vi.spyOn(liveAtoms, "useBoardInitiatives").mockReturnValue({
-    status: "ready",
-    initiatives: openInitiatives([
-      [environmentId, liveInitiative("alpha", "Alpha")],
-      [secondEnvironmentId, liveInitiative("beta", null)],
-    ]),
-  });
+  using _list = vi
+    .spyOn(liveAtoms, "useBoardEnvironments")
+    .mockReturnValue([
+      readyEnvironment(environmentId, [liveInitiative("alpha", "Alpha")]),
+      readyEnvironment(secondEnvironmentId, [liveInitiative("beta", null)]),
+    ]);
   const router = boardRouter("/board");
   // This fixture supplies the board route.
   await using screen = await render(<RouterProvider router={router} />, { router: false });
   await expect
-    .element(screen.getByRole("link", { name: "Alpha Laptop 1 of 2 parts settled" }))
+    .element(screen.getByRole("link", { name: /^Alpha Laptop.*1 of 2 parts merged/ }))
     .toHaveAttribute("href", "/board?environmentId=env-a&slug=alpha");
   await expect
-    .element(screen.getByRole("link", { name: "beta Workspace 1 of 2 parts settled" }))
+    .element(screen.getByRole("link", { name: /^beta Workspace.*1 of 2 parts merged/ }))
     .toHaveAttribute("href", "/board?environmentId=env-b&slug=beta");
 });
 
-it("shows the empty state on bare Board when there are no open initiatives", async () => {
+it("shows the empty state on bare Board when no environment has an initiative", async () => {
   using _connected = vi.spyOn(environments, "useConnectedEnvironmentIds").mockReturnValue([]);
-  using _list = vi
-    .spyOn(liveAtoms, "useBoardInitiatives")
-    .mockReturnValue({ status: "ready", initiatives: [] });
+  using _list = vi.spyOn(liveAtoms, "useBoardEnvironments").mockReturnValue([]);
   const router = boardRouter("/board");
   // This fixture supplies the board route.
   await using screen = await render(<RouterProvider router={router} />, { router: false });
-  await expect.element(screen.getByText("No open initiatives", { exact: true })).toBeVisible();
-  await expect
-    .element(screen.getByText("Initiatives started with dispatch appear here while they are open."))
-    .toBeVisible();
+  await expect.element(screen.getByText("No initiatives", { exact: true })).toBeVisible();
 });
 
 it("explains a disconnected environment and opens the named board when it reconnects", async () => {
@@ -283,8 +298,8 @@ it("explains a disconnected environment and opens the named board when it reconn
     .spyOn(environments, "useConnectedEnvironmentIds")
     .mockImplementation(() => use(ConnectedEnvironments));
   using _list = vi
-    .spyOn(liveAtoms, "useBoardInitiatives")
-    .mockReturnValue({ status: "loading", initiatives: [] });
+    .spyOn(liveAtoms, "useBoardEnvironments")
+    .mockReturnValue([loadingEnvironment(environmentId)]);
   using subscription = vi.spyOn(liveAtoms, "useInitiativeBoard").mockReturnValue(board());
   const router = boardRouter("/board?environmentId=env-b&slug=alpha");
   // This fixture supplies the board route.
@@ -317,8 +332,8 @@ it.each(["/board?environmentId=env-a&slug=missing", "/board?slug=missing"])(
       .spyOn(environments, "useConnectedEnvironmentIds")
       .mockReturnValue([environmentId]);
     using _list = vi
-      .spyOn(liveAtoms, "useBoardInitiatives")
-      .mockReturnValue({ status: "ready", initiatives: [] });
+      .spyOn(liveAtoms, "useBoardEnvironments")
+      .mockReturnValue([readyEnvironment(environmentId, [])]);
     using subscription = vi.spyOn(liveAtoms, "useInitiativeBoard").mockReturnValue({
       status: "unavailable",
       board: null,
@@ -332,7 +347,7 @@ it.each(["/board?environmentId=env-a&slug=missing", "/board?slug=missing"])(
     const all = screen.getByRole("link", { name: "All initiatives" });
     await expect.element(all).toHaveAttribute("href", "/board");
     await all.click();
-    await expect.element(screen.getByText("No open initiatives")).toBeVisible();
+    await expect.element(screen.getByText("No initiatives", { exact: true })).toBeVisible();
   },
 );
 
@@ -340,10 +355,12 @@ it("settles an unresolved slug on a multi-environment board without opening an u
   using _connected = vi
     .spyOn(environments, "useConnectedEnvironmentIds")
     .mockReturnValue([environmentId, secondEnvironmentId]);
-  using _list = vi.spyOn(liveAtoms, "useBoardInitiatives").mockReturnValue({
-    status: "ready",
-    initiatives: openInitiatives([[environmentId, liveInitiative("alpha", "Alpha")]]),
-  });
+  using _list = vi
+    .spyOn(liveAtoms, "useBoardEnvironments")
+    .mockReturnValue([
+      readyEnvironment(environmentId, [liveInitiative("alpha", "Alpha")]),
+      readyEnvironment(secondEnvironmentId, []),
+    ]);
   using subscription = vi.spyOn(liveAtoms, "useInitiativeBoard").mockReturnValue(board());
   const router = boardRouter("/board?slug=missing");
   // This fixture supplies the board route.
@@ -353,6 +370,60 @@ it("settles an unresolved slug on a multi-environment board without opening an u
     .element(screen.getByRole("link", { name: "All initiatives" }))
     .toHaveAttribute("href", "/board");
   expect(subscription).not.toHaveBeenCalled();
+});
+
+it("opens the close dialog when a row is dragged onto Done, and leaves the row in its section", async () => {
+  using _connected = vi
+    .spyOn(environments, "useConnectedEnvironmentIds")
+    .mockReturnValue([environmentId]);
+  using _list = vi
+    .spyOn(liveAtoms, "useBoardEnvironments")
+    .mockReturnValue([readyEnvironment(environmentId, [liveInitiative("alpha", "Alpha")])]);
+  using _canMove = vi
+    .spyOn(runsAtoms.moveBoardInitiative, "permissionAtom")
+    .mockReturnValue(Atom.make(true));
+  using _canClose = vi
+    .spyOn(runsAtoms.closeInitiative, "permissionAtom")
+    .mockReturnValue(Atom.make(true));
+  const router = boardRouter("/board");
+  // This fixture supplies the board route.
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  const next = screen.getByRole("region", { name: "Next" });
+  const row = next.getByRole("link", { name: /^Alpha/ });
+  await expect.element(row).toBeVisible();
+  const done = screen.getByRole("region", { name: "Done" }).getByRole("button", { name: /^Done/ });
+
+  const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+  const center = (element: Element) => {
+    const rect = element.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  };
+  const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number, y: number) =>
+    cdp().send("Input.dispatchMouseEvent", {
+      type,
+      x: frame.left + x,
+      y: frame.top + y,
+      button: "left",
+      buttons: type === "mouseReleased" ? 0 : 1,
+      clickCount: 1,
+    });
+  const from = center(row.element());
+  const to = center(done.element());
+  await mouse("mousePressed", from.x, from.y);
+  await mouse("mouseMoved", from.x, from.y + 6);
+  await mouse("mouseMoved", (from.x + to.x) / 2, (from.y + to.y) / 2);
+  await mouse("mouseMoved", to.x, to.y);
+  await mouse("mouseReleased", to.x, to.y);
+
+  await expect.element(screen.getByRole("dialog", { name: "Close Alpha?" })).toBeVisible();
+  // The open dialog makes the page behind it inert, so its rows only resolve as hidden.
+  const behind = (name: string) => screen.getByRole("region", { name, includeHidden: true });
+  await expect
+    .element(behind("Next").getByRole("link", { name: /^Alpha/, includeHidden: true }))
+    .toBeInTheDocument();
+  expect(behind("Done").getByRole("link", { includeHidden: true }).elements()).toHaveLength(0);
+  // The release lands on the travelling row; it must not open the initiative.
+  expect(router.state.location.search.slug).toBeUndefined();
 });
 
 it("shows a title, thin metric bars, running parts and snapshot ages", async () => {

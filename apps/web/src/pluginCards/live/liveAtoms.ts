@@ -7,7 +7,6 @@ import type {
   PluginLiveState,
   PluginRun,
   PluginRunRole,
-  ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -23,21 +22,17 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { pluginInitiativeBoardAtomFamily, pluginLiveStateAtomFamily } from "~/rpc/pluginCards";
+import { environmentThreadShells } from "~/state/threads";
 
 import {
-  boardInitiatives,
   cliSessionForThread,
   hasOpenDecision,
   initiativeForThread,
+  initiativeMemberActivity,
   initiativeNeedsYou,
-  initiativeSidebarGroups,
   liveInitiative,
-  type BoardInitiative,
-  type EnvironmentLiveState,
   type InitiativeNeedsYouItem,
-  type InitiativeSidebarGroup,
 } from "./liveStateIndex";
-import { runSidebarGroups, type RunSidebarGroup } from "./runsIndex";
 
 interface EnvironmentLiveSnapshot {
   readonly status: "loading" | "ready" | "failed";
@@ -87,31 +82,11 @@ const threadInitiativeAtom = liveSelectorAtom(initiativeForThread);
 const threadCliSessionAtom = liveSelectorAtom(cliSessionForThread);
 const liveInitiativeAtom = liveSelectorAtom(liveInitiative);
 
-/** @public */
-export interface EnvironmentRuns {
-  readonly status: "loading" | "ready" | "failed";
-  readonly live: PluginLiveState | null;
-  readonly runs: ReadonlyArray<PluginRun>;
-}
-
-const EMPTY_RUNS: ReadonlyArray<PluginRun> = [];
-const loadingEnvironmentRunsAtom = Atom.make<EnvironmentRuns>({
-  status: "loading",
-  live: null,
-  runs: EMPTY_RUNS,
-});
-const environmentRunsAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get): EnvironmentRuns => {
-    const { status, state } = get(environmentLiveAtom(environmentId));
-    return { status, live: state, runs: state?.runs ?? EMPTY_RUNS };
-  }),
-);
-
 const noThreadRunAtom = Atom.make(null);
 const threadRunAtom = liveSelectorAtom(
   (state, threadId: ThreadId) => {
     if (state === null) return null;
-    const match = findRunForThread(state.runs ?? EMPTY_RUNS, threadId);
+    const match = findRunForThread(state.runs ?? [], threadId);
     return match === null ? null : { ...match, live: state };
   },
   (previous, next) => previous?.role === next?.role && Equal.equals(previous?.run, next?.run),
@@ -193,98 +168,6 @@ const dispatchDecisionThreadKeysAtom = Atom.family((key: string) => {
   });
 });
 
-const anyThreadHasOpenDecisionAtom = Atom.family((key: string) => {
-  const threads: ReadonlyArray<ScopedThreadRef> = JSON.parse(key);
-  return Atom.make((get) =>
-    threads.some(({ environmentId, threadId }) =>
-      get(threadHasOpenDecisionAtom(environmentId)(threadId)),
-    ),
-  );
-});
-
-// Sorted so equal sets compare equal and the sidebar re-partitions only when a decision opens or closes.
-const openDecisionThreadKeysAtom = Atom.family((key: string) => {
-  const environmentIds: ReadonlyArray<EnvironmentId> = JSON.parse(key);
-  return Atom.make((get): ReadonlyArray<string> => {
-    const next = environmentStates(get, environmentIds)
-      .flatMap(({ environmentId, state }) =>
-        (state?.waitingThreadIds ?? []).map((threadId) =>
-          scopedThreadKey(scopeThreadRef(environmentId, threadId)),
-        ),
-      )
-      .toSorted();
-    const previous = get.self<ReadonlyArray<string>>();
-    return Option.isSome(previous) && Equal.equals(previous.value, next) ? previous.value : next;
-  });
-});
-
-function environmentStates(
-  get: Atom.AtomContext,
-  environmentIds: ReadonlyArray<EnvironmentId>,
-): ReadonlyArray<EnvironmentLiveSnapshot & { readonly environmentId: EnvironmentId }> {
-  return environmentIds.map((environmentId) => ({
-    environmentId,
-    ...get(environmentLiveAtom(environmentId)),
-  }));
-}
-
-// Keyed by the joined ids because a family needs a primitive key.
-const sidebarGroupsAtom = Atom.family((key: string) => {
-  const environmentIds: ReadonlyArray<EnvironmentId> = JSON.parse(key);
-  return Atom.make((get): ReadonlyArray<InitiativeSidebarGroup> => {
-    const next = initiativeSidebarGroups(environmentStates(get, environmentIds));
-    const previous = get.self<ReadonlyArray<InitiativeSidebarGroup>>();
-    // An as-of-only change must not re-partition the sidebar.
-    return Option.isSome(previous) && Equal.equals(previous.value, next) ? previous.value : next;
-  });
-});
-
-const runSidebarStateAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get): PluginLiveState | null => {
-    const { state } = get(environmentLiveAtom(environmentId));
-    if (!state?.runs?.length) return null;
-    const previous = Option.getOrNull(get.self<PluginLiveState | null>());
-    // Snapshot timestamps alone must not re-partition the sidebar.
-    return previous !== null && Equal.equals(previous, { ...state, asOf: previous.asOf })
-      ? previous
-      : state;
-  }),
-);
-
-const runSidebarGroupsAtom = Atom.family((key: string) => {
-  const environmentIds: ReadonlyArray<EnvironmentId> = JSON.parse(key);
-  return Atom.make((get): ReadonlyArray<RunSidebarGroup> => {
-    const next = runSidebarGroups(
-      environmentIds.map((environmentId) => ({
-        environmentId,
-        state: get(runSidebarStateAtom(environmentId)),
-      })),
-    );
-    const previous = get.self<ReadonlyArray<RunSidebarGroup>>();
-    return Option.isSome(previous) && Equal.equals(previous.value, next) ? previous.value : next;
-  });
-});
-
-interface BoardState {
-  readonly status: "loading" | "ready" | "unavailable";
-  readonly initiatives: ReadonlyArray<BoardInitiative>;
-}
-
-const LOADING_BOARD: BoardState = { status: "loading", initiatives: [] };
-
-const boardAtom = Atom.family((key: string) => {
-  const environmentIds: ReadonlyArray<EnvironmentId> = JSON.parse(key);
-  return Atom.make((get): BoardState => {
-    const snapshots = environmentStates(get, environmentIds);
-    if (snapshots.some((snapshot) => snapshot.status === "loading")) return LOADING_BOARD;
-    if (snapshots.length > 0 && snapshots.every((snapshot) => snapshot.status === "failed")) {
-      return { status: "unavailable", initiatives: [] };
-    }
-    const states: ReadonlyArray<EnvironmentLiveState> = snapshots;
-    return { status: "ready", initiatives: boardInitiatives(states) };
-  });
-});
-
 export interface InitiativeBoardView {
   readonly status: "loading" | "ready" | "unavailable";
   readonly board: PluginInitiativeBoard | null;
@@ -317,28 +200,63 @@ const initiativeBoardAtom = Atom.family((environmentId: EnvironmentId) =>
   }),
 );
 
+type MemberActivity = ReadonlyMap<ThreadId, string | null>;
+
+function sameMemberActivity(previous: MemberActivity, next: MemberActivity): boolean {
+  if (previous.size !== next.size) return false;
+  for (const [threadId, at] of next) {
+    if (!previous.has(threadId) || previous.get(threadId) !== at) return false;
+  }
+  return true;
+}
+
+// Thread shells change on every message anywhere in the environment; only the times of the
+// threads an initiative names may wake the Board.
+const boardMemberActivityAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): MemberActivity => {
+    const next = initiativeMemberActivity(
+      get(environmentLiveAtom(environmentId)).state,
+      get(environmentThreadShells.environmentThreadsAtom(environmentId)),
+    );
+    const previous = get.self<MemberActivity>();
+    return Option.isSome(previous) && sameMemberActivity(previous.value, next)
+      ? previous.value
+      : next;
+  }),
+);
+
+export interface BoardEnvironmentLive extends EnvironmentLiveSnapshot {
+  readonly environmentId: EnvironmentId;
+  readonly memberActivity: MemberActivity;
+}
+
+const boardEnvironmentsAtom = Atom.family((key: string) => {
+  const environmentIds: ReadonlyArray<EnvironmentId> = JSON.parse(key);
+  return Atom.make((get): ReadonlyArray<BoardEnvironmentLive> => {
+    const next = environmentIds.map((environmentId) => ({
+      environmentId,
+      ...get(environmentLiveAtom(environmentId)),
+      memberActivity: get(boardMemberActivityAtom(environmentId)),
+    }));
+    const previous = Option.getOrUndefined(get.self<ReadonlyArray<BoardEnvironmentLive>>());
+    return previous !== undefined &&
+      previous.length === next.length &&
+      next.every((environment, index) => {
+        const before = previous[index];
+        return (
+          before?.environmentId === environment.environmentId &&
+          before.status === environment.status &&
+          before.state === environment.state &&
+          before.memberActivity === environment.memberActivity
+        );
+      })
+      ? previous
+      : next;
+  });
+});
+
 function environmentIdsKey(environmentIds: ReadonlyArray<EnvironmentId>): string {
   return JSON.stringify(environmentIds);
-}
-
-export function useThreadHasOpenDecision(
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-): boolean {
-  return useAtomValue(threadHasOpenDecisionAtom(environmentId)(threadId));
-}
-
-export function useAnyThreadHasOpenDecision(threads: ReadonlyArray<ScopedThreadRef>): boolean {
-  const key = JSON.stringify(
-    threads.map(({ environmentId, threadId }) => ({ environmentId, threadId })),
-  );
-  return useAtomValue(anyThreadHasOpenDecisionAtom(key));
-}
-
-export function useOpenDecisionThreadKeys(
-  environmentIds: ReadonlyArray<EnvironmentId>,
-): ReadonlyArray<string> {
-  return useAtomValue(openDecisionThreadKeysAtom(environmentIdsKey(environmentIds)));
 }
 
 export function useDispatchAttention(environmentId: EnvironmentId): DispatchAttention {
@@ -385,24 +303,6 @@ export function readThreadCliSession(
   return appAtomRegistry.get(threadCliSessionAtom(environmentId)(threadId));
 }
 
-export function useInitiativeSidebarGroups(
-  environmentIds: ReadonlyArray<EnvironmentId>,
-): ReadonlyArray<InitiativeSidebarGroup> {
-  return useAtomValue(sidebarGroupsAtom(environmentIdsKey(environmentIds)));
-}
-
-/** @public */
-export function useEnvironmentRuns(environmentId: EnvironmentId | null): EnvironmentRuns {
-  return useAtomValue(
-    environmentId === null ? loadingEnvironmentRunsAtom : environmentRunsAtom(environmentId),
-  );
-}
-
-/** @public */
-export function readEnvironmentRuns(environmentId: EnvironmentId): EnvironmentRuns {
-  return appAtomRegistry.get(environmentRunsAtom(environmentId));
-}
-
 /** @public */
 export function useThreadRun(
   environmentId: EnvironmentId | null,
@@ -419,15 +319,11 @@ export function useThreadRun(
   );
 }
 
-/** @public */
-export function useRunSidebarGroups(
+/** Each environment's last live snapshot (kept while it is offline) with its member activity. */
+export function useBoardEnvironments(
   environmentIds: ReadonlyArray<EnvironmentId>,
-): ReadonlyArray<RunSidebarGroup> {
-  return useAtomValue(runSidebarGroupsAtom(environmentIdsKey(environmentIds)));
-}
-
-export function useBoardInitiatives(environmentIds: ReadonlyArray<EnvironmentId>): BoardState {
-  return useAtomValue(boardAtom(environmentIdsKey(environmentIds)));
+): ReadonlyArray<BoardEnvironmentLive> {
+  return useAtomValue(boardEnvironmentsAtom(environmentIdsKey(environmentIds)));
 }
 
 export function useInitiativeBoard(
