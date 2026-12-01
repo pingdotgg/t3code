@@ -31,7 +31,6 @@ function suppressHeldBackspace() {
   };
   window.addEventListener("keydown", onBackspace, capture);
   window.addEventListener("keyup", onBackspace, capture);
-  window.addEventListener("blur", () => heldKey.abort(), { signal: heldKey.signal });
 }
 
 function missingImageCount(entry: PromptStashEntry): number {
