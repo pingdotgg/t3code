@@ -1,6 +1,7 @@
 import type { ComposerFileAttachment } from "../composerDraftStore";
 import { formatInlineContextReference } from "../lib/composerContextReferences";
 import { fileContextReference } from "../lib/composerContextRecords";
+import { type NoteChipRef, noteContextId, noteContextReference } from "../lib/noteContext";
 import {
   reconcileAttachmentContextReferences,
   type RetainedContextPayloads,
@@ -11,6 +12,7 @@ import {
   ComposerContextId,
   type ComposerContextRecord,
   EnvironmentId,
+  ProjectId,
   type ServerProviderSkill,
 } from "@t3tools/contracts";
 import {
@@ -71,10 +73,12 @@ function Composer({
   editorRef = createRef<ComposerPromptEditorHandle>(),
   placeholder = "",
   placeholderSuffix,
+  noteContexts,
 }: {
   value: string;
   richTextEnabled: boolean;
   skills: ReadonlyArray<ServerProviderSkill>;
+  noteContexts?: ComposerPromptEditorProps["noteContexts"];
   onChange?: ComposerPromptEditorProps["onChange"] | undefined;
   onCommandKeyDown?: ComposerPromptEditorProps["onCommandKeyDown"] | undefined;
   importContextFragment?: ComposerPromptEditorProps["importContextFragment"];
@@ -92,6 +96,7 @@ function Composer({
       cursor={prompt.cursor}
       richTextEnabled={richTextEnabled}
       contextRecords={new Map()}
+      noteContexts={noteContexts}
       skills={skills}
       disabled={disabled}
       placeholder={placeholder}
@@ -1621,4 +1626,38 @@ it("lets a one-line placeholder's button take clicks and passes the rest to the 
   await vi.waitFor(() => expect(editor.view.hasFocus()).toBe(true));
   await userEvent.click(screen.getByRole("button", { name: "Tab" }));
   expect(onClick).toHaveBeenCalledOnce();
+});
+
+describe("a note chip in the editor", () => {
+  const note: NoteChipRef = {
+    environmentId: EnvironmentId.make("env-notes"),
+    projectId: ProjectId.make("project-notes"),
+    tracker: "notes",
+    host: "local",
+    scope: "notes",
+    key: "release-plan",
+    title: "Release plan",
+  };
+  const value = `Read ${formatInlineContextReference(noteContextReference(note))} first`;
+
+  it("renders as a note chip when the draft holds the note", async () => {
+    await using screen = await render(
+      <Composer
+        value={value}
+        richTextEnabled
+        skills={[]}
+        noteContexts={new Map([[noteContextId(note), note]])}
+      />,
+    );
+    expect(screen.container.querySelector('[aria-label="Note, Release plan"]')).not.toBeNull();
+    expect(screen.container.querySelector('[aria-label^="Unavailable context"]')).toBeNull();
+  });
+
+  it("renders as an unavailable chip when the draft does not hold the note", async () => {
+    await using screen = await render(<Composer value={value} richTextEnabled skills={[]} />);
+    expect(
+      screen.container.querySelector('[aria-label="Unavailable context, Release plan"]'),
+    ).not.toBeNull();
+    expect(screen.container.querySelector('[aria-label^="Note, "]')).toBeNull();
+  });
 });
