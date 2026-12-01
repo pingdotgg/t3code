@@ -1,10 +1,19 @@
 import appCss from "../index.css?inline";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
   scopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import * as shelfHooks from "../state/olderSettledShelf";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../lib/workspaceFocus";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -20,6 +29,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -31,7 +41,15 @@ import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
-import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
+import { settleAndAdvance } from "../settleAndAdvance";
+import {
+  readEnvironmentServerConfigLoaded,
+  readThreadShell,
+  useDelegatedUnderParent,
+  useProjects,
+  useQuietThreadShells,
+  useServerConfigs,
+} from "../state/entities";
 import {
   useConnectedEnvironmentIds,
   useEnvironmentIdentities,
@@ -278,6 +296,56 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
   });
 }
 
+describe("sidebar project labels for older records", () => {
+  it.each(["repository", "repository_path", "separate"] as const)(
+    "keeps names on pinned and unpinned threads when grouping by %s",
+    async (mode) => {
+      using stack = new DisposableStack();
+      const previousSettings = getClientSettings();
+      stack.defer(() => __setClientSettingsForTests(previousSettings));
+      __setClientSettingsForTests({
+        ...DEFAULT_CLIENT_SETTINGS,
+        sidebarProjectGroupingMode: mode,
+      });
+      const older = { ...project("older"), title: "Desktop", workspaceRoot: "/projects/Desktop" };
+      const newer = {
+        ...older,
+        id: ProjectId.make("newer"),
+        updatedAt: "2026-01-02T00:00:00.000Z",
+      };
+      const pinned = {
+        ...threadShell(older.id, 0),
+        pinnedAt: "2026-01-03T00:00:00.000Z",
+      };
+      const unpinned = threadShell(older.id, 1);
+      const current = threadShell(newer.id, 2);
+      const threadRef = scopeThreadRef(older.environmentId, unpinned.id);
+      vi.mocked(useProjects).mockReturnValue([older, newer]);
+      vi.mocked(useQuietThreadShells).mockReturnValue([pinned, unpinned, current]);
+      vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+      vi.mocked(useHandleNewThread).mockReturnValue({
+        activeDraftThread: null,
+        activeThread: null,
+        defaultProjectRef: scopeProjectRef(newer.environmentId, newer.id),
+        defaultProjectFallbackReady: true,
+        handleNewThread: vi.fn(),
+        routeDraftId: null,
+        routeThreadRef: threadRef,
+      });
+
+      await using screen = await render(
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>,
+      );
+      for (const thread of [pinned, unpinned, current]) {
+        const row = screen.getByRole("button", { name: new RegExp(thread.title) });
+        await expect.element(row.getByText("Desktop", { exact: true })).toBeInTheDocument();
+      }
+    },
+  );
+});
+
 describe("sidebar render isolation", () => {
   // regression: #33100 Cmd+J re-rendered every sidebar row, which took hundreds of ms with many threads
   it("does not re-render thread rows when a quick Mod shortcut opens and focuses the terminal", async () => {
@@ -451,6 +519,87 @@ describe("sidebar thread click", () => {
 
     expect(navigate).toHaveBeenCalledWith(
       expect.objectContaining({ params: expect.objectContaining({ threadId: "thread-1" }) }),
+    );
+  });
+});
+
+describe("sidebar settle and advance", () => {
+  it("advances from the parent row when settling an open linked delegated task", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarWorkingShelfEnabled: false });
+
+    const local = project("local-work");
+    const linked = { ...project("linked-work"), environmentId: EnvironmentId.make("linked") };
+    const first = { ...threadShell(local.id, 0), activeOrderKey: "aa" };
+    const parent = { ...threadShell(local.id, 1), activeOrderKey: "ba" };
+    const next = { ...threadShell(local.id, 2), activeOrderKey: "ca" };
+    const parentRef = scopeThreadRef(parent.environmentId, parent.id);
+    const child = makeThreadFixture({
+      environmentId: linked.environmentId,
+      projectId: linked.id,
+      id: ThreadId.make("delegated-task"),
+      delegatedFrom: { ...parentRef, title: parent.title },
+    });
+    const childRef = scopeThreadRef(child.environmentId, child.id);
+    stack.defer(() => ThreadUndo.invalidate("settle", scopedThreadKey(childRef)));
+
+    vi.mocked(useProjects).mockReturnValue([local, linked]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([first, parent, next, child]);
+    vi.mocked(useDelegatedUnderParent).mockReturnValue(new Set([threadKey(childRef)]));
+    vi.mocked(useThreadRouteTarget).mockReset();
+    vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+    let childShell = child;
+    vi.mocked(readThreadShell).mockImplementation((ref) =>
+      scopedThreadKey(ref) === scopedThreadKey(childRef) ? childShell : null,
+    );
+    const settle = vi.fn().mockImplementation(() => {
+      childShell = { ...child, settledOverride: "settled", settledAt: child.createdAt };
+      return Promise.resolve(AsyncResult.success(undefined));
+    });
+    vi.mocked(useOrchestrationCommand).mockReturnValue(settle);
+    stack.defer(() => {
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useDelegatedUnderParent).mockReset();
+      vi.mocked(readEnvironmentServerConfigLoaded).mockReset();
+      vi.mocked(readThreadShell).mockReset();
+      vi.mocked(useOrchestrationCommand).mockReset();
+    });
+
+    const root = createRootRoute({
+      component: () => (
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>
+      ),
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([
+        createRoute({ getParentRoute: () => root, path: "/" }),
+        createRoute({ getParentRoute: () => root, path: "/$environmentId/$threadId" }),
+      ]),
+      history: createMemoryHistory({ initialEntries: [`/${linked.environmentId}/${child.id}`] }),
+      disableGlobalCatchBoundary: true,
+    });
+    await using screen = await render(<RouterProvider router={router} />, {
+      // The sidebar reads the thread params from this router.
+      router: false,
+    });
+    const row = (ref: ScopedThreadRef) =>
+      screen.container.querySelector(`[data-sidebar-row="${scopedThreadKey(ref)}"]`);
+    expect(row(parentRef)).toHaveAttribute("aria-current", "page");
+    expect(row(childRef)).toBeNull();
+
+    await act(() => expect(settleAndAdvance(childRef)).toBe(true));
+
+    expect(settle).toHaveBeenCalledExactlyOnceWith({
+      environmentId: linked.environmentId,
+      input: { threadId: child.id },
+    });
+    await vi.waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/${local.environmentId}/${next.id}`),
     );
   });
 });
@@ -755,6 +904,13 @@ describe("sidebar thread card layout", () => {
   // Heights per thread state, in the order above, including the li's py-0.5.
   it.each([
     { name: "default", layout: {}, heights: [82, 82, 82, 82, 82] },
+    // Heights are measured back at the 16px default, so the card must scale with its contents.
+    {
+      name: "default, 20px interface font",
+      layout: {},
+      fontSize: 20,
+      heights: [82, 82, 82, 82, 82],
+    },
     {
       name: "title beside the project icon",
       layout: {
@@ -953,8 +1109,15 @@ describe("sidebar thread card layout", () => {
   ])("$name: every card fits the height it reserves", async (row) => {
     const { layout, heights } = row;
     const environments = "environments" in row ? row.environments : 1;
+    const scale = ("fontSize" in row ? row.fontSize : 16) / 16;
     await using _viewport = await useDesktopViewport();
     using stack = new DisposableStack();
+    const root = document.documentElement;
+    const previousFontSize = root.style.fontSize;
+    root.style.fontSize = `${16 * scale}px`;
+    stack.defer(() => {
+      root.style.fontSize = previousFontSize;
+    });
     const style = document.createElement("style");
     style.textContent = appCss;
     document.head.append(style);
@@ -1079,8 +1242,9 @@ describe("sidebar thread card layout", () => {
         `[data-thread-item$="thread-${state}"]`,
       )!;
       const card = item.querySelector<HTMLElement>("[data-testid=sidebar-row-card] > div")!;
-      const reserved = Number.parseFloat(item.style.containIntrinsicSize.replace("auto ", ""));
-      expect(Math.round(item.getBoundingClientRect().height), state).toBe(heights[index]);
+      const reserved =
+        Number.parseFloat(getComputedStyle(item).containIntrinsicSize.replace("auto ", "")) / scale;
+      expect(Math.round(item.getBoundingClientRect().height / scale), state).toBe(heights[index]);
       expect(reserved + 4, `${state} reserved`).toBe(
         ("reserved" in row ? row.reserved : heights)[index],
       );

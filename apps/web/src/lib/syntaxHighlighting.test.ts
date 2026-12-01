@@ -1,8 +1,34 @@
 import { getFiletypeFromFileName } from "@pierre/diffs";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
+import { subscribeToThemeSyntax } from "../themePalette";
 import { getSyntaxHighlighterPromise } from "./syntaxHighlighting";
-import { DIFF_THEME_NAMES } from "./diffRendering";
+import { DIFF_THEME_NAMES, resolveDiffThemeName } from "./diffRendering";
+
+vi.mock(import("../themePalette"), async (original) => ({
+  ...(await original()),
+  getAppliedThemeSyntax: (appearance) =>
+    appearance === "dark"
+      ? { keyword: { color: "#ff00ff" }, foreground: { color: "#aabbcc" } }
+      : undefined,
+}));
+
+it("highlights with the applied theme's syntax colors once they load", async () => {
+  const highlighter = await getSyntaxHighlighterPromise("typescript");
+  const loaded = new Promise<void>((resolve) => {
+    const unsubscribe = subscribeToThemeSyntax(() => {
+      unsubscribe();
+      resolve();
+    });
+  });
+  expect(resolveDiffThemeName("dark")).toBe(DIFF_THEME_NAMES.dark);
+  await loaded;
+  const theme = resolveDiffThemeName("dark");
+  const { tokens } = highlighter.codeToTokens("if (x) {}", { lang: "typescript", theme });
+  expect(tokens[0]?.[0]).toMatchObject({ content: "if ", color: "#ff00ff" });
+  expect(tokens[0]?.find((token) => token.content.includes("x"))?.color).toBe("#aabbcc");
+  expect(resolveDiffThemeName("light")).toBe(DIFF_THEME_NAMES.light);
+});
 
 describe("dialect file types", () => {
   it.each([
