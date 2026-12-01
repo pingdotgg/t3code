@@ -47,37 +47,41 @@ it.layer(NodeServices.layer)("BoardPlacementStore", (it) => {
     }),
   );
 
-  it.effect("stores the column and raises the revision by one for a move at the current revision", () =>
-    Effect.gen(function* () {
-      const { store, bytes } = yield* setup();
+  it.effect(
+    "stores the column and raises the revision by one for a move at the current revision",
+    () =>
+      Effect.gen(function* () {
+        const { store, bytes } = yield* setup();
 
-      expect(yield* store.move({ slug: "alpha", column: "now", expectedRevision: 0 })).toEqual({
-        revision: 1,
-      });
-      expect(yield* store.read).toEqual({
-        revision: 1,
-        placements: [{ slug: "alpha", column: "now", movedAt: MOVED_AT }],
-        unreadable: null,
-      });
-      expect(JSON.parse(yield* bytes)).toEqual({
-        version: 1,
-        revision: 1,
-        placements: { alpha: { column: "now", movedAt: MOVED_AT } },
-      });
+        expect(yield* store.move({ slug: "alpha", column: "now", expectedRevision: 0 })).toEqual({
+          revision: 1,
+        });
+        expect(yield* store.read).toEqual({
+          revision: 1,
+          placements: [{ slug: "alpha", column: "now", movedAt: MOVED_AT }],
+          unreadable: null,
+        });
+        expect(JSON.parse(yield* bytes)).toEqual({
+          version: 1,
+          revision: 1,
+          placements: { alpha: { column: "now", movedAt: MOVED_AT } },
+        });
 
-      expect(yield* store.move({ slug: "beta.2", column: "parked", expectedRevision: 1 })).toEqual({
-        revision: 2,
-      });
-      expect(yield* store.move({ slug: "alpha", column: "later", expectedRevision: 2 })).toEqual({
-        revision: 3,
-      });
-      const after = yield* store.read;
-      expect(after.revision).toBe(3);
-      expect([...after.placements].sort((a, b) => a.slug.localeCompare(b.slug))).toEqual([
-        { slug: "alpha", column: "later", movedAt: MOVED_AT },
-        { slug: "beta.2", column: "parked", movedAt: MOVED_AT },
-      ]);
-    }),
+        expect(
+          yield* store.move({ slug: "beta.2", column: "parked", expectedRevision: 1 }),
+        ).toEqual({
+          revision: 2,
+        });
+        expect(yield* store.move({ slug: "alpha", column: "later", expectedRevision: 2 })).toEqual({
+          revision: 3,
+        });
+        const after = yield* store.read;
+        expect(after.revision).toBe(3);
+        expect([...after.placements].sort((a, b) => a.slug.localeCompare(b.slug))).toEqual([
+          { slug: "alpha", column: "later", movedAt: MOVED_AT },
+          { slug: "beta.2", column: "parked", movedAt: MOVED_AT },
+        ]);
+      }),
   );
 
   it.effect("refuses a stale revision and leaves the file bytes unchanged", () =>

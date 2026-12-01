@@ -85,11 +85,11 @@ function ReviewRow({
         </span>
       </TableCell>
       <TableCell>
-        {suggestion === "unverified" ? (
-          gt("Unverified")
-        ) : suggestion === "dropped" ? (
-          gt("Dropped", { $context: "initiative outcome" })
-        ) : null}
+        {suggestion === "unverified"
+          ? gt("Unverified")
+          : suggestion === "dropped"
+            ? gt("Dropped", { $context: "initiative outcome" })
+            : null}
       </TableCell>
       <TableCell className="w-px">
         <Button

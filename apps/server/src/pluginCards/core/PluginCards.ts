@@ -496,14 +496,12 @@ export const make = Effect.fn("PluginCards.make")(function* (options?: {
 
   const readBoard = (current: NonNullable<typeof board>) =>
     Effect.all([current.store.read, current.quietAfterDays]).pipe(
-      Effect.map(
-        ([{ revision, placements, unreadable }, quietAfterDays]): PluginBoardState => ({
-          revision,
-          placements: placements.toSorted(byId((placement) => placement.slug)),
-          quietAfterDays,
-          ...(unreadable === null ? {} : { unreadable }),
-        }),
-      ),
+      Effect.map(([{ revision, placements, unreadable }, quietAfterDays]): PluginBoardState => ({
+        revision,
+        placements: placements.toSorted(byId((placement) => placement.slug)),
+        quietAfterDays,
+        ...(unreadable === null ? {} : { unreadable }),
+      })),
     );
 
   const live = yield* SubscriptionRef.make<PluginLiveState | null>(null);

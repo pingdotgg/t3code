@@ -221,8 +221,7 @@ it.layer(services)("initiative close", (it) => {
       const { close } = yield* setup({ dp: { FAKE_DP_CLOSE: "consult_missing" } });
       expect(yield* Effect.flip(close(input({ outcome: "verified" })))).toMatchObject({
         reason: "consult-missing",
-        detail:
-          "dp: no consult covers HEAD of the checkout; run a consult or pass --consult-skip",
+        detail: "dp: no consult covers HEAD of the checkout; run a consult or pass --consult-skip",
       });
     }),
   );
@@ -296,9 +295,7 @@ it.layer(services)("initiative close", (it) => {
     { name: "a checkout where the server has none", record: undefined, dir: checkout },
   ])("refuses a close that names $name without running dp", ({ record, dir }) =>
     Effect.gen(function* () {
-      const { close, calls } = yield* setup(
-        record === undefined ? {} : { pairRecordDir: record },
-      );
+      const { close, calls } = yield* setup(record === undefined ? {} : { pairRecordDir: record });
       expect(yield* Effect.flip(close(input({ dir })))).toMatchObject({
         reason: "close-target-changed",
       });
@@ -337,9 +334,7 @@ it.layer(services)("initiative close", (it) => {
       const { close, calls } = yield* setup({
         beforeRun: ({ args }) =>
           args[0] === "initiative" && args[1] === "close"
-            ? Deferred.succeed(atClose, undefined).pipe(
-                Effect.andThen(Deferred.await(finishClose)),
-              )
+            ? Deferred.succeed(atClose, undefined).pipe(Effect.andThen(Deferred.await(finishClose)))
             : Effect.void,
       });
       const first = yield* Effect.forkChild(close(input()));
