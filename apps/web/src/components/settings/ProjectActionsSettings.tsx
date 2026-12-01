@@ -9,7 +9,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { ChevronDownIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, PlusIcon, RefreshCwIcon } from "lucide-react";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 import { useT3ProjectFileState } from "../../hooks/useT3ProjectFileScripts";
@@ -33,9 +33,12 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { ProjectActionsList } from "./ProjectActionsList";
+import { ProjectActionsSyncDialog } from "./ProjectActionsSyncDialog";
+import { projectScriptContentsEqual } from "../../projectScripts";
 import { useProjectScriptSettings } from "./useProjectScriptSettings";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
+import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 
 export function ProjectActionsSettings() {
   const gt = useGT();
@@ -48,11 +51,19 @@ export function ProjectActionsSettings() {
   const scripts = target?.settings.defaultProjectScripts ?? [];
   const keybindings = representativeConfig?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS;
   const mixed = targets.some(
-    (candidate) =>
-      JSON.stringify(candidate.settings.defaultProjectScripts) !== JSON.stringify(scripts),
+    (candidate) => !projectScriptContentsEqual(candidate.settings.defaultProjectScripts, scripts),
+  );
+  const differentIds = targets.some((candidate) =>
+    candidate.settings.defaultProjectScripts.some(
+      (script, index) => script.id !== scripts[index]?.id,
+    ),
   );
   const canWriteSettings = useScopedSettingsWriteAllowed();
   const [request, setRequest] = useState<ProjectScriptEditorRequest | null>(null);
+  const [syncOpen, setSyncOpen] = useState(false);
+  const syncGroup = scope.kind === "project" || scope.kind === "checkout" ? scope.group : null;
+  const canSync =
+    syncGroup && new Set(syncGroup.memberProjects.map((member) => member.environmentId)).size > 1;
   const { saving, persist, submit } = useProjectScriptSettings(
     targets.flatMap((candidate) => {
       const environment = environments.find(
@@ -63,6 +74,7 @@ export function ProjectActionsSettings() {
       return [
         {
           environmentId: candidate.environmentId,
+          label: `${settingsScopeEnvironmentLabel(environment, environments)}${member ? ` · ${member.workspaceRoot ?? member.title}` : ""}`,
           settings: environment.serverConfig.settings,
           keybindings: environment.serverConfig.keybindings,
           ...(member ? { project: member } : {}),
@@ -183,11 +195,13 @@ export function ProjectActionsSettings() {
           </div>
         }
       />
-      {mixed ? (
+      {mixed || differentIds ? (
         <SettingsRow
-          title={gt("Different actions across checkouts")}
+          title={
+            mixed ? gt("Different actions across checkouts") : gt("Actions match across checkouts")
+          }
           description={gt(
-            "Narrow the selection above to one checkout to edit its list. Adding an action here adds it to every selected checkout.",
+            "Choose a checkout above to edit its actions and shortcuts. Adding an action here adds it to every selected checkout.",
           )}
         />
       ) : (
@@ -198,6 +212,25 @@ export function ProjectActionsSettings() {
           onEdit={(script) => setRequest(editorRequestForScript(script, keybindings))}
         />
       )}
+      {canSync ? (
+        <SettingsRow
+          title={gt("Copy actions between environments")}
+          description={gt(
+            "Choose a source checkout to replace the action lists on this project's other connected environments.",
+          )}
+          control={
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={saving || targets.length === 0}
+              onClick={() => setSyncOpen(true)}
+            >
+              <RefreshCwIcon />
+              <T>Sync actions</T>
+            </Button>
+          }
+        />
+      ) : null}
       {t3File.status === "invalid" ? (
         <SettingsRow
           title={gt("t3.json is invalid")}
@@ -220,6 +253,13 @@ export function ProjectActionsSettings() {
           onClose={() => setRequest(null)}
         />
       )}
+      {syncOpen && syncGroup ? (
+        <ProjectActionsSyncDialog
+          group={syncGroup}
+          initialProjectKey={representativeMember?.physicalProjectKey ?? null}
+          onClose={() => setSyncOpen(false)}
+        />
+      ) : null}
     </SettingsSection>
   );
 }
