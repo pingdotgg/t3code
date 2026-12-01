@@ -907,7 +907,7 @@ impl PeerLinks {
             PeerLinkError::new(
                 "unknown_link",
                 format!(
-                    "This environment is not linked to {environment_id}. conn_environment_links lists the linked ones."
+                    "This environment is not linked to {environment_id}. For an Orbit instance, use Orbit's conn-environment-list and conn-environment-session. For a linked external machine, use conn_environment_links."
                 ),
             )
         };
