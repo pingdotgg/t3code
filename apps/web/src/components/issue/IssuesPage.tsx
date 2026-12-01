@@ -98,6 +98,7 @@ import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
+import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanelShortcuts";
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { usePanelAnimationSettings, usePanelPresence } from "~/panelAnimations";
@@ -535,6 +536,7 @@ export function IssuesPage() {
     });
     if (command === "rightPanel.close" && !rightPanelState.isOpen) return;
     if (command !== "rightPanel.toggle" && command !== "rightPanel.close") return;
+    if (isRightPanelShortcutBlockedByContextMenu(command)) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) return;

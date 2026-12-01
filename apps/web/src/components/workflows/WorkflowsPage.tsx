@@ -14,6 +14,7 @@ import {
   useRightPanelStore,
   WORKFLOWS_PANEL_REF,
 } from "~/rightPanelStore";
+import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanelShortcuts";
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
@@ -177,6 +178,7 @@ export function WorkflowsPage() {
     });
     if (command === "rightPanel.close" && !runPanelOpen) return;
     if (command !== "rightPanel.toggle" && command !== "rightPanel.close") return;
+    if (isRightPanelShortcutBlockedByContextMenu(command)) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) return;
