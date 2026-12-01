@@ -55,6 +55,7 @@ import {
   listPlace,
   proposalToCreate,
   proposedList,
+  isInvoiceDraft,
   settledState,
 } from "../work/registers.ts";
 import { teamGuard, viewVisible } from "../work/teamView.ts";
@@ -986,17 +987,35 @@ const taxOf = (fieldsJson: string) => {
  * in (`settledState`, the write's own rule): Paid, owed again, staying Paid, or neither.
  */
 const amountStatus = (plan: Pick<InvoiceAmountPlan, "to" | "paidMinor" | "state" | "after">) => {
-  const wasPaid = plan.state === "done";
-  const nowPaid = plan.after === "done";
+  const was = statusOf(plan.state);
+  const now = statusOf(plan.after);
   const owed = owedOn(plan.to, plan.paidMinor);
-  return nowPaid && !wasPaid
-    ? { text: "it is paid in full and marked Paid", row: { value: "Paid", was: "Owed" } }
-    : wasPaid && !nowPaid
-      ? { text: `it is owed again: ${owed}`, row: { value: "Owed", was: "Paid" } }
-      : wasPaid
-        ? { text: "it stays Paid", row: { value: "Paid, unchanged" } }
-        : { text: `${owed} stays owed on it`, row: undefined };
+  if (was !== now)
+    return {
+      text:
+        now === "Paid"
+          ? "it is paid in full and marked Paid"
+          : now === "Owed"
+            ? `it is owed again: ${owed}`
+            : `it becomes a ${now}`,
+      row: { value: now, was },
+    };
+  return now === "Paid"
+    ? { text: "it stays Paid", row: { value: "Paid, unchanged" } }
+    : now === "Draft"
+      ? { text: "it stays a Draft, owing nothing", row: { value: "Draft, unchanged" } }
+      : { text: `${owed} stays owed on it`, row: undefined };
 };
+/**
+ * An invoice's status as Kin's record holds it, by the rule `owesIn` applies: Paid owes nothing,
+ * a Draft (`isInvoiceDraft`) owes nothing, any other live state owes its balance.
+ */
+const statusOf = (state: InvoiceAmountPlan["state"]) =>
+  state === "done"
+    ? ("Paid" as const)
+    : state !== undefined && isInvoiceDraft("invoices", state)
+      ? ("Draft" as const)
+      : ("Owed" as const);
 const taxable = (amount: { readonly minor: number; readonly currency: string }, tax: KinMoney) =>
   formatMoney({ minor: amount.minor - tax.minor, currency: amount.currency });
 /** The tax the change leaves, and the taxable figure exports print (amount less tax), before and after. */
@@ -1090,8 +1109,8 @@ const invoiceAmountEntry = define({
       after: settledState(def, row, to.minor) ?? row.state,
       draw: ctx.turn.drawn,
     };
-    const paidBefore = plan.state === "done";
-    const paidAfter = plan.after === "done";
+    const owedBefore = statusOf(plan.state) === "Owed";
+    const owedAfter = statusOf(plan.after) === "Owed";
     const shown = amountShown(plan);
     const status = amountStatus(plan).row;
     return {
@@ -1106,18 +1125,18 @@ const invoiceAmountEntry = define({
               value: formatMoney(to),
               was: from === null ? "No amount" : formatMoney(from),
             },
-            // A Paid invoice owes nothing by Kin's record, whatever its payments add up to.
-            ...(paidBefore && paidAfter
+            // A Paid invoice or a Draft owes nothing by Kin's record, whatever its payments add up to.
+            ...(!owedBefore && !owedAfter
               ? []
               : [
                   {
                     label: "Still owed",
-                    value: paidAfter ? "Nothing" : owedOn(to, row.paid),
-                    was: paidBefore
-                      ? "Nothing, it is Paid"
-                      : from === null
+                    value: owedAfter ? owedOn(to, row.paid) : "Nothing",
+                    was: owedBefore
+                      ? from === null
                         ? "Nothing"
-                        : owedOn(from, row.paid),
+                        : owedOn(from, row.paid)
+                      : `Nothing, it is ${statusOf(plan.state) === "Paid" ? "Paid" : "a Draft"}`,
                   },
                 ]),
             ...(status === undefined ? [] : [{ label: "Status", ...status }]),

@@ -608,3 +608,83 @@ it.effect(
       });
     }).pipe(Effect.provide(layer)),
 );
+
+/** Juniper's invoice kept as a Draft by its state, with the number Rhea typed herself. */
+const numberedDraft = Effect.fn("test.numberedDraft")(function* (paid: number) {
+  const seeded = yield* seed();
+  const { records } = seeded;
+  const writer = {
+    actor: { _tag: "person", personId: rhea.personId },
+    askedBy: rhea.personId,
+    via: "owner",
+  } as const;
+  const owner = { _tag: "person", personId: rhea.personId } as const;
+  yield* defineList(orgId, yield* proposalFor(orgId, { template: "invoices" }), started);
+  const { row: client } = yield* records.create(orgId, writer, {
+    list: "clients",
+    title: "Juniper Cold Chain",
+    owner,
+    originKey: "client",
+  });
+  const { row: invoice } = yield* records.create(orgId, writer, {
+    list: "invoices",
+    title: "Shipment audit",
+    owner,
+    partyId: client.recordId,
+    amount: { minor: 400_00, currency: "INR" },
+    originKey: "invoice",
+  });
+  yield* records.update(orgId, writer, invoice.key, { fields: { number: "INV/26-27/031" } });
+  if (paid > 0)
+    yield* records.pay(orgId, writer, invoice.key, {
+      amount: { minor: paid, currency: "INR" },
+      paidOn: "2026-11-20",
+      originKey: "part",
+    });
+  assert.strictEqual((yield* records.get(orgId, invoice.key))!.state, "open");
+  return { ...seeded, invoice };
+});
+
+it.effect("on a numbered Draft, which owes nothing, the card says it stays a Draft", () =>
+  Effect.gen(function* () {
+    const { direct, chat, records, invoice } = yield* numberedDraft(0);
+    const lead = yield* askTurn("INV/26-27/031 is 450", direct.chatId);
+    const opened = yield* proposeMoney(lead, {
+      kind: "invoice_amount",
+      target: invoice.key,
+      amount: "450",
+    });
+    const { widget } = yield* chat.readAsk([meera], opened.askId);
+    const shown = cardText(widget);
+    assert.include(shown, "it stays a Draft, owing nothing");
+    assert.notInclude(shown, "stays owed");
+    assert.notInclude(shown, '"label":"Still owed"');
+    yield* chat.act(meera, tapOf(widget, "tap"));
+    assert.include(yield* records.get(orgId, invoice.key), { amountMinor: 450_00, state: "open" });
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "on a numbered Draft with ₹300 paid, a card to 300 says it was a Draft and is now Paid",
+  () =>
+    Effect.gen(function* () {
+      const { direct, chat, records, invoice } = yield* numberedDraft(300_00);
+      const lead = yield* askTurn("INV/26-27/031 is 300", direct.chatId);
+      const opened = yield* proposeMoney(lead, {
+        kind: "invoice_amount",
+        target: invoice.key,
+        amount: "300",
+      });
+      const { widget } = yield* chat.readAsk([meera], opened.askId);
+      const shown = cardText(widget);
+      assert.include(shown, '"label":"Status","value":"Paid","was":"Draft"');
+      assert.include(shown, "it is paid in full and marked Paid");
+      assert.notInclude(shown, '"was":"Owed"');
+      assert.notInclude(shown, '"label":"Still owed"');
+      yield* chat.act(meera, tapOf(widget, "tap"));
+      assert.include(yield* records.get(orgId, invoice.key), {
+        amountMinor: 300_00,
+        state: "done",
+      });
+    }).pipe(Effect.provide(layer)),
+);
