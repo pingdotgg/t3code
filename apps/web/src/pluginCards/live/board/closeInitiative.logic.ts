@@ -50,7 +50,15 @@ export function closeCommandLines(
 ): ReadonlyArray<string> {
   return [
     ...(pairOpen
-      ? [dpLine(pairCloseArgs({ slug: input.slug, abandon: true, reason: input.note }))]
+      ? [
+          dpLine(
+            pairCloseArgs({
+              slug: input.slug,
+              abandon: true,
+              ...(input.note.trim() === "" ? {} : { reason: input.note }),
+            }),
+          ),
+        ]
       : []),
     dpLine(initiativeCloseArgs(input)),
   ];

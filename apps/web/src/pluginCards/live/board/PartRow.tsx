@@ -2,6 +2,7 @@ import type { PluginInitiativePart } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useState } from "react";
 
+import { Badge } from "~/components/ui/badge";
 import { cn } from "~/lib/utils";
 import { formatElapsedDurationLabel } from "~/timestampFormat";
 
@@ -105,6 +106,8 @@ export function PartRow({
   const { icon: StatusIcon, className: iconColor } = PART_STATUS_LOOK[part.status];
   const title = part.title || part.id;
   const { done, total } = phaseSummary(part.phases);
+  const failing =
+    part.status === "gate-fail" || part.phases.some(({ state }) => state === "failed");
   const cost = formatCost(part.cost);
   const age =
     part.lastEventAt === null ? "" : formatElapsedDurationLabel(part.lastEventAt, Date.parse(now));
@@ -114,7 +117,7 @@ export function PartRow({
     <div
       role="group"
       aria-label={gt("{part}, {status}", { part: title, status })}
-      className="relative isolate grid h-9 grid-cols-[16px_minmax(0,1fr)_minmax(0,1.15fr)_64px_84px_88px] items-center gap-x-2.5 rounded-md px-2.5 hover:bg-black/[0.035] max-sm:grid-cols-[16px_minmax(0,1fr)_64px_72px] dark:hover:bg-white/[0.08]"
+      className="relative isolate grid h-9 grid-cols-[16px_minmax(0,1fr)_minmax(0,1.15fr)_64px_84px_88px] items-center gap-x-2.5 rounded-md px-2.5 hover:bg-accent max-sm:grid-cols-[16px_minmax(0,1fr)_64px_72px]"
     >
       <StatusIcon
         key={part.status}
@@ -138,14 +141,16 @@ export function PartRow({
       >
         {title}
       </button>
-      <span
-        className={cn(
-          "truncate text-xs max-sm:hidden",
-          part.status === "gate-fail" ? "text-destructive-foreground" : "text-muted-foreground",
-        )}
-      >
-        {status}
-      </span>
+      {failing ? (
+        <Badge
+          variant="error"
+          className="pointer-events-none max-w-full justify-self-start max-sm:hidden"
+        >
+          <span className="truncate">{status}</span>
+        </Badge>
+      ) : (
+        <span className="truncate text-xs text-muted-foreground max-sm:hidden">{status}</span>
+      )}
       {total === 0 ? (
         <span className="text-2xs text-muted-foreground">{gt("Not split")}</span>
       ) : (

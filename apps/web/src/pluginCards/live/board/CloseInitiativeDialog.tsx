@@ -135,15 +135,30 @@ function CloseDialogBody({
               })
             }
           >
-            <label className="flex items-center gap-2 text-sm">
-              <Radio value="verified" />
-              {gt("Verified")}
+            <label className="flex items-start gap-2 text-sm">
+              <Radio value="verified" className="mt-0.5" />
+              <span className="flex flex-col">
+                {gt("Verified")}
+                <span className="text-xs text-muted-foreground">
+                  {gt("The review check ran and passed.")}
+                </span>
+              </span>
             </label>
-            <label className="flex items-center gap-2 text-sm">
-              <Radio value="unverified" />
-              {gt("Unverified")}
+            <label className="flex items-start gap-2 text-sm">
+              <Radio value="unverified" className="mt-0.5" />
+              <span className="flex flex-col">
+                {gt("Unverified")}
+                <span className="text-xs text-muted-foreground">
+                  {gt("Closing without the review check.")}
+                </span>
+              </span>
             </label>
           </RadioGroup>
+        )}
+        {target.kind === "dropped" && (
+          <p className="text-xs text-muted-foreground">
+            {gt("Dropped: abandoned, nothing merged to keep.")}
+          </p>
         )}
         <div className="flex flex-col gap-1.5">
           <label htmlFor={noteId} className="text-sm font-medium">
@@ -194,7 +209,7 @@ function CloseDialogBody({
           </span>
           <pre
             tabIndex={0}
-            className="max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-md border bg-muted/40 px-3 py-2 font-mono text-xs"
+            className="max-h-48 overflow-auto whitespace-pre rounded-md border bg-muted/40 px-3 py-2 font-mono text-xs"
           >
             {lines.join("\n")}
           </pre>

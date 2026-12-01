@@ -131,6 +131,7 @@ export function matchesProjectRoot(repoRoots: ReadonlyArray<string>, projectRoot
 function compareCards(a: BoardCard, b: BoardCard): number {
   const bySection = SECTION_ORDER.indexOf(a.section) - SECTION_ORDER.indexOf(b.section);
   if (bySection !== 0) return bySection;
+  if (a.waitingDecisions !== b.waitingDecisions) return b.waitingDecisions - a.waitingDecisions;
   const aMs = parseMs(a.activityAt);
   const bMs = parseMs(b.activityAt);
   const aKnown = Number.isFinite(aMs);

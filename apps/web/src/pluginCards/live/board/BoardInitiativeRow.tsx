@@ -214,12 +214,18 @@ export function BoardInitiativeRow({
           className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-md px-2.5 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <span className="flex min-w-0 items-center gap-2">
-            <span
-              title={card.title}
-              className="min-w-0 truncate text-sm text-foreground/75 group-hover/board-row:text-foreground"
-            >
-              {card.title}
-            </span>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span className="min-w-0 truncate text-sm text-foreground/75 group-hover/board-row:text-foreground" />
+                }
+              >
+                {card.title}
+              </TooltipTrigger>
+              <TooltipPopup side="top" className="max-w-sm">
+                {card.title}
+              </TooltipPopup>
+            </Tooltip>
             {showEnvironment ? (
               <span className="max-w-[8rem] shrink-0 truncate text-xs text-secondary-label">
                 {environmentLabel}
