@@ -7,6 +7,7 @@ import { FileCode2Icon } from "lucide-react";
 import { lazy, Suspense, useEffect, useEffectEvent, useState, type MouseEvent } from "react";
 
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
+import { isContextMenuOpen } from "~/contextMenuFallback";
 import { isElectron } from "~/env";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
 import {
@@ -175,7 +176,7 @@ export function WorkflowsPage() {
     const command = resolveShortcutCommand(event, keybindings, {
       context: { ...getWorkflowsShortcutContext(), rightPanelOpen: runPanelOpen },
     });
-    if (command === "rightPanel.close" && !runPanelOpen) return;
+    if (command === "rightPanel.close" && (!runPanelOpen || isContextMenuOpen())) return;
     if (command !== "rightPanel.toggle" && command !== "rightPanel.close") return;
     event.preventDefault();
     event.stopPropagation();
