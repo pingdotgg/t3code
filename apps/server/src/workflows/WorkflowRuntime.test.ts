@@ -478,10 +478,12 @@ it.effect("loads a workflow edited on disk after the folder watch recovers", () 
       const before = (yield* definitions.read).revision;
       yield* Deferred.await(lost);
       yield* fileSystem.writeFileString(at("greet.ts"), greet("hello"));
-      yield* TestClock.adjust("2 minutes");
+      // Recovery probes the folder with real I/O between ticks, so one big adjust can end before
+      // the next tick or the reload's debounce is waiting on the clock.
       yield* Workflows.wholeLists(workflows.watch).pipe(
         Stream.filter((snapshot) => (snapshot.definition?.revision ?? 0) > before),
         Stream.runHead,
+        Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
       );
       const loaded = (yield* definitions.read).files.find((file) => file.name === "greet.ts");
       assert.deepStrictEqual(loaded?.workflows, ["greet@1"]);
