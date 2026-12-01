@@ -43,6 +43,7 @@ import * as Manager from "./Manager.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
+import { SessionControl } from "./SessionControl.ts";
 
 vi.mock("./ServerBrowserContexts.ts", () => ({
   presentAsChrome: async () => {},
@@ -114,6 +115,9 @@ function makeSession(
       Promise.all(events.listeners(name).map((listener) => listener(...args))),
     detach: vi.fn(async () => {}),
     send: vi.fn(async (method: string, input?: unknown): Promise<Record<string, unknown>> => {
+      if (method === "Fetch.enable" && initialAuthChallenge) {
+        events.emit("Fetch.authRequired", initialAuthChallenge);
+      }
       if (method === "Page.getNavigationHistory") return { currentIndex: 0, entries: [{}] };
       if (method === "Page.getLayoutMetrics") return { cssVisualViewport: { pageX: 0, pageY: 0 } };
       if (method === "Page.captureScreenshot") {
@@ -402,6 +406,7 @@ let focusedFrame: ReturnType<typeof makeFrame> | null = null;
 let contextFailure: Error | null = null;
 let pageSetupFailure: Error | null = null;
 let initialNavigation: (() => Promise<void>) | null = null;
+let initialAuthChallenge: typeof basicChallenge | null = null;
 let desktopRendersNext = false;
 let desktopPageUrl = "about:blank";
 let desktopConnectionGate: PromiseWithResolvers<void> | null = null;
@@ -604,6 +609,7 @@ beforeEach(() => {
   contextFailure = null;
   pageSetupFailure = null;
   initialNavigation = null;
+  initialAuthChallenge = null;
   pageCopy = "";
   keyCopy = "";
   focusedFrame = null;
@@ -1642,6 +1648,164 @@ it.effect(
     ).pipe(Effect.provide(layer)),
 );
 
+it.effect.each([
+  { kind: "viewer", lateAnswer: false },
+  { kind: "viewer", lateAnswer: true },
+  { kind: "recording", lateAnswer: true },
+  { kind: "recording", lateAnswer: false },
+] as const)(
+  "a $kind does not block snapshots after a stalled stop, with late answer: $lateAnswer",
+  ({ kind, lateAnswer }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, broker, tabId } = yield* ready;
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+        const viewerScope = yield* Scope.fork(yield* Effect.scope);
+        const encoder = makeEncoderPage();
+        if (kind === "viewer") {
+          yield* browser.attachViewer(viewerInput(tabId, false)).pipe(Scope.provide(viewerScope));
+        } else {
+          encoderPageOverride = encoder as unknown as Page;
+          yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
+          encoderPageOverride = undefined;
+        }
+        const session = contexts[0]!.sessions.at(-1)!;
+        // Keep the stop unanswered through both handoff deadlines. It either
+        // answers while still attached or stays stalled until after detach.
+        const stalled = Promise.withResolvers<Record<string, unknown>>();
+        yield* Effect.addFinalizer(() => Effect.sync(() => stalled.resolve({})));
+        const stops = yield* Queue.unbounded<void>();
+        const resumes = yield* Queue.unbounded<void>();
+        const send = session.send.getMockImplementation()!;
+        let stalling = true;
+        let stopPending = false;
+        let startsBeforeStop = 0;
+        session.send.mockImplementation((method, input) => {
+          if (method === "Page.stopScreencast" && stalling) {
+            stalling = false;
+            stopPending = true;
+            Queue.offerUnsafe(stops, undefined);
+            return stalled.promise.finally(() => {
+              stopPending = false;
+            });
+          }
+          if (method === "Page.startScreencast") {
+            if (stopPending) startsBeforeStop++;
+            Queue.offerUnsafe(resumes, undefined);
+          }
+          return send(method, input);
+        });
+        const captures = () =>
+          contexts[0]!.sessions.flatMap((item) =>
+            item.send.mock.calls.filter(
+              ([method, input]) =>
+                method === "Page.captureScreenshot" &&
+                (input as { format: string }).format === "png",
+            ),
+          ).length;
+        const snapshot = broker.invoke<PreviewAutomationSnapshot>({
+          scope,
+          tabId,
+          operation: "snapshot",
+          input: {},
+        });
+        const first = yield* snapshot.pipe(Effect.forkScoped);
+        yield* Queue.take(stops);
+        expect(captures()).toBe(0);
+        // The pause gives up on the stalled session and the snapshot captures without it.
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_000));
+        expect(captures()).toBe(1);
+        // Its resume waits behind the stalled stop and gives up too, releasing the tab.
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_000));
+        expect((yield* Fiber.join(first)).accessibilityTree).toEqual(expect.any(String));
+        expect(startsBeforeStop).toBe(0);
+        expect(yield* Queue.size(resumes)).toBe(0);
+        if (lateAnswer) {
+          stalled.resolve({});
+          yield* Queue.take(resumes);
+          // Recovery needs no additional clock advance, and the next snapshot
+          // leaves the same session streaming again.
+          expect((yield* snapshot).accessibilityTree).toEqual(expect.any(String));
+          expect(
+            session.send.mock.calls
+              .filter(
+                ([method]) => method === "Page.stopScreencast" || method === "Page.startScreencast",
+              )
+              .at(-1)?.[0],
+          ).toBe("Page.startScreencast");
+          expect(startsBeforeStop).toBe(0);
+        } else if (kind === "recording") {
+          // Even cleanup acknowledgements may stall. Retiring the recording
+          // must release the capture lock before any of these promises answer.
+          // Let the pre-fix path finish cleanly if a failed assertion releases the stop.
+          encoder.evaluate.mockResolvedValue({ mimeType: null, count: 0, bytes: 0 });
+          session.detach.mockImplementation(() => stalled.promise.then(() => {}));
+          encoder.close.mockImplementation(() => stalled.promise.then(() => {}));
+          const started = yield* Queue.unbounded<void>();
+          const agent = SessionControl.prototype.agent;
+          using _started = vi.spyOn(SessionControl.prototype, "agent").mockImplementation(function <
+            A,
+          >(this: SessionControl, agentId: string, run: () => Promise<A>, deadlineMs?: number) {
+            const invoke = agent.bind(this);
+            return invoke(
+              agentId,
+              () => {
+                const result = run();
+                Queue.offerUnsafe(started, undefined);
+                return result;
+              },
+              deadlineMs,
+            );
+          });
+          const stopping = yield* broker
+            .invoke<void>({
+              scope,
+              tabId,
+              operation: "recordingStop",
+              input: {},
+            })
+            .pipe(Effect.flip, Effect.forkScoped);
+          yield* Queue.take(started);
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_000));
+          expect(session.detach).toHaveBeenCalledTimes(1);
+          expect(encoder.close).toHaveBeenCalledTimes(1);
+          const queued = yield* snapshot.pipe(Effect.forkScoped);
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_000));
+          expect(yield* Fiber.join(stopping)).toMatchObject({
+            _tag: "PreviewAutomationExecutionError",
+            cause: {
+              _tag: "PreviewAutomationExecutionError",
+              message: "The recording's screencast stop timed out; the recording was discarded.",
+            },
+          });
+          expect((yield* Fiber.join(queued)).accessibilityTree).toEqual(expect.any(String));
+          expect(captures()).toBe(2);
+          const retry = yield* broker
+            .invoke<void>({
+              scope,
+              tabId,
+              operation: "recordingStop",
+              input: {},
+            })
+            .pipe(Effect.flip);
+          expect(retry).toMatchObject({
+            _tag: "PreviewAutomationExecutionError",
+            cause: { _tag: "PreviewAutomationRecordingNotActiveError" },
+          });
+          stalled.resolve({});
+          yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
+          // Late answers from the retired recording cannot restart its session.
+          expect(yield* Queue.size(resumes)).toBe(0);
+          return;
+        }
+        yield* Scope.close(viewerScope, Exit.void);
+        expect((yield* snapshot).accessibilityTree).toEqual(expect.any(String));
+        expect(captures()).toBe(lateAnswer ? 3 : 2);
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
 it.effect(
   "takeover waits for the running agent and revokes snapshot refs before returning control",
   () =>
@@ -1840,6 +2004,119 @@ it.effect("reports a pending dialog without evaluating the page and resolves it 
         input: {},
       });
       expect(resolved.dialog).toBeNull();
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+const basicChallenge = {
+  requestId: "auth-1",
+  frameId: "main",
+  resourceType: "Document",
+  request: { url: "http://localhost:18914/", method: "GET", headers: {} },
+  authChallenge: {
+    source: "Server",
+    origin: "http://localhost:18914",
+    scheme: "basic",
+    realm: "test",
+  },
+};
+
+it.effect("an HTTP Basic challenge asks for credentials and sends them to Chromium", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, browser, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      const session = contexts[0]!.sessions[0]!;
+      // Without handleAuthRequests, Chromium renders the 401 body and never asks.
+      expect(session.send).toHaveBeenCalledWith(
+        "Fetch.enable",
+        expect.objectContaining({ handleAuthRequests: true }),
+      );
+      const signedIn = Promise.withResolvers<void>();
+      yield* Effect.addFinalizer(() => Effect.sync(() => signedIn.resolve()));
+      // Chromium holds the navigation until the challenge is answered.
+      page.goto.mockImplementationOnce(async () => {
+        session.emit("Fetch.authRequired", basicChallenge);
+        await signedIn.promise;
+      });
+      yield* broker.invoke({
+        scope,
+        tabId,
+        operation: "navigate",
+        input: { url: "http://localhost:18914/" },
+      });
+      const pending = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      expect(pending.dialog).toMatchObject({
+        type: "auth",
+        message: "http://localhost:18914 asks you to sign in. It says: test",
+      });
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      expect(pending.dialog?.authChallengeId).toBeTypeOf("string");
+      yield* viewer.input({ type: "dialog", accept: false, authChallengeId: "stale" });
+      expect(session.send).not.toHaveBeenCalledWith("Fetch.continueWithAuth", expect.anything());
+      yield* viewer.input({
+        type: "dialog",
+        accept: true,
+        authChallengeId: pending.dialog?.authChallengeId,
+        username: "tester",
+        password: "hunter2",
+      });
+      expect(session.send).toHaveBeenCalledWith("Fetch.continueWithAuth", {
+        requestId: "auth-1",
+        authChallengeResponse: {
+          response: "ProvideCredentials",
+          username: "tester",
+          password: "hunter2",
+        },
+      });
+      expect(yield* Queue.clear(viewer.output)).toContainEqual(
+        expect.objectContaining({ _tag: "control", dialog: null }),
+      );
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("an HTTP Basic challenge received during tab setup can be dismissed", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      initialAuthChallenge = basicChallenge;
+      const { broker, tabId } = yield* ready;
+      const session = contexts[0]!.sessions[0]!;
+      const pending = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      const authChallengeId = pending.dialog?.authChallengeId;
+      expect(authChallengeId).toBeTypeOf("string");
+      const accept = yield* broker
+        .invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "dialog",
+          input: { accept: true, authChallengeId },
+        })
+        .pipe(Effect.flip);
+      expect(accept).toMatchObject({ reason: "dialogPending" });
+      expect(session.send).not.toHaveBeenCalledWith("Fetch.continueWithAuth", expect.anything());
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "dialog",
+        input: { accept: false, authChallengeId },
+      });
+      expect(session.send).toHaveBeenCalledWith("Fetch.continueWithAuth", {
+        requestId: "auth-1",
+        authChallengeResponse: { response: "CancelAuth" },
+      });
+      expect(status.dialog).toBeNull();
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -2585,6 +2862,51 @@ it.effect.each([false, true])(
         }
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a long title is cut without splitting an emoji or flag and watched as reported", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { tabId } = yield* ready;
+      const { page, sessions } = contexts[0]!;
+      const documentTitle = `a${"😀".repeat(254)}🇯🇵END`;
+      page.title.mockImplementation(async () => documentTitle);
+      const send = sessions[0]!.send;
+      const respond = send.getMockImplementation()!;
+      const watched = Promise.withResolvers<string>();
+      send.mockImplementation((method, input) => {
+        const evaluate = input as { contextId?: number; expression?: string } | undefined;
+        if (method === "Runtime.evaluate" && evaluate?.contextId === 11) {
+          watched.resolve(evaluate.expression!);
+        }
+        return respond(method, input);
+      });
+      const manager = yield* Manager.PreviewManager;
+      const events = yield* manager.subscribeEvents;
+      yield* Effect.promise(() => page.goto("https://example.com/emoji"));
+      let event = yield* PubSub.take(events);
+      while (
+        event.type !== "navigated" ||
+        event.tabId !== tabId ||
+        event.snapshot.navStatus._tag !== "Success"
+      ) {
+        event = yield* PubSub.take(events);
+      }
+      const { title } = event.snapshot.navStatus;
+      expect(title).toBe(`a${"😀".repeat(254)}`);
+      expect(title.isWellFormed()).toBe(true);
+
+      const watch = yield* Effect.promise(() => watched.promise);
+      const prelude = /^new Promise\(\(resolve\) => \{\n([\s\S]*?)\n  if \(changed\(\)\)/.exec(
+        watch,
+      )![1]!;
+      const titleChanged = new Function("document", `${prelude}\nreturn changed();`) as (document: {
+        title: string;
+      }) => boolean;
+      expect(titleChanged({ title: documentTitle })).toBe(false);
+      expect(titleChanged({ title: "Other" })).toBe(true);
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
 it.effect("a tab showing a data: page reports its URL without the content", () =>
@@ -3804,6 +4126,39 @@ it.effect("preview_open reports a hidden desktop tab it reveals as visible", () 
 
       expect(opened.visible).toBe(true);
       expect(opened.tabs).toEqual([expect.objectContaining({ tabId, visible: true })]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("browser automation stays available without an open tab", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const emptyScope = {
+        ...scope,
+        thread: { ...scope.thread, threadId: ThreadId.make("empty-browser-thread") },
+      };
+      const empty = yield* broker.invoke<PreviewAutomationStatus>({
+        scope: emptyScope,
+        operation: "status",
+        input: {},
+      });
+      expect(empty).toMatchObject({ available: true, visible: false, tabId: null });
+      yield* broker.invoke({ scope, tabId, operation: "close", input: {} });
+      const closed = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "status",
+        input: {},
+      });
+      expect(closed).toMatchObject({ available: true, visible: false, tabId: null });
+      expect(contexts).toHaveLength(1);
+      const reopened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { open: false },
+      });
+      expect(reopened.available).toBe(true);
+      expect(reopened.tabId).not.toBeNull();
     }),
   ).pipe(Effect.provide(layer)),
 );
