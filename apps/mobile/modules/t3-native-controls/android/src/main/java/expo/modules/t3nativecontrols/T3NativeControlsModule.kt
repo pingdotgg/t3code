@@ -70,12 +70,12 @@ class T3NativeControlsModule : Module() {
       }
     }
 
-    AsyncFunction("saveImageToLibrary") { uri: String, mimeType: String, name: String ->
+    AsyncFunction("saveMediaToLibrary") { uri: String, mimeType: String, name: String ->
       val context = appContext.reactContext ?: error("The app is not active.")
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        saveImageToPictures(context, Uri.parse(uri), mimeType, name)
+        saveMediaToCollection(context, Uri.parse(uri), mimeType, name)
       } else {
-        error("Saving images needs Android 10 or later.")
+        error("Saving media needs Android 10 or later.")
       }
     }
 
@@ -122,27 +122,34 @@ class T3NativeControlsModule : Module() {
 
 // Android 10+ lets apps add their own media without a storage permission.
 @RequiresApi(Build.VERSION_CODES.Q)
-private fun saveImageToPictures(context: Context, source: Uri, mimeType: String, name: String) {
+private fun saveMediaToCollection(context: Context, source: Uri, mimeType: String, name: String) {
+  val video = mimeType.startsWith("video/")
   val resolver = context.contentResolver
   val values = ContentValues().apply {
-    put(MediaStore.Images.Media.DISPLAY_NAME, name)
-    put(MediaStore.Images.Media.MIME_TYPE, mimeType)
-    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/T3 Code")
-    put(MediaStore.Images.Media.IS_PENDING, 1)
+    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+    put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+    put(
+      MediaStore.MediaColumns.RELATIVE_PATH,
+      "${if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES}/T3 Code"
+    )
+    put(MediaStore.MediaColumns.IS_PENDING, 1)
   }
-  val target = resolver.insert(
-    MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
-    values
-  ) ?: error("Could not create the image in Pictures.")
+  val collection = if (video) {
+    MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+  } else {
+    MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+  }
+  val target = resolver.insert(collection, values)
+    ?: error(if (video) "Could not create the video in Movies." else "Could not create the image in Pictures.")
   runCatching {
-    val input = resolver.openInputStream(source) ?: error("The image is no longer available.")
+    val input = resolver.openInputStream(source) ?: error("The file is no longer available.")
     input.use { from ->
-      val output = resolver.openOutputStream(target) ?: error("Could not write the image.")
+      val output = resolver.openOutputStream(target) ?: error("Could not write the file.")
       output.use { from.copyTo(it) }
     }
     resolver.update(
       target,
-      ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) },
+      ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
       null,
       null
     )

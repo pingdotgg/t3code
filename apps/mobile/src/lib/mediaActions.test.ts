@@ -24,7 +24,10 @@ vi.mock("react", () => ({
   useRef: <A>(current: A) => ({ current }),
   useState: <A>(initial: A) => [initial, () => {}],
 }));
-vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
+vi.mock("react-native", () => ({
+  Alert: { alert: vi.fn() },
+  AccessibilityInfo: { announceForAccessibility: vi.fn() },
+}));
 vi.mock("gt-react-native", async (importOriginal) => {
   const gt = await importOriginal<typeof import("gt-react-native")>();
   return { ...gt, useGT: () => gt.mFallback, useMessages: () => gt.mFallback };
@@ -61,9 +64,9 @@ vi.mock("./attachmentDownload", () => ({
   downloadAttachmentForPreview: state.downloadPreview,
   shareLocalAttachment: state.shareLocal,
 }));
-vi.mock("./saveImageToLibrary", () => ({
-  canSaveImageToLibrary: (mimeType: string) => mimeType === "image/png",
-  saveImageToLibrary: state.saveImage,
+vi.mock("./saveToLibrary", () => ({
+  canSaveToLibrary: (mimeType: string) => mimeType === "image/png" || mimeType === "video/mp4",
+  saveToLibrary: state.saveImage,
 }));
 vi.mock("expo-haptics", () => ({
   notificationAsync: async () => {},
@@ -214,4 +217,27 @@ it("saves a host image from its downloaded file, then removes the file", async (
     expect.objectContaining({ url: "https://host.test/image.png" }),
   );
   expect(state.saveImage).toHaveBeenCalledWith("file:///cache/image.png", "image/png", "image.png");
+});
+
+it("saves a host video to the library from its download button", async () => {
+  state.sessions.set(environmentId, granted);
+  state.refresh.mockResolvedValue("https://host.test/clip.mp4");
+  const disposed = Promise.withResolvers<void>();
+  state.downloadPreview.mockResolvedValue({
+    uri: "file:///cache/clip.mp4",
+    dispose: disposed.resolve,
+  });
+
+  const media = useMediaActions({
+    ...hostSource(),
+    resource: { _tag: "media-file", threadId, path: "/repo/clip.mp4" },
+    name: "clip.mp4",
+    mimeType: "video/mp4",
+  });
+  expect(media.actions.map(({ id }) => id)).toContain("save-video");
+  media.download!.run();
+  await disposed.promise;
+
+  expect(state.saveImage).toHaveBeenCalledWith("file:///cache/clip.mp4", "video/mp4", "clip.mp4");
+  expect(state.download).not.toHaveBeenCalled();
 });

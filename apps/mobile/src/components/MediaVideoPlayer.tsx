@@ -15,6 +15,7 @@ import { loadVideoThumbnail } from "../lib/videoThumbnails";
 import { type MediaActionsSource } from "../lib/mediaActionsSource";
 import { useMediaVideoPlayback } from "../lib/useMediaVideoPlayback";
 import { MediaActionsMenu } from "./MediaActionsMenu";
+import { MediaDownloadButton } from "./MediaDownloadButton";
 import { createAudioPlaybackSession } from "../lib/audioSession";
 
 function LoadedMediaVideo(props: {
@@ -257,6 +258,9 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
           </Pressable>
         </MediaActionsMenu>
       )}
+      {mediaActions.download && !props.expanded && !props.unavailable && props.uri !== null ? (
+        <MediaDownloadButton download={mediaActions.download} name={props.name} />
+      ) : null}
     </View>
   );
   if (!props.fitToVideo) return frame;
