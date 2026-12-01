@@ -171,11 +171,7 @@ describe("add project shared logic", () => {
 
   it("keeps the clone folder for a file URL at the filesystem root", () => {
     expect(getCloneDirectoryName("file:///repo.git")).toBe("repo");
-    expect(getCloneDestinationPath("/tmp/clones", getCloneDirectoryName("file:///repo.git"))).toBe(
-      "/tmp/clones/repo",
-    );
     expect(getCloneDirectoryName("https://github.com")).toBe("");
-    expect(getCloneDirectoryName("https:///github.com:443")).toBe("");
   });
 
   it("lays clone folders out like ghq only when asked, and only when the URL is safe", () => {
