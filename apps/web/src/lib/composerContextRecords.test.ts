@@ -290,6 +290,7 @@ describe("composerContextRecords", () => {
     });
     const [decoded] = decodeMessageContext({ version: 1, records: [record] }).records;
     expect(decoded).toEqual(record);
+    expect(record.elementIds).toEqual(["el_1"]);
     expect(record.pageUrl).toBe(`${pageUrl.slice(0, 2_047)}…`);
   });
 
