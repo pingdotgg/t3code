@@ -890,6 +890,61 @@ effectIt.effect.each(["linux", "darwin"] as const)(
 );
 
 effectIt.effect.each(["linux", "darwin"] as const)(
+  "keeps a server whose retitled forks share its socket with the agent thread on %s",
+  (platform) => {
+    const port = 43_128;
+    // Puma with Solid Queue: forks inherit the listening socket, then a long `$0` overwrites
+    // their environment, so only the server itself still names the thread.
+    const procFiles: Record<string, string> = {
+      "/proc/6644/environ": `PATH=/usr/bin\0${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
+      "/proc/6644/cmdline": "ruby\0bin/rails\0server\0",
+      "/proc/6755/environ": "",
+      "/proc/6759/environ": "",
+      "/proc/6761/environ": "",
+    };
+    const missing = FileSystem.makeNoop({});
+    const layer = layerScanner.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          FileSystem.layerNoop({
+            readFileString: (path) => {
+              const content = procFiles[path];
+              return content === undefined ? missing.readFileString(path) : Effect.succeed(content);
+            },
+          }),
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.succeed(
+                processOutput(
+                  input.command === "lsof"
+                    ? [6644, 6755, 6759, 6761]
+                        .map((pid) => `p${pid}\ncruby\nn127.0.0.1:${port}\n`)
+                        .join("")
+                    : `  6644 1 ruby bin/rails s -p 3619 PATH=/usr/bin ${PortScanner.AGENT_THREAD_ENV}=thread-agent\n` +
+                        "  6755 6644 solid-queue-fork-supervisor(1.7.2): supervising 6759, 6761\n" +
+                        "  6759 6755 solid-queue-dispatcher(1.7.2): dispatching every 1 seconds\n" +
+                        "  6761 6755 solid-queue-worker(1.7.2): waiting for jobs in *\n",
+                ),
+              ),
+          }),
+          Layer.succeed(HostProcess.Platform, platform),
+          FetchHttpClient.layer.pipe(
+            Layer.provide(Layer.succeed(FetchHttpClient.Fetch, () => Promise.reject(new Error()))),
+          ),
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+      expect(yield* scanner.scan()).toMatchObject([
+        { port, pid: 6644, agent: { threadId: "thread-agent" } },
+      ]);
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+effectIt.effect.each(["linux", "darwin"] as const)(
   "attributes listeners to the agent thread in their environment on %s, after the agent exits",
   (platform) => {
     const agentPort = 43_124;
