@@ -1430,6 +1430,8 @@ export default function ChatView(props: ChatViewProps) {
     activeEnvironmentUnavailable,
     activeEnvironmentUnavailableState,
     activeThreadEnvironmentId: activeThread?.environmentId ?? null,
+    activeThread:
+      serverThread === null ? null : { threadId: serverThread.id, title: serverThread.title },
     serverConfig,
     hasMultipleRegisteredEnvironments: environments.length > 1,
     automaticEnvironment,

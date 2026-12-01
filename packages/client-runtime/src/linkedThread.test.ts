@@ -129,6 +129,49 @@ it.effect("keeps the thread a view showed while its reopened stream has read not
   }).pipe(Effect.scoped),
 );
 
+it.effect("shows another environment's copy as one, and never in place of newer turns", () =>
+  Effect.gen(function* () {
+    const copy = (sequence: number): OrchestrationV2ThreadStreamItem => ({
+      kind: "snapshot",
+      snapshotSequence: sequence,
+      projection: v2Projection,
+      copy: { copiedAt: 1_000 },
+    });
+    const views = yield* Queue.unbounded<LinkedThreadView>();
+    yield* followLinkedThread({
+      items: Stream.make(
+        copy(4),
+        retitled(5, "Copied"),
+        snapshot(6),
+        // The owner went away again; its copy is older than what the view shows.
+        copy(5),
+        retitled(6, "Stale"),
+        snapshot(7),
+      ).pipe(Stream.concat(Stream.never)),
+      historyPage: () => Effect.die("unused"),
+    }).pipe(
+      Stream.runForEach((view) => Queue.offer(views, view)),
+      Effect.forkScoped,
+    );
+
+    const copied = yield* Queue.take(views);
+    expect([copied.copiedAt, copied.thread.sequence]).toEqual([1_000, 4]);
+    expect([titleOf(yield* Queue.take(views)), (yield* Queue.take(views)).copiedAt]).toEqual([
+      "Copied",
+      null,
+    ]);
+    const older = yield* Queue.take(views);
+    expect([older.copiedAt, older.thread.sequence, older.error]).toEqual([
+      null,
+      6,
+      { _tag: "PeerLinkThreadReadError", reason: "unreachable", label: null, message: "" },
+    ]);
+    expect((yield* Queue.take(views)).thread.sequence).toBe(6);
+    const live = yield* Queue.take(views);
+    expect([live.copiedAt, live.thread.sequence, live.error]).toEqual([null, 7, null]);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("loads the turns before a snapshot's window once per request", () =>
   Effect.gen(function* () {
     const asked: string[] = [];
