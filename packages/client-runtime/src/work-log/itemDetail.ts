@@ -179,15 +179,23 @@ function decimalKey(number: string): string {
 
 /** Keep raw JSON when parsing would drop a repeated key or change a number's value. */
 function hasLossyJson(json: string): boolean {
-  const objectKeys: Array<Set<unknown> | null> = [];
+  const objectKeys: Array<{ keys: Set<unknown>; index: number; plain: boolean } | null> = [];
   for (const [token, string, colon, mantissa] of json.matchAll(JSON_TOKEN)) {
-    if (token === "{" || token === "[") objectKeys.push(token === "{" ? new Set() : null);
-    else if (token === "}" || token === "]") objectKeys.pop();
+    if (token === "{" || token === "[") {
+      objectKeys.push(token === "{" ? { keys: new Set(), index: -1, plain: false } : null);
+    } else if (token === "}" || token === "]") objectKeys.pop();
     else if (string !== undefined && colon !== undefined) {
-      const keys = objectKeys.at(-1);
+      const object = objectKeys.at(-1);
       const key = parseJson(string);
-      if (keys?.has(key)) return true;
-      keys?.add(key);
+      if (object?.keys.has(key)) return true;
+      object?.keys.add(key);
+      // Stringifying lists integer-like keys first, in ascending order, so any other order moves.
+      if (object && typeof key === "string") {
+        const index = /^(?:0|[1-9]\d*)$/.test(key) && Number(key) < 2 ** 32 - 1 ? Number(key) : -1;
+        if (index < 0) object.plain = true;
+        else if (object.plain || index < object.index) return true;
+        else object.index = index;
+      }
     }
     if (mantissa === undefined) continue;
     const value = Number(token);
