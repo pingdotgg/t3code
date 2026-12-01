@@ -1,5 +1,6 @@
 // Run with Node and the absolute path to a pinned Codey installation.
 import * as NodeAssert from "node:assert/strict";
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
@@ -55,6 +56,7 @@ const home = await NodeFSP.realpath(
 const workspace = NodePath.join(home, "project");
 const platform = Effect.runSync(HostProcess.Platform);
 const native = platform === "darwin";
+const verifyReview = native && fixture === "--review";
 const requests: Array<Record<string, unknown>> = [];
 const destinations: Array<{ path: string | undefined; authorization: string | undefined }> = [];
 const server = NodeHttp.createServer(async (req, res) => {
@@ -166,6 +168,27 @@ const modelConfig = (id: string) =>
 const codeyDir = NodePath.join(home, ".codey", "agent");
 const piDir = NodePath.join(home, ".pi", "agent");
 for (const dir of [workspace, codeyDir, piDir]) await NodeFSP.mkdir(dir, { recursive: true });
+if (verifyReview) {
+  const git = (...args: string[]) => NodeChildProcess.execFileSync("git", args, { cwd: workspace });
+  git("init", "-q");
+  const file = NodePath.join(workspace, "review-fixture.txt");
+  await NodeFSP.writeFile(file, "before review\n");
+  git("add", "review-fixture.txt");
+  git(
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "core.hooksPath=/dev/null",
+    "commit",
+    "-qm",
+    "fixture",
+  );
+  await NodeFSP.writeFile(file, "after review\n");
+}
 const piModels = modelConfig("pi-only");
 await NodeFSP.writeFile(NodePath.join(codeyDir, "models.json"), modelConfig("codey-only"));
 await NodeFSP.writeFile(NodePath.join(piDir, "models.json"), piModels);
@@ -254,6 +277,7 @@ const program = Effect.gen(function* () {
   ) {
     let providerTurnId: Parameters<typeof runtime.interruptTurn>[0]["providerTurnId"] | undefined;
     let visible = false;
+    const reviewEvents: string[] = [];
     let approvalId: Parameters<typeof runtime.respondToRuntimeRequest>[0]["requestId"] | undefined;
     let approvalSettled = false;
     const plans: Array<{ id: string; steps: readonly string[] }> = [];
@@ -263,6 +287,13 @@ const program = Effect.gen(function* () {
         Effect.gen(function* () {
           NodeAssert.equal(event.driver, "codey");
           if (event.type === "provider_turn.updated") providerTurnId = event.providerTurn.id;
+          if (
+            text === "/review" &&
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "system_notice"
+          ) {
+            reviewEvents.push(event.turnItem.message);
+          }
           if (event.type === "plan.updated" && event.plan.kind === "todo_list") {
             plans.push({ id: event.plan.id, steps: event.plan.steps.map((step) => step.status) });
           }
@@ -278,6 +309,9 @@ const program = Effect.gen(function* () {
             if (!visible && cancel) {
               NodeAssert.ok(providerTurnId);
               yield* runtime.interruptTurn({ providerTurnId, providerThread });
+            }
+            if (text === "/review" && !event.message.streaming) {
+              reviewEvents.push("assistant findings");
             }
             visible = true;
           }
@@ -317,6 +351,13 @@ const program = Effect.gen(function* () {
             return false;
           }
           NodeAssert.ok(visible);
+          if (text === "/review") {
+            NodeAssert.deepEqual(reviewEvents, [
+              ">> Code review started: current changes <<",
+              "assistant findings",
+              "<< Code review finished >>",
+            ]);
+          }
           if (text.includes("CODEY_TASKS")) {
             NodeAssert.deepEqual(
               plans.map((plan) => plan.steps),
@@ -463,6 +504,15 @@ const program = Effect.gen(function* () {
         ),
       );
       yield* turn(runtime, thread, 1, "CODEY_FIRST");
+      if (verifyReview) {
+        const count = requests.length;
+        yield* turn(runtime, thread, 2, "/review");
+        NodeAssert.equal(requests.length, count + 1);
+        const review = requests.at(-1);
+        NodeAssert.ok(!review?.tools || (Array.isArray(review.tools) && review.tools.length === 0));
+        NodeAssert.match(JSON.stringify(review?.messages), /after review/);
+        NodeAssert.doesNotMatch(JSON.stringify(review?.messages), /CODEY_FIRST/);
+      }
       if (verifyTasks && native) yield* turn(runtime, thread, 2, "CODEY_TASKS");
       yield* turn(runtime, thread, 3, "CODEY_WRITE", false, !native);
       yield* turn(runtime, thread, 4, "CODEY_BASH", false, !native);
