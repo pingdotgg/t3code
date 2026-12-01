@@ -306,9 +306,7 @@ describe("PullRequestChecksPopover", () => {
 });
 
 describe("PullRequestsPage shortcuts", () => {
-  const panelState = () =>
-    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, PULL_REQUESTS_PANEL_REF);
-  const openPullRequestPanel = () => {
+  it("ignores right panel shortcuts while a menu is open", async () => {
     useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} });
     useRightPanelStore.getState().openPullRequest(PULL_REQUESTS_PANEL_REF, {
       environmentId: "env-1",
@@ -316,16 +314,17 @@ describe("PullRequestsPage shortcuts", () => {
       repository: "owner/repo",
       number: 7,
     });
-    return {
+    using _cleanup = {
       [Symbol.dispose]: () =>
         useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} }),
     };
-  };
-
-  it("ignores right panel shortcuts while a menu is open", async () => {
-    using _panel = openPullRequestPanel();
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     await using screen = await render(<PullRequestsPage />);
+    const panelState = () =>
+      selectThreadRightPanelState(
+        useRightPanelStore.getState().byThreadKey,
+        PULL_REQUESTS_PANEL_REF,
+      );
     await vi.waitFor(() => expect(panelState().isOpen).toBe(true));
 
     await userEvent.click(screen.getByRole("button", { name: /^Sort pull requests:/ }));
@@ -335,6 +334,7 @@ describe("PullRequestsPage shortcuts", () => {
     await act(() => {
       for (const init of [
         { key: "b", ctrlKey: true, altKey: true },
+        { key: "e", ctrlKey: true, altKey: true },
         { key: "w", ctrlKey: true },
       ]) {
         document.body.dispatchEvent(
@@ -344,29 +344,14 @@ describe("PullRequestsPage shortcuts", () => {
     });
 
     await expect.element(menu).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Maximize panel", exact: true }))
+      .toBeInTheDocument();
     await vi.waitFor(() => {
       const panel = panelState();
       expect(panel.isOpen).toBe(true);
       expect(panel.surfaces).toHaveLength(1);
     });
-  });
-
-  it("keeps the panel size when the maximize shortcut is pressed in the Filters menu", async () => {
-    using _panel = openPullRequestPanel();
-    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
-    await using screen = await render(<PullRequestsPage />);
-    const maximize = screen.getByRole("button", { name: "Maximize panel", exact: true });
-    await expect.element(maximize).toBeVisible();
-
-    await userEvent.click(screen.getByRole("button", { name: /^Filters/ }));
-    const menu = page.getByRole("menu");
-    await expect.element(menu).toBeVisible();
-    await vi.waitFor(() => expect(menu.element().contains(document.activeElement)).toBe(true));
-
-    await userEvent.keyboard("{Control>}{Alt>}e{/Alt}{/Control}");
-
-    await expect.element(menu).toBeVisible();
-    expect(maximize.query()).not.toBeNull();
   });
 });
 
