@@ -194,6 +194,16 @@ describe("toolCallDiff", () => {
     expect(paths(windows)).toEqual(["src\\a.ts"]);
   });
 
+  it("keeps a tab inside a quoted Claude Write filename", () => {
+    const diffStr = '--- /dev/null\n+++ "/w/name\\tpart.txt"\n@@ -0,0 +1,1 @@\n+hello\n';
+    const rendered = getRenderablePatch(
+      toolCallDiff({ fileName: "/w/name\tpart.txt", diffStr }, "/w").patch,
+    );
+    if (rendered?.kind !== "files") throw new Error("Expected a file diff");
+    expect(rendered.files.map((file) => resolveFileDiffPath(file))).toEqual(["name\tpart.txt"]);
+    expect(getDiffLineStat(rendered.files)).toEqual({ additions: 1, deletions: 0 });
+  });
+
   it("preserves a multi-file patch whose first change is an empty file", () => {
     const diffStr = [
       'diff --git "a/empty.ts" "b/empty.ts"',
@@ -220,6 +230,64 @@ describe("toolCallDiff", () => {
       ],
     });
     expect(patch).toBe(diffStr);
+  });
+
+  it("keeps both files of a multi-file add whose first path has a control character", () => {
+    const diffStr = [
+      'diff --git "a//w/odd\\aname.txt" "b//w/odd\\aname.txt"',
+      "--- /dev/null",
+      '+++ "b//w/odd\\aname.txt"',
+      "@@ -0,0 +1,1 @@",
+      "+hello",
+      'diff --git "a//w/z-normal.txt" "b//w/z-normal.txt"',
+      "--- /dev/null",
+      '+++ "b//w/z-normal.txt"',
+      "@@ -0,0 +1,1 @@",
+      "+hello",
+      "",
+    ].join("\n");
+    const { patch } = toolCallDiff(
+      {
+        fileName: "/w/odd\u0007name.txt",
+        diffStr,
+        status: "completed",
+        changes: [
+          { operation: "add", path: "/w/odd\u0007name.txt" },
+          { operation: "add", path: "/w/z-normal.txt" },
+        ],
+      },
+      "/w",
+    );
+    const rendered = getRenderablePatch(patch);
+    if (rendered?.kind !== "files") throw new Error("Expected a file diff");
+    expect(rendered.files.map(resolveFileDiffPath)).toEqual(["odd\u0007name.txt", "z-normal.txt"]);
+    expect(rendered.files.map((file) => file.additionLines)).toEqual([["hello\n"], ["hello\n"]]);
+  });
+
+  it("keeps multi-file OpenCode patches whole but wraps a lone added file's Index: contents", () => {
+    // Captured from OpenCode 1.19.4 apply_patch.
+    const file = (path: string, hunk = "") =>
+      `Index: ${path}\n${"=".repeat(67)}\n--- ${path}\n+++ ${path}\n${hunk}\n`;
+    const added = file("/w/new.txt", "@@ -0,0 +1,1 @@\n+new\n");
+    const add = { operation: "add", path: "/w/new.txt" };
+    for (const [diffStr, second] of [
+      [added + file("/w/empty.txt"), { operation: "add", path: "/w/empty.txt" }],
+      [
+        added + file("/w/a.txt", "@@ -1 +1 @@\n-old\n+changed\n"),
+        { operation: "move", path: "/w/b.txt", oldPath: "/w/a.txt" },
+      ],
+      [
+        `${added}\nIndex: /w/cut.txt\n${"=".repeat(67)}\n--- /w/cut.txt\n+++ /w/c`,
+        { operation: "add", path: "/w/cut.txt" },
+      ],
+    ] as const) {
+      expect(toolCallDiff({ fileName: add.path, diffStr, changes: [add, second] }).patch).toBe(
+        diffStr,
+      );
+    }
+    expect(toolCallDiff({ fileName: add.path, diffStr: added, changes: [add] }).patch).toContain(
+      "+Index: /w/new.txt\n",
+    );
   });
 
   it("wraps one added file whose content repeats its own hunk-less header", () => {

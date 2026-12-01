@@ -45,7 +45,15 @@ describe("projectMonogram", () => {
     expect(projectMonogram("ಕ್ಷಮೆ")).toBe("ಕ್ಷಮೆ");
     expect(projectMonogram("ক্\u200Dষমা দল")).toBe("ক্\u200Dষদ");
     expect(projectMonogram("क्\u200Dবাংলা দল")).toBe("क्দ");
+    expect(projectMonogram("ക്ഷേമം")).toBe("ക്ഷേമം");
+    expect(projectMonogram("പ്രോജക്റ്റ്")).toBe("പ്രോക്റ്റ്");
     expect(projectMonogram("ഓര്\u200Dമ")).toBe("ഓമ");
+  });
+
+  it("keeps Khmer subscript consonants in the first cluster", () => {
+    expect(projectMonogram("ខ្មែរ")).toBe("ខ្មែរ");
+    expect(projectMonogram("ថ្មី")).toBe("ថ្មី");
+    expect(projectMonogram("ថ្មី ខ្មែរ")).toBe("ថ្មីខ្មែ");
   });
 
   it("normalizes width and keeps supplementary ideographs whole", () => {
