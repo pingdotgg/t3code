@@ -18,12 +18,14 @@ public final class T3NativeControlsModule: Module {
   public func definition() -> ModuleDefinition {
     Events("videoPlaybackChange")
     Constants {
+      var constants: [String: Any?] = [
+        "supportsWorkspaceColumns": false,
+        "launchHasHinge": T3LayoutMetricsView.launchHasHinge,
+      ]
       if #available(iOS 26.0, *) {
-        return [
-          "supportsWorkspaceColumns": NSClassFromString("RNSSplitHostComponentView") != nil,
-        ]
+        constants["supportsWorkspaceColumns"] = NSClassFromString("RNSSplitHostComponentView") != nil
       }
-      return ["supportsWorkspaceColumns": false]
+      return constants
     }
     View(T3SegmentedControlView.self) {
       ViewName("SegmentedControl")

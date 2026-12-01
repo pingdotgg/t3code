@@ -8,24 +8,36 @@ final class T3LayoutMetricsView: ExpoView {
   private var lastMetrics: NSDictionary?
   private var hasHinge: Bool? = false
 
-  // A hinge is a property of the device model, so every view shares the first answer. A model
-  // without one is saved, because learning that costs `assumeNoHingeIfSilent`'s wait.
-  private static let noHingeModelKey = "T3LayoutMetrics.noHingeModel"
+  // A hinge is a property of the device model, so every view shares the first answer, and the
+  // answer is saved for the model. Learning it costs `assumeNoHingeIfSilent`'s wait on a model
+  // without a hinge, and on a foldable the first hinge update can come later than that wait.
+  private static let hingeModelKey = "T3LayoutMetrics.hingeModel"
   private static let model: String = {
     var info = utsname()
     uname(&info)
     return withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
   }()
-  private static var knownHasHinge: Bool? =
-    UserDefaults.standard.string(forKey: noHingeModelKey) == model ? false : nil
+  private static var knownHasHinge: Bool? = {
+    let saved = UserDefaults.standard.string(forKey: hingeModelKey)
+    if saved == "\(model)=1" { return true }
+    if saved == "\(model)=0" { return false }
+    return nil
+  }()
+
+  /// The hinge answer JS can read before any view exists: false where no hinge API runs, else
+  /// the answer saved for this model, or nil on its first launch.
+  static var launchHasHinge: Bool? {
+    #if canImport(UIKit, _version: 9127.0.85)
+    if #available(iOS 27.1, *) {
+      return knownHasHinge
+    }
+    #endif
+    return false
+  }
 
   private static func remember(hasHinge: Bool) {
     knownHasHinge = hasHinge
-    if hasHinge {
-      UserDefaults.standard.removeObject(forKey: noHingeModelKey)
-    } else {
-      UserDefaults.standard.set(model, forKey: noHingeModelKey)
-    }
+    UserDefaults.standard.set("\(model)=\(hasHinge ? 1 : 0)", forKey: hingeModelKey)
   }
 
   required init(appContext: AppContext? = nil) {
