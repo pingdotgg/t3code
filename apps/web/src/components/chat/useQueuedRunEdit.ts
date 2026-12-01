@@ -422,6 +422,7 @@ export function useQueuedRunEdit(input: {
     const finishRemoval = queuedRunEdits.startSave(editKey);
     if (finishRemoval === null) return false;
     const { threadId, runId } = editing;
+    const draftBeforeCancel = useComposerDraftStore.getState().getComposerDraft(draftTarget);
     const result = await cancelQueuedRun({ environmentId, input: { threadId, runId } });
     if (result._tag !== "Success") {
       finishRemoval(false);
@@ -434,10 +435,17 @@ export function useQueuedRunEdit(input: {
     }
     // The run is gone, so the snapshot is kept even when another edit replaced this one.
     const stashed = move.stash();
-    if (finishRemoval(stashed) && stashed) {
-      move.clearComposer();
+    // Typing during the cancel is not in the stash entry; the run-left-queue recovery keeps it.
+    const changedDuringCancel = composerDraftContentChanged(
+      draftBeforeCancel,
+      useComposerDraftStore.getState().getComposerDraft(draftTarget),
+    );
+    if (finishRemoval(stashed && !changedDuringCancel) && stashed && !changedDuringCancel) {
+      if (currentRouteThreadKeyRef.current === editKey) {
+        move.clearComposer();
+        focusComposerSoon();
+      }
       discardQueuedEditDraft(queuedRunEditDraftId(routeThreadRef, runId));
-      focusComposerSoon();
     }
     return stashed;
   });

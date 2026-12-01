@@ -434,13 +434,29 @@ describe("useQueuedRunEdit", () => {
   );
 
   it.each([
-    { result: "Success", replaced: false, moved: true, cleared: 1, editing: false },
-    { result: "Failure", replaced: false, moved: false, cleared: 0, editing: true },
+    {
+      result: "Success",
+      replaced: false,
+      typed: false,
+      moved: true,
+      cleared: 1,
+      prompt: undefined,
+    },
+    {
+      result: "Failure",
+      replaced: false,
+      typed: false,
+      moved: false,
+      cleared: 0,
+      prompt: "changed",
+    },
     // The edit was cancelled and begun again while the cancel was in flight.
-    { result: "Success", replaced: true, moved: true, cleared: 0, editing: true },
+    { result: "Success", replaced: true, typed: false, moved: true, cleared: 0, prompt: "changed" },
+    // Text typed while the cancel was in flight is not in the stash entry.
+    { result: "Success", replaced: false, typed: true, moved: true, cleared: 0, prompt: "newer" },
   ] as const)(
-    "moving an edit to the stash after a $result cancel (replaced: $replaced)",
-    async ({ result, replaced, moved, cleared, editing }) => {
+    "moving an edit to the stash after a $result cancel (replaced: $replaced, typed: $typed)",
+    async ({ result, replaced, typed, moved, cleared, prompt }) => {
       const { hook } = setup();
       let settleCancel = (_value: { readonly _tag: "Success" | "Failure" }) => {};
       mocks.cancelQueuedRun.mockImplementation(
@@ -463,15 +479,16 @@ describe("useQueuedRunEdit", () => {
         await act(() => requireHook(hook).cancelEdit());
         await beginChangedEdit(hook);
       }
+      if (typed) {
+        await act(() => useComposerDraftStore.getState().setPrompt(editTarget, "newer"));
+      }
       await act(() => settleCancel({ _tag: result }));
 
       expect(await removal).toBe(moved);
       expect(move.stash).toHaveBeenCalledTimes(moved ? 1 : 0);
       expect(move.clearComposer).toHaveBeenCalledTimes(cleared);
-      expect(requireHook(hook).isEditing).toBe(editing);
-      expect(useComposerDraftStore.getState().getComposerDraft(editTarget)?.prompt).toBe(
-        editing ? "changed" : undefined,
-      );
+      expect(requireHook(hook).isEditing).toBe(prompt !== undefined);
+      expect(useComposerDraftStore.getState().getComposerDraft(editTarget)?.prompt).toBe(prompt);
       expect(mocks.cancelQueuedRun).toHaveBeenCalledExactlyOnceWith({
         environmentId: THREAD_A.environmentId,
         input: { threadId: THREAD_A.threadId, runId: RUN },
