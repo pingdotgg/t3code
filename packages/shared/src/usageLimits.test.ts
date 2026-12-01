@@ -1390,6 +1390,27 @@ describe("pooled account columns", () => {
     expect(pool!.windows[1]!.resets.map((reset) => reset.restoresPercent)).toEqual([40, 20]);
   });
 
+  // regression: #46998 accounts that never share a row get no gap slot
+  it("gives no column to an account that shares no row with the others", () => {
+    const [pool] = collectLimitPools(
+      [
+        account("a", [window, weekly]),
+        account("b", [
+          {
+            id: "monthly_spend",
+            kind: "monthly",
+            label: "Monthly spend",
+            usedPercent: 20,
+            windowDurationMins: 30 * 24 * 60,
+            resetsAt: "2026-09-20T12:00:00.000Z",
+          },
+        ]),
+      ],
+      now,
+    );
+    expect(keys(pool!)).toEqual([["a"], ["a"], ["b"]]);
+  });
+
   it("falls back to weekly resets when no account reports a session", () => {
     const [pool] = collectLimitPools(
       [
