@@ -4,6 +4,7 @@ import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import { isPublicFaviconHost, normalizeHostname } from "@t3tools/shared/hostClassification";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -102,9 +103,70 @@ export const guarded = Layer.effect(
   }),
 );
 
+export const EGRESS_CONNECT_TIMEOUT_CODE = "EKINCONNECTTIMEOUT";
+
+const layerAgentWithConnectDeadline = (lookup: NodeNet.LookupFunction) =>
+  Layer.effect(
+    NodeHttpClient.HttpAgent,
+    Effect.gen(function* () {
+      const agent = yield* NodeHttpClient.makeAgent({ lookup, keepAlive: true });
+      const runFork = Effect.runForkWith(yield* Effect.context<never>());
+      const boundConnect = (pool: typeof agent.http, connected: "connect" | "secureConnect") => {
+        const open = pool.createConnection.bind(pool);
+        pool.createConnection = (options, callback) => {
+          const socket = open(options, callback);
+          if (socket == null) return socket;
+          const deadline = runFork(
+            Effect.sleep("10 seconds").pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  socket.destroy(
+                    Object.assign(new Error("Connection timed out"), {
+                      code: EGRESS_CONNECT_TIMEOUT_CODE,
+                    }),
+                  );
+                }),
+              ),
+            ),
+          );
+          const clear = () => {
+            deadline.interruptUnsafe();
+            socket.off(connected, clear);
+            socket.off("close", clear);
+          };
+          socket.once(connected, clear);
+          socket.once("close", clear);
+          return socket;
+        };
+      };
+      boundConnect(agent.http, "connect");
+      boundConnect(agent.https, "secureConnect");
+      return agent;
+    }),
+  );
+
 // The Node client follows no redirects and does not import undici into the single executable.
 export const layerWithGuardedLookup = (resolve: Resolve) =>
-  NodeHttpClient.layerNodeHttpOptions({ lookup: guardedLookup(resolve), keepAlive: true });
+  HttpClient.layerMergedContext(
+    NodeHttpClient.makeNodeHttp.pipe(
+      Effect.map(
+        HttpClient.transform((response, request) =>
+          response.pipe(
+            Effect.catchDefect((cause) =>
+              Predicate.hasProperty(cause, "code") &&
+              (cause.code === "ERR_INVALID_CHAR" || cause.code === "ERR_HTTP_INVALID_HEADER_VALUE")
+                ? Effect.fail(
+                    new HttpClientError.HttpClientError({
+                      reason: new HttpClientError.TransportError({ request, cause }),
+                    }),
+                  )
+                : Effect.die(cause),
+            ),
+          ),
+        ),
+      ),
+    ),
+  ).pipe(Layer.provide(layerAgentWithConnectDeadline(guardedLookup(resolve))));
 
 /** The gateway's only way out. */
 export const layer = guarded.pipe(Layer.provide(layerWithGuardedLookup(NodeDns.lookup)));
