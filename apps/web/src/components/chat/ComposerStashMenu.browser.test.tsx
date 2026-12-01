@@ -289,6 +289,12 @@ it("leaves modified Enter and arrows in the composer alone while the stash is op
   await expect.element(editor()).toHaveValue("Unsent draft\n");
   await expect.element(stash().getByText("first prompt")).toBeVisible();
   await expect.element(stash().getByText("second prompt")).toBeVisible();
+
+  await press("{Enter>3/}");
+  await expect.element(stash()).not.toBeInTheDocument();
+  await expect.element(editor()).toHaveValue("first prompt");
+  await press("{Enter}");
+  await expect.element(editor()).toHaveValue("first prompt\n");
 });
 
 it("does not restore on Shift+Enter when a stash restore button is focused", async () => {
