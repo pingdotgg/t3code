@@ -1,8 +1,15 @@
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import {
+  beginIssueCommentPost,
+  editIssueCommentDraft,
+  finishIssueCommentPost,
+  issueCommentDraftAtom,
+} from "@t3tools/client-runtime/state/issues";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, IssueCommentAudience, IssueRef } from "@t3tools/contracts";
 import { msg, useGT } from "gt-react";
 import { ArrowUpIcon, ChevronDownIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { useContext, useRef } from "react";
 
 import { m } from "~/i18n/messages";
 import { TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFieldSpeech";
@@ -21,27 +28,23 @@ import { toastManager } from "../ui/toast";
 export function IssueCommentComposer({
   environmentId,
   reference,
+  issueUrl,
   blocked,
   audiences,
 }: {
   environmentId: EnvironmentId;
   reference: IssueRef;
+  issueUrl: string;
   /** Why the viewer cannot comment here; null when they can. */
   blocked: string | null;
   /** Each comment is an internal note unless the viewer picks a reply to the customer. */
   audiences: boolean;
 }) {
   const gt = useGT();
-  // Internal by default: a customer reply is always an explicit choice.
-  const [audience, setAudience] = useState<IssueCommentAudience>("internal");
-  // Read at send: a send queued behind dictation goes out with the audience shown then.
-  const latestAudience = useRef(audience);
-  const changeAudience = (value: IssueCommentAudience) => {
-    latestAudience.current = value;
-    setAudience(value);
-  };
-  const [body, setBody] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+  const registry = useContext(RegistryContext);
+  const draftAtom = issueCommentDraftAtom(environmentId, issueUrl);
+  const { audience, body, posting: submitting } = useAtomValue(draftAtom);
+  const setBody = (body: string) => editIssueCommentDraft(registry, draftAtom, { body });
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const comment = useAtomCommand(issueEnvironment.comment, { reportFailure: false });
   const locked = blocked !== null || submitting;
@@ -56,17 +59,18 @@ export function IssueCommentComposer({
   });
 
   const submit = async (text: string) => {
-    if (text.trim().length === 0 || locked) return;
-    setSubmitting(true);
+    if (blocked !== null) return;
+    const pending = beginIssueCommentPost(registry, draftAtom, text);
+    if (pending === null) return;
     const result = await comment({
       environmentId,
       input: {
         ...reference,
-        body: text,
-        ...(audiences ? { audience: latestAudience.current } : {}),
+        body: pending.body,
+        ...(audiences ? { audience: pending.audience } : {}),
       },
     });
-    setSubmitting(false);
+    finishIssueCommentPost(registry, draftAtom, pending, result._tag === "Success");
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
@@ -76,9 +80,7 @@ export function IssueCommentComposer({
           m(msg("The tracker refused it.")),
         ),
       });
-      return;
     }
-    setBody("");
   };
   const submitAfterDictation = () => speech.submitAfterDictation((text) => void submit(text));
   const submitDisabled =
@@ -140,7 +142,9 @@ export function IssueCommentComposer({
                   <MenuPopup align="start">
                     <MenuRadioGroup
                       value={audience}
-                      onValueChange={(value: IssueCommentAudience) => changeAudience(value)}
+                      onValueChange={(audience: IssueCommentAudience) =>
+                        editIssueCommentDraft(registry, draftAtom, { audience })
+                      }
                     >
                       <MenuRadioItem value="internal" closeOnClick>
                         {gt("Internal note")}

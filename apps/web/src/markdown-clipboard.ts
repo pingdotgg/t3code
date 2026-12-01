@@ -231,13 +231,15 @@ function serializeDetails(details: Element): string {
   const contentNode = details.querySelector(":scope > * [data-markdown-details-content]");
   const content = contentNode ? serializeChildren(contentNode).trim() : "";
   const open = details.getAttribute("data-markdown-details-open") === "true" ? " open" : "";
-  return `<details${open}>\n<summary>${summary}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
+  return `<details${open}>\n<summary>${escapeHtml(summary)}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
 }
 
 // Prose that would read as inline Markdown once pasted back: a backslash before punctuation,
-// backticks, opening brackets, and emphasis or strikethrough runs (user remark-gfm sets
-// singleTilde: false). A closing bracket stays bare: `\[…\]` would read as display math.
-const INLINE_MARKDOWN = /\\(?=[!-/:-@[-`{-~\n]|$)|[`[]|\*+|_+|~{2,}/g;
+// backticks, opening brackets, tag or autolink starts, character references, and emphasis or
+// strikethrough runs (user remark-gfm sets singleTilde: false). A closing bracket stays bare:
+// `\[…\]` would read as display math.
+const INLINE_MARKDOWN =
+  /\\(?=[!-/:-@[-`{-~\n]|$)|[`[]|<(?=[A-Za-z/!?])|&(?=#?[A-Za-z0-9]+;)|\*+|_+|~{2,}/g;
 const ESCAPED_PUNCTUATION = /\\([!-/:-@[-`{-~])/g;
 
 /** Where a word's unfinished drive path starts, after which backslashes and brackets read literally. */
@@ -1053,9 +1055,15 @@ function cloneWithListMarkers(range: Range, container: Element): void {
     chain.unshift(node);
   }
   let clone: Node | null = container;
+  // A row copied from mid-row lacks its earlier cells; padding waits so the chain walk stays intact.
+  const rowPadding: Array<[Element, Element]> = [];
   for (const [depth, source] of chain.entries()) {
     clone = clone?.firstChild ?? null;
     if (!(clone instanceof Element) || !(source instanceof Element)) continue;
+    const firstCopied = chain[depth + 1] ?? source.childNodes[range.startOffset];
+    if (source.tagName === "TR" && firstCopied instanceof Element) {
+      rowPadding.push([clone, firstCopied]);
+    }
     if (source.tagName === "LI" && clone.tagName === "LI") {
       const checkbox = source.querySelector(LIST_ITEM_CHECKBOX);
       if (checkbox && !clone.querySelector(LIST_ITEM_CHECKBOX)) {
@@ -1064,9 +1072,7 @@ function cloneWithListMarkers(range: Range, container: Element): void {
       }
       continue;
     }
-    if (source.tagName !== "OL") continue;
-    const firstCopied = chain[depth + 1] ?? source.childNodes[range.startOffset];
-    if (!firstCopied) continue;
+    if (source.tagName !== "OL" || !firstCopied) continue;
     const shown = numberedListItems(source).find(
       ({ item }) =>
         item === firstCopied ||
@@ -1075,6 +1081,13 @@ function cloneWithListMarkers(range: Range, container: Element): void {
     const cloned = numberedListItems(clone)[0];
     if (shown && cloned && shown.number !== cloned.number) {
       clone.setAttribute("start", String(shown.number));
+    }
+  }
+  for (const [row, firstCell] of rowPadding) {
+    const table = row.closest("table");
+    if (!table || table.querySelectorAll(":scope > tr, :scope > * > tr").length < 2) continue;
+    for (let cell = firstCell.previousElementSibling; cell; cell = cell.previousElementSibling) {
+      row.prepend(cell.cloneNode(false));
     }
   }
   if (wrappers.at(-1)?.tagName === "TABLE") {
