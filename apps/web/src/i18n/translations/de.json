@@ -2551,6 +2551,7 @@
   "d07ed4990bbb5323": "Thread-Aktion nicht verfügbar",
   "82e555245a78f961": "Diese Verbindung kann einen oder mehrere der ausgewählten Threads nicht ändern.",
   "e54720cac68f2adb": "Alle Projekte",
+  "e1aeb7918f62605c": "Wähle den Checkout von „{project}“, den du zu „{workspace}“ hinzufügen möchtest.",
   "ac47f86df1c31a4a": "Branch konnte nicht kopiert werden",
   "4e6305459e784fea": "Thread-ID konnte nicht kopiert werden",
   "5a79b7c910831c76": "Der Thread-Titel darf nicht leer sein",

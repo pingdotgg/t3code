@@ -8,13 +8,16 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   type LocalApi,
+  MetaProjectId,
   ProjectId,
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import * as Effect from "effect/Effect";
+import { Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
@@ -26,6 +29,8 @@ import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSett
 import { useThreadActions } from "../hooks/useThreadActions";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
+import { usePrimaryEnvironmentId } from "../state/environments";
+import { metaProjectEnvironment, useMetaProjectTree } from "../state/metaProjects";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -41,6 +46,8 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
   return { ...actual, useOlderSettledShelf: vi.fn(actual.useOlderSettledShelf) };
 });
 vi.mock("../state/entities", { spy: true });
+vi.mock("../state/environments", { spy: true });
+vi.mock("../state/metaProjects", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
 vi.mock("../hooks/useThreadActions", { spy: true });
@@ -425,6 +432,106 @@ describe("sidebar thread row shortcuts", () => {
     expect(archiveThread.mock.lastCall?.[0]).toEqual(threadRef);
     expect(screen.router?.state.location.pathname).toBe("/");
   });
+});
+
+describe("sidebar project folder drops", () => {
+  it.each([false, true])(
+    "adds the selected checkout to a workspace (grouped: %s)",
+    async (grouped) => {
+      const repositoryIdentity = {
+        canonicalKey: "github.com/example/atlas",
+        locator: {
+          source: "git-remote" as const,
+          remoteName: "origin",
+          remoteUrl: "https://github.com/example/atlas.git",
+        },
+      };
+      const local = { ...project("Atlas"), repositoryIdentity };
+      const remote = {
+        ...local,
+        id: ProjectId.make("Atlas-mac"),
+        environmentId: EnvironmentId.make("mac"),
+        workspaceRoot: "/Users/dev/Atlas",
+      };
+      const workspace = {
+        metaProjectId: MetaProjectId.make("release"),
+        title: "Release workspace",
+        description: null,
+        pinned: false,
+        archived: false,
+        pmThreads: [],
+        crossCuttingThreads: [],
+        repositories: [],
+      };
+      using settings = new DisposableStack();
+      const previousSettings = getClientSettings();
+      settings.defer(() => __setClientSettingsForTests(previousSettings));
+      settings.defer(() => vi.mocked(usePrimaryEnvironmentId).mockReset());
+      settings.defer(() => vi.mocked(useMetaProjectTree).mockReset());
+      __setClientSettingsForTests({
+        ...DEFAULT_CLIENT_SETTINGS,
+        sidebarLayout: "projects",
+        sidebarProjectGroupingMode: "repository",
+      });
+      vi.mocked(usePrimaryEnvironmentId).mockReturnValue(local.environmentId);
+      vi.mocked(useProjects).mockReturnValue(grouped ? [local, remote] : [local]);
+      vi.mocked(useQuietThreadShells).mockReturnValue([]);
+      vi.mocked(useMetaProjectTree).mockReturnValue({
+        data: { metaProjects: [workspace], uncategorizedRepositories: [] },
+        dataUpdatedAt: 0,
+        error: null,
+        failure: null,
+        isPending: false,
+        isSuccess: true,
+        refresh: () => {},
+      });
+      using _permission = vi
+        .spyOn(metaProjectEnvironment.addMember, "permissionAtom")
+        .mockReturnValue(Atom.make(true));
+      using addMember = vi.spyOn(metaProjectEnvironment.addMember, "run").mockReturnValue(
+        Effect.succeed({
+          metaProject: {
+            id: workspace.metaProjectId,
+            title: workspace.title,
+            description: null,
+            instructionsMd: "",
+            members: [],
+            threadLinks: [],
+            pinnedAt: null,
+            archivedAt: null,
+            deletedAt: null,
+            createdAt: local.createdAt,
+            updatedAt: local.updatedAt,
+          },
+        }),
+      );
+      await using screen = await render(
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>,
+      );
+      const folder = screen.getByRole("button", { name: "Atlas", exact: true });
+      const target = screen.getByRole("button", { name: /^Release workspace/ });
+      await userEvent.dragAndDrop(folder, target);
+      if (grouped) {
+        const dialog = page.getByRole("dialog");
+        await expect.element(dialog.getByText(remote.workspaceRoot)).toBeVisible();
+        expect(addMember).not.toHaveBeenCalled();
+        await userEvent.click(dialog.getByRole("button", { name: /mac/ }));
+      }
+      const added = grouped ? remote : local;
+      await vi.waitFor(() =>
+        expect(addMember).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+          environmentId: local.environmentId,
+          input: {
+            metaProjectId: workspace.metaProjectId,
+            member: { environmentId: added.environmentId, projectId: added.id, role: "other" },
+          },
+        }),
+      );
+      await expect.element(folder).toHaveAttribute("aria-expanded", "true");
+    },
+  );
 });
 
 describe("sidebar settled pagination", () => {

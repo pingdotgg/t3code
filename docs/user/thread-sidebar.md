@@ -165,6 +165,9 @@ and path, and to start a thread, copy a path, pin the project, or open its setti
 from T3 Code…** removes one checkout's entry and its threads after you confirm; the folder and
 files on disk are kept. When a project is on more than one environment, the menu names each one.
 
+To add a project to a workspace, drag its folder heading onto the workspace in the sidebar.
+If the folder groups several checkouts, choose which checkout to add.
+
 Pinned threads stay above the folders, and Snoozed and Settled stay below them. You can drag a
 thread onto the composer to mention it, but not within the sidebar, and there is no Working
 section. To reorder threads by dragging or use the Working section, choose **Settings → General →

@@ -2551,6 +2551,7 @@
   "d07ed4990bbb5323": "Trådåtgärden är inte tillgänglig",
   "82e555245a78f961": "Den här anslutningen kan inte ändra en eller flera av de valda trådarna.",
   "e54720cac68f2adb": "Alla projekt",
+  "e1aeb7918f62605c": "Välj vilken arbetskopia av ”{project}” som ska läggas till i ”{workspace}”.",
   "ac47f86df1c31a4a": "Det gick inte att kopiera grenen",
   "4e6305459e784fea": "Det gick inte att kopiera tråd-ID",
   "5a79b7c910831c76": "Trådens titel får inte vara tom",

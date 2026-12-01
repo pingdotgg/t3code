@@ -14,6 +14,7 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import { cn } from "~/lib/utils";
+import { SIDEBAR_PROJECT_FOLDER_DRAG_TYPE } from "../../sidebarMetaProject.logic";
 import type {
   SidebarProjectGroupMember,
   SidebarProjectSnapshot,
@@ -72,6 +73,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   hiddenThreads: readonly EnvironmentThreadShell[];
   onToggle: (group: SidebarProjectSnapshot) => void;
   onNewThread: (group: SidebarProjectSnapshot) => void;
+  onFolderDrag?: ((group: SidebarProjectSnapshot | null) => void) | undefined;
   menu: ProjectFolderMenuActions;
 }) {
   const gt = useGT();
@@ -115,9 +117,17 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         type="button"
         data-sidebar-row={rowId}
         aria-expanded={!collapsed}
+        draggable={props.onFolderDrag !== undefined}
+        onDragStart={(event) => {
+          if (!props.onFolderDrag) return;
+          event.dataTransfer.effectAllowed = "copy";
+          event.dataTransfer.setData(SIDEBAR_PROJECT_FOLDER_DRAG_TYPE, "project");
+          props.onFolderDrag(group);
+        }}
+        onDragEnd={() => props.onFolderDrag?.(null)}
         onClick={() => props.onToggle(group)}
         onContextMenu={handleContextMenu}
-        className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&[draggable=true]]:cursor-grab"
       >
         <ProjectFavicon project={group} className="size-4 shrink-0" />
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90">

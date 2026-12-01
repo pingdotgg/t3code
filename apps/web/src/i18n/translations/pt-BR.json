@@ -2551,6 +2551,7 @@
   "d07ed4990bbb5323": "Ação de thread indisponível",
   "82e555245a78f961": "Esta conexão não pode alterar uma ou mais das threads selecionadas.",
   "e54720cac68f2adb": "Todos os projetos",
+  "e1aeb7918f62605c": "Escolha qual checkout de “{project}” adicionar a “{workspace}”.",
   "ac47f86df1c31a4a": "Falha ao copiar o branch",
   "4e6305459e784fea": "Falha ao copiar o ID da thread",
   "5a79b7c910831c76": "O título da thread não pode ficar vazio",

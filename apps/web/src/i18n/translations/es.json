@@ -2551,6 +2551,7 @@
   "d07ed4990bbb5323": "Acción de hilo no disponible",
   "82e555245a78f961": "Esta conexión no puede cambiar uno o más de los hilos seleccionados.",
   "e54720cac68f2adb": "Todos los proyectos",
+  "e1aeb7918f62605c": "Elige qué copia de trabajo de «{project}» quieres añadir a «{workspace}».",
   "ac47f86df1c31a4a": "No se pudo copiar la rama",
   "4e6305459e784fea": "No se pudo copiar el ID del hilo",
   "5a79b7c910831c76": "El título del hilo no puede estar vacío",
