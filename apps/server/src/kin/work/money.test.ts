@@ -7860,7 +7860,15 @@ describe("money answers", () => {
           { label: "Money in", values: [inr(20_000)] },
           { label: "Money out", values: [inr(-5_000)] },
         ],
-        behind: { _tag: "entries", keys: [hosting.key, invoice.key], more: 0 },
+        behind: {
+          _tag: "entries",
+          keys: [hosting.key, invoice.key],
+          more: 0,
+          rows: [
+            { key: hosting.key, title: "Invented hosting", day: "2026-11-07", money: inr(-5_000) },
+            { key: invoice.key, title: "Invented retainer", day: "2026-11-06", money: inr(20_000) },
+          ],
+        },
       });
       assert.deepInclude(named(week, "cash.estimate")[0], {
         values: [inr(115_000)],
@@ -7923,7 +7931,15 @@ describe("money answers", () => {
           ...shared,
           source: "recorded in Kin",
           line: "2 expenses paid personally, since 2 Oct",
-          behind: { _tag: "entries", keys: [domain.key, fonts.key], more: 0 },
+          behind: {
+            _tag: "entries",
+            keys: [domain.key, fonts.key],
+            more: 0,
+            rows: [
+              { key: domain.key, title: domain.title, day: "2026-10-02", money: inr(4_200) },
+              { key: fonts.key, title: fonts.title, day: "2026-10-05", money: inr(1_800) },
+            ],
+          },
         },
       ]);
       assert.deepStrictEqual(named(cash, "partners.holds"), [
@@ -7934,9 +7950,19 @@ describe("money answers", () => {
           ...shared,
           source: "recorded in Kin",
           line: "holds ₹3,000.00: a refund received personally",
-          behind: { _tag: "entries", keys: [refund.key], more: 0 },
+          behind: {
+            _tag: "entries",
+            keys: [refund.key],
+            more: 0,
+            rows: [{ key: refund.key, title: refund.title, day: "2026-10-07", money: inr(-3_000) }],
+          },
         },
       ]);
+      // The entries' words ride on the owner's read: Zoya, a teammate, is refused all of it.
+      const zoya = [{ _tag: "person" as const, orgId, personId: KinPersonId.make("zoya") }];
+      assert.include(yield* Effect.flip(OwnerMoneyAnswers.cash(zoya, { orgId })), {
+        reason: "not_allowed",
+      });
       // The outlook's own partner rows, which old phones read, are as they were.
       assert.deepStrictEqual((yield* OwnerMoneyAnswers.outlook(people, { orgId })).owedToPartners, [
         {
@@ -8220,7 +8246,15 @@ describe("money answers", () => {
         label: "Zoya Rao",
         values: [inr(-3_000)],
         line: "holds ₹3,000.00: a refund received personally, less 1 expense paid personally",
-        behind: { _tag: "entries", keys: [refund.key, taxi.key], more: 0 },
+        behind: {
+          _tag: "entries",
+          keys: [refund.key, taxi.key],
+          more: 0,
+          rows: [
+            { key: refund.key, title: refund.title, day: "2026-11-03", money: inr(-5_000) },
+            { key: taxi.key, title: taxi.title, day: "2026-11-04", money: inr(2_000) },
+          ],
+        },
       });
     }).pipe(Effect.provide(layer)),
   );
