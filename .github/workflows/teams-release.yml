@@ -29,6 +29,14 @@ on:
         required: false
         default: false
         type: boolean
+      targets:
+        description: "Platform targets to build (mac-and-linux skips Windows builds for early testing)"
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - mac-and-linux
 
 concurrency:
   group: teams-release-${{ (github.event_name == 'schedule' || inputs.channel == 'nightly' || inputs.channel == 'preview') && 'nightly' || 'stable' }}
@@ -555,7 +563,7 @@ jobs:
   desktop_win_x64:
     name: Desktop Windows x64
     needs: [preflight, build_bundle]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.build_bundle.result == 'success' }}
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.build_bundle.result == 'success' && inputs.targets != 'mac-and-linux' }}
     uses: ./.github/workflows/release-desktop.yml
     secrets: inherit
     with:
@@ -580,7 +588,7 @@ jobs:
   desktop_win_arm64:
     name: Desktop Windows arm64
     needs: [preflight, build_bundle]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.build_bundle.result == 'success' }}
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.build_bundle.result == 'success' && inputs.targets != 'mac-and-linux' }}
     uses: ./.github/workflows/release-desktop.yml
     secrets: inherit
     with:
@@ -629,8 +637,8 @@ jobs:
       needs.desktop_mac_x64.result == 'success' &&
       needs.desktop_linux_x64.result == 'success' &&
       needs.desktop_linux_arm64.result == 'success' &&
-      needs.desktop_win_x64.result == 'success' &&
-      needs.desktop_win_arm64.result == 'success'
+      (needs.desktop_win_x64.result == 'success' || (inputs.targets == 'mac-and-linux' && needs.desktop_win_x64.result == 'skipped')) &&
+      (needs.desktop_win_arm64.result == 'success' || (inputs.targets == 'mac-and-linux' && needs.desktop_win_arm64.result == 'skipped'))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -695,25 +703,39 @@ jobs:
 
       - name: Merge desktop updater manifests
         if: needs.preflight.outputs.release_channel != 'preview'
-        run: node scripts/merge-release-update-manifests.ts release-assets
+        run: >-
+          node scripts/merge-release-update-manifests.ts
+          ${{ inputs.targets == 'mac-and-linux' && '--allow-missing-platforms' || '' }}
+          release-assets
 
       - id: release_files
         name: Resolve release asset list
         shell: bash
         run: |
+          set -euo pipefail
+          shopt -s nullglob
+          patterns=(
+            'release-assets/*.dmg'
+            'release-assets/*.zip'
+            'release-assets/*.AppImage'
+            'release-assets/*.deb'
+            'release-assets/*.tar.gz'
+            'release-assets/SHA256SUMS'
+          )
+          if [[ "${{ inputs.targets }}" != "mac-and-linux" ]]; then
+            patterns+=('release-assets/*.exe')
+          fi
+          if [[ "${{ needs.preflight.outputs.release_channel }}" != "preview" ]]; then
+            patterns+=('release-assets/*.blockmap' 'release-assets/*.yml')
+          fi
           {
             echo 'files<<EOF'
-            echo 'release-assets/*.dmg'
-            echo 'release-assets/*.zip'
-            echo 'release-assets/*.AppImage'
-            echo 'release-assets/*.deb'
-            echo 'release-assets/*.exe'
-            if [[ "${{ needs.preflight.outputs.release_channel }}" != "preview" ]]; then
-              echo 'release-assets/*.blockmap'
-              echo 'release-assets/*.yml'
-            fi
-            echo 'release-assets/*.tar.gz'
-            echo 'release-assets/SHA256SUMS'
+            for pattern in "${patterns[@]}"; do
+              matches=($pattern)
+              if [[ ${#matches[@]} -gt 0 ]]; then
+                echo "$pattern"
+              fi
+            done
             echo 'EOF'
           } >> "$GITHUB_OUTPUT"
 

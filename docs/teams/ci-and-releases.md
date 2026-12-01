@@ -28,19 +28,17 @@ Because `teams-ci.yml` and `teams-release.yml` carry `github.repository != 'ping
 
 ---
 
-## 2. Code references to override for self-update
+## 2. Fork self-update & installer references
 
-`scripts/build-desktop-artifact.ts` already reads `GITHUB_REPOSITORY` (or `T3CODE_DESKTOP_UPDATE_REPOSITORY`) when generating `electron-updater` config, so packaged desktop apps automatically check the fork's GitHub Releases.
+`scripts/build-desktop-artifact.ts` reads `GITHUB_REPOSITORY` (or `T3CODE_DESKTOP_UPDATE_REPOSITORY`) when generating `electron-updater` config, and the following fork references point to `librelois/t3code` so packaged desktop apps and Linux servers never self-update back to upstream:
 
-However, the following places still default to `pingdotgg/t3code` and must be pointed at the fork's repository (e.g., via a shared build-time/runtime constant `T3CODE_RELEASE_REPOSITORY`) before cutting the first production release so servers do not self-update back to upstream:
-
-| File                                                                                                                                        | What it controls                                                                 |
-| ------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| [`packages/shared/src/cliRelease.ts`](../../packages/shared/src/cliRelease.ts)                                                              | **Critical:** Server/CLI self-update archive URLs and GitHub Releases API checks |
-| [`apps/web/src/components/desktopUpdate.logic.ts`](../../apps/web/src/components/desktopUpdate.logic.ts)                                    | Fallback release repository in the web update UI                                 |
-| [`apps/desktop/src/app/DesktopStartupRecovery.ts`](../../apps/desktop/src/app/DesktopStartupRecovery.ts)                                    | "Open releases" recovery link                                                    |
-| [`scripts/install.sh`](../../scripts/install.sh) & [`scripts/install.ps1`](../../scripts/install.ps1)                                       | Curl/PowerShell CLI installer repository                                         |
-| [`scripts/npm-launcher/t3.mjs`](../../scripts/npm-launcher/t3.mjs) & [`scripts/build-npm-launcher.ts`](../../scripts/build-npm-launcher.ts) | Only needed if publishing a scoped npm launcher (e.g. `@your-org/t3`)            |
+| File                                                                                                                                        | What it controls                                                      |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| [`packages/shared/src/cliRelease.ts`](../../packages/shared/src/cliRelease.ts)                                                              | Server/CLI self-update archive URLs and GitHub Releases API checks    |
+| [`apps/web/src/components/desktopUpdate.logic.ts`](../../apps/web/src/components/desktopUpdate.logic.ts)                                    | Fallback release repository in the web update UI                      |
+| [`apps/desktop/src/app/DesktopStartupRecovery.ts`](../../apps/desktop/src/app/DesktopStartupRecovery.ts)                                    | "Open releases" recovery link                                         |
+| [`scripts/install.sh`](../../scripts/install.sh) & [`scripts/install.ps1`](../../scripts/install.ps1)                                       | Curl/PowerShell CLI installer repository                              |
+| [`scripts/npm-launcher/t3.mjs`](../../scripts/npm-launcher/t3.mjs) & [`scripts/build-npm-launcher.ts`](../../scripts/build-npm-launcher.ts) | Only needed if publishing a scoped npm launcher (e.g. `@your-org/t3`) |
 
 ---
 
@@ -107,7 +105,7 @@ Because `teams-release.yml` forwards `secrets: inherit` to upstream's `release-d
    - Verify with `vp run check:changed` and `vp run scenarios:team` before merging to `main`, then rebase any active feature worktrees onto the updated `main`.
 3. **Cutting a release on the fork:**
    - Use clean 3-part SemVer tags on the fork (e.g., `v1.0.0`, `v1.1.0`) so `electron-updater`'s `latest` channel works without prerelease quirks, and note the upstream base version in the release title/notes (e.g., `T3 Code Teams v1.0.0 (upstream v0.1.12)`).
-   - **Test build (safe draft):** Actions → **Teams Release** → `channel=preview` (optionally `skip_tests=true`).
+   - **Test build (safe draft):** Actions → **Teams Release** → `channel=preview`, `targets=mac-and-linux` (skips Windows builds; optionally `skip_tests=true` for faster turnaround). Unsigned macOS `.dmg`/`.zip` + Linux server `t3-*-linux-*.tar.gz` archives build with zero signing secrets.
    - **Nightly:** Actions → **Teams Release** → `channel=nightly` on `main`.
    - **Stable:** Actions → **Teams Release** → `channel=stable` on `main` (leave `version` empty to promote the latest nightly, or specify e.g. `1.0.0`), or push a tag `git tag v1.0.0 && git push origin v1.0.0`.
 4. **Never delete the `update-feed` release** once created—nightly desktop clients read `nightly.json` from it.
