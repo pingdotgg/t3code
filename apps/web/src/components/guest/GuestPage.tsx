@@ -611,6 +611,7 @@ function GuestComposer({
     form.append("shareId", shareId);
     form.append("text", trimmed);
     for (const staged of sentFiles) form.append("file", staged.file, staged.file.name);
+    form.append("fileNames", JSON.stringify(sentFiles.map((staged) => staged.file.name)));
     const failure = await postGuest(
       `messages?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}`,
       form,

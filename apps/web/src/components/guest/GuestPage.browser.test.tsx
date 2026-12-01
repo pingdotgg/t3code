@@ -278,6 +278,7 @@ describe("GuestPage", () => {
     expect(form.get("shareId")).toBe(SHARE_ID);
     expect(form.get("text")).toBe("");
     expect((form.get("file") as File).name).toBe("notes.txt");
+    expect(form.get("fileNames")).toBe(JSON.stringify(["notes.txt"]));
     // Sent files leave the composer.
     await expect.element(screen.getByText("notes.txt")).not.toBeInTheDocument();
   });

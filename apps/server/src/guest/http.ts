@@ -23,6 +23,7 @@ import * as ByteSize from "effect/ByteSize";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { HttpRouter, HttpServerRequest, HttpServerResponse, Multipart } from "effect/http";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
@@ -139,12 +140,11 @@ const UPLOAD_LIMITS = Multipart.limitsServices({
   fieldMimeTypes: [],
 });
 
-/**
- * Browsers send a quote, CR and LF in a form file name as %22, %0D and %0A but leave `%` as is,
- * so a name that literally contains "%22" cannot be told apart and is decoded too.
- */
-const fileNameFromForm = (name: string) =>
-  name.replace(/%(22|0D|0A)/gi, (escaped) => String.fromCharCode(parseInt(escaped.slice(1), 16)));
+// Browsers send a quote, CR and LF in a part's file name as %22, %0D and %0A but leave `%` as is,
+// so the guest page sends the real names in their own field.
+const decodeFileNames = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
 
 /** A message as JSON (text only), or as multipart form data with `file` parts. */
 export const readSubmission = Effect.gen(function* () {
@@ -175,13 +175,17 @@ export const readSubmission = Effect.gen(function* () {
   }).pipe(Effect.option);
   if (fields._tag === "None") return null;
   const files = parts.file;
-  const uploads: ReadonlyArray<GuestUpload> = Array.isArray(files)
-    ? files.filter(Multipart.isPersistedFile).map(({ name, contentType, path }) => ({
-        name: fileNameFromForm(name),
-        contentType,
-        path,
-      }))
-    : [];
+  const persisted = Array.isArray(files) ? files.filter(Multipart.isPersistedFile) : [];
+  const names = decodeFileNames(parts.fileNames).pipe(
+    Option.filter((list) => list.length === persisted.length),
+  );
+  const uploads: ReadonlyArray<GuestUpload> = persisted.map(
+    ({ name, contentType, path }, index) => ({
+      name: Option.match(names, { onNone: () => name, onSome: (list) => list[index] ?? name }),
+      contentType,
+      path,
+    }),
+  );
   return { fields: fields.value, uploads };
 });
 
