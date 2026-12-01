@@ -1,10 +1,10 @@
 import type { ServerProviderSubProvider } from "@t3tools/contracts";
 
-// Serving tiers of one model, such as Chutes' "-TEE", a "-fast" tier or a "-free" one.
+// Serving tiers of one model, such as Chutes' "-TEE", a "-fast" or "-turbo" tier or a "-free" one.
 const JCODE_VARIANT_SUFFIX =
-  /(?:[-_ ](?:tee|fast|ultrafast|slow|flex|highspeed|ultraspeed|free))+$/i;
-// A dated snapshot of the undated model, as in "claude-haiku-4-5-20251001" or "gpt-5-2025-08-07".
-const JCODE_SNAPSHOT_DATE = /-(?:\d{8}|\d{4}-\d{2}-\d{2})$/;
+  /(?:[-_ ](?:tee|fast|ultrafast|turbo|slow|flex|highspeed|ultraspeed|free))+$/i;
+// A snapshot or release tag of the model: "-20251001", "-2025-08-07", "-0731". Sizes carry a unit ("-30b").
+const JCODE_SNAPSHOT_DATE = /-(?:\d{4}-\d{2}-\d{2}|\d{8}|\d{4})(?=-|$)/g;
 
 /** One key for a model however providers spell it: "zai-org/GLM-5.2-TEE", "glm5.2" and "glm-5.2-fast" are all "glm5.2". */
 export function jcodeModelFamily(name: string) {
@@ -74,7 +74,9 @@ export function groupJcodeModelRoutes<Model>(
   // The first route names the group, so put the plainest, most common spelling there.
   const nameOf = (model: Model) => getJcodeModelRoute(modelOf(model))?.name ?? "";
   const isPlain = (name: string) =>
-    !/[/:[]/.test(name) && !JCODE_VARIANT_SUFFIX.test(name) && !JCODE_SNAPSHOT_DATE.test(name);
+    !/[/:[]/.test(name) &&
+    !JCODE_VARIANT_SUFFIX.test(name) &&
+    name.search(JCODE_SNAPSHOT_DATE) === -1;
   for (const group of routes.values()) {
     const counts = new Map<string, number>();
     for (const model of group) counts.set(nameOf(model), (counts.get(nameOf(model)) ?? 0) + 1);

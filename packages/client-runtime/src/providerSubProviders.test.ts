@@ -68,6 +68,10 @@ it("groups dated, prefixed and tagged spellings of a model but keeps fine-tunes 
     ["nemotron-3-nano:30b", "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B"],
     ["minimax-m2.5", "MiniMax-M2.5-highspeed", "minimax-m2.5-free"],
     ["qwen3.5-397b", "Qwen/Qwen3.5-397B-A17B-TEE", "qwen3.5:397b"],
+    ["deepseek-v4-pro", "deepseek-ai/DeepSeek-V4-Pro-0813", "deepseek-v4-pro-0813"],
+    ["qwen3.8-max", "Qwen/Qwen3.8-Max-0902"],
+    ["deepseek-v4.1-flash-uncensored", "dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE"],
+    ["gemma-4-31b", "google/gemma-4-31B-turbo-TEE"],
   ];
   for (const names of same) {
     expect(new Set(names.map(jcodeModelFamily))).toHaveLength(1);
@@ -76,7 +80,8 @@ it("groups dated, prefixed and tagged spellings of a model but keeps fine-tunes 
     ["gemma-4-31b-it", "coder3101/gemma-4-31B-it-heretic-TEE"],
     ["qwen3-235b-a22b-instruct-2507", "qwen3-235b-a22b-thinking-2507"],
     ["claude-opus-4-5-20251101", "claude-opus-4-6"],
-    ["glm-5", "glm-5-turbo"],
+    ["glm-5", "glm-5v-turbo"],
+    ["deepseek-v4.1-flash", "deepseek-v4.1-flash-uncensored"],
   ];
   for (const [a, b] of apart) {
     expect(jcodeModelFamily(a!)).not.toBe(jcodeModelFamily(b!));
@@ -84,5 +89,13 @@ it("groups dated, prefixed and tagged spellings of a model but keeps fine-tunes 
   const route = (slug: string, name: string) => ({ instanceId: "jcode", slug, name });
   const dated = route("jcode-route:dated", "claude-haiku-4-5-20251001 (Claude Code, claude-code)");
   const alias = route("jcode-route:alias", "claude-haiku-4-5 (antseed, openai-compatible:antseed)");
-  expect(groupJcodeModelRoutes([dated, alias], (model) => model)).toEqual([[alias, dated]]);
+  const tagged = route(
+    "jcode-route:tagged",
+    "deepseek-v4-flash-0731 (antseed, openai-compatible:antseed)",
+  );
+  const plain = route("jcode-route:plain", "deepseek-v4-flash (a6api, openai-compatible:a6api)");
+  expect(groupJcodeModelRoutes([dated, alias, tagged, plain], (model) => model)).toEqual([
+    [alias, dated],
+    [plain, tagged],
+  ]);
 });
