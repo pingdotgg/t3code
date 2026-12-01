@@ -6,10 +6,11 @@ import * as Stream from "effect/Stream";
 
 import * as ComposerApi from "../../../services/ComposerApi.ts";
 import { ComposerMessage } from "../composerState.ts";
+import { shouldTypeToFocusComposer } from "./typeToFocus.ts";
 import type { PromptEditorController, PromptEditorEvent, PromptEditorState } from "./core.ts";
 
-// The rich prompt is apps/web's Tiptap editor. Its code is a chunk of its own, loaded once a
-// draft has text or the prompt is first focused or pressed, so an untouched composer costs none.
+// The rich prompt is apps/web's Tiptap editor. Its code is a chunk of its own, loaded once the
+// page is idle, or sooner when the draft has text or the prompt is used.
 
 const PromptEditorArgs = {
   draftKey: Schema.NullOr(Schema.String),
@@ -107,12 +108,17 @@ export const MountPromptEditor = Mount.makeStream(
         // Until the chunk loads the host takes typing itself, which the editor then starts with.
         host.contentEditable = "true";
 
+        // A press or focus before the chunk loads asks for the caret once the editor is in.
+        let wantsFocus = latest.autoFocus;
+        // Keys redirected to the prompt before the editor loads, typed once it does.
+        let pendingKeys = "";
+
         const start = () => {
           if (controller !== null || destroyed) return;
           void core().then(({ createPromptEditor }) => {
             if (controller !== null || destroyed) return;
             const typed = latest.value.length === 0 ? (host.textContent ?? "") : "";
-            const hadFocus = host.contains(document.activeElement);
+            wantsFocus ||= host.contains(document.activeElement);
             host.removeAttribute("contenteditable");
             host.removeAttribute("role");
             host.removeAttribute("aria-multiline");
@@ -129,16 +135,44 @@ export const MountPromptEditor = Mount.makeStream(
             if (typed.length > 0) {
               emit({ _tag: "Edited", value: typed, cursor: typed.length, textChanged: true });
             }
-            if (hadFocus || latest.autoFocus)
+            if (pendingKeys.length > 0) {
+              controller.insertAtEnd(pendingKeys);
+              pendingKeys = "";
+            } else if (wantsFocus) {
               controller.focusAt(typed.length > 0 ? typed.length : null);
+            }
           });
         };
 
-        const onFirstUse = () => start();
+        const onFirstUse = () => {
+          wantsFocus = true;
+          start();
+        };
         host.addEventListener("focusin", onFirstUse);
         host.addEventListener("pointerdown", onFirstUse);
         if (latest.value.length > 0 || latest.autoFocus) start();
         if (latest.autoFocus) host.focus();
+        // The editor mounts once the page is idle, so a first click or key finds it ready.
+        // Safari has no idle callback; it mounts on the next frame.
+        const idle =
+          typeof requestIdleCallback === "function"
+            ? requestIdleCallback(start, { timeout: 2_000 })
+            : (requestAnimationFrame(start), null);
+
+        // apps/web's type-to-focus: a printable key with nothing focused goes into the first prompt.
+        const onWindowKey = (event: KeyboardEvent) => {
+          if (document.querySelector("[data-composer-prompt]") !== host) return;
+          if (!shouldTypeToFocusComposer(event)) return;
+          event.preventDefault();
+          if (controller !== null) {
+            controller.insertAtEnd(event.key);
+            return;
+          }
+          pendingKeys += event.key;
+          wantsFocus = true;
+          start();
+        };
+        window.addEventListener("keydown", onWindowKey);
 
         // Edits made just before leaving may not have reached the composer's saved draft yet.
         const saveTyped = () => {
@@ -154,6 +188,8 @@ export const MountPromptEditor = Mount.makeStream(
             destroyed = true;
             host.removeEventListener("focusin", onFirstUse);
             host.removeEventListener("pointerdown", onFirstUse);
+            window.removeEventListener("keydown", onWindowKey);
+            if (idle !== null) cancelIdleCallback(idle);
             window.removeEventListener("pagehide", saveTyped);
             saveTyped();
             controllers.delete(host);
