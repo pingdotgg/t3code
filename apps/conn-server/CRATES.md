@@ -251,23 +251,6 @@ holds it.
 `unsafe_op_in_unsafe_fn`, `undocumented_unsafe_blocks` and `multiple_unsafe_ops_per_block`
 are moot: `unsafe_code` is `forbid`.
 
-## A separate repository
-
-Written when `conn-server` had its own repo; since 2026-11-15 it lives in the Conn monorepo
-(`apps/conn-server`) and the Node tools read the monorepo it sits in (`tools/monorepo.mjs`).
-`tools/check.sh` runs every check that needs no model. These checks keep the repo healthy, with the tool I recommend for each. Recall records an earlier decision (2026-11-04/05) of "no Rust CI for now" for the
-monorepo. A separate repo changes that context, so this needs Nick's call.
-
-| Need | Tool | Notes |
-| --- | --- | --- |
-| CI checks | GitHub Actions: `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo nextest run --workspace` on `ubuntu-latest` and `macos-latest` (arm64) | `dtolnay/rust-toolchain` with a `rust-toolchain.toml` (now pinned to 1.99.1); `Swatinem/rust-cache`; `taiki-e/install-action` for nextest and cargo-deny |
-| Supply chain | **`cargo-deny`** (`EmbarkStudios/cargo-deny-action`): advisories, licences, bans, sources, duplicates | It covers what `cargo-audit` does, plus licences and duplicates. The licence allowlist needs MIT, Apache-2.0, `Apache-2.0 WITH LLVM-exception` (rustix), MPL-2.0 (nucleo-matcher), CC0-1.0 (notify), Unlicense, BSD-3-Clause, Unicode-3.0, Zlib. Run it on every PR and nightly, so new advisories surface without a code change |
-| Unused deps | `cargo-machete` in the nightly bot | Stable and offline; text-based, so expect a rare false positive |
-| Size and memory gate | A CI step that builds the musl release binary and fails if it grows more than 3% over a baseline file; `cargo-bloat` to find the cause | Size is the cheap proxy. The memory figures in the README stay a manual Linux run |
-| Dependency updates | **Dependabot** (`cargo` weekly, grouped minor/patch; `github-actions` monthly) | Native to GitHub, nothing to host. Renovate is the alternative if one tool should also bump the Conn pin through a custom regex manager |
-| Release builds | Tag-triggered workflow: `x86_64-unknown-linux-musl` on `ubuntu-latest` with `musl-tools` (`musl-gcc` builds bundled SQLite), `aarch64-apple-darwin` on `macos-latest`; upload to GitHub Releases with `actions/attest-build-provenance` | `cargo-zigbuild` only if Linux must be built from macOS. Skip `cross` (Docker) and `cargo-dist` (more machinery than two targets need) |
-| Pinned Conn commit | Keep `crates/conn-contract/methods.json` as the **one** pin (it already records the contract commit). A `tools/conn-checkout` script (not written yet) would do a blobless, sparse clone at that SHA (`packages/contracts`, `packages/shared`, `packages/provider-core`, `apps/web`, the lockfile), then `vp i`, and set `CONN_MONOREPO` to it | Not a git submodule: the monorepo is large, and the tools need its `node_modules` anyway. The nightly bot bumps the pin to Conn `main`, runs `gen-contract.mjs`, the decode-check, `effect-client.mjs` and `replay.mjs`, and opens a PR with the `generated.rs` and `methods.json` diff. `nckrtl/conn` access needs a read token in the repo secrets if it is private |
-
 ## Not measured
 
 - Linux memory for any candidate, and musl mallocng against `mimalloc`/`jemalloc`. All

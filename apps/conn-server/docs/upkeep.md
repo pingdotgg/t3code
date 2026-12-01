@@ -30,10 +30,21 @@ change is an edit by hand with a test. Regenerating them from upstream would del
 features, so upstream changes to their sources are ported by hand: the audit's report lists
 them per part.
 
+## Provider audit checkpoint
+
+<!-- provider-audit-checkpoint:start -->
+
+- **Upstream reviewed through:** `1068d8a6c6902353630c825fb45878b9c0ac43f1`
+- **Conn tested against:** `9bc693f75b1b6448f0c8090f8f0a76574ee10767`
+- **Date:** 2026-11-29
+- **Report:** Upstream provider P0/P1/P2 fixes in this window are ported to the Conn Server, each with a replay or regression test. Antigravity/ACP: `supportsBackgroundWait` and detached tools (`9a9cfe2910`), missing native-session recovery (`d01ce6da1d`), idle subagent settlement without `send_message` (`1068d8a6c6`), relative file reads (`fd5bae05e5`), exit cleanup (`f11aadfac8`), mid-token tool updates (`494d328909`), T3 Code identity and the agy 1.5.1 floor (`5e37e6db56`), `<id>_other` elicitation fields (`824474d7a3`), compaction (`cdf5a6c0fc`), `/goal` display (`34ebf307f7`), executed model (`5d94090ed0`), `update_steps` task list (`e6b4825800`). Codex: stdio MCP removal reload (`452d8f0dfd`), idempotent rollback (`fd9b7e83ec`), full-access dangerous commands (`f29c824614`), declined file changes and Auto-review denials (`36f4801cb3`, `cce3f8bccb`), async alert delivery (`0a0389e517`), idle-thread resume in its own workspace (`571c27acab`), crash excerpts (`c92d75e486`), web search queries (`f2d4df0367`). Claude: blocking non-goal Stop hooks (`c4e93f21be`), turn-scoped `plan_ids` (`0356d68835`), `>= 2.1.280` resumed model ledgers (`2c019f21ec`, now compared with `compare_versions` and evicted least recently used), 5.1+ pre-tool progress thinking as text (`6ba17d97a1`), repeated `--plugin-dir` (`5478e44cc9`). MCP: model options advertised as an object map (`999b9ad3ac`), Antigravity thinking-level ids in `delegate_task` (`5ee1c2f652`). Shared: byte-sniffed image media types (`9d1f3629b7`); `bundled.json` compatibility synced to `1068d8a6c6` (`90a86d5cb1`, `90aa7669a8`, `f75eb015a3`).
+- **Unexamined areas:** Deferred upstream items in this window: ACP cross-project session history retry `2bebf9ebe9` and re-import after deletion `96d1bf04f9`, Codex start-failure diagnostics after a provider update `755b73c2eb`, Claude settings/plugins main-checkout resolution `05d42458a6`, browser automation without a tab `fa5f73697f`. Adjacent areas: `document extractors`, `skill discovery`, `text generation`.
+
+<!-- provider-audit-checkpoint:end -->
+
 ## The audit
 
-Full upstream merges ended after 2026-11-19 (`FORK.md`, "Relationship to T3 Code"). Upstream
-provider fixes are ported by hand through the `audit-t3-providers` skill; scope is the
+Use the `audit-t3-providers` skill to review provider changes in the upstream project. The scope is the
 container profile, the areas `docs/orbit-profile.md` rates needed or useful.
 
 `tools/audit.sh [--from <sha> --to <sha>]` runs, with the canary:
@@ -45,9 +56,15 @@ container profile, the areas `docs/orbit-profile.md` rates needed or useful.
 - with `--from` and `--to`, `tools/bump-report.mjs`: the upstream commits in that range for
   each part (`tools/upkeep/followed-files.txt`), frozen parts included.
 
-It needs `vp i` at the monorepo root and `npm ci` in `helpers/sdk-host`, and it reads the
-TypeScript tree of this monorepo. Run it in your own checkout or worktree: the capture tools put
-temporary test files into the monorepo's `apps/server`.
+From this server directory, prepare a disposable copy of upstream at the recorded checkpoint. Use `--rev tip` or `--rev <full upstream SHA>` to compare another revision.
+
+```sh
+CONN_T3_CHECKOUT="$(tools/t3-checkout.sh --install)" && export CONN_T3_CHECKOUT
+(cd helpers/sdk-host && npm ci)
+tools/audit.sh
+```
+
+For source inspection alone, omit `--install`. You can also set `CONN_T3_CHECKOUT` to an existing, dedicated upstream checkout. Run individual comparison commands from `tools/audit.sh` for focused changes. The kit writes temporary adapter tests in that checkout. Its path is printed on stdout, and you can remove it after the review. The native build and CI use the checked-in Conn fixtures. Run a focused comparator against both the checkpoint and the new upstream commit with the same Conn binary. A difference at the checkpoint can already exist. Review observable differences before porting a change.
 
 An in-scope change that cannot be ported yet becomes a known difference with its reason, in
 the tool's known list and in `docs/status.md`. A tool is never weakened to pass.

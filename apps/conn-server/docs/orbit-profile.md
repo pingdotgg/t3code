@@ -734,7 +734,7 @@ Scheduled tasks, peer links and sessions are not converted.
 ## 10. The upstream question: a loose fork
 
 > Outcome: the nightly merges ended after 2026-11-19. Conn now ports only upstream provider
-> fixes (`FORK.md`, "Relationship to T3 Code"). The analysis below is kept as written.
+> fixes (see [provider upkeep](upkeep.md)). The analysis below is kept as written.
 
 **The choice (Nick's lean):** a loose fork. Conn stays very close to T3 Code, keeps its
 client stack, uses only the Conn Server in the end, and changes what Orbit needs. **The

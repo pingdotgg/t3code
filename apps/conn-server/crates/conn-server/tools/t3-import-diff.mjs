@@ -24,7 +24,7 @@ import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 
-import { importSource, monorepo, packageImporter } from "../../../tools/monorepo.mjs";
+import { importT3, t3Root, t3PackageImporter } from "../../../tools/t3.mjs";
 
 const argv = process.argv.slice(2);
 const keep = argv.includes("--keep");
@@ -44,7 +44,7 @@ if (NodePath.resolve(source) === NodePath.join(process.env.HOME ?? "", ".t3", "u
   console.error("refusing a live T3 home: pass a copy");
   process.exit(2);
 }
-const MONOREPO = monorepo();
+const MONOREPO = t3Root();
 const T3_BIN = NodePath.join(MONOREPO, "apps/server/src/bin.ts");
 const root = reuse ?? NodeFS.mkdtempSync(NodePath.join(NodePath.dirname(NodePath.resolve(source)), "t3-import-diff-"));
 const dumps = NodePath.join(root, "differing");
@@ -52,16 +52,16 @@ const dumps = NodePath.join(root, "differing");
 // What a client holds after it reads a projection: T3's wire projection (idempotent; T3
 // applies it on every read, this server's HTTP route does not, for any thread), then the
 // contract's decode, which fills the defaults of fields an older row lacks.
-const contracts = await importSource("packages/contracts/src/orchestrationV2.ts");
-const Schema = await packageImporter("packages/contracts")("effect/Schema");
-const wire = await importSource("apps/server/src/orchestration-v2/WireProjection.ts");
+const contracts = await importT3("packages/contracts/src/orchestrationV2.ts");
+const Schema = await t3PackageImporter("packages/contracts")("effect/Schema");
+const wire = await importT3("apps/server/src/orchestration-v2/WireProjection.ts");
 const projectionCodec = Schema.toCodecJson(contracts.OrchestrationV2ThreadProjection);
 const decodeProjection = Schema.decodeUnknownSync(projectionCodec);
 const encodeProjection = Schema.encodeSync(projectionCodec);
 const clientView = (projection) => encodeProjection(wire.projectThreadProjectionForWire(decodeProjection(projection)));
 const shellCodec = Schema.toCodecJson(contracts.OrchestrationV2ThreadShell);
 const shellView = (row) => Schema.encodeSync(shellCodec)(Schema.decodeUnknownSync(shellCodec)(row));
-const settingsModule = await importSource("packages/contracts/src/settings.ts");
+const settingsModule = await importT3("packages/contracts/src/settings.ts");
 const settingsCodec = Schema.toCodecJson(settingsModule.ServerSettings);
 const settingsView = (settings) => Schema.encodeSync(settingsCodec)(Schema.decodeUnknownSync(settingsCodec)(settings));
 

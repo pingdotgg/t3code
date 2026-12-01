@@ -4,7 +4,7 @@
 // interaction mode from the fixture input, and the scenario's `runtimePolicyOverride`
 // (RuntimePolicy.layerWithOverride). Nothing is copied by hand, so a fixture change shows.
 //
-//   node policies.mjs <conn monorepo> > policies.json
+//   node policies.mjs <upstream checkout> > policies.json
 
 import "../../../../tools/no-outside-fetch.mjs";
 import * as NodeURL from "node:url";
@@ -12,7 +12,7 @@ import * as NodePath from "node:path";
 
 const root = process.argv[2];
 if (!root) {
-  console.error("usage: policies.mjs <conn monorepo>");
+  console.error("usage: policies.mjs <upstream checkout>");
   process.exit(2);
 }
 const index = NodePath.join(root, "apps/server/src/orchestration-v2/testkit/fixtures/index.ts");

@@ -131,7 +131,7 @@ export function sealedEnvTemp() {
 }
 
 /**
- * The environment for T3's own code that a proof runs (vitest in the Conn monorepo): only
+ * The environment for T3's own code that a proof runs (vitest in the upstream checkout): only
  * `RUNTIME_VARIABLES` from the shell, a fresh HOME and a stand-in shell, so no `ANTHROPIC_*`,
  * `CLAUDE_*`, token or other variable of the shell reaches it, and `os.homedir()` finds no
  * real home. `dir` must be a fresh temp folder the check removes.

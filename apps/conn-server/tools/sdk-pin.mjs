@@ -7,13 +7,13 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { monorepoRoot, repoRoot } from "./monorepo.mjs";
+import { t3Root, repoRoot } from "./t3.mjs";
 
 const read = (root, rel) => NodeFS.readFileSync(NodePath.join(root, rel), "utf8");
 const t3 = [
   ...new Set(
     [
-      ...read(monorepoRoot, "pnpm-lock.yaml").matchAll(
+      ...read(t3Root(), "pnpm-lock.yaml").matchAll(
         /\n {2}'?@anthropic-ai\/claude-agent-sdk@([0-9][^':(]*)'?:/g,
       ),
     ].map((m) => m[1]),

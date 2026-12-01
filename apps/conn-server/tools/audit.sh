@@ -3,9 +3,8 @@
 # summary. The `audit-t3-providers` skill runs it; CI never does. No tool calls a model: the
 # providers run on stub CLIs and recordings.
 # Usage: tools/audit.sh [--from <upstream sha> --to <upstream sha>]
-# The tools read the TypeScript tree of the Conn monorepo this folder sits in (two levels up,
-# tools/monorepo.mjs), so run `vp i` at the monorepo root first, and `npm ci` in
-# helpers/sdk-host for the Claude tools. With --from and --to it ends with
+# Set CONN_T3_CHECKOUT to the path printed by tools/t3-checkout.sh --install.
+# Install helpers/sdk-host with npm ci for Claude. With --from and --to the report uses
 # tools/bump-report.mjs: the upstream commits in that range for each part of the server
 # (tools/upkeep/followed-files.txt), frozen parts included.
 #
@@ -32,12 +31,27 @@ if [ -n "$from$to" ] && { [ -z "$from" ] || [ -z "$to" ]; }; then
   echo "tools/audit.sh: --from and --to go together." >&2
   exit 2
 fi
-group=all
-. "$(dirname "${BASH_SOURCE[0]}")/check-lib.sh"
-if [ ! -d "$monorepo/node_modules" ]; then
-  echo "tools/audit.sh: $monorepo has no node_modules; run vp i at the monorepo root first." >&2
-  exit 1
+here="$(cd "$(dirname "$0")" && pwd)"
+CONN_T3_CHECKOUT="$(node "$here/t3.mjs")" || exit 2
+export CONN_T3_CHECKOUT
+if [ ! -d "$CONN_T3_CHECKOUT/node_modules" ]; then
+  echo "Install the upstream checkout with vp i --frozen-lockfile before running the comparisons." >&2
+  exit 2
 fi
+revision="$(git -C "$CONN_T3_CHECKOUT" rev-parse --verify HEAD)" || exit 2
+printf 'Comparing Conn Server with upstream T3 %s\n' "$revision"
+if [ -n "$from" ]; then
+  if [ "$(git -C "$CONN_T3_CHECKOUT" rev-parse --verify "$to^{commit}")" != "$revision" ]; then
+    echo "The upstream checkout must be at --to so the report describes the revision tested." >&2
+    exit 2
+  fi
+  git -C "$CONN_T3_CHECKOUT" merge-base --is-ancestor "$from" "$to" || {
+    echo "Expected --from and --to to identify an upstream review range present in the checkout." >&2
+    exit 2
+  }
+fi
+group=all
+. "$here/check-lib.sh"
 
 run audit 1200 "release build" cargo build --locked --release -p conn-server --bins --example text_generation
 # The Claude Agent SDK pin in helpers/sdk-host against the T3 server's lockfile.
@@ -78,7 +92,7 @@ run audit 120 "textgen-diff" node crates/conn-server/tools/textgen-diff.mjs "$re
 
 if [ -n "$from" ]; then
   printf '\n== Upstream commits %s..%s\n' "$from" "$to"
-  node tools/bump-report.mjs --before "$repo" --from "$from" --to "$to" --checks "$summary" \
+  run audit 180 "upstream report" node tools/bump-report.mjs --before "$repo" --from "$from" --to "$to" --checks "$summary" \
     --binary "$release/conn-server"
 fi
 

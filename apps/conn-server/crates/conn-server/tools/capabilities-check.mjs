@@ -28,8 +28,8 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { repoRoot } from "../../../tools/monorepo.mjs";
 import {
+  repoRoot,
   binaryCapabilities,
   contractCommands,
   contractMethods,

@@ -13,7 +13,7 @@
 // `cargo run --example t3_fixture_replay` (this engine, the real provider, a stub CLI that
 // replays the recorded transcript) and returns that run's events, projections and shell
 // snapshots, decoded with the contract's own schemas. So the fixtures, the steps and the
-// assertions all come from the monorepo, and an upstream change shows here.
+// assertions all come from the upstream checkout, and an upstream change shows here.
 //
 // The temporary file is created only when no other run's file is there, and is removed on
 // exit. No model is called.
@@ -34,11 +34,11 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 import { exampleBinary } from "../../../../tools/check-binaries.mjs";
-import { monorepo, repoRoot } from "../../../../tools/monorepo.mjs";
+import { t3Root, repoRoot } from "../../../../tools/t3.mjs";
 import { sealedNodeEnv } from "../../../../tools/sealed-env.mjs";
 import { GUARD_IMPORT } from "../../../../tools/no-outside-fetch.mjs";
 
-const MONOREPO = monorepo();
+const MONOREPO = t3Root();
 const HERE = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const CODEX_STUB = NodePath.join(repoRoot, "crates/conn-provider-codex/tools/codex-stub.mjs");
 const CLAUDE_FAKE_HOST = NodePath.join(

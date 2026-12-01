@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Upstream churn per followed part: commits and changed lines in the Conn monorepo over a
+// Upstream churn per followed part: commits and changed lines in upstream T3 over a
 // window that ends at HEAD. Reads tools/upkeep/followed-files.txt.
 //
 //   node tools/upkeep/churn.mjs [--days 30] [--by-pathspec]
@@ -12,7 +12,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { monorepoRoot as repo } from "../monorepo.mjs";
+import { t3Root } from "../t3.mjs";
 import { gitEnv } from "../sealed-env.mjs";
 
 const args = process.argv.slice(2);
@@ -22,9 +22,10 @@ const byPathspec = args.includes("--by-pathspec");
 
 const here = NodePath.dirname(new URL(import.meta.url).pathname);
 const pin = "HEAD";
+const upstream = t3Root();
 
 const git = (argv) =>
-  NodeChildProcess.execFileSync("git", ["-C", repo, ...argv], {
+  NodeChildProcess.execFileSync("git", ["-C", upstream, ...argv], {
     encoding: "utf8",
     maxBuffer: 1 << 30,
     env: gitEnv(),

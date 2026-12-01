@@ -5,7 +5,7 @@ The Claude provider for the Conn Server. It runs Claude through Anthropic's offi
 program (`helpers/sdk-host`, driver `claude`), and implements `Provider` and `Session` from `conn-provider`. The SDK
 starts the `claude` CLI and speaks its protocol; this crate builds the same `query()` options
 the T3 server builds and maps the SDK's messages to events. Reference: `ClaudeAdapterV2.ts`
-in the Conn monorepo at the pinned commit.
+in the upstream checkout selected by `CONN_T3_CHECKOUT`.
 
 ## Layout
 
@@ -215,7 +215,7 @@ mapper and compares the events with what `ClaudeAdapterV2` emitted for the same 
 (`testdata/ts`). Eight recordings match: a simple turn, a second turn, an interrupt, a
 permission turn, a background subagent with its continuation turn, a foreground subagent, a
 steer, and an image. Both live inside this crate; the tests need no monorepo.
-`tools/capture-ts` regenerates `testdata/ts` from the Conn monorepo this crate sits in; see
+`tools/capture-ts` regenerates `testdata/ts` from that upstream checkout; see
 its README.
 
 Normalized in the comparison:

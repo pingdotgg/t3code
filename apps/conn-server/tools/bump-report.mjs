@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Prints the report of what moved in Conn since the Conn Server last followed it: the contract,
+// Prints the report of what moved upstream since the Conn Server last followed it: the contract,
 // /mcp, keybindings, scopes, engine commands, HTTP routes and the upstream files each part
 // follows, and what the Conn Server does not serve. tools/audit.sh calls it (--from, --to).
 //
@@ -11,7 +11,7 @@
 // The files of this repository are the state after the bump. `--checks` has one line per check:
 // `ok <name>`, `FAIL <name>` or `skip <name>`. `--binary` is started once with a temp state
 // folder to read its method coverage line, then stopped. `--reference-events` is the output of
-// tools/reference-events.mjs after --capture. Reads the monorepo's Git history only.
+// tools/reference-events.mjs after --capture. Reads the upstream checkout's Git history only.
 //
 // The report starts with "What to do": the red checks, the served methods and /mcp tools whose
 // shape changed, the provider files that moved with the result of their conformance checks,
@@ -21,7 +21,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { monorepoRoot, repoRoot } from "./monorepo.mjs";
+import { t3Root, repoRoot } from "./t3.mjs";
 import { binaryCoverage, handlerArms, registeredTags, servedCount as countOf } from "./served.mjs";
 import { gitEnv } from "./sealed-env.mjs";
 
@@ -60,7 +60,7 @@ if (!before || !from || !to) {
   console.error("usage: bump-report.mjs --before <dir> --from <sha> --to <sha> [--checks <file>] [--binary <path>]");
   process.exit(2);
 }
-const monorepo = monorepoRoot;
+const upstream = t3Root();
 
 const readText = (root, rel) => {
   const file = NodePath.join(root, rel);
@@ -76,7 +76,7 @@ const readJson = (root, rel) => {
 };
 const git = (...gitArgs) => {
   try {
-    return NodeChildProcess.execFileSync("git", ["-C", monorepo, ...gitArgs], {
+    return NodeChildProcess.execFileSync("git", ["-C", upstream, ...gitArgs], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       maxBuffer: 64 * 1024 * 1024,
@@ -97,8 +97,8 @@ const list = (label, names, max = 40) => {
 
 // ---- Header and checks -------------------------------------------------------------------
 
-const commits = monorepo ? git("rev-list", "--count", `${from}..${to}`)?.trim() : undefined;
-const back = monorepo ? git("rev-list", "--count", `${to}..${from}`)?.trim() : undefined;
+const commits = git("rev-list", "--count", `${from}..${to}`)?.trim();
+const back = git("rev-list", "--count", `${to}..${from}`)?.trim();
 const direction =
   commits !== undefined && back !== undefined
     ? Number(back) === 0
@@ -107,7 +107,7 @@ const direction =
         ? `${back} commits back`
         : `${commits} commits forward, ${back} back`
     : "commit distance unknown";
-line(`# Conn changes ${short(from)} → ${short(to)} (${direction})`);
+line(`# Upstream T3 changes ${short(from)} → ${short(to)} (${direction})`);
 
 const oldMethods = readJson(before, "crates/conn-contract/methods.json");
 const newMethods = readJson(repoRoot, "crates/conn-contract/methods.json");
@@ -613,7 +613,7 @@ if (parts.length === 0) {
   for (const part of parts) {
     const log = git("log", "--no-merges", "--format=%h %s", range, "--", ...part.specs, ...NO_TESTS);
     if (log === undefined) {
-      line(`  ${part.name}: git log failed: is the old commit in the monorepo's Git data?`);
+      line(`  ${part.name}: git log failed: is the old commit in the upstream checkout's Git data?`);
       continue;
     }
     const rows = log.split("\n").filter(Boolean);

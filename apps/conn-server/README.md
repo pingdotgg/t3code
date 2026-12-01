@@ -1,16 +1,16 @@
 # conn-server
 
 > [`docs/status.md`](docs/status.md) says where the work stands: what is proven, what is not,
-> and what is left, in order. Nothing uses this server yet.
+> and what is left.
 
 The Conn Server: our own Rust server for Conn clients. It serves the same client contract as
-the T3 server (`apps/server` in the Conn monorepo, TypeScript on Effect) with a far smaller
+the upstream T3 server with a far smaller
 memory footprint. We reproduce behaviour at three boundaries (the client contract, `/mcp`, the
 provider protocols). We do not translate the TypeScript.
 
-**Base:** the Conn monorepo this folder sits in (`apps/conn-server` of `nckrtl/conn`). The
-checks need nothing outside this folder; the audit kit (`tools/audit.sh`) reads the TypeScript
-server from the same tree.
+The native desktop and iOS clients use Conn Server. The optional provider audit reads a
+separate upstream T3 checkout. Its setup and checkpoint are in [Upkeep](docs/upkeep.md).
+
 **Contract:** hand-owned since upstream T3 Code `05e3674636` (`crates/conn-contract`). Its files
 were generated from `packages/contracts` until the generators were removed; see
 [Frozen files](#frozen-files).
@@ -110,13 +110,12 @@ Checks that call a model are not in `tools/check.sh`:
 
 ### The audit kit
 
-`tools/audit.sh` runs the comparisons against the T3 server's own code. The
-`audit-t3-providers` skill runs it; CI does not. It reads the TypeScript tree of this monorepo
-(`tools/monorepo.mjs`), so it needs `vp i` at the monorepo root and `npm ci` in
-`helpers/sdk-host`. No tool calls a model.
+Use a dedicated upstream checkout. To compare the checkpoint with the current server:
 
 ```sh
-tools/audit.sh [--from <sha> --to <sha>]
+CONN_T3_CHECKOUT="$(tools/t3-checkout.sh --install)" && export CONN_T3_CHECKOUT
+(cd helpers/sdk-host && npm ci)
+tools/audit.sh
 ```
 
 | Tool | Proves |
@@ -137,8 +136,7 @@ generators without `--check` adopt upstream changes into `testdata` and the cata
 
 ### Frozen files
 
-These files were generated from the Conn monorepo until the generators were removed. They are
-hand-owned now: change them by hand, with a test. Upstream changes to their sources reach the
+Conn owns these files. Change them by hand and test the behavior. Upstream changes to their sources reach the
 audit through `tools/upkeep/followed-files.txt`.
 
 - The contract: `crates/conn-contract/src/{generated.rs,upstream.rs}`, `methods.json`,

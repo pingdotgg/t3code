@@ -4,10 +4,7 @@
 says where the work stands, what is proven, and what is left, in order. Keep it true: update
 it with every merged step.
 
-Since 2026-11-15 the Conn Server lives in the Conn monorepo, in `apps/conn-server`. Nothing in
-Conn depends on it. Since 2026-11-16 one Orbit Project runs it in its new containers (see
-"Released and running in Orbit"); the web and iOS clients were tested against it in a VM
-(see "Client parity, wave 1").
+The GPUI desktop and SwiftUI iOS clients use Conn Server. Earlier rollout and parity results appear below.
 
 Provider replay coverage now includes Claude Auto approvals and late background task
 notifications, router cooldowns, Codex prompt delivery on interruption, and context
@@ -1648,7 +1645,7 @@ read the monorepo two levels up, and `tools/follow-conn.sh` regenerates and repo
   thread list and read (#36961), and scheduled tasks that return `webhookUrl` only on
   creation and take a `scheduledTaskId` filter (#27716). See
   `crates/conn-provider-claude/README.md`, "Known differences".
-- The nightly sync followed the Conn Server from 2026-11-16 until upstream merges ended after 2026-11-19 (`FORK.md`).
+- The nightly sync followed the Conn Server from 2026-11-16 until upstream merges ended after 2026-11-19.
 - **CI on Linux** (PR #95): `methods.json` names a digest of the contract inputs
   (`contractDigest`, sha256 over the tracked files) instead of a commit id, which a shallow
   checkout cannot give and a squash merge rewrites. `parity.mjs` seals the T3 server's `PATH`.
@@ -3366,7 +3363,7 @@ T3 Code.
    mobile in a VM; the recorder scenarios on Linux. The recorder with the real web client and
    a live model is done (2026-11-14, see "What exists").
 9. **Upkeep.** The nightly sync that this step meant has stopped; upstream provider fixes are
-   now ported by hand (`FORK.md`, "Relationship to T3 Code"). The first real bump
+   now ported by hand (see [provider upkeep](upkeep.md)). The first real bump
    (2026-11-14, `docs/upkeep.md` "Bumps") took about four hours. The provider gaps it left:
    reaping a recorded Claude CLI after a restart and `workState: "waiting_for_children"` in
    `/mcp` (Claude Monitor wakes are built since 2026-11-14).
@@ -3429,19 +3426,6 @@ The check is the one to trust; several review findings did not hold.
   `split/conn-server*`), with the same history under `native/conn-server`. They were never
   pushed. They change nothing under `apps/` or `packages/`.
 
-## To set up a checkout
+## Current checks
 
-1. Read `AGENTS.md` and `README.md`.
-2. `eval "$(tools/conn-checkout --source <conn git dir or URL>)"` gives a Conn checkout at
-   `conn.pin` as `CONN_MONOREPO`.
-3. `(cd helpers/sdk-host && npm ci)`, then `tools/check.sh`. It must pass before any change.
-4. Move the pin with `tools/bump-conn.sh <commit> --capture` and read "What to do" at the
-   top of its report (`docs/upkeep.md`).
-
-CI: on 2026-11-14 the rust job passed on Linux for the first time, with every step green:
-format, clippy, the tests of all crates (with the SDK host installed, Node 26.12.1), and the
-recordings decode step. That is one run; on 2026-11-13 the test step passed in one run and
-failed in the next on the terminal byte-window test, which is fixed since. `cargo-deny` and
-the musl release build pass. The job with the Conn checkout fails: it needs the repository
-secret `CONN_READ_TOKEN` (read access to `nckrtl/conn`). The nightly schedule is switched off
-until that job can run.
+Use the [server README](../README.md#checks) for native builds and tests. The [provider audit](upkeep.md#the-audit) explains how to prepare a separate upstream checkout.

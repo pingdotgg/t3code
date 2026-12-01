@@ -2,7 +2,7 @@
 
 The Codex provider for Conn Server. It drives `codex app-server` (JSON-RPC on stdio) and
 implements `Provider` and `Session` from `conn-provider`. Reference behaviour:
-`CodexAdapterV2.ts` in the Conn monorepo. `PROTOCOL.md` maps the protocol and the event
+`CodexAdapterV2.ts` in the upstream T3 checkout. `PROTOCOL.md` maps the protocol and the event
 mapping.
 
 ## Layout

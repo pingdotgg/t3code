@@ -4,7 +4,7 @@ Read `docs/status.md` first: it says what is proven, what is not, and what is le
 Update it with every merged step.
 
 The **Conn Server**: a Rust server for Conn clients. It serves the same client contract as the
-**T3 server** (`apps/server` in the Conn monorepo, TypeScript on Effect) with a far smaller
+**upstream T3 server** with a far smaller
 memory footprint: about 4.5 MiB idle against about 300 MiB. The T3 server stays as upstream
 has it. This server is our own. One server runs in each Orbit container; never design for one
 shared server.
@@ -65,7 +65,7 @@ shutdown. Follow it byte for byte where a provider can see it.
   by hand. If the T3 server uses an SDK, we use that SDK.
 - Never read, store or pass on a provider's credentials, and never call a provider's API from
   the server. Only the official binary or SDK does that.
-- Pin the same SDK and CLI versions as the T3 server in this tree.
+- Review SDK and CLI pin changes against the upstream provider checkpoint.
 - A change to a provider needs a comparison of what we send with what the T3 server sends for
   the same input, from recordings or a stub executable. Reading the code is not proof.
 - The Node helper is the SDK host, `helpers/sdk-host` (protocol in its `PROTOCOL.md`). It runs
@@ -108,14 +108,14 @@ shutdown. Follow it byte for byte where a provider can see it.
   flag or `--ignored`.
 - Stop every process you start, by PID. Never `killall` or `pkill`.
 - Never read or change the working tree of a shared Conn checkout. Work in your own checkout
-  or worktree of the monorepo; the capture tools write temporary test files into its
-  `apps/server`.
+  or worktree. Give the audit a dedicated upstream checkout for its temporary adapter tests.
 
 ## Commands
 
 ```sh
 tools/check.sh                                   # every check that needs no model or TypeScript
-(cd ../.. && vp i) && tools/audit.sh             # the audit kit: comparisons with the T3 server
+CONN_T3_CHECKOUT="$(tools/t3-checkout.sh --install)" && export CONN_T3_CHECKOUT
+tools/audit.sh                                   # optional upstream provider comparisons
 cargo run -p conn-server -- serve --state-dir /tmp/conn-state --project <dir>   # sealed; CONN_UNSEALED=1 for a real login
 (cd helpers/sdk-host && npm ci)                  # once, so Claude can run from a checkout
 crates/conn-provider-claude/tools/conformance/run.sh
@@ -125,21 +125,16 @@ crates/conn-provider-claude/tools/conformance/run.sh
 `cargo deny`, the sealed run, the release build with every example, the capability gate and
 Orbit's container and instance flows on the fake provider and stubs. CI runs the same.
 
-## The Conn monorepo is an input
+## Server inputs
 
-The TypeScript server and adapters used for comparison live in the Conn monorepo
-(`nckrtl/conn`, a fork of T3 Code). The Conn Server sits inside it, in `apps/conn-server`. Only
-the audit kit reads them; the checks and the build need nothing outside this folder.
-
-- Run every tool from `apps/conn-server`. The audit tools read the monorepo two levels up
-  (`tools/monorepo.mjs`) and resolve packages from its `node_modules`: run `vp i` at the
-  monorepo root first.
+- Run native checks in `apps/conn-server`. The optional provider audit reads a separate,
+  pinned checkout of upstream T3 through `CONN_T3_CHECKOUT`. Its checkpoint and commands
+  are in `docs/upkeep.md`.
 - Generated files: `crates/conn-gateway-api/src/{types,ops}.rs`, from its pinned
   `openapi.json`; never edit them by hand. The contract, the `/mcp` catalog and texts, the
   upstream tables and the instruction texts are hand-owned (README.md, "Frozen files").
 - `docs/upkeep.md` says how the Conn Server follows upstream and what to do when a check is red.
   `docs/scope.md` says what the server serves and what it skips by decision.
-- Do not change TypeScript in the Conn monorepo for Conn Server work.
 
 ## Where things go
 

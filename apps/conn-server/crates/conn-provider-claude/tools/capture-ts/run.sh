@@ -4,8 +4,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 crate="$(cd "$here/../.." && pwd)"
-# The Conn monorepo root: the same tree, after `vp i` there.
-repo="$(cd "$here/../../../../../.." && pwd)"
+repo="$(node "$here/../../../../tools/t3.mjs")"
 adapters="$repo/apps/server/src/orchestration-v2/Adapters"
 # The copy's name carries this run's PID, so runs side by side on one checkout do not collide.
 name="claudeCapture.$$.tmp.test.ts"

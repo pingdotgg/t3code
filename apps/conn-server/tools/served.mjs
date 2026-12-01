@@ -5,8 +5,9 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { repoRoot } from "./monorepo.mjs";
 import { sealedEnv } from "./sealed-env.mjs";
+
+export const repoRoot = NodePath.resolve(import.meta.dirname, "..");
 
 /** Every method of the contract, from `methods.json`: [{ tag, stream }]. */
 export function contractMethods() {

@@ -9,17 +9,18 @@ Conn Server has its own release history. Use upstream changes to find scenarios 
 
 ## Establish the review window
 
-Fetch `origin` first (`git fetch origin`). Do not assume local `HEAD` or local `main` is current—a shared checkout may sit on an older commit or another branch. Read `FORK.md`, this `SKILL.md`, and the Conn code under audit from `origin/main` (for example, `git show origin/main:FORK.md`) or from an isolated worktree created off `origin/main` (`git worktree add <path> origin/main`). Never switch branches or edit files in the user’s shared checkout.
+Fetch `origin` and inspect the server and its checkpoint in `apps/conn-server/docs/upkeep.md` at `origin/main`. Use a separate Conn worktree for fixes and runtime proof.
 
-Take the baseline—the last **upstream T3 commit actually examined**—and the prior Conn checkpoint SHA from the "Provider audit checkpoint" block in `origin/main:FORK.md`. Ask the user only if the block is missing. Fetch the default branch of `pingdotgg/t3code` into a separate ref. Check `git remote -v` first; a fresh Conn clone may have only `origin`. If `upstream` already points to `pingdotgg/t3code`, run `git fetch --no-tags upstream main`; otherwise fetch directly into a tracking ref without mutating remotes:
+Read the full upstream and Conn SHAs from the checkpoint. From the server directory, prepare upstream's current main in its own temporary checkout:
 
-```bash
-git fetch --no-tags https://github.com/pingdotgg/t3code.git +refs/heads/main:refs/remotes/upstream/main
+```sh
+CONN_T3_CHECKOUT="$(tools/t3-checkout.sh --rev tip)" && export CONN_T3_CHECKOUT
+git -C "$CONN_T3_CHECKOUT" rev-parse HEAD
 ```
 
-Upstream is read-only: only fetch from it. Record three full SHAs: the T3 baseline, the T3 tip, and the Conn revision under audit (`origin/main`). A date-only request can use the upstream first-parent history at the requested time and timezone.
+Use `--rev checkpoint` or `--rev <full upstream SHA>` to inspect another commit. Add `--install` for runtime comparisons, or run `vp i --frozen-lockfile` inside the existing upstream checkout. Fetch and inspect upstream read-only. Verify the baseline with `git -C "$CONN_T3_CHECKOUT" merge-base --is-ancestor BASE HEAD`. Read the commit range inside that checkout. Record both upstream SHAs and the Conn SHA under review.
 
-Verify the baseline is an ancestor of the T3 tip. Inspect `git log --oneline BASE..TIP` and `git diff --name-status BASE TIP` **within T3**. Conn’s SHA identifies the code being evaluated. Comparing the two projects’ heads or counting commits between them cannot establish provider behavior.
+For runtime proof, run the affected comparator from `tools/audit.sh`. Install the server's SDK helper with `(cd helpers/sdk-host && npm ci)` for Claude. Run `tools/audit.sh --from BASE --to TIP` in Conn Server for all comparisons and the change report. The external tree owns its own dependencies and any temporary adapter tests. Remove the disposable checkout after the audit.
 
 ## Find changes that reach Conn
 
@@ -59,11 +60,11 @@ For a checkup, lead with which changes Conn needs and why. For each recommendati
 
 Close the report with the **upstream SHA reviewed through**, plus the Conn SHA evaluated and any unexamined areas or pending replays. Carry unresolved cases into the next audit. The upstream SHA is a search checkpoint, independent of which fixes have merged.
 
-**Advancing the `FORK.md` checkpoint:**
+**Advancing the `apps/conn-server/docs/upkeep.md` checkpoint:**
 
 - Move the checkpoint only after a full-scope audit covering Codex, Claude, Grok, and Antigravity, plus `conn-engine`, `conn-contract`, `conn-mcp`, and `conn-provider-support`. A narrower audit reports its range and leaves the checkpoint alone.
-- A full-scope **source-only** audit **may** advance the `FORK.md` search checkpoint only when all core areas above were inspected, the **Report** line notes that the audit was source-only, and every pending replay, unverified finding, and skipped adjacent area (`document extractors`, `skill discovery`, `text generation`, `bundled.json`) is explicitly recorded under **Unexamined areas** so the next audit carries them forward.
-- Keep the exact HTML markers and field names from `FORK.md` (with full 40-character SHAs). Commit the checkpoint update with the fix PR, or in a small PR of its own when nothing needed fixing:
+- A full-scope **source-only** audit **may** advance the `apps/conn-server/docs/upkeep.md` search checkpoint only when all core areas above were inspected, the **Report** line notes that the audit was source-only, and every pending replay, unverified finding, and skipped adjacent area (`document extractors`, `skill discovery`, `text generation`, `bundled.json`) is explicitly recorded under **Unexamined areas** so the next audit carries them forward.
+- Keep the exact HTML markers and field names from `apps/conn-server/docs/upkeep.md` (with full 40-character SHAs). Commit the checkpoint update with the fix PR, or in a small PR of its own when nothing needed fixing:
 
 ```markdown
 <!-- provider-audit-checkpoint:start -->

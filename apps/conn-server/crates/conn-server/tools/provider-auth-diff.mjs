@@ -27,7 +27,7 @@ import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { importSource, monorepo, packageImporter } from "../../../tools/monorepo.mjs";
+import { importT3, t3Root, t3PackageImporter } from "../../../tools/t3.mjs";
 import { sealedEnv, sealedNodeEnv } from "../../../tools/sealed-env.mjs";
 import { GUARD_ARG } from "../../../tools/no-outside-fetch.mjs";
 
@@ -39,9 +39,9 @@ if (binaryArg === undefined) {
   process.exit(2);
 }
 const rustBinary = NodePath.resolve(binaryArg);
-const MONOREPO = monorepo();
+const MONOREPO = t3Root();
 
-const load = packageImporter("packages/contracts");
+const load = t3PackageImporter("packages/contracts");
 const Effect = await load("effect/Effect");
 const Exit = await load("effect/Exit");
 const Layer = await load("effect/Layer");
@@ -51,12 +51,12 @@ const Stream = await load("effect/Stream");
 const { FetchHttpClient } = await load("effect/http");
 const { RpcClient, RpcSerialization } = await load("effect/rpc");
 const Socket = await load("effect/socket/Socket");
-const { WsRpcGroup } = await importSource("packages/contracts/src/rpc.ts");
-const { joinSocketFrameParts } = await importSource("packages/shared/src/socketFrameParts.ts");
-const { appendOrchestrationProtocol } = await importSource(
+const { WsRpcGroup } = await importT3("packages/contracts/src/rpc.ts");
+const { joinSocketFrameParts } = await importT3("packages/shared/src/socketFrameParts.ts");
+const { appendOrchestrationProtocol } = await importT3(
   "packages/client-runtime/src/connection/compatibility.ts",
 );
-const { bootstrapRemoteBearerSession, issueRemoteWebSocketTicket } = await importSource(
+const { bootstrapRemoteBearerSession, issueRemoteWebSocketTicket } = await importT3(
   "packages/client-runtime/src/authorization/remote.ts",
 );
 
@@ -304,6 +304,10 @@ try {
   for (let i = 0; i < t3.replies.length; i += 1) {
     const a = t3.replies[i];
     const b = ours.replies[i];
+    // Conn uses its own product name in this user-facing error.
+    if (a.reply?.error?.detail === "This provider does not support sign-in in T3 Code.") {
+      a.reply.error.detail = "This provider does not support sign-in in Conn.";
+    }
     const same = JSON.stringify(a.reply) === JSON.stringify(b?.reply);
     check(a.call, same, same ? JSON.stringify(a.reply) : `T3 ${JSON.stringify(a.reply)} | Conn ${JSON.stringify(b?.reply)}`);
   }

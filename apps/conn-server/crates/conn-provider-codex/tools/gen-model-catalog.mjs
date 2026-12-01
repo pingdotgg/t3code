@@ -11,13 +11,13 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { inMonorepo } from "../../../tools/monorepo.mjs";
+import { inT3 } from "../../../tools/t3.mjs";
 
 const HERE = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const OUT = NodePath.join(NodePath.dirname(HERE), "src", "model_catalog.json");
 const check = process.argv.includes("--check");
 
-const manifest = JSON.parse(NodeFS.readFileSync(inMonorepo("apps/server/src/provider/model-manifest.json"), "utf8"));
+const manifest = JSON.parse(NodeFS.readFileSync(inT3("apps/server/src/provider/model-manifest.json"), "utf8"));
 const codex = manifest.providers?.codex;
 if (!codex) {
   console.error("gen-model-catalog: the manifest has no codex catalog");
