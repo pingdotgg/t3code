@@ -305,7 +305,10 @@ export function useComposerStash(input: {
     let restoredFileCount = 0;
     const stashedFiles = entry.files ?? [];
     if (stashedFiles.length > 0) {
-      const composerFilesNow = readAttachmentDraft().files;
+      // The composer's attachment refs lag a render behind the store, so an
+      // overlapping restore would plan against files the store already holds.
+      const draftNow = getComposerDraft(composerDraftTarget);
+      const composerFilesNow = draftNow?.files ?? [];
       const existingFileIds = new Set(composerFilesNow.map((file) => file.id));
       const retainedUploadIds = new Set(
         composerFilesNow.flatMap((file) =>
@@ -346,11 +349,12 @@ export function useComposerStash(input: {
         );
         if (reattachMarker) {
           restoredMarkerIds.add(reattachMarker.id);
-          existingFileIds.add(file.id);
           existingFileKeys.add(key);
           if (expired) {
             expiredFileNames.push(file.name);
+            unrestoredFileIds.push(file.id);
           } else {
+            existingFileIds.add(file.id);
             retainedUploadIds.add(file.attachmentId);
             markerReplacements.push(restored);
           }
@@ -373,7 +377,7 @@ export function useComposerStash(input: {
         appendedFiles.push(restored);
       }
       const capacity = remainingComposerAttachmentSlots(
-        readAttachmentDraft().images.length + composerFilesNow.length,
+        (draftNow?.images.length ?? 0) + composerFilesNow.length,
         pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0,
       );
       const filesToAppend = appendedFiles.slice(0, capacity);
@@ -441,26 +445,33 @@ export function useComposerStash(input: {
         attachmentDraft.images.length + attachmentDraft.files.length + restoredFileCount,
         pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0,
       );
+      // A stash can hold the same image twice; only the first may take a slot.
       const pending: ComposerImageAttachment[] = [];
-      const duplicateImageIds: string[] = [];
       for (const image of hydrateImagesFromPersisted(entry.attachments)) {
-        if (existingIds.has(image.id)) continue;
         const key = composerImageDedupKey(image);
-        if (existingDedupKeys.has(key)) {
-          duplicateImageIds.push(image.id);
-          continue;
-        }
+        if (existingIds.has(image.id) || existingDedupKeys.has(key)) continue;
         existingDedupKeys.add(key);
         pending.push(image);
       }
       const skippedImages = pending.slice(capacity);
+      const restoredImages = pending.slice(0, capacity);
+      if (restoredImages.length > 0) {
+        addComposerDraftImages(composerDraftTarget, restoredImages, {
+          onCapacityExceeded: (image) => skippedImages.push(image),
+        });
+      }
       unrestoredImageNames = skippedImages.map((image) => image.name);
-      // A chip for an image that did not come back would stay in the prompt as an unresolved chip.
+      // A chip for an image that did not come back (over capacity, a duplicate, or
+      // unreadable) would stay in the prompt as an unresolved chip.
+      const draftImageIds = new Set(
+        (getComposerDraft(composerDraftTarget)?.images ?? []).map((image) => image.id),
+      );
       let chipFreePrompt = promptRef.current;
-      for (const id of [...duplicateImageIds, ...skippedImages.map((image) => image.id)]) {
+      for (const attachment of entry.attachments) {
+        if (draftImageIds.has(attachment.id)) continue;
         chipFreePrompt = removeInlineContextReference(
           chipFreePrompt,
-          toKindScopedComposerContextId("image", id),
+          toKindScopedComposerContextId("image", attachment.id),
         ).prompt;
       }
       if (chipFreePrompt !== promptRef.current) {
@@ -468,10 +479,6 @@ export function useComposerStash(input: {
         setComposerDraftPrompt(composerDraftTarget, chipFreePrompt);
         setComposerCursor(collapseExpandedComposerCursor(chipFreePrompt, chipFreePrompt.length));
         promptChanged = true;
-      }
-      const restoredImages = pending.slice(0, capacity);
-      if (restoredImages.length > 0) {
-        addComposerDraftImages(composerDraftTarget, restoredImages);
       }
     }
 

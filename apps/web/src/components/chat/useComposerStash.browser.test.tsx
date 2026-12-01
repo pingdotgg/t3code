@@ -38,7 +38,10 @@ import {
 
 vi.mock(import("../../lib/attachmentUploadQueue"), async (importOriginal) => ({
   ...(await importOriginal()),
-  verifyStashedAttachmentUpload: async () => ({ status: "verified" as const }),
+  verifyStashedAttachmentUpload: async ({ attachmentId }: { attachmentId: string }) =>
+    attachmentId.startsWith("expired-")
+      ? { status: "missing" as const }
+      : { status: "verified" as const },
 }));
 
 type StashInput = Parameters<typeof useComposerStash>[0];
@@ -624,7 +627,12 @@ it("leaves the stash and focus alone on Mod+S while a dialog or context menu is 
   });
 });
 
-it("restores a stashed prompt without a chip for a file the composer already holds", async () => {
+const fileCases = [
+  { state: "attached", expired: false },
+  { state: "waiting to be reattached", expired: true },
+];
+
+it.each(fileCases)("leaves no dead chip when the file is $state", async ({ expired }) => {
   const target = DraftId.make("stash-restore-duplicate-file");
   using _draft = {
     [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
@@ -642,7 +650,7 @@ it("restores a stashed prompt without a chip for a file the composer already hol
     name: "report.pdf",
     mimeType: "application/pdf",
     sizeBytes: 4,
-    file: new File(["%PDF"], "report.pdf", { type: "application/pdf" }),
+    file: expired ? null : new File(["%PDF"], "report.pdf", { type: "application/pdf" }),
   };
   useComposerDraftStore.getState().addFiles(target, [held], { appendReference: true });
   usePromptStashStore.getState().stashEntry({
@@ -658,7 +666,7 @@ it("restores a stashed prompt without a chip for a file the composer already hol
         name: "report.pdf",
         mimeType: "application/pdf",
         sizeBytes: 4,
-        attachmentId: "uploaded-report",
+        attachmentId: expired ? "expired-report" : "uploaded-report",
         environmentId,
       },
     ],
@@ -689,6 +697,69 @@ it("restores a stashed prompt without a chip for a file the composer already hol
   const chipIds = collectInlineContextIds(draft.prompt);
   const fileIds = new Set(draft.files.map((file) => `file_${file.id}`));
   expect(chipIds.filter((id) => !fileIds.has(id))).toEqual([]);
+});
+
+it("restores the prompt without a broken image chip when the draft is at its attachment limit", async () => {
+  const target = DraftId.make("stash-restore-overflow-image");
+  const store = useComposerDraftStore.getState();
+  using _draft = {
+    [Symbol.dispose]: () => store.clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const image = {
+    id: "stashed-screenshot",
+    name: "screenshot.png",
+    mimeType: "image/png",
+    sizeBytes: 68,
+    dataUrl:
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  };
+  store.addImages(
+    target,
+    hydrateImagesFromPersisted(
+      Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }, (_, index) => ({
+        ...image,
+        id: `held-image-${index}`,
+        name: `held-image-${index}.png`,
+      })),
+    ),
+  );
+  usePromptStashStore.getState().stashEntry({
+    id: "stash-with-overflow-image",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    prompt: `Review ${formatInlineContextReference({
+      kind: "image",
+      contextId: `image_${image.id}`,
+      label: image.name,
+    })} please`,
+    attachments: [image],
+    droppedImageNames: [],
+  });
+  const input: StashInput = {
+    ...queuedEditInput(target, { current: "" }),
+    readAttachmentDraft: () => store.getComposerDraft(target)!,
+  };
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <RestoreHarness input={input} />
+    </ToastProvider>,
+  );
+
+  await act(() => {
+    screen.container.querySelector("button")!.click();
+  });
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries).toEqual([]);
+  });
+  const draft = store.getComposerDraft(target)!;
+  expect(draft.images).toHaveLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
+  expect(collectInlineContextIds(draft.prompt)).toEqual([]);
+  expect(draft.prompt).toBe("Review please");
 });
 
 const stashedImage = (id: string, name = "screenshot.png") => ({
@@ -722,14 +793,6 @@ it.each([
     pendingImports: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 2,
     restoredPrompt: `Review ${imageChip("stashed-screenshot", "screenshot.png")} ${imageChip("stashed-diagram", "diagram.png")} please`,
     imageIds: ["stashed-screenshot", "stashed-diagram"],
-  },
-  {
-    name: "the composer is at its attachment limit",
-    held: [],
-    stashed: [stashedImage("stashed-screenshot")],
-    pendingImports: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-    restoredPrompt: "Review please",
-    imageIds: [],
   },
 ])(
   "restores a stashed prompt without chips for images it skips when $name",
