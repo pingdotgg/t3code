@@ -587,6 +587,7 @@ export function KinPlaceView({
   const moneyPage = place === "money" && record !== null && !taskPage;
   const moneyWhere = moneyPage && record !== null && "money" in record ? record : null;
   const moneyPageTitle = useKinMoneyPageTitle(props, moneyWhere);
+  const moneyHomeScroll = useRef<number | null>(null);
   // The map stands in for the list only with nothing open over it; a record opens from the list.
   const mapShown = place === "docs" && view === "map" && !opening;
 
@@ -624,7 +625,8 @@ export function KinPlaceView({
         </Button>
       )}
       <WorkspaceBreadcrumb ariaLabel={title}>
-        {!moneyPage || !wide ? null : (
+        {/* A Money page the host hasn't answered (or refused) is plain "Money", nothing more. */}
+        {!moneyPage || !wide || (moneyWhere !== null && moneyPageTitle === null) ? null : (
           <>
             <WorkspaceBreadcrumbItem>
               <Button size="xs" variant="ghost" onClick={() => open(null)}>
@@ -779,6 +781,16 @@ export function KinPlaceView({
           onOpenKey={setOpenKey}
           onOpenPage={(money, figure) => open(figure === undefined ? { money } : { money, figure })}
           onDates={() => open({ dates: true })}
+          scroll={{
+            remember: (top) => {
+              moneyHomeScroll.current = top;
+            },
+            take: () => {
+              const top = moneyHomeScroll.current;
+              moneyHomeScroll.current = null;
+              return top;
+            },
+          }}
         />
       );
     if (mapShown)

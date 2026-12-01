@@ -39,7 +39,7 @@ import type { KinMoneyWhere } from "./kinPlaces";
 import { openKinSettings } from "./kinSettingsAddress";
 import { KinReceiptsSection } from "./KinReceipts";
 import { KinSubscriptionsSection } from "./KinSubscriptions";
-import { KinWorkSection, KinWorkStaleLine } from "./KinWorkParts";
+import { KinWorkNotice, KinWorkSection, KinWorkStaleLine } from "./KinWorkParts";
 import { useKinGoals } from "./useKinAttention";
 import { useNowMinuteMs } from "./useKinClock";
 import {
@@ -50,7 +50,7 @@ import {
   useKinRates,
   type KinListsHandle,
 } from "./useKinMoney";
-import { useKinCash } from "./useKinMoneyAnswers";
+import { useKinCash, useKinOutlook } from "./useKinMoneyAnswers";
 import { useKinSectionOn } from "./useKinShell";
 import type { KinWorkDirectory, KinWorkTarget } from "./useKinWork";
 
@@ -88,26 +88,42 @@ export function KinMoneyPage(props: PageProps) {
   }
 }
 
-/** The page's name in the breadcrumb; the month's is its own, once Money has said which. */
+/**
+ * The page's name in the breadcrumb, from what the host answered this reader; null while it hasn't,
+ * or when it refused, so nothing in the address (a partner's name, a page) is ever echoed back.
+ */
 export function useKinMoneyPageTitle(target: KinWorkTarget, where: KinMoneyWhere | null) {
-  const month = useKinMoneySummary(target, { enabled: where?.money === "month", use: "screen" });
-  if (where === null) return null;
-  switch (where.money) {
+  const page = where?.money ?? null;
+  const now = new Date(useNowMinuteMs());
+  const cash = useKinCash(target, page === "bank" || page === "entries").state;
+  const summary = useKinMoneySummary(target, {
+    enabled: page === "month" || page === "look" || page === "more",
+    use: "screen",
+  }).state;
+  const outlook = useKinOutlook(target, page === "outlook").state;
+  switch (page) {
+    case null:
+      return null;
     case "bank":
-      return KIN_MONEY_HOME.bank;
-    case "month":
-      return month.state._tag === "ready"
-        ? kinMoneyView(month.state.value, []).monthLabel
-        : KIN_MONEY.title;
-    case "outlook":
-      return KIN_MONEY_HOME.nextDays;
-    case "look":
-      return KIN_MONEY_HOME.toLook;
-    case "more":
-      return KIN_MONEY_HOME.setupTitle;
+      return cash._tag === "ready" ? KIN_MONEY_HOME.bank : null;
     case "entries":
-      return where.figure?.split("\n")[1] ?? KIN_MONEY.title;
+      return cash._tag === "ready"
+        ? (kinFigureEntries(cash.value, where?.figure ?? "", now)?.title ?? null)
+        : null;
+    case "month":
+      return summary._tag === "ready" ? kinMoneyView(summary.value, []).monthLabel : null;
+    case "look":
+      return summary._tag === "ready" ? KIN_MONEY_HOME.toLook : null;
+    case "more":
+      return summary._tag === "ready" ? KIN_MONEY_HOME.setupTitle : null;
+    case "outlook":
+      return outlook._tag === "ready" ? KIN_MONEY_HOME.nextDays : null;
   }
+}
+
+/** What a reader the host refuses Money gets on any Money page: the home's own refusal. */
+function Refused() {
+  return <KinWorkNotice {...KIN_MONEY.onlyOwner} />;
 }
 
 /** "Send a statement" beside In the bank's breadcrumb; whoever can't read the bank isn't offered it. */
@@ -185,13 +201,12 @@ function BankPage(props: PageProps) {
   const now = new Date(useNowMinuteMs());
   const { state, refresh } = useKinCash(props, true);
   const rates = useKinRates(props);
+  if (state._tag === "refused" || state._tag === "gone") return <Refused />;
   if (state._tag !== "ready")
     return (
       <Frame target={props}>
         {state._tag === "loading" ? (
           <Loading label={KIN_MONEY_HOME.loading} />
-        ) : state._tag === "refused" || state._tag === "gone" ? (
-          <p className="text-sm text-muted-foreground">{KIN_MONEY.onlyOwner.detail}</p>
         ) : (
           <Failed text={KIN_MONEY_HOME.loadFailed} onRetry={refresh} />
         )}
@@ -283,13 +298,12 @@ function SummaryPage(props: {
   readonly children: (summary: KinMoneySummary) => ReactNode;
 }) {
   const { state, refresh } = useKinMoneySummary(props.page, { enabled: true, use: "screen" });
+  if (state._tag === "refused" || state._tag === "gone") return <Refused />;
   if (state._tag !== "ready")
     return (
       <Frame target={props.page}>
         {state._tag === "loading" ? (
           <Loading label="Loading Money" />
-        ) : state._tag === "refused" ? (
-          <p className="text-sm text-muted-foreground">{KIN_MONEY.onlyOwner.detail}</p>
         ) : (
           <Failed text={KIN_MONEY.loadFailed} onRetry={refresh} />
         )}
@@ -346,6 +360,8 @@ function MonthPage(props: PageProps) {
 
 function OutlookPage(props: PageProps) {
   const rates = useKinRates(props);
+  const { state } = useKinOutlook(props, true);
+  if (state._tag === "refused" || state._tag === "gone") return <Refused />;
   return (
     <Frame target={props}>
       <KinOutlookSection
@@ -594,6 +610,7 @@ function MonthsTable(props: {
 function EntriesPage(props: PageProps & { readonly figure: string }) {
   const now = new Date(useNowMinuteMs());
   const { state, refresh } = useKinCash(props, true);
+  if (state._tag === "refused" || state._tag === "gone") return <Refused />;
   const page = state._tag === "ready" ? kinFigureEntries(state.value, props.figure, now) : null;
   return (
     <Frame target={props}>
@@ -602,6 +619,7 @@ function EntriesPage(props: PageProps & { readonly figure: string }) {
       ) : state._tag === "failed" ? (
         <Failed text={KIN_MONEY_HOME.loadFailed} onRetry={refresh} />
       ) : page === null ? (
+        // Only someone who can read Money gets here: the figure was settled since, so no refusal.
         <p className="text-sm text-muted-foreground">{KIN_MONEY_HOME.nothingBehind}</p>
       ) : (
         <>

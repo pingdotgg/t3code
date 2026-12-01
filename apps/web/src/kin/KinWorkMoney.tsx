@@ -11,7 +11,7 @@ import { KIN_BILLS } from "@t3tools/client-runtime/kin/kinBills";
 import { KIN_SUBSCRIPTIONS } from "@t3tools/client-runtime/kin/kinSubscriptions";
 import { MessageSquareIcon, PlusIcon, BotIcon } from "lucide-react";
 import { KIN_CHIEF_OF_STAFF } from "@t3tools/client-runtime/kin/kinLeadPresentation";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { Button } from "../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
@@ -59,6 +59,11 @@ type MoneyProps = KinWorkTarget & {
   readonly onOpenKey: (key: KinRecordKey) => void;
   readonly onOpenPage: KinOpenMoneyPage;
   readonly onDates: () => void;
+  /** Where the home was scrolled when one of its rows opened a page, taken back once on return. */
+  readonly scroll: {
+    readonly remember: (top: number | null) => void;
+    readonly take: () => number | null;
+  };
 };
 
 /**
@@ -95,7 +100,8 @@ function WaitingMoney(props: MoneyProps) {
 
 /**
  * The home's two columns on a wide window: the bank, what to look at and what moved on the left;
- * owed, partners, the month and More on the right. Narrower, one column in the phone's order.
+ * owed, partners, the month and More on the right. Narrower, the left stacks over the right, so the
+ * order on screen is the order of the page, and the keyboard's, at every width.
  */
 function Columns(props: {
   readonly bank: ReactNode;
@@ -107,20 +113,20 @@ function Columns(props: {
   readonly more: ReactNode;
 }) {
   // A part with nothing to show leaves an empty slot; `empty:hidden` keeps it out of the gaps.
-  const column = "flex flex-col gap-6 @max-4xl:contents @4xl:min-w-0";
+  const slot = "empty:hidden";
   return (
     <div className="@container">
       <div className="flex flex-col gap-6 @4xl:flex-row @4xl:items-start @4xl:gap-10">
-        <div className={`${column} @4xl:flex-[3]`}>
-          <div className="empty:hidden @max-4xl:order-1">{props.bank}</div>
-          <div className="empty:hidden @max-4xl:order-6">{props.look}</div>
-          <div className="empty:hidden @max-4xl:order-2">{props.recent}</div>
+        <div className="flex min-w-0 flex-col gap-6 @4xl:flex-[3]">
+          <div className={slot}>{props.bank}</div>
+          <div className={slot}>{props.look}</div>
+          <div className={slot}>{props.recent}</div>
         </div>
-        <div className={`${column} @4xl:flex-[2]`}>
-          <div className="empty:hidden @max-4xl:order-3">{props.owed}</div>
-          <div className="empty:hidden @max-4xl:order-4">{props.partners}</div>
-          <div className="empty:hidden @max-4xl:order-5">{props.month}</div>
-          <div className="empty:hidden @max-4xl:order-7">{props.more}</div>
+        <div className="flex min-w-0 flex-col gap-6 @4xl:flex-[2]">
+          <div className={slot}>{props.owed}</div>
+          <div className={slot}>{props.partners}</div>
+          <div className={slot}>{props.month}</div>
+          <div className={slot}>{props.more}</div>
         </div>
       </div>
     </div>
@@ -137,7 +143,19 @@ function MoneyHome(props: MoneyProps) {
   const facts = useKinMoneyFacts(props, props.directory.names);
   const scope = useKinViewerScope(props.environmentId);
   const scopeNote = kinScopeNote("money", scope);
+  const scroller = useRef<HTMLDivElement | null>(null);
   if (state._tag === "refused") return <KinWorkNotice {...KIN_MONEY.onlyOwner} />;
+  const leaving = () => {
+    props.scroll.remember(scroller.current?.scrollTop ?? null);
+  };
+  const onOpenPage: KinOpenMoneyPage = (page, figure) => {
+    leaving();
+    props.onOpenPage(page, figure);
+  };
+  const onOpenList = (open: KinListOpen) => {
+    leaving();
+    props.onOpenList(open);
+  };
   const ready = state._tag === "ready" ? state.value : null;
   const lists = kinListsOf(props.lists);
   const view = ready === null ? null : kinMoneyView(ready, lists, shell);
@@ -165,7 +183,16 @@ function MoneyHome(props: MoneyProps) {
       </Button>
     ) : null;
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-8 scrollbar-gutter-both">
+    <div
+      ref={(node) => {
+        scroller.current = node;
+        // Back from a page this home opened lands where it was left.
+        const top = node === null ? null : props.scroll.take();
+        if (node !== null && top !== null) node.scrollTop = top;
+      }}
+      data-kin-money-home=""
+      className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-8 scrollbar-gutter-both"
+    >
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 pt-6 lg:px-8">
         {props.stale || (state._tag === "ready" && state.stale) ? (
           <KinWorkStaleLine
@@ -176,15 +203,13 @@ function MoneyHome(props: MoneyProps) {
         ) : null}
         {scopeNote === null ? null : <p className="text-sm text-muted-foreground">{scopeNote}</p>}
         <Columns
-          bank={<KinMoneyBank {...props} onOpen={() => props.onOpenPage("bank")} />}
+          bank={<KinMoneyBank {...props} onOpen={() => onOpenPage("bank")} />}
           look={
             ready === null || empty ? null : (
-              <KinMoneyLook summary={ready} facts={facts} onOpenPage={props.onOpenPage} />
+              <KinMoneyLook summary={ready} facts={facts} onOpenPage={onOpenPage} />
             )
           }
-          recent={
-            <KinMoneyRecent {...props} onOpenList={props.onOpenList} onOpenKey={props.onOpenKey} />
-          }
+          recent={<KinMoneyRecent {...props} onOpenList={onOpenList} onOpenKey={props.onOpenKey} />}
           owed={
             empty ? null : (
               <KinMoneyOwed
@@ -192,17 +217,17 @@ function MoneyHome(props: MoneyProps) {
                 failed={state._tag === "loading" ? null : refresh}
                 lists={lists}
                 invoicesOn={invoicesOn}
-                onOpenList={props.onOpenList}
+                onOpenList={onOpenList}
               />
             )
           }
-          partners={<KinMoneyPartners {...props} onOpenPage={props.onOpenPage} />}
+          partners={<KinMoneyPartners {...props} onOpenPage={onOpenPage} />}
           month={
             ready === null || empty ? null : (
-              <KinMoneyMonthAndNext {...props} summary={ready} onOpenPage={props.onOpenPage} />
+              <KinMoneyMonthAndNext {...props} summary={ready} onOpenPage={onOpenPage} />
             )
           }
-          more={<KinMoneyMoreRow onOpenPage={props.onOpenPage} />}
+          more={<KinMoneyMoreRow onOpenPage={onOpenPage} />}
         />
         {empty ? (
           <KinWorkNotice

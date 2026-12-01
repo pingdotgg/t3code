@@ -404,7 +404,8 @@ export function KinMoneyPartners(props: KinWorkTarget & { readonly onOpenPage: K
               label={row.title}
               line={row.line}
               amounts={row.amounts}
-              onOpen={() => props.onOpenPage("entries", row.figure)}
+              // The figure's own id, never its label: an address carries no person's name.
+              onOpen={() => props.onOpenPage("entries", row.id)}
             />
           ))}
         </KinMoneyGroup>

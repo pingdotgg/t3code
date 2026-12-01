@@ -19,6 +19,7 @@ const host = vi.hoisted(() => ({
   asked: [] as Array<string>,
   cash: { _tag: "loading" } as unknown,
   summaryStale: false,
+  summaryRefused: false,
   agent: false,
 }));
 
@@ -27,7 +28,9 @@ vi.mock(import("./useKinMoney"), async (importOriginal) => {
   return {
     ...(await importOriginal()),
     useKinMoneySummary: (() => ({
-      state: { _tag: "ready", value: summary, stale: host.summaryStale },
+      state: host.summaryRefused
+        ? { _tag: "refused" }
+        : { _tag: "ready", value: summary, stale: host.summaryStale },
       refresh: () => {},
     })) as never,
     useKinLists: (() => ({
@@ -295,12 +298,13 @@ function setup(over: Partial<typeof host> = {}) {
   host.asked = [];
   host.cash = ready(cash([balance, moved, partner]));
   host.summaryStale = false;
+  host.summaryRefused = false;
   host.agent = false;
   Object.assign(host, over);
 }
 
-function Money() {
-  const [record, setRecord] = useState<KinRecordWhere | null>(null);
+function Money(props: { readonly start?: KinRecordWhere }) {
+  const [record, setRecord] = useState<KinRecordWhere | null>(props.start ?? null);
   return (
     <KinPlaceView
       {...target}
@@ -322,10 +326,13 @@ function Money() {
   );
 }
 
-const mount = () =>
+const mount = (start?: KinRecordWhere) =>
   render(
     <AppAtomRegistryProvider>
-      <Money />
+      {/* The app shell holds a place to the window's height; its home scrolls inside. */}
+      <div className="flex h-dvh flex-col">
+        <Money {...(start === undefined ? {} : { start })} />
+      </div>
     </AppAtomRegistryProvider>,
   );
 const back = () => userEvent.click(page.getByRole("button", { name: "Back to Money" }));
@@ -422,11 +429,12 @@ describe("Money's home", () => {
     };
     await open(/^Clients owe you/, { list: "invoices" });
     await back();
+    // The address names the figure by its id, never by the partner's name.
     await open(/^Ishan Varde is owed/, {
       money: "entries",
-      figure: '["partners.owed","person","tidewater-ishan"]\nIshan Varde',
+      figure: '["partners.owed","person","tidewater-ishan"]',
     });
-    await expect.element(page.getByRole("heading", { name: "Ishan Varde" })).toBeVisible();
+    await expect.element(page.getByRole("heading", { name: "Ishan Varde is owed" })).toBeVisible();
     await expect.element(page.getByText("₹18,500", { exact: true })).toBeVisible();
     await back();
     await open(/^November/, { money: "month" });
@@ -466,6 +474,37 @@ describe("Money's home", () => {
       expect(host.asked).toEqual([KIN_BANK.uploadMessage]);
     },
   );
+});
+
+describe("a Money page's address", () => {
+  it("tells a reader the host refuses nothing it carries: no partner's name, only Money's refusal", async () => {
+    setup({ cash: { _tag: "refused" }, summaryRefused: true });
+    await page.viewport(1280, 900);
+    // An older address held the partner's name after the figure's id.
+    await using screen = await mount({
+      money: "entries",
+      figure: '["partners.owed","person","tidewater-ishan"]\nIshan Varde',
+    });
+    await expect.element(page.getByText("Money isn't open to you")).toBeVisible();
+    await expect.element(page.getByRole("heading", { name: "Money", exact: true })).toBeVisible();
+    expect(screen.container.textContent).not.toContain("Ishan");
+    expect(page.getByText(/behind this figure/).elements()).toHaveLength(0);
+  });
+
+  it("returns to where the home was scrolled, by Back", async () => {
+    setup();
+    await page.viewport(390, 600);
+    await using _screen = await mount();
+    const home = () => document.querySelector<HTMLElement>("[data-kin-money-home]")!;
+    await expect.element(page.getByRole("button", { name: /^More in Money/ })).toBeInTheDocument();
+    home().scrollTop = home().scrollHeight;
+    const left = home().scrollTop;
+    expect(left).toBeGreaterThan(0);
+    await userEvent.click(page.getByRole("button", { name: /^More in Money/ }));
+    await back();
+    await expect.element(page.getByRole("button", { name: /^More in Money/ })).toBeVisible();
+    expect(home().scrollTop).toBe(left);
+  });
 });
 
 describe("Money's Expenses row", () => {
