@@ -10,9 +10,12 @@ import {
   type ProviderInstanceId,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
+  type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
+import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -39,6 +42,12 @@ import {
   isAcpThoughtLevelOption,
 } from "@t3tools/provider-acp/server/sessionConfig";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
+import {
+  decodeJcodeAccountUsage,
+  JCODE_ACCOUNT_USAGE_METHOD,
+  jcodeOffers,
+  jcodeUsageLimits,
+} from "./jcodeAcp.ts";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 
 const MAX_AUTH_METHODS = 32;
@@ -417,6 +426,7 @@ export interface AcpRegistryConfigurationProbeResult {
   readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
   readonly skills: ReadonlyArray<ServerProviderSkill>;
   readonly modelsFromModelSelect?: boolean;
+  readonly usageLimits?: ServerProviderUsageLimits;
 }
 
 export type AcpRegistryConfigurationProbe<Requirements = never> = (
@@ -512,6 +522,25 @@ const isolateDeepSeekProbeHistory = Effect.fn("AcpRegistryProbe.isolateDeepSeekP
     };
   },
 );
+
+const JCODE_USAGE_TIMEOUT = Duration.seconds(10);
+
+/** A failed reading keeps the panel's last good windows. */
+const fetchJcodeUsageLimits = (runtime: AcpSessionRuntime.AcpSessionRuntime["Service"]) =>
+  runtime.request(JCODE_ACCOUNT_USAGE_METHOD, {}).pipe(
+    Effect.map((reply) => Option.map(decodeJcodeAccountUsage(reply), jcodeUsageLimits)),
+    Effect.timeoutOption(JCODE_USAGE_TIMEOUT),
+    Effect.map(Option.flatten),
+    Effect.orElseSucceed(() => Option.none<ServerProviderUsageLimits>()),
+    Effect.map(
+      Option.getOrElse(() =>
+        makeUnavailableUsageLimits({
+          checkedAt: DateTime.formatIso(DateTime.nowUnsafe()),
+          reason: "probeFailed",
+        }),
+      ),
+    ),
+  );
 
 export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeConfiguration")(
   function* (input: AcpRegistryConfigurationProbeInput) {
@@ -702,6 +731,9 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
     );
     return yield* Effect.gen(function* () {
       const session = yield* openSession;
+      const usageLimits = jcodeOffers(session.started.initializeResult, "usage")
+        ? yield* fetchJcodeUsageLimits(session.runtime)
+        : undefined;
       const result: AcpRegistryConfigurationProbeResult = {
         probe: acpRegistryProbeResult(
           input.instanceId,
@@ -716,6 +748,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         slashCommands: session.commands.slashCommands,
         skills: session.commands.skills,
         modelsFromModelSelect: session.liveConfiguration.modelsFromModelSelect === true,
+        ...(usageLimits === undefined ? {} : { usageLimits }),
       };
       // Runs in the probe session before it is deleted, outside the setup deadline.
       if (input.modelDiscovery !== undefined) {
@@ -737,7 +770,6 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
 );
 
 const MANAGEMENT_TIMEOUT = Duration.seconds(60);
-
 export const makeAcpRegistryManagementRuntime = Effect.fn("AcpRegistryProbe.makeManagementRuntime")(
   function* (input: AcpRegistryManagementInput) {
     const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
