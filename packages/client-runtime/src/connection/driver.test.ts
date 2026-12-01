@@ -7,11 +7,13 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
+import * as TokenStore from "../authorization/tokenStore.ts";
 import * as RpcSession from "../rpc/session.ts";
-import type { ConnectionCatalogEntry } from "./catalog.ts";
+import { BearerConnectionProfile, type ConnectionCatalogEntry } from "./catalog.ts";
 import * as ConnectionDriver from "./driver.ts";
 import {
   BearerConnectionTarget,
@@ -101,6 +103,7 @@ const connectBehindHeaderStrippingHost = Effect.fn("TestDriver.connectBehindHead
               }),
           }),
           FetchHttpClient.layer,
+          Layer.mock(TokenStore.RemoteDpopAccessTokenStore)({}),
         ),
       ),
     );
@@ -151,6 +154,7 @@ describe("ConnectionDriver", () => {
             }),
             Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({}),
             FetchHttpClient.layer,
+            Layer.mock(TokenStore.RemoteDpopAccessTokenStore)({}),
           ),
         ),
       );
@@ -214,6 +218,7 @@ describe("ConnectionDriver", () => {
                 }),
               ),
               FetchHttpClient.layer,
+              Layer.mock(TokenStore.RemoteDpopAccessTokenStore)({}),
             ),
           ),
         );
@@ -289,6 +294,7 @@ describe("ConnectionDriver", () => {
             Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({}),
             // SSH routes have no HTTP check, so the driver never sends a request.
             FetchHttpClient.layer,
+            Layer.mock(TokenStore.RemoteDpopAccessTokenStore)({}),
           ),
         ),
       );
@@ -472,6 +478,217 @@ describe("ConnectionDriver", () => {
       }),
   );
 
+  describe("early dial of the last connected route", () => {
+    const environment = { environmentId: EnvironmentId.make("environment-1"), label: "Host" };
+    const lan = new BearerConnectionTarget({ ...environment, connectionId: "lan" });
+    const relay = new RelayConnectionTarget(environment);
+    const ROUTES: ConnectionCatalogEntry = {
+      target: lan,
+      profile: Option.none(),
+      enabled: true,
+      alternateRoutes: [{ target: relay, profile: Option.none() }],
+    };
+    const leaseOver = (target: BearerConnectionTarget | RelayConnectionTarget) => ({
+      prepared: { target } as PreparedConnection,
+      session: {} as RpcSession.RpcSession,
+    });
+    const lanCheck = (millis: number, check: ConnectionDriver.RouteCheck) =>
+      Effect.sleep(millis).pipe(Effect.as(check));
+
+    it.effect("adopts the early route when no better route answered within the head start", () =>
+      Effect.gen(function* () {
+        const checked: Array<string> = [];
+        const reported: Array<string> = [];
+        const fiber = yield* ConnectionDriver.connectOverRoutes(
+          ROUTES,
+          (route) => {
+            checked.push(route.target._tag);
+            return lanCheck(2_500, "silent");
+          },
+          (route, reportProgress) =>
+            route.target === relay
+              ? reportProgress({ stage: "preparing" }).pipe(
+                  Effect.andThen(Effect.sleep("300 millis")),
+                  Effect.as(leaseOver(relay)),
+                )
+              : Effect.die("The silent LAN route must not be dialed."),
+          {
+            earlyRouteId: "relay",
+            reportProgress: (progress) => Effect.sync(() => reported.push(progress.stage)),
+          },
+        ).pipe(Effect.scoped, Effect.forkChild);
+
+        yield* TestClock.adjust("400 millis");
+        // The LAN check may still answer in time, so the relay session stays unseen.
+        expect(fiber.pollUnsafe()).toBeUndefined();
+        expect(reported).toEqual([]);
+
+        yield* TestClock.adjust("100 millis");
+        const exit = fiber.pollUnsafe();
+        expect(exit && Exit.isSuccess(exit) ? exit.value.prepared.target : undefined).toBe(relay);
+        expect(reported).toEqual(["preparing"]);
+        // The early route reads its own descriptor, so its check is not forked.
+        expect(checked).toEqual(["BearerConnectionTarget"]);
+      }),
+    );
+
+    it.effect("adopts the early route as soon as every better route's check failed", () =>
+      Effect.gen(function* () {
+        const fiber = yield* ConnectionDriver.connectOverRoutes(
+          ROUTES,
+          () => lanCheck(50, "silent"),
+          (route) =>
+            route.target === relay
+              ? Effect.sleep("200 millis").pipe(Effect.as(leaseOver(relay)))
+              : Effect.die("The silent LAN route must not be dialed."),
+          { earlyRouteId: "relay" },
+        ).pipe(Effect.scoped, Effect.forkChild);
+
+        yield* TestClock.adjust("200 millis");
+        const exit = fiber.pollUnsafe();
+        expect(exit && Exit.isSuccess(exit) ? exit.value.prepared.target : undefined).toBe(relay);
+      }),
+    );
+
+    it.effect("closes the early route when a better route answers within the head start", () =>
+      Effect.gen(function* () {
+        let relayClosed = false;
+        const reported: Array<string> = [];
+        const fiber = yield* ConnectionDriver.connectOverRoutes(
+          ROUTES,
+          () => lanCheck(100, "answered"),
+          (route, reportProgress) =>
+            route.target === relay
+              ? Effect.addFinalizer(() =>
+                  Effect.sync(() => {
+                    relayClosed = true;
+                  }),
+                ).pipe(
+                  Effect.andThen(reportProgress({ stage: "preparing" })),
+                  Effect.as(leaseOver(relay)),
+                )
+              : reportProgress({ stage: "opening", prepared: leaseOver(lan).prepared }).pipe(
+                  Effect.andThen(Effect.sleep("50 millis")),
+                  Effect.as(leaseOver(lan)),
+                ),
+          {
+            earlyRouteId: "relay",
+            reportProgress: (progress) => Effect.sync(() => reported.push(progress.stage)),
+          },
+        ).pipe(Effect.forkChild);
+
+        yield* TestClock.adjust("150 millis");
+        const exit = fiber.pollUnsafe();
+        expect(exit && Exit.isSuccess(exit) ? exit.value.prepared.target : undefined).toBe(lan);
+        expect(relayClosed).toBe(true);
+        expect(reported).toEqual(["opening"]);
+      }),
+    );
+
+    it.effect("dials the early route once and keeps a refusal it met", () =>
+      Effect.gen(function* () {
+        const refusal = new ConnectionBlockedError({
+          reason: "authentication",
+          hop: "server",
+          detail: "Session token revoked.",
+        });
+        const tailnet = new BearerConnectionTarget({ ...environment, connectionId: "tailnet" });
+        const dialed: Array<string> = [];
+        const lease = yield* ConnectionDriver.connectOverRoutes(
+          {
+            ...ROUTES,
+            alternateRoutes: [
+              { target: tailnet, profile: Option.none() },
+              { target: relay, profile: Option.none() },
+            ],
+          },
+          (route) => Effect.succeed(route.target === lan ? "silent" : "answered"),
+          (route) => {
+            dialed.push(route.target._tag === "RelayConnectionTarget" ? "relay" : "tailnet");
+            return route.target === tailnet
+              ? Effect.fail(refusal)
+              : Effect.succeed(leaseOver(relay));
+          },
+          { earlyRouteId: "tailnet" },
+        ).pipe(Effect.scoped);
+
+        expect(lease.prepared.target).toBe(relay);
+        expect(dialed).toEqual(["tailnet", "relay"]);
+        expect(lease.refusedRouteIds).toEqual(["tailnet"]);
+      }),
+    );
+    it.effect.each([
+      { name: "dials the relay early with a cached token", expiresInMs: 600_000, early: true },
+      {
+        name: "waits for the checks without a usable relay token",
+        expiresInMs: 30_000,
+        early: false,
+      },
+    ])("$name", ({ expiresInMs, early }) =>
+      Effect.gen(function* () {
+        const prepared: Array<string> = [];
+        const driver = yield* ConnectionDriver.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.mock(ConnectionResolver.ConnectionResolver)({
+                prepareConnect: (entry) =>
+                  Effect.sync(() => {
+                    prepared.push(entry.target._tag);
+                  }).pipe(Effect.andThen(Effect.never)),
+              }),
+              Layer.mock(RpcSession.RpcSessionFactory)({}),
+              Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({}),
+              // No route check answers.
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make(() => Effect.never),
+              ),
+              Layer.mock(TokenStore.RemoteDpopAccessTokenStore)({
+                get: (environmentId) =>
+                  Effect.succeedSome(
+                    new TokenStore.RemoteDpopAccessToken({
+                      environmentId,
+                      label: "Host",
+                      endpoint: {
+                        httpBaseUrl: "https://relay.example.test/",
+                        wsBaseUrl: "wss://relay.example.test/",
+                        providerKind: "t3_relay",
+                      },
+                      accessToken: "cached",
+                      expiresAtEpochMs: expiresInMs,
+                      dpopThumbprint: "thumbprint",
+                    }),
+                  ),
+              }),
+            ),
+          ),
+        );
+        yield* driver
+          .connect(
+            {
+              target: lan,
+              profile: Option.some(
+                new BearerConnectionProfile({
+                  ...environment,
+                  connectionId: "lan",
+                  httpBaseUrl: "http://192.168.1.10:3773/",
+                  wsBaseUrl: "ws://192.168.1.10:3773/",
+                }),
+              ),
+              enabled: true,
+              alternateRoutes: [{ target: relay, profile: Option.none() }],
+            },
+            () => Effect.void,
+            { lastRouteId: "relay" },
+          )
+          .pipe(Effect.scoped, Effect.forkChild);
+
+        yield* TestClock.adjust("100 millis");
+        expect(prepared).toEqual(early ? ["RelayConnectionTarget"] : []);
+      }),
+    );
+  });
+
   describe("publish-only relay", () => {
     const environment = { environmentId: EnvironmentId.make("environment-1"), label: "Host" };
     const relay = {
@@ -539,21 +756,25 @@ describe("ConnectionDriver", () => {
     ])("$name", ({ primary, alternates, expected }) =>
       Effect.gen(function* () {
         const routes = [primary, ...alternates];
-        const error = yield* ConnectionDriver.connectOverRoutes(
-          {
-            target: primary.target,
-            profile: primary.profile,
-            enabled: true,
-            alternateRoutes: alternates,
-          },
-          (route) =>
-            Effect.succeed<ConnectionDriver.RouteCheck>(
-              route.target === relay.target ? "unchecked" : "silent",
-            ),
-          (route) => Effect.fail(routes.find(({ target }) => target === route.target)!.failure),
-        ).pipe(Effect.scoped, Effect.flip);
+        // Dialing the relay early must not change which failure the attempt reports.
+        for (const earlyRouteId of [undefined, "relay"]) {
+          const error = yield* ConnectionDriver.connectOverRoutes(
+            {
+              target: primary.target,
+              profile: primary.profile,
+              enabled: true,
+              alternateRoutes: alternates,
+            },
+            (route) =>
+              Effect.succeed<ConnectionDriver.RouteCheck>(
+                route.target === relay.target ? "unchecked" : "silent",
+              ),
+            (route) => Effect.fail(routes.find(({ target }) => target === route.target)!.failure),
+            earlyRouteId === undefined ? {} : { earlyRouteId },
+          ).pipe(Effect.scoped, Effect.flip);
 
-        expect(error).toBe(expected);
+          expect(error).toBe(expected);
+        }
       }),
     );
 

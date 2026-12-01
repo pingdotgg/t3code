@@ -434,6 +434,24 @@ export function usableRoutes(entry: ConnectionCatalogEntry): ReadonlyArray<Conne
   return routes.filter((route) => !sendsTokenInClear(routes, route));
 }
 
+/**
+ * The route that connected last time, when a connect may dial it beside the route
+ * checks: it is not tried first anyway, and its address names one machine on
+ * every network (relay, TLS, or loopback), so no credential reaches a stranger.
+ */
+export function earlyDialRoute(
+  entry: ConnectionCatalogEntry,
+  lastRouteId: string | undefined,
+): ConnectionRoute | undefined {
+  const routes = usableRoutes(entry);
+  const index = routes.findIndex((route) => connectionRouteId(route.target) === lastRouteId);
+  const route = routes[index];
+  if (index <= 0 || route === undefined) return undefined;
+  return route.target._tag === "RelayConnectionTarget" || routeKeepsItsHost(route)
+    ? route
+    : undefined;
+}
+
 export interface ReportedEndpoint {
   readonly httpBaseUrl: string;
   readonly kind?: string;

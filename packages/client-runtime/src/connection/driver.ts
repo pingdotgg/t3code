@@ -1,5 +1,6 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -8,17 +9,19 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 
 import type { ConnectionCatalogEntry, ConnectionRoute } from "./catalog.ts";
 import type { ConnectionAttemptError, PreparedConnection } from "./model.ts";
-import { ConnectionTransientError } from "./model.ts";
+import { ConnectionTransientError, DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS } from "./model.ts";
 import { isHostCredentialRefusal } from "./errors.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import {
   connectionRouteId,
   connectionRoutes,
+  earlyDialRoute,
   routeEntry,
   routeHttpBaseUrl,
   routeKeepsItsHost,
@@ -26,6 +29,7 @@ import {
   usableRoutes,
 } from "./routes.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
+import * as TokenStore from "../authorization/tokenStore.ts";
 import * as RpcSession from "../rpc/session.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 
@@ -43,6 +47,8 @@ export type ConnectionDriverProgress =
       /** Not validated yet: its server config has not arrived. */
       readonly session: RpcSession.RpcSession;
     };
+
+type ReportProgress = (progress: ConnectionDriverProgress) => Effect.Effect<void>;
 
 export interface RouteConnection {
   readonly prepared: PreparedConnection;
@@ -85,7 +91,11 @@ export class ConnectionDriver extends Context.Service<
   {
     readonly connect: (
       entry: ConnectionCatalogEntry,
-      reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
+      reportProgress: ReportProgress,
+      options?: {
+        /** The route that last reached a validated session, which may be dialed early. */
+        readonly lastRouteId?: string | undefined;
+      },
     ) => Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope>;
     readonly preflight: (
       entry: ConnectionCatalogEntry,
@@ -96,18 +106,91 @@ export class ConnectionDriver extends Context.Service<
   }
 >()("@t3tools/client-runtime/connection/driver/ConnectionDriver") {}
 
+/**
+ * Holds an early route's progress until the attempt adopts it, so nothing can
+ * subscribe to a session that may lose to a better route.
+ */
+const holdProgress = Effect.fnUntraced(function* (reportProgress: ReportProgress) {
+  const lock = yield* Semaphore.make(1);
+  let adopted = false;
+  let held: ConnectionDriverProgress | undefined;
+  return {
+    reportProgress: (progress: ConnectionDriverProgress) =>
+      lock.withPermits(1)(
+        Effect.suspend(() => {
+          if (adopted) return reportProgress(progress);
+          held = progress;
+          return Effect.void;
+        }),
+      ),
+    adopt: lock.withPermits(1)(
+      Effect.suspend(() => {
+        adopted = true;
+        const latest = held;
+        held = undefined;
+        return latest === undefined ? Effect.void : reportProgress(latest);
+      }),
+    ),
+  };
+});
+
+/**
+ * Tries routes in order, each once its check answered or the head start ended.
+ * `earlyRouteId` names a route dialed at once beside the checks. It is adopted
+ * when the loop reaches it: no better route answered within the head start, or
+ * every better route's check or attempt failed.
+ */
 export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(function* <R>(
   entry: ConnectionCatalogEntry,
   checkRoute: (route: ConnectionRoute) => Effect.Effect<RouteCheck>,
   connectRoute: (
     route: ConnectionRoute,
+    reportProgress: ReportProgress,
   ) => Effect.Effect<RouteConnection, ConnectionAttemptError, R | Scope.Scope>,
+  options: {
+    readonly earlyRouteId?: string;
+    readonly reportProgress?: ReportProgress;
+  } = {},
 ) {
+  const reportProgress = options.reportProgress ?? (() => Effect.void);
   const routes = usableRoutes(entry);
+  const earlyIndex =
+    routes.length === 1
+      ? -1
+      : routes.findIndex((route) => connectionRouteId(route.target) === options.earlyRouteId);
+  const attemptScope = yield* Scope.Scope;
+  // Each route gets its own scope so a half-open session closes before the next try.
+  const dial = Effect.fnUntraced(function* (
+    route: ConnectionRoute,
+    routeScope: Scope.Closeable,
+    report: ReportProgress,
+  ) {
+    return yield* connectRoute(route, report).pipe(
+      Scope.provide(routeScope),
+      Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(routeScope, exit))),
+      Effect.result,
+    );
+  });
+  // The early route reads its own descriptor as it connects, so it gets no check.
+  const early =
+    earlyIndex <= 0
+      ? undefined
+      : yield* Effect.gen(function* () {
+          const routeScope = yield* Scope.fork(attemptScope);
+          const held = yield* holdProgress(reportProgress);
+          const fiber = yield* Effect.forkChild(
+            dial(routes[earlyIndex]!, routeScope, held.reportProgress),
+          );
+          return { routeScope, fiber, adopt: held.adopt };
+        });
   const checks =
     routes.length === 1
       ? []
-      : yield* Effect.forEach(routes, (route) => Effect.forkChild(checkRoute(route)));
+      : yield* Effect.forEach(routes, (route, index) =>
+          index === earlyIndex && early !== undefined
+            ? Effect.undefined
+            : Effect.forkChild(checkRoute(route)),
+        );
   // In two parts: a busy JS thread runs a late timer before the answers that queued behind it.
   // The second part gives a check that answered in time its turn before the route goes silent.
   const headStart = yield* Effect.forkChild(
@@ -115,94 +198,110 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
       Effect.andThen(Effect.sleep(ROUTE_CHECK_LATE_TIMER_GRACE_MS)),
     ),
   );
-  const attemptScope = yield* Scope.Scope;
   let transient: ConnectionAttemptError | undefined;
   // Kept when `transient` is set aside below, so a relay refusal never ends retries.
   let firstTransient: ConnectionAttemptError | undefined;
   let blocked: ConnectionAttemptError | undefined;
   let relayRefused: ConnectionAttemptError | undefined;
   const refusedRouteIds: Array<string> = [];
-  // Each route gets its own scope so a half-open session closes before the next try.
-  const attempt = Effect.fnUntraced(function* (route: ConnectionRoute) {
-    const routeScope = yield* Scope.fork(attemptScope);
-    const result = yield* connectRoute(route).pipe(
-      Scope.provide(routeScope),
-      Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(routeScope, exit))),
-      Effect.result,
-    );
-    if (result._tag === "Failure") {
-      if (result.failure._tag === "ConnectionTransientError") {
-        transient ??= result.failure;
-        firstTransient ??= result.failure;
-      }
-      // A T3 Connect refusal cannot explain why a direct route failed.
-      else if (result.failure.hop === "relay" || result.failure.hop === "tunnel")
-        relayRefused ??= result.failure;
-      else blocked ??= result.failure;
-      if (isHostCredentialRefusal(result.failure))
-        refusedRouteIds.push(connectionRouteId(route.target));
+  let earlyAdopted = false;
+  // Failures count in route order, when the loop reaches the route, even for the early one.
+  const record = (
+    route: ConnectionRoute,
+    result: Result.Result<RouteConnection, ConnectionAttemptError>,
+  ) => {
+    if (result._tag === "Success") return;
+    if (result.failure._tag === "ConnectionTransientError") {
+      transient ??= result.failure;
+      firstTransient ??= result.failure;
     }
+    // A T3 Connect refusal cannot explain why a direct route failed.
+    else if (result.failure.hop === "relay" || result.failure.hop === "tunnel")
+      relayRefused ??= result.failure;
+    else blocked ??= result.failure;
+    if (isHostCredentialRefusal(result.failure))
+      refusedRouteIds.push(connectionRouteId(route.target));
+  };
+  const attempt = Effect.fnUntraced(function* (route: ConnectionRoute) {
+    const isEarly = early !== undefined && route === routes[earlyIndex];
+    const result = isEarly
+      ? yield* early.adopt.pipe(Effect.andThen(Fiber.join(early.fiber)))
+      : yield* dial(route, yield* Scope.fork(attemptScope), reportProgress);
+    earlyAdopted ||= isEarly;
+    record(route, result);
     return result;
   });
-  const silent: Array<{ readonly route: ConnectionRoute; readonly index: number }> = [];
-  for (const [index, route] of routes.entries()) {
-    const check =
-      checks.length === 0
-        ? "unchecked"
-        : yield* Effect.raceFirst(
-            Fiber.join(checks[index]!),
-            Fiber.join(headStart).pipe(Effect.as<RouteCheck>("silent")),
-          );
-    if (check === "silent") {
-      silent.push({ route, index });
-      continue;
+  const tryRoutes = Effect.gen(function* () {
+    const silent: Array<{ readonly route: ConnectionRoute; readonly index: number }> = [];
+    for (const [index, route] of routes.entries()) {
+      const fiber = checks[index];
+      const check =
+        fiber === undefined
+          ? "unchecked"
+          : yield* Effect.raceFirst(
+              Fiber.join(fiber),
+              Fiber.join(headStart).pipe(Effect.as<RouteCheck>("silent")),
+            );
+      if (check === "silent") {
+        silent.push({ route, index });
+        continue;
+      }
+      const result = yield* attempt(route);
+      if (result._tag === "Success") return { ...result.success, refusedRouteIds };
+      // An incompatible server is the same server on every route.
+      if (result.failure.reason === "unsupported") return yield* result.failure;
     }
-    const result = yield* attempt(route);
-    if (result._tag === "Success") return { ...result.success, refusedRouteIds };
-    // An incompatible server is the same server on every route.
-    if (result.failure.reason === "unsupported") return yield* result.failure;
-  }
-  const stillSilent: typeof silent = [];
-  while (silent.length > 0) {
-    const { candidate, position, check } = yield* Effect.raceAllFirst(
-      silent.map((candidate, position) =>
-        Fiber.join(checks[candidate.index]!).pipe(
-          Effect.map((check) => ({ candidate, position, check })),
+    const stillSilent: typeof silent = [];
+    while (silent.length > 0) {
+      const { candidate, position, check } = yield* Effect.raceAllFirst(
+        silent.map((candidate, position) =>
+          Fiber.join(checks[candidate.index]!).pipe(
+            Effect.map((check) => ({ candidate, position, check })),
+          ),
         ),
-      ),
-    );
-    silent.splice(position, 1);
-    if (check === "silent") {
-      stillSilent.push(candidate);
-      continue;
+      );
+      silent.splice(position, 1);
+      if (check === "silent") {
+        stillSilent.push(candidate);
+        continue;
+      }
+      const result = yield* attempt(candidate.route);
+      if (result._tag === "Success") return { ...result.success, refusedRouteIds };
+      if (result.failure.reason === "unsupported") return yield* result.failure;
     }
-    const result = yield* attempt(candidate.route);
-    if (result._tag === "Success") return { ...result.success, refusedRouteIds };
-    if (result.failure.reason === "unsupported") return yield* result.failure;
-  }
-  stillSilent.sort((left, right) => left.index - right.index);
-  for (const { route } of stillSilent) {
-    // A route still silent after its whole check can hold the attempt open far
-    // longer than the check did. Once another route failed in a way that
-    // retries, the retry reaches it sooner than waiting here would.
-    if (transient !== undefined) break;
-    const result = yield* attempt(route);
-    if (result._tag === "Success") return { ...result.success, refusedRouteIds };
-    if (result.failure.reason === "unsupported") return yield* result.failure;
-    // A route that never answered cannot explain why a host that answered refused.
-    if ((blocked ?? relayRefused) !== undefined) transient = undefined;
-  }
-  return yield* (
-    transient ??
-    blocked ??
-    firstTransient ??
-    relayRefused ??
-    new ConnectionTransientError({
-      reason: "endpoint-unavailable",
-      ...translatableDetail(
-        msg("{host} did not answer on any saved route.", { host: entry.target.label }),
-      ),
-    })
+    stillSilent.sort((left, right) => left.index - right.index);
+    for (const { route } of stillSilent) {
+      // A route still silent after its whole check can hold the attempt open far
+      // longer than the check did. Once another route failed in a way that
+      // retries, the retry reaches it sooner than waiting here would.
+      if (transient !== undefined) break;
+      const result = yield* attempt(route);
+      if (result._tag === "Success") return { ...result.success, refusedRouteIds };
+      if (result.failure.reason === "unsupported") return yield* result.failure;
+      // A route that never answered cannot explain why a host that answered refused.
+      if ((blocked ?? relayRefused) !== undefined) transient = undefined;
+    }
+    return yield* (
+      transient ??
+      blocked ??
+      firstTransient ??
+      relayRefused ??
+      new ConnectionTransientError({
+        reason: "endpoint-unavailable",
+        ...translatableDetail(
+          msg("{host} did not answer on any saved route.", { host: entry.target.label }),
+        ),
+      })
+    );
+  });
+  return yield* tryRoutes.pipe(
+    Effect.onExit(() =>
+      early === undefined || earlyAdopted
+        ? Effect.void
+        : Fiber.interrupt(early.fiber).pipe(
+            Effect.andThen(Scope.close(early.routeScope, Exit.void)),
+          ),
+    ),
   );
 });
 
@@ -232,6 +331,27 @@ export const make = Effect.gen(function* () {
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
   const httpClient = yield* HttpClient.HttpClient;
   const headerSocketValidated = yield* RpcSession.HeaderSocketValidated;
+  const relayTokens = yield* TokenStore.RemoteDpopAccessTokenStore;
+
+  // A relay token missing or near expiry would make an early dial wait on the
+  // cloud session while a direct route might connect at once.
+  const dialsWithoutWaiting = Effect.fnUntraced(function* (
+    entry: ConnectionCatalogEntry,
+    route: ConnectionRoute,
+  ) {
+    const profile = Option.getOrNull(route.profile);
+    const usesRelayToken =
+      route.target._tag === "RelayConnectionTarget" ||
+      (profile?._tag === "BearerConnectionProfile" && profile.authorization === "t3-connect");
+    if (!usesRelayToken) return true;
+    const now = yield* Clock.currentTimeMillis;
+    return yield* relayTokens.get(entry.target.environmentId).pipe(
+      Effect.map(
+        Option.exists((token) => token.expiresAtEpochMs > now + DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS),
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+  });
 
   // The descriptor is public, so this sends no credential to whatever
   // answers at a saved LAN address on a different network.
@@ -279,7 +399,8 @@ export const make = Effect.gen(function* () {
 
   const connect = Effect.fn("ConnectionDriver.connect")(function* (
     entry: ConnectionCatalogEntry,
-    reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
+    reportProgress: ReportProgress,
+    options?: { readonly lastRouteId?: string | undefined },
   ) {
     const target = entry.target;
     yield* Effect.annotateCurrentSpan({
@@ -289,7 +410,10 @@ export const make = Effect.gen(function* () {
     });
     yield* reportProgress({ stage: "preparing" });
     // Each socket gets its own scope, so a refused one closes before the ticket retry.
-    const openRoute = Effect.fnUntraced(function* (route: ConnectionRoute) {
+    const openRoute = Effect.fnUntraced(function* (
+      route: ConnectionRoute,
+      reportProgress: ReportProgress,
+    ) {
       yield* reportProgress({ stage: "preparing" });
       const { prepared, described } = yield* resolver.prepareConnect(routeEntry(entry, route));
       yield* reportProgress({ stage: "opening", prepared });
@@ -305,11 +429,16 @@ export const make = Effect.gen(function* () {
       if (Result.isFailure(opened)) yield* Scope.close(socketScope, Exit.void);
       return { prepared, opened };
     });
+    const early = earlyDialRoute(entry, options?.lastRouteId);
+    const earlyRouteId =
+      early !== undefined && (yield* dialsWithoutWaiting(entry, early))
+        ? connectionRouteId(early.target)
+        : undefined;
     return yield* connectOverRoutes(
       entry,
       (route) => checkRoute(entry, route),
-      Effect.fnUntraced(function* (route) {
-        let { prepared, opened } = yield* openRoute(route);
+      Effect.fnUntraced(function* (route, reportProgress) {
+        let { prepared, opened } = yield* openRoute(route, reportProgress);
         // A proxy that drops upgrade headers refuses a credential its ticket would carry.
         // The ticket retry also renews a credential the host refused for itself.
         if (Result.isFailure(opened) && isUpgradeRefusal(prepared, opened.failure)) {
@@ -317,7 +446,7 @@ export const make = Effect.gen(function* () {
           yield* remote.setUpgradeHeadersRefused(refused.httpBaseUrl, true);
           // Only the same credential accepted by ticket shows the headers were the problem.
           // A retry that fails or is interrupted shows nothing, so headers stay on.
-          ({ prepared, opened } = yield* openRoute(route).pipe(
+          ({ prepared, opened } = yield* openRoute(route, reportProgress).pipe(
             Effect.onExit((exit) =>
               Exit.isSuccess(exit) &&
               Result.isSuccess(exit.value.opened) &&
@@ -355,6 +484,7 @@ export const make = Effect.gen(function* () {
         }
         return connection;
       }),
+      { reportProgress, ...(earlyRouteId === undefined ? {} : { earlyRouteId }) },
     );
   });
 

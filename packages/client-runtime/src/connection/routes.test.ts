@@ -8,12 +8,13 @@ import {
   type ConnectionRoute,
 } from "./catalog.ts";
 import { pullRequestRoutingConnectionKey } from "./pullRequestRoutingPermissions.ts";
-import { BearerConnectionTarget, RelayConnectionTarget } from "./model.ts";
+import { BearerConnectionTarget, RelayConnectionTarget, SshConnectionTarget } from "./model.ts";
 import {
   connectionRouteId,
   connectionRouteKind,
   connectionRouteLabel,
   credentialConnectionId,
+  earlyDialRoute,
   insertRoute,
   entryWithRoutes,
   isNearbyAddress,
@@ -471,5 +472,40 @@ describe("learned routes", () => {
     });
     expect(moved).not.toBeNull();
     expect(profileOf(moved![0]!)).toMatchObject({ httpBaseUrl: "https://desk.local:3773/" });
+  });
+});
+
+describe("early dial route", () => {
+  const entry = (...routes: ReadonlyArray<ConnectionRoute>) => ({
+    ...entryWithRoutes({ ...LAN, enabled: true }, routes),
+    enabled: true,
+  });
+  const LOOPBACK = direct("loopback", "http://127.0.0.1:3773/");
+  const SSH: ConnectionRoute = {
+    target: new SshConnectionTarget({
+      environmentId: ENVIRONMENT_ID,
+      label: "Desk",
+      connectionId: "ssh",
+    }),
+    profile: Option.none(),
+  };
+
+  it("dials a remembered relay, TLS, or loopback route behind the first route", () => {
+    expect(earlyDialRoute(entry(LAN, RELAY), "relay")).toBe(RELAY);
+    expect(earlyDialRoute(entry(LAN, TAILNET, RELAY), "tailnet")).toBe(TAILNET);
+    expect(earlyDialRoute(entry(LAN, LOOPBACK), "loopback")).toBe(LOOPBACK);
+  });
+
+  it("never dials a plain http address before its descriptor answers", () => {
+    const otherLan = direct("other-lan", "http://10.0.0.5:3773/");
+    expect(earlyDialRoute(entry(TAILNET, LAN), "lan")).toBeUndefined();
+    expect(earlyDialRoute(entry(LAN, otherLan), "other-lan")).toBeUndefined();
+  });
+
+  it("ignores the first route, SSH, and a remembered id that left the routes", () => {
+    expect(earlyDialRoute(entry(RELAY, LAN), "relay")).toBeUndefined();
+    expect(earlyDialRoute(entry(LAN, SSH), "ssh")).toBeUndefined();
+    expect(earlyDialRoute(entry(LAN, RELAY), "removed")).toBeUndefined();
+    expect(earlyDialRoute(entry(LAN, RELAY), undefined)).toBeUndefined();
   });
 });
