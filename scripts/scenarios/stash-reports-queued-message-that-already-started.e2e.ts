@@ -1,9 +1,8 @@
 /// <reference lib="dom" />
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { CommandId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { CommandId, ThreadId } from "@t3tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
-import * as Schedule from "effect/Schedule";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { T3_HOME } from "../e2e.config.ts";
@@ -35,26 +34,6 @@ test(
     );
 
     try {
-      // Replay can briefly advertise only the ACP fallback model while discovery starts.
-      await runPromise(
-        Effect.gen(function* () {
-          const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
-          const instanceId = ProviderInstanceId.make("devReplay");
-          yield* client["server.refreshProviders"]({ instanceId, cwd: project, fresh: true }).pipe(
-            Effect.repeat({
-              schedule: Schedule.spaced("1 second"),
-              until: ({ providers }) => {
-                const replay = providers.find((provider) => provider.instanceId === instanceId);
-                const models =
-                  replay?.workspaceSnapshots?.find(({ cwd }) => cwd === project)?.models ??
-                  replay?.models;
-                return models?.some(({ slug }) => slug === "approval") === true;
-              },
-            }),
-            Effect.timeout("45 seconds"),
-          );
-        }).pipe(Effect.scoped),
-      );
       const thread = await t3.thread({
         project,
         title: "Queued work",
