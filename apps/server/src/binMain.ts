@@ -25,6 +25,11 @@ export async function runCliCommand() {
   } else if (command === "__managed-chatgpt-token") {
     const { runManagedChatGptTokenCli } = await import("./cli/managedChatGptToken.ts");
     await runManagedChatGptTokenCli(process.argv.slice(3));
+  } else if (command === "__opencode-snapshot") {
+    const databasePath = process.argv[3];
+    if (!databasePath || !process.send) throw new Error("OpenCode snapshot workers require IPC.");
+    const { readOpenCodeSessions } = await import("./project/OpenCodeSessionDatabase.ts");
+    process.send(readOpenCodeSessions(databasePath));
   } else if (command === "acp-mcp-bridge" || command === "acp-mcp-call") {
     const { runAcpMcpCliFastPath } = await import("./mcp/AcpMcpStdioBridge.ts");
     await runAcpMcpCliFastPath(command, process.argv.slice(3));

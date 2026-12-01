@@ -53,7 +53,9 @@ describe("readOpenCodeSessions", () => {
     `);
     db.close();
 
-    expect(readOpenCodeSessions(file)).toMatchObject([
+    const result = readOpenCodeSessions(file);
+    expect(result.truncated).toBe(false);
+    expect(result.sessions).toMatchObject([
       {
         providerSessionId: "ses_v2",
         directory: "/workspace",
@@ -63,8 +65,10 @@ describe("readOpenCodeSessions", () => {
           { role: "user", text: "Hello" },
           { role: "assistant", text: "Hi there" },
         ],
+        omittedMessageCount: 0,
       },
     ]);
+    expect(result.sessions[0]?.revision).toBe(readOpenCodeSessions(file).sessions[0]?.revision);
   });
 
   it("reads legacy V1 message and text-part rows", () => {
@@ -86,7 +90,7 @@ describe("readOpenCodeSessions", () => {
     `);
     db.close();
 
-    expect(readOpenCodeSessions(file)).toMatchObject([
+    expect(readOpenCodeSessions(file).sessions).toMatchObject([
       {
         providerSessionId: "ses_v1",
         directory: "/legacy",
@@ -95,10 +99,161 @@ describe("readOpenCodeSessions", () => {
     ]);
   });
 
+  it("extracts V1 role and time after large message metadata", () => {
+    const { file, db } = makeDatabase();
+    const padding = "x".repeat(700_000);
+    db.exec(`
+      CREATE TABLE session (
+        id TEXT PRIMARY KEY, directory TEXT, title TEXT, model TEXT,
+        time_created INTEGER, time_updated INTEGER
+      );
+      CREATE TABLE message (
+        id TEXT PRIMARY KEY, session_id TEXT, data TEXT
+      );
+      CREATE TABLE part (
+        id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, data TEXT
+      );
+      INSERT INTO session VALUES ('ses_v1_large', '/legacy', 'Large metadata', NULL, 1794900000000, 1794900300000);
+    `);
+    db.prepare("INSERT INTO message VALUES ('m1', 'ses_v1_large', ?)").run(
+      JSON.stringify({ padding, role: "user", time: { created: 1794900000000 } }),
+    );
+    db.exec(
+      `INSERT INTO part VALUES ('p1', 'm1', 'ses_v1_large', '{"type":"text","text":"Readable"}')`,
+    );
+    db.close();
+
+    expect(readOpenCodeSessions(file).sessions[0]?.messages).toMatchObject([
+      { role: "user", text: "Readable" },
+    ]);
+  });
+
+  it("extracts bounded V2 inline content after large message metadata", () => {
+    const { file, db } = makeDatabase();
+    const padding = "x".repeat(700_000);
+    db.exec(`
+      CREATE TABLE session_v2 (
+        id TEXT PRIMARY KEY, directory TEXT, title TEXT, model TEXT,
+        time_created INTEGER, time_updated INTEGER
+      );
+      CREATE TABLE session_message (
+        id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER,
+        time_created INTEGER, data TEXT
+      );
+      INSERT INTO session_v2 VALUES ('ses_v2_large', '/workspace', 'Large metadata', NULL, 1794900000000, 1794900300000);
+    `);
+    db.prepare(
+      "INSERT INTO session_message VALUES ('m1', 'ses_v2_large', 'user', 1, 1794900000000, ?)",
+    ).run(
+      JSON.stringify({
+        padding,
+        content: [
+          { type: "tool", text: "Hidden tool output" },
+          { type: "text", text: "Readable" },
+        ],
+      }),
+    );
+    db.close();
+
+    expect(readOpenCodeSessions(file).sessions[0]?.messages).toMatchObject([
+      { role: "user", text: "Readable" },
+    ]);
+  });
+
   it("prefers V2 and safely ignores an unrelated database", () => {
     const { file, db } = makeDatabase();
     db.exec("CREATE TABLE unrelated (id TEXT)");
     db.close();
-    expect(readOpenCodeSessions(file)).toEqual([]);
+    expect(readOpenCodeSessions(file)).toEqual({ sessions: [], truncated: false });
+  });
+
+  it("reports messages omitted by the per-session history cap", () => {
+    const { file, db } = makeDatabase();
+    db.exec(`
+      CREATE TABLE session (
+        id TEXT PRIMARY KEY, directory TEXT, title TEXT, model TEXT,
+        time_created INTEGER, time_updated INTEGER
+      );
+      CREATE TABLE message (
+        id TEXT PRIMARY KEY, session_id TEXT, data TEXT
+      );
+      CREATE TABLE part (
+        id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, data TEXT
+      );
+      INSERT INTO session VALUES ('ses_v1_many', '/legacy', 'Many messages', NULL, 1794900000000, 1794900300000);
+    `);
+    const insertMessage = db.prepare("INSERT INTO message VALUES (?, 'ses_v1_many', ?)");
+    const insertPart = db.prepare("INSERT INTO part VALUES (?, ?, 'ses_v1_many', ?)");
+    for (let index = 0; index < 1_000; index += 1) {
+      const id = `m${index}`;
+      const role = index === 0 ? "user" : "assistant";
+      insertMessage.run(id, JSON.stringify({ role }));
+      insertPart.run(`p${index}`, id, JSON.stringify({ type: "text", text: `Message ${index}` }));
+    }
+    db.close();
+
+    const session = readOpenCodeSessions(file).sessions[0];
+    expect(session?.messages).toHaveLength(200);
+    expect(session?.messages[0]).toMatchObject({ role: "user", text: "Message 0" });
+    expect(session?.omittedMessageCount).toBe(800);
+  });
+
+  it("reports when discovery reaches the session cap", () => {
+    const { file, db } = makeDatabase();
+    db.exec(`
+      CREATE TABLE session_v2 (
+        id TEXT PRIMARY KEY, directory TEXT, title TEXT, model TEXT,
+        time_created INTEGER, time_updated INTEGER
+      );
+      CREATE TABLE session_message (
+        id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER,
+        time_created INTEGER, data TEXT
+      );
+      INSERT INTO session_v2 VALUES
+        ${Array.from(
+          { length: 1_001 },
+          (_, index) =>
+            `('ses_${index}', '/workspace', 'Session ${index}', NULL, 1794900000000, ${index})`,
+        ).join(",\n")};
+    `);
+    db.close();
+
+    const result = readOpenCodeSessions(file);
+    expect(result.sessions).toHaveLength(1_000);
+    expect(result.truncated).toBe(true);
+  });
+
+  it("reads a consistent revision when new messages are committed to the WAL", () => {
+    const { file, db } = makeDatabase();
+    db.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE session_v2 (
+        id TEXT PRIMARY KEY, directory TEXT, title TEXT, model TEXT,
+        time_created INTEGER, time_updated INTEGER
+      );
+      CREATE TABLE session_message (
+        id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER,
+        time_created INTEGER, data TEXT
+      );
+      CREATE TABLE session_part (
+        message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, data TEXT
+      );
+      INSERT INTO session_v2 VALUES ('ses_wal', '/workspace', 'WAL session', NULL, 1794900000000, 1794900000000);
+      INSERT INTO session_message VALUES ('m1', 'ses_wal', 'user', 1, 1794900000000, '{}');
+      INSERT INTO session_part VALUES ('m1', 'ses_wal', 0, 'text', '{"text":"First"}');
+    `);
+
+    const initial = readOpenCodeSessions(file).sessions[0];
+    db.exec(`
+      INSERT INTO session_message VALUES ('m2', 'ses_wal', 'assistant', 2, 1794900300000, '{}');
+      INSERT INTO session_part VALUES ('m2', 'ses_wal', 0, 'text', '{"text":"Second"}');
+      UPDATE session_v2 SET time_updated = 1794900300000 WHERE id = 'ses_wal';
+    `);
+    const updated = readOpenCodeSessions(file).sessions[0];
+    db.close();
+
+    expect(initial?.messages).toHaveLength(1);
+    expect(updated?.messages).toHaveLength(2);
+    expect(updated?.revision).not.toBe(initial?.revision);
   });
 });

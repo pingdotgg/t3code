@@ -17,6 +17,7 @@ export const AgentSessionImportSource = Schema.Struct({
   // records stored a number.
   inode: Schema.NullOr(Schema.Union([Schema.String, Schema.Number])),
   birthtimeMs: Schema.NullOr(Schema.Number),
+  openCodeRevision: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type AgentSessionImportSource = typeof AgentSessionImportSource.Type;
 

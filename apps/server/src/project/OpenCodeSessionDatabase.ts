@@ -1,3 +1,5 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The synchronous snapshot reader computes a stable digest.
+import * as NodeCrypto from "node:crypto";
 import * as NodeSqlite from "node:sqlite";
 import * as DateTime from "effect/DateTime";
 
@@ -15,6 +17,13 @@ export interface OpenCodeSession {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly messages: ReadonlyArray<OpenCodeSessionMessage>;
+  readonly omittedMessageCount: number;
+  readonly revision: string;
+}
+
+export interface OpenCodeSessionDatabaseResult {
+  readonly sessions: ReadonlyArray<OpenCodeSession>;
+  readonly truncated: boolean;
 }
 
 type Row = Record<string, unknown>;
@@ -34,25 +43,6 @@ function parseJson(value: unknown): Row | null {
   } catch {
     return null;
   }
-}
-
-function textFromContent(value: unknown): string {
-  if (typeof value === "string") return value.trim();
-  if (!Array.isArray(value)) return "";
-  return value
-    .flatMap((part): string[] => {
-      if (part === null || typeof part !== "object") return [];
-      const block = part as Row;
-      if (
-        block.type !== undefined &&
-        block.type !== "text" &&
-        block.type !== "input_text" &&
-        block.type !== "output_text"
-      )
-        return [];
-      return typeof block.text === "string" && block.text.trim() ? [block.text.trim()] : [];
-    })
-    .join("\n");
 }
 
 const EPOCH_ISO = DateTime.formatIso(DateTime.makeUnsafe(0));
@@ -82,7 +72,6 @@ function tableNames(db: NodeSqlite.DatabaseSync): Set<string> {
 }
 
 function columns(db: NodeSqlite.DatabaseSync, table: string): Set<string> {
-  // Table names are selected only from the fixed allowlist below.
   return new Set(
     (db.prepare(`PRAGMA table_info("${table}")`).all() as Row[]).flatMap((row) =>
       typeof row.name === "string" ? [row.name] : [],
@@ -94,21 +83,69 @@ function pickColumn(available: Set<string>, ...names: string[]): string | null {
   return names.find((name) => available.has(name)) ?? null;
 }
 
-function readV2(db: NodeSqlite.DatabaseSync): OpenCodeSession[] {
+function quoted(column: string): string {
+  return `"${column.replaceAll('"', '""')}"`;
+}
+
+function optionalColumn(column: string | null, alias: string): string {
+  return column === null ? `NULL AS "${alias}"` : `${quoted(column)} AS "${alias}"`;
+}
+
+function readPartText(
+  statement: NodeSqlite.StatementSync | null,
+  messageId: string,
+  charLimit: number,
+): string {
+  if (statement === null || charLimit <= 0) return "";
+
+  const parts: string[] = [];
+  let remaining = charLimit;
+  for (const row of statement.iterate(charLimit + 1, messageId) as Iterable<Row>) {
+    if (typeof row.text !== "string") continue;
+    const text = row.text.trim();
+    if (!text) continue;
+    const separator = parts.length > 0 ? "\n" : "";
+    const available = remaining - separator.length;
+    if (available <= 0) break;
+    const retained = text.slice(0, available);
+    parts.push(`${separator}${retained}`);
+    remaining -= separator.length + retained.length;
+    if (retained.length < text.length) break;
+    if (remaining <= 0) break;
+  }
+  return parts.join("");
+}
+
+function readRevision(input: {
+  readonly providerSessionId: string;
+  readonly directory: string;
+  readonly title: string;
+  readonly model: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly messages: ReadonlyArray<OpenCodeSessionMessage>;
+  readonly omittedMessageCount: number;
+}): string {
+  return NodeCrypto.createHash("sha256").update(JSON.stringify(input)).digest("hex");
+}
+
+function readV2(db: NodeSqlite.DatabaseSync): OpenCodeSessionDatabaseResult {
   const sessionColumns = columns(db, "session_v2");
   const messageColumns = columns(db, "session_message");
-  const partTableNames = tableNames(db);
-  const partColumns = partTableNames.has("session_part")
+  const partColumns = tableNames(db).has("session_part")
     ? columns(db, "session_part")
     : new Set<string>();
   const idColumn = pickColumn(sessionColumns, "id");
   const directoryColumn = pickColumn(sessionColumns, "directory", "path");
   const createdColumn = pickColumn(sessionColumns, "time_created", "created_at");
   const updatedColumn = pickColumn(sessionColumns, "time_updated", "updated_at");
+  const titleColumn = pickColumn(sessionColumns, "title");
+  const modelColumn = pickColumn(sessionColumns, "model");
   const messageSessionColumn = pickColumn(messageColumns, "session_id", "sessionID");
   const messageDataColumn = pickColumn(messageColumns, "data");
   const messageTypeColumn = pickColumn(messageColumns, "type");
   const messageIdColumn = pickColumn(messageColumns, "id");
+  const messageCreatedColumn = pickColumn(messageColumns, "time_created");
   const partMessageColumn = pickColumn(partColumns, "message_id");
   const partDataColumn = pickColumn(partColumns, "data");
   const partTypeColumn = pickColumn(partColumns, "type");
@@ -123,88 +160,128 @@ function readV2(db: NodeSqlite.DatabaseSync): OpenCodeSession[] {
     !messageTypeColumn ||
     !messageIdColumn
   )
-    return [];
+    return { sessions: [], truncated: false };
 
-  const sessions = db
-    .prepare(`SELECT * FROM session_v2 ORDER BY "${updatedColumn}" DESC LIMIT ?`)
-    .all(MAX_SESSIONS) as Row[];
+  const sessionRows = db
+    .prepare(
+      `SELECT ${quoted(idColumn)} AS id, ${quoted(directoryColumn)} AS directory, ${optionalColumn(titleColumn, "title")}, ${optionalColumn(modelColumn, "model")}, ${quoted(createdColumn)} AS created, ${quoted(updatedColumn)} AS updated FROM session_v2 ORDER BY ${quoted(updatedColumn)} DESC LIMIT ?`,
+    )
+    .all(MAX_SESSIONS + 1) as Row[];
+  const truncated = sessionRows.length > MAX_SESSIONS;
+  const sessions = sessionRows.slice(0, MAX_SESSIONS);
   const messageOrderColumn = pickColumn(messageColumns, "seq", "time_created") ?? "rowid";
+  const countMessages = db.prepare(
+    `SELECT COUNT(*) AS count FROM session_message WHERE ${quoted(messageSessionColumn)} = ? AND ${quoted(messageTypeColumn)} IN ('user', 'assistant')`,
+  );
   const readMessages = db.prepare(
-    `SELECT * FROM session_message WHERE "${messageSessionColumn}" = ? ORDER BY "${messageOrderColumn}" DESC LIMIT ?`,
+    `SELECT ${quoted(messageIdColumn)} AS id, ${quoted(messageTypeColumn)} AS type, ${optionalColumn(messageCreatedColumn, "created")} FROM session_message WHERE ${quoted(messageSessionColumn)} = ? AND ${quoted(messageTypeColumn)} IN ('user', 'assistant') ORDER BY ${quoted(messageOrderColumn)} DESC LIMIT ?`,
   );
   const readFirstUser = db.prepare(
-    `SELECT * FROM session_message WHERE "${messageSessionColumn}" = ? AND "${messageTypeColumn}" = 'user' ORDER BY "${messageOrderColumn}" ASC LIMIT 1`,
+    `SELECT ${quoted(messageIdColumn)} AS id, ${quoted(messageTypeColumn)} AS type, ${optionalColumn(messageCreatedColumn, "created")} FROM session_message WHERE ${quoted(messageSessionColumn)} = ? AND ${quoted(messageTypeColumn)} = 'user' ORDER BY ${quoted(messageOrderColumn)} ASC LIMIT 1`,
   );
+  const readInlineText = db.prepare(
+    `SELECT CASE WHEN json_valid(${quoted(messageDataColumn)}) THEN json_type(${quoted(messageDataColumn)}, '$.content') END AS contentType, CASE WHEN json_valid(${quoted(messageDataColumn)}) THEN CASE WHEN json_type(${quoted(messageDataColumn)}, '$.content') = 'text' THEN substr(json_extract(${quoted(messageDataColumn)}, '$.content'), 1, ?) END END AS contentText, CASE WHEN json_valid(${quoted(messageDataColumn)}) THEN CASE WHEN json_type(${quoted(messageDataColumn)}, '$.text') = 'text' THEN substr(json_extract(${quoted(messageDataColumn)}, '$.text'), 1, ?) END END AS text FROM session_message WHERE ${quoted(messageIdColumn)} = ?`,
+  );
+  const readInlineParts = db.prepare(
+    `SELECT CASE WHEN json_type(block.value, '$.text') = 'text' THEN substr(json_extract(block.value, '$.text'), 1, ?) END AS text FROM session_message AS message, json_each(CASE WHEN json_valid(message.${quoted(messageDataColumn)}) THEN message.${quoted(messageDataColumn)} ELSE '{}' END, '$.content') AS block WHERE message.${quoted(messageIdColumn)} = ? AND CASE WHEN json_valid(message.${quoted(messageDataColumn)}) THEN json_type(message.${quoted(messageDataColumn)}, '$.content') END = 'array' AND block.type = 'object' AND (json_type(block.value, '$.type') IS NULL OR json_extract(block.value, '$.type') IN ('text', 'input_text', 'output_text'))`,
+  );
+  const effectivePartType = partTypeColumn
+    ? `COALESCE(${quoted(partTypeColumn)}, CASE WHEN json_valid(${quoted(partDataColumn ?? "data")}) THEN json_extract(${quoted(partDataColumn ?? "data")}, '$.type') END)`
+    : partDataColumn
+      ? `CASE WHEN json_valid(${quoted(partDataColumn)}) THEN json_extract(${quoted(partDataColumn)}, '$.type') END`
+      : null;
   const readParts =
-    partMessageColumn && partDataColumn
+    partMessageColumn && partDataColumn && effectivePartType
       ? db.prepare(
-          `SELECT * FROM session_part WHERE "${partMessageColumn}" = ? ORDER BY ${partOrdinalColumn ? `"${partOrdinalColumn}"` : "rowid"} ASC`,
+          `SELECT CASE WHEN json_valid(${quoted(partDataColumn)}) THEN CASE WHEN json_type(${quoted(partDataColumn)}, '$.text') = 'text' THEN substr(trim(json_extract(${quoted(partDataColumn)}, '$.text')), 1, ?) END END AS text FROM session_part WHERE ${quoted(partMessageColumn)} = ? AND ${effectivePartType} = 'text' ORDER BY ${partOrdinalColumn ? quoted(partOrdinalColumn) : "rowid"} ASC`,
         )
       : null;
+
   let historyCharactersRemaining = MAX_TOTAL_HISTORY_CHARS;
-  return sessions.flatMap((session): OpenCodeSession[] => {
+  let discoveryTruncated = truncated;
+  const imported: OpenCodeSession[] = [];
+  for (const [sessionIndex, session] of sessions.entries()) {
+    if (historyCharactersRemaining <= 0) {
+      discoveryTruncated = true;
+      break;
+    }
     if (
-      typeof session[idColumn] !== "string" ||
-      typeof session[directoryColumn] !== "string" ||
-      !session[directoryColumn]
+      typeof session.id !== "string" ||
+      typeof session.directory !== "string" ||
+      !session.directory
     )
-      return [];
-    const id = session[idColumn] as string;
-    const createdAt = isoTime(session[createdColumn], EPOCH_ISO);
-    const updatedAt = isoTime(session[updatedColumn], createdAt);
-    const recentRows = (
-      readMessages.all(id, Math.max(0, MAX_MESSAGES_PER_SESSION - 1)) as Row[]
-    ).reverse();
+      continue;
+
+    const id = session.id;
+    const createdAt = isoTime(session.created, EPOCH_ISO);
+    const updatedAt = isoTime(session.updated, createdAt);
+    const recentRows = (readMessages.all(id, MAX_MESSAGES_PER_SESSION - 1) as Row[]).reverse();
     const firstUserRow = readFirstUser.get(id) as Row | undefined;
     const messageRows = [
       ...(firstUserRow === undefined ? [] : [firstUserRow]),
-      ...recentRows.filter((row) => row[messageIdColumn] !== firstUserRow?.[messageIdColumn]),
+      ...recentRows.filter((row) => row.id !== firstUserRow?.id),
     ];
+    const totalMessages = Number((countMessages.get(id) as Row).count);
+    let examinedMessageCount = 0;
     const messages = messageRows.flatMap((row): OpenCodeSessionMessage[] => {
-      const data = parseJson(row[messageDataColumn]);
-      const roleValue = row[messageTypeColumn] ?? data?.role;
-      if (roleValue !== "user" && roleValue !== "assistant") return [];
-      // Current OpenCode V2 stores message content in ordered session_part rows;
-      // older V2 projections may still carry content directly in message.data.
-      const partText =
-        readParts === null
-          ? ""
-          : (readParts.all(row[messageIdColumn] as string) as Row[])
-              .flatMap((part): string[] => {
-                const partData = parseJson(part[partDataColumn!]);
-                const type = part[partTypeColumn!] ?? partData?.type;
-                return type === "text" && typeof partData?.text === "string"
-                  ? [partData.text.trim()]
-                  : [];
-              })
-              .filter(Boolean)
-              .join("\n");
-      const text = partText || textFromContent(data?.content ?? data?.text);
-      if (!text || historyCharactersRemaining <= 0) return [];
-      const retainedText = text.slice(0, Math.min(MAX_MESSAGE_CHARS, historyCharactersRemaining));
+      if (typeof row.id !== "string" || historyCharactersRemaining <= 0) return [];
+      examinedMessageCount += 1;
+      const role = row.id === firstUserRow?.id ? "user" : (row.type ?? null);
+      if (role !== "user" && role !== "assistant") return [];
+      const charLimit = Math.min(MAX_MESSAGE_CHARS, historyCharactersRemaining);
+      const partText = readPartText(readParts, row.id, charLimit);
+      let text = partText;
+      if (!text) {
+        const inline = readInlineText.get(charLimit + 1, charLimit + 1, row.id) as Row;
+        text =
+          inline.contentType === "array"
+            ? readPartText(readInlineParts, row.id, charLimit)
+            : inline.contentType === "text"
+              ? typeof inline.contentText === "string"
+                ? inline.contentText.trim()
+                : ""
+              : inline.contentType !== null &&
+                  inline.contentType !== undefined &&
+                  inline.contentType !== "null"
+                ? ""
+                : typeof inline.text === "string"
+                  ? inline.text.trim()
+                  : "";
+      }
+      if (!text) return [];
+      const retainedText = text.slice(0, charLimit);
       historyCharactersRemaining -= retainedText.length;
-      return [
-        { role: roleValue, text: retainedText, createdAt: isoTime(row.time_created, updatedAt) },
-      ];
+      return [{ role, text: retainedText, createdAt: isoTime(row.created, updatedAt) }];
     });
-    return [
-      {
-        providerSessionId: id,
-        directory: session[directoryColumn] as string,
-        title:
-          typeof session.title === "string" && session.title.trim()
-            ? session.title.trim()
-            : "Imported OpenCode session",
-        model: modelName(session.model),
-        createdAt,
-        updatedAt,
-        messages,
-      },
-    ];
-  });
+    // Counts eligible rows skipped by caps. Rows read without displayable text are not omitted.
+    // Counts eligible rows skipped by caps. Rows read without displayable text are not omitted.
+    const omittedMessageCount = Math.max(0, totalMessages - examinedMessageCount);
+    const metadata = {
+      providerSessionId: id,
+      directory: session.directory,
+      title:
+        typeof session.title === "string" && session.title.trim()
+          ? session.title.trim()
+          : "Imported OpenCode session",
+      model: modelName(session.model),
+      createdAt,
+      updatedAt,
+      messages,
+      omittedMessageCount,
+    };
+    imported.push({ ...metadata, revision: readRevision(metadata) });
+    if (historyCharactersRemaining <= 0 && examinedMessageCount < messageRows.length) {
+      discoveryTruncated = true;
+    }
+    if (historyCharactersRemaining <= 0 && sessionIndex < sessions.length - 1) {
+      discoveryTruncated = true;
+      break;
+    }
+  }
+  return { sessions: imported, truncated: discoveryTruncated };
 }
 
-function readV1(db: NodeSqlite.DatabaseSync): OpenCodeSession[] {
+function readV1(db: NodeSqlite.DatabaseSync): OpenCodeSessionDatabaseResult {
   const sessionColumns = columns(db, "session");
   const messageColumns = columns(db, "message");
   const partColumns = columns(db, "part");
@@ -212,9 +289,12 @@ function readV1(db: NodeSqlite.DatabaseSync): OpenCodeSession[] {
   const directoryColumn = pickColumn(sessionColumns, "directory", "path");
   const createdColumn = pickColumn(sessionColumns, "time_created");
   const updatedColumn = pickColumn(sessionColumns, "time_updated");
+  const titleColumn = pickColumn(sessionColumns, "title");
+  const modelColumn = pickColumn(sessionColumns, "model");
   const messageSessionColumn = pickColumn(messageColumns, "session_id", "sessionID");
   const messageIdColumn = pickColumn(messageColumns, "id");
   const messageDataColumn = pickColumn(messageColumns, "data");
+  const messageCreatedColumn = pickColumn(messageColumns, "time_created");
   const partMessageColumn = pickColumn(partColumns, "message_id");
   const partDataColumn = pickColumn(partColumns, "data");
   if (
@@ -228,95 +308,131 @@ function readV1(db: NodeSqlite.DatabaseSync): OpenCodeSession[] {
     !partMessageColumn ||
     !partDataColumn
   )
-    return [];
+    return { sessions: [], truncated: false };
 
-  const sessions = db
-    .prepare(`SELECT * FROM session ORDER BY "${updatedColumn}" DESC LIMIT ?`)
-    .all(MAX_SESSIONS) as Row[];
+  const sessionRows = db
+    .prepare(
+      `SELECT ${quoted(sessionIdColumn)} AS id, ${quoted(directoryColumn)} AS directory, ${optionalColumn(titleColumn, "title")}, ${optionalColumn(modelColumn, "model")}, ${quoted(createdColumn)} AS created, ${quoted(updatedColumn)} AS updated FROM session ORDER BY ${quoted(updatedColumn)} DESC LIMIT ?`,
+    )
+    .all(MAX_SESSIONS + 1) as Row[];
+  const truncated = sessionRows.length > MAX_SESSIONS;
+  const sessions = sessionRows.slice(0, MAX_SESSIONS);
+  const roleExpression = `CASE WHEN json_valid(${quoted(messageDataColumn)}) THEN json_extract(${quoted(messageDataColumn)}, '$.role') END`;
+  const countMessages = db.prepare(
+    `SELECT COUNT(*) AS count FROM message WHERE ${quoted(messageSessionColumn)} = ? AND ${roleExpression} IN ('user', 'assistant')`,
+  );
   const readMessages = db.prepare(
-    `SELECT * FROM message WHERE "${messageSessionColumn}" = ? ORDER BY rowid DESC LIMIT ?`,
+    `SELECT ${quoted(messageIdColumn)} AS id, ${optionalColumn(messageCreatedColumn, "created")} FROM message WHERE ${quoted(messageSessionColumn)} = ? AND ${roleExpression} IN ('user', 'assistant') ORDER BY rowid DESC LIMIT ?`,
   );
   const readFirstMessage = db.prepare(
-    `SELECT * FROM message WHERE "${messageSessionColumn}" = ? ORDER BY rowid ASC LIMIT 1`,
+    `SELECT ${quoted(messageIdColumn)} AS id, ${optionalColumn(messageCreatedColumn, "created")} FROM message WHERE ${quoted(messageSessionColumn)} = ? ORDER BY rowid ASC LIMIT 1`,
   );
-  let historyCharactersRemaining = MAX_TOTAL_HISTORY_CHARS;
+  const readMessageFields = db.prepare(
+    `SELECT CASE WHEN json_valid(${quoted(messageDataColumn)}) THEN json_extract(${quoted(messageDataColumn)}, '$.role') END AS role, CASE WHEN json_valid(${quoted(messageDataColumn)}) THEN json_extract(${quoted(messageDataColumn)}, '$.time.created') END AS created FROM message WHERE ${quoted(messageIdColumn)} = ?`,
+  );
   const readParts = db.prepare(
-    `SELECT * FROM part WHERE "${partMessageColumn}" = ? ORDER BY rowid ASC`,
+    `SELECT CASE WHEN json_valid(${quoted(partDataColumn)}) THEN CASE WHEN json_type(${quoted(partDataColumn)}, '$.text') = 'text' THEN substr(trim(json_extract(${quoted(partDataColumn)}, '$.text')), 1, ?) END END AS text FROM part WHERE ${quoted(partMessageColumn)} = ? AND CASE WHEN json_valid(${quoted(partDataColumn)}) THEN json_extract(${quoted(partDataColumn)}, '$.type') END = 'text' ORDER BY rowid ASC`,
   );
-  return sessions.flatMap((session): OpenCodeSession[] => {
+
+  let historyCharactersRemaining = MAX_TOTAL_HISTORY_CHARS;
+  let discoveryTruncated = truncated;
+  const imported: OpenCodeSession[] = [];
+  for (const [sessionIndex, session] of sessions.entries()) {
+    if (historyCharactersRemaining <= 0) {
+      discoveryTruncated = true;
+      break;
+    }
     if (
-      typeof session[sessionIdColumn] !== "string" ||
-      typeof session[directoryColumn] !== "string" ||
-      !session[directoryColumn]
+      typeof session.id !== "string" ||
+      typeof session.directory !== "string" ||
+      !session.directory
     )
-      return [];
-    const id = session[sessionIdColumn] as string;
-    const createdAt = isoTime(session[createdColumn], EPOCH_ISO);
-    const updatedAt = isoTime(session[updatedColumn], createdAt);
-    const recentRows = (
-      readMessages.all(id, Math.max(0, MAX_MESSAGES_PER_SESSION - 1)) as Row[]
-    ).reverse();
+      continue;
+
+    const id = session.id;
+    const createdAt = isoTime(session.created, EPOCH_ISO);
+    const updatedAt = isoTime(session.updated, createdAt);
+    const recentRows = (readMessages.all(id, MAX_MESSAGES_PER_SESSION - 1) as Row[]).reverse();
     const firstRow = readFirstMessage.get(id) as Row | undefined;
-    const firstData = firstRow === undefined ? null : parseJson(firstRow[messageDataColumn]);
+    const firstFields =
+      firstRow === undefined || typeof firstRow.id !== "string"
+        ? null
+        : (readMessageFields.get(firstRow.id) as Row | undefined);
+    const firstUserRow = firstFields?.role === "user" ? firstRow : undefined;
     const messageRows = [
-      ...(firstData?.role === "user" ? [firstRow!] : []),
-      ...recentRows.filter((row) => row[messageIdColumn] !== firstRow?.[messageIdColumn]),
+      ...(firstUserRow === undefined ? [] : [firstUserRow]),
+      ...recentRows.filter((row) => row.id !== firstUserRow?.id),
     ];
+    const totalMessages = Number((countMessages.get(id) as Row).count);
+    let examinedMessageCount = 0;
     const messages = messageRows.flatMap((row): OpenCodeSessionMessage[] => {
-      const data = parseJson(row[messageDataColumn]);
-      if (!data || (data.role !== "user" && data.role !== "assistant")) return [];
-      const text = (readParts.all(row[messageIdColumn] as string) as Row[])
-        .flatMap((part): string[] => {
-          const partData = parseJson(part[partDataColumn]);
-          return partData?.type === "text" && typeof partData.text === "string"
-            ? [partData.text.trim()]
-            : [];
-        })
-        .filter(Boolean)
-        .join("\n");
-      if (!text || historyCharactersRemaining <= 0) return [];
-      const retainedText = text.slice(0, Math.min(MAX_MESSAGE_CHARS, historyCharactersRemaining));
+      if (typeof row.id !== "string" || historyCharactersRemaining <= 0) return [];
+      examinedMessageCount += 1;
+      const fields =
+        row.id === firstRow?.id && firstFields !== null
+          ? firstFields
+          : (readMessageFields.get(row.id) as Row | undefined);
+      if (!fields || (fields.role !== "user" && fields.role !== "assistant")) return [];
+      const charLimit = Math.min(MAX_MESSAGE_CHARS, historyCharactersRemaining);
+      const text = readPartText(readParts, row.id, charLimit);
+      if (!text) return [];
+      const retainedText = text.slice(0, charLimit);
       historyCharactersRemaining -= retainedText.length;
-      const time =
-        data.time !== null && typeof data.time === "object"
-          ? (data.time as Row).created
-          : row.time_created;
-      return [
-        {
-          role: data.role,
-          text: retainedText,
-          createdAt: isoTime(time, updatedAt),
-        },
-      ];
+      const time = fields.created ?? row.created;
+      return [{ role: fields.role, text: retainedText, createdAt: isoTime(time, updatedAt) }];
     });
-    return [
-      {
-        providerSessionId: id,
-        directory: session[directoryColumn] as string,
-        title:
-          typeof session.title === "string" && session.title.trim()
-            ? session.title.trim()
-            : "Imported OpenCode session",
-        model: modelName(session.model),
-        createdAt,
-        updatedAt,
-        messages,
-      },
-    ];
-  });
+    // Counts eligible rows skipped by caps. Rows read without displayable text are not omitted.
+    // Counts eligible rows skipped by caps. Rows read without displayable text are not omitted.
+    const omittedMessageCount = Math.max(0, totalMessages - examinedMessageCount);
+    const metadata = {
+      providerSessionId: id,
+      directory: session.directory,
+      title:
+        typeof session.title === "string" && session.title.trim()
+          ? session.title.trim()
+          : "Imported OpenCode session",
+      model: modelName(session.model),
+      createdAt,
+      updatedAt,
+      messages,
+      omittedMessageCount,
+    };
+    imported.push({ ...metadata, revision: readRevision(metadata) });
+    if (historyCharactersRemaining <= 0 && examinedMessageCount < messageRows.length) {
+      discoveryTruncated = true;
+    }
+    if (historyCharactersRemaining <= 0 && sessionIndex < sessions.length - 1) {
+      discoveryTruncated = true;
+      break;
+    }
+  }
+  return { sessions: imported, truncated: discoveryTruncated };
 }
 
 /** Reads OpenCode's V2 session projection, falling back to the legacy V1 tables.
  *  The database is opened read-only and is never migrated or modified.
  */
-export function readOpenCodeSessions(databasePath: string): ReadonlyArray<OpenCodeSession> {
+export function readOpenCodeSessions(databasePath: string): OpenCodeSessionDatabaseResult {
   const db = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
   try {
     db.exec("PRAGMA busy_timeout = 100");
+    db.exec("BEGIN");
     const tables = tableNames(db);
-    if (tables.has("session_v2") && tables.has("session_message")) return readV2(db);
-    if (tables.has("session") && tables.has("message") && tables.has("part")) return readV1(db);
-    return [];
+    const result =
+      tables.has("session_v2") && tables.has("session_message")
+        ? readV2(db)
+        : tables.has("session") && tables.has("message") && tables.has("part")
+          ? readV1(db)
+          : { sessions: [], truncated: false };
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      // Preserve the read error when rollback itself fails.
+    }
+    throw error;
   } finally {
     db.close();
   }
