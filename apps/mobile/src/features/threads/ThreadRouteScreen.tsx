@@ -64,7 +64,7 @@ import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { connectionRetryLabel } from "./floating-working-status";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { useThreadShell } from "../../state/entities";
+import { useQuietThreadShell, useThreadShell } from "../../state/entities";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
@@ -146,6 +146,8 @@ import { useStartSideChat } from "./useStartSideChat";
 import { useThreadStatusAnnouncements } from "./useThreadStatusAnnouncements";
 import type { ThreadInspectorMode, ThreadInspectorTarget } from "./thread-inspector-navigation";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { useOpenBotThread } from "../bots/BotHeaderAvatar";
+import { BotInspectorPane } from "../bots/BotInspectorPane";
 
 function firstRouteParam(value: string | string[] | undefined): string | null {
   const first = Array.isArray(value) ? value[0] : value;
@@ -595,9 +597,15 @@ function ThreadRouteHeader(
   const projects = useProjects();
   const projectGroupingSettings = useMobileProjectGroupingSettings();
   const { project, statusLabel, environmentLabel, originLabel, ...headerProps } = props;
-  const projectTitle = project
-    ? resolveProjectDisplayTitle(project, projects, projectGroupingSettings)
-    : null;
+  // A Bot's chat has no project line; its worker shows the Bot where the project would be.
+  const projectTitle =
+    headerProps.bot != null
+      ? headerProps.bot.isWorker
+        ? headerProps.bot.name
+        : null
+      : project
+        ? resolveProjectDisplayTitle(project, projects, projectGroupingSettings)
+        : null;
   const subtitle =
     statusLabel ?? [projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · ");
   return <ThreadHeader {...headerProps} subtitle={subtitle} />;
@@ -772,7 +780,8 @@ function ThreadRouteContent(
         : chosenInspectorMode === null || chosenInspectorMode === "route"
           ? "route"
           : chosenInspectorMode;
-    return mode === "files" && selectedThreadCwd === null ? null : mode;
+    if (mode === "files" && selectedThreadCwd === null) return null;
+    return mode === "bot" && selectedThread?.botConfig == null ? null : mode;
   })();
   const revealPreview = useEffectEvent(() => showInspector());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the workspace navigator's inspector pane when route params bring a preview target
@@ -802,6 +811,21 @@ function ThreadRouteContent(
       : scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
   const delegatedFromThread = useThreadShell(delegatedFromRef);
+  // A Bot's bar shows its avatar; a worker's shows its Bot where the project would be.
+  const botRef =
+    selectedThread === null
+      ? null
+      : selectedThread.botConfig != null
+        ? scopeThreadRef(selectedThread.environmentId, selectedThread.id)
+        : selectedThread.groupedUnderThreadId != null
+          ? scopeThreadRef(selectedThread.environmentId, selectedThread.groupedUnderThreadId)
+          : null;
+  const botShell = useQuietThreadShell(botRef);
+  const headerBot =
+    botRef !== null && botShell?.botConfig != null
+      ? { ref: botRef, name: botShell.title, isWorker: botShell.id !== selectedThread?.id }
+      : null;
+  const openBotThread = useOpenBotThread();
   // A linked environment's delegated task names its parent; other linked work its origin.
   const headerOriginLabel =
     delegatedFrom !== null
@@ -859,6 +883,11 @@ function ThreadRouteContent(
     setChosenInspectorMode(props.renderInspector === undefined ? "files" : "route");
     showInspector();
   };
+  const handleOpenBotInspector = () => {
+    navigation.setParams({ inspector: undefined });
+    setChosenInspectorMode("bot");
+    showInspector();
+  };
   const handleSelectInspectorFile = (path: string) => {
     if (selectedThread === null) {
       return;
@@ -889,6 +918,21 @@ function ThreadRouteContent(
               closeInspectorSheet
                 ? closeInspectorSheet(() => handleSelectInspectorFile(path))
                 : handleSelectInspectorFile(path)
+            }
+          />
+        )}
+      </InspectorSheetContext.Consumer>
+    ) : null;
+  const renderBotInspector = () =>
+    selectedThread?.botConfig != null ? (
+      <InspectorSheetContext.Consumer>
+        {(closeInspectorSheet) => (
+          <BotInspectorPane
+            threadRef={scopeThreadRef(selectedThread.environmentId, selectedThread.id)}
+            onOpenThread={(threadRef) =>
+              closeInspectorSheet
+                ? closeInspectorSheet(() => openBotThread(threadRef))
+                : openBotThread(threadRef)
             }
           />
         )}
@@ -930,6 +974,9 @@ function ThreadRouteContent(
               : []),
             { key: "files", render: renderFilesInspector, prewarm: true },
             { key: "git", render: renderGitInspector, prewarm: true },
+            ...(selectedThread?.botConfig != null
+              ? [{ key: "bot", render: renderBotInspector }]
+              : []),
             ...(props.renderInspector ? [{ key: "route", render: props.renderInspector }] : []),
           ],
         };
@@ -1365,6 +1412,8 @@ function ThreadRouteContent(
               cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}
+              bot={headerBot}
+              onOpenBotInspector={handleOpenBotInspector}
               onReturnToThread={props.onReturnToThread}
             />
           )

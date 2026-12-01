@@ -1,3 +1,4 @@
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
@@ -11,11 +12,13 @@ import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 import { AppBar } from "../../components/ui/AppBar";
-import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
+import type { AppBarAction, AppBarMenu, AppBarTitleAvatar } from "../../components/ui/AppBar.types";
+import { BotHeaderAvatar, BotHeaderTitle, useOpenBotThread } from "../bots/BotHeaderAvatar";
 import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
+import { useStableCallback } from "../../lib/useStableCallback";
 import type { ThreadInspectorMode } from "./thread-inspector-navigation";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import {
@@ -34,6 +37,13 @@ export function ThreadHeader(props: {
   readonly cwd: string | null;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
+  /** The thread's Bot: the thread itself, or the Bot it works for. */
+  readonly bot?: {
+    readonly ref: ScopedThreadRef;
+    readonly name: string;
+    readonly isWorker: boolean;
+  } | null;
+  readonly onOpenBotInspector?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -47,19 +57,45 @@ export function ThreadHeader(props: {
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
-  const actions: AppBarAction[] = props.hasThreadCwd
-    ? [
-        {
-          accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,
-          icon: "folder",
-          selected: filesVisible,
-          disabled: !props.gitControls.canOpenFiles,
-          separateBackground: false,
-          onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
-        },
-      ]
-    : [];
-  if (props.cwd && serverConfig?.availableEditors.includes("devin")) {
+  const openBotThread = useOpenBotThread();
+  const { bot, onOpenBotInspector } = props;
+  const botPanelVisible = props.inspectorMode === "bot" && panes.auxiliaryPaneVisible;
+  // A Bot's own chat reads like a conversation: no code tools, its avatar and name centered.
+  const botChat = bot != null && !bot.isWorker ? bot : null;
+  // iOS renders a custom title once, so its press must reach this render's handler.
+  const toggleBotDetails = useStableCallback(() =>
+    botPanelVisible ? toggleAuxiliaryPane() : onOpenBotInspector?.(),
+  );
+  const titleContent =
+    botChat === null || onOpenBotInspector === undefined ? undefined : (
+      <BotHeaderTitle
+        botRef={botChat.ref}
+        accessibilityLabel={gt`Bot details`}
+        onPress={toggleBotDetails}
+      />
+    );
+  const titleAvatar: AppBarTitleAvatar | undefined =
+    bot == null || !bot.isWorker
+      ? undefined
+      : {
+          content: <BotHeaderAvatar botRef={bot.ref} />,
+          accessibilityLabel: gt`Open ${{ name: bot.name }}`,
+          onPress: () => openBotThread(bot.ref),
+        };
+  const actions: AppBarAction[] =
+    props.hasThreadCwd && botChat === null
+      ? [
+          {
+            accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,
+            icon: "folder",
+            selected: filesVisible,
+            disabled: !props.gitControls.canOpenFiles,
+            separateBackground: false,
+            onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
+          },
+        ]
+      : [];
+  if (botChat === null && props.cwd && serverConfig?.availableEditors.includes("devin")) {
     actions.push({
       accessibilityLabel: gt`Open in ${{ editor: "Devin" }}`,
       icon: "desktopcomputer",
@@ -79,12 +115,17 @@ export function ThreadHeader(props: {
       },
     });
   }
-  const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
+  const menus =
+    botChat === null
+      ? [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null)
+      : [];
 
   return (
     <AppBar
       title={props.title}
-      subtitle={props.subtitle}
+      subtitle={botChat === null ? props.subtitle : undefined}
+      titleContent={titleContent}
+      titleAvatar={titleAvatar}
       onBackToList={goBack}
       onCompose={props.draft ? undefined : startNewTask}
       backInSplitView={
@@ -99,6 +140,7 @@ export function ThreadHeader(props: {
       actions={actions}
       menus={menus}
       hideBottomBorder
+      softScrollEdge={botChat !== null}
     />
   );
 }
