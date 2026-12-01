@@ -358,10 +358,25 @@ describe("shortcutLabelForCommand", () => {
   });
 });
 
-describe("board.open default", () => {
-  const press = event({ key: "d", ctrlKey: true, altKey: true });
+describe("default shortcuts and the macOS system chords", () => {
+  it("binds none of the Option-Command chords macOS handles before the page sees them", () => {
+    // Dock hide, hide others, minimize all, Spotlight in Finder, force quit.
+    const systemKeys = ["d", "h", "m", " ", "escape"];
+    const clashing = DEFAULT_RESOLVED_KEYBINDINGS.filter(
+      ({ shortcut }) =>
+        (shortcut.modKey || shortcut.metaKey) &&
+        shortcut.altKey &&
+        !shortcut.shiftKey &&
+        systemKeys.includes(shortcut.key),
+    ).map(({ command }) => command);
+    assert.deepStrictEqual(clashing, []);
+  });
+});
 
-  it("opens the board with Ctrl+Alt+D outside a terminal", () => {
+describe("board.open default", () => {
+  const press = event({ key: "g", ctrlKey: true, altKey: true });
+
+  it("opens the board with Ctrl+Alt+G outside a terminal", () => {
     for (const context of [{}, { terminalFocus: false }]) {
       assert.strictEqual(
         resolveShortcutCommand(press, DEFAULT_RESOLVED_KEYBINDINGS, { platform: "Linux", context }),
@@ -385,7 +400,7 @@ describe("board.open default", () => {
         platform: "Linux",
         context: { terminalFocus: false },
       }),
-      "Ctrl+Alt+D",
+      "Ctrl+Alt+G",
     );
   });
 });
