@@ -511,7 +511,7 @@ export default function WorkflowDefinitionEditor({
     <div className="flex min-h-0 flex-1 flex-col">
       {between}
       <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto">
-        <div className="mx-auto w-full max-w-3xl space-y-3 p-4 sm:p-6">
+        <div className="mx-auto w-full max-w-3xl space-y-3 p-4 @2xl/page:p-6">
           <div className="flex items-start gap-3">
             <p className="min-w-0 flex-1 text-meta text-muted-foreground">
               <T>

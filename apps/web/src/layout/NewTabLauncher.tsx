@@ -1,7 +1,7 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { SquareDashedIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
 
@@ -25,10 +25,7 @@ import {
   type SurfaceLauncherAction,
 } from "../components/SurfaceLauncher";
 import { isElectron } from "../env";
-import { IssueGlyph } from "../components/issue/issuePresentation";
-import { PullRequestGlyph } from "../components/pullRequest/pullRequestIcons";
 import { useWorkflowEnvironmentIds } from "../components/workflows/useWorkflowEnvironmentIds";
-import { WorkflowIcon } from "lucide-react";
 import {
   COLLAPSED_SIDEBAR_INSET_EASE_CLASS,
   COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
@@ -62,8 +59,13 @@ import { LayoutLearningTips } from "./LayoutOnboarding";
 import { beginLayoutTabDrag } from "./layoutDrag";
 import { useLayoutPane } from "./layoutPaneContext";
 import { handlePaneTabClick, useIsLayoutTabSelected } from "./paneTabSelection";
-import { canCloseLayoutTab, selectLayoutWayBack, type LayoutPageContent } from "./layoutModel";
+import { canCloseLayoutTab, selectLayoutWayBack } from "./layoutModel";
 import { useOpenLayoutPage } from "./pageNavigation";
+import {
+  WORKSPACE_PAGE_REGISTRY,
+  WORKSPACE_TAB_PAGE_KINDS,
+  type WorkspaceTabPageKind,
+} from "./pageRegistry";
 import { runInNewLayoutTab, useLayoutStore } from "./layoutStore";
 import {
   LAYOUT_TAB_ICON_CLASS,
@@ -179,15 +181,19 @@ function NewTabLauncherBody({
   openers,
 }: NewTabLauncherBodyProps) {
   const gt = useGT();
+  const messages = useMessages();
   const { paneId } = useLayoutPane();
   const handleNewThread = useNewThreadHandler();
   const { startScratchThread } = useScratchProject();
   const browserProfiles = useBrowserDefaults().profiles;
   const focusedWorkspaceId = useLayoutStore((state) => state.layout.focusedWorkspaceId);
   const openLayoutPage = useOpenLayoutPage();
-  const issuesSupported = useIssuesSupported();
-  const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
-  const openPage = (kind: LayoutPageContent["kind"]) =>
+  const pageAvailable: Record<WorkspaceTabPageKind, boolean> = {
+    "pull-requests": true,
+    issues: useIssuesSupported(),
+    workflows: useWorkflowEnvironmentIds().length > 0,
+  };
+  const openPage = (kind: WorkspaceTabPageKind) =>
     void openLayoutPage(
       kind,
       paneId !== null
@@ -311,28 +317,18 @@ function NewTabLauncherBody({
           </>
         ) : null}
         <div aria-hidden className="mx-2.5 my-1 h-px bg-border" />
-        <DraftProjectRow
-          icon={<PullRequestGlyph.pullRequest className="size-4 shrink-0 text-muted-foreground" />}
-          label={gt("All pull requests")}
-          detail=""
-          onSelect={() => openPage("pull-requests")}
-        />
-        {issuesSupported ? (
-          <DraftProjectRow
-            icon={<IssueGlyph.issue className="size-4 shrink-0 text-muted-foreground" />}
-            label={gt("All issues")}
-            detail=""
-            onSelect={() => openPage("issues")}
-          />
-        ) : null}
-        {workflowsReachable ? (
-          <DraftProjectRow
-            icon={<WorkflowIcon className="size-4 shrink-0 text-muted-foreground" />}
-            label={gt("Workflows")}
-            detail=""
-            onSelect={() => openPage("workflows")}
-          />
-        ) : null}
+        {WORKSPACE_TAB_PAGE_KINDS.filter((kind) => pageAvailable[kind]).map((kind) => {
+          const { Icon, launcherLabel } = WORKSPACE_PAGE_REGISTRY[kind];
+          return (
+            <DraftProjectRow
+              key={kind}
+              icon={<Icon className="size-4 shrink-0 text-muted-foreground" />}
+              label={messages(launcherLabel)}
+              detail=""
+              onSelect={() => openPage(kind)}
+            />
+          );
+        })}
         <LayoutLearningTips />
       </div>
     </div>

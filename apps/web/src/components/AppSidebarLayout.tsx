@@ -59,6 +59,8 @@ import { resolveThreadRouteTarget } from "../threadRoutes";
 import { selectFocusedTab } from "../layout/layoutModel";
 import { useLayoutStore } from "../layout/layoutStore";
 import { isLayoutDragActive } from "../layout/layoutDrag";
+import { layoutRoutePage } from "../layout/pageNavigation";
+import { isWorkspaceTabPageKind } from "../layout/pageRegistry";
 import { isModalDialogOpen } from "../lib/modalDialog";
 import { SidebarChromeBrand, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
@@ -236,21 +238,15 @@ function registerPullRequestsEscapeCommand(router: AnyRouter): () => void {
     {
       observe: (event, consumed) => {
         if (consumed || event.repeat || event.isComposing || event.key !== "Escape") return;
-        const page = router.state.location.pathname;
         if (
-          (page !== "/pull-requests" && page !== "/issues" && page !== "/workflows") ||
+          layoutRoutePage(router.state.location) === null ||
           isCommandPaletteOpen() ||
           isModalDialogOpen() ||
           isLayoutDragActive()
         )
           return;
         const focusedKind = selectFocusedTab(useLayoutStore.getState().layout)?.content.kind;
-        if (
-          focusedKind !== "pull-requests" &&
-          focusedKind !== "issues" &&
-          focusedKind !== "workflows"
-        )
-          return;
+        if (!isWorkspaceTabPageKind(focusedKind)) return;
         event.preventDefault();
         const activeElement = document.activeElement;
         if (activeElement instanceof HTMLElement) activeElement.blur();
