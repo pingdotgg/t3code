@@ -137,14 +137,10 @@ describe("botRowState", () => {
 });
 
 describe("botAsks", () => {
-  it("reads the reported asks before the count in the title", () => {
-    expect(botAsks(bot("Needs you · 81", { botReport: report(4) }))).toBe(4);
+  it("reads the asks the bot reported, never a count in its title", () => {
+    expect(botAsks(bot("Needs you", { botReport: report(4) }))).toBe(4);
     expect(botAsks(bot("Needs you · 81", { botReport: report(0) }))).toBe(0);
-  });
-
-  it("falls back to the title count until the bot reports", () => {
-    expect(botAsks(bot("Needs you · 81"))).toBe(81);
-    expect(botAsks(bot("Needs you"))).toBe(0);
+    expect(botAsks(bot("Needs you · 81"))).toBe(0);
   });
 
   it("counts nothing on a settled helper thread", () => {
@@ -243,10 +239,10 @@ describe("resolveBotsSection", () => {
 });
 
 describe("bot groups", () => {
-  const lead = bot("UW27 · 1");
+  const lead = bot("UW27", { botReport: report(1) });
   const bookings = bot("Bookings", { botReport: report(8, true) });
   const marketing = bot("Marketing", { settledOverride: "settled", botReport: report(6) });
-  const organizer = bot("Expense Organizer · 3");
+  const organizer = bot("Expense Organizer", { botReport: report(3) });
   const reconciler = bot("Expense Reconciliation", { settledOverride: "settled" });
   const grouping = (thread: BotThread) =>
     thread === lead
@@ -266,7 +262,7 @@ describe("bot groups", () => {
 
   it("collapses each group to one row that sums its members' asks, skipping settled helpers", () => {
     const section = resolveBotsSection(threads, { ...closed, grouping });
-    expect(shape(section)).toEqual(["Asks", "[Finance]", "<UW27> UW27 · 1"]);
+    expect(shape(section)).toEqual(["Asks", "[Finance]", "<UW27> UW27"]);
     const uw27 = section.rows.find((row) => row.group)!.group!;
     expect(uw27).toMatchObject({ asks: 9, due: true, open: false, notices: [] });
     expect(section.needsYouCount).toBe(4);
@@ -301,23 +297,23 @@ describe("bot groups", () => {
     expect(shape(section)).toEqual([
       "Asks",
       "[Finance]",
-      "  Expense Organizer · 3",
+      "  Expense Organizer",
       "  Expense Reconciliation",
-      "<UW27> UW27 · 1",
+      "<UW27> UW27",
       "  Bookings",
       "  Marketing",
     ]);
   });
 
   it("lines an ungrouped bot up with a leadless group, so the group never reads as its child", () => {
-    const doctor = bot("Bot Doctor · 9", { hasPendingUserInput: true });
-    const asking = bot("Expense Organizer · 4", { hasPendingUserInput: true });
+    const doctor = bot("Bot Doctor", { hasPendingUserInput: true, botReport: report(9) });
+    const asking = bot("Expense Organizer", { hasPendingUserInput: true, botReport: report(4) });
     const section = resolveBotsSection([doctor, asking, reconciler], {
       ...closed,
       grouping: (thread) => (thread === doctor ? null : { group: "Finance" }),
       expandedGroups: new Set(["Finance"]),
     });
-    expect(shape(section)).toEqual(["Bot Doctor · 9", "[Finance]", "  Expense Organizer · 4"]);
+    expect(shape(section)).toEqual(["Bot Doctor", "[Finance]", "  Expense Organizer"]);
     const [doctorRow, organizerRow] = section.rows;
     expect(doctorRow).toMatchObject({ inGroup: false, gutter: true });
     expect(organizerRow).toMatchObject({ inGroup: true, gutter: false });
@@ -352,8 +348,8 @@ describe("bot groups", () => {
   });
 
   it("sorts a led group by the lead's name it shows, not by the group's", () => {
-    const cfo = bot("CFO · 2");
-    const dispatch = bot("Dispatch · 1");
+    const cfo = bot("CFO", { botReport: report(2) });
+    const dispatch = bot("Dispatch", { botReport: report(1) });
     const section = resolveBotsSection([dispatch, cfo], {
       ...closed,
       grouping: (thread) => (thread === cfo ? { name: "CFO", group: "Finance", lead: true } : null),
@@ -362,7 +358,7 @@ describe("bot groups", () => {
       section.entries.map((entry) =>
         entry.kind === "row" ? (entry.row.group?.label ?? entry.row.thread.title) : "",
       ),
-    ).toEqual(["CFO", "Dispatch · 1"]);
+    ).toEqual(["CFO", "Dispatch"]);
   });
 
   it("hides a quiet group until Show all, and draws no groups while the section is collapsed", () => {

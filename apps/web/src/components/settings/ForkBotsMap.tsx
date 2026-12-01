@@ -12,7 +12,7 @@ import { usePrimaryEnvironmentId } from "~/state/environments";
 import { useForkBots } from "~/state/forkBots";
 import { environmentThreadShells } from "~/state/threads";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { ForkBotIcon } from "../Sidebar.forkBots";
+import { BotAsksBadge, ForkBotIcon } from "../Sidebar.forkBots";
 import { RelativeTimeLabel } from "../sidebar/SidebarThreadRow";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
@@ -330,6 +330,8 @@ export function ForkBotsMap() {
                           <Spinner size="xs" tone="muted" />
                           {gt("Running", { $context: "a bot's run is in progress" })}
                         </>
+                      ) : node.status !== null ? (
+                        <span className="truncate">{node.status}</span>
                       ) : node.lastRunAt !== null ? (
                         <RelativeTimeLabel timestamp={node.lastRunAt} />
                       ) : node.thread === null ? (
@@ -339,11 +341,7 @@ export function ForkBotsMap() {
                       )}
                     </span>
                   </span>
-                  {node.count > 0 ? (
-                    <span className="shrink-0 rounded-full bg-secondary px-1.5 text-2xs font-medium text-foreground tabular-nums">
-                      {node.count}
-                    </span>
-                  ) : null}
+                  <BotAsksBadge count={node.count} due={node.due} />
                 </button>
               );
             })}
@@ -357,6 +355,9 @@ export function ForkBotsMap() {
           ) : (
             <>
               <span className="font-medium text-foreground">{focus.bot.name}</span>
+              {focus.status === null ? null : (
+                <span className="text-foreground"> · {focus.status}</span>
+              )}
               {" · "}
               {gt("Hands work to: {targets}", {
                 targets:

@@ -288,7 +288,7 @@ function BotFailedStatus() {
 }
 
 /** How many questions the bot has for the user; tinted when one is due within 48 hours. */
-function BotAsksBadge(props: { readonly count: number; readonly due: boolean }) {
+export function BotAsksBadge(props: { readonly count: number; readonly due: boolean }) {
   const gt = useGT();
   if (props.count === 0) return null;
   return (

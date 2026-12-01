@@ -17,6 +17,10 @@ const bot = (id: string, rest: Partial<ForkBot> = {}): ForkBot => ({
   ...rest,
 });
 
+const report = (asks: number, status = "", due = false) => ({
+  botReport: { asks, status, due, reportedAt: "2026-11-28T10:05:00.000Z" },
+});
+
 const thread = (botId: string, title: string, rest: Partial<BotThread> = {}): BotThread =>
   ({
     environmentId: EnvironmentId.make("env"),
@@ -90,8 +94,9 @@ describe("buildBotsMap", () => {
     const map = buildBotsMap(
       [bot("cfo")],
       [
-        thread("cfo", "Old helper · 40", { settledOverride: "settled" }),
-        thread("cfo", "CFO · 3", {
+        thread("cfo", "Old helper", { settledOverride: "settled", ...report(40) }),
+        thread("cfo", "CFO", {
+          ...report(3),
           latestRun: {
             runId: "run" as never,
             status: "completed",
@@ -111,16 +116,20 @@ describe("buildBotsMap", () => {
   });
 });
 
-it("reads the asks a bot reported over the count in its title", () => {
+it("shows what the bot reported: its asks, whether one is due, and its status line", () => {
   const map = buildBotsMap(
-    [bot("cfo")],
+    [bot("cfo"), bot("quiet")],
     [
-      thread("cfo", "CFO · 3", {
-        botReport: { asks: 5, status: "", due: false, reportedAt: "2026-11-28T10:05:00.000Z" },
-      }),
+      thread("cfo", "CFO · 3", report(5, "Chase tie-out off by $212", true)),
+      thread("quiet", "Quiet", report(0)),
     ],
   );
-  expect(map.nodes.get("cfo")?.count).toBe(5);
+  expect(map.nodes.get("cfo")).toMatchObject({
+    count: 5,
+    due: true,
+    status: "Chase tie-out off by $212",
+  });
+  expect(map.nodes.get("quiet")).toMatchObject({ count: 0, due: false, status: null });
 });
 
 describe("botsMapNeighbors", () => {
@@ -163,6 +172,26 @@ describe("layoutBotsMap", () => {
       expect(rect.x + rect.width).toBeLessThanOrEqual(box.x + box.width);
       expect(rect.y + rect.height).toBeLessThanOrEqual(box.y + box.height);
     }
+  });
+
+  it("lays a leadless group out as member rows under the group's name", () => {
+    const fleet = buildBotsMap(
+      ["doctor", "dreamer", "architect"].map((id) => bot(id, { group: "Fleet" })),
+      [],
+    ).clusters;
+    expect(fleet).toEqual([
+      {
+        id: "group:Fleet",
+        name: "Fleet",
+        leadId: null,
+        memberIds: ["architect", "doctor", "dreamer"],
+      },
+    ]);
+    const layout = layoutBotsMap(fleet, 900);
+    const box = layout.clusters.get("group:Fleet")!;
+    const rows = new Set(["architect", "doctor", "dreamer"].map((id) => layout.nodes.get(id)!.y));
+    expect([...rows]).toEqual([layoutBotsMap(clusters, 900).nodes.get("lead")!.y]);
+    expect(box.height).toBeLessThan(layoutBotsMap(clusters, 900).clusters.get("group:G")!.height);
   });
 
   it("stacks clusters in one column, two bots across, on a phone", () => {

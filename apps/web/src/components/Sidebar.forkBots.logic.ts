@@ -33,21 +33,20 @@ export function botNotice(state: BotRowState): BotNotice | null {
 }
 
 /** The asks a bot reported at the end of its last run. A settled helper thread has none. */
-export function botAsks(thread: Pick<BotThread, "botReport" | "title" | "settledOverride">) {
+export function botAsks(thread: Pick<BotThread, "botReport" | "settledOverride">) {
   if (thread.settledOverride === "settled") return 0;
-  // ponytail: bots used to keep the count in their title; drop this once every bot calls t3_bot_status.
-  return thread.botReport?.asks ?? botTitleCount(thread.title);
+  return thread.botReport?.asks ?? 0;
 }
 
 /** The asks a row's badge shows: none while Awaiting Input, Failed, or the spinner holds the slot. */
 export function botRowAsks(
   state: BotRowState,
-  thread: Pick<BotThread, "botReport" | "title" | "settledOverride">,
+  thread: Pick<BotThread, "botReport" | "settledOverride">,
 ) {
   return state === "asks" ? botAsks(thread) : 0;
 }
 
-export function botAsksDue(thread: Pick<BotThread, "botReport" | "title" | "settledOverride">) {
+export function botAsksDue(thread: Pick<BotThread, "botReport" | "settledOverride">) {
   return botAsks(thread) > 0 && thread.botReport?.due === true;
 }
 
@@ -89,11 +88,6 @@ export interface BotGrouping {
 }
 
 /** The count bots kept in their title before they reported asks, as in `Needs you · 81`. */
-function botTitleCount(title: string): number {
-  const match = /\s·\s*(\d+)\s*$/.exec(title);
-  return match ? Number(match[1]) : 0;
-}
-
 export interface BotGroupView<T> {
   readonly name: string;
   /** What the group row reads: the lead bot's name, or the group's when it has no lead. */
