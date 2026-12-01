@@ -30,7 +30,7 @@ function readDataUrlBlob(src: string): Blob {
   const url = src.split("#", 1)[0] ?? src;
   const comma = url.indexOf(",");
   const header = url.slice("data:".length, comma);
-  const mimeType = header.split(";", 1)[0] ?? "";
+  const mimeType = (header.split(";", 1)[0] ?? "").trim();
   const payload = url.slice(comma + 1);
   try {
     if (comma < 0) throw new Error(m(msg("Missing data URL payload.")));
