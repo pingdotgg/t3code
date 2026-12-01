@@ -195,7 +195,7 @@ it("stashes a side chat's prompt when Mod+S is pressed inside its pane", async (
     <BackgroundThreadContext value>
       <div role="dialog" data-slot="sheet-popup" data-open="">
         <div data-side-chat-pane="stash-side-thread">
-          <textarea aria-label="Side chat composer" />
+          <textarea aria-label="Side chat composer" data-testid="composer-editor" />
           <Harness input={input} />
         </div>
       </div>
@@ -622,6 +622,49 @@ it("leaves the stash and focus alone on Mod+S while a dialog or context menu is 
     expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
       "Draft in composer",
       "Saved prompt",
+    ]);
+  });
+});
+
+it("leaves the composer draft alone on Mod+S while a file editor outside the composer has focus", async () => {
+  const target = DraftId.make("stash-outside-editor");
+  using _draft = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const promptRef = { current: "Draft in composer" };
+  await using screen = await render(<Harness input={queuedEditInput(target, promptRef)} />);
+  // The file editor is a contenteditable inside a shadow root, so its key events target the host.
+  const host = document.createElement("diffs-container");
+  const editor = document.createElement("div");
+  editor.contentEditable = "true";
+  host.attachShadow({ mode: "open" }).append(editor);
+  screen.container.append(host);
+  editor.focus();
+
+  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+  const event = new KeyboardEvent("keydown", {
+    key: "s",
+    ...mod,
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+  });
+  await act(() => {
+    editor.dispatchEvent(event);
+  });
+  expect(event.defaultPrevented).toBe(true);
+
+  promptRef.current = "Draft stashed from the composer";
+  await act(pressStashShortcut);
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
+      "Draft stashed from the composer",
     ]);
   });
 });
