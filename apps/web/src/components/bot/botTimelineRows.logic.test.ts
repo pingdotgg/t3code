@@ -102,7 +102,7 @@ describe("deriveBotTimelineRows", () => {
   it("keeps a turn the user did not start private, except what the Bot sends them", () => {
     const wakeRun = RunId.make("turn-2");
     const agentRun = RunId.make("turn-agent");
-    const fromAgent = message("from-agent", "user", 4, "Status report from a worker.", agentRun);
+    const fromAgent = message("from-agent", "user", 4, "Push to main or feat/bots?", agentRun);
     const timelineEntries: TimelineEntry[] = [
       message("setup", "user", 0),
       message("ask", "user", 0),
@@ -113,7 +113,7 @@ describe("deriveBotTimelineRows", () => {
     expect(
       deriveBotTimelineRows({ timelineEntries, isWorking: false }).map((row) => row.id),
     ).toEqual(["ask", "reply"]);
-    // Another agent's message and the Bot's answer to it stay out of the chat too.
+    // A worker's question and the Bot's answer to it, sent back to the worker, stay out of the chat.
     expect(
       deriveBotTimelineRows({
         timelineEntries: [
@@ -128,7 +128,8 @@ describe("deriveBotTimelineRows", () => {
                 },
               }
             : fromAgent,
-          message("agent-reply", "assistant", 5, "Thanks, noted.", agentRun),
+          work("answer-worker", 5, { runId: agentRun, toolTitle: "t3_thread_send" }),
+          message("agent-reply", "assistant", 6, "Told the worker: feat/bots.", agentRun),
         ],
         isWorking: false,
       }).map((row) => row.id),

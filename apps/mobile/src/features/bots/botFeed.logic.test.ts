@@ -110,12 +110,15 @@ describe("createBotFeedDeriver", () => {
     expect(rows.map((row) => row.id)).toEqual(["ask", "reply", "sent"]);
     expect(rows.at(-1)).toMatchObject({ message: { role: "assistant", text: "PR merged." } });
 
-    // A worker's or another Bot's message, and the Bot's answer to it, stay out of the chat too.
+    // A worker's question and the Bot's answer to it, sent back to the worker, stay out of the chat.
     const agentRun = RunId.make("turn-3");
-    const fromWorker = message("from-worker", "user", 5, "Done, PR is green.", agentRun) as Extract<
-      ThreadFeedEntry,
-      { type: "message" }
-    >;
+    const fromWorker = message(
+      "from-worker",
+      "user",
+      5,
+      "Push to main or feat/bots?",
+      agentRun,
+    ) as Extract<ThreadFeedEntry, { type: "message" }>;
     const agent = createBotFeedDeriver()(
       [
         message("setup", "user", 0),
@@ -129,7 +132,14 @@ describe("createBotFeedDeriver", () => {
             senderThreadId: ThreadId.make("worker"),
           },
         },
-        message("agent-reply", "assistant", 6, "Thanks, noted.", agentRun),
+        group("answer", 6, [
+          activity("answer-worker", 6, {
+            type: "dynamic_tool",
+            runId: agentRun,
+            toolName: "t3_thread_send",
+          }),
+        ]),
+        message("agent-reply", "assistant", 7, "Told the worker: feat/bots.", agentRun),
       ],
       settled,
     );
