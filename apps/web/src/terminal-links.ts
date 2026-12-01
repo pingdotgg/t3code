@@ -73,10 +73,9 @@ const SCHEME_URL_PATTERN = /(?<![A-Za-z\d+.-])[+-]?[A-Za-z][A-Za-z\d+.-]+:\/\/[^
 const SCP_REMOTE_PATTERN = /(?<![\w.@-])[\w.-]+@[\w.-]+:[^\s"'`<>]+/gu;
 
 function trimClosingDelimiters(value: string, kind: TerminalLinkKind): string {
-  const output = value.replace(
-    kind === "path" ? TRAILING_PATH_PUNCTUATION_PATTERN : TRAILING_PUNCTUATION_PATTERN,
-    "",
-  );
+  const trailingPunctuation =
+    kind === "path" ? TRAILING_PATH_PUNCTUATION_PATTERN : TRAILING_PUNCTUATION_PATTERN;
+  const output = value.replace(trailingPunctuation, "");
   if (output.length === 0) return output;
   const excess = new Map<string, number>(
     (
@@ -94,7 +93,8 @@ function trimClosingDelimiters(value: string, kind: TerminalLinkKind): string {
     end -= 1;
     close = output.charAt(end - 1);
   }
-  return output.slice(0, end);
+  // Peeling a closer can expose sentence punctuation, as in `(see https://example.com/docs.)`.
+  return output.slice(0, end).replace(trailingPunctuation, "");
 }
 
 function toPosition(_: string, row: string, column?: string): string {
