@@ -104,27 +104,41 @@ fi
 # it, which libghostty-vt doesn't assume unless told. bash 3.2's readline
 # miscounts a wrapped prompt's marks, so its prompts stay unmarked.
 __t3code_mark_prompt() {
-  builtin local ret=$? head i depth=0 ticks=0
+  builtin local ret=$? head i c quote= depth=0 ticks=0
   case "$PS1" in
     *'\\e]133;P;k=i\\a'*) ;;
     # A literal newline may sit inside $(...), where a mark would break it.
     *$'\\n'*) return $ret ;;
     *'\\n'*)
-      # So may the last \\n. The text before it then leaves a $(...) or a backquote
-      # open, and the prompt stays unmarked.
+      # So may the last \\n. The text before it then leaves a $(...), a backquote
+      # or a quote inside one open, and the prompt stays unmarked.
       head="\${PS1%'\\n'*}"
       case "$head" in
         *'$('* | *'\`'*)
           for (( i = 0; i < \${#head}; i++ )); do
-            case "\${head:i:1}" in
+            c="\${head:i:1}"
+            if [[ -n "$quote" ]]; then
+              if [[ "$c" == "$quote" ]]; then
+                quote=
+              elif [[ "$quote" == '"' && "$c" == '\\' ]]; then
+                (( i += 1 ))
+              # A substitution nested in double quotes is too much to follow here.
+              elif [[ "$quote" == '"' && ( "$c" == '\`' || "\${head:i:2}" == '$(' ) ]]; then
+                return $ret
+              fi
+              continue
+            fi
+            case "$c" in
               '\`') (( ticks ^= 1 )) ;;
               '(') if (( depth )) || [[ $i -gt 0 && "\${head:i-1:1}" == '$' ]]; then (( depth += 1 )); fi ;;
               ')') if (( depth )); then (( depth -= 1 )); fi ;;
+              "'" | '"') if (( depth || ticks )); then quote="$c"; fi ;;
+              '\\') if (( depth || ticks )); then (( i += 1 )); fi ;;
             esac
           done
           ;;
       esac
-      if (( depth || ticks )); then return $ret; fi
+      if (( depth || ticks )) || [[ -n "$quote" ]]; then return $ret; fi
       PS1="$head"'\\n\\[\\e]133;P;k=i\\a\\]'"\${PS1##*'\\n'}"'\\[\\e]133;I\\a\\]' ;;
     *) PS1='\\[\\e]133;P;k=i\\a\\]'"$PS1"'\\[\\e]133;I\\a\\]' ;;
   esac

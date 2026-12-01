@@ -122,6 +122,7 @@ describe("terminal shell integration", () => {
       commands: input.commands,
     });
   };
+  const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
   const startupLines = (stdout: string) =>
     stdout.split("\n").filter((line) => /^(FROM|LOGIN|POSIX)=/.test(line));
 
@@ -178,14 +179,27 @@ describe("terminal shell integration", () => {
     () =>
       Effect.gen(function* () {
         const { home, paths } = yield* bashFixture;
-        for (const prompt of ['$(printf "sub\\nst")> ', 'q`printf "sub\\nst"`> ']) {
-          const { stderr } = runBash({ paths, home, login: false, commands: `PS1='${prompt}'\n` });
-          const drawnAt = stderr.indexOf("sub\r\nst> ");
+        // A quoted ) doesn't close the substitution, and a substitution nested in
+        // double quotes leaves the prompt unmarked.
+        for (const [prompt, drawn] of [
+          ['$(printf "sub\\nst")> ', "sub\r\nst> "],
+          ['q`printf "sub\\nst"`> ', "qsub\r\nst> "],
+          ['$(printf ")%s\\n" foo)> ', ")foo\r> "],
+          ["$(printf ')%s\\n' foo)> ", ")foo\r> "],
+          ['$(printf "%s" "$(printf "sub\\nst")")> ', "sub\r\nst> "],
+        ] as const) {
+          const { stderr } = runBash({
+            paths,
+            home,
+            login: false,
+            commands: `PS1=${quote(prompt)}\n`,
+          });
+          const drawnAt = stderr.indexOf(drawn);
           expect.soft(drawnAt, prompt).toBeGreaterThan(0);
           // The host's first prompt can end on the same line, so check only the
           // marks right around the prompt drawn after PS1 changes.
-          const before = stderr.slice(0, drawnAt).replace(/q$/, "");
-          const after = stderr.slice(drawnAt + "sub\r\nst> ".length);
+          const before = stderr.slice(0, drawnAt);
+          const after = stderr.slice(drawnAt + drawn.length);
           expect.soft(before.endsWith(PROMPT_LINE_START), prompt).toBe(false);
           expect.soft(after.startsWith(INPUT_START), prompt).toBe(false);
         }
@@ -194,6 +208,7 @@ describe("terminal shell integration", () => {
         for (const [prompt, last] of [
           ['$(printf "(%s)" main)\\n> ', "> "],
           ["$(printf main)\\n:) ", ":) "],
+          ['$(printf ")%s" main)\\n> ', "> "],
         ] as const) {
           const { stderr } = runBash({ paths, home, login: false, commands: `PS1='${prompt}'\n` });
           expect.soft(stderr, prompt).toContain(`\r\n${PROMPT_LINE_START}${last}${INPUT_START}`);
