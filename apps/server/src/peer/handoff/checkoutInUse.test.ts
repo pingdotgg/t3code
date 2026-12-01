@@ -8,7 +8,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { liveDispatchRunIn } from "./checkoutInUse.ts";
 
-// Liveness is read from /proc; without it every marker counts as alive.
+// Only the start token is read from /proc, which exists on Linux alone.
 const hasProc = HostProcess.Platform.defaultValue() === "linux";
 
 /** The pid of a process that has already exited, so nothing can be running under it. */
@@ -45,7 +45,7 @@ const fixture = Effect.gen(function* () {
 
 const provide = Effect.provide(NodeServices.layer);
 
-it.effect.skipIf(!hasProc)("a wave run whose process is alive holds the checkout", () =>
+it.effect("a wave run whose process is alive holds the checkout", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const f = yield* fixture;
@@ -57,7 +57,7 @@ it.effect.skipIf(!hasProc)("a wave run whose process is alive holds the checkout
   ).pipe(provide),
 );
 
-it.effect.skipIf(!hasProc)("a wave marker whose process exited is stale and holds nothing", () =>
+it.effect("a wave marker whose process exited is stale and holds nothing", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const f = yield* fixture;
@@ -67,7 +67,7 @@ it.effect.skipIf(!hasProc)("a wave marker whose process exited is stale and hold
   ).pipe(provide),
 );
 
-it.effect.skipIf(!hasProc)("a live marker is found after a stale one in the same directory", () =>
+it.effect("a live marker is found after a stale one in the same directory", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const f = yield* fixture;
@@ -98,25 +98,23 @@ it.effect.skipIf(!hasProc)(
     ).pipe(provide),
 );
 
-it.effect.skipIf(!hasProc)(
-  "files that are not wave liveness markers, or are malformed, hold nothing",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const f = yield* fixture;
-        const alive = { pid: process.pid };
-        yield* f.wave("wave-run-1.json", alive);
-        yield* f.wave("session.json", alive);
-        yield* f.wave("wave-run-2.json.alive.bak", alive);
-        yield* f.wave("wave-run-3.json.alive", "{not json");
-        yield* f.wave("wave-run-4.json.alive", { leg: "gate" });
-        yield* f.wave("wave-run-5.json.alive", { pid: 0 });
-        yield* f.wave("wave-run-6.json.alive", { pid: -process.pid });
-        yield* f.wave("wave-run-7.json.alive", { pid: 1.5 });
-        yield* f.wave("wave-run-8.json.alive", { pid: String(process.pid) });
-        expect(yield* f.check()).toBeNull();
-      }),
-    ).pipe(provide),
+it.effect("files that are not wave liveness markers, or are malformed, hold nothing", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      const alive = { pid: process.pid };
+      yield* f.wave("wave-run-1.json", alive);
+      yield* f.wave("session.json", alive);
+      yield* f.wave("wave-run-2.json.alive.bak", alive);
+      yield* f.wave("wave-run-3.json.alive", "{not json");
+      yield* f.wave("wave-run-4.json.alive", { leg: "gate" });
+      yield* f.wave("wave-run-5.json.alive", { pid: 0 });
+      yield* f.wave("wave-run-6.json.alive", { pid: -process.pid });
+      yield* f.wave("wave-run-7.json.alive", { pid: 1.5 });
+      yield* f.wave("wave-run-8.json.alive", { pid: String(process.pid) });
+      expect(yield* f.check()).toBeNull();
+    }),
+  ).pipe(provide),
 );
 
 it.effect("a checkout with no work directory, or one that does not exist, holds nothing", () =>
@@ -131,7 +129,7 @@ it.effect("a checkout with no work directory, or one that does not exist, holds 
   ).pipe(provide),
 );
 
-it.effect.skipIf(!hasProc)("a wave marker in another checkout does not hold this one", () =>
+it.effect("a wave marker in another checkout does not hold this one", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const f = yield* fixture;
@@ -147,7 +145,7 @@ it.effect.skipIf(!hasProc)("a wave marker in another checkout does not hold this
   ).pipe(provide),
 );
 
-it.effect.skipIf(!hasProc)("an open initiative whose orchestrator is alive holds its cwd", () =>
+it.effect("an open initiative whose orchestrator is alive holds its cwd", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const f = yield* fixture;
@@ -163,7 +161,7 @@ it.effect.skipIf(!hasProc)("an open initiative whose orchestrator is alive holds
   ).pipe(provide),
 );
 
-it.effect.skipIf(!hasProc)("an initiative with no closed flag is open", () =>
+it.effect("an initiative with no closed flag is open", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const f = yield* fixture;
@@ -176,7 +174,7 @@ it.effect.skipIf(!hasProc)("an initiative with no closed flag is open", () =>
   ).pipe(provide),
 );
 
-it.effect.skipIf(!hasProc)("an orchestrator in a subdirectory of the checkout holds it", () =>
+it.effect("an orchestrator in a subdirectory of the checkout holds it", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const f = yield* fixture;
@@ -189,21 +187,19 @@ it.effect.skipIf(!hasProc)("an orchestrator in a subdirectory of the checkout ho
   ).pipe(provide),
 );
 
-it.effect.skipIf(!hasProc)(
-  "an orchestrator reached through a symlink holds the real checkout",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const f = yield* fixture;
-        const link = f.path.join(f.root, "repo-link");
-        yield* f.fs.symlink(f.checkout, link);
-        yield* f.initiative("linked", { orchestratorPid: process.pid, orchestratorCwd: link });
-        expect((yield* f.check())?.reason).toContain("linked");
-      }),
-    ).pipe(provide),
+it.effect("an orchestrator reached through a symlink holds the real checkout", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      const link = f.path.join(f.root, "repo-link");
+      yield* f.fs.symlink(f.checkout, link);
+      yield* f.initiative("linked", { orchestratorPid: process.pid, orchestratorCwd: link });
+      expect((yield* f.check())?.reason).toContain("linked");
+    }),
+  ).pipe(provide),
 );
 
-it.effect.skipIf(!hasProc)("an initiative that is closed, dead or elsewhere holds nothing", () =>
+it.effect("an initiative that is closed, dead or elsewhere holds nothing", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const f = yield* fixture;
@@ -243,6 +239,54 @@ it.effect("a missing initiatives directory holds nothing", () =>
         checkout: f.checkout,
         initiativesDir: f.path.join(f.root, "no-such-dir"),
       });
+      expect(found).toBeNull();
+    }),
+  ).pipe(provide),
+);
+
+const withoutProc = (fs: FileSystem.FileSystem): FileSystem.FileSystem => ({
+  ...fs,
+  exists: (target) => (target.startsWith("/proc") ? Effect.succeed(false) : fs.exists(target)),
+});
+
+it.effect("with no /proc, a wave marker whose process exited holds nothing", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* f.wave("wave-run-1.json.alive", { pid: yield* exitedPid });
+      yield* f.wave("wave-run-2.json.alive", { pid: yield* exitedPid, startToken: "1700000000.5" });
+      const found = yield* f
+        .check()
+        .pipe(Effect.provideService(FileSystem.FileSystem, withoutProc(f.fs)));
+      expect(found).toBeNull();
+    }),
+  ).pipe(provide),
+);
+
+it.effect("with no /proc, a wave marker whose process is running still holds the checkout", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* f.wave("wave-run-1.json.alive", { pid: process.pid, startToken: "1700000000.5" });
+      const found = yield* f
+        .check()
+        .pipe(Effect.provideService(FileSystem.FileSystem, withoutProc(f.fs)));
+      expect(found?.reason).toContain(`pid ${process.pid}`);
+    }),
+  ).pipe(provide),
+);
+
+it.effect("with no /proc, an initiative whose orchestrator exited holds nothing", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* f.initiative("gone", {
+        orchestratorPid: yield* exitedPid,
+        orchestratorCwd: f.checkout,
+      });
+      const found = yield* f
+        .check()
+        .pipe(Effect.provideService(FileSystem.FileSystem, withoutProc(f.fs)));
       expect(found).toBeNull();
     }),
   ).pipe(provide),

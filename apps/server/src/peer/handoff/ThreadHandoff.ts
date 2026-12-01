@@ -29,7 +29,6 @@ import * as Stream from "effect/Stream";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as NodeOS from "node:os";
 
 import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
@@ -43,6 +42,7 @@ import {
 } from "../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
+import { dispatchInitiativesRoot } from "../../pluginCards/dispatch/liveRegistry.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../../serverActivation.ts";
@@ -52,11 +52,6 @@ import { liveDispatchRunIn } from "./checkoutInUse.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 
 type HandoffState = OrchestrationV2ThreadHandoff["state"];
-
-/** Where dispatch keeps its open initiatives; tests point it at a temp directory. */
-export const InitiativesDir = Context.Reference<string>("t3/peer/handoff/InitiativesDir", {
-  defaultValue: () => `${NodeOS.homedir()}/.claude/initiatives`,
-});
 
 const holdsCheckout = (run: { readonly status: string }) =>
   run.status === "running" ||
@@ -144,7 +139,7 @@ const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const initiativesDir = yield* InitiativesDir;
+  const initiativesDir = yield* dispatchInitiativesRoot;
   const random = yield* SecureRandom.SecureRandom;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),

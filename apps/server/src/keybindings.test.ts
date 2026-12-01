@@ -315,7 +315,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
 
       yield* keybindings.syncDefaultKeybindingsOnStartup;
       const expected = [
-        { key: "mod+alt+d", command: "board.open", when: "!terminalFocus" } as const,
+        { key: "mod+alt+g", command: "board.open", when: "!terminalFocus" } as const,
       ];
       assert.deepStrictEqual(yield* boardRules, expected);
 
@@ -340,11 +340,11 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     }).pipe(Effect.provide(layerKeybindings())),
   );
 
-  it.effect("does not take mod+alt+d from a rule the user already bound there", () =>
+  it.effect("does not take mod+alt+g from a rule the user already bound there", () =>
     Effect.gen(function* () {
       const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
       const keybindings = yield* Keybindings.Keybindings;
-      const custom = { key: "mod+alt+d", command: "chat.new", when: "!terminalFocus" } as const;
+      const custom = { key: "mod+alt+g", command: "chat.new", when: "!terminalFocus" } as const;
       yield* writeKeybindingsConfig(keybindingsConfigPath, [custom]);
 
       yield* keybindings.syncDefaultKeybindingsOnStartup;

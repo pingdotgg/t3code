@@ -147,14 +147,14 @@ describe("KeybindingsSettings.logic", () => {
     ]);
   });
 
-  it("lists Board: Open as a default row bound to mod+alt+d", () => {
+  it("lists Board: Open as a default row bound to mod+alt+g", () => {
     const row = buildKeybindingRows(
       mergeWithDefaultKeybindings(compileResolvedKeybindingsConfig([])),
       "Linux x86_64",
     ).find((candidate) => candidate.command === "board.open");
     expect(commandLabel("board.open")).toBe("Board: Open");
     expect(row).toMatchObject({
-      key: "mod+alt+d",
+      key: "mod+alt+g",
       when: "!terminalFocus",
       source: "Default",
       isUnassigned: false,

@@ -1,20 +1,28 @@
 import type { ProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
-import type { SidebarProjectGroupingMode } from "@t3tools/contracts";
+import {
+  DEFAULT_SIDEBAR_PROJECT_GROUPING_MODE,
+  type SidebarProjectGroupingMode,
+} from "@t3tools/contracts";
 
 import type { Preferences } from "../persistence/mobile-preferences";
 
 export const DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS: ProjectGroupingSettings = {
-  sidebarProjectGroupingMode: "repository",
+  sidebarProjectGroupingMode: DEFAULT_SIDEBAR_PROJECT_GROUPING_MODE,
   sidebarProjectGroupingOverrides: {},
 };
+
+function legacyProjectGroupingMode(preferences: Preferences): SidebarProjectGroupingMode {
+  if (preferences.projectGroupingEnabled === undefined)
+    return DEFAULT_SIDEBAR_PROJECT_GROUPING_MODE;
+  return preferences.projectGroupingEnabled ? "repository" : "separate";
+}
 
 export function resolveMobileProjectGroupingSettings(
   preferences: Preferences,
 ): ProjectGroupingSettings {
   return {
     sidebarProjectGroupingMode:
-      preferences.projectGroupingMode ??
-      (preferences.projectGroupingEnabled === false ? "separate" : "repository"),
+      preferences.projectGroupingMode ?? legacyProjectGroupingMode(preferences),
     sidebarProjectGroupingOverrides: {},
   };
 }

@@ -4,6 +4,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { isProcessAlive } from "../../serverRuntimeState.ts";
+
 const PROC_ROOT = "/proc";
 const WAVE_ALIVE_FILE = /^wave-run-.+\.json\.alive$/;
 
@@ -40,18 +42,17 @@ export const liveDispatchRunIn = Effect.fn("ThreadHandoff.liveDispatchRunIn")(fu
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
 
-  // A reused pid would otherwise keep a long-dead run alive; the start time tells them apart.
-  // Without /proc (macOS) nothing can be checked, so a marker counts as alive, as the
-  // initiative board treats it.
+  // The pid answers everywhere; the start time only exists in /proc, so it tells a reused pid
+  // from the run that wrote the marker on Linux alone. dp never deletes a finished run's
+  // marker, so a marker that merely exists proves nothing.
   const isPidLive = Effect.fnUntraced(function* (pid: number, startToken?: string) {
-    if (!Number.isInteger(pid) || pid <= 0) return false;
+    if (!isProcessAlive(pid)) return false;
+    if (startToken === undefined) return true;
     const procPresent = yield* fs.exists(PROC_ROOT).pipe(Effect.orElseSucceed(() => false));
     if (!procPresent) return true;
-    const procDir = path.join(PROC_ROOT, String(pid));
-    const exists = yield* fs.exists(procDir).pipe(Effect.orElseSucceed(() => true));
-    if (!exists) return false;
-    if (startToken === undefined) return true;
-    const stat = yield* fs.readFileString(path.join(procDir, "stat")).pipe(Effect.option);
+    const stat = yield* fs
+      .readFileString(path.join(PROC_ROOT, String(pid), "stat"))
+      .pipe(Effect.option);
     const actual = Option.flatMap(stat, (text) => Option.fromNullishOr(startTimeOf(text)));
     return Option.isNone(actual) || actual.value === startToken;
   });
