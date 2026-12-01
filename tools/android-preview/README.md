@@ -18,5 +18,5 @@ fleet phone install s25-nils   ~/Downloads/t3-apk/t3-preview-<sha>.apk
 - The APK is signed with Expo's prebuild debug keystore, the same key as the installed app. The script refuses an APK with a different signer, because installing it would force an uninstall and wipe the app's data.
 - `fleet phone install` waits while the app is open on a personal phone, or the phone is away, and installs it later.
 - A ref that lacks commits of the current `main` is refused (exit 3): a queued build of an older sha would undo fixes on the phones (#254). Merge `main` into the branch first; `T3_APK_ALLOW_BEHIND_MAIN=1` overrides.
-- Gradle gets a 6 GB heap where at least 10 GB of RAM are free, else 2.5 GB (R8 ran out of 2.5 GB on debian-nils, #188); `T3_APK_GRADLE_HEAP=4096m` overrides. debian-nils builds again.
+- Gradle gets a 6 GB heap where at least 10 GB of RAM are free, else 4 GB: R8 runs out of 2.5 GB (#188, #260). `T3_APK_GRADLE_HEAP=3072m` overrides.
 - Node 24 and JDK 17 come from the fleet toolbox (`~/fleet/tools/node24` or `node`, `~/fleet/tools/jdk17`); override with `T3_APK_NODE_BIN` and `T3_APK_JAVA_HOME`. Fleet jobs run as the user `fleet`, which has no git login: pass `--secret GH_TOKEN` so the clone and fetch work.
