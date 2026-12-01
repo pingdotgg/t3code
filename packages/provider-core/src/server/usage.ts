@@ -89,6 +89,8 @@ export interface ProviderUsageInstance<Config> {
 
 export interface ProviderUsageScan {
   readonly dir: string;
+  /** Allowed provider instances that own usage records returned from this source. */
+  readonly instanceIds?: ReadonlyArray<ProviderInstanceId>;
   readonly volumeId?: string;
   readonly hostId?: string;
   readonly status?: UsageSource["status"];

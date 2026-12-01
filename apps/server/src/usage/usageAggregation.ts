@@ -73,7 +73,6 @@ export interface AggregateOptions {
   readonly modelAliases?: ReadonlyMap<string, string>;
   readonly rateModel?: (provider: UsageRecord["provider"], model: string) => string | undefined;
   readonly modelFilter?: UsageModelFilter;
-  readonly sessions?: UsageSessions;
   readonly resolution?: UsageResolution;
   readonly sinceTimeMs?: number;
   readonly untilTimeMs?: number;
@@ -274,19 +273,29 @@ export class UsageAggregator {
     }
   }
 
-  add(input: UsageRecord, sourcePath?: string, transcriptPath?: string): boolean {
+  add(
+    input: UsageRecord,
+    sourcePath?: string,
+    scope?: { readonly sessions: ReadonlyArray<UsageSessions>; readonly transcriptPath: string },
+  ): boolean {
     if (!keepsUsageRecord(this.#options.modelFilter, input)) return false;
-    const sessions = this.#options.sessions;
-    if (sessions !== undefined) {
-      const sessionWindows =
-        sessions.get(input.sessionId) ??
-        (transcriptPath === undefined ? undefined : sessions.get(transcriptPath));
-      const inWindow = sessionWindows?.some(
-        (window) =>
-          window.startMs <= input.timestampMs &&
-          (window.endMs === null || input.timestampMs < window.endMs),
-      );
-      if (inWindow !== true) return false;
+    if (scope !== undefined) {
+      const inWindow = (sessions: UsageSessions, sessionId: string) =>
+        sessions
+          .get(sessionId)
+          ?.some(
+            (window) =>
+              window.startMs <= input.timestampMs &&
+              (window.endMs === null || input.timestampMs < window.endMs),
+          );
+      if (
+        !scope.sessions.some(
+          (sessions) =>
+            inWindow(sessions, input.sessionId) || inWindow(sessions, scope.transcriptPath),
+        )
+      ) {
+        return false;
+      }
     }
     const record = this.#mapModel(input);
     if (record.dedupeKey !== null) {

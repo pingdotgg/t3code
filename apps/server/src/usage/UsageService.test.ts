@@ -1,6 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - the suite seeds and grows real
 // transcript trees on disk, outside the service's Effect FileSystem.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -321,18 +320,6 @@ const NARROW_WINDOW: UsageSummaryInput = {
   sinceDay: UsageDay.make("2026-09-01"),
   untilDay: UsageDay.make("2026-09-02"),
 };
-
-// Each waiting gate holds a libuv thread; allow at most three.
-const makeGate = (path: string, lastWriteSeconds?: number) =>
-  Effect.promise(async () => {
-    NodeChildProcess.execFileSync("mkfifo", [path]);
-    if (lastWriteSeconds !== undefined) {
-      await NodeFSP.utimes(path, lastWriteSeconds, lastWriteSeconds);
-    }
-  });
-
-const openGate = (path: string) =>
-  Effect.promise(async () => (await NodeFSP.open(path, "w")).close());
 
 const replaceFile = (path: string, content: string) =>
   Effect.promise(async () => {
@@ -660,8 +647,20 @@ describe("UsageService", () => {
     Effect.gen(function* () {
       const { home, settings } = yield* setup;
       const codexHome = NodePath.join(home, "codex");
+      const codexAlias = NodePath.join(home, "codex-home-alias");
       const sessions = NodePath.join(codexHome, "sessions");
       const archivedSessions = NodePath.join(codexHome, "archived_sessions");
+      const codexInstanceId = ProviderInstanceId.make("codex");
+      const aliasedSettings = {
+        ...settings,
+        providerInstances: {
+          ...settings.providerInstances,
+          [codexInstanceId]: {
+            ...settings.providerInstances[codexInstanceId],
+            config: { homePath: codexAlias },
+          },
+        },
+      };
       const rollout = (id: string, outputTokens: number) =>
         [
           { type: "session_meta", payload: { id } },
@@ -681,6 +680,7 @@ describe("UsageService", () => {
       yield* Effect.promise(async () => {
         await NodeFSP.mkdir(sessions, { recursive: true });
         await NodeFSP.mkdir(archivedSessions, { recursive: true });
+        await NodeFSP.symlink(codexHome, codexAlias, "junction");
         await NodeFSP.writeFile(
           NodePath.join(sessions, "rollout-019fbbc1-b12c-7360-a685-28c181f0025f.jsonl"),
           movedRollout,
@@ -695,7 +695,13 @@ describe("UsageService", () => {
         );
       });
       const service = yield* UsageService.make.pipe(
-        Effect.provide(layerService({ prefix: "usage-codex-archived-rollouts", home, settings })),
+        Effect.provide(
+          layerService({
+            prefix: "usage-codex-archived-rollouts",
+            home,
+            settings: aliasedSettings,
+          }),
+        ),
       );
       const summary = yield* service.readSummary(WINDOW);
       assert.strictEqual(totalOutputTokens(summary), 36);
@@ -711,7 +717,54 @@ describe("UsageService", () => {
           .filter((bucket) => bucket.provider === "codex")
           .every((bucket) => bucket.sourcePath === resolvedSessions),
       );
+      yield* Effect.promise(() => NodeFSP.rm(codexAlias));
+      const afterAliasRemoval = yield* service.readSummary(WINDOW);
+      assert.strictEqual(totalOutputTokens(afterAliasRemoval), 36);
+      assert.deepStrictEqual(
+        afterAliasRemoval.sources
+          .filter((source) => source.fingerprint.provider === "codex")
+          .map((source) => source.fingerprint.resolvedHomePath),
+        [resolvedSessions],
+      );
+      assert.ok(
+        afterAliasRemoval.buckets
+          .filter((bucket) => bucket.provider === "codex")
+          .every((bucket) => bucket.sourcePath === resolvedSessions),
+      );
     }),
+  );
+
+  it.effect.each(["missing", "ok", "partial"] as const)(
+    "reports %s for a Codex archive when the active sessions directory is absent",
+    (status) =>
+      Effect.gen(function* () {
+        const { home, settings } = yield* setup;
+        const archive = NodePath.join(home, "codex", "archived_sessions");
+        if (status !== "missing") {
+          yield* Effect.promise(() => NodeFSP.mkdir(archive, { recursive: true }));
+        }
+        if (status === "partial") {
+          const canonical = yield* Effect.promise(() => NodeFSP.realpath(archive));
+          const { readdir: original } = yield* Effect.promise(() =>
+            vi.importActual<typeof import("node:fs/promises")>("node:fs/promises"),
+          );
+          const readdir = vi.mocked(NodeFSP.readdir);
+          readdir.mockImplementation(async (...args) => {
+            if (args[0] === canonical) {
+              throw Object.assign(new Error("cannot read the archive"), { code: "EACCES" });
+            }
+            return original(...args);
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(() => readdir.mockImplementation(original)));
+        }
+        const service = yield* UsageService.make.pipe(
+          Effect.provide(layerService({ prefix: "usage-codex-archive-status", home, settings })),
+        );
+        const summary = yield* service.readSummary(WINDOW);
+        const codex = summary.sources.find((source) => source.fingerprint.provider === "codex");
+        assert.strictEqual(codex?.status, status);
+        if (status === "partial") assert.match(codex?.message ?? "", /could not be read/);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("counts compressed Codex rollouts across refresh, rewrites, and cache restarts", () =>
@@ -3414,6 +3467,7 @@ describe("UsageService", () => {
       );
       const claudeThread = (nativeId: string | null, appThreadId: string) => ({
         appThreadId: ThreadId.make(appThreadId),
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
         nativeThreadRef:
           nativeId === null
             ? null
@@ -3498,7 +3552,10 @@ describe("UsageService", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("counts Pi usage scoped by a transcript path through a symlinked root", () =>
+  it.effect.each([
+    { label: "a symlinked root", symlinkFile: false },
+    { label: "a symlinked root and file", symlinkFile: true },
+  ])("counts Pi usage scoped by a transcript path through $label", ({ symlinkFile }) =>
     Effect.gen(function* () {
       const { home, settings } = yield* setup;
       const sessionsDir = NodePath.join(home, "pi", "sessions");
@@ -3514,6 +3571,7 @@ describe("UsageService", () => {
           providerThreads: [
             {
               id: providerThreadId,
+              providerInstanceId: ProviderInstanceId.make("pi"),
               appThreadId: threadId,
               nativeThreadRef: {
                 driver: ProviderDriverKind.make("pi"),
@@ -3530,8 +3588,11 @@ describe("UsageService", () => {
       yield* Effect.promise(async () => {
         await NodeFSP.mkdir(sessionsDir, { recursive: true });
         await NodeFSP.symlink(sessionsDir, aliasDir, "junction");
+        const storedTranscriptPath = symlinkFile
+          ? NodePath.join(home, "pi-session.jsonl")
+          : transcriptPath;
         await NodeFSP.writeFile(
-          transcriptPath,
+          storedTranscriptPath,
           [
             { type: "session", id: "pi-display-session-uuid" },
             {
@@ -3541,6 +3602,23 @@ describe("UsageService", () => {
               provider: "openai",
               model: "orbit-1",
               usage: { input: 10, output: 7, cost: { total: 1 } },
+            },
+          ]
+            .map((line) => encodeUnknownJsonString(line))
+            .join("\n") + "\n",
+        );
+        if (symlinkFile) await NodeFSP.symlink(storedTranscriptPath, transcriptPath, "file");
+        await NodeFSP.writeFile(
+          NodePath.join(sessionsDir, "unrelated-session.jsonl"),
+          [
+            { type: "session", id: "unrelated-pi-session" },
+            {
+              type: "usage",
+              id: "unrelated-usage-entry",
+              timestamp: "2026-08-01T10:00:00Z",
+              provider: "openai",
+              model: "orbit-1",
+              usage: { input: 10, output: 13, cost: { total: 1 } },
             },
           ]
             .map((line) => encodeUnknownJsonString(line))
@@ -3608,8 +3686,20 @@ describe("UsageService", () => {
             activeThreadIds: [],
             unreadThreads: 0,
           });
+          const canonicalHome = yield* Effect.promise(() => NodeFSP.realpath(home));
           assert.isFalse(
-            readdir.mock.calls.some(([path]) => typeof path === "string" && path.startsWith(home)),
+            readdir.mock.calls.some(
+              ([path]) =>
+                typeof path === "string" &&
+                [home, canonicalHome].some((root) => {
+                  const relative = NodePath.relative(root, path);
+                  return (
+                    relative !== ".." &&
+                    !relative.startsWith(`..${NodePath.sep}`) &&
+                    !NodePath.isAbsolute(relative)
+                  );
+                }),
+            ),
           );
         }).pipe(
           Effect.scoped,
@@ -3643,7 +3733,13 @@ describe("UsageService", () => {
         Effect.succeed({
           thread: { createdAt: start },
           runs,
-          providerThreads: [{ appThreadId: threadId, nativeThreadRef: { nativeId: "session-1" } }],
+          providerThreads: [
+            {
+              appThreadId: threadId,
+              providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+              nativeThreadRef: { nativeId: "session-1" },
+            },
+          ],
           subagents: [],
           attempts: [],
         })) as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"];
@@ -3697,53 +3793,71 @@ describe("UsageService", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("does not join a thread scan after counted-run activity changes", () =>
+  it.effect.each([
+    { label: "at the root's completion time", completedAt: "2026-08-01T11:00:00Z" },
+    { label: "after the root's completion time", completedAt: "2026-08-01T11:00:01Z" },
+  ])("starts a new thread scan when a child completes $label", ({ completedAt }) =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;
       const threadId = ThreadId.make("usage-activity-scan-race");
+      const childThreadId = ThreadId.make("usage-activity-scan-race-child");
+      const childProviderThreadId = ProviderThreadId.make("usage-activity-scan-race-child-session");
+      const taskId = NodeId.make("usage-activity-scan-race-task");
+      const providerInstanceId = ProviderInstanceId.make("claudeAgent");
       const startedAt = DateTime.makeUnsafe("2026-08-01T09:00:00Z");
-      const run = {
+      yield* TestClock.setTime(Date.parse("2026-08-01T11:01:00Z"));
+      const rootRun = {
         id: RunId.make("usage-activity-scan-race-run"),
-        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        providerInstanceId,
+        providerThreadId: null,
         startedAt,
+        completedAt: DateTime.makeUnsafe("2026-08-01T11:00:00Z"),
+      };
+      const childRun = {
+        id: RunId.make("usage-activity-scan-race-child-run"),
+        ordinal: 1,
+        providerInstanceId,
+        providerThreadId: childProviderThreadId,
+        delegatedTaskId: taskId,
+        startedAt: DateTime.makeUnsafe("2026-08-01T09:01:00Z"),
         completedAt: null as DateTime.Utc | null,
       };
-      const runs = [run];
-      const getThreadRecords = (() =>
-        Effect.succeed({
-          thread: { createdAt: startedAt },
-          runs,
-          providerThreads: [{ appThreadId: threadId, nativeThreadRef: { nativeId: "session-1" } }],
-          subagents: [],
-          attempts: [],
-          contextTransfers: [],
-        })) as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"];
       const firstReadCaptured = Promise.withResolvers<void>();
       const releaseFirstRead = Promise.withResolvers<void>();
       const sameRevisionResolved = yield* Deferred.make<void>();
-      const changedRevisionResolved = yield* Deferred.make<void>();
+      let childReads = 0;
+      const getThreadRecords = ((id: ThreadId, fields: ReadonlyArray<string>) =>
+        Effect.gen(function* () {
+          if (!fields.includes("runs")) return { messages: [] };
+          const common = { thread: { createdAt: startedAt }, attempts: [] };
+          if (id === threadId) {
+            return {
+              ...common,
+              runs: [rootRun],
+              providerThreads: [],
+              subagents: [{ id: taskId, origin: "app_owned", runId: rootRun.id, childThreadId }],
+            };
+          }
+          const runs = [{ ...childRun }];
+          if (++childReads === 2) yield* Deferred.succeed(sameRevisionResolved, undefined);
+          return {
+            ...common,
+            runs,
+            providerThreads: [
+              {
+                id: childProviderThreadId,
+                providerInstanceId,
+                nativeThreadRef: { nativeId: "session-1" },
+              },
+            ],
+            subagents: [],
+          };
+        })) as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"];
       yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
 
       yield* Effect.gen(function* () {
-        const settingsService = yield* ServerSettings.ServerSettingsService;
-        let settingsReads = 0;
-        const service = yield* UsageService.make.pipe(
-          Effect.provideService(ServerSettings.ServerSettingsService, {
-            ...settingsService,
-            getSettings: Effect.suspend(() => {
-              settingsReads += 1;
-              const signal =
-                settingsReads === 2
-                  ? sameRevisionResolved
-                  : settingsReads === 3
-                    ? changedRevisionResolved
-                    : undefined;
-              return (
-                signal === undefined ? Effect.void : Deferred.succeed(signal, undefined)
-              ).pipe(Effect.andThen(settingsService.getSettings));
-            }),
-          }),
-        );
+        const service = yield* UsageService.make;
+        const canonicalTranscript = yield* Effect.promise(() => NodeFSP.realpath(transcript));
         const originalOpen = yield* Effect.promise(
           async () =>
             (await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")).open,
@@ -3752,7 +3866,7 @@ describe("UsageService", () => {
         let transcriptOpens = 0;
         open.mockImplementation(async (...args) => {
           const handle = await originalOpen(...args);
-          if (args[0] !== transcript || ++transcriptOpens !== 1) return handle;
+          if (args[0] !== canonicalTranscript || ++transcriptOpens !== 1) return handle;
           const read = handle.read.bind(handle);
           Object.defineProperty(handle, "read", {
             value: async (...readArgs: Parameters<typeof handle.read>) => {
@@ -3764,7 +3878,12 @@ describe("UsageService", () => {
           });
           return handle;
         });
-        yield* Effect.addFinalizer(() => Effect.sync(() => open.mockImplementation(originalOpen)));
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            releaseFirstRead.resolve();
+            open.mockImplementation(originalOpen);
+          }),
+        );
 
         const input = { ...WINDOW, threadId };
         const first = yield* service.readSummary(input).pipe(Effect.forkChild);
@@ -3772,14 +3891,13 @@ describe("UsageService", () => {
         const sameRevision = yield* service.readSummary(input).pipe(Effect.forkChild);
         yield* Deferred.await(sameRevisionResolved);
 
-        run.completedAt = DateTime.makeUnsafe("2026-08-01T11:00:00Z");
+        childRun.completedAt = DateTime.makeUnsafe(completedAt);
         yield* replaceFile(transcript, claudeLine(1, 12));
-        const changedRevision = yield* service.readSummary(input).pipe(Effect.forkChild);
-        yield* Deferred.await(changedRevisionResolved);
+        const changedSummary = yield* service.readSummary(input);
         releaseFirstRead.resolve();
 
-        const [firstSummary, sameSummary, changedSummary] = yield* Effect.all(
-          [Fiber.join(first), Fiber.join(sameRevision), Fiber.join(changedRevision)],
+        const [firstSummary, sameSummary] = yield* Effect.all(
+          [Fiber.join(first), Fiber.join(sameRevision)],
           { concurrency: "unbounded" },
         );
         assert.strictEqual(totalOutputTokens(firstSummary), 5);
@@ -3801,156 +3919,180 @@ describe("UsageService", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("includes delegated usage only during the delegated run's window", () =>
-    Effect.gen(function* () {
-      const { transcript, settings, home } = yield* setup;
-      const rootThreadId = ThreadId.make("usage-root");
-      const childThreadId = ThreadId.make("usage-child");
-      const delegatedTaskId = NodeId.make("usage-task");
-      const rootProviderThreadId = ProviderThreadId.make("usage-root-provider");
-      const childProviderThreadId = ProviderThreadId.make("usage-child-provider");
-      const rootRunId = RunId.make("usage-root-run");
-      const delegatedRunId = RunId.make("usage-delegated-run");
-      const manualRunId = RunId.make("usage-manual-run");
-      const time = (value: string) => DateTime.makeUnsafe(value);
-      const providerThread = (id: ProviderThreadId, nativeId: string) => ({
-        id,
-        nativeThreadRef: {
-          driver: ProviderDriverKind.make("claudeAgent"),
-          nativeId,
-          strength: "strong" as const,
-        },
-      });
-      const run = (
-        id: RunId,
-        threadId: ThreadId,
-        providerThreadId: ProviderThreadId,
-        startedAt: string,
-        userMessageId: string,
-        providerInstanceId: ProviderInstanceId,
-        delegatedTaskId?: NodeId,
-      ) => ({
-        id,
-        threadId,
-        providerThreadId,
-        providerInstanceId,
-        userMessageId: MessageId.make(userMessageId),
-        requestedAt: time(startedAt),
-        startedAt: time(startedAt),
-        completedAt: null,
-        ...(delegatedTaskId === undefined ? {} : { delegatedTaskId }),
-      });
-      const rootRun = run(
-        rootRunId,
-        rootThreadId,
-        rootProviderThreadId,
-        "2026-08-01T10:00:00Z",
-        "usage-root-message",
-        ProviderInstanceId.make("claudeAgent"),
-      );
-      const delegatedRun = run(
-        delegatedRunId,
-        childThreadId,
-        childProviderThreadId,
-        "2026-08-01T10:01:00Z",
-        "usage-delegated-message",
-        ProviderInstanceId.make("claude-work"),
-        delegatedTaskId,
-      );
-      const manualRun = run(
-        manualRunId,
-        childThreadId,
-        childProviderThreadId,
-        "2026-08-01T10:02:00Z",
-        "usage-manual-message",
-        ProviderInstanceId.make("claude-work"),
-      );
-      const records = new Map<ThreadId, unknown>([
-        [
-          rootThreadId,
-          {
-            thread: { createdAt: time("2026-08-01T09:00:00Z") },
-            runs: [rootRun],
-            providerThreads: [providerThread(rootProviderThreadId, "root-session")],
-            subagents: [
-              {
-                id: delegatedTaskId,
-                runId: rootRunId,
-                origin: "app_owned",
-                childThreadId,
-                remoteChild: undefined,
-              },
-            ],
-            attempts: [],
-            contextTransfers: [],
-          },
-        ],
-        [
-          childThreadId,
-          {
-            thread: { createdAt: time("2026-08-01T09:00:00Z") },
-            runs: [delegatedRun, manualRun],
-            providerThreads: [providerThread(childProviderThreadId, "child-session")],
-            subagents: [],
-            attempts: [],
-            contextTransfers: [],
-          },
-        ],
-      ]);
-      const scopedSettings = {
-        ...settings,
-        providerInstances: {
-          ...settings.providerInstances,
-          [ProviderInstanceId.make("claudeAgent")]: {
-            ...settings.providerInstances[ProviderInstanceId.make("claudeAgent")],
-            usageAccess: "allowed" as const,
-          },
-          [ProviderInstanceId.make("claude-work")]: {
+  it.effect.each([
+    { access: "allowed", expectedTokens: 8, unreadThreads: 0 },
+    { access: "denied", expectedTokens: 3, unreadThreads: 1 },
+  ] as const)(
+    "scopes delegated usage by time and source with child access $access",
+    ({ access, expectedTokens, unreadThreads }) =>
+      Effect.gen(function* () {
+        const { transcript, settings, home } = yield* setup;
+        const rootThreadId = ThreadId.make("usage-root");
+        const childThreadId = ThreadId.make("usage-child");
+        const delegatedTaskId = NodeId.make("usage-task");
+        const rootProviderThreadId = ProviderThreadId.make("usage-root-provider");
+        const childProviderThreadId = ProviderThreadId.make("usage-child-provider");
+        const rootRunId = RunId.make("usage-root-run");
+        const delegatedRunId = RunId.make("usage-delegated-run");
+        const manualRunId = RunId.make("usage-manual-run");
+        const parentInstanceId = ProviderInstanceId.make("claudeAgent");
+        const childInstanceId = ProviderInstanceId.make("claude-work");
+        const otherHome = NodePath.join(home, "other-claude");
+        const time = (value: string) => DateTime.makeUnsafe(value);
+        const providerThread = (
+          id: ProviderThreadId,
+          providerInstanceId: ProviderInstanceId,
+          nativeId: string,
+        ) => ({
+          id,
+          providerInstanceId,
+          nativeThreadRef: {
             driver: ProviderDriverKind.make("claudeAgent"),
-            usageAccess: "denied" as const,
+            nativeId,
+            strength: "strong" as const,
           },
-        },
-      };
-      const getThreadRecords = ((threadId: ThreadId) => {
-        const threadRecords = records.get(threadId);
-        return threadRecords === undefined
-          ? Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId }))
-          : Effect.succeed(threadRecords as never);
-      }) as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"];
-      const atTime = (line: string, timestamp: string) =>
-        line.replace("2026-08-01T10:00:00Z", timestamp);
-      yield* Effect.promise(() =>
-        NodeFSP.writeFile(
-          transcript,
-          atTime(claudeLine(1, 3, "claude-fable-5", "root-session"), "2026-08-01T10:00:30Z") +
-            atTime(claudeLine(2, 5, "claude-fable-5", "child-session"), "2026-08-01T10:01:30Z") +
-            atTime(claudeLine(3, 7, "claude-fable-5", "child-session"), "2026-08-01T10:02:00Z"),
-        ),
-      );
-
-      yield* Effect.gen(function* () {
-        const service = yield* UsageService.make;
-        const summary = yield* service.readSummary({ ...WINDOW, threadId: rootThreadId });
-        const outputTokens = summary.buckets.reduce(
-          (total, bucket) => total + bucket.totals.outputTokens,
-          0,
+        });
+        const run = (
+          id: RunId,
+          threadId: ThreadId,
+          providerThreadId: ProviderThreadId,
+          startedAt: string,
+          userMessageId: string,
+          providerInstanceId: ProviderInstanceId,
+          delegatedTaskId?: NodeId,
+        ) => ({
+          id,
+          threadId,
+          providerThreadId,
+          providerInstanceId,
+          userMessageId: MessageId.make(userMessageId),
+          requestedAt: time(startedAt),
+          startedAt: time(startedAt),
+          completedAt: null,
+          ...(delegatedTaskId === undefined ? {} : { delegatedTaskId }),
+        });
+        const rootRun = run(
+          rootRunId,
+          rootThreadId,
+          rootProviderThreadId,
+          "2026-08-01T10:00:00Z",
+          "usage-root-message",
+          parentInstanceId,
         );
-        assert.strictEqual(outputTokens, 8);
-        assert.strictEqual(summary.threadScope?.threads, 2);
-        assert.deepStrictEqual(summary.threadScope?.activeThreadIds, [childThreadId]);
-        assert.strictEqual(summary.threadScope?.unreadThreads, 1);
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          layerService({
-            prefix: "usage-service-delegated-scope-test",
-            home,
-            settings: scopedSettings,
-            projectionStore: { getThreadRecords, listMessagesSentBy: () => Effect.succeed([]) },
-          }),
-        ),
-      );
-    }).pipe(Effect.scoped),
+        const delegatedRun = run(
+          delegatedRunId,
+          childThreadId,
+          childProviderThreadId,
+          "2026-08-01T10:01:00Z",
+          "usage-delegated-message",
+          childInstanceId,
+          delegatedTaskId,
+        );
+        const manualRun = run(
+          manualRunId,
+          childThreadId,
+          childProviderThreadId,
+          "2026-08-01T10:02:00Z",
+          "usage-manual-message",
+          childInstanceId,
+        );
+        const records = new Map<ThreadId, unknown>([
+          [
+            rootThreadId,
+            {
+              thread: { createdAt: time("2026-08-01T09:00:00Z") },
+              runs: [rootRun],
+              providerThreads: [
+                providerThread(rootProviderThreadId, parentInstanceId, "root-session"),
+              ],
+              subagents: [
+                {
+                  id: delegatedTaskId,
+                  runId: rootRunId,
+                  origin: "app_owned",
+                  childThreadId,
+                  remoteChild: undefined,
+                },
+              ],
+              attempts: [],
+              contextTransfers: [],
+            },
+          ],
+          [
+            childThreadId,
+            {
+              thread: { createdAt: time("2026-08-01T09:00:00Z") },
+              runs: [delegatedRun, manualRun],
+              providerThreads: [
+                providerThread(childProviderThreadId, childInstanceId, "child-session"),
+              ],
+              subagents: [],
+              attempts: [],
+              contextTransfers: [],
+              messages: [],
+            },
+          ],
+        ]);
+        const scopedSettings = {
+          ...settings,
+          providerInstances: {
+            ...settings.providerInstances,
+            [childInstanceId]: {
+              ...settings.providerInstances[parentInstanceId],
+              usageAccess: access,
+            },
+            [ProviderInstanceId.make("claude-other")]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              config: { homePath: otherHome },
+            },
+          },
+        };
+        const getThreadRecords = ((threadId: ThreadId) => {
+          const threadRecords = records.get(threadId);
+          return threadRecords === undefined
+            ? Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId }))
+            : Effect.succeed(threadRecords as never);
+        }) as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"];
+        const atTime = (line: string, timestamp: string) =>
+          line.replace("2026-08-01T10:00:00Z", timestamp);
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(
+            transcript,
+            atTime(claudeLine(1, 3, "claude-fable-5", "root-session"), "2026-08-01T10:00:30Z") +
+              atTime(claudeLine(2, 5, "claude-fable-5", "child-session"), "2026-08-01T10:01:30Z") +
+              atTime(claudeLine(3, 7, "claude-fable-5", "child-session"), "2026-08-01T10:02:00Z"),
+          );
+          const otherDir = NodePath.join(otherHome, "projects", "proj");
+          await NodeFSP.mkdir(otherDir, { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(otherDir, "collision.jsonl"),
+            claudeLine(4, 11, "claude-fable-5", "root-session"),
+          );
+        });
+
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const summary = yield* service.readSummary({ ...WINDOW, threadId: rootThreadId });
+          const outputTokens = summary.buckets.reduce(
+            (total, bucket) => total + bucket.totals.outputTokens,
+            0,
+          );
+          assert.strictEqual(outputTokens, expectedTokens);
+          assert.strictEqual(summary.threadScope?.threads, 2);
+          assert.deepStrictEqual(summary.threadScope?.activeThreadIds, [childThreadId]);
+          assert.strictEqual(summary.threadScope?.unreadThreads, unreadThreads);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-delegated-scope-test",
+              home,
+              settings: scopedSettings,
+              projectionStore: { getThreadRecords, listMessagesSentBy: () => Effect.succeed([]) },
+            }),
+          ),
+        );
+      }).pipe(Effect.scoped),
   );
 
   it.effect("reprices unchanged transcripts when custom prices are added, edited, or removed", () =>
@@ -4864,34 +5006,42 @@ describe("UsageService", () => {
     }),
   );
 
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "keeps a newer cached read when a slower scan of another window finishes later",
-    () =>
-      Effect.gen(function* () {
-        const { transcript, settings, home } = yield* setup;
-        const dir = NodePath.dirname(transcript);
-        const probe = NodePath.join(dir, "probe.jsonl");
-        const hold = NodePath.join(dir, "hold.jsonl");
-        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
-        yield* makeGate(probe, BEFORE_NARROW_WINDOW);
-        yield* makeGate(hold, BEFORE_NARROW_WINDOW);
-        yield* Effect.gen(function* () {
-          const service = yield* UsageService.make;
-          const wide = yield* service.readSummary(WINDOW).pipe(Effect.forkChild);
-          yield* openGate(probe);
-          yield* replaceFile(transcript, claudeLine(1, 5) + claudeLine(2, 7));
-          yield* service.readSummary(NARROW_WINDOW);
-          yield* openGate(hold);
-          yield* Fiber.join(wide);
+  it.effect("keeps a newer cached read when a slower scan of another window finishes later", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+      // The wide scan opens the old file, then waits until the narrow scan has cached the new one.
+      const opened = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const { open: realOpen } = yield* Effect.promise(() =>
+        vi.importActual<typeof NodeFSP>("node:fs/promises"),
+      );
+      let held = false;
+      const open = vi.spyOn(NodeFSP, "open").mockImplementation(async (path, flags, mode) => {
+        const handle = await realOpen(path, flags, mode);
+        if (path === transcript && !held) {
+          held = true;
+          opened.resolve();
+          await release.promise;
+        }
+        return handle;
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => open.mockRestore()));
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const wide = yield* service.readSummary(WINDOW).pipe(Effect.forkChild);
+        yield* Effect.promise(() => opened.promise);
+        yield* replaceFile(transcript, claudeLine(1, 5) + claudeLine(2, 7));
+        yield* service.readSummary(NARROW_WINDOW);
+        release.resolve();
+        yield* Fiber.join(wide);
 
-          yield* Effect.promise(() =>
-            Promise.all([transcript, probe, hold].map((path) => NodeFSP.rm(path))),
-          );
-          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 12);
-        }).pipe(
-          Effect.provide(layerService({ prefix: "usage-service-stale-read-test", home, settings })),
-        );
-      }),
+        yield* Effect.promise(() => NodeFSP.rm(transcript));
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 12);
+      }).pipe(
+        Effect.provide(layerService({ prefix: "usage-service-stale-read-test", home, settings })),
+      );
+    }),
   );
 
   it.effect(

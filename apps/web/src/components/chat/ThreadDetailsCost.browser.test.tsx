@@ -3,6 +3,7 @@ import type { ModelTotals, MergedUsage } from "@t3tools/shared/usageMerge";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
 import { render } from "../../../test/render";
 import { ThreadDetailsCost } from "./ThreadDetailsCost";
 
@@ -60,6 +61,16 @@ const states = [
   { name: "Unavailable", cost: unavailable },
 ] as const;
 
+async function expectGapReasonsOnSeparateLines() {
+  const remote = page.getByText("Tasks run in linked environments are not included");
+  const unread = page.getByText("2 threads' usage can't be read");
+  await expect.element(remote).toBeVisible();
+  await expect.element(unread).toBeVisible();
+  const remoteBounds = remote.element().getBoundingClientRect();
+  const unreadBounds = unread.element().getBoundingClientRect();
+  expect(remoteBounds.bottom).toBeLessThan(unreadBounds.top);
+}
+
 it.each(states)("shows the $name state for each cost visibility combination", async ({ cost }) => {
   for (const option of visibility) {
     state.cost = cost;
@@ -103,10 +114,7 @@ it.each(states)("shows the $name state for each cost visibility combination", as
         await expect.element(page.getByText("Input")).toBeVisible();
       }
       if (cost.status === "partial") {
-        await expect
-          .element(page.getByText("Tasks run in linked environments are not included"))
-          .toBeVisible();
-        await expect.element(page.getByText("2 threads' usage can't be read")).toBeVisible();
+        await expectGapReasonsOnSeparateLines();
       }
     }
     if (option.showPerModel) {
@@ -130,10 +138,7 @@ it.each(states)("shows the $name state for each cost visibility combination", as
     if (cost.status === "partial" && option.showPerModel && !option.showTotal) {
       const partialLabel = screen.getByText("Partial", { exact: true });
       await userEvent.hover(partialLabel);
-      await expect
-        .element(page.getByText("Tasks run in linked environments are not included"))
-        .toBeVisible();
-      await expect.element(page.getByText("2 threads' usage can't be read")).toBeVisible();
+      await expectGapReasonsOnSeparateLines();
       await expect.element(page.getByText("Excludes 20.0% unpriced records")).toBeVisible();
     }
   }

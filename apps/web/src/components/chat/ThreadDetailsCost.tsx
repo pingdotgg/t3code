@@ -314,7 +314,7 @@ function GapReasons({
 }) {
   const gt = useGT();
   return (
-    <>
+    <div className="flex flex-col gap-0.5">
       {gaps.map((gap) => (
         <span className="text-muted-foreground" key={gap}>
           {gap === "remoteTasks"
@@ -331,7 +331,7 @@ function GapReasons({
                 : gt("Excludes {share} unpriced records", { share: formatPercent(share) })}
         </span>
       ))}
-    </>
+    </div>
   );
 }
 

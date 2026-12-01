@@ -131,12 +131,12 @@ function makeEnvironmentDraftRow(
   };
 }
 
-// A freshly added row is skipped until it is touched; any other row with a bad name holds back every edit.
+// A blank row is skipped; any other row with a bad name, or a saved secret with no name, holds back every edit.
 function environmentRowBlocksPublish(row: EnvironmentDraftRow): boolean {
   const name = row.name.trim();
   if (ENVIRONMENT_VARIABLE_NAME_PATTERN.test(name)) return false;
   return (
-    name.length > 0 || row.value !== "" || row.sensitive !== true || row.valueRedacted !== undefined
+    name.length > 0 || row.value !== "" || row.sensitive !== true || row.valueRedacted === true
   );
 }
 
@@ -1296,7 +1296,11 @@ export function ProviderInstanceCard({
           <ManagedControl reason={enabled ? undefined : managedDriverReason}>
             <Switch
               checked={enabled}
-              disabled={readOnly || (projectOverride !== undefined && !canWriteSettings)}
+              disabled={
+                instance.driver === "grok" ||
+                readOnly ||
+                (projectOverride !== undefined && !canWriteSettings)
+              }
               onCheckedChange={(checked) => updateEnabled(Boolean(checked))}
               aria-label={gt("Enable {provider}", { provider: displayName })}
             />
@@ -1407,15 +1411,17 @@ export function ProviderInstanceCard({
     <SettingsRow
       title={gt("Driver")}
       description={
-        <span>
-          <T>
-            This instance uses{" "}
-            <code className="text-foreground">
-              <Var>{String(instance.driver)}</Var>
-            </code>
-            , which is not available in this build. Its configuration is preserved.
-          </T>
-        </span>
+        (instance.driver === "grok" ? liveProvider?.unavailableReason : undefined) ?? (
+          <span>
+            <T>
+              This instance uses{" "}
+              <code className="text-foreground">
+                <Var>{String(instance.driver)}</Var>
+              </code>
+              , which is not available in this build. Its configuration is preserved.
+            </T>
+          </span>
+        )
       }
     />
   );

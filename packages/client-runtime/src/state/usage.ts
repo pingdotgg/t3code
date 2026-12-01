@@ -99,17 +99,29 @@ export function threadCostActivityMs(
   );
 }
 
-export function threadCostActivityMsForActiveThreads(
+export function threadCostActivityForActiveThreads(
   projection: Pick<ThreadStructure, "providerTurns" | "subagents">,
   activeThreadIds: ReadonlyArray<ThreadId>,
-  latestRunOf: (
-    threadId: ThreadId,
-  ) => { readonly startedAt: string | null; readonly completedAt: string | null } | null,
-): number {
-  return threadCostActivityMs(
-    projection,
-    activeThreadIds.map((threadId) => latestRunOf(threadId)),
-  );
+  latestRunOf: (threadId: ThreadId) => {
+    readonly runId: string;
+    readonly startedAt: string | null;
+    readonly completedAt: string | null;
+  } | null,
+): string {
+  const activeRuns = activeThreadIds.flatMap((threadId) => {
+    const run = latestRunOf(threadId);
+    return run === null ? [] : [{ threadId, ...run }];
+  });
+  activeRuns.sort((left, right) => left.threadId.localeCompare(right.threadId));
+  return JSON.stringify({
+    activityMs: threadCostActivityMs(projection, activeRuns),
+    activeRuns: activeRuns.map(({ threadId, runId, startedAt, completedAt }) => [
+      threadId,
+      runId,
+      startedAt,
+      completedAt,
+    ]),
+  });
 }
 
 const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
@@ -171,16 +183,16 @@ export function threadUsageSummaryInput(input: {
  * ends, and a read in flight at that moment may have scanned before them, so that read's answer
  * is followed by another.
  */
-export function makeTurnEndRefresh(): (lastTurnEndMs: number, waiting: boolean) => boolean {
-  // The latest turn end that the read in flight, or the answer in hand, began after.
-  let readAfter: number | null = null;
-  return (lastTurnEndMs, waiting) => {
+export function makeTurnEndRefresh(): (activity: number | string, waiting: boolean) => boolean {
+  // The latest activity that the read in flight, or the answer in hand, began after.
+  let readAfter: number | string | null = null;
+  return (activity, waiting) => {
     if (readAfter === null) {
-      readAfter = lastTurnEndMs;
+      readAfter = activity;
       return false;
     }
-    if (waiting || readAfter === lastTurnEndMs) return false;
-    readAfter = lastTurnEndMs;
+    if (waiting || readAfter === activity) return false;
+    readAfter = activity;
     return true;
   };
 }

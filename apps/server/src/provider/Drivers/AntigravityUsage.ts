@@ -86,10 +86,21 @@ const make = Effect.gen(function* () {
   }) {
     // No allowed instance means nothing to count, not even T3's own Antigravity profiles.
     if (instances.length === 0) return [];
-    const roots: Array<string> = [];
-    for (const instance of instances) roots.push(...(yield* dataRoots(instance.environment)));
-    for (const { instanceId } of instances) {
-      roots.push(path.join(yield* profileDirectory(instanceId), "antigravity-acp"));
+    const rootInstanceIds = new Map<string, Set<ProviderInstanceId>>();
+    const addRoot = (root: string, instanceId?: ProviderInstanceId) => {
+      let instanceIds = rootInstanceIds.get(root);
+      if (instanceIds === undefined) {
+        instanceIds = new Set();
+        rootInstanceIds.set(root, instanceIds);
+      }
+      if (instanceId !== undefined) instanceIds.add(instanceId);
+    };
+    const profileOwners = new Map<string, ProviderInstanceId>();
+    for (const instance of instances) {
+      for (const root of yield* dataRoots(instance.environment)) addRoot(root, instance.instanceId);
+      const profile = yield* profileDirectory(instance.instanceId);
+      profileOwners.set(profile, instance.instanceId);
+      addRoot(path.join(profile, "antigravity-acp"), instance.instanceId);
     }
     const unreadProfiles = new Set<string>();
     for (const instanceId of unreadInstanceIds)
@@ -101,10 +112,13 @@ const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
     for (const profile of profiles) {
       const profileDir = path.join(profilesDir, profile);
-      if (!unreadProfiles.has(profileDir)) roots.push(path.join(profileDir, "antigravity-acp"));
+      if (!unreadProfiles.has(profileDir)) {
+        addRoot(path.join(profileDir, "antigravity-acp"), profileOwners.get(profileDir));
+      }
     }
     const conversationDirs = new Set<string>();
-    for (const root of roots) {
+    const instanceIdsByConversationDir = new Map<string, Set<ProviderInstanceId>>();
+    for (const [root, sourceOwners] of rootInstanceIds) {
       const resolvedRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
       const nested = path.join(resolvedRoot, "conversations");
       const dir = (yield* fileSystem
@@ -112,7 +126,14 @@ const make = Effect.gen(function* () {
         .pipe(Effect.catchCause(() => Effect.succeed(false))))
         ? nested
         : resolvedRoot;
-      conversationDirs.add(yield* fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => dir)));
+      const canonicalDir = yield* fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => dir));
+      conversationDirs.add(canonicalDir);
+      let owners = instanceIdsByConversationDir.get(canonicalDir);
+      if (owners === undefined) {
+        owners = new Set();
+        instanceIdsByConversationDir.set(canonicalDir, owners);
+      }
+      for (const owner of sourceOwners) owners.add(owner);
     }
     const result = yield* readAntigravityUsage([...conversationDirs], windowStartMs, cache).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -128,6 +149,9 @@ const make = Effect.gen(function* () {
       );
       scanned.push({
         dir,
+        ...(instanceIdsByConversationDir.get(dir)?.size
+          ? { instanceIds: [...instanceIdsByConversationDir.get(dir)!] }
+          : {}),
         files: !exists && !failed ? null : result.files.filter((file) => file.root === dir),
         status: failed ? "partial" : "ok",
         ...(failed ? { message: "Some Antigravity history could not be read." } : {}),

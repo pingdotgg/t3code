@@ -9,6 +9,7 @@ import {
   RunId,
   ThreadId,
   type OrchestrationV2ContextTransfer,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
@@ -39,6 +40,7 @@ interface Fixture {
   readonly providerThreads?: ReadonlyArray<OrchestrationV2ProviderThread>;
   readonly subagents?: ReadonlyArray<OrchestrationV2Subagent>;
   readonly contextTransfers?: ReadonlyArray<OrchestrationV2ContextTransfer>;
+  readonly messages?: ReadonlyArray<OrchestrationV2ConversationMessage>;
 }
 
 const makeRun = (
@@ -90,9 +92,30 @@ const makeProviderThread = (
 ): OrchestrationV2ProviderThread =>
   ({
     id: providerThreadId(id),
+    providerInstanceId: ProviderInstanceId.make("codex"),
     appThreadId,
     nativeThreadRef: { driver: "codex", nativeId, strength: "strong" },
   }) as OrchestrationV2ProviderThread;
+
+const makeWakeMessage = (
+  thread: ThreadId,
+  wakeRun: OrchestrationV2Run,
+  parentRunId: RunId,
+): OrchestrationV2ConversationMessage => ({
+  id: wakeRun.userMessageId,
+  threadId: thread,
+  runId: wakeRun.id,
+  nodeId: null,
+  createdBy: "system",
+  creationSource: "server",
+  role: "user",
+  text: "Continue after delegated work completed",
+  attachments: [],
+  streaming: false,
+  createdAt: wakeRun.requestedAt,
+  updatedAt: wakeRun.requestedAt,
+  delegatedCompletion: { parentRunId, generation: 1, taskIds: [] },
+});
 
 const makeTask = (
   parent: ThreadId,
@@ -137,11 +160,19 @@ const makeReader = (
     }>
   > = new Map(),
   listCalls: Map<ThreadId, number> = new Map(),
+  messageReadCalls: Map<ThreadId, number> = new Map(),
 ): ThreadUsageScopeReader => ({
   getThreadRecords: <K extends ProjectionRecordField>(
     thread: ThreadId,
     fields: ReadonlyArray<K>,
+    filter?: {
+      readonly messageRunIds?: ReadonlyArray<RunId>;
+      readonly messageDelegatedCompletionParentRunIds?: ReadonlyArray<RunId>;
+    },
   ) => {
+    if (fields.some((field) => field === "messages")) {
+      messageReadCalls.set(thread, (messageReadCalls.get(thread) ?? 0) + 1);
+    }
     const fixture = fixtures.get(thread) ?? {};
     const records = {
       runs: fixture.runs ?? [],
@@ -149,6 +180,16 @@ const makeReader = (
       providerThreads: fixture.providerThreads ?? [],
       subagents: fixture.subagents ?? [],
       contextTransfers: fixture.contextTransfers ?? [],
+      messages: (fixture.messages ?? []).filter(
+        (message) =>
+          (filter?.messageRunIds === undefined ||
+            (message.runId !== null && filter.messageRunIds.includes(message.runId))) &&
+          (filter?.messageDelegatedCompletionParentRunIds === undefined ||
+            (message.delegatedCompletion !== undefined &&
+              filter.messageDelegatedCompletionParentRunIds.includes(
+                message.delegatedCompletion.parentRunId,
+              ))),
+      ),
     };
     return Effect.succeed({
       thread: { createdAt: at(fixture.createdAt ?? 0) },
@@ -178,7 +219,9 @@ const expectScope = (
     readonly inferredTasks?: number;
   },
 ) => {
-  expect(Object.fromEntries(scope.sessions)).toEqual(windows);
+  expect(
+    Object.fromEntries(scope.sessionsByInstance.get(ProviderInstanceId.make("codex")) ?? []),
+  ).toEqual(windows);
   expect(scope.threads).toBe(counts.threads);
   expect(scope.remoteTasks).toBe(counts.remoteTasks ?? 0);
   expect(scope.inferredTasks).toBe(counts.inferredTasks ?? 0);
@@ -222,6 +265,99 @@ it.effect("counts the child run owned by a delegated task", () =>
       },
       { threads: 2 },
     );
+  }),
+);
+
+it.effect("includes causal completion wakes and their delegated work, but not manual runs", () =>
+  Effect.gen(function* () {
+    const root = threadId("completion-root");
+    const child = threadId("completion-child");
+    const grandchild = threadId("completion-grandchild");
+    const parentRun = makeRun(root, "completion-parent", "completion-root-provider", 10, 20);
+    const delegatedRun = makeRun(
+      child,
+      "completion-delegated",
+      "completion-child-provider",
+      100,
+      150,
+      {
+        delegatedTaskId: taskId("completion-task"),
+      },
+    );
+    const wakeRun = makeRun(child, "completion-wake", "completion-child-provider", 200, 250);
+    const wakeContinuation = makeRun(
+      child,
+      "completion-wake-continuation",
+      "completion-child-provider",
+      260,
+      280,
+      { restartContinuationOfRunId: wakeRun.id },
+    );
+    const manualRun = makeRun(child, "completion-manual", "completion-child-provider", 300, 350);
+    const nestedRun = makeRun(
+      grandchild,
+      "completion-nested",
+      "completion-grandchild-provider",
+      400,
+      450,
+      {
+        delegatedTaskId: taskId("completion-nested-task"),
+      },
+    );
+    const wakeMessage = makeWakeMessage(child, wakeRun, delegatedRun.id);
+    const messageReadCalls = new Map<ThreadId, number>();
+    const reader = makeReader(
+      new Map([
+        [
+          root,
+          {
+            runs: [parentRun],
+            providerThreads: [
+              makeProviderThread("completion-root-provider", "completion-root-session"),
+            ],
+            subagents: [makeTask(root, "completion-task", parentRun.id, child)],
+          },
+        ],
+        [
+          child,
+          {
+            runs: [delegatedRun, wakeRun, wakeContinuation, manualRun],
+            providerThreads: [
+              makeProviderThread("completion-child-provider", "completion-child-session"),
+            ],
+            messages: [wakeMessage],
+            subagents: [makeTask(child, "completion-nested-task", wakeRun.id, grandchild)],
+          },
+        ],
+        [
+          grandchild,
+          {
+            runs: [nestedRun],
+            providerThreads: [
+              makeProviderThread("completion-grandchild-provider", "completion-grandchild-session"),
+            ],
+          },
+        ],
+      ]),
+      new Map(),
+      new Map(),
+      messageReadCalls,
+    );
+
+    const scope = yield* resolveThreadUsageScope(reader, root);
+    expectScope(
+      scope,
+      {
+        "completion-root-session": [{ startMs: 0, endMs: null }],
+        "completion-child-session": [{ startMs: 100, endMs: 300 }],
+        "completion-grandchild-session": [{ startMs: 400, endMs: null }],
+      },
+      { threads: 3 },
+    );
+    expect(scope.completedRunIds).toEqual(
+      [parentRun.id, delegatedRun.id, wakeRun.id, wakeContinuation.id, nestedRun.id].sort(),
+    );
+    expect(messageReadCalls.has(root)).toBe(false);
   }),
 );
 
@@ -391,6 +527,124 @@ it.effect(
         { threads: 2 },
       );
     }),
+);
+
+it.effect("keeps identical native session IDs scoped to their provider instances", () =>
+  Effect.gen(function* () {
+    const root = threadId("instance-scope-root");
+    const child = threadId("instance-scope-child");
+    const parentRun = makeRun(root, "instance-scope-parent", null, 10, 20);
+    const firstTaskId = taskId("instance-scope-task-first");
+    const secondTaskId = taskId("instance-scope-task-second");
+    const firstRun = makeRun(
+      child,
+      "instance-scope-run-first",
+      "instance-scope-provider-first",
+      100,
+      180,
+      {
+        delegatedTaskId: firstTaskId,
+      },
+    );
+    const secondRun = makeRun(
+      child,
+      "instance-scope-run-second",
+      "instance-scope-provider-second",
+      200,
+      280,
+      {
+        delegatedTaskId: secondTaskId,
+        providerInstanceId: ProviderInstanceId.make("alternate-codex"),
+      },
+    );
+    const scope = yield* resolveThreadUsageScope(
+      makeReader(
+        new Map([
+          [
+            root,
+            {
+              runs: [parentRun],
+              subagents: [
+                makeTask(root, "instance-scope-task-first", parentRun.id, child, {
+                  id: firstTaskId,
+                }),
+                makeTask(root, "instance-scope-task-second", parentRun.id, child, {
+                  id: secondTaskId,
+                }),
+              ],
+            },
+          ],
+          [
+            child,
+            {
+              runs: [firstRun, secondRun],
+              providerThreads: [
+                makeProviderThread("instance-scope-provider-first", "same-native-id"),
+                {
+                  ...makeProviderThread("instance-scope-provider-second", "same-native-id"),
+                  providerInstanceId: ProviderInstanceId.make("alternate-codex"),
+                },
+              ],
+            },
+          ],
+        ]),
+      ),
+      root,
+    );
+
+    expect(
+      scope.sessionsByInstance.get(ProviderInstanceId.make("codex"))?.get("same-native-id"),
+    ).toEqual([{ startMs: 100, endMs: null }]);
+    expect(
+      scope.sessionsByInstance
+        .get(ProviderInstanceId.make("alternate-codex"))
+        ?.get("same-native-id"),
+    ).toEqual([{ startMs: 200, endMs: null }]);
+    expect(scope.instancesByThread.get(child)).toEqual(
+      new Set([ProviderInstanceId.make("codex"), ProviderInstanceId.make("alternate-codex")]),
+    );
+  }),
+);
+
+it.effect("resolves session aliases before calculating delegated run boundaries", () =>
+  Effect.gen(function* () {
+    const root = threadId("alias-boundary-root");
+    const child = threadId("alias-boundary-child");
+    const parentRun = makeRun(root, "alias-boundary-parent", null, 10, 20);
+    const selectedRun = makeRun(child, "alias-boundary-selected", "alias-provider", 100, 150, {
+      delegatedTaskId: taskId("alias-boundary-task"),
+    });
+    const manualRun = makeRun(child, "alias-boundary-manual", "canonical-provider", 200, 250);
+    const scope = yield* resolveThreadUsageScope(
+      makeReader(
+        new Map([
+          [
+            root,
+            {
+              runs: [parentRun],
+              subagents: [makeTask(root, "alias-boundary-task", parentRun.id, child)],
+            },
+          ],
+          [
+            child,
+            {
+              runs: [selectedRun, manualRun],
+              providerThreads: [
+                makeProviderThread("alias-provider", "/pi/alias/session.json"),
+                makeProviderThread("canonical-provider", "/pi/real/session.json"),
+              ],
+            },
+          ],
+        ]),
+      ),
+      root,
+      (_instanceId, sessionId) => Effect.succeed(sessionId.replace("/pi/alias/", "/pi/real/")),
+    );
+
+    expect(
+      scope.sessionsByInstance.get(ProviderInstanceId.make("codex"))?.get("/pi/real/session.json"),
+    ).toEqual([{ startMs: 100, endMs: 200 }]);
+  }),
 );
 
 it.effect("includes the root's prior and current native sessions from thread creation", () =>

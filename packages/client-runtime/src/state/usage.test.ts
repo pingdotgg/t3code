@@ -16,7 +16,7 @@ import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import {
@@ -27,7 +27,7 @@ import {
   resolveThreadCost,
   resetCreditFailureText,
   threadCostActivityMs,
-  threadCostActivityMsForActiveThreads,
+  threadCostActivityForActiveThreads,
   threadUsageSummaryInput,
 } from "./usage.ts";
 
@@ -259,10 +259,20 @@ describe("reset credit failure text", () => {
 });
 
 describe("threadUsageSummaryInput", () => {
+  const previousTimeZone = process.env.TZ;
   const threadId = ThreadId.make("thread-1");
   const capabilities = { usageThreadFilter: true };
   const createdAt = DateTime.makeUnsafe("2026-09-03T08:15:00.000Z");
   const now = DateTime.makeUnsafe("2026-09-05T12:00:00Z");
+
+  beforeAll(() => {
+    process.env.TZ = "UTC";
+  });
+
+  afterAll(() => {
+    if (previousTimeZone === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTimeZone;
+  });
 
   it("asks for the thread's usage from the day it was created", () => {
     expect(threadUsageSummaryInput({ threadId, createdAt, capabilities, now })).toMatchObject({
@@ -473,20 +483,47 @@ describe("threadCostActivityMs", () => {
 it("refreshes thread cost when an active managed thread's latest run completes", () => {
   const projection = { providerTurns: [], subagents: [] } as const;
   const target = ThreadId.make("managed-target");
-  let latestRun: { startedAt: string | null; completedAt: string | null } | null = {
+  let latestRun: { runId: string; startedAt: string | null; completedAt: string | null } | null = {
+    runId: "managed-run",
     startedAt: "2026-09-05T12:00:00.000Z",
     completedAt: null,
   };
   const activity = () =>
-    threadCostActivityMsForActiveThreads(projection, [target], (threadId) =>
+    threadCostActivityForActiveThreads(projection, [target], (threadId) =>
       threadId === target ? latestRun : null,
     );
   const shouldRefresh = makeTurnEndRefresh();
 
   expect(shouldRefresh(activity(), false)).toBe(false);
   latestRun = {
+    runId: "managed-run",
     startedAt: "2026-09-05T12:00:00.000Z",
     completedAt: "2026-09-05T12:01:00.000Z",
   };
+  expect(shouldRefresh(activity(), false)).toBe(true);
+});
+
+it("refreshes when a child run completes at the root activity timestamp", () => {
+  const completedAt = "2026-09-05T12:01:00.000Z";
+  const projection = {
+    providerTurns: [{ completedAt: DateTime.makeUnsafe(completedAt) }],
+    subagents: [],
+  } as never;
+  const target = ThreadId.make("managed-target");
+  let latestRun: { runId: string; startedAt: string | null; completedAt: string | null } | null = {
+    runId: "managed-child-run",
+    startedAt: "2026-09-05T12:00:00.000Z",
+    completedAt: null,
+  };
+  const activity = () => threadCostActivityForActiveThreads(projection, [target], () => latestRun);
+  const shouldRefresh = makeTurnEndRefresh();
+  const beforeCompletion = JSON.parse(activity()) as { readonly activityMs: number };
+  expect(beforeCompletion.activityMs).toBe(Date.parse(completedAt));
+
+  expect(shouldRefresh(activity(), false)).toBe(false);
+  latestRun = { ...latestRun!, completedAt };
+  const afterCompletion = JSON.parse(activity()) as { readonly activityMs: number };
+  expect(afterCompletion.activityMs).toBe(beforeCompletion.activityMs);
+  expect(shouldRefresh(activity(), true)).toBe(false);
   expect(shouldRefresh(activity(), false)).toBe(true);
 });

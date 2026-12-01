@@ -1,7 +1,9 @@
 import {
   defaultInstanceIdForDriver,
+  providerInstanceConfigEnabledFlag,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
+  type ThreadId,
   type UsageAccessRequest,
   USAGE_CONTRACT_VERSION,
   type ServerSettings as ServerSettingsValue,
@@ -37,11 +39,13 @@ import * as ServerSettings from "../serverSettings.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
 import type { ProviderDriver } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import type {
   ProviderUsageInstance,
   TranscriptUsageFormat,
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
+import { grokUsageFormat } from "./grokTranscriptUsage.ts";
 import {
   canonicalModelFilter,
   resolveModelAliases,
@@ -99,6 +103,16 @@ const scanReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
   driver.usage?.kind === "scan" ? [{ driver, reader: driver.usage }] : [],
 );
 
+const legacyGrokInstances = (settings: ServerSettingsValue) =>
+  Object.entries(settings.providerInstances).filter(
+    ([, instance]) =>
+      instance.driver === "grok" &&
+      instance.usageAccess === "allowed" &&
+      instance.enabled !== false &&
+      providerInstanceConfigEnabledFlag(instance.config) !== false &&
+      (instance.enabled === true || providerInstanceConfigEnabledFlag(instance.config) === true),
+  );
+
 const providerRateModels = new Map(
   BUILT_IN_USAGE_DRIVERS.flatMap(({ usage }) =>
     usage?.rateModel === undefined ? [] : [[usage.provider, usage.rateModel] as const],
@@ -108,11 +122,13 @@ const providerRateModels = new Map(
 const transcriptFormats = new Map(
   transcriptReaders.map(({ reader }) => [reader.provider, reader.format] as const),
 );
+transcriptFormats.set("grok", grokUsageFormat);
 
 interface TranscriptSource {
   readonly provider: UsageProviderKind;
   readonly format: TranscriptUsageFormat<unknown>;
   readonly dir: string;
+  readonly instanceIds: Set<ProviderInstanceId>;
   readonly sourceDir?: string;
   readonly volumeId: string;
   readonly physicalSourceId?: string;
@@ -128,7 +144,7 @@ const encodeRatesCache = Schema.encodeEffect(Schema.fromJsonString(RatesCacheFil
 
 const ScanCacheJson = Schema.fromJsonString(Schema.Unknown);
 const decodeScanCacheFile = Schema.decodeUnknownEffect(ScanCacheJson);
-const encodeUsageRecordKey = Schema.encodeSync(ScanCacheJson);
+const encodeUsageKey = Schema.encodeSync(ScanCacheJson);
 const CachedSource = Schema.Struct({ dir: Schema.String, volumeId: Schema.String });
 
 function isLaterRead(a: CachedFile, b: CachedFile): boolean {
@@ -169,6 +185,13 @@ const decodeCachedSources = Schema.decodeUnknownOption(
 
 /** A summary request once its thread, if any, is resolved to sessions. */
 type UsageScanInput = Omit<UsageSummaryInput, "threadId">;
+
+interface ScopedUsageScan {
+  readonly threadId: ThreadId;
+  readonly sessionsByInstance: ReadonlyMap<ProviderInstanceId, UsageSessions>;
+  readonly settledAtMs: number | null;
+  readonly activityKey: string;
+}
 
 export class UsageService extends Context.Service<
   UsageService,
@@ -213,6 +236,8 @@ export const make = Effect.gen(function* () {
         startedAtMs: number;
         windowStartMs: number;
         dirsKey: string;
+        threadId: ThreadId | undefined;
+        activityKey: string | undefined;
         done: Deferred.Deferred<void>;
       }
     | undefined;
@@ -478,30 +503,75 @@ export const make = Effect.gen(function* () {
     const dirs: Array<TranscriptSource> = [];
     const pending: Array<ScannedDir> = [];
     const seen = new Set<string>();
-    for (const { driver, reader } of transcriptReaders) {
-      const { provider, format } = reader;
-      const directories = yield* Effect.forEach(
-        yield* usageInstances(driver, settings),
-        (instance) => reader.directories(instance, { awaitRefresh }),
-      );
-      for (const { dir: directory, sourceDir, fileName, refreshing } of directories.flat()) {
+    const resolveSourcePath = (provider: UsageProviderKind, directory: string) =>
+      fileSystem
+        .realPath(directory)
+        .pipe(
+          Effect.orElseSucceed(
+            () => sourceCache.get(`${provider}\0${directory}`)?.dir ?? directory,
+          ),
+        );
+    const sources = yield* Effect.forEach(transcriptReaders, ({ driver, reader }) =>
+      Effect.gen(function* () {
+        const instances = yield* usageInstances(driver, settings);
+        const directories = yield* Effect.forEach(instances, (instance) =>
+          Effect.map(reader.directories(instance, { awaitRefresh }), (entries) =>
+            entries.map((entry) => ({ ...entry, instanceId: instance.instanceId })),
+          ),
+        );
+        return {
+          provider: reader.provider,
+          format: reader.format,
+          directories: directories.flat(),
+        };
+      }),
+    );
+    // The retired ACP driver still has transcripts on disk. Honor existing usage grants.
+    const grokDirectories = yield* Effect.forEach(legacyGrokInstances(settings), ([id, instance]) =>
+      Effect.gen(function* () {
+        const environment = yield* mergeProviderInstanceEnvironment(
+          instance.environment?.filter(({ name }) => name.toUpperCase() === "GROK_HOME"),
+          hostEnvironment,
+        );
+        const home = yield* HostProcess.HomeDirectory;
+        return {
+          dir: path.resolve(
+            expandHomePath(environment.GROK_HOME?.trim() || path.join(home, ".grok"), home),
+            "sessions",
+          ),
+          fileName: "updates.jsonl",
+          instanceId: ProviderInstanceId.make(id),
+        };
+      }),
+    );
+    sources.push({ provider: "grok", format: grokUsageFormat, directories: grokDirectories });
+    for (const { provider, format, directories } of sources) {
+      for (const { dir: directory, sourceDir, fileName, refreshing, instanceId } of directories) {
         if (refreshing) {
           if (sourceDir !== undefined) continue;
           const key = `${provider}\0${directory}`;
-          if (seen.has(key)) continue;
+          if (seen.has(key)) {
+            pending
+              .find((entry) => `${entry.provider}\0${entry.dir}` === key)
+              ?.instanceIds?.add(instanceId);
+            continue;
+          }
           seen.add(key);
-          pending.push({ provider, dir: directory, volumeId: "", files: [], refreshing });
+          pending.push({
+            provider,
+            dir: directory,
+            instanceIds: new Set([instanceId]),
+            volumeId: "",
+            files: [],
+            refreshing,
+          });
           continue;
         }
         const sourceKey = provider + "\0" + directory;
         const previous = sourceCache.get(sourceKey);
-        const dir = yield* fileSystem
-          .realPath(directory)
-          .pipe(Effect.orElseSucceed(() => previous?.dir ?? directory));
+        const dir = yield* resolveSourcePath(provider, directory);
         const resolvedSourceDir =
-          sourceDir === undefined
-            ? undefined
-            : yield* fileSystem.realPath(sourceDir).pipe(Effect.orElseSucceed(() => sourceDir));
+          sourceDir === undefined ? undefined : yield* resolveSourcePath(provider, sourceDir);
         const currentVolumeId = yield* Effect.promise(() => readDirectoryVolumeId(dir));
         const hasRetainedHistory = fileCache
           .entries()
@@ -522,13 +592,20 @@ export const make = Effect.gen(function* () {
           cacheDirty = true;
         }
         const key = `${provider}\0${dir}`;
-        if (seen.has(key)) continue;
+        if (seen.has(key)) {
+          const existing = dirs.find((entry) => `${entry.provider}\0${entry.dir}` === key);
+          if (existing !== undefined) {
+            existing.instanceIds.add(instanceId);
+          }
+          continue;
+        }
         seen.add(key);
         const sourceId = yield* physicalSourceId(dir);
         dirs.push({
           provider,
           format,
           dir,
+          instanceIds: new Set([instanceId]),
           ...(resolvedSourceDir === undefined ? {} : { sourceDir: resolvedSourceDir }),
           volumeId,
           ...(sourceId === undefined ? {} : { physicalSourceId: sourceId }),
@@ -696,7 +773,7 @@ export const make = Effect.gen(function* () {
       };
 
     const identity = (record: UsageRecord) =>
-      encodeUsageRecordKey([
+      encodeUsageKey([
         record.provider,
         record.sessionId,
         record.timestampMs,
@@ -770,6 +847,7 @@ export const make = Effect.gen(function* () {
   interface ScannedDir {
     readonly provider: UsageProviderKind;
     readonly dir: string;
+    readonly instanceIds?: Set<ProviderInstanceId>;
     readonly sourceDir?: string;
     readonly volumeId: string;
     readonly physicalSourceId?: string;
@@ -797,6 +875,7 @@ export const make = Effect.gen(function* () {
     const identity = {
       provider,
       dir,
+      instanceIds: source.instanceIds,
       ...(sourceDir === undefined ? {} : { sourceDir }),
       volumeId,
       ...(physicalSourceId === undefined ? {} : { physicalSourceId }),
@@ -882,7 +961,7 @@ export const make = Effect.gen(function* () {
             reader.scan({ instances, settings, windowStartMs, retentionCutoffMs, awaitRefresh }),
           ),
           Effect.flatMap((sources) =>
-            Effect.forEach(sources, ({ volumeId, ...source }) =>
+            Effect.forEach(sources, ({ volumeId, instanceIds, ...source }) =>
               Effect.map(
                 // A reader's own volumeId names a remote account, not a local directory.
                 volumeId === undefined
@@ -896,6 +975,7 @@ export const make = Effect.gen(function* () {
                   files: source.files?.map((file) => ({ ...file, malformedRecords: [] })) ?? null,
                   provider: reader.provider,
                   volumeId: resolved,
+                  ...(instanceIds === undefined ? {} : { instanceIds: new Set(instanceIds) }),
                   ...(sourceId === undefined ? {} : { physicalSourceId: sourceId }),
                 }),
               ),
@@ -919,8 +999,7 @@ export const make = Effect.gen(function* () {
     input: UsageScanInput,
     settings: ServerSettingsValue,
     provisional: boolean,
-    sessions: UsageSessions | undefined,
-    settledAtMs: number | null | undefined,
+    scope: ScopedUsageScan | undefined,
   ) {
     if (input.sinceDay > input.untilDay) {
       return yield* new UsageReadError({
@@ -954,7 +1033,7 @@ export const make = Effect.gen(function* () {
     }
 
     const startedAtMs = yield* Clock.currentTimeMillis;
-    if (sessions !== undefined && sessions.size === 0) {
+    if (scope?.sessionsByInstance.size === 0) {
       const aggregator = new UsageAggregator({
         timeZone: input.timeZone,
         sinceDay: input.sinceDay,
@@ -1055,21 +1134,22 @@ export const make = Effect.gen(function* () {
           (source) => (coveredSince.get(coverageKey(source)) ?? Infinity) <= windowStartMs,
         );
       const fromMemory = provisional && resolved.dirs.length > 0 && distinctRoots && coversWindow();
-      const dirsKey = JSON.stringify(
+      const dirsKey = encodeUsageKey(
         resolved.dirs.map(({ provider, dir, fileName }) => [provider, dir, fileName ?? null]),
       );
       const scanDirs = Effect.gen(function* () {
         let skipWalk = fromMemory;
         const candidate = lastWalk;
         if (
-          sessions !== undefined &&
-          settledAtMs != null &&
+          scope !== undefined &&
+          scope.settledAtMs !== null &&
           !fromMemory &&
           distinctRoots &&
           resolved.pending.length === 0 &&
           candidate?.dirsKey === dirsKey &&
           candidate.windowStartMs <= windowStartMs &&
-          candidate.startedAtMs >= settledAtMs + SCOPED_WALK_SETTLE_MS
+          candidate.startedAtMs >= scope.settledAtMs + SCOPED_WALK_SETTLE_MS &&
+          (candidate.threadId !== scope.threadId || candidate.activityKey === scope.activityKey)
         ) {
           yield* Deferred.await(candidate.done);
           skipWalk = lastWalk === candidate && coversWindow();
@@ -1090,6 +1170,8 @@ export const make = Effect.gen(function* () {
               startedAtMs,
               windowStartMs,
               dirsKey,
+              threadId: scope?.threadId,
+              activityKey: scope?.activityKey,
               done: Deferred.makeUnsafe<void>(),
             };
             lastWalk = walk;
@@ -1190,7 +1272,6 @@ export const make = Effect.gen(function* () {
       modelAliases,
       rateModel: (provider, model) => providerRateModels.get(provider)?.(model),
       ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
-      ...(sessions === undefined ? {} : { sessions }),
     });
 
     let resolvedAny = false;
@@ -1236,7 +1317,7 @@ export const make = Effect.gen(function* () {
     const crossFileSessions = sharedSessions(filesByDir.flat());
 
     const sourceStats = scannedDirs.map(({ files, status, message, refreshing }) => ({
-      files,
+      present: files !== null,
       status,
       messages: message === undefined ? [] : [message],
       refreshing,
@@ -1252,8 +1333,15 @@ export const make = Effect.gen(function* () {
       if (!sourceIndexes.has(key)) sourceIndexes.set(key, index);
     }
 
-    for (const [index, { provider, dir, sourceDir }] of scannedDirs.entries()) {
+    for (const [index, { provider, dir, sourceDir, instanceIds }] of scannedDirs.entries()) {
       const stats = sourceStats[index]!;
+      const sessionMaps =
+        scope === undefined
+          ? undefined
+          : [...(instanceIds ?? [])].flatMap((instanceId) => {
+              const sessions = scope.sessionsByInstance.get(instanceId);
+              return sessions === undefined ? [] : [sessions];
+            });
 
       for (const file of filesByDir[index] ?? []) {
         stats.malformedRecords += file.malformedRecords.length;
@@ -1262,6 +1350,10 @@ export const make = Effect.gen(function* () {
           continue;
         }
         stats.scannedFiles += 1;
+        const fileScope =
+          sessionMaps === undefined
+            ? undefined
+            : { sessions: sessionMaps, transcriptPath: file.path };
         const eventOccurrences = new Map<string, number>();
         for (const rawRecord of file.records) {
           const record = correctedRecord(rawRecord);
@@ -1271,7 +1363,7 @@ export const make = Effect.gen(function* () {
             crossFileSessions.has(record.sessionId)
           ) {
             // Dedupe moved copies but retain repeated equal events within a file, including second-precision timestamps.
-            const key = encodeUsageRecordKey([
+            const key = encodeUsageKey([
               record.provider,
               record.sessionId,
               record.timestampMs,
@@ -1282,7 +1374,7 @@ export const make = Effect.gen(function* () {
             eventOccurrences.set(key, occurrence);
             usageRecord = { ...record, dedupeKey: key + ":" + occurrence };
           }
-          if (aggregator.add(usageRecord, sourceDir ?? dir, file.path)) {
+          if (aggregator.add(usageRecord, sourceDir ?? dir, fileScope)) {
             stats.counted = true;
             if (record.sessionId.length > 0) stats.sessionIds.add(record.sessionId);
           }
@@ -1298,8 +1390,11 @@ export const make = Effect.gen(function* () {
       target.malformedRecords += stats.malformedRecords;
       target.counted ||= stats.counted;
       target.refreshing ||= stats.refreshing;
+      target.present ||= stats.present;
       for (const sessionId of stats.sessionIds) target.sessionIds.add(sessionId);
-      if (stats.status === "failed" || stats.status === "partial") target.status = stats.status;
+      if (stats.status === "failed" || (stats.status === "partial" && target.status !== "failed")) {
+        target.status = stats.status;
+      }
       target.messages.push(...stats.messages);
     }
 
@@ -1309,11 +1404,10 @@ export const make = Effect.gen(function* () {
     ] of scannedDirs.entries()) {
       if (sourceDir !== undefined) continue;
       const stats = sourceStats[index]!;
+      const missing = !stats.present && stats.scannedFiles === 0;
       const sourceMessage =
         [...new Set(stats.messages)].join(" ") ||
-        (stats.files === null && stats.scannedFiles === 0
-          ? "No transcript directory on this environment."
-          : null);
+        (missing ? "No transcript directory on this environment." : null);
       sources.push({
         fingerprint: {
           hostId: sourceHostId ?? hostId,
@@ -1323,13 +1417,15 @@ export const make = Effect.gen(function* () {
           ...(physicalSourceId === undefined ? {} : { physicalSourceId }),
         },
         status:
-          stats.files === null && stats.scannedFiles === 0
-            ? "missing"
-            : stats.malformedRecords > 0
-              ? stats.status === undefined || stats.status === "ok"
-                ? "partial"
-                : stats.status
-              : (stats.status ?? "ok"),
+          stats.status === "failed" || stats.status === "partial"
+            ? stats.status
+            : missing
+              ? "missing"
+              : stats.malformedRecords > 0
+                ? stats.status === undefined || stats.status === "ok"
+                  ? "partial"
+                  : stats.status
+                : (stats.status ?? "ok"),
         scannedFiles: stats.scannedFiles,
         skippedFiles: stats.skippedFiles,
         malformedRecords: stats.malformedRecords,
@@ -1384,19 +1480,12 @@ export const make = Effect.gen(function* () {
     input: UsageScanInput,
     settings: ServerSettingsValue,
     provisional: boolean,
-    sessions: UsageSessions | undefined,
-    settledAtMs: number | null | undefined,
+    scope: ScopedUsageScan | undefined,
   ) {
-    const { summary, fromMemory } = yield* scanSummary(
-      input,
-      settings,
-      provisional,
-      sessions,
-      settledAtMs,
-    );
+    const { summary, fromMemory } = yield* scanSummary(input, settings, provisional, scope);
     // With nothing marked refreshing the client would keep a saved answer as final.
     return fromMemory && !summary.sources.some((source) => source.refreshing === true)
-      ? (yield* scanSummary(input, settings, false, sessions, settledAtMs)).summary
+      ? (yield* scanSummary(input, settings, false, scope)).summary
       : summary;
   });
 
@@ -1406,9 +1495,9 @@ export const make = Effect.gen(function* () {
     input: UsageScanInput,
     settings: ServerSettingsValue,
     provisional: boolean,
-    sessions: UsageSessions | undefined,
+    scope: ScopedUsageScan | undefined,
   ): string =>
-    JSON.stringify([
+    encodeUsageKey([
       input.timeZone,
       input.sinceDay,
       input.untilDay,
@@ -1419,70 +1508,121 @@ export const make = Effect.gen(function* () {
       input.awaitRefresh === true,
       provisional,
       input.modelFilter ?? null,
-      sessions === undefined
+      scope === undefined
         ? null
-        : [...sessions.entries()]
-            .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-            .map(([sessionId, windows]) => [
-              sessionId,
-              [...windows]
-                .sort(
-                  (left, right) =>
-                    left.startMs - right.startMs ||
-                    (left.endMs ?? Infinity) - (right.endMs ?? Infinity),
-                )
-                .map(({ startMs, endMs }) => [startMs, endMs]),
-            ]),
+        : [
+            scope.threadId,
+            scope.activityKey,
+            [...scope.sessionsByInstance]
+              .sort(([left], [right]) => left.localeCompare(right))
+              .map(([instanceId, sessions]) => [
+                instanceId,
+                [...sessions]
+                  .sort(([left], [right]) => left.localeCompare(right))
+                  .map(([sessionId, windows]) => [
+                    sessionId,
+                    [...windows]
+                      .sort(
+                        (left, right) =>
+                          left.startMs - right.startMs ||
+                          (left.endMs ?? Infinity) - (right.endMs ?? Infinity),
+                      )
+                      .map(({ startMs, endMs }) => [startMs, endMs]),
+                  ]),
+              ]),
+          ],
     ]);
+
+  const prepareThreadScope = Effect.fn("UsageService.prepareThreadScope")(function* (
+    settings: ServerSettingsValue,
+    threadId: ThreadId,
+  ) {
+    const readableInstanceIds = new Set(
+      legacyGrokInstances(settings).map(([id]) => ProviderInstanceId.make(id)),
+    );
+    for (const { driver } of [...transcriptReaders, ...scanReaders]) {
+      for (const { instanceId } of yield* usageInstances(driver, settings)) {
+        readableInstanceIds.add(instanceId);
+      }
+    }
+    const aliasesByInstance = new Map<ProviderInstanceId, Map<string, string>>();
+    const threadScope = yield* resolveThreadUsageScope(
+      projectionStore,
+      threadId,
+      Effect.fnUntraced(function* (instanceId, sessionId) {
+        if (!readableInstanceIds.has(instanceId) || !path.isAbsolute(sessionId)) return sessionId;
+        const canonical = yield* fileSystem
+          .realPath(sessionId)
+          .pipe(Effect.orElseSucceed(() => sessionId));
+        if (canonical === sessionId) return canonical;
+        let aliases = aliasesByInstance.get(instanceId);
+        if (aliases === undefined) {
+          aliases = new Map();
+          aliasesByInstance.set(instanceId, aliases);
+        }
+        const parent = path.dirname(sessionId);
+        const canonicalParent = yield* fileSystem
+          .realPath(parent)
+          .pipe(Effect.orElseSucceed(() => parent));
+        // The walk resolves its root but can still report a symlinked file by its listed name.
+        aliases.set(path.join(canonicalParent, path.basename(sessionId)), canonical);
+        return canonical;
+      }),
+    ).pipe(
+      Effect.mapError(
+        (cause) =>
+          new UsageReadError({
+            reason: "scanFailed",
+            detail: "Could not read the thread's usage scope",
+            cause,
+          }),
+      ),
+    );
+    const sessionsByInstance = new Map<ProviderInstanceId, UsageSessions>();
+    for (const [instanceId, sessions] of threadScope.sessionsByInstance) {
+      if (!readableInstanceIds.has(instanceId)) continue;
+      const aliases = aliasesByInstance.get(instanceId);
+      if (aliases === undefined) {
+        sessionsByInstance.set(instanceId, sessions);
+        continue;
+      }
+      const withAliases = new Map(sessions);
+      for (const [alias, canonical] of aliases) {
+        const windows = sessions.get(canonical);
+        if (windows !== undefined) withAliases.set(alias, windows);
+      }
+      sessionsByInstance.set(instanceId, withAliases);
+    }
+    const scope: ScopedUsageScan = {
+      threadId,
+      sessionsByInstance,
+      settledAtMs: threadScope.settledAtMs,
+      activityKey: encodeUsageKey([threadScope.activityMs, threadScope.completedRunIds]),
+    };
+    const coverage = {
+      threads: threadScope.threads,
+      remoteTasks: threadScope.remoteTasks,
+      inferredTasks: threadScope.inferredTasks,
+      activeThreadIds: threadScope.activeThreadIds,
+      unreadThreads: [...threadScope.instancesByThread.values()].filter((instanceIds) =>
+        [...instanceIds].some((instanceId) => !readableInstanceIds.has(instanceId)),
+      ).length,
+    };
+    return { scope, coverage };
+  });
 
   const readSummary = Effect.fn("UsageService.readSummary")(function* (
     requested: UsageSummaryInput,
   ) {
     const { modelFilter: requestedFilter, threadId, ...unfiltered } = requested;
-    const threadScope =
-      threadId === undefined
-        ? undefined
-        : yield* resolveThreadUsageScope(projectionStore, threadId).pipe(
-            Effect.mapError(
-              (cause) =>
-                new UsageReadError({
-                  reason: "scanFailed",
-                  detail: "Could not read the thread's usage scope",
-                  cause,
-                }),
-            ),
-          );
-    let sessions = threadScope?.sessions;
-    if (sessions !== undefined) {
-      const aliasedSessions = new Map(sessions);
-      for (const [sessionId, windows] of sessions) {
-        if (!path.isAbsolute(sessionId)) continue;
-        const realPath = yield* fileSystem.realPath(sessionId).pipe(Effect.option);
-        if (Option.isSome(realPath)) aliasedSessions.set(realPath.value, windows);
-      }
-      sessions = aliasedSessions;
-    }
     const modelFilter = canonicalModelFilter(requestedFilter);
     const input = modelFilter === undefined ? unfiltered : { ...unfiltered, modelFilter };
     const settings = yield* readSettings;
-    let unreadThreads = 0;
-    if (threadScope !== undefined) {
-      const readableInstanceIds = new Set<ProviderInstanceId>();
-      for (const { driver } of transcriptReaders) {
-        for (const instance of yield* usageInstances(driver, settings)) {
-          readableInstanceIds.add(instance.instanceId);
-        }
-      }
-      unreadThreads = [...threadScope.instancesByThread.values()].filter((instanceIds) =>
-        [...instanceIds].some((instanceId) => !readableInstanceIds.has(instanceId)),
-      ).length;
-    }
+    const prepared =
+      threadId === undefined ? undefined : yield* prepareThreadScope(settings, threadId);
+    const scope = prepared?.scope;
     const provisional = input.provisional === true && input.awaitRefresh !== true;
-    const scanIdentity = scanKey(input, settings, provisional, sessions);
-    const key =
-      threadScope === undefined
-        ? scanIdentity
-        : JSON.stringify([scanIdentity, threadScope.activityMs]);
+    const key = scanKey(input, settings, provisional, scope);
     const deferred = yield* Effect.uninterruptible(
       Effect.gen(function* () {
         const existing = inflightScans.get(key);
@@ -1493,7 +1633,7 @@ export const make = Effect.gen(function* () {
         inflightScans.set(key, created);
         // Detach so caller departure cannot cancel shared scans; finished scans warm the cache.
         // Register writes before releasing waiters, but start writing after delivering their summary.
-        yield* readWindow(input, settings, provisional, sessions, threadScope?.settledAtMs).pipe(
+        yield* readWindow(input, settings, provisional, scope).pipe(
           Effect.onExit((exit) =>
             Effect.sync(() => inflightScans.delete(key)).pipe(
               Effect.andThen(Exit.isSuccess(exit) ? schedulePersist : Effect.void),
@@ -1506,18 +1646,7 @@ export const make = Effect.gen(function* () {
       }),
     );
     const summary = yield* Deferred.await(deferred);
-    return threadScope === undefined
-      ? summary
-      : {
-          ...summary,
-          threadScope: {
-            threads: threadScope.threads,
-            remoteTasks: threadScope.remoteTasks,
-            inferredTasks: threadScope.inferredTasks,
-            activeThreadIds: threadScope.activeThreadIds,
-            unreadThreads,
-          },
-        };
+    return prepared === undefined ? summary : { ...summary, threadScope: prepared.coverage };
   });
 
   return { readSummary, refreshRates, awaitPersisted } as const;

@@ -28,6 +28,7 @@ type SentMessage = {
 };
 
 export type UsageSessions = ReadonlyMap<string, ReadonlyArray<UsageWindow>>;
+export type UsageSessionsByInstance = ReadonlyMap<ProviderInstanceId, UsageSessions>;
 
 export interface ThreadUsageScopeReader {
   readonly getThreadRecords: ProjectionStoreV2Shape["getThreadRecords"];
@@ -37,7 +38,7 @@ export interface ThreadUsageScopeReader {
 }
 
 export interface ThreadUsageScope {
-  readonly sessions: UsageSessions;
+  readonly sessionsByInstance: UsageSessionsByInstance;
   readonly threads: number;
   readonly remoteTasks: number;
   readonly inferredTasks: number;
@@ -45,6 +46,7 @@ export interface ThreadUsageScope {
   readonly instancesByThread: ReadonlyMap<ThreadId, ReadonlySet<ProviderInstanceId>>;
   readonly settledAtMs: number | null;
   readonly activityMs: number;
+  readonly completedRunIds: ReadonlyArray<RunId>;
 }
 
 const THREAD_USAGE_FIELDS = ["runs", "attempts", "providerThreads", "subagents"] as const;
@@ -83,15 +85,29 @@ const mergeWindows = (windows: ReadonlyArray<UsageWindow>): ReadonlyArray<UsageW
 export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(function* (
   reader: ThreadUsageScopeReader,
   rootThreadId: ThreadId,
+  resolveSessionId?: (instanceId: ProviderInstanceId, sessionId: string) => Effect.Effect<string>,
 ) {
   const recordsByThread = new Map<ThreadId, ThreadUsageRecords>();
   const transfersByThread = new Map<ThreadId, ReadonlyArray<OrchestrationV2ContextTransfer>>();
   const sentMessagesByThread = new Map<ThreadId, ReadonlyArray<SentMessage>>();
   const runStartsByThread = new Map<ThreadId, Array<RunStart>>();
+  const resolvedSessionIds = new Map<string, string>();
   const scopes = new Map<ThreadId, ScopeEntry>();
   const pending: Array<PendingScope> = [{ threadId: rootThreadId, all: true, runIds: [] }];
   const remoteTaskIds = new Set<NodeId>();
   const inferredTaskIds = new Set<NodeId>();
+  const canonicalSessionId = Effect.fnUntraced(function* (
+    instanceId: ProviderInstanceId,
+    sessionId: string,
+  ) {
+    const key = `${instanceId}\0${sessionId}`;
+    const cached = resolvedSessionIds.get(key);
+    if (cached !== undefined) return cached;
+    const resolved =
+      resolveSessionId === undefined ? sessionId : yield* resolveSessionId(instanceId, sessionId);
+    resolvedSessionIds.set(key, resolved);
+    return resolved;
+  });
 
   for (let pendingIndex = 0; pendingIndex < pending.length; pendingIndex += 1) {
     const request = pending[pendingIndex];
@@ -124,23 +140,47 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
     }
     if (newRunIds.size === 0 && !request.all) continue;
 
+    const loadedRunIds = new Set(records.runs.map((run) => run.id));
+    const runWorklist = [...newRunIds];
     for (const runId of newRunIds) scope.runIds.add(runId);
-    let addedContinuation = true;
-    while (addedContinuation) {
-      addedContinuation = false;
-      for (const run of records.runs) {
-        const continuesInScope =
-          (run.restartContinuationOfRunId !== undefined &&
-            newRunIds.has(run.restartContinuationOfRunId)) ||
-          (run.usageLimitContinuationOfRunId !== undefined &&
-            newRunIds.has(run.usageLimitContinuationOfRunId));
-        if (continuesInScope) {
-          if (!scope.runIds.has(run.id)) {
+    while (runWorklist.length > 0) {
+      const selectedParents = new Set(runWorklist.splice(0));
+      let addedContinuation = true;
+      while (addedContinuation) {
+        addedContinuation = false;
+        for (const run of records.runs) {
+          const continuesInScope =
+            (run.restartContinuationOfRunId !== undefined &&
+              selectedParents.has(run.restartContinuationOfRunId)) ||
+            (run.usageLimitContinuationOfRunId !== undefined &&
+              selectedParents.has(run.usageLimitContinuationOfRunId));
+          if (continuesInScope && !scope.runIds.has(run.id)) {
             scope.runIds.add(run.id);
             newRunIds.add(run.id);
+            selectedParents.add(run.id);
+            runWorklist.push(run.id);
             addedContinuation = true;
           }
         }
+      }
+
+      if (request.all) continue;
+      const { messages } = yield* reader.getThreadRecords(request.threadId, ["messages"], {
+        messageDelegatedCompletionParentRunIds: [...selectedParents],
+      });
+      for (const message of messages) {
+        if (
+          message.runId === null ||
+          !loadedRunIds.has(message.runId) ||
+          message.delegatedCompletion === undefined ||
+          !selectedParents.has(message.delegatedCompletion.parentRunId) ||
+          scope.runIds.has(message.runId)
+        ) {
+          continue;
+        }
+        scope.runIds.add(message.runId);
+        newRunIds.add(message.runId);
+        runWorklist.push(message.runId);
       }
     }
 
@@ -272,8 +312,13 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
   }
 
   const rootRecords = recordsByThread.get(rootThreadId);
-  const windowsBySession = new Map<string, Array<UsageWindow>>();
-  const addWindow = (sessionId: string, window: UsageWindow) => {
+  const windowsByInstance = new Map<ProviderInstanceId, Map<string, Array<UsageWindow>>>();
+  const addWindow = (instanceId: ProviderInstanceId, sessionId: string, window: UsageWindow) => {
+    let windowsBySession = windowsByInstance.get(instanceId);
+    if (windowsBySession === undefined) {
+      windowsBySession = new Map();
+      windowsByInstance.set(instanceId, windowsBySession);
+    }
     const windows = windowsBySession.get(sessionId);
     if (windows === undefined) windowsBySession.set(sessionId, [window]);
     else windows.push(window);
@@ -290,7 +335,21 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
       rootRecords.attempts,
       (attempt) => attempt.providerThreadId,
     );
-    const rootSessions = new Set<string>();
+    const rootSessions = new Map<ProviderInstanceId, Set<string>>();
+    // Per-session bookkeeping shares the scope resolver's span.
+    const addRootSession = Effect.fnUntraced(function* (
+      instanceId: ProviderInstanceId,
+      sessionId: string | null | undefined,
+    ) {
+      if (sessionId == null) return;
+      const resolvedSessionId = yield* canonicalSessionId(instanceId, sessionId);
+      let sessions = rootSessions.get(instanceId);
+      if (sessions === undefined) {
+        sessions = new Set();
+        rootSessions.set(instanceId, sessions);
+      }
+      sessions.add(resolvedSessionId);
+    });
     for (const providerThread of rootRecords.providerThreads) {
       if (
         providerThread.appThreadId !== rootThreadId &&
@@ -299,13 +358,23 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
         continue;
       }
       const nativeId = providerThread.nativeThreadRef?.nativeId;
-      if (nativeId != null) rootSessions.add(nativeId);
-      for (const attempt of attemptsByProviderThread.get(providerThread.id) ?? []) {
-        if (attempt.nativeThreadId !== undefined) rootSessions.add(attempt.nativeThreadId);
+      yield* addRootSession(providerThread.providerInstanceId, nativeId);
+    }
+    for (const [providerThreadId, attempts] of attemptsByProviderThread) {
+      const providerThread = rootRecords.providerThreads.find(
+        (candidate) => candidate.id === providerThreadId,
+      );
+      for (const attempt of attempts) {
+        yield* addRootSession(
+          attempt.providerInstanceId,
+          attempt.nativeThreadId ?? providerThread?.nativeThreadRef?.nativeId,
+        );
       }
     }
-    for (const sessionId of rootSessions) {
-      addWindow(sessionId, { startMs: rootStartMs, endMs: null });
+    for (const [instanceId, sessions] of rootSessions) {
+      for (const sessionId of sessions) {
+        addWindow(instanceId, sessionId, { startMs: rootStartMs, endMs: null });
+      }
     }
   }
 
@@ -315,14 +384,18 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
     if (records === undefined) continue;
 
     const currentSessions = new Map(
-      records.providerThreads.map((thread) => [thread.id, thread.nativeThreadRef?.nativeId]),
+      records.providerThreads.map((thread) => [
+        thread.id,
+        { instanceId: thread.providerInstanceId, sessionId: thread.nativeThreadRef?.nativeId },
+      ]),
     );
     const startedAttemptsByRun = Map.groupBy(
       records.attempts.filter((attempt) => attempt.startedAt !== null),
       (attempt) => attempt.runId,
     );
-    const startsBySession = new Map<string, Array<RunStart>>();
+    const startsByInstance = new Map<ProviderInstanceId, Map<string, Array<RunStart>>>();
     const addStart = (
+      instanceId: ProviderInstanceId,
       runId: RunId,
       ordinal: number,
       sessionId: string | null | undefined,
@@ -330,6 +403,11 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
     ) => {
       if (sessionId == null || startedAt === null) return;
       const start = { runId, ordinal, startMs: DateTime.toEpochMillis(startedAt) };
+      let startsBySession = startsByInstance.get(instanceId);
+      if (startsBySession === undefined) {
+        startsBySession = new Map();
+        startsByInstance.set(instanceId, startsBySession);
+      }
       const starts = startsBySession.get(sessionId);
       if (starts === undefined) startsBySession.set(sessionId, [start]);
       else starts.push(start);
@@ -339,39 +417,61 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
       if (run.providerThreadId === null) continue;
       const attempts = startedAttemptsByRun.get(run.id);
       if (attempts === undefined) {
-        addStart(run.id, run.ordinal, currentSessions.get(run.providerThreadId), run.startedAt);
+        const session = currentSessions.get(run.providerThreadId);
+        const sessionId = session?.sessionId;
+        addStart(
+          session?.instanceId ?? run.providerInstanceId,
+          run.id,
+          run.ordinal,
+          sessionId == null
+            ? sessionId
+            : yield* canonicalSessionId(session?.instanceId ?? run.providerInstanceId, sessionId),
+          run.startedAt,
+        );
         continue;
       }
       for (const attempt of attempts) {
+        const sessionId =
+          attempt.nativeThreadId ?? currentSessions.get(attempt.providerThreadId)?.sessionId;
         addStart(
+          attempt.providerInstanceId,
           run.id,
           run.ordinal,
-          attempt.nativeThreadId ?? currentSessions.get(attempt.providerThreadId),
+          sessionId == null
+            ? sessionId
+            : yield* canonicalSessionId(attempt.providerInstanceId, sessionId),
           attempt.startedAt,
         );
       }
     }
 
-    for (const [sessionId, starts] of startsBySession) {
-      starts.sort(compareRunStarts);
-      for (const [index, start] of starts.entries()) {
-        if (!scope.runIds.has(start.runId)) continue;
-        addWindow(sessionId, {
-          startMs: start.startMs,
-          endMs: starts[index + 1]?.startMs ?? null,
-        });
+    for (const [instanceId, startsBySession] of startsByInstance) {
+      for (const [sessionId, starts] of startsBySession) {
+        starts.sort(compareRunStarts);
+        for (const [index, start] of starts.entries()) {
+          if (!scope.runIds.has(start.runId)) continue;
+          addWindow(instanceId, sessionId, {
+            startMs: start.startMs,
+            endMs: starts[index + 1]?.startMs ?? null,
+          });
+        }
       }
     }
   }
 
-  const sessions = new Map<string, ReadonlyArray<UsageWindow>>();
-  for (const [sessionId, windows] of windowsBySession) {
-    sessions.set(sessionId, mergeWindows(windows));
+  const sessionsByInstance = new Map<ProviderInstanceId, UsageSessions>();
+  for (const [instanceId, windowsBySession] of windowsByInstance) {
+    const sessions = new Map<string, ReadonlyArray<UsageWindow>>();
+    for (const [sessionId, windows] of windowsBySession) {
+      sessions.set(sessionId, mergeWindows(windows));
+    }
+    sessionsByInstance.set(instanceId, sessions);
   }
 
   const activeThreadIds: Array<ThreadId> = [];
   const activeThreadIdSet = new Set<ThreadId>();
   const instancesByThread = new Map<ThreadId, ReadonlySet<ProviderInstanceId>>();
+  const completedRunIds = new Set<RunId>();
   let settledAtMs: number | null = null;
   let activityMs = 0;
   let hasRunningCountedRun = false;
@@ -396,16 +496,22 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
         activityMs = Math.max(activityMs, startMs);
       }
       if (run.completedAt !== null) {
+        completedRunIds.add(run.id);
         const completedMs = DateTime.toEpochMillis(run.completedAt);
         settledAtMs = settledAtMs === null ? completedMs : Math.max(settledAtMs, completedMs);
         activityMs = Math.max(activityMs, completedMs);
+      }
+    }
+    for (const attempt of records?.attempts ?? []) {
+      if (scope.runIds.has(attempt.runId) && attempt.startedAt !== null) {
+        instances.add(attempt.providerInstanceId);
       }
     }
     instancesByThread.set(threadId, instances);
   }
 
   return {
-    sessions,
+    sessionsByInstance,
     threads:
       1 +
       [...scopes].filter(([threadId, scope]) => threadId !== rootThreadId && scope.runIds.size > 0)
@@ -416,5 +522,6 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
     instancesByThread,
     settledAtMs: hasRunningCountedRun ? null : (settledAtMs ?? 0),
     activityMs,
+    completedRunIds: [...completedRunIds].sort(),
   } satisfies ThreadUsageScope;
 });
