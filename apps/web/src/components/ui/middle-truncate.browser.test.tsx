@@ -42,6 +42,32 @@ describe("MiddleTruncate", () => {
     );
   });
 
+  it("shows the branch prefix when the final grapheme cannot fit", async () => {
+    const tail = `${"👩‍".repeat(30)}💻`;
+    const value = `feature/abcdefghijklmnop${tail}`;
+    const label = (width: number) => (
+      <div style={{ width }}>
+        <MiddleTruncate value={value} className="w-full" data-testid="branch-label" />
+      </div>
+    );
+    await using screen = await render(label(80));
+    const visibleParts = () =>
+      [...screen.getByTestId("branch-label").element().querySelectorAll("span")]
+        .filter(
+          (part) =>
+            part.childElementCount === 0 &&
+            part.getBoundingClientRect().width > 0 &&
+            getComputedStyle(part).visibility === "visible",
+        )
+        .map((part) => part.textContent);
+
+    await expect.poll(() => visibleParts().some((part) => part?.startsWith("feature/"))).toBe(true);
+
+    await screen.rerender(label(1000));
+
+    await expect.poll(visibleParts).toContain(tail);
+  });
+
   it.each([
     ["Fix the sidebar", 7],
     ["report\u2003\u2003draft.txt", 9],
@@ -62,7 +88,7 @@ describe("MiddleTruncate", () => {
   it("keeps the raw value's tail when collapsing its spaces", async () => {
     await using screen = await render(<MiddleTruncate value={"longprefix a  b.txt"} />);
 
-    expect(screen.container.querySelector("[title] > span:last-child")?.textContent).toBe(
+    expect(screen.container.querySelector("[title] > span:nth-child(2)")?.textContent).toBe(
       "x a b.txt",
     );
   });
