@@ -11,11 +11,7 @@ import {
   type Node as ProseMirrorNode,
   type ResolvedPos,
 } from "@tiptap/pm/model";
-import {
-  Bold,
-  starInputRegex as boldStarInputRegex,
-  underscoreInputRegex as boldUnderscoreInputRegex,
-} from "@tiptap/extension-bold";
+import { Bold, starInputRegex as boldStarInputRegex } from "@tiptap/extension-bold";
 import { Code } from "@tiptap/extension-code";
 import { Blockquote } from "@tiptap/extension-blockquote";
 import { CodeBlock } from "@tiptap/extension-code-block";
@@ -360,10 +356,7 @@ export const ComposerItalicExtension = Italic.extend({
 
 export const ComposerBoldExtension = Bold.extend({
   addInputRules() {
-    return [
-      markInputRuleOutsideCode(boldStarInputRegex, this.type),
-      markInputRuleOutsideCode(boldUnderscoreInputRegex, this.type),
-    ];
+    return [markInputRuleOutsideCode(boldStarInputRegex, this.type)];
   },
 });
 
