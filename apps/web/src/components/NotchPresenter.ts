@@ -33,7 +33,10 @@ export function startNotchPresenter(registry: AtomRegistry.AtomRegistry, router:
     const serialized = JSON.stringify(state);
     if (serialized === lastSent) return;
     lastSent = serialized;
-    void bridge.setNotchState(state).catch(() => undefined);
+    // Forget a failed send so the same state is sent again on the next publish.
+    void bridge.setNotchState(state).catch(() => {
+      if (lastSent === serialized) lastSent = null;
+    });
   };
 
   const publish = () => {
