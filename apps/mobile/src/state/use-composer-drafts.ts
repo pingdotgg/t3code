@@ -183,6 +183,7 @@ export interface ComposerDraftInsertion {
   readonly text: string;
   readonly start: number;
   readonly end: number;
+  readonly appendAfterEdits?: boolean;
 }
 
 export function captureComposerDraftInsertion(
@@ -203,7 +204,7 @@ function mapCapturedRange(
 ): { start: number; end: number } | null {
   if (captured.text === text) return captured;
   // A replaced selection is not safe to delete after edits; only a caret follows them.
-  if (captured.start !== captured.end) return null;
+  if (captured.appendAfterEdits || captured.start !== captured.end) return null;
   const previous = captured.text;
   const shared = Math.min(previous.length, text.length);
   let prefix = 0;
@@ -422,10 +423,14 @@ function draftWithInsertedContext(
   for (const record of content.context.records) records.set(record.contextId, record);
   const context = referencedComposerContext(text, { version: 1, records: [...records.values()] });
   if ((context?.records.length ?? 0) > maxContextRecords) return null;
+  const editingSelection =
+    target?.appendAfterEdits && target.text !== draft.text
+      ? readComposerDraftSelection(draftKey, draft.text)
+      : null;
   rememberComposerDraftSelection(
     draftKey,
     text,
-    caretAfterInsertion(draftKey, draft.text, { start, end }, insertion.length),
+    editingSelection ?? caretAfterInsertion(draftKey, draft.text, { start, end }, insertion.length),
   );
   return withReferencedContextFiles(draft, text, context);
 }

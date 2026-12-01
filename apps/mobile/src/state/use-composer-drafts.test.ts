@@ -914,6 +914,39 @@ describe("mobile composer drafts", () => {
     expect(captureComposerDraftInsertion(key)).toMatchObject({ start: caret, end: caret });
   });
 
+  it("appends a picked photo after edits made during processing without moving the caret", async () => {
+    const key = "environment-1:typing-during-photo-pick";
+    const image = {
+      id: "picked-photo",
+      type: "image" as const,
+      name: "photo.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+      fileUri: "file:///photo.png",
+      previewUri: "file:///photo.png",
+    };
+    setComposerDraftText(key, "Review it");
+    const insertion = {
+      ...captureComposerDraftInsertion(key, { start: 7, end: 7 }),
+      appendAfterEdits: true,
+    };
+    const processing = Promise.withResolvers<void>();
+    const pending = processing.promise.then(() =>
+      appendComposerDraftAttachments(key, [image], { appendReference: true, insertion }),
+    );
+
+    setComposerDraftText(key, "Review this it");
+    rememberComposerDraftSelection(key, "Review this it", { start: 11, end: 11 });
+    processing.resolve();
+    expect(await pending).toBe(0);
+
+    const draft = getComposerDraftSnapshot(key);
+    const photo = formatComposerContextReference(draft.context!.records[0]!);
+    expect(draft.text).toBe(`Review this it ${photo} `);
+    expect(draft.attachments).toEqual([image]);
+    expect(captureComposerDraftInsertion(key)).toMatchObject({ start: 11, end: 11 });
+  });
+
   it.each(["attachment", "context", "imported context"])(
     "releases a selected file when replaced by %s",
     async (kind) => {

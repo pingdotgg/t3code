@@ -70,7 +70,7 @@ export function useComposerAttachmentActions(props: {
   const onPickDraftMedia = async () => {
     const key = props.draftKey;
     if (!key || props.locked) return;
-    const insertion = captureComposerDraftInsertion(key);
+    const insertion = { ...captureComposerDraftInsertion(key), appendAfterEdits: true };
     await withDraftOperation(key, async (signal) => {
       const result = await pickComposerMedia({
         existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
