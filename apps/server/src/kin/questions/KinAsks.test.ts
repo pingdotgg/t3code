@@ -1,5 +1,6 @@
 import { markPrivate, privateTo } from "../connections/privateTurn.ts";
 import { askQuestion, askRequest, inAskTurn } from "./askTool.ts";
+import { hashedEventId } from "../lead/eventIds.ts";
 import { markOutside, outsideStamp, stampEvent, storedStamp } from "../lead/OutsideContent.ts";
 import { assert, it } from "@effect/vitest";
 import {
@@ -1820,7 +1821,10 @@ it.effect(
       // Zoya is in the team chat it came from: her card carries the stamp to its answer's wake.
       const kept = yield* raised(zoya.personId, "in-chat");
       yield* chat.act(zoya, tap((yield* asks.read(kept.askId, [zoya])).widget));
-      assert.strictEqual(yield* storedStamp(orgId, `${orgId}:ask:${kept.askId}:answered`), stamp);
+      assert.strictEqual(
+        yield* storedStamp(orgId, hashedEventId("ask", `${orgId}\0ask:${kept.askId}:answered`)),
+        stamp,
+      );
       // Someone not in that chat, or the owners, would be a new audience: refused, nothing asked.
       yield* sql`UPDATE kin_chat_members SET left_at = ${at} WHERE chat_id = ${groupId}
         AND person_id = ${arjun.personId}`;

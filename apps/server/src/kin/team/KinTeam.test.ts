@@ -50,6 +50,7 @@ import {
   storedStamp,
 } from "../lead/OutsideContent.ts";
 import { KinEventQueue } from "../lead/KinEventQueue.ts";
+import { hashedEventId } from "../lead/eventIds.ts";
 import { LeadMemory } from "../lead/LeadMemory.ts";
 import { KinMemoryChanges } from "../memory/MemoryChanges.ts";
 import type { KinDecision } from "../memory/MemoryWriter.ts";
@@ -1038,7 +1039,10 @@ it.effect("team: a card brought from a turn that read outside text wakes its ans
         value: "option-1",
         clientActionId: "rhea-net-30",
       });
-      assert.strictEqual(yield* storedStamp(orgId, `${orgId}:ask:${askId}:answered`), stamp);
+      assert.strictEqual(
+        yield* storedStamp(orgId, hashedEventId("ask", `${orgId}\0ask:${askId}:answered`)),
+        stamp,
+      );
     }).pipe(Effect.provide(layer)),
   ),
 );
@@ -1205,7 +1209,10 @@ it.effect("team: a pass between an outside-read say and the bring keeps the card
         {
           closingWake: yield* storedStamp(orgId, closing.eventId),
           card: yield* storedStamp(orgId, `ask-source:${askId}`),
-          answered: yield* storedStamp(orgId, `${orgId}:ask:${askId}:answered`),
+          answered: yield* storedStamp(
+            orgId,
+            hashedEventId("ask", `${orgId}\0ask:${askId}:answered`),
+          ),
         },
         { closingWake: stamp, card: stamp, answered: stamp },
         "an outside-read say reached the owner's card through a pass, and its answer runs unconfined",
