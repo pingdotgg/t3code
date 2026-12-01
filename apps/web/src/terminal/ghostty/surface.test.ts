@@ -620,7 +620,10 @@ describe("GhosttyTerminalSurface visibility", () => {
     surface.input.readOnly = true;
     // 20 columns here; the PTY stays 40 wide because a read-only viewer never resizes it.
     surface.setSharedGrid({ cols: 40, rows: 4 });
-    surface.resetAndWrite("done\r\n\x1b]133;A;redraw=1\x07~/a-rather-long-folder $ \x1b]133;I\x07");
+    surface.resetAndWrite(
+      "done\r\n\x1b]133;A;redraw=1\x07~/a-rather-long-folder $ \x1b]133;I\x07",
+      { cols: 40, rows: 4 },
+    );
     harness.flushFrame();
     const text = harness.renderedSnapshot.rowData.map((row) => row.text.trimEnd()).join("");
     expect(text).toContain("~/a-rather-long-folder $");
@@ -629,10 +632,39 @@ describe("GhosttyTerminalSurface visibility", () => {
   it("replays history at the PTY's grid so a narrower surface clears the redrawn prompt", async () => {
     const harness = createHarness();
     const surface = await harness.create();
-    // 20 columns here; the PTY is still 40 wide, as when a split narrows the terminal.
-    surface.setSharedGrid({ cols: 40, rows: 4 });
     const prompt = "\x1b]133;A;redraw=1\x07~/a-rather-long-folder $ \x1b]133;I\x07";
-    surface.resetAndWrite(`done\r\n${prompt}`);
+    // The history was written 40 wide; this 20-column viewer narrows the PTY, and the
+    // resize lands before the surface reads the snapshot.
+    const seed = nextTerminalAttachSeedState();
+    const attached = applyTerminalAttachStreamEvent(seed, {
+      type: "snapshot",
+      snapshot: {
+        threadId: "thread",
+        terminalId: "term-1",
+        cwd: "/repo",
+        worktreePath: null,
+        status: "running",
+        pid: 123,
+        history: `done\r\n${prompt}`,
+        exitCode: null,
+        exitSignal: null,
+        label: "Terminal",
+        updatedAt: "2026-10-20T00:00:00.000Z",
+        cols: 40,
+        rows: 4,
+      },
+    });
+    const narrowed = applyTerminalAttachStreamEvent(attached, {
+      type: "activity",
+      threadId: "thread",
+      terminalId: "term-1",
+      hasRunningSubprocess: false,
+      label: "Terminal",
+      cols: 20,
+      rows: 4,
+    });
+    surface.setSharedGrid(narrowed.grid);
+    synchronizeTerminalSession(surface, seed, narrowed, INITIAL_TERMINAL_OUTPUT_CURSOR);
     // The shell redraws its prompt once the PTY takes the new width.
     surface.write(`\r\x1b[J${prompt}`);
     harness.flushFrame();

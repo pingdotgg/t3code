@@ -197,14 +197,22 @@ export function applyTerminalAttachStreamEvent(
         ...terminalBufferStateFromSnapshot(event.snapshot, maxBufferBytes, current),
         lifecycleVersion: current.lifecycleVersion + 1,
       };
-    case "output":
+    case "output": {
+      const output = appendOutput(current.output, event.data, maxBufferBytes);
       return {
         ...current,
-        output: appendOutput(current.output, event.data, maxBufferBytes),
+        // Output after a resize is written at the new grid, so a replay starts there.
+        output:
+          current.grid === null ||
+          (output.replayGrid?.cols === current.grid.cols &&
+            output.replayGrid.rows === current.grid.rows)
+            ? output
+            : { ...output, replayGrid: current.grid },
         status: current.status === "closed" ? "running" : current.status,
         error: null,
         version: current.version + 1,
       };
+    }
     case "cleared":
       return {
         ...current,

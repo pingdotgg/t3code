@@ -210,6 +210,21 @@ describe("terminal session reducers", () => {
     expect(attached.grid).toEqual({ cols: 130, rows: 15 });
     expect(narrowed).toEqual({ ...attached, grid: { cols: 54, rows: 15 } });
     expect(unchanged).toBe(narrowed);
+    // A renderer that reads after the resize still replays the history at the grid it was
+    // written at; output after the resize moves the replay to the new grid.
+    expect(readTerminalOutputUpdate(narrowed.output, INITIAL_TERMINAL_OUTPUT_CURSOR)).toMatchObject(
+      { type: "reset", grid: { cols: 130, rows: 15 } },
+    );
+    const redrawn = applyTerminalAttachStreamEvent(narrowed, {
+      type: "output",
+      threadId: TARGET.threadId,
+      terminalId: TARGET.terminalId,
+      data: "$ ",
+    });
+    expect(readTerminalOutputUpdate(redrawn.output, INITIAL_TERMINAL_OUTPUT_CURSOR)).toMatchObject({
+      type: "reset",
+      grid: { cols: 54, rows: 15 },
+    });
   });
 
   it("preserves a BOM code point at a new output chunk boundary", () => {

@@ -260,7 +260,8 @@ const ReadyTerminalSurface = memo(function ReadyTerminalSurface({
     const view = nativeRef.current;
     if (!streaming || !nativeReady || view === null) return;
     const writer = createTerminalOutputWriter(
-      (data, reset) => view.writeOutput(data, reset),
+      (data, reset, replayGrid) =>
+        view.writeOutput(data, reset, replayGrid?.cols ?? 0, replayGrid?.rows ?? 0),
       () => isReadOnly(),
     );
     writerRef.current = writer;

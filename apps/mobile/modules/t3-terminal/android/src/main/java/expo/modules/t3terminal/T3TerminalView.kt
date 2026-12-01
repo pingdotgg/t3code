@@ -65,6 +65,10 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
   private var terminalHandle = 0L
   private var fedBuffer = ""
   private var streamedOutput: TerminalOutputBuffer? = null
+
+  // The PTY grid the streamed output was written at, which a replay starts from.
+  private var streamedGrid: Pair<Int, Int>? = null
+
   private var cols = 0
   private var rows = 0
   private var cellSize = 0 to 0
@@ -393,11 +397,9 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
     if (terminalHandle != 0L || cols <= 0 || rows <= 0 || isCleanedUp) return
     // Streamed history was written at the PTY's grid. Replay it there and then resize, as a
     // live terminal would, so Ghostty clears the marked prompt the shell redraws at this size.
-    val replay = sharedGrid.takeIf {
-      streamedOutput != null && it.size == 2 && it[0] > 0 && it[1] > 0
-    }
-    val replayCols = replay?.get(0) ?: cols
-    val replayRows = replay?.get(1) ?: rows
+    val replay = streamedGrid.takeIf { streamedOutput != null }
+    val replayCols = replay?.first ?: cols
+    val replayRows = replay?.second ?: rows
     terminalHandle = GhosttyBridge.nativeCreate(
       replayCols,
       replayRows,
@@ -459,8 +461,9 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
     renderSnapshot()
   }
 
-  fun writeOutput(data: String, reset: Boolean) {
+  fun writeOutput(data: String, reset: Boolean, replayCols: Int, replayRows: Int) {
     if (isCleanedUp) return
+    streamedGrid = (replayCols to replayRows).takeIf { replayCols > 0 && replayRows > 0 }
     val output = streamedOutput ?: TerminalOutputBuffer()
     val bytes = data.toByteArray(Charsets.UTF_8)
     output.write(bytes, reset)

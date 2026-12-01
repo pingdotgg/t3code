@@ -31,17 +31,17 @@ it("appends across rollover without replay and seeds fresh writers with only bou
     chunks.push(chunk);
     state = append(state, chunk);
     await writer.write(state.output);
-    expect(write).toHaveBeenLastCalledWith(chunk, false);
+    expect(write).toHaveBeenLastCalledWith(chunk, false, null);
   }
   expect(state.output.retainedBytes).toBe(DEFAULT_MAX_TERMINAL_BUFFER_BYTES);
   const retained = chunks.slice(-32).join("");
   expect(terminalOutputText(state.output)).toBe(retained);
-  expect(write.mock.calls.filter(([, reset]) => reset)).toEqual([["", true]]);
+  expect(write.mock.calls.filter(([, reset]) => reset)).toEqual([["", true, null]]);
   expect(write.mock.calls.reduce((total, [data]) => total + data.length, 0)).toBe(2 * 1024 * 1024);
 
   const remountedWrite = vi.fn(async () => {});
   await createTerminalOutputWriter(remountedWrite, () => false).write(state.output);
-  expect(remountedWrite.mock.calls).toEqual([[retained, true]]);
+  expect(remountedWrite.mock.calls).toEqual([[retained, true, null]]);
 });
 
 it("recovers the newer snapshot queued during a rejected append without a third write", async () => {
@@ -64,12 +64,12 @@ it("recovers the newer snapshot queued during a rejected append without a third 
   release.resolve();
   await draining;
   expect(write.mock.calls).toEqual([
-    ["initial", true],
-    ["-first", false],
-    ["initial-first-latest", true],
+    ["initial", true, null],
+    ["-first", false, null],
+    ["initial-first-latest", true, null],
   ]);
   await writer.write(append(latest, "-next").output);
-  expect(write).toHaveBeenLastCalledWith("-next", false);
+  expect(write).toHaveBeenLastCalledWith("-next", false, null);
 });
 
 it("keeps a read-only viewer's prompt when the shell's redraw mark spans two outputs", async () => {

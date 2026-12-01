@@ -12,8 +12,9 @@ public class T3TerminalModule: Module {
     ])
 
     View(T3TerminalView.self) {
-      AsyncFunction("writeOutput") { (view: T3TerminalView, data: String, reset: Bool) in
-        view.writeOutput(data, reset: reset)
+      AsyncFunction("writeOutput") {
+        (view: T3TerminalView, data: String, reset: Bool, replayCols: Int, replayRows: Int) in
+        view.writeOutput(data, reset: reset, replayCols: replayCols, replayRows: replayRows)
       }
 
       AsyncFunction("resetInput") { (view: T3TerminalView) in

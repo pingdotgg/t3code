@@ -15,8 +15,14 @@ class T3TerminalModule : Module() {
     )
 
     View(T3TerminalView::class) {
-      AsyncFunction("writeOutput") { view: T3TerminalView, data: String, reset: Boolean ->
-        view.writeOutput(data, reset)
+      AsyncFunction("writeOutput") {
+          view: T3TerminalView,
+          data: String,
+          reset: Boolean,
+          replayCols: Int,
+          replayRows: Int
+        ->
+        view.writeOutput(data, reset, replayCols, replayRows)
       }
 
       // The Android input field already clears after every change.

@@ -833,15 +833,17 @@ export class GhosttyTerminalSurface {
     this.requestRender();
   }
 
-  resetAndWrite(data: string): void {
+  /** `replay` is the PTY grid the history was written at, kept with the output. */
+  resetAndWrite(
+    data: string,
+    replay: { readonly cols: number; readonly rows: number } | null = null,
+  ): void {
     if (this.disposed) return;
     this.cancelSynchronizedRenderTimer();
     this.lastMouseMotionData = null;
     this.promptFilter.reset();
-    // The history was written at the PTY's grid. Replay it there and then
-    // resize, as a live terminal would, so Ghostty reflows it and clears the
-    // marked prompt that the shell redraws once the PTY takes this size.
-    const replay = this.sharedGrid;
+    // Replay the history at its grid and then resize, as a live terminal would,
+    // so Ghostty reflows it and clears the marked prompt the shell redraws.
     if (replay !== null) {
       this.core.resize(replay.cols, replay.rows, this.metrics.width, this.metrics.height);
     }

@@ -219,6 +219,8 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   private var lastReportedGrid: (cols: Int, rows: Int)?
   private var lastAppliedBuffer = ""
   private var streamedOutput: TerminalOutputBuffer?
+  // The PTY grid the streamed output was written at, which a replay starts from.
+  private var streamedGrid: (cols: Int, rows: Int)?
   private var pendingVerticalScrollPoints: CGFloat = 0
   private var menuText: String?
   private var sentInput = ""
@@ -705,7 +707,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     setupWriteCallback()
     resizeSurface()
     if let streamedOutput {
-      replayAtSharedGrid(streamedOutput.data)
+      replayAtStreamedGrid(streamedOutput.data)
     } else if !hasPendingBuffer {
       feedBuffer(initialBuffer)
     }
@@ -798,7 +800,8 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     createSurfaceIfPossible()
   }
 
-  func writeOutput(_ data: String, reset: Bool) {
+  func writeOutput(_ data: String, reset: Bool, replayCols: Int, replayRows: Int) {
+    streamedGrid = replayCols > 0 && replayRows > 0 ? (replayCols, replayRows) : nil
     let output = streamedOutput ?? TerminalOutputBuffer()
     let bytes = Data(data.utf8)
     output.write(bytes, reset: reset)
@@ -814,20 +817,20 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
 
   // Streamed history was written at the PTY's grid. Replay it there and then fit, as a live
   // terminal would, so Ghostty clears the marked prompt the shell redraws at this size.
-  private func replayAtSharedGrid(_ data: Data) {
-    guard let surface, sharedGrid.count == 2, sharedGrid[0] > 0, sharedGrid[1] > 0 else {
+  private func replayAtStreamedGrid(_ data: Data) {
+    guard let surface, let replay = streamedGrid else {
       feedData(data)
       return
     }
     let current = ghostty_surface_size(surface)
     let cols = Int(current.columns)
     let rows = Int(current.rows)
-    guard cols != sharedGrid[0] || rows != sharedGrid[1] else {
+    guard cols != replay.cols || rows != replay.rows else {
       feedData(data)
       return
     }
-    let width = Int(current.width_px) + (sharedGrid[0] - cols) * Int(current.cell_width_px)
-    let height = Int(current.height_px) + (sharedGrid[1] - rows) * Int(current.cell_height_px)
+    let width = Int(current.width_px) + (replay.cols - cols) * Int(current.cell_width_px)
+    let height = Int(current.height_px) + (replay.rows - rows) * Int(current.cell_height_px)
     ghostty_surface_set_size(surface, UInt32(max(width, 1)), UInt32(max(height, 1)))
     feedData(data)
     resizeSurface()
