@@ -1667,6 +1667,7 @@ const layerToolExposure = Layer.effect(
           description: tool.description ?? "",
           inputSchema: tool.inputSchema,
           isEnabled: () => isToolRegistrationEnabled(annotations),
+          pack: Context.getOrUndefined(annotations, McpToolExposure.Pack),
         })),
       () => server.notifications["notifications/tools/list_changed"]({}),
     );
@@ -1819,6 +1820,9 @@ const layerDeferredListing = McpServer.visibility(
       const mode = parseMcpToolExposureMode(headers[MCP_TOOL_EXPOSURE_HEADER]);
       if (mode === undefined || providerSessionId === undefined) {
         return target !== McpToolExposure.TOOL_SEARCH && target !== McpToolExposure.TOOL_CALL;
+      }
+      if (mode === "deferred" && exposure.relisted(providerSessionId)) {
+        yield* Effect.logDebug("mcp.tool-search.relisted", { providerSessionId });
       }
       return exposure.isListed(providerSessionId, target, mode);
     });

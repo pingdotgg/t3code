@@ -74,6 +74,17 @@ and permission claims match what the protocol can enforce.
   bypass a provider's sandbox or approval rules.
 - **T3 MCP tools.** Inject the thread's authenticated MCP server so agents can reach T3 tools, and
   keep turns working if that server is unreachable.
+- **Listing tools on demand needs a harness that lists again.** T3 can list only a few tools and
+  reveal the rest through `tool_search` (`deferMcpTools: true`). That works only when the harness
+  calls `tools/list` again after `notifications/tools/list_changed`, which arrives in the SSE body of
+  the `tool_search` response, and gives its model the new tools in the same turn. Many harnesses do
+  not: Cursor reads tools once per run, and Codex ignores the notification unless a feature flag is
+  on. With deferral on, such a harness leaves its model with four tools, so check it with
+  [`mcp-relist-probe.ts`](../../apps/server/scripts/mcp-relist-probe.ts) first. A harness that does
+  not list again can take `deferMcpTools: "proxy"` instead: `tool_search` returns schemas and
+  `tool_call` runs the tool, at the cost of the harness no longer seeing which tool ran. The full
+  list is the default. The runbook and the last observations are in
+  [MCP tool deferral](../operations/06_mcp-tool-deferral.md).
 
 ## Model manifest
 
