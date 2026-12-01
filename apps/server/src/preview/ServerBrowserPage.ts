@@ -1000,6 +1000,94 @@ const typeKeys = async (page: Page, text: string, timeoutMs: number, deadline: n
   }
 };
 
+// Returns the frame element itself for a frame hit, so the caller can look inside it.
+const EDITABLE_AT_POINT_SCRIPT = `(x, y) => {
+  let element = document.elementFromPoint(x, y);
+  while (element && element.shadowRoot) {
+    const inner = element.shadowRoot.elementFromPoint(x, y);
+    if (!inner || inner === element) break;
+    element = inner;
+  }
+  if (element && element.tagName === "LABEL" && element.control) element = element.control;
+  if (!element) return false;
+  if (element.tagName === "IFRAME" || element.tagName === "FRAME") return element;
+  if (element.isContentEditable) return true;
+  if (element.tagName === "TEXTAREA") return !element.disabled && !element.readOnly;
+  if (element.tagName !== "INPUT") return false;
+  const nonText = ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"];
+  return !nonText.includes(element.type) && !element.disabled && !element.readOnly;
+}`;
+const EDITABLE_FRAME_DEPTH_LIMIT = 8;
+type FrameStyle = {
+  readonly paddingLeft: string;
+  readonly paddingTop: string;
+  readonly transform: string;
+  readonly rotate: string;
+  readonly scale: string;
+  readonly zoom: string;
+};
+type FrameBox = {
+  readonly clientLeft: number;
+  readonly clientTop: number;
+  readonly parentElement: FrameBox | null;
+  getBoundingClientRect(): { readonly left: number; readonly top: number };
+  readonly ownerDocument: {
+    readonly defaultView: { getComputedStyle(element: FrameBox): FrameStyle };
+  };
+};
+
+/** Whether a viewport point lands on an editable element, looking inside the frames it hits. */
+export const editableAtPoint = async (page: Page, x: number, y: number) => {
+  let frame = page.mainFrame();
+  for (let depth = 0; depth < EDITABLE_FRAME_DEPTH_LIMIT; depth++) {
+    const hit = await frame
+      .evaluateHandle(`(${EDITABLE_AT_POINT_SCRIPT})(${x}, ${y})`)
+      .catch((cause: unknown) => {
+        if (depth === 0) throw cause;
+        return null;
+      });
+    // A frame that cannot be read keeps the keyboard reachable.
+    if (!hit) return true;
+    try {
+      const element = hit.asElement();
+      if (!element) return (await hit.jsonValue()) === true;
+      const child = await element.contentFrame();
+      if (!child) return true;
+      // The frame's content box, in its parent's viewport, is the child's viewport origin. Scale,
+      // rotation and zoom are not undone by an offset, so those frames keep the keyboard reachable.
+      const origin = await element.evaluate((node) => {
+        const box = node as FrameBox;
+        const view = box.ownerDocument.defaultView;
+        for (let el: FrameBox | null = box; el; el = el.parentElement) {
+          const style = view.getComputedStyle(el);
+          if (
+            style.transform !== "none" ||
+            style.rotate !== "none" ||
+            style.scale !== "none" ||
+            style.zoom !== "1"
+          )
+            return null;
+        }
+        const rect = box.getBoundingClientRect();
+        const style = view.getComputedStyle(box);
+        return {
+          left: rect.left + box.clientLeft + parseFloat(style.paddingLeft),
+          top: rect.top + box.clientTop + parseFloat(style.paddingTop),
+        };
+      });
+      if (!origin) return true;
+      frame = child;
+      x -= origin.left;
+      y -= origin.top;
+    } catch {
+      return true;
+    } finally {
+      await hit.dispose().catch(constVoid);
+    }
+  }
+  return true;
+};
+
 export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
   // One deadline across steps keeps the reply inside the broker's grace; Playwright reads 0 as none.
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;

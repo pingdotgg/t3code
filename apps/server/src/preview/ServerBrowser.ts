@@ -160,22 +160,6 @@ const awaitViewer = async (tab: ServerTab, timeoutMs: number) => {
   clearTimeout(timer);
 };
 
-const EDITABLE_AT_POINT_SCRIPT = `(x, y) => {
-  let element = document.elementFromPoint(x, y);
-  while (element && element.shadowRoot) {
-    const inner = element.shadowRoot.elementFromPoint(x, y);
-    if (!inner || inner === element) break;
-    element = inner;
-  }
-  if (element && element.tagName === "LABEL" && element.control) element = element.control;
-  if (!element) return false;
-  if (element.tagName === "IFRAME" || element.tagName === "FRAME") return true;
-  if (element.isContentEditable) return true;
-  if (element.tagName === "TEXTAREA") return !element.disabled && !element.readOnly;
-  if (element.tagName !== "INPUT") return false;
-  const nonText = ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"];
-  return !nonText.includes(element.type) && !element.disabled && !element.readOnly;
-}`;
 // Larger selects keep the real press: their options would not fit the 8 MB viewer socket bound.
 const SELECT_MENU_OPTION_LIMIT = 10_000;
 const SELECT_MENU_LABEL_LIMIT = 150;
@@ -3625,11 +3609,8 @@ const make = Effect.gen(function* () {
       case "probe": {
         const x = num(message.x);
         const y = num(message.y);
-        const result = await session.send("Runtime.evaluate", {
-          expression: `(${EDITABLE_AT_POINT_SCRIPT})(${x}, ${y})`,
-          returnByValue: true,
-        });
-        viewer.push({ _tag: "probe", x, y, editable: result.result.value === true });
+        const editable = await ServerBrowserPage.editableAtPoint(tab.page, x, y);
+        viewer.push({ _tag: "probe", x, y, editable });
         return;
       }
     }

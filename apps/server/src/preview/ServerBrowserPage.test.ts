@@ -413,6 +413,29 @@ describe("server browser element refs", () => {
     expect(await inner.inputValue()).toBe("");
   });
 
+  it("answers editable only for a field under the point inside a scrolled cross-origin frame", async () => {
+    await page.route("http://*.test/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: route.request().url().startsWith("http://top.test/")
+          ? `<div style="height:1500px"></div><iframe src="http://frame.test/" style="border:30px solid;padding:20px;width:400px;height:300px;${route.request().url().includes("scaled") ? "transform:scale(2);transform-origin:0 0" : ""}"></iframe><div style="height:1500px"></div>`
+          : `<p id="text">Not a field</p><input id="field">`,
+      }),
+    );
+    const probe = async (target: string) => {
+      const box = (await page.frameLocator("iframe").locator(target).boundingBox())!;
+      return ServerBrowserPage.editableAtPoint(page, box.x + box.width / 2, box.y + box.height / 2);
+    };
+    await page.goto("http://top.test/");
+    await page.evaluate("scrollTo(0, 1400)");
+    expect(await probe("#text")).toBe(false);
+    expect(await probe("#field")).toBe(true);
+    // A scaled frame cannot be mapped by an offset, so its field keeps the keyboard reachable.
+    await page.goto("http://top.test/?scaled");
+    await page.evaluate("scrollTo(0, 1400)");
+    expect(await probe("#field")).toBe(true);
+  });
+
   it("types into a field that builds its value from keydown, with and without clear", async () => {
     await page.setContent(
       `<input id=a><input id=b><script>for(const f of[a,b]){f.keys="";f.onkeydown=e=>{if(e.key.length===1){e.preventDefault();f.keys+=e.key}}}</script>`,
