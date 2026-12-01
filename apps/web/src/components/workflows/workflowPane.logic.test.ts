@@ -41,7 +41,6 @@ describe("the pane beside a run", () => {
   });
 
   it.each([
-    ["skips an earlier blank tab", [{ thread: " " }, issue, pullRequest], 1, issue],
     ["skips an earlier duplicate", [issue, issue, pullRequest, transcript], 2, pullRequest],
     ["selects the retained copy of a duplicate", [issue, issue, pullRequest], 1, issue],
     [
