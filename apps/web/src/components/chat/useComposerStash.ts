@@ -35,6 +35,7 @@ import { collectComposerPromptInlineTokens } from "../../composer-editor-mention
 import { compressImageForStash } from "../../lib/imageCompression";
 import { formatInlineContextReference } from "~/lib/composerContextReferences";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
+import { isContextMenuOpen } from "../../contextMenuFallback";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { countPreparingComposerImages } from "./preparingComposerImages";
 import {
@@ -71,6 +72,10 @@ import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread
 import { isInSideChatPane } from "../../lib/sideChatPane";
 import { useStableCallback } from "../../hooks/useStableCallback";
 
+const OPEN_MODAL_DIALOG_SELECTOR =
+  ':is([data-slot="dialog-popup"], [data-slot="alert-dialog-popup"], [data-slot="command-dialog-popup"], [data-slot="sidebar"][data-mobile="true"]):is([data-open],[data-ending-style])';
+const OPEN_SHEET_SELECTOR = '[data-slot="sheet-popup"]:is([data-open],[data-ending-style])';
+
 /**
  * The prompt stash: saving the draft aside, restoring or deleting an entry, the badge pulse,
  * and the stash shortcut. Its state lives here so the composer body only wires it up.
@@ -104,6 +109,13 @@ export function useComposerStash(input: {
     threadDraftTarget?: ChatComposerProps["composerDraftTarget"],
   ) => ReadonlyMap<string, string>;
   readonly expandMobileComposer: () => void;
+  /** Set while the composer edits a queued message: stashing moves that message to the stash. */
+  readonly editingQueuedMessage?: {
+    /** False when the queued message has attachments or context records the stash cannot hold. */
+    readonly canMoveToStash: boolean;
+    /** Ends the edit and removes the queued message once its text is stashed. */
+    readonly onMovedToStash: () => void;
+  } | null;
 }) {
   const {
     environmentId,
@@ -130,6 +142,7 @@ export function useComposerStash(input: {
     setComposerTrigger,
     importContextRecords,
     expandMobileComposer,
+    editingQueuedMessage,
   } = input;
   const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
@@ -167,20 +180,24 @@ export function useComposerStash(input: {
   };
 
   // Stable, so the check after the verify await sees a question that opened during it.
-  const refuseMachinesInAnswer = useStableCallback((menuEntry: PromptStashEntry) => {
-    // An answer to an agent's question carries no machines, so restoring here would drop them.
-    if (
-      pendingUserInputs.length > 0 &&
-      menuEntry.records?.some((record) => record.kind === "environment")
-    ) {
+  const refuseRestoreDuringQuestion = useStableCallback((menuEntry: PromptStashEntry) => {
+    if (pendingUserInputs.length === 0 && activePendingProgress === null) return false;
+    const restoreAfterQuestion = m(
+      msg("Restore this prompt after the agent's question is answered."),
+    );
+    if (menuEntry.records?.some((record) => record.kind === "environment")) {
       toastManager.add({
         type: "error",
         title: m(msg("Stashed machines can't go in an answer")),
-        description: m(msg("Restore this prompt after the agent's question is answered.")),
+        description: restoreAfterQuestion,
       });
-      return true;
+    } else {
+      toastManager.add({
+        type: "error",
+        title: restoreAfterQuestion,
+      });
     }
-    return false;
+    return true;
   });
 
   const restoreStashEntry = async (menuEntry: PromptStashEntry) => {
@@ -193,7 +210,7 @@ export function useComposerStash(input: {
       });
       return;
     }
-    if (refuseMachinesInAnswer(menuEntry)) return;
+    if (refuseRestoreDuringQuestion(menuEntry)) return;
     setIsStashMenuOpen(false);
 
     // An expired upload restores as a needs-reattach row instead of a reference
@@ -217,7 +234,7 @@ export function useComposerStash(input: {
     if (
       isRevertingCheckpoint() ||
       !isComposerDraftTargetOpen(composerTargetKey(composerDraftTarget)) ||
-      refuseMachinesInAnswer(menuEntry)
+      refuseRestoreDuringQuestion(menuEntry)
     ) {
       return;
     }
@@ -516,7 +533,8 @@ export function useComposerStash(input: {
       return;
     }
     const replyTo = getComposerDraft(composerDraftTarget)?.replyTo;
-    const trimmedPrompt = promptRef.current.trim();
+    // Leading whitespace can be code indentation, so only trailing whitespace is dropped.
+    const trimmedPrompt = promptRef.current.trimEnd();
     // A trailing chip only parses with whitespace after it, so keep one space to restore it.
     const endsWithChip =
       collectComposerPromptInlineTokens(promptRef.current).at(-1)?.end ===
@@ -559,6 +577,18 @@ export function useComposerStash(input: {
       });
       return;
     }
+    if (
+      files.some((file) => {
+        const upload = readAttachmentUpload(file.id);
+        return upload?.status === "failed" && upload.environmentId === environmentId;
+      })
+    ) {
+      toastManager.add({
+        type: "error",
+        title: m(msg("Retry or remove failed file uploads before stashing this prompt")),
+      });
+      return;
+    }
     const stashedFiles: PersistedComposerFileAttachment[] = [];
     for (const file of files) {
       if (composerFileNeedsReattach(file)) {
@@ -597,6 +627,7 @@ export function useComposerStash(input: {
     stashInFlightRef.current.add(snapshotKey);
 
     const stashTarget = composerDraftTarget;
+    const movedQueuedMessage = editingQueuedMessage ?? null;
     const entryId = randomUUID();
     const stashAndEncode = async () => {
       // Ordering matters in both directions: writing before clearing means a
@@ -676,6 +707,8 @@ export function useComposerStash(input: {
       setComposerCursor(0);
       setComposerTrigger(null);
       pulseStashBadge();
+      // The stash now holds the edited text; leaving the message queued would still send it.
+      movedQueuedMessage?.onMovedToStash();
 
       // Images are re-encoded for the stash rather than stored verbatim: the
       // composer allows up to 10MB per image, but localStorage gives the whole
@@ -759,6 +792,7 @@ export function useComposerStash(input: {
     if (stashMenuClosesOn.prompt !== prompt || composerMenuOpen) setIsStashMenuOpen(false);
   }
 
+  const embedded = use(BackgroundThreadContext);
   // Read at event time, so the scope registers once per mounted composer instead of
   // re-registering (and reshuffling capture-scope priority) whenever a guard flips.
   const handleStashShortcut = useStableCallback((event: KeyboardEvent) => {
@@ -766,17 +800,20 @@ export function useComposerStash(input: {
     // even when the composer is in a state that can't stash.
     event.preventDefault();
     event.stopPropagation();
+    if (event.repeat) return;
     if (isCommandPaletteOpen() || isRevertingCheckpoint()) return;
+    if (isContextMenuOpen() || document.querySelector(OPEN_MODAL_DIALOG_SELECTOR) !== null) return;
+    if (!embedded && document.querySelector(OPEN_SHEET_SELECTOR) !== null) return;
     if (pendingUserInputs.length > 0) {
       setIsStashMenuOpen((open) => !open);
       return;
     }
     if (projectSelectionRequired || activePendingProgress !== null) return;
+    if (editingQueuedMessage && !editingQueuedMessage.canMoveToStash) return;
     void stashCurrentPromptStable();
   });
   // Capture phase while the composer is mounted, so Mod+S never reaches the browser's save
   // dialog even when a focused widget (the model picker search) stops the key.
-  const embedded = use(BackgroundThreadContext);
   const hiddenThread = use(HiddenThreadContext);
   const readShortcutContext = useStableCallback(() => ({
     terminalOpen: Boolean(

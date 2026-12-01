@@ -2,6 +2,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 import { render } from "../../../test/render";
+import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { ComposerCommandMenu, type ComposerCommandItem } from "./ComposerCommandMenu";
 
 const LONG = "A description long enough to be cut off in a narrow menu row";
@@ -52,4 +53,22 @@ it("keeps the tooltip open when highlighting scrolls a row into view", async () 
   await screen.rerender(<Menu activeItemId="command:25" />);
   await vi.waitFor(() => expect(onScroll).toHaveBeenCalled());
   expect(tooltipText()).toBe(`${LONG} 25`);
+});
+
+it("closes the highlighted row's description tooltip when a modal dialog opens over the menu", async () => {
+  await using screen = await render(<Menu activeItemId="command:0" />);
+  await vi.waitFor(() => expect(tooltipText()).toBe(`${LONG} 0`));
+
+  await screen.rerender(
+    <>
+      <Menu activeItemId="command:0" />
+      <Dialog open>
+        <DialogPopup>
+          <DialogTitle>Usage</DialogTitle>
+        </DialogPopup>
+      </Dialog>
+    </>,
+  );
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
+  await vi.waitFor(() => expect(tooltipText()).toBeNull());
 });

@@ -77,6 +77,9 @@ describe("splitMarkdown", () => {
 
     const htmlBlock = ["<div>", "x".repeat(4100), "\u00a0", "# literal", "</div>"].join("\n");
     expect(splitLargeMarkdown(htmlBlock)).toHaveLength(1);
+
+    const listFence = "- ~~~md\n\u00a0\n\n  [real]: /right\n\n[real]";
+    expect(splitMarkdown(listFence, 1).definitions).toBe("[real]: /right");
   });
 
   it("still closes fences and recognizes blank lines with ASCII spaces, tabs, and CRLF", () => {
@@ -119,7 +122,7 @@ describe("splitMarkdown", () => {
       "<h1>x</h1>",
     );
 
-    const mixed = `---\rtitle: cr\r---\r\r[ref]: /cr-link\r\r\`\`\`md\r# inside fence\r\`\`\`\r\r<details>\r\r${"x".repeat(32 * 1024)}\r\r</details>\r\r# After [ref]\r\n\r\n- [ ] task`;
+    const mixed = `---\rtitle: cr\r---\r\r[ref]: /cr-link\r\r- \`\`\`md\r\r  [fake]: /wrong\r  \`\`\`\r\r\`\`\`md\r# inside fence\r\`\`\`\r\r<details>\r\r${"x".repeat(32 * 1024)}\r\r</details>\r\r# After [ref]\r\n\r\n- [ ] task`;
     const mixedResult = splitMarkdown(mixed);
     expect(mixedResult.definitions).toBe("[ref]: /cr-link");
     expect(mixedResult.chunks.map((chunk) => chunk.text.split(/\r\n?|\n/)[0])).toEqual([
@@ -333,6 +336,51 @@ describe("splitMarkdown", () => {
     expect(result.chunks.map((chunk) => chunk.text)).toEqual([intro, appendix]);
   });
 
+  it("collects definitions immediately after equals-sign Setext headings", () => {
+    const text = `Read [guide]. ${"filler ".repeat(600)}\n\nNotes\n===\n[guide]: https://example.com/guide\n`;
+    const result = splitMarkdown(text);
+
+    expect(result.chunks.length).toBeGreaterThan(1);
+    expect(result.definitions).toBe("[guide]: https://example.com/guide");
+  });
+
+  it("resumes Markdown after a standalone HTML block following a long Setext heading", () => {
+    const intro = ["x".repeat(9000), "===", "<span>", "```", ""].join("\n");
+    const appendix = "# Appendix\n[guide]: /guide";
+    const result = splitMarkdown(`${intro}\n${appendix}`);
+
+    expect(result.chunks.map((chunk) => chunk.text)).toEqual([intro, appendix]);
+    expect(result.definitions).toBe("[guide]: /guide");
+  });
+
+  it("collects definitions after Setext underlines only when they end a paragraph", () => {
+    const cases = [
+      "Notes\n=\n[s1]: /single-eq",
+      "Line 1\nLine 2\n   ===   \n[s2]: /multiline-eq",
+      "Subheading\n--\n[s3]: /double-dash",
+      "Heading\n--- | ---\n===\n[s4]: /mismatched-table-header",
+      "- item\n\n Notes\n===\n[s5]: /after-list-blank",
+      "Notes\n===\n===\n[n1]: /second-eq-is-paragraph",
+      "Notes\n    ===\n[n2]: /indented-underline",
+      "> quote\nlazy\n===\n[n3]: /in-blockquote",
+      "- item\n===\n[n4]: /in-list",
+      "- item\n\n  sub\n===\n[n5]: /in-loose-list",
+      "    code\n===\n[n6]: /after-indented-code",
+      "a | b\n--- | ---\n===\n[n7]: /in-table",
+      "<!-- comment -->\n===\n[n8]: /after-html-comment",
+    ].join("\n\n");
+
+    expect(splitMarkdown(cases).definitions).toBe(
+      [
+        "[s1]: /single-eq",
+        "[s2]: /multiline-eq",
+        "[s3]: /double-dash",
+        "[s4]: /mismatched-table-header",
+        "[s5]: /after-list-blank",
+      ].join("\n"),
+    );
+  });
+
   it.each([
     ["an ordered item whose content starts farther right", "10. Item\n\n", ""],
     ["an item padded to the next tab stop", "-\tItem\n\n", ""],
@@ -348,6 +396,106 @@ describe("splitMarkdown", () => {
     const definition = "[ref]: /target";
     const text = beforeFence + "  ```sh\n  example\n  ```\n" + definitionIndent + definition;
     expect(splitMarkdown(text).definitions).toBe(definition);
+  });
+
+  it("keeps list sample definitions literal and retains outside definitions", () => {
+    for (const listFence of [
+      "- ```md\n\n  [fake]: /wrong\n  ```",
+      "-\t```md\n\n    [fake]: /wrong\n    ```",
+      "* ````md\n  ```\n\n  [fake]: /wrong\n  ````",
+      "2. ~~~md\n\n   [fake]: /wrong\n   ~~~",
+      "1. First\n2. ```md\n\n   [fake]: /wrong\n   ```",
+      "1.\tFirst\n2. ~~~md\n\n   [fake]: /wrong\n   ~~~",
+      "1. First\n\n   continuation\n2. ~~~md\n\n   [fake]: /wrong\n   ~~~",
+      "1. First\n   - nested\n\n   outer continuation\n2. ~~~md\n\n   [fake]: /wrong\n   ~~~",
+      "1. First\nlazy continuation\n2. ```md\n\n   [fake]: /wrong\n   ```",
+      "1. --\nlazy continuation\n2. ~~~md\n\n   [fake]: /wrong\n   ~~~",
+      "+\n2. ~~~md\n\n   [fake]: /wrong\n   ~~~",
+      "1. First\n2.\n3. ~~~md\n\n   [fake]: /wrong\n   ~~~",
+      "- ```md\n\tcode\n\n  [fake]: /wrong\n  ```",
+    ]) {
+      expect(splitMarkdown(`${listFence}\n\n[fake]`).definitions).toBe("");
+    }
+    // "2." cannot interrupt a paragraph, and a less-indented line ends the list item's fence.
+    expect(splitMarkdown("Text\n2. ```md\n\n   [real]: /right\n\n[real]").definitions).toBe(
+      "[real]: /right",
+    );
+    expect(splitMarkdown("- item\n  2. ~~~md\n[fake]: /wrong\n\n[fake]").definitions).toBe("");
+    for (const text of [
+      "- item\n<pre></pre>\nparagraph\n2. ~~~md\n\n   [real]: /right\n\n[real]",
+      "- item\n<!-- comment -->\nparagraph\n2. ~~~md\n\n   [real]: /right\n\n[real]",
+      "- item\n> quote\nparagraph\n2. ~~~md\n\n   [real]: /right\n\n[real]",
+      "1. First\n\nparagraph\n2. ~~~md\n\n   [real]: /right\n\n[real]",
+      "1. First\n   --\nparagraph\n2. ~~~md\n\n   [real]: /right\n\n[real]",
+      "paragraph\n+\n2. ~~~md\n\n   [real]: /right\n\n[real]",
+      "1. ```md\n   x\n   ```\nparagraph\n2. ~~~md\n\n   [real]: /right\n\n[real]",
+      "123. ~~~\n\t\tcode\n     ~~~\n[real]: /right\n\n[real]",
+      "1.\t```md\n\t```\n[real]: /right\n\n[real]",
+    ]) {
+      const result = splitMarkdown(text, 1);
+      expect(result.definitions).toBe("[real]: /right");
+      expect(result.chunks.map((chunk) => chunk.text).join("\n")).toBe(text);
+    }
+    expect(splitMarkdown("- ```md\n\n  [fake]: /wrong\n[real]: /right").definitions).toBe(
+      "[real]: /right",
+    );
+    const multilineAfterListFence =
+      "- ```md\n\n  [fake]:\n    /wrong\n  ```\n[real]:\n  /right\n\n[fake] [real]";
+    expect(splitMarkdown(multilineAfterListFence, 1).definitions).toBe("[real]:\n  /right");
+  });
+
+  it.each([
+    ["an ordered list", "1. Item", "   ", "```", ""],
+    ["a tab-padded list", "-\tItem", "\t", "~~~", ""],
+    ["a bullet list with extra fence indentation", "- Item", "     ", "```", ""],
+    ["a nested list with markers on the same line", "- - Item", "    ", "```", "  "],
+  ])(
+    "shares a dedented definition after a continuation fence in %s",
+    (_, item, indent, fence, outdent) => {
+      const definition = "[real]: /right";
+      const text = [
+        item,
+        `${indent}${fence}md`,
+        "",
+        `${indent}[fake]: /wrong`,
+        outdent + definition,
+      ].join("\n");
+      expect(splitMarkdown(text).definitions).toBe(definition);
+    },
+  );
+
+  it.each([
+    [
+      "an initially empty same-line item",
+      "- -\n    ```\n\n  [release]: /right",
+      "[release]: /right",
+    ],
+    ["an empty marker inside a parent item", "- - x\n  2.\n    ```\n  [release]: /wrong", ""],
+    [
+      "indented code in an initially empty item",
+      "1. x\n+\n      ```\n      code\n      ```\n[release]: /right",
+      "[release]: /right",
+    ],
+    ["a bullet item that interrupts prose", "text\n- -\n    ```\n  [release]: /right", ""],
+    [
+      "indented code after an empty nested item",
+      "- - x\n  2.\n\n      ~~~\n[release]: /right",
+      "[release]: /right",
+    ],
+    ["an outdented empty marker", "1. x\n  -\n\n   ```\n\n[release]: /wrong", ""],
+    [
+      "an intermediate same-line item",
+      "- - - x\n    ```\n\n  [release]: /right",
+      "[release]: /right",
+    ],
+    [
+      "a deeper marker indented relative to its parent",
+      "- outer\n  - inner\n      - deep\n        ```\n        code\n[release]: /right",
+      "[release]: /right",
+    ],
+  ])("shares only real definitions when a fence follows %s", (_, body, definitions) => {
+    const split = splitMarkdown(`[Notes][release]\n\n# Sample\n\n${body}`, 1);
+    expect(split.definitions).toBe(definitions);
   });
 
   it.each([
@@ -422,6 +570,14 @@ describe("splitMarkdown", () => {
         "[code]: /inside-a-fence-after-a-comment",
         "```",
         "",
+        "<!-- Links",
+        "[hidden]: /inside-a-comment",
+        "-->",
+        "[html]: /after-an-html-block",
+        "",
+        "<pre></pre>",
+        "[pre]: /after-a-one-line-html-block",
+        "",
         "- ```md",
         "  ~~~",
         "  ~~~",
@@ -429,7 +585,7 @@ describe("splitMarkdown", () => {
         "  ```",
       ].join("\n");
       expect(splitMarkdown(text).definitions).toBe(
-        "[site]: https://example.com\n[b]: https://example.com/badge.svg 'Badge'\n[h]: /after-heading\n[t]: /after-break\n[fence]: /after-fence\n[comment]: /after-a-closed-comment",
+        "[site]: https://example.com\n[b]: https://example.com/badge.svg 'Badge'\n[h]: /after-heading\n[t]: /after-break\n[fence]: /after-fence\n[comment]: /after-a-closed-comment\n[html]: /after-an-html-block\n[pre]: /after-a-one-line-html-block",
       );
       const frontmatter = ["---", "title: x", "...", "[fm]: /after-frontmatter", "", "# A"];
       expect(splitMarkdown(frontmatter.join("\n")).definitions).toBe("[fm]: /after-frontmatter");
@@ -579,6 +735,24 @@ describe("withMarkdownDefinitions", () => {
 });
 
 describe("chunked Markdown footnotes", () => {
+  it.each([{ renderedChunkSize: LARGE_MARKDOWN_CHUNK_MAX_CHARS }, { renderedChunkSize: 0 }])(
+    "counts only rendered references with a $renderedChunkSize-character sibling",
+    ({ renderedChunkSize }) => {
+      const ref = "[^note]";
+      const rendered = renderedChunkSize
+        ? `${"a".repeat(renderedChunkSize - ref.length - 1)}${ref}\n\n`
+        : "";
+      const oversized = `${"b".repeat(LARGE_MARKDOWN_CHUNK_MAX_CHARS - ref.length)}${ref}\n\n`;
+      const definition = "[^note]: Shared explanation.";
+      const { definitions, footnotes } = splitMarkdown(
+        `${rendered}${oversized}# Appendix\n\n${definition}`,
+        1,
+      );
+      const section = buildMarkdownFootnotesSection(definitions, footnotes);
+      expect(section?.text ?? null).toBe(renderedChunkSize ? `${ref}\n\n${definition}` : null);
+    },
+  );
+
   it("keeps footnotes undefined for single-chunk files and unreferenced definitions", () => {
     const small = "A footnote reference.[^1]\n\n[^1]: The footnote text.\n";
     expect(splitMarkdown(small).footnotes).toBeUndefined();
@@ -717,7 +891,7 @@ describe("chunked Markdown footnotes", () => {
       "",
       `[^a] ${"$x ".repeat(20000)}`,
       "",
-      `[^c] ${"<!-- ](<".repeat(20000)}`,
+      `[^c] ${"<!-- ](<".repeat(16_000)}`,
       "",
       "Literal ](see[^b]) but [link](x[^a]) is a destination.",
       "",

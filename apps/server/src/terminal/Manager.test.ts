@@ -1063,8 +1063,9 @@ it.layer(
       ]);
       expect(ptyAdapter.spawnInputs).toHaveLength(1);
 
-      // Opening another terminal completes eviction before the next resumed attach.
-      yield* manager.open(openInput({ threadId: "thread-2" }));
+      // A failed startup adds a second inactive session before the next resumed attach.
+      ptyAdapter.spawnFailures.push(new Error("forkpty(3) failed."));
+      expect((yield* manager.open(openInput({ threadId: "thread-2" }))).status).toBe("error");
       const unsubscribeEvicted = yield* manager.attachStream(
         { ...openInput(), restartIfNotRunning: true, resume: true },
         (event) => Ref.update(attachEvents, (events) => [...events, event]),
@@ -1265,6 +1266,50 @@ it.layer(
       expect(yield* manager.hasActiveSubprocess({ threadId: "thread-managed" })).toBe(false);
       expect(yield* manager.hasActiveSubprocess({ threadId: "thread-idle" })).toBe(false);
       expect(yield* manager.hasActiveSubprocess({ threadId: "thread-active" })).toBe(true);
+    }),
+  );
+
+  it.effect.each([true, false])(
+    "attaching with stopOnSettle %s overrides the open value",
+    (stopOnSettle) =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          processTable: Effect.succeed([
+            { pid: 9000, ppid: 1, name: "zsh" },
+            { pid: 100, ppid: 9000, name: "node" },
+          ]),
+        }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+        yield* manager.open(openInput({ stopOnSettle: !stopOnSettle }));
+        const stop = yield* manager.attachStream(openInput({ stopOnSettle }), () => Effect.void);
+        yield* Effect.addFinalizer(() => Effect.sync(stop));
+
+        expect(yield* manager.hasActiveSubprocess({ threadId: "thread-1" })).toBe(!stopOnSettle);
+        yield* manager.closeOnSettle({ threadId: "thread-1" });
+        expect(ptyAdapter.processes[0]?.killed).toBe(stopOnSettle);
+      }),
+  );
+
+  it.effect("resuming an attachment preserves a later stop-on-settle opt-out", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        processTable: Effect.succeed([
+          { pid: 9000, ppid: 1, name: "zsh" },
+          { pid: 100, ppid: 9000, name: "node" },
+        ]),
+      }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+      const input = openInput({ stopOnSettle: true });
+      const stop = yield* manager.attachStream(input, () => Effect.void);
+      stop();
+
+      yield* manager.open({ ...input, stopOnSettle: false });
+      const stopResumed = yield* manager.attachStream(
+        { ...input, resume: true },
+        () => Effect.void,
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(stopResumed));
+
+      yield* manager.closeOnSettle({ threadId: input.threadId });
+      expect(ptyAdapter.processes[0]?.killed).toBe(false);
     }),
   );
 
@@ -1596,6 +1641,101 @@ it.layer(
 
       expect(ptyAdapter.processes.map((process) => process.killed)).toEqual([false, false]);
     }),
+  );
+
+  it.effect.each([
+    ["zsh", "\r\x1b[0m\x1b[27m\x1b[24m\x1b[J% \x1b[K", "\x1b[?1h\x1b=\x1b[?2004h"],
+    ["bash", "\x1b[?2004h", "$ "],
+    ["bash with a colored prompt", "\x1b[?2004h\x1b[0", "m$ "],
+    ["bash with a window title", "\x1b[?2004h\x1b]0;~", "\x07$ "],
+  ] as const)(
+    "closes a successful %s setup shell whose prompt redraw ends in a separate write",
+    ([, firstWrite, lastWrite]) =>
+      Effect.gen(function* () {
+        // An idle check that starts before the last write sees it arrive during the check.
+        let duringCheck: Effect.Effect<void> = Effect.void;
+        const { manager, ptyAdapter, baseDir } = yield* createManager(5, {
+          shellResolver: () => "/bin/zsh",
+          subprocessPollIntervalMs: 60_000,
+          subprocessInspector: () =>
+            Effect.suspend(() => duringCheck).pipe(
+              Effect.as({ hasRunningSubprocess: false, childCommand: null, processIds: [] }),
+            ),
+        }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+        const written = yield* Deferred.make<void>();
+        const redrawSeen = yield* Deferred.make<void>();
+        const unsubscribe = yield* manager.subscribe((event) =>
+          event.type === "output" && event.data === lastWrite
+            ? Deferred.succeed(redrawSeen, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+        const runner = yield* ProjectSetupScriptRunner.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(
+                TerminalManager.TerminalManager,
+                TerminalManager.TerminalManager.of({
+                  ...manager,
+                  write: (input) =>
+                    manager
+                      .write(input)
+                      .pipe(Effect.tap(() => Deferred.succeed(written, undefined))),
+                }),
+              ),
+              Layer.mock(ProjectService.ProjectService)({}),
+              Layer.mock(ProjectionStore.ProjectionStoreV2)({
+                getThreadShell: () => Effect.succeed(null),
+              }),
+              ServerSettings.layerTest(),
+            ),
+          ),
+        );
+        const result = yield* runner.runForThread({
+          threadId: "thread-1",
+          worktreePath: baseDir,
+          project: {
+            id: ProjectId.make("project-setup"),
+            workspaceRoot: baseDir,
+            scripts: [
+              {
+                id: "setup",
+                name: "Setup",
+                command: "echo setup-ready",
+                icon: "play",
+                runOnWorktreeCreate: true,
+              },
+            ],
+          },
+          observeCompletion: {},
+        });
+        if (result.status !== "started" || !result.completion) {
+          return yield* Effect.die("setup did not start an observed run");
+        }
+        const shell = ptyAdapter.processes[0]!;
+        shell.onKill = () => shell.emitExit({ exitCode: 0, signal: 0 });
+        shell.emitData(`${firstWrite}${lastWrite}`);
+        yield* Deferred.await(written);
+        const sentinel = String(shell.writes[0]).match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
+        let redrawEnded = false;
+        const endRedraw = Effect.suspend(() => {
+          if (redrawEnded) return Effect.void;
+          redrawEnded = true;
+          shell.emitData(lastWrite);
+          return Deferred.await(redrawSeen);
+        });
+        duringCheck = endRedraw;
+        shell.emitData(`\x1b[?2004l\r\n\r\n${sentinel}0\r\n`);
+        shell.emitData(firstWrite);
+        const done = yield* result.completion.pipe(Effect.forkChild({ startImmediately: true }));
+        yield* TestClock.adjust("500 millis");
+        yield* endRedraw;
+        // Closing flushes history, which waits out its debounce; this stays inside the 1 s prompt wait.
+        yield* TestClock.adjust("250 millis");
+
+        expect(yield* Fiber.join(done)).toMatchObject({ exitCode: 0 });
+        expect(shell.killed).toBe(true);
+      }).pipe(Effect.provide(TestClock.layer())),
   );
 
   it.effect("caps incrementally appended history without losing partial or empty lines", () =>
@@ -3280,6 +3420,88 @@ it.layer(
       }
     }),
   );
+  it.effect("removes evicted terminals from an existing metadata subscription", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        maxRetainedInactiveSessions: 1,
+      });
+      const first = openInput({ threadId: "first" });
+      const second = openInput({ threadId: "second" });
+      const exited = yield* Deferred.make<void>();
+      const closed = yield* Deferred.make<void>();
+      const liveIds = new Set<string>();
+      const unsubscribe = yield* manager.subscribeMetadata((event) =>
+        Effect.gen(function* () {
+          if (event.type === "snapshot") {
+            liveIds.clear();
+            for (const terminal of event.terminals) liveIds.add(terminal.threadId);
+          } else if (event.type === "upsert") {
+            liveIds.add(event.terminal.threadId);
+            if (event.terminal.threadId === first.threadId && event.terminal.status === "exited") {
+              yield* Deferred.succeed(exited, undefined);
+            }
+          } else {
+            liveIds.delete(event.threadId);
+            if (event.threadId === second.threadId) yield* Deferred.succeed(closed, undefined);
+          }
+        }),
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+      yield* manager.open(first);
+      yield* manager.open(second);
+      ptyAdapter.processes[0]!.emitExit({ exitCode: 0, signal: null });
+      yield* Deferred.await(exited);
+      expect(liveIds.has(first.threadId)).toBe(true);
+
+      yield* manager.close(second);
+      yield* Deferred.await(closed);
+
+      const freshIds: string[] = [];
+      const stop = yield* manager.subscribeMetadata((event) =>
+        Effect.sync(() => {
+          if (event.type === "snapshot") {
+            freshIds.push(...event.terminals.map((terminal) => terminal.threadId));
+          }
+        }),
+      );
+      stop();
+      expect(freshIds).toEqual([]);
+      expect(liveIds.has(first.threadId)).toBe(false);
+    }),
+  );
+
+  it.effect("keeps a slow terminal available for reattachment after another terminal starts", () =>
+    Effect.gen(function* () {
+      const ptyAdapter = new GatedPtyAdapter();
+      const { manager, baseDir } = yield* createManager(5, {
+        ptyAdapter,
+        maxRetainedInactiveSessions: 1,
+      });
+      const slow = openInput({ threadId: "first", cwd: baseDir });
+      const gate = {
+        spawning: yield* Deferred.make<void>(),
+        release: yield* Deferred.make<void>(),
+      };
+      yield* Effect.addFinalizer(() => Deferred.succeed(gate.release, undefined));
+      ptyAdapter.gate = gate;
+      const opening = yield* manager.open(slow).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(gate.spawning);
+      yield* Effect.gen(function* () {
+        yield* manager.open(openInput({ threadId: "second" }));
+        ptyAdapter.spawnFailures.push(new Error("forkpty(3) failed."));
+        expect((yield* manager.open(openInput({ threadId: "third" }))).status).toBe("error");
+      }).pipe(Effect.ensuring(Deferred.succeed(gate.release, undefined)));
+      expect((yield* Fiber.join(opening)).status).toBe("running");
+
+      const events: TerminalAttachStreamEvent[] = [];
+      const stop = yield* manager.attachStream({ ...slow, resume: true }, (event) =>
+        Effect.sync(() => events.push(event)),
+      );
+      stop();
+      expect(events[0]?.type).toBe("snapshot");
+    }),
+  );
+
   it.effect("removes terminal metadata subscriptions when initial delivery fails", () =>
     Effect.gen(function* () {
       const { manager } = yield* createManager();
