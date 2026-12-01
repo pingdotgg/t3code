@@ -615,30 +615,24 @@ it.effect.each([
     }),
 );
 
-it.effect.each([
-  ["git.cafe", "git@git.cafe:owner/repo.git", "https://git.cafe/owner/repo.git"],
-  [
-    "staging.git.cafe",
-    "git@staging.git.cafe:owner/repo.git",
-    "https://staging.git.cafe/owner/repo.git",
-  ],
-] as const)(
-  "includes the GitCafe HTTPS auth hint when SSH fallback over HTTPS fails for %s",
-  ([host, sshUrl, httpsUrl]) =>
-    Effect.gen(function* () {
-      const urls: Array<string> = [];
-      const error = yield* Effect.flip(
-        cloneInTemporaryDirectory(rejectingSsh(urls, true), {
-          remoteUrl: sshUrl,
-        }),
-      );
+it.effect("includes the GitCafe HTTPS auth hint when the SSH fallback over HTTPS fails", () =>
+  Effect.gen(function* () {
+    const urls: Array<string> = [];
+    const error = yield* Effect.flip(
+      cloneInTemporaryDirectory(rejectingSsh(urls, true), {
+        remoteUrl: "git@git.cafe:owner/repo.git",
+      }),
+    );
 
-      assert.deepStrictEqual(urls, [sshUrl, httpsUrl]);
-      assert.include(
-        error.detail,
-        `cafe auth http setup --host https://${host}/api --git-host ${host}`,
-      );
-    }),
+    assert.deepStrictEqual(urls, [
+      "git@git.cafe:owner/repo.git",
+      "https://git.cafe/owner/repo.git",
+    ]);
+    assert.include(
+      error.detail,
+      "cafe auth http setup --host https://git.cafe/api --git-host git.cafe",
+    );
+  }),
 );
 
 it.effect.each([

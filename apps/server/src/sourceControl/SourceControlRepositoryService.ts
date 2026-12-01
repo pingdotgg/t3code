@@ -189,15 +189,17 @@ const isSshRejection = (error: SourceControlRepositoryError) =>
 
 function cloneFailureDetail(
   cloneUrl: string,
-  stderrDetail: string | undefined,
+  stderrTail: ReadonlyArray<string>,
   cause: GitCommandError,
 ): string {
-  const base = stderrDetail ?? "The repository could not be cloned.";
-  if (cause.reason !== "authentication_failed" || !/^https:\/\//i.test(cloneUrl)) return base;
+  const detail =
+    stderrTail.length > 0 ? stderrTail.join(" ") : "The repository could not be cloned.";
+  if (cause.reason !== "authentication_failed" || !/^https:\/\//i.test(cloneUrl)) return detail;
   const recognized = sourceControlDefinitions.recognizeRemote(cloneUrl);
-  const host = recognized ? URL.parse(recognized.baseUrl)?.hostname : undefined;
-  const hint = host && sourceControlDefinitions.find(recognized!.kind)?.httpsCloneAuthHint?.(host);
-  return hint ? `${base.endsWith(".") ? base : `${base}.`} ${hint}` : base;
+  const host = recognized && URL.parse(recognized.baseUrl)?.hostname;
+  if (!recognized || !host) return detail;
+  const hint = sourceControlDefinitions.find(recognized.kind)?.httpsCloneAuthHint?.(host);
+  return hint ? `${detail.endsWith(".") ? detail : `${detail}.`} ${hint}` : detail;
 }
 
 function selectRemoteUrl(
@@ -422,11 +424,7 @@ export const make = Effect.gen(function* () {
             new SourceControlRepositoryError({
               operation: "cloneRepository",
               provider,
-              detail: cloneFailureDetail(
-                normalizedCloneUrl,
-                stderrTail.join(" ") || undefined,
-                cause,
-              ),
+              detail: cloneFailureDetail(normalizedCloneUrl, stderrTail, cause),
               cause,
             }),
         ),
