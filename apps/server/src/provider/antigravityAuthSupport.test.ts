@@ -754,6 +754,63 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
     }),
   );
 
+  it.effect("preserves unrelated user preferences in settings.json across launches", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+      const acpDirectory = path.join(temporaryDirectory, "antigravity-acp");
+      const settingsPath = path.join(acpDirectory, "settings.json");
+      yield* fs.makeDirectory(acpDirectory, { recursive: true });
+      yield* fs.writeFileString(
+        settingsPath,
+        `${JSON.stringify({
+          useG1Credits: false,
+          showFeedbackSurvey: false,
+          trustedWorkspaces: ["/workspace/project"],
+          auth: { type: "gemini-api-key" },
+          gcp: { project: "stale-project", location: "us-east1" },
+        })}\n`,
+      );
+
+      yield* prepareAntigravityProfile({
+        profileDirectory: temporaryDirectory,
+        auth: {
+          authMethod: "agent-platform",
+          apiKey: "vertex-secret",
+          gcpProject: "proj",
+          gcpLocation: "us-central1",
+        },
+      });
+      const updated = yield* fs.readFileString(settingsPath);
+      expect(decodeJson(updated)).toEqual({
+        useG1Credits: false,
+        showFeedbackSurvey: false,
+        trustedWorkspaces: ["/workspace/project"],
+        auth: { type: "agent-platform" },
+        gcp: { project: "proj", location: "us-central1" },
+      });
+      expect(updated).not.toContain("vertex-secret");
+
+      yield* prepareAntigravityProfile({ profileDirectory: temporaryDirectory });
+      expect(decodeJson(yield* fs.readFileString(settingsPath))).toEqual({
+        useG1Credits: false,
+        showFeedbackSurvey: false,
+        trustedWorkspaces: ["/workspace/project"],
+        auth: { type: "oauth-personal" },
+      });
+
+      // Malformed or non-object settings.json is cleanly replaced without blocking launch.
+      for (const invalid of ["not-json", "[]", "null", '"string"']) {
+        yield* fs.writeFileString(settingsPath, invalid);
+        yield* prepareAntigravityProfile({ profileDirectory: temporaryDirectory });
+        expect(decodeJson(yield* fs.readFileString(settingsPath))).toEqual({
+          auth: { type: "oauth-personal" },
+        });
+      }
+    }),
+  );
+
   const preflightHelper = (exitDelay: Effect.Effect<void>) => {
     const spawns = { count: 0 };
     const started = Deferred.makeUnsafe<void>();

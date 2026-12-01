@@ -39,16 +39,11 @@ const maxStdoutLineBytes = 16 * 1024 * 1024;
 const authPrefixBytes = new TextEncoder().encode(ANTIGRAVITY_AUTH_STDOUT_PREFIX);
 const decodeUrl = Schema.decodeUnknownEffect(Schema.URLFromString);
 const decodeBrowserHelperUrl = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.String));
-const ProfileSettingsFile = Schema.Struct({
-  auth: Schema.Struct({ type: Schema.String }),
-  gcp: Schema.optional(
-    Schema.Struct({
-      project: Schema.optional(Schema.String),
-      location: Schema.optional(Schema.String),
-    }),
-  ),
-});
-const encodeProfileSettings = Schema.encodeSync(Schema.fromJsonString(ProfileSettingsFile));
+const ProfileSettingsObject = Schema.Record(Schema.String, Schema.Unknown);
+const decodeProfileSettings = Schema.decodeUnknownOption(
+  Schema.fromJsonString(ProfileSettingsObject),
+);
+const encodeProfileSettings = Schema.encodeSync(Schema.fromJsonString(ProfileSettingsObject));
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
 const isAcpTransportError = Schema.is(AcpErrors.AcpTransportError);
 
@@ -140,14 +135,24 @@ export function antigravityAuthConfigIssue(auth: AntigravityAuthConfig): string 
 
 /**
  * `auth.type` names the selected method so a native logout clears only that method's credentials
- * instead of every stored token. Never holds a credential.
+ * instead of every stored token. Never holds a credential. Unrelated user preferences already in
+ * `settings.json` (such as `useG1Credits` or `showFeedbackSurvey`) are preserved across launches.
  */
-function antigravityProfileSettings(auth: AntigravityAuthConfig): string {
+function antigravityProfileSettings(auth: AntigravityAuthConfig, existingText?: string): string {
+  const preserved: Record<string, unknown> = {
+    ...Option.getOrElse(
+      decodeProfileSettings(existingText?.replace(/^\uFEFF/, "")),
+      (): Readonly<Record<string, unknown>> => ({}),
+    ),
+  };
+  delete preserved.auth;
+  delete preserved.gcp;
   const gcp = {
     ...(auth.gcpProject ? { project: auth.gcpProject } : {}),
     ...(auth.gcpLocation ? { location: auth.gcpLocation } : {}),
   };
   return `${encodeProfileSettings({
+    ...preserved,
     auth: { type: auth.authMethod },
     ...(Object.keys(gcp).length > 0 ? { gcp } : {}),
   })}\n`;
@@ -520,8 +525,12 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         );
     }
   }
+  const settingsPath = path.join(acpDirectory, "settings.json");
+  const existingSettings = yield* fs
+    .readFileString(settingsPath)
+    .pipe(Effect.orElseSucceed((): string | undefined => undefined));
   yield* fs
-    .writeFileString(path.join(acpDirectory, "settings.json"), antigravityProfileSettings(auth))
+    .writeFileString(settingsPath, antigravityProfileSettings(auth, existingSettings))
     .pipe(
       Effect.mapError(() =>
         authSupportError("The Antigravity profile settings could not be written."),
