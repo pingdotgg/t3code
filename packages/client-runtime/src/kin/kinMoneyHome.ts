@@ -610,7 +610,7 @@ export function kinRecentView(cash: KinCash, now: Date): KinRecentView | null {
 
 export interface KinPartnerRowView {
   readonly id: string;
-  /** The named figure it is, `name\nlabel`, for the page that lists its entries. */
+  /** The drill-down route, as the figure ID followed by its display label on a new line. */
   readonly figure: string;
   /** "Meera Iyer is owed", "Dev Malhotra holds". */
   readonly title: string;
@@ -622,25 +622,35 @@ export interface KinPartnerRowView {
 /** "holds ₹6,000: a refund paid to them" says what the row's title already does. */
 const HOLDS_PREFIX = /^holds [^:]+:\s*/;
 
+function partnerFigureId(figure: KinNamedFigure): string | undefined {
+  if (figure.name !== "partners.owed" && figure.name !== "partners.holds") return undefined;
+  if (figure.partnerPersonId !== undefined)
+    return JSON.stringify([figure.name, "person", figure.partnerPersonId]);
+  const recordKey = figure.behind?._tag === "entries" ? figure.behind.keys[0] : undefined;
+  return recordKey === undefined ? undefined : JSON.stringify([figure.name, "record", recordKey]);
+}
+
+function partnerRow(figure: KinNamedFigure, id: string): KinPartnerRowView {
+  const owed = figure.name === "partners.owed";
+  return {
+    id,
+    figure: `${id}\n${figure.label}`,
+    title: owed ? KIN_MONEY_HOME.isOwed(figure.label) : KIN_MONEY_HOME.holds(figure.label),
+    line:
+      figure.line === undefined
+        ? null
+        : owed
+          ? figure.line
+          : capital(figure.line.replace(HOLDS_PREFIX, "")),
+    amounts: figure.values.map((one) => kinMoneyText(positive(one))),
+  };
+}
+
 /** Who the company owes back and who holds its money, from the host's partner figures. */
 export function kinPartnerRows(cash: KinCash): ReadonlyArray<KinPartnerRowView> {
-  return (cash.figures ?? []).flatMap((figure, index) => {
-    if (figure.name !== "partners.owed" && figure.name !== "partners.holds") return [];
-    const owed = figure.name === "partners.owed";
-    return [
-      {
-        id: `${figure.name}:${figure.label}:${index}`,
-        figure: `${figure.name}\n${figure.label}`,
-        title: owed ? KIN_MONEY_HOME.isOwed(figure.label) : KIN_MONEY_HOME.holds(figure.label),
-        line:
-          figure.line === undefined
-            ? null
-            : owed
-              ? figure.line
-              : capital(figure.line.replace(HOLDS_PREFIX, "")),
-        amounts: figure.values.map((one) => kinMoneyText(positive(one))),
-      },
-    ];
+  return (cash.figures ?? []).flatMap((figure) => {
+    const id = partnerFigureId(figure);
+    return id === undefined ? [] : [partnerRow(figure, id)];
   });
 }
 
@@ -658,9 +668,10 @@ export function kinFigureEntries(
   figure: string,
   now: Date,
 ): KinFigureEntriesView | null {
-  const found = kinPartnerRows(cash).find((one) => one.figure === figure);
-  const named = (cash.figures ?? []).find((one) => `${one.name}\n${one.label}` === figure);
-  if (found === undefined || named === undefined) return null;
+  const id = figure.split("\n", 1)[0] ?? "";
+  const named = (cash.figures ?? []).find((one) => partnerFigureId(one) === id);
+  if (named === undefined) return null;
+  const found = partnerRow(named, id);
   return {
     title: found.title,
     amounts: found.amounts,

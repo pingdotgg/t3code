@@ -1,5 +1,11 @@
 // @effect-diagnostics globalDate:off - Fixtures build days relative to a fixed clock.
-import type { KinCash, KinMoneySummary, KinNamedFigure, KinOutlook } from "@t3tools/contracts";
+import {
+  type KinCash,
+  type KinMoneySummary,
+  type KinNamedFigure,
+  type KinOutlook,
+  KinPersonId,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -447,20 +453,46 @@ describe("kinFigureEntries", () => {
       },
     ]);
 
+  it("opens the right entries for same-named partners on both current and older hosts", () => {
+    const person = (minor: number, key: string): KinNamedFigure => ({
+      name: "partners.owed",
+      label: "Alex",
+      values: [inr(minor)],
+      asOf: base.asOf,
+      basis: "recorded",
+      behind: { _tag: "entries", keys: [key], more: 0 },
+    });
+    for (const hasPersonId of [true, false]) {
+      const withId = (figure: KinNamedFigure, id: string) =>
+        hasPersonId ? { ...figure, partnerPersonId: KinPersonId.make(id) } : figure;
+      const a = withId(person(700, "EXP-1"), "alex-a");
+      const b = withId(person(1200, "EXP-2"), "alex-b");
+      const [one, two] = kinPartnerRows(withFigures([a, b]));
+      const key = hasPersonId ? "EXP-3" : "EXP-2";
+      const updated = withFigures([withId(person(1200, key), "alex-b"), a]);
+      expect(kinFigureEntries(updated, one!.figure, now)).toMatchObject({
+        amounts: ["₹7"],
+        rows: [{ key: "EXP-1" }],
+      });
+      expect(kinFigureEntries(updated, two!.figure, now)).toMatchObject({
+        amounts: ["₹12"],
+        rows: [{ key }],
+      });
+      expect(kinFigureEntries(withFigures([a]), two!.figure, now)).toBeNull();
+    }
+  });
+
   it("puts the partner's total at the top and words each entry, never a bare key", () => {
-    const page = kinFigureEntries(
-      owed({
-        _tag: "entries",
-        keys: ["EXP-2", "EXP-4"],
-        more: 0,
-        rows: [
-          { key: "EXP-2", title: "Studio lights", day: "2026-11-20", money: inr(1_850_000) },
-          { key: "EXP-4", title: "Returned tripod", day: "2026-11-30", money: inr(-600_000) },
-        ],
-      }),
-      "partners.owed\nMeera Iyer",
-      now,
-    );
+    const cash = owed({
+      _tag: "entries",
+      keys: ["EXP-2", "EXP-4"],
+      more: 0,
+      rows: [
+        { key: "EXP-2", title: "Studio lights", day: "2026-11-20", money: inr(1_850_000) },
+        { key: "EXP-4", title: "Returned tripod", day: "2026-11-30", money: inr(-600_000) },
+      ],
+    });
+    const page = kinFigureEntries(cash, kinPartnerRows(cash)[0]!.figure, now);
     expect(page).toMatchObject({
       title: "Meera Iyer is owed",
       amounts: ["₹12,500"],
@@ -474,16 +506,15 @@ describe("kinFigureEntries", () => {
 
   it("falls back to the keys from an older host, and is null once the figure is gone", () => {
     const old = owed({ _tag: "entries", keys: ["EXP-2"], more: 1 });
-    expect(
-      kinFigureEntries(old, "partners.owed\nMeera Iyer", now)?.rows.map((row) => [
-        row.label,
-        row.key,
-      ]),
-    ).toEqual([
+    const route = kinPartnerRows(old)[0]!.figure;
+    expect(kinFigureEntries(old, route, now)?.rows.map((row) => [row.label, row.key])).toEqual([
       ["EXP-2", "EXP-2"],
       ["1 more", null],
     ]);
-    expect(kinFigureEntries(old, "partners.holds\nMeera Iyer", now)).toBeNull();
+    const holds = withFigures(
+      (old.figures ?? []).map((figure) => ({ ...figure, name: "partners.holds" })),
+    );
+    expect(kinFigureEntries(holds, route, now)).toBeNull();
   });
 });
 

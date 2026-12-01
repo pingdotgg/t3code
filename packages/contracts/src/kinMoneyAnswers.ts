@@ -102,6 +102,8 @@ export const KinNamedFigure = Schema.Struct({
   name: Schema.String,
   /** The host's words: "HDFC Bank Account ••4821", a partner's name. */
   label: KinTrimmedText,
+  /** The person behind a partner figure, on the owner-level cash read. */
+  partnerPersonId: Schema.optional(KinPersonId),
   /** One per currency, never summed across currencies. */
   values: Schema.Array(KinSignedMoney),
   /** When the figure was true. */

@@ -43,7 +43,7 @@ export type KinMoneyPageParams = {
   readonly environmentId: string;
   readonly orgId: string;
   readonly page: KinMoneyPageName;
-  /** For `entries`: the named figure, as `name\nlabel`. */
+  /** For `entries`: the figure ID and display label, separated by a new line. */
   readonly figure?: string;
 };
 

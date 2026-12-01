@@ -4,6 +4,7 @@ import {
   type KinFigureEntry,
   type KinNamedFigure,
   type KinOrgId,
+  KinPersonId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -711,6 +712,7 @@ export const partnerFiguresShown = (
 ) =>
   partners.flatMap((partner) => {
     if (partner.personId === null) return [];
+    const partnerPersonId = KinPersonId.make(partner.personId);
     const side = (owed: boolean) => {
       // Signed as the outlook signs them: what a partner holds is negative.
       const values = partner.owed.filter((money) => (owed ? money.minor > 0 : money.minor < 0));
@@ -732,6 +734,7 @@ export const partnerFiguresShown = (
         {
           name: owed ? "partners.owed" : "partners.holds",
           label: partner.name,
+          partnerPersonId,
           values,
           asOf: iso(asOf),
           basis: "recorded" as const,
