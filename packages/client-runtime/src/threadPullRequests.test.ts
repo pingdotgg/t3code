@@ -10,11 +10,13 @@ import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 
 import {
   legacyThreadPullRequestKey,
+  pullRequestListLines,
   threadPullRequestSearchTerms,
   resolveThreadCurrentPullRequest,
   resolveThreadPullRequestChains,
   resolveThreadPullRequestBadge,
   threadPullRequestKeysEqual,
+  visibleThreadPullRequests,
 } from "./threadPullRequests.ts";
 
 // Remove ES2023 array methods to match Hermes on mobile.
@@ -584,4 +586,66 @@ it("searches the legacy projection when old environments decode to an empty link
   expect(
     threadPullRequestSearchTerms({ pullRequests: [link(34)], linkedPullRequest }),
   ).not.toContain("#12");
+});
+
+describe("pullRequestListLines and derived caching", () => {
+  it("orders chains by latest layer update, preserves ties, and treats invalid timestamps as zero", () => {
+    const base = link(1, {
+      snapshot: snapshot({
+        headBranch: "a",
+        baseBranch: "main",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      }),
+    });
+    const top = link(2, {
+      snapshot: snapshot({
+        headBranch: "b",
+        baseBranch: "a",
+        updatedAt: "2026-03-01T00:00:00.000Z",
+      }),
+    });
+    const tiedFirst = link(3, {
+      snapshot: snapshot({ headBranch: "c", updatedAt: "2026-02-01T00:00:00.000Z" }),
+    });
+    const tiedSecond = link(4, {
+      snapshot: snapshot({ headBranch: "d", updatedAt: "2026-02-01T00:00:00.000Z" }),
+    });
+    const invalid = link(5, {
+      snapshot: snapshot({ headBranch: "e", updatedAt: "invalid" }),
+    });
+    const chains = resolveThreadPullRequestChains([invalid, tiedFirst, base, top, tiedSecond]);
+    const lines = pullRequestListLines(chains);
+
+    expect(lines.map((line) => [line.link.number, line.depth, line.stack])).toEqual([
+      [1, 0, { kind: "derived", size: 2 }],
+      [2, 1, null],
+      [3, 0, null],
+      [4, 0, null],
+      [5, 0, null],
+    ]);
+  });
+
+  it("reuses cached derived results for the same immutable links array", () => {
+    const links = [
+      link(1, { snapshot: snapshot({ headBranch: "a", baseBranch: "main" }) }),
+      link(2, { snapshot: snapshot({ headBranch: "b", baseBranch: "a" }) }),
+      link(3, { source: "stack-dismissed" }),
+    ];
+
+    const undismissed = links.slice(0, 2);
+    expect(visibleThreadPullRequests(undismissed)).toBe(undismissed);
+    const chains = resolveThreadPullRequestChains(links);
+    expect(resolveThreadPullRequestChains(links)).toBe(chains);
+    expect(pullRequestListLines(chains)).toBe(pullRequestListLines(chains));
+    expect(resolveThreadCurrentPullRequest(links)).toBe(resolveThreadCurrentPullRequest(links));
+    expect(resolveThreadPullRequestBadge(links)).toBe(resolveThreadPullRequestBadge(links));
+
+    const updated = [...links.slice(0, 2), link(4)];
+    expect(resolveThreadPullRequestChains(updated)).not.toBe(chains);
+    expect(resolveThreadPullRequestBadge(updated)).toEqual({
+      kind: "pull-request",
+      others: 2,
+      state: "open",
+    });
+  });
 });
