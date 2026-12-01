@@ -2,10 +2,14 @@ import {
   ChatAttachmentId,
   ComposerContextId,
   EnvironmentId,
+  ProjectId,
   SlackChannelId,
   ThreadId,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { composerFileNeedsReattach } from "~/composerDraftStore";
 import {
@@ -13,10 +17,52 @@ import {
   buildMessageContext,
   isSameComposerContextPayload,
 } from "~/lib/composerContextRecords";
+import { type NoteChipRef, noteContextReference } from "~/lib/noteContext";
 import {
+  ComposerContextReferenceChip,
+  ComposerNoteContextsContext,
   composerContextRecordsFromDraft,
+  composerNoteContextsFromDraft,
   uploadedContextRecordFromDraft,
 } from "./composerContextPresentation";
+import { SharedTooltipProvider } from "./ui/shared-tooltip";
+
+vi.mock("gt-react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("gt-react")>()),
+  useMessages: () => (text: string) => text,
+}));
+
+describe("ComposerContextReferenceChip", () => {
+  it("renders an attached note with the notebook-pen icon, note tint, and title", () => {
+    const note: NoteChipRef = {
+      environmentId: EnvironmentId.make("env-1"),
+      projectId: ProjectId.make("project-1"),
+      tracker: "notes",
+      host: TrimmedNonEmptyString.make("local"),
+      scope: TrimmedNonEmptyString.make("workspace"),
+      key: TrimmedNonEmptyString.make("NOTE-1"),
+      title: TrimmedNonEmptyString.make("Release checklist"),
+    };
+    const html = renderToStaticMarkup(
+      createElement(
+        SharedTooltipProvider,
+        null,
+        createElement(
+          ComposerNoteContextsContext,
+          { value: composerNoteContextsFromDraft([note]) },
+          createElement(ComposerContextReferenceChip, {
+            ...noteContextReference(note),
+            label: note.key,
+          }),
+        ),
+      ),
+    );
+
+    expect(html).toContain("lucide-notebook-pen");
+    expect(html).toContain("[--context-chip-accent:var(--context-chip-note)]");
+    expect(html).toContain('data-slot="context-chip-label">Release checklist</span>');
+  });
+});
 
 describe("composerContextRecordsFromDraft", () => {
   it("resolves each wire reference to its own backing draft even when producer ids collide", () => {

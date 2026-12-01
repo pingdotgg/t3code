@@ -57,6 +57,7 @@ import {
   shouldRefreshPullRequestActivity,
   resolveBaseFreshness,
   buildPullRequestTimeline,
+  markdownExcerpt,
   pullRequestLinkSubject,
   writePullRequestDetailSnapshot,
   readableFailure,
@@ -411,6 +412,15 @@ describe("pull request timeline", () => {
     expect(cutBetween && "excerpt" in cutBetween ? cutBetween.excerpt : null).toBe(
       `${"a".repeat(278)}…`,
     );
+  });
+
+  it("reduces a markdown body to plain prose on one line", () => {
+    expect(
+      markdownExcerpt(
+        "## Plan\n\nCheck **upgrade logs** via [the guide](https://example.com).\n\n- first\n- second\n\n```\nskipped()\n```",
+      ),
+    ).toBe("Plan Check upgrade logs via the guide. first second");
+    expect(markdownExcerpt(" \n\n ")).toBeNull();
   });
 
   it("orders host timestamps by instant across offsets and fractional seconds", () => {

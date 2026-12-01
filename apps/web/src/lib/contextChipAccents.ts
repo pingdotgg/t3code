@@ -2,6 +2,7 @@ export const CONTEXT_CHIP_ACCENTS = {
   image: "oklch(0.62 0.136 237)",
   video: "oklch(0.62 0.16 48)",
   file: "oklch(0.62 0.136 237)",
+  note: "oklch(0.750499 0.146589 84.446135)",
   mention: "oklch(0.62 0.11 215)",
   terminal: "oklch(0.62 0.134 163)",
   element: "oklch(0.62 0.134 70)",

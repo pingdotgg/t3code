@@ -44,6 +44,7 @@ const lucideIcons = [
   "message-circle",
   "messages-square",
   "mouse-pointer-click",
+  "notebook-pen",
   "server",
   "slack",
   "terminal",

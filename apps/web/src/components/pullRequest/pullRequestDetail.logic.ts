@@ -731,7 +731,7 @@ export type PullRequestLinkSubject =
 const LINK_EXCERPT_LENGTH = 280;
 
 /** The words of a markdown body, without markup, HTML or images, for a short preview. */
-function markdownExcerpt(body: string): string | null {
+export function markdownExcerpt(body: string): string | null {
   const words: string[] = [];
   const visit = (node: Nodes) => {
     if (node.type === "text") words.push(node.value);
