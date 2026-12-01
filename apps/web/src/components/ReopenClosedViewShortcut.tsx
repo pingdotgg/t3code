@@ -8,6 +8,8 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
 import { linkOptions, useNavigate, useParams, useRouter } from "@tanstack/react-router";
+import * as Effect from "effect/Effect";
+import { AtomRegistry } from "effect/reactivity";
 import { useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef } from "react";
 
@@ -79,6 +81,19 @@ const isGlobalPullRequests = (ref: ScopedThreadRef) =>
 const isGlobalIssues = (ref: ScopedThreadRef) =>
   scopedThreadKey(ref) === scopedThreadKey(ISSUES_PANEL_REF);
 
+/** The runs the Workflows page can open, or null when the list does not arrive. */
+const readWorkflowRunIds = (environmentId: EnvironmentId) =>
+  Effect.runPromise(
+    AtomRegistry.getResult(
+      appAtomRegistry,
+      serverEnvironment.workflowsLive({ environmentId, input: {} }),
+    ).pipe(
+      Effect.map((snapshot) => new Set(snapshot.runs.map((run) => run.runId))),
+      Effect.timeout("5 seconds"),
+      Effect.orElseSucceed(() => null),
+    ),
+  );
+
 export function ReopenClosedViewShortcut() {
   const gt = useGT();
   const navigate = useNavigate();
@@ -112,6 +127,14 @@ export function ReopenClosedViewShortcut() {
     const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
     const drafts = useComposerDraftStore.getState();
     const panelsByThread = useRightPanelStore.getState().byThreadKey;
+    const workflowRunIds = new Map<EnvironmentId, ReadonlySet<string> | null>();
+    for (const entry of useClosedViewStore.getState().entries) {
+      if (entry.kind !== "panel-tab" || entry.surface.kind !== "workflow-run") continue;
+      const id = EnvironmentId.make(entry.surface.environmentId);
+      if (workflowRunIds.has(id) || !readWorkflowEnvironmentIds().includes(id)) continue;
+      if (appAtomRegistry.get(environmentShell.stateValueAtom(id)).status !== "live") continue;
+      workflowRunIds.set(id, await readWorkflowRunIds(id));
+    }
     const { drop, restore } = planNextReopen(useClosedViewStore.getState().entries, (entry) => {
       const ref = entry.threadRef;
       const panel = selectThreadRightPanelState(panelsByThread, ref);
@@ -121,7 +144,8 @@ export function ReopenClosedViewShortcut() {
           environmentKnown: !catalog.isReady || catalog.entries.has(id),
           catalogReady: catalog.isReady,
           ownerExists: readWorkflowEnvironmentIds().includes(id),
-          sideChatExists: true,
+          // History retention removes runs, and the page could only say this one is not here.
+          sideChatExists: workflowRunIds.get(id)?.has(entry.surface.runId) ?? true,
           shellLive: appAtomRegistry.get(environmentShell.stateValueAtom(id)).status === "live",
           panel,
         };
