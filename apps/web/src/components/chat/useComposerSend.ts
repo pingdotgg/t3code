@@ -116,9 +116,11 @@ import {
   type NoteSendPreparation,
   noteSendFailureCopy,
   prepareNoteSend,
+  skippedNoteFilesCopy,
   referencedNoteContexts,
   referencedThreadContexts,
   type SentNote,
+  type SkippedNoteFile,
 } from "./composerSend.logic";
 import { type NoteChipRef, noteChipRefsEqual } from "../../lib/noteContext";
 import {
@@ -504,6 +506,12 @@ export function useComposerSend(input: ComposerSendInput) {
               },
             }),
       }),
+    );
+  };
+  const reportSkippedNoteFiles = (skippedFiles: ReadonlyArray<SkippedNoteFile>) => {
+    if (skippedFiles.length === 0) return;
+    toastManager.add(
+      stackedThreadToast({ type: "warning", ...skippedNoteFilesCopy(skippedFiles) }),
     );
   };
   const reportUnlinkedNotes = (unlinked: ReadonlyArray<NoteChipRef>) => {
@@ -1317,6 +1325,7 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       sentNotes = preparation.notes;
       noteAttachments = preparation.attachments;
+      reportSkippedNoteFiles(preparation.skippedFiles);
     }
     // Records bind attachments by the id each side knows: the local id for the optimistic
     // row, the upload id (or local id on the data-URL path) on the wire; the server

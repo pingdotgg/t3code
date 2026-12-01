@@ -252,6 +252,14 @@ export const IssueViewerPermissions = Schema.Struct({
 });
 export type IssueViewerPermissions = typeof IssueViewerPermissions.Type;
 
+/** A file an issue keeps, listed without being read. */
+export const IssueAttachmentFile = Schema.Struct({
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
+  mimeType: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
+  sizeBytes: NonNegativeInt,
+});
+export type IssueAttachmentFile = typeof IssueAttachmentFile.Type;
+
 export const IssueDetail = Schema.Struct({
   ...IssueSummary.fields,
   projectId: ProjectId,
@@ -268,6 +276,8 @@ export const IssueDetail = Schema.Struct({
   /** The signed-in account, so a comment edit is offered only on the viewer's own remarks. */
   viewer: Schema.NullOr(TrimmedNonEmptyString),
   body: Schema.String,
+  /** Present only where the tracker's `capabilities.attachments` is true. */
+  attachments: Schema.optional(Schema.Array(IssueAttachmentFile)),
   reactions: Schema.optional(Schema.Array(IssueReaction)),
   comments: Schema.Array(IssueComment),
   /** A new comment here is an internal note unless its audience is public. */
@@ -397,6 +407,12 @@ export const IssueCreateInput = Schema.Struct({
       Schema.isMaxLength(ISSUE_CREATE_MAX_ATTACHMENTS),
     ),
   ),
+  /** The uploads' original file names, one per `attachmentIds` entry in the same order. */
+  attachmentNames: Schema.optional(
+    Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(255))).check(
+      Schema.isMaxLength(ISSUE_CREATE_MAX_ATTACHMENTS),
+    ),
+  ),
 });
 export type IssueCreateInput = typeof IssueCreateInput.Type;
 
@@ -447,12 +463,22 @@ export const IssueSnapshotAttachment = Schema.Struct({
 });
 export type IssueSnapshotAttachment = typeof IssueSnapshotAttachment.Type;
 
+/** A file the snapshot left out because a message could not carry it. */
+export const IssueSnapshotSkippedFile = Schema.Struct({
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
+  sizeBytes: NonNegativeInt,
+  reason: Schema.Literals(["empty", "image-too-large", "file-too-large", "images-total-too-large"]),
+});
+export type IssueSnapshotSkippedFile = typeof IssueSnapshotSkippedFile.Type;
+
 export const IssueSnapshotResult = Schema.Struct({
   title: TrimmedNonEmptyString,
   state: IssueState,
   repository: Schema.NullOr(IssueRepository),
   body: Schema.String,
   attachments: Schema.Array(IssueSnapshotAttachment),
+  /** Absent from servers that copy every file. */
+  skipped: Schema.optional(Schema.Array(IssueSnapshotSkippedFile)),
 });
 export type IssueSnapshotResult = typeof IssueSnapshotResult.Type;
 

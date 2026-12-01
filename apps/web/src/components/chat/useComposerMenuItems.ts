@@ -66,9 +66,31 @@ const COMPOSER_PULL_REQUEST_RESULT_LIMIT = 12;
 const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>> =
   [];
 const COMPOSER_NOTE_RESULT_LIMIT = 5;
-// The server's per-scope row cap; notes live in one scope, so this reads the whole folder.
+// The server's per-scope row cap. A folder can hold more notes than this, so the list is narrowed
+// by what was typed instead of read whole.
 const COMPOSER_NOTE_LIST_LIMIT = 200;
 const EMPTY_NOTE_LIST_TARGETS: ReadonlyArray<IssueListTarget> = [];
+
+/**
+ * The server matches one phrase against a note's title and body, while the menu wants every typed
+ * word in the title. The longest word is the narrowest search that still finds every such note.
+ */
+export function composerNoteSearchWord(query: string): string {
+  return query
+    .trim()
+    .split(/\s+/u)
+    .reduce((longest, word) => (word.length > longest.length ? word : longest), "");
+}
+
+export function composerNoteListInput(projectId: ProjectId, searchWord: string): IssueListInput {
+  return {
+    state: "all",
+    projectId,
+    host: NOTES_TRACKER,
+    limit: COMPOSER_NOTE_LIST_LIMIT,
+    query: searchWord,
+  };
+}
 
 /** Notes whose title holds every word typed, open and in-progress first, newest edit first. */
 export function matchComposerNoteItems(input: {
@@ -190,21 +212,14 @@ export function useComposerMenuItems({
   }));
   const serverConfigs = useServerConfigs();
   const noteQuery = isPathTrigger ? pathTriggerQuery.trim() : "";
+  // The last settled word keeps the menu's notes on screen while the next keystrokes are typed.
+  const noteSearchWord = useDebouncedValue(composerNoteSearchWord(noteQuery), 180);
   const noteListTargets =
     serverConfigs.get(environmentId)?.environment.capabilities.issues === true &&
     pullRequestProjectId !== null &&
-    noteQuery.length > 0
-      ? [
-          {
-            environmentId,
-            input: {
-              state: "all",
-              projectId: pullRequestProjectId,
-              host: NOTES_TRACKER,
-              limit: COMPOSER_NOTE_LIST_LIMIT,
-            } satisfies IssueListInput,
-          },
-        ]
+    noteQuery.length > 0 &&
+    noteSearchWord.length > 0
+      ? [{ environmentId, input: composerNoteListInput(pullRequestProjectId, noteSearchWord) }]
       : EMPTY_NOTE_LIST_TARGETS;
   const noteList = useIssueList(noteListTargets);
   const workspaceEntries = useComposerPathSearch(

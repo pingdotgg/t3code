@@ -17,6 +17,10 @@ import {
   IssueOperationError,
   IssueTrackerKind,
   IssueUnavailableError,
+  isProviderSendTurnSupportedImageMimeType,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  PROVIDER_SEND_TURN_MAX_TOTAL_IMAGE_BYTES,
   type IssueTrackerAccountId,
   SourceControlProviderKind,
   type IssueCandidates,
@@ -40,6 +44,7 @@ import {
   type IssueSnapshotAttachment,
   type IssueSnapshotInput,
   type IssueSnapshotResult,
+  type IssueSnapshotSkippedFile,
   type IssueTemplateList,
   type IssueTrackerSummary,
   type IssueTrackerProjectBinding,
@@ -49,6 +54,7 @@ import {
   type ProjectId,
 } from "@t3tools/contracts";
 import {
+  isGeneratedNoteKey,
   NOTES_HOST,
   NOTES_SCOPE,
   NOTES_TRACKER_KIND,
@@ -61,6 +67,7 @@ import {
   type IssueTrackerApi,
   type StandaloneIssueTrackerApi,
   type TrackerIssueDetail,
+  type TrackerAttachmentFile,
   type TrackerIssueLink,
 } from "@t3tools/source-control-core/server/IssueTracker";
 import { asIssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
@@ -212,6 +219,59 @@ const readOnly = (operation: string) =>
   });
 
 const NOTES_KIND = IssueTrackerKind.make(NOTES_TRACKER_KIND);
+
+/** The file name an upload keeps in a note: one path segment, no control characters or leading dots. */
+function uploadFileName(raw: string): string | null {
+  const name = (raw.split(/[/\\]/u).at(-1) ?? "")
+    .replace(/\p{Cc}/gu, "")
+    .replace(/^[.\s]+/u, "")
+    .trim();
+  return name === "" ? null : name;
+}
+
+/** The key of a note named by its `file://` URL, which the tracker confirms against its own folder. */
+function noteKeyOfFileUrl(value: string): string | null {
+  const url = parseUrl(value);
+  if (url === null || url.protocol !== "file:") return null;
+  try {
+    const file = decodeURIComponent(url.pathname).split("/").at(-1) ?? "";
+    return file.endsWith(".md") && file.length > ".md".length ? file.slice(0, -".md".length) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Splits a note's files into those a message can carry and those it cannot, by the limits the
+ * message's attachment schemas enforce, so a file that would fail the send is never copied.
+ */
+function partitionSendableFiles(files: ReadonlyArray<TrackerAttachmentFile>) {
+  const sendable: TrackerAttachmentFile[] = [];
+  const skipped: IssueSnapshotSkippedFile[] = [];
+  let imageBytes = 0;
+  for (const file of files) {
+    const isImage = isProviderSendTurnSupportedImageMimeType(file.mimeType);
+    const reason: IssueSnapshotSkippedFile["reason"] | null =
+      file.sizeBytes === 0
+        ? "empty"
+        : isImage
+          ? file.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+            ? "image-too-large"
+            : imageBytes + file.sizeBytes > PROVIDER_SEND_TURN_MAX_TOTAL_IMAGE_BYTES
+              ? "images-total-too-large"
+              : null
+          : file.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES
+            ? "file-too-large"
+            : null;
+    if (reason === null) {
+      if (isImage) imageBytes += file.sizeBytes;
+      sendable.push(file);
+    } else {
+      skipped.push({ name: file.name, sizeBytes: file.sizeBytes, reason });
+    }
+  }
+  return { sendable, skipped };
+}
 
 const unsupported = (operation: string, what: string) =>
   new IssueOperationError({ operation, detail: `This tracker does not support ${what}.` });
@@ -676,27 +736,55 @@ const make = Effect.gen(function* () {
     capabilities: project.api.capabilities,
   });
 
+  /** Names and sizes only; a listing that fails leaves the issue readable without its files. */
+  const listFiles = (
+    project: SupportedProject,
+    target: Parameters<IssueTrackerApi["getIssue"]>[0],
+  ) => {
+    const { listAttachments } = project.api;
+    if (listAttachments === undefined || project.api.capabilities.attachments !== true) {
+      return Effect.undefined;
+    }
+    return listAttachments(target).pipe(
+      Effect.map((files) =>
+        files.map(({ name, mimeType, sizeBytes }) => ({ name, mimeType, sizeBytes })),
+      ),
+      Effect.catch((error) =>
+        Effect.logWarning("Could not list an issue's files.", { error }).pipe(Effect.as(undefined)),
+      ),
+    );
+  };
+
   const detail: IssueService["Service"]["detail"] = (input) =>
     requireProject(input).pipe(
       Effect.tap((project) =>
         input.refresh === true ? invalidateDetail(project, input.key) : Effect.void,
       ),
-      Effect.flatMap((project) =>
-        Cache.get(
-          details,
-          new DetailRead(
-            detailCacheKey(project, input.key),
-            project.api
-              .getIssue({
-                cwd: project.project.workspaceRoot,
-                host: project.host,
-                scope: project.scope,
-                key: input.key,
-              })
-              .pipe(Effect.mapError(toIssueError("detail"))),
+      Effect.flatMap((project) => {
+        const target = {
+          cwd: project.project.workspaceRoot,
+          host: project.host,
+          scope: project.scope,
+          key: input.key,
+        };
+        const read = project.api.getIssue(target).pipe(Effect.mapError(toIssueError("detail")));
+        // A note is edited outside the app and a save writes the whole body back, so a cached read
+        // would overwrite that edit with older text.
+        const issue =
+          project.tracker === NOTES_KIND
+            ? read
+            : Cache.get(details, new DetailRead(detailCacheKey(project, input.key), read));
+        return issue.pipe(
+          Effect.flatMap((found) =>
+            listFiles(project, target).pipe(
+              Effect.map((attachments) => ({
+                ...toDetail(project, found),
+                ...(attachments === undefined ? {} : { attachments }),
+              })),
+            ),
           ),
-        ).pipe(Effect.map((issue) => toDetail(project, issue))),
-      ),
+        );
+      }),
     );
 
   const linkMetadata: IssueService["Service"]["linkMetadata"] = (input) =>
@@ -762,9 +850,12 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  /** A pending upload's file, or why the id cannot be used; the upload keeps no name beyond its file's. */
-  const resolvePendingUploads = (ids: ReadonlyArray<string>) =>
-    Effect.forEach(ids, (attachmentId) => {
+  /**
+   * A pending upload's file, or why the id cannot be used. The stored file is named for its id,
+   * so the name the user gave it comes from `names`.
+   */
+  const resolvePendingUploads = (ids: ReadonlyArray<string>, names: ReadonlyArray<string>) =>
+    Effect.forEach(ids, (attachmentId, index) => {
       const filePath =
         parseAttachmentUuid(attachmentId) !== null &&
         parseThreadSegmentFromAttachmentId(attachmentId) === PENDING_ATTACHMENT_THREAD_SEGMENT
@@ -778,7 +869,7 @@ const make = Effect.gen(function* () {
           }),
         );
       }
-      const name = path.basename(filePath);
+      const name = uploadFileName(names[index] ?? "") ?? path.basename(filePath);
       return Effect.succeed({
         name,
         mimeType: Option.getOrElse(Mime.getType(name), () => "application/octet-stream"),
@@ -797,7 +888,16 @@ const make = Effect.gen(function* () {
         if (attachmentIds.length > 0 && project.api.capabilities.attachments !== true) {
           return Effect.fail(unsupported("create", "attachments"));
         }
-        return resolvePendingUploads(attachmentIds).pipe(
+        const attachmentNames = input.attachmentNames ?? [];
+        if (attachmentNames.length > 0 && attachmentNames.length !== attachmentIds.length) {
+          return Effect.fail(
+            new IssueOperationError({
+              operation: "create",
+              detail: "Each attachment needs exactly one file name.",
+            }),
+          );
+        }
+        return resolvePendingUploads(attachmentIds, attachmentNames).pipe(
           Effect.flatMap((attachments) =>
             createInTracker({
               cwd: project.project.workspaceRoot,
@@ -833,9 +933,10 @@ const make = Effect.gen(function* () {
       const issue = yield* project.api
         .getIssue(target)
         .pipe(Effect.mapError(toIssueError("snapshot")));
-      const files = yield* listAttachments(target).pipe(Effect.mapError(toIssueError("snapshot")));
+      const listed = yield* listAttachments(target).pipe(Effect.mapError(toIssueError("snapshot")));
+      const { sendable, skipped } = partitionSendableFiles(listed);
       const copied: string[] = [];
-      const attachments = yield* Effect.forEach(files, (file) =>
+      const attachments = yield* Effect.forEach(sendable, (file) =>
         Effect.gen(function* () {
           const imageExtension = inferImageExtension({
             mimeType: file.mimeType,
@@ -883,6 +984,7 @@ const make = Effect.gen(function* () {
         repository: issue.repository ?? null,
         body: issue.body,
         attachments,
+        ...(skipped.length > 0 ? { skipped } : {}),
       };
     },
   );
@@ -1004,9 +1106,15 @@ const make = Effect.gen(function* () {
     }
     const named = select?.scope?.trim().toLowerCase();
     const prefix = select?.key?.toLowerCase();
+    // Notes are bound last, so a note's key would otherwise land on the project's first tracker.
+    const noteBinding =
+      prefix !== undefined && isGeneratedNoteKey(prefix)
+        ? supported.find((candidate) => candidate.tracker === NOTES_KIND)
+        : undefined;
     const own =
       named === undefined
         ? (supported.find((candidate) => prefix?.startsWith(`${candidate.scope.toLowerCase()}-`)) ??
+          noteBinding ??
           supported[0])
         : supported.find((candidate) => candidate.scope.toLowerCase() === named);
     if (own === undefined) {
@@ -1037,8 +1145,51 @@ const make = Effect.gen(function* () {
     );
   };
 
+  /** A note's own `file://` URL, which only the notes tracker can vouch for: it names its folder. */
+  const resolveNoteUrl = Effect.fn("IssueService.resolveNoteUrl")(function* (
+    url: string,
+    key: string,
+    preferredProjectId: ProjectId | undefined,
+  ) {
+    const { supported } = yield* listProjects({ projectId: preferredProjectId });
+    const served = supported.find((candidate) => candidate.tracker === NOTES_KIND);
+    if (served === undefined) {
+      return yield* new IssueOperationError({
+        operation: "resolveUrl",
+        reason: "not-found",
+        detail: "This is not a recognised issue URL.",
+      });
+    }
+    const issue = yield* served.api
+      .getIssue({
+        cwd: served.project.workspaceRoot,
+        host: served.host,
+        scope: served.scope,
+        key,
+      })
+      .pipe(Effect.mapError(toIssueError("resolveUrl")));
+    if (parseUrl(issue.url)?.href !== parseUrl(url)?.href) {
+      return yield* new IssueOperationError({
+        operation: "resolveUrl",
+        reason: "not-found",
+        detail: "This file is not in the notes folder.",
+      });
+    }
+    return {
+      projectId: served.project.id,
+      tracker: served.tracker,
+      host: served.host,
+      scope: served.scope,
+      key,
+      writable: true,
+      issue: toDetail({ ...served, writable: true }, issue),
+    };
+  });
+
   const resolveUrl: IssueService["Service"]["resolveUrl"] = Effect.fn("IssueService.resolveUrl")(
     function* (url, preferredProjectId) {
+      const noteKey = noteKeyOfFileUrl(url);
+      if (noteKey !== null) return yield* resolveNoteUrl(url, noteKey, preferredProjectId);
       const recognized = sourceControlDefinitions.parseIssueUrl(url);
       const standalone =
         recognized === null ? findStandaloneIssueUrl(registry.standalone, url) : null;

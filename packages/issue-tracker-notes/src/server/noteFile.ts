@@ -161,3 +161,10 @@ export function newNoteKey(now: Date, random: () => number): string {
   ).join("");
   return `${now.toISOString().slice(0, 10)}-${suffix}`;
 }
+
+const GENERATED_KEY = /^\d{4}-\d{2}-\d{2}-[0-9a-z]{8}$/u;
+
+/** True for the shape `newNoteKey` writes; a note a person named by hand has another stem. */
+export function isGeneratedNoteKey(key: string): boolean {
+  return GENERATED_KEY.test(key);
+}

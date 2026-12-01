@@ -60,14 +60,7 @@ const state = vi.hoisted(() => ({
   comment: vi.fn(async (_value: unknown) => ({ _tag: "Success" })),
   setState: vi.fn(async (_value: unknown): Promise<unknown> => ({ _tag: "Success" })),
   update: vi.fn(async (_value: unknown): Promise<unknown> => ({ _tag: "Success" })),
-  snapshot: vi.fn(
-    async (
-      _note: unknown,
-      _signal: AbortSignal,
-    ): Promise<{ attachments: ReadonlyArray<{ name: string; sizeBytes: number }> }> => ({
-      attachments: [],
-    }),
-  ),
+  snapshot: vi.fn(async (_note: unknown, _signal: AbortSignal) => ({ attachments: [] })),
 }));
 const { noteStates, noteDetail } = vi.hoisted(() => {
   const noteStates = [
@@ -75,9 +68,14 @@ const { noteStates, noteDetail } = vi.hoisted(() => {
     { category: "open", name: "In progress" },
     { category: "closed", name: "Done" },
   ] as const;
+  const noteFiles = [
+    { name: "trace.log", mimeType: "text/plain", sizeBytes: 2048 },
+    { name: "shot.png", mimeType: "image/png", sizeBytes: 512 },
+  ];
   const noteDetail = (key: string, current: (typeof noteStates)[number]) =>
     ({
       ...detail,
+      attachments: key === "files-note" ? noteFiles : [],
       tracker: "notes",
       host: "notes",
       scope: "notes",
@@ -142,6 +140,7 @@ vi.mock(import("~/state/issues"), async (original) => {
     [
       ["open-note", noteStates[0]],
       ["done-note", noteStates[2]],
+      ["files-note", noteStates[0]],
     ].map(
       ([key, current]) =>
         [key, Atom.make(AsyncResult.success(noteDetail(key as string, current as never)))] as const,
@@ -434,19 +433,12 @@ describe("IssueDetailPanel notes", () => {
     ).toBeUndefined();
   });
 
-  it("lists attachments by name and size only once the section is opened", async () => {
-    state.snapshot.mockReset();
-    state.snapshot.mockResolvedValue({
-      attachments: [
-        { name: "trace.log", sizeBytes: 2048 },
-        { name: "shot.png", sizeBytes: 512 },
-      ],
-    });
-    await using screen = await renderNote("open-note");
+  it("lists attachments by name and size from the note's own detail, copying nothing", async () => {
+    state.snapshot.mockClear();
+    await using screen = await renderNote("files-note");
     await expect
       .element(screen.getByRole("heading", { name: "Draft the migration" }))
       .toBeVisible();
-    expect(state.snapshot).not.toHaveBeenCalled();
 
     await screen.getByRole("button", { name: "Attachments" }).click();
 
@@ -454,20 +446,12 @@ describe("IssueDetailPanel notes", () => {
     await expect.element(screen.getByText("2.00 KB")).toBeVisible();
     await expect.element(screen.getByText("shot.png")).toBeVisible();
     expect(screen.container.querySelector("img")).toBeNull();
-    expect(state.snapshot).toHaveBeenCalledOnce();
+    expect(state.snapshot).not.toHaveBeenCalled();
   });
 
-  it("offers Retry when the attachments cannot be read", async () => {
-    state.snapshot.mockReset();
-    state.snapshot.mockRejectedValueOnce(new Error("folder unreadable"));
-    state.snapshot.mockResolvedValue({ attachments: [{ name: "trace.log", sizeBytes: 10 }] });
+  it("says so when a note has no attachments", async () => {
     await using screen = await renderNote("open-note");
     await screen.getByRole("button", { name: "Attachments" }).click();
-    await expect.element(screen.getByText("folder unreadable")).toBeVisible();
-
-    await screen.getByRole("button", { name: "Retry" }).click();
-
-    await expect.element(screen.getByText("trace.log")).toBeVisible();
-    expect(state.snapshot).toHaveBeenCalledTimes(2);
+    await expect.element(screen.getByText("No attachments.")).toBeVisible();
   });
 });

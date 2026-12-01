@@ -38,7 +38,7 @@ import {
   UsersIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { m } from "~/i18n/messages";
@@ -48,9 +48,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { fetchNoteSnapshot } from "~/state/notes";
 import { formatBytes } from "~/lib/formatBytes";
-import type { NoteChipRef } from "~/lib/noteContext";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
@@ -542,52 +540,12 @@ function NoteRepositoryRow({
   );
 }
 
-type NoteAttachmentsState =
-  | { readonly status: "loading" }
-  | {
-      readonly status: "ready";
-      readonly files: ReadonlyArray<{ readonly name: string; readonly sizeBytes: number }>;
-    }
-  | { readonly status: "failed"; readonly message: string };
-
-function NoteAttachmentList({ note, onRetry }: { note: NoteChipRef; onRetry: () => void }) {
-  const [state, setState] = useState<NoteAttachmentsState>({ status: "loading" });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the note's files from the server once its section opens
-  useEffect(() => {
-    const controller = new AbortController();
-    fetchNoteSnapshot(note, controller.signal).then(
-      (snapshot) => {
-        if (!controller.signal.aborted) setState({ status: "ready", files: snapshot.attachments });
-      },
-      (error: unknown) => {
-        if (controller.signal.aborted) return;
-        setState({
-          status: "failed",
-          message:
-            error instanceof Error && error.message ? error.message : m(msg("The request failed.")),
-        });
-      },
-    );
-    return () => controller.abort();
-  }, [note]);
-  if (state.status === "loading") {
-    return (
-      <p className="text-sm text-muted-foreground">
-        <T>Loading…</T>
-      </p>
-    );
-  }
-  if (state.status === "failed") {
-    return (
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <span className="text-destructive">{state.message}</span>
-        <Button size="xs" variant="outline" onClick={onRetry}>
-          <T>Retry</T>
-        </Button>
-      </div>
-    );
-  }
-  if (state.files.length === 0) {
+function NoteAttachmentList({
+  files,
+}: {
+  files: ReadonlyArray<{ readonly name: string; readonly sizeBytes: number }>;
+}) {
+  if (files.length === 0) {
     return (
       <p className="text-sm text-muted-foreground">
         <T>No attachments.</T>
@@ -596,7 +554,7 @@ function NoteAttachmentList({ note, onRetry }: { note: NoteChipRef; onRetry: () 
   }
   return (
     <ul className="flex flex-col gap-1 text-sm">
-      {state.files.map((file) => (
+      {files.map((file) => (
         <li key={file.name} className="flex min-w-0 items-baseline gap-2">
           <span className="min-w-0 truncate">{file.name}</span>
           <span className="shrink-0 text-xs text-muted-foreground">
@@ -606,12 +564,6 @@ function NoteAttachmentList({ note, onRetry }: { note: NoteChipRef; onRetry: () 
       ))}
     </ul>
   );
-}
-
-/** Files are listed by name and size only; the section's content mounts, and so reads, once it is opened. */
-function NoteAttachments({ note }: { note: NoteChipRef }) {
-  const [attempt, setAttempt] = useState(0);
-  return <NoteAttachmentList key={attempt} note={note} onRetry={() => setAttempt((n) => n + 1)} />;
 }
 
 const issueScrollPositions = new LRUCache<number>(128, 64 * 1024);
@@ -1139,7 +1091,7 @@ export function IssueDetailPanel({
             title={gt("Attachments")}
             defaultOpen={false}
           >
-            <NoteAttachments note={note} />
+            <NoteAttachmentList files={detail.attachments ?? []} />
           </PullRequestSection>
         )}
 

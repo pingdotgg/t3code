@@ -40,7 +40,12 @@ const uploading = (environmentId = laptop): AttachmentUploadState => ({
   progress: 0.5,
 });
 
-const noUploads: NoteUploadSummary = { uploading: 0, failedIds: [], attachmentIds: [] };
+const noUploads: NoteUploadSummary = {
+  uploading: 0,
+  failedIds: [],
+  attachmentIds: [],
+  attachmentNames: [],
+};
 
 describe("defaultNoteRepository", () => {
   it("joins the owner and name of the current project's repository", () => {
@@ -127,8 +132,13 @@ describe("noteFileStatus", () => {
 });
 
 describe("summarizeNoteUploads", () => {
-  it("lists attachment ids in file order and counts the rest", () => {
-    const files = [{ id: "f1" }, { id: "f2" }, { id: "f3" }, { id: "f4" }];
+  it("lists attachment ids and the files' own names in file order and counts the rest", () => {
+    const files = [
+      { id: "f1", name: "design-spec.pdf" },
+      { id: "f2", name: "broken.png" },
+      { id: "f3", name: "Screenshot 2026-12-01.png" },
+      { id: "f4", name: "slow.mov" },
+    ];
     const summary = summarizeNoteUploads(
       files,
       { f1: ready("att-1"), f2: failed(), f3: ready("att-3"), f4: uploading() },
@@ -138,6 +148,7 @@ describe("summarizeNoteUploads", () => {
       uploading: 1,
       failedIds: ["f2"],
       attachmentIds: ["att-1", "att-3"],
+      attachmentNames: ["design-spec.pdf", "Screenshot 2026-12-01.png"],
     });
   });
 
@@ -183,7 +194,10 @@ describe("noteSaveBlock", () => {
     );
     expect(noteSaveBlock({ ...base, uploads: { ...noUploads, uploading: 1 } })).toBe("uploading");
     expect(
-      noteSaveBlock({ ...base, uploads: { uploading: 1, failedIds: ["f1"], attachmentIds: [] } }),
+      noteSaveBlock({
+        ...base,
+        uploads: { uploading: 1, failedIds: ["f1"], attachmentIds: [], attachmentNames: [] },
+      }),
     ).toBe("upload-failed");
   });
 });
@@ -230,9 +244,10 @@ describe("buildNoteCreateInput", () => {
     repository: " acme/widgets ",
     labels: ["bug"],
     attachmentIds: ["att-1", "att-2"],
+    attachmentNames: ["design-spec.pdf", "shot.png"],
   };
 
-  it("creates in the notes tracker, host and scope with the repository and attachment ids", () => {
+  it("creates in the notes tracker, host and scope with the repository and attachments", () => {
     expect(buildNoteCreateInput(input)).toEqual({
       projectId: web,
       tracker: "notes",
@@ -244,13 +259,20 @@ describe("buildNoteCreateInput", () => {
       assignees: [],
       repository: "acme/widgets",
       attachmentIds: ["att-1", "att-2"],
+      attachmentNames: ["design-spec.pdf", "shot.png"],
     });
   });
 
   it("leaves out a cleared repository and an empty attachment list", () => {
-    const built = buildNoteCreateInput({ ...input, repository: "   ", attachmentIds: [] });
+    const built = buildNoteCreateInput({
+      ...input,
+      repository: "   ",
+      attachmentIds: [],
+      attachmentNames: [],
+    });
     expect("repository" in built).toBe(false);
     expect("attachmentIds" in built).toBe(false);
+    expect("attachmentNames" in built).toBe(false);
   });
 
   it("sends a whitespace-only body as empty", () => {
@@ -279,6 +301,7 @@ describe("runNoteSave", () => {
     repository: "acme/widgets",
     labels: [],
     attachmentIds: [],
+    attachmentNames: [],
   });
   const existing: ListedNote = { key: "2026-01-01-aaaaaaaa", title: "Older", repository: "" };
   const mine: ListedNote = {
@@ -383,6 +406,7 @@ describe("runNoteSave", () => {
       repository: "",
       labels: [],
       attachmentIds: [],
+      attachmentNames: [],
     });
     const createNote = vi.fn(async () => ({ key: "duplicate" }));
     const outcome = await runNoteSave({
