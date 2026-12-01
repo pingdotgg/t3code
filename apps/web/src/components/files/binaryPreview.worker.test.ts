@@ -386,3 +386,37 @@ it("opens joined gzip members when the first one's data holds a gzip header byte
     vi.unstubAllGlobals();
   }
 });
+
+it("bounds the decodes spent on gzip header byte runs without limiting real members", async () => {
+  let decoders = 0;
+  vi.stubGlobal(
+    "DecompressionStream",
+    class extends DecompressionStream {
+      constructor(format: CompressionFormat) {
+        super(format);
+        decoders++;
+      }
+    },
+  );
+  const open = async (name: string, bytes: Buffer<ArrayBuffer>) =>
+    (await startWorker())({
+      type: "open",
+      kind: "archive",
+      name,
+      bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+    });
+  try {
+    const members = Array.from({ length: 20 }, (_, index) => NodeZlib.gzipSync(`${index}`));
+    expect(await open("many.gz", Buffer.concat(members))).toMatchObject({
+      type: "archive",
+      entries: [{ path: "many", size: 30 }],
+    });
+    decoders = 0;
+    const runs = Buffer.alloc(3000).map((_, index) => [0x1f, 0x8b, 0x08][index % 3]!);
+    const crafted = Buffer.concat([NodeZlib.gzipSync(runs, { level: 0 }), members[0]!]);
+    expect(await open("crafted.gz", crafted)).toMatchObject({ type: "error" });
+    expect(decoders).toBeLessThan(20);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
