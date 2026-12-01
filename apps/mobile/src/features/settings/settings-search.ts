@@ -125,6 +125,9 @@ const createSettingsSearchTerms = () =>
       msg("usage limits", { $context: "settings search keyword" }),
       msg("auto-resume", { $context: "settings search keyword" }),
       msg("thread behavior", { $context: "settings search keyword" }),
+      msg("tag filter", { $context: "settings search keyword" }),
+      msg("hidden tags", { $context: "settings search keyword" }),
+      msg("hide tagged threads", { $context: "settings search keyword" }),
     ],
     SettingsFollowUp: [
       msg("follow-ups", { $context: "settings search keyword" }),

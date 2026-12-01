@@ -44,6 +44,7 @@ import {
 } from "./settings-scoped-server";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
+import { HiddenThreadTagsSection } from "./components/HiddenThreadTagsSection";
 import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 
 type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
@@ -252,6 +253,24 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       if (queued?.key === targetsKey) write({ ...patch, ...queued.patch });
     });
   };
+  // Writes that differ per environment, such as one tag added to each environment's own list.
+  const writeEach = (writes: Parameters<typeof writeSettings>[1]) => {
+    if (
+      writeInFlight.current ||
+      !targets.every((target) =>
+        readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
+      )
+    )
+      return;
+    writeInFlight.current = true;
+    setPendingTargets(targets);
+    setPendingWrites((count) => count + 1);
+    void writeSettings(targets, writes).finally(() => {
+      writeInFlight.current = false;
+      setPendingTargets(null);
+      setPendingWrites((count) => count - 1);
+    });
+  };
   const clearProjectOverrides = () => {
     if (
       writeInFlight.current ||
@@ -408,6 +427,13 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                 </SettingsSection>
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
+                {projectSelected ? null : (
+                  <HiddenThreadTagsSection
+                    targets={displayTargets}
+                    disabled={disabled}
+                    onWrite={writeEach}
+                  />
+                )}
               </>
             ) : null}
 
