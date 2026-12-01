@@ -8,7 +8,15 @@ import * as NodePath from "node:path";
 
 import { passiveAsk } from "../../apps/server/src/kin/lead/passiveAsk.ts";
 
-import { agentOf, database, describeResult, personIdOf, rpcAs, runTurn } from "./actors.ts";
+import {
+  agentOf,
+  database,
+  describeResult,
+  directChat,
+  personIdOf,
+  rpcAs,
+  runTurn,
+} from "./actors.ts";
 import { type Instance, ORG, OWNER_PERSON, readSeed, serverCli, sleep } from "./instance.ts";
 import { type RpcConnection, VerifyError } from "./rpc.ts";
 
@@ -283,30 +291,65 @@ export async function lookbookTurns(instance: Instance) {
     }
     await lookbookSettle(instance);
 
-    // Zoya sends a mail draft up to Rhea through Chief of staff: a draft review on Rhea's side.
-    await turn(instance, {
-      agent: "chief",
-      person: "zoya",
-      say: "can Rhea check my note to Lumen Grove before it goes?",
-      calls: [
-        {
-          name: "kin_ask",
-          arguments: {
-            to: "Rhea Kapoor",
-            question: "Zoya's update to Lumen Grove on the booking screens: send it as written?",
-            draft: { kind: "mail", for: "Lumen Grove Clinics" },
-            detail:
-              "Hi Priya,\n\nThe booking flow screens are drawn and ready for your clinic leads to try. Could two of them walk through it on Thursday?\n\nThanks,\nZoya",
-          },
-        },
-      ],
-      reply: "Sent up to Rhea to approve.",
-    });
+    await draftReview(instance, chief.agentId, chiefChat);
 
     // A Finance check-in with no person behind it proposes a bill: an ask for either owner.
     await ownerLevelAsk(instance, owner);
   } finally {
     owner.close();
+  }
+}
+
+async function draftReview(instance: Instance, agentId: string, ownerChatId: string) {
+  const [filed] = await turn(instance, {
+    agent: "chief",
+    person: "zoya",
+    say: "draft my note to Lumen Grove so I can send it up to Rhea",
+    calls: [
+      {
+        name: "doc_create",
+        arguments: {
+          title: "Lumen Grove booking screens",
+          client: "Lumen Grove Clinics",
+          draft: { kind: "mail" },
+          body: "Hi Priya,\n\nThe booking flow screens are drawn and ready for your clinic leads to try. Could two of them walk through it on Thursday?\n\nThanks,\nZoya",
+        },
+      },
+    ],
+    reply: "The draft is here to send to Rhea.",
+  });
+  const result = filed?.response as
+    | { result?: { structuredContent?: { key?: string } } }
+    | undefined;
+  const key = result?.result?.structuredContent?.key;
+  if (!key) throw new VerifyError("lookbook seed: no key for Zoya's draft");
+  const zoya = await rpcAs(instance, "zoya");
+  try {
+    const chatId = await directChat(zoya, agentId);
+    const db = database(instance);
+    try {
+      const card = db
+        .prepare(
+          `SELECT widget_id AS widgetId FROM kin_widgets
+            WHERE org_id = ? AND chat_id = ? AND type = 'doc' AND json_extract(state_json, '$.key') = ?`,
+        )
+        .get(ORG, chatId, key) as { widgetId: string } | undefined;
+      if (card === undefined) throw new VerifyError("lookbook seed: no card for Zoya's draft");
+      await zoya.call("kin.docs.sendUp", { orgId: ORG, chatId, widgetId: card.widgetId });
+      const review = db
+        .prepare(
+          `SELECT 1 FROM kin_questions WHERE org_id = ? AND agent_id = ? AND chat_id = ?
+            AND for_chat_id = ? AND about = ? AND state = 'open' AND widget_id IS NOT NULL
+            AND json_extract(draft_json, '$.kind') = 'mail'`,
+        )
+        .get(ORG, agentId, ownerChatId, chatId, key);
+      if (review === undefined)
+        throw new VerifyError("lookbook seed: Rhea's draft review did not post");
+    } finally {
+      db.close();
+    }
+  } finally {
+    zoya.close();
   }
 }
 
