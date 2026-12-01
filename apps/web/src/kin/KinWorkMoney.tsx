@@ -106,20 +106,21 @@ function Columns(props: {
   readonly month: ReactNode;
   readonly more: ReactNode;
 }) {
+  // A part with nothing to show leaves an empty slot; `empty:hidden` keeps it out of the gaps.
   const column = "flex flex-col gap-6 @max-4xl:contents @4xl:min-w-0";
   return (
     <div className="@container">
       <div className="flex flex-col gap-6 @4xl:flex-row @4xl:items-start @4xl:gap-10">
         <div className={`${column} @4xl:flex-[3]`}>
-          <div className="@max-4xl:order-1">{props.bank}</div>
-          {props.look === null ? null : <div className="@max-4xl:order-6">{props.look}</div>}
-          <div className="@max-4xl:order-2">{props.recent}</div>
+          <div className="empty:hidden @max-4xl:order-1">{props.bank}</div>
+          <div className="empty:hidden @max-4xl:order-6">{props.look}</div>
+          <div className="empty:hidden @max-4xl:order-2">{props.recent}</div>
         </div>
         <div className={`${column} @4xl:flex-[2]`}>
-          {props.owed === null ? null : <div className="@max-4xl:order-3">{props.owed}</div>}
-          <div className="@max-4xl:order-4">{props.partners}</div>
-          {props.month === null ? null : <div className="@max-4xl:order-5">{props.month}</div>}
-          <div className="@max-4xl:order-7">{props.more}</div>
+          <div className="empty:hidden @max-4xl:order-3">{props.owed}</div>
+          <div className="empty:hidden @max-4xl:order-4">{props.partners}</div>
+          <div className="empty:hidden @max-4xl:order-5">{props.month}</div>
+          <div className="empty:hidden @max-4xl:order-7">{props.more}</div>
         </div>
       </div>
     </div>
