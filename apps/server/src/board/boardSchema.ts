@@ -74,6 +74,8 @@ export const ensureBoardSchema = Effect.gen(function* () {
   yield* addColumn("origin_card_id", "TEXT");
   yield* addColumn("added_by", "TEXT");
   yield* addColumn("steps", "TEXT");
+  yield* addColumn("home_thread_id", "TEXT");
+  yield* addColumn("part_of_card_id", "TEXT");
   if (yield* addColumn("started_at", "TEXT")) {
     // Cards already under way began no later than their last change.
     yield* sql`

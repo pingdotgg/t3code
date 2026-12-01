@@ -89,6 +89,26 @@ describe("a requirement's tasks as a graph", () => {
     expect(links(graph)).toEqual(["c>a", "b>c"]);
   });
 
+  it("puts a sub-requirement among the tasks, wired both ways, and numbers only the tasks", () => {
+    const refunds = { ...task("refunds", ["api"]), partOfCardId: id("pay") };
+    const graph = taskGraph(
+      [task("api"), task("tests", ["api"]), refunds, task("ship", ["tests", "refunds"])],
+      [],
+      everything,
+    );
+    expect(rows(graph)).toEqual([["api"], ["tests", "refunds"], ["ship"]]);
+    expect(links(graph)).toEqual(["api>tests", "api>refunds", "tests>ship", "refunds>ship"]);
+    expect(graph.edges.some((edge) => edge.external)).toBe(false);
+    expect(
+      graph.nodes.map((node) => (node.kind === "task" ? [name(node), node.sub, node.number] : [])),
+    ).toEqual([
+      ["api", false, 1],
+      ["tests", false, 2],
+      ["refunds", true, 0],
+      ["ship", false, 3],
+    ]);
+  });
+
   it("draws an arrow straight down when the two cards line up", () => {
     const graph = taskGraph([task("a"), task("b", ["a"])], [], everything);
     expect(graph.edges[0]!.path).toMatch(/^M (\S+) \S+ V \S+$/);

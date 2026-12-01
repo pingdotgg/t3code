@@ -1,8 +1,10 @@
 import {
   type BoardCard,
   CommandId,
+  MessageId,
   type OrchestrationV2ThreadShell,
   blockerHolds,
+  blockersOf,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -12,55 +14,95 @@ import * as Stream from "effect/Stream";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as BoardService from "./BoardService.ts";
 
+/** The requirement a sub-requirement is part of, while it is live. */
+function wholeOf(
+  requirement: BoardCard,
+  byId: ReadonlyMap<string, BoardCard>,
+): BoardCard | undefined {
+  const whole = requirement.partOfCardId === null ? undefined : byId.get(requirement.partOfCardId);
+  return whole === undefined || whole.archivedAt !== null ? undefined : whole;
+}
+
+/** A sub-requirement follows the requirement it is part of: its switch, and its checkout setting. */
+function settingsOf(requirement: BoardCard, byId: ReadonlyMap<string, BoardCard>) {
+  const whole = wholeOf(requirement, byId);
+  return {
+    autoAdvance: requirement.autoAdvance || whole?.autoAdvance === true,
+    taskWorkspace: whole?.taskWorkspace ?? requirement.taskWorkspace,
+  };
+}
+
 /**
- * The agent tasks an auto-advancing requirement starts now: not started, no thread yet, and
- * everything they wait on done. Tasks for the user are left for the user.
+ * Whose turn a requirement's work waits for: its own thread works one task at a time, and a
+ * sub-requirement sharing its requirement's checkout waits for that requirement's work too.
+ */
+function laneOf(requirement: BoardCard, byId: ReadonlyMap<string, BoardCard>): string {
+  const whole = wholeOf(requirement, byId);
+  return whole !== undefined && whole.taskWorkspace === "shared" ? whole.id : requirement.id;
+}
+
+/**
+ * The agent tasks auto-advancing requirements start now: not started, no thread yet, everything
+ * they and their requirement wait on done, and the first such in plan order for each
+ * requirement's thread that is free. Tasks for the user are left for the user.
  */
 export function autoAdvanceReady(cards: ReadonlyArray<BoardCard>): Array<BoardCard> {
   const byId = new Map(cards.map((card) => [card.id, card]));
-  // Tasks that share one checkout go one at a time, so two agents never edit the same files.
+  const requirementOf = (task: BoardCard) =>
+    task.parentCardId === null ? undefined : byId.get(task.parentCardId);
   const busy = new Set(
-    cards.flatMap((card) =>
-      card.parentCardId !== null && card.archivedAt === null && card.column === "doing"
-        ? [card.parentCardId]
-        : [],
-    ),
+    cards.flatMap((card) => {
+      const requirement = requirementOf(card);
+      return requirement !== undefined &&
+        card.archivedAt === null &&
+        card.executor === "agent" &&
+        card.column === "doing"
+        ? [laneOf(requirement, byId)]
+        : [];
+    }),
   );
   const picked = new Set<string>();
-  const oneAtATime = (task: BoardCard) => {
-    const parentId = task.parentCardId;
-    if (parentId === null || byId.get(parentId)?.taskWorkspace !== "shared") return true;
-    if (busy.has(parentId) || picked.has(parentId)) return false;
-    picked.add(parentId);
+  return readyTasks(cards, byId).filter((task) => {
+    const requirement = requirementOf(task);
+    if (requirement === undefined) return false;
+    const lane = laneOf(requirement, byId);
+    if (busy.has(lane) || picked.has(lane)) return false;
+    picked.add(lane);
     return true;
-  };
-  return readyTasks(cards, byId).filter(oneAtATime);
+  });
 }
 
 function readyTasks(
   cards: ReadonlyArray<BoardCard>,
   byId: ReadonlyMap<string, BoardCard>,
 ): Array<BoardCard> {
-  return cards.filter((card) => {
-    if (card.parentCardId === null || card.archivedAt !== null || card.draft) return false;
-    if (card.executor !== "agent" || card.column !== "todo" || card.threadIds.length > 0) {
-      return false;
-    }
-    const requirement = byId.get(card.parentCardId);
-    if (
-      requirement === undefined ||
-      !requirement.autoAdvance ||
-      requirement.archivedAt !== null ||
-      requirement.draft ||
-      requirement.column === "done"
-    ) {
-      return false;
-    }
-    return card.blockedBy.every((id) => !blockerHolds(byId.get(id), cards));
-  });
+  return (
+    cards
+      .filter((card) => {
+        if (card.parentCardId === null || card.archivedAt !== null || card.draft) return false;
+        if (card.executor !== "agent" || card.column !== "todo" || card.threadIds.length > 0) {
+          return false;
+        }
+        const requirement = byId.get(card.parentCardId);
+        if (
+          requirement === undefined ||
+          !settingsOf(requirement, byId).autoAdvance ||
+          requirement.archivedAt !== null ||
+          requirement.draft ||
+          requirement.column === "done"
+        ) {
+          return false;
+        }
+        return blockersOf(card, byId).every((id) => !blockerHolds(byId.get(id), cards));
+      })
+      // The board lists newest first; turned around, tasks planned together keep their plan order.
+      .toReversed()
+      .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt))
+  );
 }
 
 /**
@@ -125,11 +167,16 @@ const newest = (shells: ReadonlyArray<OrchestrationV2ThreadShell | null>) =>
       (a, b) => DateTime.toEpochMillis(b.updatedAt) - DateTime.toEpochMillis(a.updatedAt),
     )[0] ?? null;
 
-/** Starts an auto-advancing requirement's agent tasks in new threads as they become ready. */
+/**
+ * Starts an auto-advancing requirement's agent tasks as they become ready: in the requirement's
+ * own thread, queued after whatever it is doing; or, while it has none, in a new thread that
+ * becomes its own.
+ */
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const board = yield* BoardService.BoardService;
     const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threadManagement = yield* ThreadManagement.ThreadManagementService;
     const threads = yield* ProjectionStore.ProjectionStoreV2;
     const inFlight = new Set<string>();
     // A task that could not start waits for the user, until its requirement's threads change.
@@ -146,8 +193,41 @@ export const layer = Layer.effectDiscard(
       task: BoardCard,
       cards: ReadonlyArray<BoardCard>,
     ) {
+      const byId = new Map(cards.map((card) => [card.id, card]));
       const requirement = cards.find((card) => card.id === task.parentCardId);
       if (requirement === undefined) return;
+      // What another requirement it waits on (a sub-requirement) built sits on that one's branch.
+      const handedBack = new Map<string, string>();
+      for (const id of blockersOf(task, byId)) {
+        const blocker = byId.get(id);
+        if (blocker === undefined || blocker.parentCardId !== null || blocker.homeThreadId === null)
+          continue;
+        const shell = yield* shellOf(blocker.homeThreadId);
+        if (shell?.worktreePath != null && shell.branch !== null) handedBack.set(id, shell.branch);
+      }
+      const home =
+        requirement.homeThreadId === null ? null : yield* shellOf(requirement.homeThreadId);
+      if (home !== null && home.deletedAt === null) {
+        // Its own thread does it next, after whatever that thread is doing now.
+        if (!(yield* board.claimTask(task.id))) return;
+        const at = DateTime.toEpochMillis(yield* DateTime.now);
+        yield* Effect.gen(function* () {
+          const prompt = yield* board.taskPrompt(task.id, { upstreamBranches: handedBack });
+          yield* threadManagement.sendToThread({
+            projectId: home.projectId,
+            commandId: CommandId.make(`command:board-task:${task.id}:${at}`),
+            threadId: home.id,
+            messageId: MessageId.make(`message:board-task:${task.id}:${at}`),
+            text: `The board's next task for this thread:\n\n${prompt}`,
+            attachments: [],
+            mode: "queue",
+            createdBy: "system",
+            creationSource: "server",
+          });
+          yield* board.startTask({ cardId: task.id, threadId: home.id });
+        }).pipe(Effect.onError(() => board.releaseTask(task.id).pipe(Effect.ignore)));
+        return;
+      }
       // Each upstream task's newest thread: where its work is, and what the task copies.
       // Its own requirement's upstream: where its work is, and what it copies. Another
       // requirement it waited on lends its summary to the brief, not its checkout.
@@ -160,15 +240,18 @@ export const layer = Layer.effectDiscard(
             Effect.map((shells) => ({ cardId: card.id, shell: newest(shells) })),
           ),
       );
+      // A sub-requirement's first thread copies the thread of the requirement it is part of.
+      const whole = wholeOf(requirement, byId);
       const source =
         newest(upstream.map((entry) => entry.shell)) ??
-        newest(yield* Effect.forEach(sourceThreadIds(task, cards).requirement, shellOf));
+        newest(yield* Effect.forEach(sourceThreadIds(task, cards).requirement, shellOf)) ??
+        (whole?.homeThreadId == null ? null : newest([yield* shellOf(whole.homeThreadId)]));
       if (source === null) {
         leftToUser.set(task.id, threadsKey(task, cards));
         yield* Effect.logInfo("board auto advance has no thread to copy", { cardId: task.id });
         return;
       }
-      const plan = taskWorkspacePlan(requirement, source);
+      const plan = taskWorkspacePlan(settingsOf(requirement, byId), source);
       const projectId = task.projectId ?? source.projectId;
       // Take the task before launching, so an agent or the user cannot start it meanwhile. It is
       // checked again here: this pass works from a list that may be seconds old.
@@ -185,13 +268,14 @@ export const layer = Layer.effectDiscard(
             workspaceStrategy: plan.workspaceStrategy,
           });
         }
-        const upstreamBranches = new Map(
-          upstream.flatMap((entry) =>
+        const upstreamBranches = new Map([
+          ...handedBack,
+          ...upstream.flatMap((entry) =>
             entry.shell?.worktreePath != null && entry.shell.branch !== null
-              ? [[entry.cardId, entry.shell.branch] as const]
+              ? [[entry.cardId as string, entry.shell.branch] as const]
               : [],
           ),
-        );
+        ]);
         const prompt = yield* board.taskPrompt(task.id, {
           upstreamBranches,
           startsFrom: plan.startsFrom,

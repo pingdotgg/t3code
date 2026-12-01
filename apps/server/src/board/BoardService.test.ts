@@ -13,11 +13,13 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as BoardAutoAdvanceReactor from "./BoardAutoAdvanceReactor.ts";
 import { autoAdvanceReady, taskWorkspacePlan } from "./BoardAutoAdvanceReactor.ts";
@@ -629,15 +631,230 @@ it.layer(layer)("BoardService for agents", (it) => {
     }),
   );
 
-  it.effect("starts the next agent task in a new thread once its upstream is done", () =>
+  it.effect(
+    "sends the next agent task to the requirement's own thread once its upstream is done",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* seedThreads;
+          const board = yield* BoardService.BoardService;
+          const launches = yield* Queue.unbounded<ThreadLaunch.ThreadLaunchInput>();
+          const sends = yield* Queue.unbounded<ThreadManagement.ThreadManagementSendInput>();
+          yield* Layer.build(
+            BoardAutoAdvanceReactor.layer.pipe(
+              Layer.provide(Layer.succeed(BoardService.BoardService, board)),
+              Layer.provide(
+                Layer.mock(ThreadManagement.ThreadManagementService)({
+                  sendToThread: (input) =>
+                    Queue.offer(sends, input).pipe(
+                      Effect.as({
+                        delivery: "queued",
+                      } as ThreadManagement.ThreadManagementSendResult),
+                    ),
+                }),
+              ),
+              Layer.provide(
+                Layer.mock(ThreadLaunch.ThreadLaunchService)({
+                  checkWorktreeBase: () => Effect.void,
+                  launch: (input) =>
+                    Queue.offer(launches, input).pipe(
+                      Effect.as({ threadId: helper } as ThreadLaunch.ThreadLaunchResult),
+                    ),
+                }),
+              ),
+              Layer.provide(
+                Layer.mock(ProjectionStore.ProjectionStoreV2)({
+                  // The first task worked in a worktree of its own.
+                  getThreadShell: (threadId) =>
+                    Effect.succeed(
+                      threadId === agent
+                        ? {
+                            ...liveThreadShell(threadId),
+                            branch: "t3/schema",
+                            worktreePath: "/repo/.worktrees/schema",
+                          }
+                        : liveThreadShell(threadId),
+                    ),
+                }),
+              ),
+            ),
+          );
+          yield* board.mutate({ type: "card.create", cardId: cardId("ship"), title: "Ship v2" });
+          const [first, next, check] = (yield* board.addTasks({
+            requirementId: cardId("ship"),
+            tasks: [
+              { ref: "first", title: "Migrate the schema" },
+              { ref: "next", title: "Backfill rows", waitsOn: ["first"] },
+              { ref: "check", title: "Check the numbers", executor: "human", waitsOn: ["first"] },
+            ],
+          })) as [BoardCardId, BoardCardId, BoardCardId];
+          yield* board.startTask({ cardId: first, threadId: agent });
+          yield* board.mutate({ type: "card.update", cardId: cardId("ship"), autoAdvance: true });
+          // Nothing is ready while the first task runs.
+          assert.strictEqual(yield* Queue.size(launches), 0);
+
+          yield* board.complete({
+            cardId: first,
+            author: "agent",
+            threadId: agent,
+            summary: { headline: "Added the orders_v2 table", did: "Migration 42." },
+            outputs: [{ path: "/repo/docs/orders.md", title: "Orders", doc: true, exists: true }],
+            git: { commits: ["c4d5e6f"], diffStat: { files: 2, added: 40, removed: 3 } },
+          });
+          // The summary keeps what the work left behind, and what the board saw of it.
+          const [kept] = (yield* board.cardSummaries(first)).summaries;
+          assert.deepStrictEqual(kept?.outputs, [
+            { path: "/repo/docs/orders.md", title: "Orders", doc: true, exists: true },
+          ]);
+          assert.deepStrictEqual(
+            [kept?.facts?.commits, kept?.facts?.diffStat?.added, kept?.facts?.branch],
+            // The board's own view of this thread has no branch.
+            [["c4d5e6f"], 40, null],
+          );
+          assert.isNumber(kept?.facts?.durationMs);
+          // The thread that started the first task is the requirement's own: the next one is
+          // queued there, after whatever it is doing, instead of a new thread.
+          assert.strictEqual(
+            (yield* board.list()).cards.find((c) => c.id === cardId("ship"))?.homeThreadId,
+            agent,
+          );
+          // The requirement before this one also auto-advances in that thread; skip its task.
+          let sent = yield* Queue.take(sends);
+          while (!sent.text.includes("Backfill rows")) sent = yield* Queue.take(sends);
+          assert.deepStrictEqual(
+            [sent.threadId, sent.mode, sent.createdBy],
+            [agent, "queue", "system"],
+          );
+          assert.include(sent.text, "The board's next task for this thread");
+          assert.include(sent.text, "- Migrate the schema: Added the orders_v2 table");
+
+          const started = yield* board.subscribeList().pipe(
+            Stream.map((result) => result.cards.find((card) => card.id === next)),
+            Stream.filter((card) => card !== undefined && card.threadIds.length > 0),
+            Stream.runHead,
+          );
+          const card = Option.getOrUndefined(started);
+          assert.deepStrictEqual([card?.column, card?.threadIds], ["doing", [agent]]);
+          assert.strictEqual(yield* Queue.size(sends), 0);
+          // The user's own task is left for the user.
+          assert.strictEqual(yield* Queue.size(launches), 0);
+          assert.deepStrictEqual(
+            (yield* board.list()).cards.find((c) => c.id === check)?.threadIds,
+            [],
+          );
+        }),
+      ),
+  );
+});
+
+it.layer(layer)("BoardService archive", (it) => {
+  it.effect("restores a requirement's tasks even after it was archived twice", () =>
+    Effect.gen(function* () {
+      const board = yield* BoardService.BoardService;
+      yield* board.mutate({ type: "card.create", cardId: cardId("twice"), title: "Twice" });
+      const [task] = (yield* board.addTasks({
+        requirementId: cardId("twice"),
+        tasks: [{ ref: "a", title: "Only task" }],
+      })) as [BoardCardId];
+      yield* board.mutate({ type: "card.archive", cardId: cardId("twice") });
+      yield* TestClock.adjust("5 millis");
+      yield* board.mutate({ type: "card.archive", cardId: cardId("twice") });
+      yield* board.mutate({ type: "card.restore", cardId: cardId("twice") });
+      const cards = (yield* board.list()).cards;
+      assert.deepStrictEqual(
+        [cardId("twice"), task].map((id) => cards.find((card) => card.id === id)?.archivedAt),
+        [null, null],
+      );
+    }),
+  );
+});
+
+it.layer(layer)("BoardService planned sub-requirements", (it) => {
+  it.effect("plans a sub-requirement with its tasks, confirmed or turned down as one", () =>
+    Effect.gen(function* () {
+      const board = yield* BoardService.BoardService;
+      const cardsNow = board.list().pipe(Effect.map((result) => result.cards));
+      const plan = (title: string) =>
+        Effect.gen(function* () {
+          const requirementId = cardId(title);
+          yield* board.mutate({ type: "card.create", cardId: requirementId, title });
+          const ids = yield* board.addTasks({
+            requirementId,
+            draft: true,
+            replaceDrafts: true,
+            tasks: [
+              { ref: "api", title: `${title} API` },
+              { ref: "refund", title: `${title} refunds`, subRequirement: true, waitsOn: ["api"] },
+              { ref: "r1", title: `${title} refund API`, partOf: "refund" },
+              { ref: "r2", title: `${title} reconcile`, partOf: "refund", waitsOn: ["r1"] },
+              { ref: "live", title: `${title} go live`, waitsOn: ["refund"] },
+            ],
+          });
+          return { requirementId, ids };
+        });
+
+      const kept = yield* plan("Kept");
+      const [api, refund, r1, r2, live] = kept.ids as Array<BoardCardId>;
+      let cards = yield* cardsNow;
+      const byId = (id: BoardCardId | undefined) => cards.find((card) => card.id === id);
+      assert.deepStrictEqual(
+        [byId(refund)?.partOfCardId, byId(refund)?.parentCardId, byId(refund)?.draft],
+        [kept.requirementId, null, true],
+      );
+      assert.deepStrictEqual(
+        [
+          byId(r1)?.parentCardId,
+          byId(r2)?.blockedBy,
+          byId(refund)?.blockedBy,
+          byId(live)?.blockedBy,
+        ],
+        [refund, [r1], [api], [refund]],
+      );
+      // Confirming the requirement takes its sub-requirement and that one's tasks along.
+      yield* board.mutate({
+        type: "plan.confirm",
+        cardId: kept.requirementId,
+        taskIds: [api, live, refund, r1, r2] as Array<BoardCardId>,
+      });
+      cards = yield* cardsNow;
+      assert.deepStrictEqual(
+        [api, refund, r1, r2, live].map((id) => byId(id)?.draft),
+        [false, false, false, false, false],
+      );
+
+      // Turned down, nothing of it stays.
+      const dropped = yield* plan("Dropped");
+      yield* board.mutate({ type: "plan.reject", cardId: dropped.requirementId });
+      cards = yield* cardsNow;
+      assert.deepStrictEqual(
+        dropped.ids.map((id) => byId(id)),
+        dropped.ids.map(() => undefined),
+      );
+    }),
+  );
+});
+
+it.layer(layer)("BoardService sub-requirements", (it) => {
+  it.effect("runs a sub-requirement in a thread of its own and hands its branch back", () =>
     Effect.scoped(
       Effect.gen(function* () {
         yield* seedThreads;
         const board = yield* BoardService.BoardService;
         const launches = yield* Queue.unbounded<ThreadLaunch.ThreadLaunchInput>();
+        const sends = yield* Queue.unbounded<ThreadManagement.ThreadManagementSendInput>();
         yield* Layer.build(
           BoardAutoAdvanceReactor.layer.pipe(
             Layer.provide(Layer.succeed(BoardService.BoardService, board)),
+            Layer.provide(
+              Layer.mock(ThreadManagement.ThreadManagementService)({
+                sendToThread: (input) =>
+                  Queue.offer(sends, input).pipe(
+                    Effect.as({
+                      delivery: "queued",
+                    } as ThreadManagement.ThreadManagementSendResult),
+                  ),
+              }),
+            ),
             Layer.provide(
               Layer.mock(ThreadLaunch.ThreadLaunchService)({
                 checkWorktreeBase: () => Effect.void,
@@ -649,84 +866,89 @@ it.layer(layer)("BoardService for agents", (it) => {
             ),
             Layer.provide(
               Layer.mock(ProjectionStore.ProjectionStoreV2)({
-                // The first task worked in a worktree of its own.
                 getThreadShell: (threadId) =>
-                  Effect.succeed(
-                    threadId === agent
-                      ? {
-                          ...liveThreadShell(threadId),
-                          branch: "t3/schema",
-                          worktreePath: "/repo/.worktrees/schema",
-                        }
-                      : liveThreadShell(threadId),
-                  ),
+                  Effect.succeed({
+                    ...liveThreadShell(threadId),
+                    branch: threadId === agent ? "t3/pay" : "t3/refund",
+                    worktreePath: `/repo/.worktrees/${threadId}`,
+                  }),
               }),
             ),
           ),
         );
-        yield* board.mutate({ type: "card.create", cardId: cardId("ship"), title: "Ship v2" });
-        const [first, next, check] = (yield* board.addTasks({
-          requirementId: cardId("ship"),
+        const find = (id: BoardCardId) =>
+          board.list().pipe(Effect.map((r) => r.cards.find((card) => card.id === id)));
+        yield* board.mutate({ type: "card.create", cardId: cardId("pay"), title: "Payments" });
+        const [api, link] = (yield* board.addTasks({
+          requirementId: cardId("pay"),
           tasks: [
-            { ref: "first", title: "Migrate the schema" },
-            { ref: "next", title: "Backfill rows", waitsOn: ["first"] },
-            { ref: "check", title: "Check the numbers", executor: "human", waitsOn: ["first"] },
+            { ref: "api", title: "Payment API" },
+            { ref: "link", title: "Go live" },
           ],
-        })) as [BoardCardId, BoardCardId, BoardCardId];
-        yield* board.startTask({ cardId: first, threadId: agent });
-        yield* board.mutate({ type: "card.update", cardId: cardId("ship"), autoAdvance: true });
-        // Nothing is ready while the first task runs.
-        assert.strictEqual(yield* Queue.size(launches), 0);
+        })) as [BoardCardId, BoardCardId];
+        yield* board.startTask({ cardId: api, threadId: agent });
+        // A sub-requirement starts after the API and the requirement's last task waits on it.
+        yield* board.mutate({
+          type: "card.create",
+          cardId: cardId("refund"),
+          title: "Refunds",
+          partOfCardId: cardId("pay"),
+          blockedBy: [api],
+        });
+        const [refundApi] = (yield* board.addTasks({
+          requirementId: cardId("refund"),
+          tasks: [{ ref: "r1", title: "Refund API" }],
+        })) as [BoardCardId];
+        yield* board.mutate({ type: "card.setDeps", cardId: link, blockedBy: [cardId("refund")] });
+        assert.strictEqual((yield* find(cardId("refund")))?.partOfCardId, cardId("pay"));
+        // Only one level: a sub-requirement's part is refused.
+        const nested = yield* board
+          .mutate({
+            type: "card.create",
+            cardId: cardId("deeper"),
+            title: "Deeper",
+            partOfCardId: cardId("refund"),
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(nested._tag, "BoardError");
 
+        yield* board.mutate({ type: "card.update", cardId: cardId("pay"), autoAdvance: true });
+        // Nothing starts while the API is under way: the sub-requirement waits on it.
+        assert.strictEqual(yield* Queue.size(launches), 0);
         yield* board.complete({
-          cardId: first,
+          cardId: api,
           author: "agent",
           threadId: agent,
-          summary: { headline: "Added the orders_v2 table", did: "Migration 42." },
-          outputs: [{ path: "/repo/docs/orders.md", title: "Orders", doc: true, exists: true }],
-          git: { commits: ["c4d5e6f"], diffStat: { files: 2, added: 40, removed: 3 } },
+          summary: { headline: "Charges work", did: "Built the API." },
         });
-        // The summary keeps what the work left behind, and what the board saw of it.
-        const [kept] = (yield* board.cardSummaries(first)).summaries;
-        assert.deepStrictEqual(kept?.outputs, [
-          { path: "/repo/docs/orders.md", title: "Orders", doc: true, exists: true },
-        ]);
-        assert.deepStrictEqual(
-          [kept?.facts?.commits, kept?.facts?.diffStat?.added, kept?.facts?.branch],
-          // The board's own view of this thread has no branch.
-          [["c4d5e6f"], 40, null],
-        );
-        assert.isNumber(kept?.facts?.durationMs);
+        // The sub-requirement gets a thread of its own, from the requirement's branch.
         const launch = yield* Queue.take(launches);
-        assert.strictEqual(launch.title, "Backfill rows");
-        assert.include(
-          launch.initialMessage?.text ?? "",
-          "- Migrate the schema: Added the orders_v2 table",
-        );
-        assert.strictEqual(launch.createdBy, "system");
-        // Its own worktree, from the branch the first task left its work on.
+        assert.strictEqual(launch.title, "Refund API");
         assert.deepStrictEqual(launch.workspaceStrategy, {
           type: "worktree",
-          baseRef: "t3/schema",
+          baseRef: "t3/pay",
           startFromOrigin: false,
         });
-        assert.include(launch.initialMessage?.text ?? "", "  - Branch: t3/schema");
-        assert.include(launch.initialMessage?.text ?? "", "This worktree starts from t3/schema.");
-        assert.include(launch.initialMessage?.text ?? "", "commit your changes on this branch");
-
-        const started = yield* board.subscribeList().pipe(
-          Stream.map((result) => result.cards.find((card) => card.id === next)),
-          Stream.filter((card) => card !== undefined && card.threadIds.length > 0),
+        const partStarted = yield* board.subscribeList().pipe(
+          Stream.map((result) => result.cards.find((card) => card.id === cardId("refund"))),
+          Stream.filter((card) => card?.homeThreadId === helper),
           Stream.runHead,
         );
-        const card = Option.getOrUndefined(started);
-        assert.deepStrictEqual([card?.column, card?.threadIds], ["doing", [helper]]);
-        // The user's own task is left for the user.
-        assert.strictEqual(yield* Queue.size(launches), 0);
-        assert.deepStrictEqual(
-          (yield* board.list()).cards.find((c) => c.id === check)?.threadIds,
-          [],
-        );
+        assert.isTrue(Option.isSome(partStarted));
+        assert.strictEqual(yield* Queue.size(sends), 0);
+
+        yield* board.complete({
+          cardId: refundApi,
+          author: "agent",
+          threadId: helper,
+          summary: { headline: "Refunds work", did: "Built refunds." },
+        });
+        // Its work done, the waiting task goes to the requirement's thread with its branch.
+        const sent = yield* Queue.take(sends);
+        assert.strictEqual(sent.threadId, agent);
+        assert.include(sent.text, "Go live");
+        assert.include(sent.text, "Refunds work");
+        assert.include(sent.text, "  - Branch: t3/refund");
       }),
     ),
   );
@@ -743,6 +965,7 @@ it.layer(layer)("BoardService auto advance without a thread", (it) => {
         yield* Layer.build(
           BoardAutoAdvanceReactor.layer.pipe(
             Layer.provide(Layer.succeed(BoardService.BoardService, board)),
+            Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
             Layer.provide(
               Layer.mock(ThreadLaunch.ThreadLaunchService)({
                 checkWorktreeBase: () => Effect.void,
@@ -831,6 +1054,8 @@ it("picks the agent tasks an auto-advancing requirement starts", () => {
     originCardId: null,
     addedByAgent: false,
     steps: [] as Array<BoardTaskStep>,
+    homeThreadId: null as ThreadId | null,
+    partOfCardId: null as BoardCardId | null,
   };
   const cards = [
     { ...base, id: cardId("req"), parentCardId: null, column: "doing" as const, autoAdvance: true },
@@ -849,24 +1074,52 @@ it("picks the agent tasks an auto-advancing requirement starts", () => {
   );
   assert.deepStrictEqual(autoAdvanceReady(off), []);
 
-  // Tasks sharing one checkout start one at a time, and not while another is under way.
-  const twoReady = [...cards, { ...base, id: cardId("also"), blockedBy: [cardId("done")] }];
-  const shared = (list: typeof twoReady) =>
-    list.map((card) =>
-      card.id === cardId("req") ? { ...card, taskWorkspace: "shared" as const } : card,
-    );
+  // A requirement's thread does one task at a time: the first in plan order, and none while
+  // another is under way.
+  const twoReady = [
+    ...cards,
+    {
+      ...base,
+      id: cardId("also"),
+      blockedBy: [cardId("done")],
+      createdAt: "2026-11-02T00:00:00.000Z",
+    },
+  ];
   assert.deepStrictEqual(
     autoAdvanceReady(twoReady).map((card) => card.id),
-    [cardId("next"), cardId("also")],
-  );
-  assert.deepStrictEqual(
-    autoAdvanceReady(shared(twoReady)).map((card) => card.id),
     [cardId("next")],
   );
-  const oneRunning = shared(twoReady).map((card) =>
+  const oneRunning = twoReady.map((card) =>
     card.id === cardId("running") ? { ...card, column: "doing" as const } : card,
   );
   assert.deepStrictEqual(autoAdvanceReady(oneRunning as never), []);
+
+  // A sub-requirement follows its requirement's switch and has a thread of its own, so its work
+  // goes alongside; it starts only once what it waits on is done.
+  const withPart = [
+    ...oneRunning,
+    {
+      ...base,
+      id: cardId("part"),
+      parentCardId: null,
+      partOfCardId: cardId("req"),
+      blockedBy: [cardId("done")],
+    },
+    { ...base, id: cardId("partTask"), parentCardId: cardId("part") },
+  ];
+  assert.deepStrictEqual(
+    autoAdvanceReady(withPart as never).map((card) => card.id),
+    [cardId("partTask")],
+  );
+  const partWaits = withPart.map((card) =>
+    card.id === cardId("part") ? { ...card, blockedBy: [cardId("later")] } : card,
+  );
+  assert.deepStrictEqual(autoAdvanceReady(partWaits as never), []);
+  // Sharing the requirement's checkout, it waits for the requirement's work in it.
+  const sharedPart = withPart.map((card) =>
+    card.id === cardId("req") ? { ...card, taskWorkspace: "shared" as const } : card,
+  );
+  assert.deepStrictEqual(autoAdvanceReady(sharedPart as never), []);
 });
 
 it.layer(layer)("BoardService steps", (it) => {

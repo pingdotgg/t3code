@@ -2,15 +2,18 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type BoardCardId,
   type BoardCardSummary,
+  type BoardColumn,
   type BoardModuleTemplate,
   type BoardSummaryInput,
   type BoardTaskStep,
   blockerHolds,
+  blockersOf,
   MAX_TASK_STEPS,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
+  ArrowRightIcon,
   CheckIcon,
   ChevronRightIcon,
   ClipboardListIcon,
@@ -23,8 +26,11 @@ import {
   ListOrderedIcon,
   ListPlusIcon,
   MessageSquareIcon,
+  MessageSquarePlusIcon,
+  MoreHorizontalIcon,
   PencilIcon,
   PlusIcon,
+  Trash2Icon,
   Undo2Icon,
   UserIcon,
   WorkflowIcon,
@@ -33,7 +39,12 @@ import {
 import { useState } from "react";
 
 import { cn } from "../../lib/utils";
-import { type EnvironmentBoardCard, mutateBoard, newBoardCardId } from "../../state/board";
+import {
+  deleteCardWithUndo,
+  type EnvironmentBoardCard,
+  mutateBoard,
+  newBoardCardId,
+} from "../../state/board";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentQuery } from "../../state/query";
 import ChatMarkdown from "../ChatMarkdown";
@@ -42,11 +53,15 @@ import { Input } from "../ui/input";
 import {
   Menu,
   MenuCheckboxItem,
+  MenuItem,
   MenuSeparator,
   MenuGroupLabel,
   MenuPopup,
   MenuRadioGroup,
   MenuRadioItem,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
   MenuTrigger,
 } from "../ui/menu";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
@@ -54,18 +69,25 @@ import { Textarea } from "../ui/textarea";
 import { TaskStateMark } from "./BoardCardItem";
 import { BoardTaskGraph } from "./BoardTaskGraph";
 import {
-  expandedTaskOf,
+  isSubRequirement,
+  openTasksOf,
   parseDecisionLines,
   parseStepLines,
+  planIdsOf,
+  planRowsOf,
   requirementProgress,
   stepLine,
   stepProgress,
+  type TaskRun,
   taskState,
   tasksOf,
+  toggleOpen,
 } from "./boardTasks.logic";
 import { ExecutorIcon, ProgressBar, StepDots } from "./boardMarks";
+import { RequirementProgressBar, RunningFor, TaskRunMark, useTaskRuns } from "./boardTaskRun";
 import { cardKeyString, useBoardUiStore } from "./boardUiStore";
 import { applyTemplate, useTemplateLabels, useTemplateSteps } from "./boardTemplates";
+import { useBoardColumnLabels } from "./useBoardColumnLabels";
 
 const sameBoard = (cards: ReadonlyArray<EnvironmentBoardCard>, card: EnvironmentBoardCard) =>
   cards.filter((entry) => entry.environmentId === card.environmentId);
@@ -98,13 +120,31 @@ export function RequirementTasks({
   const [executor, setExecutor] = useState<"agent" | "human">("agent");
   const board = sameBoard(cards, card);
   const tasks = tasksOf(board, card.id);
-  const plan = tasksOf(sameBoard(drafts, card), card.id);
+  // Its tasks and its sub-requirements, in plan order; the plan waiting for the user likewise.
+  const rows = planRowsOf(board, card.id);
+  const planBoard = sameBoard(drafts, card);
+  const planRows = planRowsOf(planBoard, card.id);
   const byId = new Map(board.map((entry) => [entry.id, entry]));
   const progress = tasks.length > 0 ? requirementProgress(tasks, byId) : null;
-  const expanded = expandedTaskOf(tasks, ui.expandedTasks[requirementKey]);
+  const openIds = openTasksOf(tasks, ui.expandedTasks[requirementKey]);
+  const runOf = useTaskRuns();
+  const columnLabels = useBoardColumnLabels();
+  // The task whose send-back note is being written, opened in place.
+  const [sendingBack, setSendingBack] = useState<string | null>(null);
   // The graph needs something to draw; without tasks the empty state shows either way.
-  const canGraph = tasks.length > 0 || plan.length > 0;
+  const canGraph = rows.length > 0 || planRows.length > 0;
   const graph = canGraph && ui.taskViews[requirementKey] === "graph";
+  const subTasksOf = (sub: EnvironmentBoardCard) => tasksOf(sub.draft ? planBoard : board, sub.id);
+  // What still holds a row back, what its requirement waits on included.
+  const holding = (row: EnvironmentBoardCard) =>
+    blockersOf(row, byId).flatMap((id) => {
+      const blocker = byId.get(id);
+      return blocker !== undefined && blockerHolds(blocker, board) ? [blocker] : [];
+    });
+  const toggle = (id: string) => {
+    if (openIds.has(id)) setSendingBack(null);
+    ui.setOpenTasks(requirementKey, toggleOpen(openIds, id));
+  };
 
   const add = async () => {
     const next = title.trim().slice(0, 200);
@@ -131,7 +171,11 @@ export function RequirementTasks({
         </h3>
         {progress !== null && !graph ? (
           <>
-            <ProgressBar progress={progress} className="max-w-32" />
+            <RequirementProgressBar
+              progress={progress}
+              working={tasks.some((task) => runOf(task).kind === "working")}
+              className="max-w-32"
+            />
             <span className="text-2xs text-muted-foreground tabular-nums">
               {progress.done}/{progress.total}
             </span>
@@ -180,13 +224,14 @@ export function RequirementTasks({
       {graph ? (
         <BoardTaskGraph
           requirement={card}
-          tasks={tasks}
-          drafts={plan}
+          tasks={rows}
+          drafts={planRows}
           cards={board}
+          subTasksOf={subTasksOf}
           onOpenCard={onOpenCard}
           onOpenThread={onOpenThread}
         />
-      ) : tasks.length === 0 && plan.length === 0 ? (
+      ) : rows.length === 0 && planRows.length === 0 ? (
         <div className="mb-2 flex flex-col items-start gap-1.5">
           <p className="text-xs text-muted-foreground">
             {gt(
@@ -212,27 +257,29 @@ export function RequirementTasks({
             </Button>
           ) : null}
         </div>
-      ) : tasks.length === 0 ? null : (
+      ) : rows.length === 0 ? null : (
         <div className="mb-2 flex flex-col rounded-md border border-border py-0.5">
-          {tasks.map((task) => {
-            const state = taskState(task, byId);
-            const waitingOn = task.blockedBy
-              .map((id) => byId.get(id))
-              .filter((blocker) => blockerHolds(blocker, board));
-            // An agent's addition can be taken back until someone starts it.
-            const undoable =
-              task.addedByAgent && task.column === "todo" && task.threadIds.length === 0;
-            const steps = stepProgress(task.steps);
-            const open = expanded === task.id;
-            return (
-              <div key={task.id} className="flex min-w-0 flex-col">
-                <div className="flex min-w-0 items-center hover:bg-accent/50">
-                  {/* The row opens in place; the task's full card is one click further, from it. */}
+          {rows.map((row) => {
+            const open = openIds.has(row.id);
+            if (isSubRequirement(row)) {
+              const own = subTasksOf(row);
+              const ownProgress = own.length > 0 ? requirementProgress(own, byId) : null;
+              // Its tasks all done, the work this requirement waits on is in.
+              const state =
+                ownProgress !== null && ownProgress.done === ownProgress.total
+                  ? "done"
+                  : taskState(row, byId);
+              const waitingOn = state === "waiting" ? holding(row) : [];
+              return (
+                <div
+                  key={row.id}
+                  className="flex min-w-0 flex-col border-l-2 border-l-primary bg-primary/6"
+                >
                   <button
                     type="button"
                     aria-expanded={open}
-                    onClick={() => ui.setExpandedTask(requirementKey, open ? null : task.id)}
-                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 px-2 py-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                    onClick={() => toggle(row.id)}
+                    className="flex min-w-0 cursor-pointer items-center gap-2 px-2 py-1.5 text-left text-sm outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                   >
                     <ChevronRightIcon
                       className={cn(
@@ -242,6 +289,78 @@ export function RequirementTasks({
                       aria-hidden
                     />
                     <TaskStateMark state={state} />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span
+                          className={cn(
+                            "truncate font-medium",
+                            state === "done" && "text-muted-foreground line-through",
+                          )}
+                        >
+                          {row.title}
+                        </span>
+                        <SubRequirementTag />
+                      </span>
+                      {waitingOn.length > 0 ? (
+                        <span className="block truncate text-2xs text-muted-foreground">
+                          {gt("Waits on {titles}", {
+                            titles: waitingOn
+                              .map((blocker) => waitLabel(blocker, board, gt, card.id))
+                              .join(", "),
+                          })}
+                        </span>
+                      ) : null}
+                    </span>
+                    {ownProgress !== null ? (
+                      <>
+                        <ProgressBar progress={ownProgress} className="w-12 flex-none" />
+                        <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
+                          {ownProgress.done}/{ownProgress.total}
+                        </span>
+                      </>
+                    ) : null}
+                    <WhereChip where="new" />
+                  </button>
+                  {open ? (
+                    <SubRequirementInPlace
+                      sub={row}
+                      tasks={own}
+                      byId={byId}
+                      onOpenCard={onOpenCard}
+                    />
+                  ) : null}
+                </div>
+              );
+            }
+            const task = row;
+            const state = taskState(task, byId);
+            const waitingOn = holding(task);
+            // An agent's addition can be taken back until someone starts it.
+            const undoable =
+              task.addedByAgent && task.column === "todo" && task.threadIds.length === 0;
+            const steps = stepProgress(task.steps);
+            const run = runOf(task);
+            const thread = task.threadIds.at(-1);
+            const canSendBack =
+              (task.column === "review" || task.column === "done") && thread !== undefined;
+            return (
+              <div key={task.id} className="flex min-w-0 flex-col">
+                <div className="flex min-w-0 items-center hover:bg-accent/50">
+                  {/* The row opens in place; the task's full card is one click further, from it. */}
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    onClick={() => toggle(task.id)}
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 px-2 py-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                  >
+                    <ChevronRightIcon
+                      className={cn(
+                        "size-3.5 shrink-0 text-muted-foreground/60 transition-transform",
+                        open && "rotate-90",
+                      )}
+                      aria-hidden
+                    />
+                    <TaskRunMark state={state} run={run.kind} />
                     <span className="min-w-0 flex-1">
                       <span
                         className={cn(
@@ -255,6 +374,10 @@ export function RequirementTasks({
                         <span className="block truncate text-2xs text-muted-foreground">
                           “{task.summaryHeadline}”
                         </span>
+                      ) : run.kind === "waiting" ? (
+                        <span className="block truncate text-2xs text-warning-foreground">
+                          {gt("Waiting for your reply")}
+                        </span>
                       ) : !open && state === "doing" && steps?.current != null ? (
                         <span className="block truncate text-2xs text-info-foreground">
                           {gt("Now: {step}", { step: steps.current })}
@@ -263,23 +386,40 @@ export function RequirementTasks({
                         <span className="block truncate text-2xs text-muted-foreground">
                           {gt("Waits on {titles}", {
                             titles: waitingOn
-                              .map((blocker) =>
-                                blocker === undefined ? "" : waitLabel(blocker, board, gt),
-                              )
+                              .map((blocker) => waitLabel(blocker, board, gt, card.id))
                               .join(", "),
                           })}
                         </span>
                       ) : null}
                     </span>
+                    {run.kind === "working" && run.since !== null ? (
+                      <RunningFor environmentId={task.environmentId} since={run.since} />
+                    ) : null}
                     {/* Open, the steps below say it all; closed, the dots stand in for them. */}
                     {!open && state !== "done" ? <StepDots steps={task.steps} /> : null}
-                    <ExecutorIcon executor={task.executor} />
+                    {/* The user's own task waits on them; an agent's is done in the requirement thread. */}
+                    {task.executor === "human" ? (
+                      <ExecutorIcon executor="human" />
+                    ) : (
+                      <WhereChip where="home" />
+                    )}
                     {task.addedByAgent ? (
                       <span className="rounded bg-info/14 px-1 text-2xs text-info-foreground">
                         {gt("Added by AI")}
                       </span>
                     ) : null}
                   </button>
+                  {run.kind === "waiting" && thread !== undefined ? (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      className="mr-1"
+                      onClick={() => onOpenThread(scopeThreadRef(task.environmentId, thread))}
+                    >
+                      <MessageSquareIcon />
+                      {gt("Open thread")}
+                    </Button>
+                  ) : null}
                   {undoable ? (
                     <Button
                       size="icon-xs"
@@ -297,27 +437,95 @@ export function RequirementTasks({
                       <Undo2Icon />
                     </Button>
                   ) : null}
+                  <Menu>
+                    <MenuTrigger
+                      render={
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          className="mr-1"
+                          aria-label={gt("More actions for “{title}”", { title: task.title })}
+                        />
+                      }
+                    >
+                      <MoreHorizontalIcon />
+                    </MenuTrigger>
+                    <MenuPopup align="end">
+                      <MenuItem onClick={() => onOpenCard(task)}>
+                        <PencilIcon />
+                        {gt("Edit task")}
+                      </MenuItem>
+                      <MenuSub>
+                        <MenuSubTrigger>
+                          <ArrowRightIcon />
+                          {gt("Move to…", { $context: "move a task to another column" })}
+                        </MenuSubTrigger>
+                        <MenuSubPopup>
+                          <MenuRadioGroup
+                            value={task.column}
+                            onValueChange={(next) =>
+                              void mutateBoard(
+                                task.environmentId,
+                                { type: "card.move", cardId: task.id, column: next as BoardColumn },
+                                gt("Could not move the task"),
+                              )
+                            }
+                          >
+                            {(["todo", "doing", "review"] as const).map((column) => (
+                              <MenuRadioItem key={column} value={column}>
+                                {columnLabels[column]}
+                              </MenuRadioItem>
+                            ))}
+                          </MenuRadioGroup>
+                        </MenuSubPopup>
+                      </MenuSub>
+                      {canSendBack ? (
+                        <MenuItem
+                          onClick={() => {
+                            setSendingBack(task.id);
+                            if (!open)
+                              ui.setOpenTasks(requirementKey, toggleOpen(openIds, task.id));
+                          }}
+                        >
+                          <Undo2Icon />
+                          {gt("Send back…")}
+                        </MenuItem>
+                      ) : null}
+                      <MenuSeparator />
+                      <MenuItem variant="destructive" onClick={() => void deleteCardWithUndo(task)}>
+                        <Trash2Icon />
+                        {gt("Delete task")}
+                      </MenuItem>
+                    </MenuPopup>
+                  </Menu>
                 </div>
                 {open ? (
-                  <TaskInPlace task={task} onOpenCard={onOpenCard} onOpenThread={onOpenThread} />
+                  <TaskInPlace
+                    task={task}
+                    run={run.kind}
+                    sendBack={sendingBack === task.id}
+                    onOpenCard={onOpenCard}
+                    onOpenThread={onOpenThread}
+                  />
                 ) : null}
               </div>
             );
           })}
         </div>
       )}
-      {plan.length > 0 ? (
+      {planRows.length > 0 ? (
         <PlannedTasks
           requirement={card}
-          tasks={plan}
-          // The graph draws the planned tasks; only the plan's decision stays below it.
+          rows={planRows}
+          planBoard={planBoard}
+          // The graph draws the planned rows; only the plan's decision stays below it.
           barOnly={graph}
           onOpenCard={onOpenCard}
           onOpenThread={onOpenThread}
         />
       ) : null}
       {/* While a plan waits, tasks change through it; one added here would skip the confirm. */}
-      {plan.length > 0 || card.draft ? null : (
+      {planRows.length > 0 || card.draft ? null : (
         <form
           className="flex items-center gap-1.5"
           onSubmit={(event) => {
@@ -350,14 +558,103 @@ export function RequirementTasks({
   );
 }
 
+/** Marks a row of a requirement's plan as a sub-requirement: a requirement of its own. */
+export function SubRequirementTag() {
+  const gt = useGT();
+  return (
+    <span className="shrink-0 rounded-full bg-primary px-1.5 text-2xs leading-4 font-normal text-primary-foreground">
+      {gt("Sub-requirement", { $context: "tag on a requirement that is part of another" })}
+    </span>
+  );
+}
+
+/**
+ * Where a row's work happens: an agent task in the requirement thread, one after another, or a
+ * sub-requirement in a new thread of its own.
+ */
+function WhereChip({ where }: { readonly where: "home" | "new" }) {
+  const gt = useGT();
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 text-2xs leading-4.5 whitespace-nowrap",
+        where === "home"
+          ? "bg-secondary text-secondary-foreground"
+          : "bg-primary text-primary-foreground",
+      )}
+    >
+      {where === "home" ? (
+        <MessageSquareIcon aria-hidden className="size-3" />
+      ) : (
+        <MessageSquarePlusIcon aria-hidden className="size-3" />
+      )}
+      {where === "home"
+        ? gt("Requirement thread", { $context: "where a task is done" })
+        : gt("New thread", { $context: "where a sub-requirement is done" })}
+    </span>
+  );
+}
+
+/** A sub-requirement opened in its requirement's list: its tasks to read, and the way in. */
+function SubRequirementInPlace({
+  sub,
+  tasks,
+  byId,
+  onOpenCard,
+}: {
+  readonly sub: EnvironmentBoardCard;
+  readonly tasks: ReadonlyArray<EnvironmentBoardCard>;
+  /** The board, for what its tasks wait on. */
+  readonly byId: ReadonlyMap<BoardCardId, EnvironmentBoardCard>;
+  readonly onOpenCard: (card: EnvironmentBoardCard) => void;
+}) {
+  const gt = useGT();
+  return (
+    <div className="mx-2 mb-1.5 ml-7 flex flex-col gap-1 rounded-md bg-background/70 px-3 py-2 text-xs">
+      {tasks.length === 0 ? (
+        <p className="text-muted-foreground">{gt("No tasks yet.")}</p>
+      ) : (
+        <ul className="flex flex-col gap-0.5">
+          {tasks.map((task) => {
+            const state = taskState(task, byId);
+            return (
+              <li key={task.id} className="flex min-w-0 items-center gap-2">
+                <TaskStateMark state={state} />
+                <span
+                  className={cn(
+                    "min-w-0 truncate",
+                    state === "done" && "text-muted-foreground line-through",
+                  )}
+                >
+                  {task.title}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <button
+        type="button"
+        onClick={() => onOpenCard(sub)}
+        className="cursor-pointer self-start text-primary outline-none hover:underline focus-visible:underline"
+      >
+        {gt("Open sub-requirement →")}
+      </button>
+    </div>
+  );
+}
+
 /** An agent's steps for a task, the one it is on picked out. */
 export function TaskSteps({
   steps,
   finished,
+  run = "idle",
 }: {
   readonly steps: ReadonlyArray<BoardTaskStep>;
   /** The task is done: no step is under way any more, whatever the agent last said. */
   readonly finished: boolean;
+  /** The step under way pulses while the agent works, and turns amber while it waits on the user. */
+  readonly run?: TaskRun["kind"] | undefined;
 }) {
   const gt = useGT();
   return (
@@ -370,19 +667,36 @@ export function TaskSteps({
             {index < steps.length - 1 ? (
               <span aria-hidden className="absolute top-4 bottom-0 left-[5.5px] w-px bg-border" />
             ) : null}
-            <span className="mt-0.5">
-              <TaskStateMark
-                state={
-                  step.status === "done" ? "done" : step.status === "running" ? "doing" : "waiting"
-                }
-              />
+            <span className="relative mt-0.5">
+              {step.status === "running" && run === "working" ? (
+                <span
+                  aria-hidden
+                  className="absolute inset-0 rounded-full bg-info/40 motion-safe:animate-status-ping"
+                />
+              ) : null}
+              {step.status === "running" && run === "waiting" ? (
+                <span className="grid size-3 shrink-0 place-items-center rounded-full border border-warning after:size-1 after:rounded-full after:bg-warning" />
+              ) : (
+                <TaskStateMark
+                  state={
+                    step.status === "done"
+                      ? "done"
+                      : step.status === "running"
+                        ? "doing"
+                        : "waiting"
+                  }
+                />
+              )}
             </span>
             <span className="flex min-w-0 flex-col">
               <span
                 className={cn(
                   "min-w-0",
                   step.status === "done" && "text-muted-foreground line-through",
-                  step.status === "running" && "font-medium text-info-foreground",
+                  step.status === "running" &&
+                    (run === "waiting"
+                      ? "font-medium text-warning-foreground"
+                      : "font-medium text-info-foreground"),
                 )}
               >
                 {/* The mark and the strike-through say this only to the eye. */}
@@ -425,11 +739,17 @@ export function TaskSteps({
 /** A task opened in its requirement's list: how far it is, what done means, and what to do next. */
 export function TaskInPlace({
   task,
+  run,
+  sendBack = false,
   onOpenCard,
   onOpenThread,
   className,
 }: {
   readonly task: EnvironmentBoardCard;
+  /** How its thread is doing, for the step under way. */
+  readonly run?: TaskRun["kind"];
+  /** Opens with the send-back note to write, as picked from the row's menu. */
+  readonly sendBack?: boolean;
   readonly onOpenCard: (card: EnvironmentBoardCard) => void;
   readonly onOpenThread: (ref: ScopedThreadRef) => void;
   readonly className?: string;
@@ -452,7 +772,7 @@ export function TaskInPlace({
       {editing ? (
         <StepsEditor task={task} onClose={() => setEditing(false)} />
       ) : task.steps.length > 0 ? (
-        <TaskSteps steps={task.steps} finished={task.column === "done"} />
+        <TaskSteps steps={task.steps} finished={task.column === "done"} run={run} />
       ) : thread !== undefined && task.column !== "done" ? (
         <p className="text-xs text-muted-foreground">
           {gt("The agent has not listed its steps yet.")}
@@ -499,7 +819,7 @@ export function TaskInPlace({
         {(task.column === "review" || task.column === "done") &&
         task.archivedAt === null &&
         thread !== undefined ? (
-          <SendBackCard card={task} />
+          <SendBackCard card={task} defaultOpen={sendBack} />
         ) : null}
         <Button size="xs" variant="ghost" onClick={() => onOpenCard(task)}>
           <PencilIcon />
@@ -510,23 +830,47 @@ export function TaskInPlace({
   );
 }
 
-/** A plan an agent proposed for the requirement, shown as its tasks will be, to take whole. */
+/**
+ * A plan an agent proposed for the requirement, shown as its tasks and sub-requirements will be,
+ * to take whole.
+ */
 function PlannedTasks({
   requirement,
-  tasks,
+  rows,
+  planBoard,
   barOnly = false,
   onOpenCard,
   onOpenThread,
 }: {
   readonly requirement: EnvironmentBoardCard;
-  readonly tasks: ReadonlyArray<EnvironmentBoardCard>;
+  /** Its planned tasks and sub-requirements, in plan order. */
+  readonly rows: ReadonlyArray<EnvironmentBoardCard>;
+  /** Every planned card of the board, for the sub-requirements' own tasks. */
+  readonly planBoard: ReadonlyArray<EnvironmentBoardCard>;
   readonly barOnly?: boolean;
   readonly onOpenCard: (card: EnvironmentBoardCard) => void;
   readonly onOpenThread: (ref: ScopedThreadRef) => void;
 }) {
   const gt = useGT();
-  const [openId, setOpenId] = useState<string | null>(null);
-  const titleOf = new Map(tasks.map((task) => [task.id, task.title]));
+  const [openIds, setOpenIds] = useState<ReadonlyArray<string>>([]);
+  const titleOf = new Map(planBoard.map((task) => [task.id, task.title]));
+  // The plan is taken or turned down whole: every task, sub-requirement and its tasks.
+  const ids = planIdsOf(planBoard, requirement.id);
+  const subCount = rows.filter(isSubRequirement).length;
+  const remove = (card: EnvironmentBoardCard) =>
+    void mutateBoard(
+      card.environmentId,
+      { type: "card.delete", cardId: card.id },
+      gt("Could not remove the task"),
+    );
+  const waitsLine = (card: EnvironmentBoardCard) => {
+    const waits = card.blockedBy.flatMap((id) => titleOf.get(id) ?? []);
+    return waits.length === 0 ? null : (
+      <span className="block truncate text-2xs text-muted-foreground">
+        {gt("Waits on {titles}", { titles: waits.map((title) => `“${title}”`).join(", ") })}
+      </span>
+    );
+  };
   return (
     <div className="mb-2 flex flex-col gap-1.5">
       <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-warning/60 bg-warning-surface px-2.5 py-1.5 text-xs">
@@ -542,11 +886,7 @@ function PlannedTasks({
           onClick={() =>
             void mutateBoard(
               requirement.environmentId,
-              {
-                type: "plan.reject",
-                cardId: requirement.id,
-                taskIds: tasks.map((task) => task.id),
-              },
+              { type: "plan.reject", cardId: requirement.id, taskIds: ids },
               gt("Could not turn the plan down"),
             )
           }
@@ -559,17 +899,18 @@ function PlannedTasks({
           onClick={() =>
             void mutateBoard(
               requirement.environmentId,
-              {
-                type: "plan.confirm",
-                cardId: requirement.id,
-                taskIds: tasks.map((task) => task.id),
-              },
+              { type: "plan.confirm", cardId: requirement.id, taskIds: ids },
               gt("Could not take the plan"),
             )
           }
         >
           <CheckIcon />
-          {gt("Take {count} tasks", { count: tasks.length })}
+          {subCount === 0
+            ? gt("Take {count} tasks", { count: ids.length })
+            : gt("Take {count} tasks and {subs} sub-requirements", {
+                count: ids.length - subCount,
+                subs: subCount,
+              })}
         </Button>
       </div>
       {barOnly ? null : (
@@ -577,16 +918,73 @@ function PlannedTasks({
           className="flex flex-col rounded-md border border-dashed border-border py-0.5"
           aria-label={gt("Planned tasks")}
         >
-          {tasks.map((task) => {
-            const open = openId === task.id;
-            const waits = task.blockedBy.flatMap((id) => titleOf.get(id) ?? []);
+          {rows.map((row) => {
+            // The last one stays: a plan goes whole, with "Not this".
+            const removable = rows.length > 1;
+            if (isSubRequirement(row)) {
+              const own = tasksOf(planBoard, row.id);
+              return (
+                <div
+                  key={row.id}
+                  className="flex min-w-0 flex-col border-l-2 border-l-primary bg-primary/6"
+                >
+                  <div className="flex min-w-0 items-center gap-2 py-1.5 pr-1 pl-7.5 text-sm">
+                    <TaskStateMark state="waiting" />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate font-medium">{row.title}</span>
+                        <SubRequirementTag />
+                      </span>
+                      {waitsLine(row)}
+                    </span>
+                    <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
+                      {gt("{count} tasks", { count: own.length })}
+                    </span>
+                    <WhereChip where="new" />
+                    {removable ? (
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label={gt("Remove “{title}” from the plan", { title: row.title })}
+                        onClick={() => remove(row)}
+                      >
+                        <XIcon />
+                      </Button>
+                    ) : null}
+                  </div>
+                  {own.map((task) => (
+                    <div
+                      key={task.id}
+                      className="flex min-w-0 items-center gap-2 py-1 pr-1 pl-12 text-xs"
+                    >
+                      <TaskStateMark state="waiting" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate">{task.title}</span>
+                        {waitsLine(task)}
+                      </span>
+                      <ExecutorIcon executor={task.executor} />
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label={gt("Remove “{title}” from the plan", { title: task.title })}
+                        onClick={() => remove(task)}
+                      >
+                        <XIcon />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              );
+            }
+            const task = row;
+            const open = openIds.includes(task.id);
             return (
               <div key={task.id} className="flex min-w-0 flex-col">
                 <div className="flex min-w-0 items-center hover:bg-accent/50">
                   <button
                     type="button"
                     aria-expanded={open}
-                    onClick={() => setOpenId(open ? null : task.id)}
+                    onClick={() => setOpenIds(toggleOpen(openIds, task.id))}
                     className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 px-2 py-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                   >
                     <ChevronRightIcon
@@ -599,13 +997,7 @@ function PlannedTasks({
                     <TaskStateMark state="waiting" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate">{task.title}</span>
-                      {waits.length > 0 ? (
-                        <span className="block truncate text-2xs text-muted-foreground">
-                          {gt("Waits on {titles}", {
-                            titles: waits.map((title) => `“${title}”`).join(", "),
-                          })}
-                        </span>
-                      ) : null}
+                      {waitsLine(task)}
                     </span>
                     {task.steps.length > 0 ? (
                       <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
@@ -614,20 +1006,13 @@ function PlannedTasks({
                     ) : null}
                     <ExecutorIcon executor={task.executor} />
                   </button>
-                  {/* The last one stays: a plan goes whole, with "Not this". */}
-                  {tasks.length > 1 ? (
+                  {removable ? (
                     <Button
                       size="icon-xs"
                       variant="ghost"
                       className="mr-1"
                       aria-label={gt("Remove “{title}” from the plan", { title: task.title })}
-                      onClick={() =>
-                        void mutateBoard(
-                          task.environmentId,
-                          { type: "card.delete", cardId: task.id },
-                          gt("Could not remove the task"),
-                        )
-                      }
+                      onClick={() => remove(task)}
                     >
                       <XIcon />
                     </Button>
@@ -790,7 +1175,7 @@ export function TaskFields({
           <span className="truncate">
             {waitingOn.length === 0
               ? gt("Nothing", { $context: "a card that waits on no other card" })
-              : waitingOn.map((entry) => waitLabel(entry, board, gt)).join(", ")}
+              : waitingOn.map((entry) => waitLabel(entry, board, gt, card.parentCardId)).join(", ")}
           </span>
         </MenuTrigger>
         <MenuPopup align="start" className="max-w-80">
@@ -841,20 +1226,25 @@ export function TaskFields({
 
 /**
  * What a card waits on, by name. Another requirement says so and how far its tasks are, since
- * the wait ends when they are all done.
+ * the wait ends when they are all done; a sub-requirement of the waiting task's own requirement
+ * is called one.
  */
 function waitLabel(
   blocker: EnvironmentBoardCard,
   board: ReadonlyArray<EnvironmentBoardCard>,
   gt: ReturnType<typeof useGT>,
+  requirementId: BoardCardId | null,
 ): string {
   const parts = tasksOf(board, blocker.id);
   if (blocker.parentCardId !== null || parts.length === 0) return `“${blocker.title}”`;
-  return gt("“{title}” (another requirement, {done}/{total})", {
+  const progress = {
     title: blocker.title,
     done: parts.filter((part) => part.column === "done").length,
     total: parts.length,
-  });
+  };
+  return requirementId !== null && blocker.partOfCardId === requirementId
+    ? gt("“{title}” (sub-requirement, {done}/{total})", progress)
+    : gt("“{title}” (another requirement, {done}/{total})", progress);
 }
 
 /** What "done" means for the card; the agent that starts it reads this too. */
@@ -1254,9 +1644,15 @@ export function SummariesSection({
 }
 
 /** Not done yet: the card goes back to doing and the note goes to its thread, which carries on. */
-export function SendBackCard({ card }: { readonly card: EnvironmentBoardCard }) {
+export function SendBackCard({
+  card,
+  defaultOpen = false,
+}: {
+  readonly card: EnvironmentBoardCard;
+  readonly defaultOpen?: boolean;
+}) {
   const gt = useGT();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   if (!open) {

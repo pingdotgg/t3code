@@ -150,6 +150,17 @@ export function threadFolderMemberClassName(
   );
 }
 
+/** A subfolder's rows sit one more level in, inside the parent's card, beside a thin guide line. */
+export function threadSubfolderMemberClassName(
+  parentIcon: ProjectIconOverride | null,
+  style: SidebarThreadFolderStyle,
+) {
+  return cn(
+    threadFolderMemberClassName(parentIcon, style),
+    "ps-10 after:pointer-events-none after:absolute after:inset-y-0 after:start-[35px] after:w-px after:bg-sidebar-muted-foreground/30",
+  );
+}
+
 function hasVisiblePullRequest(thread: EnvironmentThreadShell) {
   return (
     resolveThreadCurrentPullRequestLink(thread.pullRequests) !== null ||
@@ -234,10 +245,19 @@ function FolderActionButton(props: {
 /**
  * The top of a thread folder's card. It is one flat `<li>` carrying the tint; the
  * member rows that follow it in the list carry the same tint and close the card.
+ * A subfolder's header sits inside its parent's card, one level in.
  */
 export const SidebarThreadFolderHeader = memo(function SidebarThreadFolderHeader(props: {
   folder: EnvironmentThreadFolder;
   folderKey: string;
+  /** The parent folder's key for a subfolder, else null. */
+  parentKey: string | null;
+  /** A subfolder's place in its parent's card: the parent's tint and guide line. */
+  cardClassName: string | null;
+  /** Nothing of this folder's card follows the header. */
+  closesCard: boolean;
+  /** Shown while a dragged folder hovers this one's middle, where a drop would nest it. */
+  nestHint: { readonly text: string; readonly valid: boolean } | null;
   style: SidebarThreadFolderStyle;
   /** Shelf folders: snoozed ones fade, settled ones turn grey. */
   placement: "open" | "snoozed" | "settled";
@@ -368,19 +388,40 @@ export const SidebarThreadFolderHeader = memo(function SidebarThreadFolderHeader
       data-testid="sidebar-thread-folder"
       data-thread-folder-drop={folderKey}
       className={cn(
-        "group/thread-folder list-none mt-2 first:mt-0",
-        props.style === "tabs"
-          ? "rounded-md"
+        "group/thread-folder list-none",
+        props.cardClassName === null
+          ? [
+              "mt-2 first:mt-0",
+              props.style === "tabs"
+                ? "rounded-md"
+                : [
+                    props.closesCard ? "rounded-lg" : "rounded-t-lg",
+                    threadFolderTintClassName(icon),
+                  ],
+            ]
           : [
-              collapsed || threads.length === 0 ? "rounded-lg" : "rounded-t-lg",
-              threadFolderTintClassName(icon),
+              props.cardClassName,
+              props.closesCard && props.style === "cards" && "rounded-b-lg pb-1",
             ],
         props.isDropTarget && "ring-2 ring-inset ring-primary/70",
         props.isDragging && "opacity-60",
         props.placement === "snoozed" && !props.isDragging && "opacity-75",
-        props.reorderMark !== null && "relative",
+        (props.reorderMark !== null || props.nestHint !== null) && "relative",
       )}
     >
+      {props.nestHint === null ? null : (
+        <span
+          aria-hidden
+          className={cn(
+            "pointer-events-none absolute end-2 top-full z-20 mt-0.5 rounded-md px-1.5 py-0.5 text-2xs font-medium whitespace-nowrap shadow-sm",
+            props.nestHint.valid
+              ? "bg-primary text-primary-foreground"
+              : "bg-secondary text-muted-foreground",
+          )}
+        >
+          {props.nestHint.text}
+        </span>
+      )}
       {props.reorderMark !== null ? (
         <span
           aria-hidden
@@ -394,10 +435,14 @@ export const SidebarThreadFolderHeader = memo(function SidebarThreadFolderHeader
         role={isRenaming ? undefined : "treeitem"}
         tabIndex={-1}
         data-sidebar-row={sidebarThreadFolderRowId(folderKey)}
+        data-sidebar-parent={
+          props.parentKey === null ? undefined : sidebarThreadFolderRowId(props.parentKey)
+        }
         aria-expanded={isRenaming ? undefined : !collapsed}
         aria-label={isRenaming ? undefined : label}
         className={cn(
-          "mx-0.5 flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "mx-0.5 flex cursor-pointer items-center gap-2 rounded-md px-2 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          props.parentKey === null ? "h-9" : "h-8",
           props.style === "tabs"
             ? cn(nameClassName, "bg-current/15 hover:bg-current/22")
             : "hover:bg-sidebar-row-hover/70",
@@ -451,7 +496,8 @@ export const SidebarThreadFolderHeader = memo(function SidebarThreadFolderHeader
         ) : (
           <span
             className={cn(
-              "flex min-w-0 flex-1 items-center gap-1 text-sm font-semibold",
+              "flex min-w-0 flex-1 items-center gap-1 text-sm",
+              props.parentKey === null ? "font-semibold" : "font-medium",
               nameClassName,
             )}
           >
@@ -561,6 +607,9 @@ export const SidebarThreadFolderEmptyRow = memo(function SidebarThreadFolderEmpt
   folder: EnvironmentThreadFolder;
   folderKey: string;
   style: SidebarThreadFolderStyle;
+  /** A subfolder's row class; folders draw their own otherwise. */
+  tintClassName?: string | undefined;
+  closesCard: boolean;
 }) {
   return (
     <li
@@ -568,8 +617,9 @@ export const SidebarThreadFolderEmptyRow = memo(function SidebarThreadFolderEmpt
       data-thread-selection-safe
       data-thread-folder-drop={props.folderKey}
       className={cn(
-        threadFolderMemberClassName(props.folder.icon, props.style),
-        "list-none rounded-b-lg pb-1.5",
+        props.tintClassName ?? threadFolderMemberClassName(props.folder.icon, props.style),
+        "list-none",
+        props.closesCard && "rounded-b-lg pb-1.5",
       )}
     >
       {props.folder.threadIds.length > 0 ? (
@@ -590,6 +640,8 @@ export const SidebarThreadFolderParkedRow = memo(function SidebarThreadFolderPar
   folder: EnvironmentThreadFolder;
   folderKey: string;
   style: SidebarThreadFolderStyle;
+  /** A subfolder's row class; folders draw their own otherwise. */
+  tintClassName?: string | undefined;
   label: string;
   snoozed: boolean;
   expanded: boolean;
@@ -602,7 +654,7 @@ export const SidebarThreadFolderParkedRow = memo(function SidebarThreadFolderPar
       data-thread-selection-safe
       data-thread-folder-drop={props.folderKey}
       className={cn(
-        threadFolderMemberClassName(props.folder.icon, props.style),
+        props.tintClassName ?? threadFolderMemberClassName(props.folder.icon, props.style),
         "list-none",
         props.closesCard && "rounded-b-lg pb-1",
       )}

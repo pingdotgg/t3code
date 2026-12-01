@@ -206,7 +206,7 @@ export function BoardTodayView({
   const messages = useMessages();
   const locale = useLocale();
   const shells = useThreadShells();
-  const startCardThread = useStartCardThread();
+  const startCardThread = useStartCardThread(onOpenThread);
   const today = dayKey(now);
   // The look back's filters: a day picked on the chart (today, coming from "Done today") and who
   // finished the work.
@@ -253,6 +253,21 @@ export function BoardTodayView({
       : (keyed.find(
           (entry) => entry.environmentId === card.environmentId && entry.id === card.parentCardId,
         ) ?? null);
+  // A sub-requirement counts as a requirement; its name says which one it is part of.
+  const partOf = (card: EnvironmentBoardCard) => {
+    const whole =
+      card.partOfCardId === null
+        ? undefined
+        : everyKeyed.find(
+            (entry) => entry.environmentId === card.environmentId && entry.id === card.partOfCardId,
+          );
+    return whole === undefined ? null : (
+      <span className="font-normal text-muted-foreground">
+        {" · "}
+        {gt("part of {title}", { title: whole.title })}
+      </span>
+    );
+  };
   const projectOf = (card: EnvironmentBoardCard) =>
     card.projectId === null
       ? null
@@ -540,6 +555,7 @@ export function BoardTodayView({
                       )}
                     >
                       {card.title}
+                      {entry.handled ? null : partOf(card)}
                     </span>
                     {entry.handled ? null : parent !== null || reason !== null ? (
                       <span className="block truncate text-xs text-muted-foreground">
@@ -707,7 +723,10 @@ export function BoardTodayView({
                 >
                   <span className="flex min-w-0 items-center gap-1.5 text-sm">
                     <ProjectDot name={projectOf(card)?.title ?? null} className="size-2" />
-                    <span className="min-w-0 flex-1 truncate font-medium">{card.title}</span>
+                    <span className="min-w-0 flex-1 truncate font-medium">
+                      {card.title}
+                      {partOf(card)}
+                    </span>
                     {card.dueDate !== null ? (
                       <DueChip dueDate={card.dueDate} today={today} />
                     ) : null}
@@ -781,7 +800,10 @@ export function BoardTodayView({
                   name={projectOf(card)?.title ?? null}
                   className={cn("size-2", days < 0 && "bg-destructive text-destructive")}
                 />
-                <span className="min-w-0 flex-1 truncate">{card.title}</span>
+                <span className="min-w-0 flex-1 truncate">
+                  {card.title}
+                  {partOf(card)}
+                </span>
                 <DueChip dueDate={card.dueDate ?? today} today={today} />
               </button>
             );

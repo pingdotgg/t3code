@@ -40,6 +40,8 @@ const card = (id: string, fields: Partial<BoardCard> = {}): BoardCard => ({
   originCardId: null,
   addedByAgent: false,
   steps: [],
+  homeThreadId: null,
+  partOfCardId: null,
   ...fields,
 });
 

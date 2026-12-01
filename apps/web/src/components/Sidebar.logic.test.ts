@@ -1860,6 +1860,7 @@ describe("foldSidebarThreadFolders", () => {
     ruleSetAt: null,
     workspaceRoot: null,
     pinnedAt: null,
+    parentFolderId: null as ThreadFolderId | null,
     threadIds: [...threadIds],
     createdAt: "2026-03-09T10:00:00Z",
     updatedAt: "2026-03-09T10:00:00Z",
@@ -2078,6 +2079,80 @@ describe("foldSidebarThreadFolders", () => {
         2,
       ),
     ).toEqual({ beforeFolderId: null });
+  });
+
+  it("shows subfolders inside their parent, folding and shelving with it", () => {
+    const a = makeThread({ id: ThreadId.make("a") });
+    const b = makeThread({ id: ThreadId.make("b") });
+    const c = makeThread({ id: ThreadId.make("c") });
+    const sub = (id: string, threadIds: readonly ThreadId[]) => ({
+      ...folder(id, threadIds),
+      parentFolderId: ThreadFolderId.make("pay"),
+    });
+    const folders = [folder("pay", [a.id]), sub("api", [b.id]), sub("client", [c.id])];
+    const open = foldSidebarThreadFolders({ ...base, activeThreads: [a, b, c], folders }).blocks;
+    expect(open.map((block) => [block.key, block.parentKey, block.shown])).toEqual([
+      [folderKey("pay"), null, true],
+      [folderKey("api"), folderKey("pay"), true],
+      [folderKey("client"), folderKey("pay"), true],
+    ]);
+    // A parent's header counts its subfolders' threads; its rows are only its own.
+    expect(open[0]).toMatchObject({ threads: [a], groupThreads: [a, b, c], subfolderCount: 2 });
+    expect(open[0]!.rows.map((row) => row.thread)).toEqual([a]);
+    expect(open[0]!.liveThreads).toEqual([a, b, c]);
+
+    // A subfolder folds on its own; a closed parent hides its subfolders and counts them.
+    const childClosed = foldSidebarThreadFolders({
+      ...base,
+      activeThreads: [a, b, c],
+      folders,
+      collapsedKeys: new Set([folderKey("api")]),
+    }).blocks;
+    expect(childClosed[1]).toMatchObject({ collapsed: true, shown: true, rows: [] });
+    expect(childClosed[2]!.rows.map((row) => row.thread)).toEqual([c]);
+    const parentClosed = foldSidebarThreadFolders({
+      ...base,
+      activeThreads: [a, b, c],
+      folders,
+      collapsedKeys: new Set([folderKey("pay")]),
+    }).blocks;
+    expect(parentClosed.map((block) => [block.shown, block.rows.length])).toEqual([
+      [true, 0],
+      [false, 0],
+      [false, 0],
+    ]);
+    expect(parentClosed[0]!.hiddenThreads).toEqual([a, b, c]);
+
+    // The whole parent moves to a shelf only when every thread in it, subfolders too, is there.
+    const parentSettledOnly = foldSidebarThreadFolders({
+      ...base,
+      activeThreads: [b, c],
+      settledThreads: [a],
+      folders,
+    }).blocks;
+    expect(parentSettledOnly.map((block) => block.placement)).toEqual(["open", "open", "open"]);
+    const allSnoozed = [a, b, c].map((thread) => ({
+      ...thread,
+      snoozedUntil: "2026-03-12T14:00:00Z",
+    }));
+    const snoozed = foldSidebarThreadFolders({
+      ...base,
+      snoozedThreads: allSnoozed,
+      folders,
+      shelfExpanded: { snoozed: false, settled: true },
+      routeThreadKey: folderKey("c"),
+    }).blocks;
+    expect(snoozed.map((block) => block.placement)).toEqual(["snoozed", "snoozed", "snoozed"]);
+    // A closed shelf keeps only the way to the open thread: its parent and its subfolder.
+    expect(snoozed.map((block) => block.shown)).toEqual([true, false, true]);
+    expect(snoozed[0]!.snoozedCount).toBe(3);
+
+    // Subfolders move only among their siblings.
+    const section = resolveThreadFolderSection(folders[2]!, open, folders);
+    expect(section.shown.map((candidate) => candidate.id)).toEqual(["api", "client"]);
+    expect(resolveThreadFolderSection(folders[0]!, open, folders).shown.map((f) => f.id)).toEqual([
+      "pay",
+    ]);
   });
 });
 

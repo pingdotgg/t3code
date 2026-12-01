@@ -34,6 +34,7 @@ const folder = (id: string, threadIds: string[]): EnvironmentThreadFolder => ({
   ruleSetAt: null,
   workspaceRoot: null,
   pinnedAt: null,
+  parentFolderId: null,
   threadIds: threadIds.map((threadId) => ThreadId.make(threadId)),
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
@@ -47,6 +48,28 @@ const menu = (threadIds: string[], canOperate = true) =>
   });
 
 describe("moveToFolderMenuItem", () => {
+  it("lists subfolders under their parent by full path", () => {
+    const item = moveToFolderMenuItem({
+      environmentId,
+      threadIds: [ThreadId.make("t1")],
+      canOperate: true,
+      folders: [
+        { ...folder("api", ["t1"]), parentFolderId: ThreadFolderId.make("pay") },
+        folder("ops", []),
+        folder("pay", []),
+      ],
+    });
+    expect(
+      item
+        .children!.filter((child) => child.id.startsWith("folder:id:"))
+        .map((child) => [child.label, child.checked ?? false]),
+    ).toEqual([
+      ["ops", false],
+      ["pay", false],
+      ["pay / api", true],
+    ]);
+  });
+
   it("checks a folder only when it holds every target and offers removal", () => {
     const both = menu(["t1", "t2"]).children!;
     expect(both.map((child) => [child.id, child.checked ?? false])).toEqual([

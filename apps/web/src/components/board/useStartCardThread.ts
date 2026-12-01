@@ -1,9 +1,18 @@
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import type { ProjectId } from "@t3tools/contracts";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
+import { newMessageId } from "../../lib/utils";
 import { type EnvironmentBoardCard, mutateBoard } from "../../state/board";
+import { readThreadShell } from "../../state/entities";
+import { threadEnvironment } from "../../state/threads";
+import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { taskPrompt } from "./boardTasks.logic";
 
 /** The first message for a card's thread; a task also carries its requirement and upstream work. */
@@ -30,19 +39,73 @@ function promptForCard(
   return taskPrompt(card, requirement, siblings);
 }
 
+/** The thread of a task's requirement, while it is still there to do the task in. */
+function homeThreadOf(card: EnvironmentBoardCard, cards: ReadonlyArray<EnvironmentBoardCard>) {
+  const requirement = cards.find(
+    (entry) => entry.environmentId === card.environmentId && entry.id === card.parentCardId,
+  );
+  if (requirement === undefined || requirement.homeThreadId === null) return null;
+  // A deleted thread leaves the shells; the next task then starts a new one.
+  return readThreadShell(scopeThreadRef(card.environmentId, requirement.homeThreadId));
+}
+
 /**
- * Opens a new thread for a card in a project and attaches it, so the card follows the thread from
- * its first send. Resolves to false when nothing opened.
+ * Hands a card to an agent. A task whose requirement has a thread of its own goes there, queued
+ * behind whatever that thread is doing, and that thread opens. Otherwise a new thread opens for it
+ * in a project, attached so the card follows the thread from its first send. `fresh` always opens
+ * a new thread. Resolves to false when nothing was handed over.
  */
-export function useStartCardThread() {
+export function useStartCardThread(onOpenThread: (ref: ScopedThreadRef) => void) {
   const gt = useGT();
   const handleNewThread = useNewThreadHandler();
+  const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   return async (
     card: EnvironmentBoardCard,
     projectId: ProjectId,
     cards: ReadonlyArray<EnvironmentBoardCard>,
+    options: { readonly fresh?: boolean } = {},
   ): Promise<boolean> => {
     const failure = gt("Could not update the card");
+    const home = options.fresh === true ? null : homeThreadOf(card, cards);
+    if (home !== null) {
+      const sent = await startTurn({
+        environmentId: card.environmentId,
+        input: {
+          threadId: home.id,
+          message: {
+            messageId: newMessageId(),
+            role: "user",
+            // oxlint-disable-next-line t3code/no-untranslated-copy -- agent-facing, like the brief; the board's own sends use these words
+            text: `The board's next task for this thread:\n\n${promptForCard(card, cards)}`,
+            attachments: [],
+          },
+          runtimeMode: home.runtimeMode,
+          interactionMode: home.interactionMode,
+          dispatchMode: "queue",
+          createdAt: new Date().toISOString(),
+        },
+      });
+      if (sent._tag === "Failure") {
+        if (!isAtomCommandInterrupted(sent)) {
+          const cause = squashAtomCommandFailure(sent);
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt("Could not send the task to the requirement thread"),
+              description: cause instanceof Error ? cause.message : String(cause),
+            }),
+          );
+        }
+        return false;
+      }
+      const attached = await mutateBoard(
+        card.environmentId,
+        { type: "card.attachThread", cardId: card.id, threadId: home.id },
+        failure,
+      );
+      onOpenThread(scopeThreadRef(card.environmentId, home.id));
+      return attached;
+    }
     if (card.projectId !== projectId) {
       await mutateBoard(
         card.environmentId,

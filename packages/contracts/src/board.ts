@@ -152,6 +152,18 @@ export const BoardCard = Schema.Struct({
   addedByAgent: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   /** The agent's steps for this task, in order, as it last reported them. */
   steps: Schema.Array(BoardTaskStep).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  /**
+   * A requirement's own thread: its agent tasks are done there one after another. Null until a
+   * thread plans or starts its work.
+   */
+  homeThreadId: Schema.NullOr(ThreadId).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  /**
+   * The requirement this one is a part of: a sub-requirement, worked in its own thread, that
+   * tasks of that requirement wait on.
+   */
+  partOfCardId: Schema.NullOr(BoardCardId).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
 });
 export type BoardCard = typeof BoardCard.Type;
 
@@ -347,6 +359,8 @@ export const BoardMutation = Schema.Union([
     blockedBy: Schema.optional(Schema.Array(BoardCardId).check(Schema.isMaxLength(MAX_BLOCKERS))),
     /** Only a top-level card takes a module; a task belongs to its requirement's. */
     moduleId: Schema.optional(Schema.NullOr(BoardModuleId)),
+    /** Makes the top-level card a sub-requirement of this requirement. */
+    partOfCardId: Schema.optional(Schema.NullOr(BoardCardId)),
   }),
   Schema.Struct({
     type: Schema.Literal("card.update"),
@@ -364,6 +378,10 @@ export const BoardMutation = Schema.Union([
     moduleId: Schema.optional(Schema.NullOr(BoardModuleId)),
     /** The whole step list, as the user edits a planned task's steps. */
     steps: Schema.optional(Schema.Array(BoardTaskStep).check(Schema.isMaxLength(MAX_TASK_STEPS))),
+    /** A requirement's own thread; null lets the next task start a new one. */
+    homeThreadId: Schema.optional(Schema.NullOr(ThreadId)),
+    /** Makes the top-level card a sub-requirement of this requirement, or null a plain one again. */
+    partOfCardId: Schema.optional(Schema.NullOr(BoardCardId)),
   }),
   Schema.Struct({
     // Replaces the card's whole dependency list. Tasks depend on tasks of the same requirement,
@@ -507,6 +525,19 @@ export function blockerHolds(
     tasks += 1;
   }
   return tasks === 0 && blocker.column !== "done";
+}
+
+/**
+ * Every card a card waits on: its own, and for a task its requirement's too, so a
+ * sub-requirement's work starts only once what the sub-requirement waits on is done.
+ */
+export function blockersOf(
+  card: Pick<BoardCard, "blockedBy" | "parentCardId">,
+  byId: { readonly get: (id: BoardCardId) => Pick<BoardCard, "blockedBy"> | undefined },
+): ReadonlyArray<BoardCardId> {
+  const inherited =
+    card.parentCardId === null ? [] : (byId.get(card.parentCardId)?.blockedBy ?? []);
+  return inherited.length === 0 ? card.blockedBy : [...card.blockedBy, ...inherited];
 }
 
 export function boardTaskPrompt(

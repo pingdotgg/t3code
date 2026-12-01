@@ -4,6 +4,7 @@ import {
   type ThreadFolderCollectChoice,
   threadFolderCollect,
   threadFolderCollectLabel,
+  threadFolderDestinations,
 } from "@t3tools/client-runtime/state/thread-folders";
 import { useAtomValue } from "@effect/atom-react";
 import { ThreadFolderId } from "@t3tools/contracts";
@@ -312,6 +313,8 @@ function ThreadListV2Section(props: {
   readonly leading?: ReactNode;
   readonly pane?: "screen" | "sidebar";
   readonly tone?: "default" | "snoozed";
+  /** A subfolder's header, one level in under its parent's. */
+  readonly nested?: boolean;
   readonly disclosure?: {
     readonly expanded: boolean;
     readonly disabled?: boolean;
@@ -329,6 +332,7 @@ function ThreadListV2Section(props: {
   const className = cn(
     "mb-1.5 mt-4 flex-row items-center gap-2.5",
     props.pane === "sidebar" ? "px-3" : "px-5",
+    props.nested && (props.pane === "sidebar" ? "mt-2 pl-7" : "mt-2 pl-10"),
   );
   const content = (
     <>
@@ -476,6 +480,12 @@ export const ThreadListV2FolderHeader = memo(function ThreadListV2FolderHeader(p
     folder: EnvironmentThreadFolder,
     action: "pin" | "unpin" | "settle" | "unsettle" | "wake" | { readonly snoozedUntil: string },
   ) => Promise<boolean>;
+  readonly onCreateSubfolder: (parent: EnvironmentThreadFolder) => void;
+  /** Puts the folder inside another top-level folder, or at the top level with null. */
+  readonly onNest: (
+    folder: EnvironmentThreadFolder,
+    parentFolderId: ThreadFolderId | null,
+  ) => Promise<boolean>;
   readonly snoozePresets: ReadonlyArray<SnoozePresetSetting> | undefined;
 }) {
   const { item } = props;
@@ -537,6 +547,31 @@ export const ThreadListV2FolderHeader = memo(function ThreadListV2FolderHeader(p
             id: "rename",
             title: gt("Rename", { $context: "verb, rename a folder" }),
             image: "square.and.pencil",
+          },
+          ...(item.depth === 0
+            ? [{ id: "new-subfolder", title: gt("New subfolder"), image: "folder.badge.plus" }]
+            : []),
+          {
+            id: "move-to",
+            title: gt("Move to…", { $context: "move a folder into another folder" }),
+            image: "folder",
+            // Full paths; the places it cannot go stay listed but disabled.
+            subactions: [
+              {
+                id: "move-to:top",
+                title: gt("Top level", { $context: "folders not inside another folder" }),
+                state: item.depth === 0 ? ("on" as const) : ("off" as const),
+                ...(item.depth === 0 ? { attributes: { disabled: true } } : {}),
+              },
+              ...item.destinations.map((destination) => ({
+                id: `move-to:${destination.folderId}`,
+                title: destination.path,
+                state: destination.current ? ("on" as const) : ("off" as const),
+                ...(destination.disabled || destination.current
+                  ? { attributes: { disabled: true } }
+                  : {}),
+              })),
+            ],
           },
           ...(folderIndex > 0
             ? [
@@ -672,6 +707,12 @@ export const ThreadListV2FolderHeader = memo(function ThreadListV2FolderHeader(p
         ]}
         onPressAction={({ nativeEvent }) => {
           if (nativeEvent.event === "rename") props.onRename(item.folder);
+          if (nativeEvent.event === "new-subfolder") props.onCreateSubfolder(item.folder);
+          if (nativeEvent.event.startsWith("move-to:")) {
+            const target = nativeEvent.event.slice("move-to:".length);
+            void props.onNest(item.folder, target === "top" ? null : ThreadFolderId.make(target));
+            return;
+          }
           if (nativeEvent.event === "delete") props.onDelete(item.folder, false);
           if (nativeEvent.event === "delete-threads") props.onDelete(item.folder, true);
           if (nativeEvent.event === "move-up") void props.onMove(item.folder, "up", folders);
@@ -710,6 +751,7 @@ export const ThreadListV2FolderHeader = memo(function ThreadListV2FolderHeader(p
       >
         <ThreadListV2Section
           pane={props.pane}
+          nested={item.depth === 1}
           label={`${item.folder.name}${props.environmentLabel ? " · " + props.environmentLabel : ""}`}
           onPress={() => props.onToggle(item.folderKey)}
           trailing={
@@ -1490,13 +1532,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           title: gt("Move to folder"),
           image: "folder",
           subactions: [
-            ...(props.folders ?? [])
-              .filter((folder) => folder.environmentId === thread.environmentId)
-              .map((folder): MenuAction => ({
-                id: `folder:${folder.id}`,
-                title: folder.name,
-                state: folder.threadIds.includes(thread.id) ? "on" : "off",
-              })),
+            // The same places a folder's "Move to…" lists: screen order, full paths.
+            ...threadFolderDestinations(props.folders ?? [], { thread }).map(
+              (destination): MenuAction => ({
+                id: `folder:${destination.folder.id}`,
+                title: destination.path,
+                state: destination.current ? "on" : "off",
+              }),
+            ),
             { id: "folder:new", title: gt("New folder…") },
             ...(findThreadFolder(props.folders ?? [], thread)
               ? [{ id: "folder:none", title: gt("Remove from folder") }]

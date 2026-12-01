@@ -144,6 +144,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     renameFolder,
     deleteFolder,
     moveFolder,
+    createSubfolder,
+    nestFolder,
     setFolderCollect,
     applyFolderRule,
     parkFolder,
@@ -518,6 +520,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             pane="sidebar"
             onToggle={toggleFolder}
             onMove={moveFolder}
+            onCreateSubfolder={createSubfolder}
+            onNest={nestFolder}
             onCollect={setFolderCollect}
             onApplyRule={applyFolderRule}
             onPark={parkFolder}

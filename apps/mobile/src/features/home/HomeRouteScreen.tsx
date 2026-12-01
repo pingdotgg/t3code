@@ -98,6 +98,8 @@ export function HomeRouteScreen() {
     renameFolder,
     deleteFolder,
     moveFolder,
+    createSubfolder,
+    nestFolder,
     setFolderCollect,
     applyFolderRule,
     parkFolder,
@@ -212,6 +214,8 @@ export function HomeRouteScreen() {
           onMoveThreadToFolder={moveThreadToFolder}
           onCreateFolder={createFolder}
           onMoveFolder={moveFolder}
+          onCreateSubfolder={createSubfolder}
+          onNestFolder={nestFolder}
           onFolderCollect={setFolderCollect}
           onApplyFolderRule={applyFolderRule}
           onParkFolder={parkFolder}

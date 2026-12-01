@@ -4,11 +4,13 @@ import {
   type BoardDecision,
   type BoardDecisionEntry,
   blockerHolds,
+  blockersOf,
   boardTaskPrompt,
   type BoardTaskStep,
   MAX_TASK_STEPS,
 } from "@t3tools/contracts";
 
+import { resolveThreadStatusPill, resolveWorkingStartedAt } from "../Sidebar.logic";
 import { daysUntil } from "./board.logic";
 
 /** What a thread on a card is doing, as the board reads it. */
@@ -20,7 +22,10 @@ type TaskCard = Pick<
 >;
 
 /** What a card needs for others to tell whether it still holds them back. */
-type BlockerCard = Pick<BoardCard, "id" | "column" | "archivedAt" | "parentCardId" | "draft">;
+type BlockerCard = Pick<
+  BoardCard,
+  "id" | "column" | "archivedAt" | "parentCardId" | "draft" | "blockedBy"
+>;
 
 /**
  * Where a card stands. done and doing follow its column (review counts as doing: someone still
@@ -32,8 +37,8 @@ export function taskState(card: TaskCard, byId: ReadonlyMap<BoardCardId, Blocker
   if (card.column === "done") return "done";
   if (card.column === "doing" || card.column === "review") return "doing";
   // A blocker deleted or archived no longer holds the card back; another requirement holds it
-  // until all its tasks are done.
-  const blocked = card.blockedBy.some((id) => blockerHolds(byId.get(id), byId.values()));
+  // until all its tasks are done. A task also waits on what its requirement waits on.
+  const blocked = blockersOf(card, byId).some((id) => blockerHolds(byId.get(id), byId.values()));
   return blocked ? "waiting" : "ready";
 }
 
@@ -44,6 +49,39 @@ export function tasksOf<T extends Pick<BoardCard, "parentCardId" | "archivedAt" 
 ): Array<T> {
   return inPlanOrder(
     cards.filter((card) => card.parentCardId === parentId && card.archivedAt === null),
+  );
+}
+
+/**
+ * A requirement's work in plan order: its live tasks, and the sub-requirements that are part of
+ * it, each a row of its own.
+ */
+export function planRowsOf<
+  T extends Pick<BoardCard, "parentCardId" | "partOfCardId" | "archivedAt" | "createdAt">,
+>(cards: ReadonlyArray<T>, requirementId: BoardCardId): Array<T> {
+  return inPlanOrder(
+    cards.filter(
+      (card) =>
+        card.archivedAt === null &&
+        (card.parentCardId === requirementId ||
+          (card.parentCardId === null && card.partOfCardId === requirementId)),
+    ),
+  );
+}
+
+/** A row of a requirement's plan that is a sub-requirement rather than one of its tasks. */
+export const isSubRequirement = (card: Pick<BoardCard, "parentCardId" | "partOfCardId">) =>
+  card.parentCardId === null && card.partOfCardId !== null;
+
+/**
+ * Everything a plan waiting for the user holds, in plan order: the requirement's draft tasks, its
+ * draft sub-requirements and their draft tasks. Taking or turning down the plan names them all.
+ */
+export function planIdsOf<
+  T extends Pick<BoardCard, "id" | "parentCardId" | "partOfCardId" | "archivedAt" | "createdAt">,
+>(drafts: ReadonlyArray<T>, requirementId: BoardCardId): Array<BoardCardId> {
+  return planRowsOf(drafts, requirementId).flatMap((row) =>
+    isSubRequirement(row) ? [row.id, ...tasksOf(drafts, row.id).map((task) => task.id)] : [row.id],
   );
 }
 
@@ -169,7 +207,7 @@ export function planToday<T extends TodayCard>(input: {
     ) {
       answer.push({ card, action: "answer", reason: { kind: "asking" } });
     } else if (state === "ready" && !hasTasks.has(card.id)) {
-      const unblocked = card.blockedBy.length > 0;
+      const unblocked = blockersOf(card, byId).length > 0;
       const reason =
         dueReason(card) ?? (unblocked ? { kind: "unblocked" as const } : { kind: "none" as const });
       if (card.executor === "human") {
@@ -358,16 +396,79 @@ export function stepProgress(steps: ReadonlyArray<BoardTaskStep>): {
   };
 }
 
+/** The tasks open in a requirement's list, as the user left them. */
+export interface OpenTasks {
+  readonly ids: ReadonlyArray<string>;
+  /** The user opened or closed one in the list: from then on only `ids` are open. */
+  readonly toggled: boolean;
+}
+
 /**
- * The task a requirement's list opens with: the one the user last opened (or none, once they
- * closed it), else the first under way.
+ * The tasks a requirement's list shows open: the ones the user opened, and until they open or
+ * close one in the list, every task under way too.
  */
-export function expandedTaskOf(
+export function openTasksOf(
   tasks: ReadonlyArray<Pick<BoardCard, "id" | "column">>,
-  chosen: string | null | undefined,
-): string | null {
-  if (chosen !== undefined) return chosen;
-  return tasks.find((task) => task.column === "doing")?.id ?? null;
+  chosen: OpenTasks | undefined,
+): ReadonlySet<string> {
+  if (chosen?.toggled === true) return new Set(chosen.ids);
+  const doing = tasks.filter((task) => task.column === "doing").map((task) => task.id as string);
+  return new Set([...doing, ...(chosen?.ids ?? [])]);
+}
+
+/** The open tasks after a click on one: it opens or closes, and the others stay as they were. */
+export function toggleOpen(open: Iterable<string>, id: string): Array<string> {
+  const ids = [...open];
+  return ids.includes(id) ? ids.filter((entry) => entry !== id) : [...ids, id];
+}
+
+/**
+ * How a task under way is going, read from its newest thread the way the sidebar reads a thread:
+ * an agent at work since a time (null when unknown), the thread waiting on the user's approval or
+ * answer, or neither.
+ */
+export type TaskRun =
+  | { readonly kind: "working"; readonly since: string | null }
+  | { readonly kind: "waiting" }
+  | { readonly kind: "idle" };
+
+type RunShell = Parameters<typeof resolveThreadStatusPill>[0]["thread"] &
+  Parameters<typeof resolveWorkingStartedAt>[0];
+
+const IDLE_RUN: TaskRun = { kind: "idle" };
+
+export function taskRunOf(
+  task: Pick<BoardCard, "column" | "threadIds">,
+  shellOf: (threadId: BoardCard["threadIds"][number]) => RunShell | null | undefined,
+): TaskRun {
+  // Review counts as under way: its thread may be the one asking the user.
+  if (task.column !== "doing" && task.column !== "review") return IDLE_RUN;
+  const newest = task.threadIds.at(-1);
+  const shell = newest === undefined ? null : (shellOf(newest) ?? null);
+  if (shell === null) return IDLE_RUN;
+  // The status pill puts these ahead of everything else; nothing below them waits on the user.
+  if (
+    shell.hasPendingApprovals ||
+    shell.hasPendingUserInput ||
+    (shell.pendingSubagentRequest ?? null) !== null
+  ) {
+    return { kind: "waiting" };
+  }
+  if (resolveThreadStatusPill({ thread: shell })?.pulse === true) {
+    return { kind: "working", since: resolveWorkingStartedAt(shell) };
+  }
+  return IDLE_RUN;
+}
+
+/** How long something has run, as a clock reads: "3:12", or "1:02:05" past an hour. */
+export function elapsedClock(ms: number): string {
+  const seconds = Number.isFinite(ms) ? Math.max(0, Math.floor(ms / 1000)) : 0;
+  const two = (value: number) => String(value).padStart(2, "0");
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  return hours > 0
+    ? `${hours}:${two(minutes)}:${two(seconds % 60)}`
+    : `${minutes}:${two(seconds % 60)}`;
 }
 
 /** "Decision — reason" per line; a line without a dash is a decision with no reason given. */
@@ -517,10 +618,14 @@ export function applyBrief<T extends Pick<BoardCard, "id">>(
 
 /**
  * Proposed plans, one per requirement: a draft requirement with its tasks, or a card on the
- * board with draft tasks proposed under it. Tasks in plan order.
+ * board with draft tasks or sub-requirements proposed under it. A draft sub-requirement is part of
+ * its requirement's plan, not one of its own. Tasks in plan order, a sub-requirement's included.
  */
 export function draftPlans<
-  T extends Pick<BoardCard, "id" | "parentCardId" | "createdAt" | "draft"> & {
+  T extends Pick<
+    BoardCard,
+    "id" | "parentCardId" | "partOfCardId" | "archivedAt" | "createdAt" | "draft"
+  > & {
     readonly environmentId: string;
   },
 >(
@@ -529,20 +634,23 @@ export function draftPlans<
 ): Array<{ readonly requirement: T; readonly tasks: Array<T>; readonly isNew: boolean }> {
   const same = (a: T, b: T) => a.environmentId === b.environmentId;
   const heads = [
-    ...drafts.filter((card) => card.parentCardId === null),
+    ...drafts.filter((card) => card.parentCardId === null && card.partOfCardId === null),
     ...cards.filter((card) =>
-      drafts.some((task) => same(task, card) && task.parentCardId === card.id),
+      drafts.some(
+        (draft) =>
+          same(draft, card) && (draft.parentCardId === card.id || draft.partOfCardId === card.id),
+      ),
     ),
   ];
   return heads
-    .map((requirement) => ({
-      requirement,
-      isNew: requirement.draft,
-      tasks: drafts
-        .filter((task) => same(task, requirement) && task.parentCardId === requirement.id)
-        .toReversed()
-        .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt)),
-    }))
-    .filter((plan) => plan.tasks.length > 0 || plan.isNew)
+    .flatMap((requirement) => {
+      const own = drafts.filter((draft) => same(draft, requirement));
+      const ids = planIdsOf(own, requirement.id);
+      if (ids.length === 0 && !requirement.draft) return [];
+      const tasks = ids.flatMap(
+        (id) => own.find((draft) => draft.id === id && draft.parentCardId !== null) ?? [],
+      );
+      return [{ requirement, isNew: requirement.draft, tasks }];
+    })
     .toSorted((a, b) => b.requirement.createdAt.localeCompare(a.requirement.createdAt));
 }

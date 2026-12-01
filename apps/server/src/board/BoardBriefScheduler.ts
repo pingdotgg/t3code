@@ -1,4 +1,4 @@
-import { blockerHolds } from "@t3tools/contracts";
+import { blockerHolds, blockersOf } from "@t3tools/contracts";
 import type {
   BoardBriefCandidate,
   BoardCard,
@@ -63,7 +63,7 @@ export function briefCandidates(
   };
   const ready = (card: BoardCard) =>
     card.column === "todo" &&
-    card.blockedBy.every((id) => !blockerHolds(byId.get(id), byId.values()));
+    blockersOf(card, byId).every((id) => !blockerHolds(byId.get(id), byId.values()));
   const groups: Array<Array<BoardBriefCandidate>> = [[], [], [], []];
   const ordered = live.toSorted(
     (a, b) =>

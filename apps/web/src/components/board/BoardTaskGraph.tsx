@@ -1,4 +1,9 @@
-import { type BoardCardId, blockerHolds, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  type BoardCardId,
+  blockerHolds,
+  blockersOf,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { BotIcon, UserRoundIcon, XIcon } from "lucide-react";
 import { useState } from "react";
@@ -7,10 +12,12 @@ import { cn } from "../../lib/utils";
 import type { EnvironmentBoardCard } from "../../state/board";
 import { Button } from "../ui/button";
 import { TaskStateMark } from "./BoardCardItem";
-import { TaskInPlace } from "./BoardCardTasks";
+import { SubRequirementTag, TaskInPlace } from "./BoardCardTasks";
 import { ProgressBar, StepDots } from "./boardMarks";
 import { type GraphEdge, taskGraph } from "./boardTaskGraph.logic";
+import { RequirementProgressBar, RunningFor, TaskRunMark, useTaskRuns } from "./boardTaskRun";
 import {
+  isSubRequirement,
   requirementProgress,
   stepProgress,
   type TaskState,
@@ -20,38 +27,46 @@ import {
 
 /**
  * A requirement's tasks as a flow, top to bottom: what a task waits on sits above it, and tasks
- * side by side can run at the same time. Picking a task opens it beside the graph, or below it
- * when there is no room.
+ * side by side can run at the same time. A sub-requirement is a card of its own among them, opened
+ * with a click. Picking a task opens it beside the graph, or below it when there is no room.
  */
 export function BoardTaskGraph({
   requirement,
   tasks,
   drafts,
   cards,
+  subTasksOf,
   onOpenCard,
   onOpenThread,
 }: {
   readonly requirement: EnvironmentBoardCard;
-  /** Its live tasks, in plan order. */
+  /** Its live tasks and sub-requirements, in plan order. */
   readonly tasks: ReadonlyArray<EnvironmentBoardCard>;
-  /** Tasks of a plan not taken yet, in plan order. */
+  /** Tasks and sub-requirements of a plan not taken yet, in plan order. */
   readonly drafts: ReadonlyArray<EnvironmentBoardCard>;
   /** The rest of the same board, to name the cards outside the requirement a task waits on. */
   readonly cards: ReadonlyArray<EnvironmentBoardCard>;
+  /** A sub-requirement's own tasks, planned ones for a planned sub-requirement. */
+  readonly subTasksOf: (sub: EnvironmentBoardCard) => ReadonlyArray<EnvironmentBoardCard>;
   readonly onOpenCard: (card: EnvironmentBoardCard) => void;
   readonly onOpenThread: (ref: ScopedThreadRef) => void;
 }) {
   const gt = useGT();
+  const runOf = useTaskRuns();
   const [selectedId, setSelectedId] = useState<BoardCardId | null>(null);
   const byId = new Map([...cards, ...drafts].map((card) => [card.id, card]));
   const graph = taskGraph(tasks, drafts, (id) => byId.get(id)?.archivedAt === null);
-  const progress = tasks.length > 0 ? requirementProgress(tasks, byId) : null;
+  const ownTasks = tasks.filter((task) => !isSubRequirement(task));
+  const progress = ownTasks.length > 0 ? requirementProgress(ownTasks, byId) : null;
   const selected = [...tasks, ...drafts].find((task) => task.id === selectedId) ?? null;
   const touches = (edge: GraphEdge) => edge.from === selected?.id || edge.to === selected?.id;
   // The picked task's arrows are drawn last, so the others never cross over them.
   const edges = graph.edges.toSorted((a, b) => Number(touches(a)) - Number(touches(b)));
 
   const stateLabel = (task: EnvironmentBoardCard, state: TaskState) => {
+    const run = runOf(task).kind;
+    if (run === "waiting") return gt("Waiting for your reply");
+    if (run === "working") return gt("AI working");
     if (task.column === "review") return gt("Waiting for review");
     if (state === "done") return gt("Done", { $context: "a task's state" });
     if (state === "doing") return gt("In progress", { $context: "a task's state" });
@@ -67,6 +82,16 @@ export function BoardTaskGraph({
       return <span className="truncate">“{task.summaryHeadline}”</span>;
     }
     const current = stepProgress(task.steps)?.current ?? null;
+    if (runOf(task).kind === "waiting") {
+      return (
+        <>
+          <span className="min-w-0 flex-1 truncate text-warning-foreground">
+            {stateLabel(task, state)}
+          </span>
+          <StepDots steps={task.steps} />
+        </>
+      );
+    }
     if (task.column === "doing") {
       return (
         <>
@@ -80,7 +105,7 @@ export function BoardTaskGraph({
       );
     }
     if (state === "waiting") {
-      const waitingOn = task.blockedBy
+      const waitingOn = blockersOf(task, byId)
         .map((id) => byId.get(id))
         .filter((blocker) => blocker !== undefined)
         .filter((blocker) => blockerHolds(blocker, byId.values()));
@@ -102,7 +127,11 @@ export function BoardTaskGraph({
           <span className="min-w-0 truncate text-sm font-medium">{requirement.title}</span>
           {progress !== null ? (
             <>
-              <ProgressBar progress={progress} className="max-w-32" />
+              <RequirementProgressBar
+                progress={progress}
+                working={ownTasks.some((task) => runOf(task).kind === "working")}
+                className="max-w-32"
+              />
               <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
                 {progress.done}/{progress.total}
               </span>
@@ -189,7 +218,43 @@ export function BoardTaskGraph({
                 );
               }
               const { task } = node;
+              if (node.sub) {
+                const own = subTasksOf(task);
+                const ownProgress = own.length > 0 ? requirementProgress(own, byId) : null;
+                return (
+                  <button
+                    key={task.id}
+                    type="button"
+                    onClick={() => onOpenCard(task)}
+                    style={place}
+                    className={cn(
+                      "absolute flex cursor-pointer flex-col justify-center gap-0.5 rounded-lg border-2 bg-card px-2.5 text-left outline-none hover:border-primary/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                      node.draft ? "border-dashed border-primary/60" : "border-primary",
+                    )}
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
+                      <SubRequirementTag />
+                      <span className="flex-1" />
+                      {node.draft ? <PlannedTag /> : null}
+                    </span>
+                    <span className="truncate text-sm font-medium">{task.title}</span>
+                    <span className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
+                      {ownProgress !== null ? (
+                        <>
+                          <ProgressBar progress={ownProgress} />
+                          <span className="shrink-0 tabular-nums">
+                            {ownProgress.done}/{ownProgress.total}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="truncate">{gt("No tasks yet.")}</span>
+                      )}
+                    </span>
+                  </button>
+                );
+              }
               const state = taskState(task, byId);
+              const run = runOf(task);
               const isSelected = task.id === selected?.id;
               return (
                 <button
@@ -200,7 +265,13 @@ export function BoardTaskGraph({
                   style={place}
                   className={cn(
                     "absolute flex cursor-pointer flex-col justify-center gap-0.5 rounded-lg border bg-card px-2.5 text-left outline-none hover:border-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-                    node.draft ? "border-dashed border-muted-foreground/50" : "border-border",
+                    node.draft
+                      ? "border-dashed border-muted-foreground/50"
+                      : run.kind === "working"
+                        ? "border-info/60 ring-3 ring-info/14"
+                        : run.kind === "waiting"
+                          ? "border-warning"
+                          : "border-border",
                     isSelected &&
                       "border-foreground ring-1 ring-foreground hover:border-foreground",
                   )}
@@ -213,7 +284,10 @@ export function BoardTaskGraph({
                     <span className="flex-1" />
                     {node.draft ? <PlannedTag /> : null}
                     {task.addedByAgent ? <AddedByAiTag /> : null}
-                    <TaskStateMark state={state} />
+                    {run.kind === "working" && run.since !== null ? (
+                      <RunningFor environmentId={task.environmentId} since={run.since} />
+                    ) : null}
+                    <TaskRunMark state={state} run={run.kind} />
                   </span>
                   <span
                     className={cn(
@@ -249,7 +323,7 @@ export function BoardTaskGraph({
             </div>
             <div className="flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
               <ExecutorPill executor={selected.executor} />
-              <TaskStateMark state={taskState(selected, byId)} />
+              <TaskRunMark state={taskState(selected, byId)} run={runOf(selected).kind} />
               <span>{stateLabel(selected, taskState(selected, byId))}</span>
               {selected.draft ? <PlannedTag /> : null}
               {selected.addedByAgent ? <AddedByAiTag /> : null}
@@ -258,6 +332,7 @@ export function BoardTaskGraph({
               // A new pick starts fresh, so an open step editor never saves into another task.
               key={selected.id}
               task={selected}
+              run={runOf(selected).kind}
               onOpenCard={onOpenCard}
               onOpenThread={onOpenThread}
               className="m-0"

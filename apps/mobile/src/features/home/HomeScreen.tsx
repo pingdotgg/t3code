@@ -151,6 +151,8 @@ interface HomeScreenProps {
   readonly onRenameFolder: ReturnType<typeof useThreadListActions>["renameFolder"];
   readonly onDeleteFolder: ReturnType<typeof useThreadListActions>["deleteFolder"];
   readonly onMoveFolder: ReturnType<typeof useThreadListActions>["moveFolder"];
+  readonly onCreateSubfolder: ReturnType<typeof useThreadListActions>["createSubfolder"];
+  readonly onNestFolder: ReturnType<typeof useThreadListActions>["nestFolder"];
   readonly onFolderCollect: ReturnType<typeof useThreadListActions>["setFolderCollect"];
   readonly onApplyFolderRule: ReturnType<typeof useThreadListActions>["applyFolderRule"];
   readonly onParkFolder: ReturnType<typeof useThreadListActions>["parkFolder"];
@@ -519,6 +521,8 @@ export function HomeScreen(props: HomeScreenProps) {
           item={item}
           onToggle={toggleFolder}
           onMove={props.onMoveFolder}
+          onCreateSubfolder={props.onCreateSubfolder}
+          onNest={props.onNestFolder}
           onCollect={props.onFolderCollect}
           onApplyRule={props.onApplyFolderRule}
           onPark={props.onParkFolder}

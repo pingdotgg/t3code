@@ -6,6 +6,7 @@ import { expect, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
   type BoardCard,
+  type BoardMutation,
   BoardCardId,
   ChatImageAttachment,
   CommandId,
@@ -310,6 +311,8 @@ const boardCard = (id: string, fields: Partial<BoardCard> = {}): BoardCard => ({
   originCardId: null,
   addedByAgent: false,
   steps: [],
+  homeThreadId: null,
+  partOfCardId: null,
   ...fields,
 });
 
@@ -558,6 +561,17 @@ it.effect("lets an agent plan, take, and finish its requirement's tasks on the b
         Layer.provide(
           Layer.mock(BoardServiceModule.BoardService)({
             list: listed,
+            // The planning thread becomes the requirement's own thread.
+            mutate: (mutation) =>
+              Effect.sync(() => {
+                if (mutation.type === "card.update" && mutation.homeThreadId !== undefined) {
+                  cards = cards.map((entry) =>
+                    entry.id === mutation.cardId
+                      ? { ...entry, homeThreadId: mutation.homeThreadId ?? null }
+                      : entry,
+                  );
+                }
+              }).pipe(Effect.andThen(() => listed())),
             cardForThread: (thread) =>
               Effect.succeed(cards.find((entry) => entry.threadIds.includes(thread)) ?? null),
             upgradeToRequirement: (cardId) =>
@@ -615,6 +629,114 @@ it.effect("lets an agent plan, take, and finish its requirement's tasks on the b
                 calls.push({ setSteps: cardId, steps });
                 return steps;
               }),
+          }),
+        ),
+      ),
+    ),
+  );
+});
+
+it.effect("lets an agent find, change, delete and restore board cards", () => {
+  let cards: Array<BoardCard> = [
+    boardCard("card:req", { column: "doing" }),
+    boardCard("card:design", { parentCardId: BoardCardId.make("card:req"), threadIds: [threadId] }),
+    boardCard("card:build", { parentCardId: BoardCardId.make("card:req") }),
+    boardCard("card:other"),
+  ];
+  const mutations: Array<BoardMutation> = [];
+  const listed = () =>
+    Effect.succeed({
+      cards,
+      autoFlow: true,
+      docsDir: null,
+      briefEnabled: false,
+      briefTime: null,
+      modules: [],
+    });
+  const archived = "2026-12-01T00:00:00.000Z";
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const call = (name: string, args: Record<string, unknown>) =>
+      server
+        .callTool({ name, arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+
+    const found = yield* call("board_find_cards", { query: "BUILD" });
+    expect(
+      (found.structuredContent as { cards: Array<{ cardId: string }> }).cards.map(
+        (card) => card.cardId,
+      ),
+    ).toEqual(["card:build"]);
+
+    // Without a card id, the thread's own card; waits are added and removed, the rest kept.
+    yield* call("board_update_card", { title: "Design v2", addWaitsOn: ["card:other"] });
+    yield* call("board_update_card", { cardId: "card:build", removeWaitsOn: ["card:none"] });
+
+    // Deleting archives the requirement with its tasks, and restoring brings them back.
+    const deleted = yield* call("board_card_action", { cardId: "card:req", action: "delete" });
+    expect(deleted.structuredContent).toMatchObject({ archived: true, alongWith: 2 });
+    const refused = yield* call("board_delete_permanently", { cardId: "card:other" });
+    expect(refused.isError).toBe(true);
+    const restored = yield* call("board_card_action", { cardId: "card:req", action: "restore" });
+    expect(restored.structuredContent).toMatchObject({ archived: false, alongWith: 2 });
+    yield* call("board_card_action", { cardId: "card:other", action: "delete" });
+    const gone = yield* call("board_delete_permanently", { cardId: "card:other" });
+    expect(gone.structuredContent).toEqual({ cardId: "card:other", deleted: 1 });
+
+    expect(mutations).toEqual([
+      { type: "card.update", cardId: "card:design", title: "Design v2" },
+      { type: "card.setDeps", cardId: "card:design", blockedBy: ["card:other"] },
+      { type: "card.archive", cardId: "card:req" },
+      { type: "card.restore", cardId: "card:req" },
+      { type: "card.archive", cardId: "card:other" },
+      { type: "card.delete", cardId: "card:other" },
+    ]);
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerThreadToolkit.pipe(
+        Layer.provide(boardCompletionServices),
+        Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+        Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
+        Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+        Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+        Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
+        Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
+        Layer.provide(Layer.mock(ThreadSideTaskService.ThreadSideTaskService)({})),
+        Layer.provide(Layer.mock(ThreadFolderService.ThreadFolderService)({})),
+        Layer.provide(
+          Layer.mock(BoardServiceModule.BoardService)({
+            list: listed,
+            cardForThread: (thread) =>
+              Effect.succeed(cards.find((entry) => entry.threadIds.includes(thread)) ?? null),
+            mutate: (mutation) =>
+              Effect.sync(() => {
+                mutations.push(mutation);
+                const family = (id: string) => (card: BoardCard) =>
+                  card.id === id || card.parentCardId === id;
+                if (mutation.type === "card.archive") {
+                  cards = cards.map((card) =>
+                    family(mutation.cardId)(card) ? { ...card, archivedAt: archived } : card,
+                  );
+                } else if (mutation.type === "card.restore") {
+                  cards = cards.map((card) =>
+                    family(mutation.cardId)(card) ? { ...card, archivedAt: null } : card,
+                  );
+                } else if (mutation.type === "card.delete") {
+                  cards = cards.filter((card) => !family(mutation.cardId)(card));
+                } else if (mutation.type === "card.setDeps") {
+                  cards = cards.map((card) =>
+                    card.id === mutation.cardId
+                      ? { ...card, blockedBy: [...mutation.blockedBy] }
+                      : card,
+                  );
+                }
+              }).pipe(Effect.andThen(() => listed())),
           }),
         ),
       ),

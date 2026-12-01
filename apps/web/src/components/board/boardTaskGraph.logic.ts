@@ -1,6 +1,9 @@
 import type { BoardCard, BoardCardId } from "@t3tools/contracts";
 
-type GraphTask = Pick<BoardCard, "id" | "blockedBy">;
+/** A row of the requirement's plan; one part of the requirement is a sub-requirement. */
+type GraphTask = Pick<BoardCard, "id" | "blockedBy"> & {
+  readonly partOfCardId?: BoardCardId | null;
+};
 
 /** Sizes in pixels. A task card holds a kicker, a title and one line; another card only a title. */
 const TASK_NODE = { width: 208, height: 76 } as const;
@@ -16,7 +19,9 @@ export type GraphNode<T> =
       readonly kind: "task";
       readonly task: T;
       readonly draft: boolean;
-      /** Its place in the plan, counting from 1. */
+      /** A sub-requirement: worked in a thread of its own, opened rather than picked. */
+      readonly sub: boolean;
+      /** A task's place among the plan's tasks, counting from 1; 0 for a sub-requirement. */
       readonly number: number;
       readonly layer: number;
       readonly x: number;
@@ -56,10 +61,9 @@ export interface TaskGraph<T> {
 }
 
 /**
- * A requirement's tasks as rows: a task sits one row below the lowest task it waits on, so tasks
- * side by side can run at the same time. Cards outside the requirement that a task waits on sit in
- * a row above the first. A blocker that is neither, deleted or archived, holds nothing back and is
- * left out, as `known` says. A loop of waits would never end, so the wait that closes it is dropped.
+ * A requirement's tasks, and sub-requirements, as rows: each one row below the lowest it waits on.
+ * Cards outside the requirement it waits on sit in a row above; a gone one (`known`) is left out.
+ * The wait closing a loop is dropped.
  */
 export function taskGraph<T extends GraphTask>(
   tasks: ReadonlyArray<T>,
@@ -119,13 +123,17 @@ export function taskGraph<T extends GraphTask>(
     y: rowTop(0) + (TASK_NODE.height - EXTERNAL_NODE.height),
     ...EXTERNAL_NODE,
   }));
-  const numbers = new Map(all.map((task, index) => [task.id, index + 1]));
+  const isSub = (task: T) => (task.partOfCardId ?? null) !== null;
+  const numbers = new Map(
+    all.filter((task) => !isSub(task)).map((task, index) => [task.id, index + 1]),
+  );
   rows.forEach((row, layer) => {
     row.forEach((task, index) => {
       nodes.push({
         kind: "task",
         task,
         draft: draftIds.has(task.id),
+        sub: isSub(task),
         number: numbers.get(task.id) ?? 0,
         layer,
         x: left(row.length, index),

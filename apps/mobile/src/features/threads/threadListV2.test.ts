@@ -1824,6 +1824,7 @@ describe("Working section beta", () => {
           ruleSetAt: null,
           workspaceRoot: null,
           pinnedAt: null,
+          parentFolderId: null,
           createdAt: NOW,
           updatedAt: NOW,
         },
@@ -1921,6 +1922,7 @@ describe("thread folders", () => {
       ruleSetAt: null,
       workspaceRoot: null,
       pinnedAt: null,
+      parentFolderId: null,
       createdAt: NOW,
       updatedAt: NOW,
     };
@@ -2087,6 +2089,7 @@ describe("thread folders", () => {
       ruleSetAt: null,
       workspaceRoot: null,
       pinnedAt: null,
+      parentFolderId: null,
       createdAt: NOW,
       updatedAt: NOW,
     };
@@ -2123,6 +2126,143 @@ describe("thread folders", () => {
     expect(expired.folderHeaders[0]?.snoozedCount).toBe(1);
     expect(woken.snoozedCount).toBe(0);
     expect(ids(woken)[0]).toBe("v2-folder-header");
+  });
+
+  it("shows subfolders under their parent, each folding on its own", () => {
+    const own = makeThread({ id: ThreadId.make("own"), title: "Own" });
+    const inApi = makeThread({ id: ThreadId.make("in-api"), title: "In api" });
+    const inClient = makeThread({
+      id: ThreadId.make("in-client"),
+      title: "In client",
+      snoozedUntil: "2026-06-03T00:00:00.000Z",
+    });
+    const base = {
+      environmentId,
+      icon: null,
+      rule: null,
+      autoFile: false,
+      ruleSetAt: null,
+      workspaceRoot: null,
+      pinnedAt: null,
+      parentFolderId: null as ThreadFolderId | null,
+      createdAt: NOW,
+      updatedAt: NOW,
+    };
+    const pay = { ...base, id: ThreadFolderId.make("pay"), name: "Pay", threadIds: [own.id] };
+    const sub = (id: string, name: string, threadIds: ThreadId[]) => ({
+      ...base,
+      id: ThreadFolderId.make(id),
+      name,
+      threadIds,
+      parentFolderId: pay.id,
+    });
+    const ops = { ...base, id: ThreadFolderId.make("ops"), name: "Ops", threadIds: [] };
+    const input = {
+      threads: [own, inApi, inClient],
+      folders: [sub("api", "Api", [inApi.id]), ops, pay, sub("client", "Client", [inClient.id])],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      snoozedShelfExpanded: true,
+    };
+    const ids = (layout: ReturnType<typeof buildThreadListV2Items>) =>
+      buildThreadListV2ListItems({ ...layout, pendingTasks: [] }).map((item) =>
+        item.type === "v2-thread"
+          ? item.item.thread.id
+          : item.type === "v2-folder-header"
+            ? `folder:${item.folder.id}`
+            : item.type,
+      );
+    const layout = buildThreadListV2Items(input);
+    expect(ids(layout)).toEqual([
+      "folder:ops",
+      "folder:pay",
+      own.id,
+      "folder:api",
+      inApi.id,
+      "folder:client",
+      "v2-folder-parked",
+    ]);
+    // A parent's header counts its subfolders' threads.
+    expect(
+      layout.folderHeaders.map((header) => [header.folder.id, header.depth, header.count]),
+    ).toEqual([
+      ["ops", 0, 0],
+      ["pay", 0, 3],
+      ["api", 1, 1],
+      ["client", 1, 1],
+    ]);
+    expect(layout.folderHeaders[1]).toMatchObject({ snoozedCount: 1, snoozableCount: 2 });
+    // Move up/down stays among siblings.
+    expect(layout.folderHeaders[1]!.sectionFolders.map((folder) => folder.id)).toEqual([
+      "ops",
+      "pay",
+    ]);
+    expect(layout.folderHeaders[2]!.sectionFolders.map((folder) => folder.id)).toEqual([
+      "api",
+      "client",
+    ]);
+    // "Move to…" lists full paths and disables places that would make a third level.
+    expect(
+      layout.folderHeaders[0]!.destinations.map((entry) => [
+        entry.path,
+        entry.current,
+        entry.disabled,
+      ]),
+    ).toEqual([
+      ["Ops", false, true],
+      ["Pay", false, false],
+      ["Pay / Api", false, true],
+      ["Pay / Client", false, true],
+    ]);
+
+    // A closed parent hides its subfolders and counts them; a subfolder folds on its own.
+    const closed = buildThreadListV2Items({
+      ...input,
+      collapsedFolderKeys: new Set([environmentId + ":pay"]),
+    });
+    expect(ids(closed)).toEqual(["folder:ops", "folder:pay"]);
+    expect(closed.folderHeaders[1]).toMatchObject({ expanded: false, hiddenCount: 3 });
+    expect(
+      ids(
+        buildThreadListV2Items({
+          ...input,
+          collapsedFolderKeys: new Set([environmentId + ":pay"]),
+          selectedThreadKey: environmentId + ":" + inApi.id,
+        }),
+      ),
+    ).toEqual(["folder:ops", "folder:pay", inApi.id]);
+    expect(
+      ids(
+        buildThreadListV2Items({
+          ...input,
+          collapsedFolderKeys: new Set([environmentId + ":api"]),
+        }),
+      ),
+    ).toEqual([
+      "folder:ops",
+      "folder:pay",
+      own.id,
+      "folder:api",
+      "folder:client",
+      "v2-folder-parked",
+    ]);
+
+    // The parent takes a shelf only with every thread in it, subfolders included.
+    const allSnoozed = buildThreadListV2Items({
+      ...input,
+      threads: [own, inApi, inClient].map((thread) => ({
+        ...thread,
+        snoozedUntil: "2026-06-03T00:00:00.000Z",
+      })),
+    });
+    expect(allSnoozed.folderHeaders.map((header) => header.placement)).toEqual([
+      "open",
+      "snoozed",
+      "snoozed",
+      "snoozed",
+    ]);
+    expect(allSnoozed.snoozedCount).toBe(3);
   });
 });
 

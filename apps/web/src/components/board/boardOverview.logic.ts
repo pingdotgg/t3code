@@ -1,4 +1,9 @@
-import { type BoardCard, type BoardCardSummary, blockerHolds } from "@t3tools/contracts";
+import {
+  type BoardCard,
+  type BoardCardSummary,
+  blockerHolds,
+  blockersOf,
+} from "@t3tools/contracts";
 
 import { dayKey } from "./board.logic";
 
@@ -14,7 +19,8 @@ const keyOf = (card: { readonly environmentId: string; readonly id: string }) =>
 /**
  * The unfinished cards that would free the most waiting work: a waiting task counts toward a
  * blocker only when that blocker is the last one still holding it back, by the board's own rule
- * (`blockerHolds`). Most first; ties keep the board's order.
+ * (`blockerHolds`), counting what its requirement waits on too. Most first; ties keep the board's
+ * order.
  */
 export function unlockLeaders<T extends EnvironmentCard>(
   cards: ReadonlyArray<T>,
@@ -39,8 +45,9 @@ export function unlockLeaders<T extends EnvironmentCard>(
     // Started work is unlocked already.
     if (card.column !== "todo") continue;
     const board = boards.get(card.environmentId) ?? [];
-    const holding = card.blockedBy
-      .map((id) => byKey.get(keyOf({ environmentId: card.environmentId, id })))
+    const find = (id: string) => byKey.get(keyOf({ environmentId: card.environmentId, id }));
+    const holding = blockersOf(card, { get: find })
+      .map(find)
       .filter((blocker) => blocker !== undefined && blockerHolds(blocker, board));
     const [last] = holding;
     if (holding.length !== 1 || last === undefined) continue;

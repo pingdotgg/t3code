@@ -738,6 +738,7 @@ describe("folder actions", () => {
       ruleSetAt: null,
       workspaceRoot: null,
       pinnedAt: null,
+      parentFolderId: null,
       createdAt: loaded.createdAt,
       updatedAt: loaded.updatedAt,
       threadIds: [loaded.id, old.id, active.id, ThreadId.make("archived")],
@@ -772,6 +773,7 @@ describe("folder actions", () => {
       ruleSetAt: null,
       workspaceRoot: null,
       pinnedAt: null,
+      parentFolderId: null,
       createdAt: "2026-09-02T00:00:00.000Z",
       updatedAt: "2026-09-02T00:00:00.000Z",
     };

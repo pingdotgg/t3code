@@ -6,6 +6,7 @@ import {
   type EnvironmentId,
   type ThreadFolder,
   type ThreadFolderMutation,
+  threadFolderPath,
   type ThreadFolderRule,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -24,11 +25,124 @@ export function scopedThreadFolderKey(folder: {
 export interface ThreadFolderBlock<T> {
   readonly folder: EnvironmentThreadFolder;
   readonly key: string;
+  /** The threads filed in this folder itself. */
   readonly threads: ReadonlyArray<T>;
+  /** Subfolders in sibling order; a subfolder has none. */
+  readonly children: ReadonlyArray<ThreadFolderBlock<T>>;
+}
+
+/** Every thread a block holds, its subfolders' threads included. */
+export function threadFolderBlockThreads<T>(block: ThreadFolderBlock<T>): ReadonlyArray<T> {
+  return block.children.length === 0
+    ? block.threads
+    : [...block.threads, ...block.children.flatMap((child) => child.threads)];
 }
 
 /**
- * Splits `threads` into folder blocks, pinned folders first then folder order, and the threads
+ * Folders in screen order: each top-level folder with its subfolders. Pinned folders lead
+ * among their siblings only, so a subfolder always stays under its parent. A folder whose
+ * parent is missing, or is itself a subfolder, shows at the top level.
+ */
+export function threadFolderTree<F extends EnvironmentThreadFolder>(
+  folders: ReadonlyArray<F>,
+): ReadonlyArray<{ readonly folder: F; readonly children: ReadonlyArray<F> }> {
+  const byKey = new Map(folders.map((folder) => [scopedThreadFolderKey(folder), folder]));
+  const children = new Map<string, Array<F>>();
+  const top: Array<F> = [];
+  for (const folder of folders) {
+    const parent =
+      folder.parentFolderId == null
+        ? undefined
+        : byKey.get(scopedThreadFolderKey({ ...folder, id: folder.parentFolderId }));
+    if (parent === undefined || parent === folder || parent.parentFolderId != null) {
+      top.push(folder);
+      continue;
+    }
+    const key = scopedThreadFolderKey(parent);
+    children.set(key, [...(children.get(key) ?? []), folder]);
+  }
+  // Pinned folders lead; both groups keep folder order, so reordering works inside each.
+  const pinnedFirst = (list: ReadonlyArray<F>) => [
+    ...list.filter((folder) => folder.pinnedAt != null),
+    ...list.filter((folder) => folder.pinnedAt == null),
+  ];
+  return pinnedFirst(top).map((folder) => ({
+    folder,
+    children: pinnedFirst(children.get(scopedThreadFolderKey(folder)) ?? []),
+  }));
+}
+
+/** Whether `folder` can go inside `parent`, keeping folders two levels deep at most. */
+export function canNestThreadFolder(
+  folders: ReadonlyArray<EnvironmentThreadFolder>,
+  folder: EnvironmentThreadFolder,
+  parent: EnvironmentThreadFolder,
+): boolean {
+  return (
+    parent.environmentId === folder.environmentId &&
+    parent.id !== folder.id &&
+    parent.parentFolderId == null &&
+    !folders.some(
+      (candidate) =>
+        candidate.environmentId === folder.environmentId && candidate.parentFolderId === folder.id,
+    )
+  );
+}
+
+/** A folder with its subfolders' threads added, for actions that cover the whole folder. */
+export function withSubfolderThreads(
+  folders: ReadonlyArray<EnvironmentThreadFolder>,
+  folder: EnvironmentThreadFolder,
+): EnvironmentThreadFolder {
+  const children = folders.filter(
+    (candidate) =>
+      candidate.environmentId === folder.environmentId && candidate.parentFolderId === folder.id,
+  );
+  return children.length === 0
+    ? folder
+    : {
+        ...folder,
+        threadIds: [...folder.threadIds, ...children.flatMap((child) => child.threadIds)],
+      };
+}
+
+export interface ThreadFolderDestination {
+  readonly folder: EnvironmentThreadFolder;
+  /** "Parent / Child" for a subfolder. */
+  readonly path: string;
+  /** Holds the thread, or is the folder's parent. */
+  readonly current: boolean;
+  readonly disabled: boolean;
+}
+
+/**
+ * The folders of the subject's environment, in screen order, as places to move it. A thread can
+ * go in any folder; a folder only in another top-level folder, and not while it has subfolders.
+ */
+export function threadFolderDestinations(
+  folders: ReadonlyArray<EnvironmentThreadFolder>,
+  subject:
+    | { readonly thread: { readonly environmentId: EnvironmentId; readonly id: ThreadId } }
+    | { readonly folder: EnvironmentThreadFolder },
+): ReadonlyArray<ThreadFolderDestination> {
+  const environmentId =
+    "thread" in subject ? subject.thread.environmentId : subject.folder.environmentId;
+  const scoped = folders.filter((folder) => folder.environmentId === environmentId);
+  return threadFolderTree(scoped)
+    .flatMap(({ folder, children }) => [folder, ...children])
+    .map((folder) => ({
+      folder,
+      path: threadFolderPath(scoped, folder),
+      current:
+        "thread" in subject
+          ? folder.threadIds.includes(subject.thread.id)
+          : folder.id === subject.folder.parentFolderId,
+      disabled: "folder" in subject && !canNestThreadFolder(scoped, subject.folder, folder),
+    }));
+}
+
+/**
+ * Splits `threads` into folder blocks, in screen order (see `threadFolderTree`), and the threads
  * no folder holds.
  * A folder keeps its place, so empty folders still render. Thread order inside a block is
  * the order of `threads`, so callers sort once.
@@ -58,16 +172,20 @@ export function layoutThreadFolders<
     list.push(thread);
     threadsByFolderKey.set(folderKey, list);
   }
-  // Pinned folders lead; both groups keep folder order, so reordering works inside each.
-  const ordered = [
-    ...input.folders.filter((folder) => folder.pinnedAt != null),
-    ...input.folders.filter((folder) => folder.pinnedAt == null),
-  ];
+  const block = (
+    folder: EnvironmentThreadFolder,
+    children: ReadonlyArray<ThreadFolderBlock<T>>,
+  ): ThreadFolderBlock<T> => {
+    const key = scopedThreadFolderKey(folder);
+    return { folder, key, threads: threadsByFolderKey.get(key) ?? [], children };
+  };
   return {
-    blocks: ordered.map((folder) => {
-      const key = scopedThreadFolderKey(folder);
-      return { folder, key, threads: threadsByFolderKey.get(key) ?? [] };
-    }),
+    blocks: threadFolderTree(input.folders).map(({ folder, children }) =>
+      block(
+        folder,
+        children.map((child) => block(child, [])),
+      ),
+    ),
     unfiled,
   };
 }
@@ -87,6 +205,19 @@ export function resolveThreadFolderPlacement(
   const first = sections[0];
   if (first === undefined || sections.some((section) => section !== first)) return "open";
   return first === "snoozed" || first === "settled" ? first : "open";
+}
+
+/**
+ * Where a top-level block shows, judged by every thread in it, subfolders included, so a
+ * subfolder never lands on a shelf apart from its parent.
+ */
+export function resolveThreadFolderBlockPlacement<T>(
+  block: ThreadFolderBlock<T>,
+  sectionOf: (thread: T) => "pinned" | "active" | "snoozed" | "settled",
+): ThreadFolderPlacement {
+  return resolveThreadFolderPlacement(threadFolderBlockThreads(block).map(sectionOf), {
+    folderPinned: block.folder.pinnedAt != null,
+  });
 }
 
 /** The folder that holds a thread, if any. */

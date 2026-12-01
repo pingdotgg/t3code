@@ -273,7 +273,7 @@ const ScheduledTaskRunTool = Tool.make("run_scheduled_task_now", {
 
 const ThreadFolderTool = Tool.make("t3_thread_folder", {
   description:
-    'Sidebar folders that group T3 Code threads (not filesystem directories); "a folder of my X threads" means one, so find the threads with t3_thread_search or t3_thread_list. Actions: list, create (name), update/delete (folderId), reorder (folderId before beforeFolderId; null=end), move (threadIds default this thread, folderId null=out), apply_rule (folderId: add related unsettled threads now). create/update: icon (Lucide name + color; create picks one from the name), rule, autoFile (true to auto-file new threads); null clears icon/rule. Rules: group by branch = one folder per branch, branches:[branch]; {smart:true} files by folder name meaning; worktree X = {worktrees:[X]}; smart, branches, and worktrees combine as any-of.',
+    'Sidebar folders that group T3 Code threads (not filesystem directories); "a folder of my X threads" means one, so find the threads with t3_thread_search or t3_thread_list. Folders nest two levels at most: a top-level folder can hold subfolders. Actions: list, create (name; parentFolderId makes a subfolder of a top-level folder), update/delete (folderId; delete moves its subfolders to the top level, threads are kept), reorder (folderId before sibling beforeFolderId; null=end), nest (folderId into top-level parentFolderId; null=top level), move (threadIds default this thread, folderId null=out), apply_rule (folderId: add related unsettled threads now). folderPath / parentFolderPath ("Parent / Child", as list shows names) can stand in for folderId / parentFolderId. create/update: icon (Lucide name + color; create picks one from the name), rule, autoFile (true to auto-file new threads); null clears icon/rule. Rules: group by branch = one folder per branch, branches:[branch]; {smart:true} files by folder name meaning; worktree X = {worktrees:[X]}; smart, branches, and worktrees combine as any-of; a matching subfolder wins over its parent.',
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     action: Schema.Literals([
@@ -283,9 +283,13 @@ const ThreadFolderTool = Tool.make("t3_thread_folder", {
       "delete",
       "move",
       "reorder",
+      "nest",
       "apply_rule",
     ]),
     folderId: Schema.optional(Schema.NullOr(ThreadFolderId)),
+    folderPath: Schema.optional(Schema.String),
+    parentFolderId: Schema.optional(Schema.NullOr(ThreadFolderId)),
+    parentFolderPath: Schema.optional(Schema.String),
     beforeFolderId: Schema.optional(Schema.NullOr(ThreadFolderId)),
     rule: Schema.optional(Schema.NullOr(ThreadFolderRule)),
     autoFile: Schema.optional(Schema.Boolean),
@@ -377,7 +381,7 @@ const BoardReadyTask = Schema.Struct({
 
 const BoardProposePlanTool = Tool.make("board_propose_plan", {
   description:
-    "Split work into a requirement and its tasks on the user's board, when the user asks you to plan or break down work (\"拆一下\", \"split this into steps\"). The requirement is this thread's card (its requirement if the card is a task), or `requirementId`; a thread on no card gets a new card titled `title`, attached to this thread. Keep tasks few and coarse: a task is a piece of work one thread or the user does and is checked on its own. Its `steps` are its stages, in order: usually 3 to 8, each a stage that can be checked once done, with a short `doneWhen` (merge small actions into one stage; never write one step per arrow of \'A → B → C\'; at most 12). Keep steps out of `details`, which holds only what to know besides them (constraints, approvals). Examples of a stage and its `doneWhen`: ('Open the PR' / 'PR is open', 'Wait for CI' / 'CI is green'). A user approval is a task of its own (`executor: \"human\"`) only when another task must wait for it; otherwise it is a step. `acceptance` is one sentence: the result the whole task must reach. Tasks may run in parallel unless `waitsOn` names tasks that must finish first, by their `ref` in this call or by card id. Usual shapes: building software goes design, then the user confirms it, then implementation (often in parallel), then the user's acceptance; research goes question, then gathering sources, then a conclusion; learning goes outline, then chapters in order, then a review. Tasks for a requirement already under way apply at once. A plan for new work, or for splitting a card that has no tasks yet, is a draft the user confirms on the board, which opens beside this thread (`draft: true`); tell the user it waits for them there. A new draft replaces the requirement's earlier one. To change a plan after the user's feedback, send the whole new plan with `revise: true`: it replaces the draft, and is refused if the user already confirmed or turned it down; then ask the user before changing tasks on the board.",
+    "Split work into a requirement and its tasks on the user's board, when the user asks you to plan or break down work (\"拆一下\", \"split this into steps\"). The requirement is this thread's card (its requirement if the card is a task), or `requirementId`; a thread on no card gets a new card titled `title`, attached to this thread. Keep tasks few and coarse: a task is a piece of work one thread or the user does and is checked on its own. Its `steps` are its stages, in order: usually 3 to 8, each a stage that can be checked once done, with a short `doneWhen` (merge small actions into one stage; never write one step per arrow of \'A → B → C\'; at most 12). Keep steps out of `details`, which holds only what to know besides them (constraints, approvals). Examples of a stage and its `doneWhen`: ('Open the PR' / 'PR is open', 'Wait for CI' / 'CI is green'). A user approval is a task of its own (`executor: \"human\"`) only when another task must wait for it; otherwise it is a step. `acceptance` is one sentence: the result the whole task must reach. A requirement's agent tasks are done one after another in its own thread, in plan order, each starting once what its `waitsOn` names (a `ref` in this call or a card id) is done. A piece that is a deliverable of its own, checked on its own, and needs several tasks of its own (not merely many steps) can be a sub-requirement: an item with `subRequirement: true` and no steps, whose tasks are the items with `partOf` set to its ref. It runs in a thread of its own, alongside; its `waitsOn` names tasks of this requirement it starts after, the tasks of this requirement that need its result name its ref in `waitsOn`, and its own tasks wait only on each other. Everything else is an ordinary task. Usual shapes: building software goes design, then the user confirms it, then implementation (often in parallel), then the user's acceptance; research goes question, then gathering sources, then a conclusion; learning goes outline, then chapters in order, then a review. Tasks for a requirement already under way apply at once. A plan for new work, or for splitting a card that has no tasks yet, is a draft the user confirms on the board, which opens beside this thread (`draft: true`); tell the user it waits for them there. A new draft replaces the requirement's earlier one. To change a plan after the user's feedback, send the whole new plan with `revise: true`: it replaces the draft, and is refused if the user already confirmed or turned it down; then ask the user before changing tasks on the board.",
   parameters: Schema.Struct({
     requirementId: Schema.optional(BoardCardId),
     /** Title for a new requirement card, used only when this thread has no card. */
@@ -389,6 +393,10 @@ const BoardProposePlanTool = Tool.make("board_propose_plan", {
         ref: BoardTaskRef,
         ...BoardTaskFields,
         waitsOn: Schema.optional(Schema.Array(Schema.String).check(Schema.isMaxLength(20))),
+        /** This item is a sub-requirement: a card of its own, with the items naming it in `partOf`. */
+        subRequirement: Schema.optional(Schema.Boolean),
+        /** The ref of the sub-requirement in this plan this task belongs to. */
+        partOf: Schema.optional(BoardTaskRef),
         steps: Schema.optional(
           Schema.Array(
             Schema.Struct({
@@ -464,7 +472,7 @@ const BoardSetStepsTool = Tool.make("board_set_steps", {
 
 const BoardCompleteTaskTool = Tool.make("board_complete_task", {
   description:
-    "Finish the board task this thread is on and leave its summary, so the user can later see what was done and why. Call it once the task's work is done, not for progress along the way. Without `cardId`, finishes this thread's card. `decisions` are the choices you made, each with its reason. List the files you produced in `outputs`, marking documents `doc: true`. The board records the branch, commits and time itself. When later tasks start in worktrees of their own, they only see what is committed: the call is refused while this checkout has uncommitted changes, so commit this task's work first. Returns the tasks of the requirement that can start now.",
+    "Finish the board task this thread is on and leave its summary, so the user can later see what was done and why. Call it once the task's work is done, not for progress along the way. Without `cardId`, finishes this thread's card. `decisions` are the choices you made, each with its reason. List the files you produced in `outputs`, marking documents `doc: true`. The board records the branch, commits and time itself. When later tasks start in worktrees of their own, they only see what is committed: the call is refused while this checkout has uncommitted changes, so commit this task's work first. Returns the tasks of the requirement that can start now. With `autoAdvance`, the board sends the next agent task to the requirement's own thread by itself: end your turn instead of starting it.",
   parameters: Schema.Struct({
     cardId: Schema.optional(BoardCardId),
     ...BoardSummaryFields,
@@ -508,6 +516,105 @@ const SubmitOutputTool = Tool.make("t3_submit_output", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const BoardCardBrief = Schema.Struct({
+  cardId: BoardCardId,
+  title: Schema.String,
+  column: BoardColumn,
+  /** The requirement a task belongs to; null for a top-level card. */
+  requirementId: Schema.NullOr(BoardCardId),
+  /** The requirement a sub-requirement is part of. */
+  partOfCardId: Schema.NullOr(BoardCardId),
+  executor: BoardExecutor,
+  archived: Schema.Boolean,
+  draft: Schema.Boolean,
+  /** Its live tasks, for a requirement. */
+  tasks: Schema.Number,
+  waitsOn: Schema.Array(BoardCardId),
+});
+
+const BoardFindCardsTool = Tool.make("board_find_cards", {
+  description:
+    "Look up cards on the user's board, to find the one the user means before changing it. `query` matches titles, ignoring case; `requirementId` lists that requirement's tasks and sub-requirements; archived cards only with `archived: true`. Newest first.",
+  parameters: Schema.Struct({
+    query: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+    requirementId: Schema.optional(BoardCardId),
+    archived: Schema.optional(Schema.Boolean),
+    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+  }),
+  success: Schema.Struct({ cards: Schema.Array(BoardCardBrief) }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [...commandTool.dependencies, BoardService.BoardService],
+})
+  .annotate(Tool.Title, "Find board cards")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
+const BoardUpdateCardTool = Tool.make("board_update_card", {
+  description:
+    "Change a card on the board when the user asks: its title, details, acceptance, due or start date, who does it, or what it waits on. Without `cardId`, this thread's card. Fields left out stay; `null` clears a date. `addWaitsOn` / `removeWaitsOn` change what it waits on and keep the rest; a circle, or a task waiting outside its requirement other than on a top-level card, is refused. Never lower a task's acceptance to make your own work pass.",
+  parameters: Schema.Struct({
+    cardId: Schema.optional(BoardCardId),
+    title: Schema.optional(BoardCardTitle),
+    details: Schema.optional(BoardCardDetails),
+    acceptance: Schema.optional(BoardCardAcceptance),
+    dueDate: Schema.optional(Schema.NullOr(BoardDueDate)),
+    startDate: Schema.optional(Schema.NullOr(BoardDueDate)),
+    executor: Schema.optional(BoardExecutor),
+    addWaitsOn: Schema.optional(Schema.Array(BoardCardId).check(Schema.isMaxLength(20))),
+    removeWaitsOn: Schema.optional(Schema.Array(BoardCardId).check(Schema.isMaxLength(20))),
+  }),
+  success: Schema.Struct({
+    cardId: BoardCardId,
+    title: Schema.String,
+    waitsOn: Schema.Array(BoardCardId),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [...commandTool.dependencies, BoardService.BoardService],
+})
+  .annotate(Tool.Title, "Change a board card")
+  .annotate(Tool.Destructive, false);
+
+const BoardCardActionTool = Tool.make("board_card_action", {
+  description:
+    "Move, send back, delete or restore a card when the user asks. `move` puts it in `column` (todo, doing or review); finishing a task goes through board_complete_task or the user. `send_back` returns it to doing and sends `note` to its newest thread. `delete` archives it: a requirement takes its tasks along, its threads keep running, and the user can restore it from the board's archive, so it needs no confirmation; a task in a plan still waiting for the user is removed outright. `restore` brings back an archived card and what was archived with it. Without `cardId`, this thread's card. Only act on the card the user meant: with several of the same name, ask which.",
+  parameters: Schema.Struct({
+    cardId: Schema.optional(BoardCardId),
+    action: Schema.Literals(["move", "send_back", "delete", "restore"]),
+    column: Schema.optional(Schema.Literals(["todo", "doing", "review"])),
+    note: Schema.optional(Schema.String.check(Schema.isMaxLength(10_000))),
+  }),
+  success: Schema.Struct({
+    cardId: BoardCardId,
+    column: Schema.NullOr(BoardColumn),
+    archived: Schema.Boolean,
+    /** Gone for good: a planned task removed before the user confirmed it. */
+    removed: Schema.Boolean,
+    /** Its tasks that were archived or restored with it. */
+    alongWith: Schema.Number,
+    /** Whether the note reached the card's thread. */
+    noteSent: Schema.optional(Schema.Boolean),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [...commandTool.dependencies, BoardService.BoardService],
+})
+  .annotate(Tool.Title, "Move, delete or restore a board card")
+  .annotate(Tool.Destructive, false);
+
+const BoardDeletePermanentlyTool = Tool.make("board_delete_permanently", {
+  description:
+    'Delete an archived card for good, with its tasks, their summaries and links; its threads stay. Only when the user says to delete it permanently; a plain "delete" is board_card_action\'s `delete`. It cannot be undone.',
+  parameters: Schema.Struct({ cardId: BoardCardId }),
+  success: Schema.Struct({ cardId: BoardCardId, deleted: Schema.Number }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [...commandTool.dependencies, BoardService.BoardService],
+})
+  .annotate(Tool.Title, "Delete a board card permanently")
+  .annotate(Tool.Destructive, true);
+
 export const ThreadToolkit = Toolkit.make(
   ScheduledTaskRunTool,
   ThreadSearchTool,
@@ -522,6 +629,10 @@ export const ThreadToolkit = Toolkit.make(
   BoardStartTaskTool,
   BoardSetStepsTool,
   BoardCompleteTaskTool,
+  BoardFindCardsTool,
+  BoardUpdateCardTool,
+  BoardCardActionTool,
+  BoardDeletePermanentlyTool,
   PendingRequestTool,
   QueueTool,
   SubmitOutputTool,

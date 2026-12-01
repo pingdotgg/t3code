@@ -1,4 +1,4 @@
-import { blockerHolds } from "@t3tools/contracts";
+import { blockerHolds, blockersOf } from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import * as Schema from "effect/Schema";
 import { useGT, useLocale } from "gt-react";
@@ -341,7 +341,7 @@ export function BoardTimelineView({
     const placed = span === null ? null : placeSpan(span, range);
     const steps = state === "done" ? null : stepProgress(task.steps);
     const outside = state !== "done" && outsidePlan(task, requirement);
-    const waitingOn = task.blockedBy
+    const waitingOn = blockersOf(task, byId)
       .map((id) => byId.get(id))
       .filter((entry) => blockerHolds(entry, board))
       .map((entry) => entry?.title ?? "");
@@ -532,6 +532,10 @@ export function BoardTimelineView({
                 const tasks = tasksOf(board, card.id);
                 const expanded = open.has(key);
                 const done = tasks.filter((task) => task.column === "done").length;
+                const whole =
+                  card.partOfCardId === null
+                    ? undefined
+                    : board.find((entry) => entry.id === card.partOfCardId);
                 return (
                   <div key={key} className="contents">
                     <div className="sticky left-0 z-10 flex min-w-0 items-center gap-1 border-b border-border/60 bg-card px-2">
@@ -574,6 +578,12 @@ export function BoardTimelineView({
                         )}
                       >
                         {card.title}
+                        {whole === undefined ? null : (
+                          <span className="text-muted-foreground">
+                            {" · "}
+                            {gt("part of {title}", { title: whole.title })}
+                          </span>
+                        )}
                       </button>
                       {tasks.length > 0 ? (
                         <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">

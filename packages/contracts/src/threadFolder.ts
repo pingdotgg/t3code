@@ -70,10 +70,26 @@ export const ThreadFolder = Schema.Struct({
   workspaceRoot: Schema.NullOr(ThreadFolderWorkspaceRoot).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  /** The folder this one sits in, or null at the top level. Folders nest two levels at most. */
+  parentFolderId: Schema.NullOr(ThreadFolderId).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
 export type ThreadFolder = typeof ThreadFolder.Type;
+
+/** "Parent / Child" for a subfolder, so two subfolders with the same name differ. */
+export function threadFolderPath(
+  folders: ReadonlyArray<Pick<ThreadFolder, "id" | "name">>,
+  folder: Pick<ThreadFolder, "name" | "parentFolderId">,
+): string {
+  const parent =
+    folder.parentFolderId === null
+      ? undefined
+      : folders.find((candidate) => candidate.id === folder.parentFolderId);
+  return parent === undefined ? folder.name : `${parent.name} / ${folder.name}`;
+}
 
 export const ThreadFolderListInput = Schema.Struct({});
 export type ThreadFolderListInput = typeof ThreadFolderListInput.Type;
@@ -98,6 +114,8 @@ export const ThreadFolderMutation = Schema.Union([
     rule: Schema.optional(Schema.NullOr(ThreadFolderRule)),
     autoFile: Schema.optional(Schema.Boolean),
     workspaceRoot: Schema.optional(Schema.NullOr(ThreadFolderWorkspaceRoot)),
+    /** Creates a subfolder inside this top-level folder. */
+    parentFolderId: Schema.optional(Schema.NullOr(ThreadFolderId)),
   }),
   Schema.Struct({
     type: Schema.Literal("folder.update"),
@@ -111,10 +129,17 @@ export const ThreadFolderMutation = Schema.Union([
     workspaceRoot: Schema.optional(Schema.NullOr(ThreadFolderWorkspaceRoot)),
   }),
   Schema.Struct({
+    // Orders a folder among its siblings, the folders with the same parent.
     type: Schema.Literal("folder.reorder"),
     folderId: ThreadFolderId,
     // null moves the folder to the end.
     beforeFolderId: Schema.NullOr(ThreadFolderId),
+  }),
+  Schema.Struct({
+    // Puts a folder inside a top-level folder, or back at the top level with null.
+    type: Schema.Literal("folder.nest"),
+    folderId: ThreadFolderId,
+    parentFolderId: Schema.NullOr(ThreadFolderId),
   }),
   Schema.Struct({
     // Moves every unfiled thread related to the folder into it: its rule, or else its name.
@@ -122,6 +147,7 @@ export const ThreadFolderMutation = Schema.Union([
     folderId: ThreadFolderId,
   }),
   Schema.Struct({
+    // Threads leave the folder; its subfolders move to the top level with their threads.
     type: Schema.Literal("folder.delete"),
     folderId: ThreadFolderId,
   }),

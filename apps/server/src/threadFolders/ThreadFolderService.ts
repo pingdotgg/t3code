@@ -9,6 +9,7 @@ import {
   type ThreadFolderListResult,
   type ThreadFolderMutation,
   type ThreadFolderMutationResult,
+  threadFolderPath,
   type ThreadId,
 } from "@t3tools/contracts";
 import {
@@ -75,6 +76,7 @@ interface FolderRow {
   readonly rule_set_at: string | null;
   readonly pinned_at: string | null;
   readonly workspace_root: string | null;
+  readonly parent_folder_id: ThreadFolderId | null;
   readonly created_at: string;
   readonly updated_at: string;
 }
@@ -140,7 +142,7 @@ const make = Effect.gen(function* () {
   const readFolders = Effect.gen(function* () {
     const rows = yield* sql<FolderRow>`
       SELECT folder_id, name, icon_json, rule_json, auto_file, rule_set_at, pinned_at, workspace_root,
-        created_at, updated_at
+        parent_folder_id, created_at, updated_at
       FROM thread_folders
       ORDER BY sort_key ASC, created_at ASC, rowid ASC
     `;
@@ -166,6 +168,7 @@ const make = Effect.gen(function* () {
       ruleSetAt: row.rule_set_at,
       pinnedAt: row.pinned_at,
       workspaceRoot: row.workspace_root,
+      parentFolderId: row.parent_folder_id,
       threadIds: threadIdsByFolder.get(row.folder_id) ?? [],
       createdAt: row.created_at,
       updatedAt: row.updated_at,
@@ -216,6 +219,43 @@ const make = Effect.gen(function* () {
       return yield* folderError(`Folder ${folderId} does not exist.`, { folderId });
     }
   });
+
+  // Two levels at most: a subfolder's parent is a top-level folder, and a folder that has
+  // subfolders stays at the top level.
+  const requireNestable = Effect.fn("ThreadFolderService.requireNestable")(function* (
+    folders: ReadonlyArray<ThreadFolder>,
+    folderId: ThreadFolderId,
+    parentFolderId: ThreadFolderId,
+  ) {
+    const parent = folders.find((folder) => folder.id === parentFolderId);
+    if (parent === undefined) {
+      return yield* folderError(`Folder ${parentFolderId} does not exist.`, { folderId });
+    }
+    if (parentFolderId === folderId) {
+      return yield* folderError("A folder cannot go inside itself.", { folderId });
+    }
+    if (parent.parentFolderId !== null) {
+      return yield* folderError(
+        `"${parent.name}" is already a subfolder. Folders go two levels deep at most.`,
+        { folderId },
+      );
+    }
+    if (folders.some((folder) => folder.parentFolderId === folderId)) {
+      return yield* folderError(
+        "A folder that has subfolders cannot go inside another folder. Folders go two levels deep at most.",
+        { folderId },
+      );
+    }
+  });
+
+  // Folder order is one list; siblings keep their order within it.
+  const writeOrder = (ids: ReadonlyArray<ThreadFolderId>) =>
+    Effect.forEach(
+      ids,
+      (id, position) =>
+        sql`UPDATE thread_folders SET sort_key = ${position} WHERE folder_id = ${id}`,
+      { discard: true },
+    );
 
   const placeThreads = Effect.fn("ThreadFolderService.placeThreads")(function* (
     threadIds: ReadonlyArray<ThreadId>,
@@ -365,12 +405,16 @@ const make = Effect.gen(function* () {
         if (mutation.autoFile === true && rule === null) {
           return yield* folderError("Auto-file needs a folder rule.");
         }
+        const parentFolderId = mutation.parentFolderId ?? null;
+        if (parentFolderId !== null) {
+          yield* requireNestable(yield* readFolders, mutation.folderId, parentFolderId);
+        }
         const positions = yield* sql<{ position: number }>`
           SELECT COALESCE(MIN(sort_key), 0) - 1 AS position FROM thread_folders
         `;
         yield* requireLiveThreads(mutation.threadIds ?? []);
         yield* sql`
-          INSERT INTO thread_folders (folder_id, name, icon_json, sort_key, rule_json, auto_file, rule_set_at, workspace_root, created_at, updated_at)
+          INSERT INTO thread_folders (folder_id, name, icon_json, sort_key, rule_json, auto_file, rule_set_at, workspace_root, parent_folder_id, created_at, updated_at)
           VALUES (
             ${mutation.folderId},
             ${mutation.name},
@@ -380,6 +424,7 @@ const make = Effect.gen(function* () {
             ${Number(mutation.autoFile ?? false)},
             ${rule === null ? null : now},
             ${mutation.workspaceRoot ?? null},
+            ${parentFolderId},
             ${now},
             ${now}
           )
@@ -468,10 +513,29 @@ const make = Effect.gen(function* () {
         const index =
           mutation.beforeFolderId === null ? ids.length : ids.indexOf(mutation.beforeFolderId);
         ids.splice(index, 0, mutation.folderId);
-        for (const [position, id] of ids.entries()) {
-          yield* sql`UPDATE thread_folders SET sort_key = ${position} WHERE folder_id = ${id}`;
+        return yield* writeOrder(ids);
+      }
+      case "folder.nest": {
+        yield* requireFolder(mutation.folderId);
+        const folders = yield* readFolders;
+        const folder = folders.find((entry) => entry.id === mutation.folderId)!;
+        if (folder.parentFolderId === mutation.parentFolderId) return;
+        if (mutation.parentFolderId !== null) {
+          yield* requireNestable(folders, folder.id, mutation.parentFolderId);
         }
-        return;
+        yield* sql`
+          UPDATE thread_folders SET parent_folder_id = ${mutation.parentFolderId}, updated_at = ${now}
+          WHERE folder_id = ${folder.id}
+        `;
+        // It lands last among its new siblings, or right below the folder it left.
+        const after =
+          mutation.parentFolderId === null
+            ? folder.parentFolderId!
+            : (folders.findLast((entry) => entry.parentFolderId === mutation.parentFolderId)?.id ??
+              mutation.parentFolderId);
+        const ids = folders.map((entry) => entry.id).filter((id) => id !== folder.id);
+        ids.splice(ids.indexOf(after) + 1, 0, folder.id);
+        return yield* writeOrder(ids);
       }
       case "folder.applyRule": {
         yield* requireFolder(mutation.folderId);
@@ -498,7 +562,25 @@ const make = Effect.gen(function* () {
           false,
         );
       }
-      case "folder.delete":
+      case "folder.delete": {
+        const folders = yield* readFolders;
+        const children = folders.filter((folder) => folder.parentFolderId === mutation.folderId);
+        // Subfolders take the folder's place at the top level and keep their threads.
+        if (children.length > 0) {
+          yield* sql`
+            UPDATE thread_folders SET parent_folder_id = NULL, updated_at = ${now}
+            WHERE parent_folder_id = ${mutation.folderId}
+          `;
+          yield* writeOrder(
+            folders.flatMap((folder) =>
+              folder.id === mutation.folderId
+                ? children.map((child) => child.id)
+                : folder.parentFolderId === mutation.folderId
+                  ? []
+                  : [folder.id],
+            ),
+          );
+        }
         yield* sql`
           INSERT OR IGNORE INTO thread_folder_explicit_moves (thread_id)
           SELECT thread_id FROM thread_folder_members WHERE folder_id = ${mutation.folderId}
@@ -506,6 +588,7 @@ const make = Effect.gen(function* () {
         // Members cascade, so the threads simply leave the folder.
         yield* sql`DELETE FROM thread_folders WHERE folder_id = ${mutation.folderId}`;
         return;
+      }
       case "folder.move":
         if (mutation.folderId !== null) yield* requireFolder(mutation.folderId);
         yield* requireLiveThreads(mutation.threadIds);
@@ -525,7 +608,8 @@ const make = Effect.gen(function* () {
           : requested;
       let smart: Parameters<typeof apply>[2];
       if (mutation.type === "folder.applyRule") {
-        const folder = (yield* list()).folders.find((entry) => entry.id === mutation.folderId);
+        const all = (yield* list()).folders;
+        const folder = all.find((entry) => entry.id === mutation.folderId);
         const rule = folder === undefined ? null : yield* relatedRule(folder);
         if (folder !== undefined && rule?.smart) {
           const candidates = yield* batchCandidates(rule).pipe(
@@ -561,7 +645,7 @@ const make = Effect.gen(function* () {
               textGeneration
                 .classifyThreadFolder({
                   cwd: serverConfig.cwd,
-                  folderName: folder.name,
+                  folderName: threadFolderPath(all, folder),
                   examples,
                   threads: batch.map((shell) => ({
                     id: shell.id,
@@ -685,7 +769,8 @@ const make = Effect.gen(function* () {
         Effect.mapError((cause) => folderError("Could not read placement.", { cause })),
       );
     if (excluded.length) return [];
-    const smart = (yield* list()).folders.filter(
+    const all = (yield* list()).folders;
+    const smart = all.filter(
       (folder) =>
         folder.autoFile &&
         folder.rule?.smart &&
@@ -693,9 +778,14 @@ const make = Effect.gen(function* () {
         folder.ruleSetAt !== null &&
         DateTime.toEpochMillis(shell.createdAt) > Date.parse(folder.ruleSetAt),
     );
+    // The model sees subfolders as "Parent / Child", so two with one name differ.
     return yield* Effect.forEach(smart, (folder) =>
       handFiledExamples(folder.id).pipe(
-        Effect.map((examples) => ({ id: folder.id, name: folder.name, examples })),
+        Effect.map((examples) => ({
+          id: folder.id,
+          name: threadFolderPath(all, folder),
+          examples,
+        })),
         Effect.mapError((cause) => folderError("Could not read folder.", { cause })),
       ),
     );
