@@ -1821,7 +1821,7 @@ const layerDeferredListing = McpServer.visibility(
       if (mode === undefined || providerSessionId === undefined) {
         return target !== McpToolExposure.TOOL_SEARCH && target !== McpToolExposure.TOOL_CALL;
       }
-      if (exposure.relisted(providerSessionId)) {
+      if (mode === "deferred" && exposure.relisted(providerSessionId)) {
         yield* Effect.logDebug("mcp.tool-search.relisted", { providerSessionId });
       }
       return exposure.isListed(providerSessionId, target, mode);
