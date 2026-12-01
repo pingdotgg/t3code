@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the T3 Code storage lifecycle sweep hourly
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

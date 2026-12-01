@@ -1,0 +1,20 @@
+[Unit]
+Description=T3 Code storage and Docker resource lifecycle
+Documentation=https://github.com/pingdotgg/t3code
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/t3-lifecycle auto --config /etc/t3code/resource-lifecycle.toml
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=30min
+# The tool talks to the Docker socket and prunes caches under root's home,
+# so it runs as root. It refuses to delete unowned resources regardless.
+NoNewPrivileges=false
+PrivateTmp=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+RestrictSUIDSGID=true

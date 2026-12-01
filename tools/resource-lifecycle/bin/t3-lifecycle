@@ -1,0 +1,6 @@
+#!/bin/sh
+# Run t3-lifecycle from a source checkout without installing it.
+# Install with `pipx install .` or `python3 -m pip install .` for production.
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+PYTHONPATH="$root/src${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m t3lifecycle.cli "$@"
