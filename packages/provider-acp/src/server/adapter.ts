@@ -7186,7 +7186,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* projectCarryoverSubagentStatus(match, status, result);
             return true;
           }
-          if (match.task.status !== "running" && match.task.status !== "pending") {
+          // A carried idle subagent can still end; it never goes back to running.
+          const idleCanEnd =
+            flavor.subagentsReportAfterPrompt === true &&
+            match.task.status === "idle" &&
+            status !== "running" &&
+            status !== "pending";
+          if (match.task.status !== "running" && match.task.status !== "pending" && !idleCanEnd) {
             return false;
           }
           if (!shouldProject) {

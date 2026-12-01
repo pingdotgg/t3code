@@ -3363,6 +3363,8 @@ describe("AcpRegistryAdapterV2", () => {
               content: { type: "text", text: "Fixed the parser tests." },
             }),
             reply("session/load", { result: { _meta: { jcode: { readOnly: true } } } }),
+            // A worker stopped while idle leaves the swarm as finished.
+            worker("completed", { rawStatus: "removed", result: "waiting for instructions" }),
             jcodeNote("_jcode/background_task", {
               taskId: "bg_9",
               status: "completed",
@@ -3412,6 +3414,9 @@ describe("AcpRegistryAdapterV2", () => {
         assert.equal(
           transcript?.type === "message.updated" ? transcript.message.text : null,
           "Fixed the parser tests.",
+        );
+        yield* session.until(
+          (event) => event.type === "subagent.updated" && event.subagent.status === "completed",
         );
         yield* Queue.take(session.offered);
         assert.lengthOf(session.offers, 1, "jcode's own reply runs as a turn of its own");
