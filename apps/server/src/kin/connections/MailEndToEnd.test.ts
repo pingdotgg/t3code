@@ -8643,7 +8643,7 @@ describe("one ask: a company mailbox's Confirm card is an ask to the owners", ()
           yield* sql`UPDATE kin_chats SET last_seq = COALESCE((SELECT MAX(m.seq)
               FROM kin_messages m WHERE m.org_id = kin_chats.org_id
                 AND m.chat_id = kin_chats.chat_id), 0)`;
-        }).pipe(Effect.orDie);
+        }).pipe(Effect.orDie, Effect.provideService(SqlClient.SqlClient, sql));
         yield* body(fake, {
           chat,
           turn,
@@ -9006,18 +9006,16 @@ describe("one ask: a company mailbox's Confirm card is an ask to the owners", ()
               post: () => Effect.die("an ask's card is revised in place"),
               canTap: () => Effect.void,
               act: (person, input) =>
-                chat
-                  .act([person], input)
-                  .pipe(
-                    Effect.mapError((error) =>
-                      isChatError(error)
-                        ? error
-                        : new KinChatError({
-                            reason: "unavailable",
-                            message: "Kin is unavailable.",
-                          }),
-                    ),
+                chat.act([person], input).pipe(
+                  Effect.mapError((error) =>
+                    isChatError(error)
+                      ? error
+                      : new KinChatError({
+                          reason: "unavailable",
+                          message: "Kin is unavailable.",
+                        }),
                   ),
+                ),
               rewrite: () => Effect.die("an ask's card is revised by the ask record"),
             },
           );
