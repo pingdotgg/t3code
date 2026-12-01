@@ -1188,10 +1188,9 @@ function ComposerPromptEditorTiptapInner(
       expandedCursor: nextExpandedCursor,
       contextIds,
     };
-    const inCodeBlock = updated.state.selection.$from.parent.type.spec.code === true;
     const suppressTrigger =
       literalText ||
-      inCodeBlock ||
+      isInCode(updated.view) ||
       [updated.state.selection.$from.nodeBefore, updated.state.selection.$from.nodeAfter].some(
         (node) => node?.isInline && node.isAtom && !node.isText && node.type.name !== "hardBreak",
       );
