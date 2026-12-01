@@ -13,6 +13,7 @@ import {
   threadReadTarget,
   toolArgumentLanguage,
   toolCallLines,
+  turnItemHasDetail,
   turnItemOutputImages,
   turnItemOutputText,
 } from "./itemDetail.ts";
@@ -374,5 +375,26 @@ describe("file search output text", () => {
         searchItem([{ fileName: "src/a.ts", line: 3, preview: "needle" }], "failed"),
       ),
     ).toBe("src/a.ts\n3: needle");
+  });
+});
+
+describe("dynamic tool detail", () => {
+  it("expands a call without arguments when its result has text", () => {
+    const item = toolItem({ type: "text", text: "service ready" });
+    expect(turnItemOutputText(item)).toBe("service ready");
+    expect(turnItemHasDetail(item)).toBe(true);
+  });
+
+  it("expands a call without arguments when its result is an image", () => {
+    const item = toolItem([{ type: "image", mimeType: "image/png" }]);
+    expect(turnItemHasDetail(item)).toBe(true);
+    expect(turnItemOutputImages(item)).toEqual([
+      { _tag: "tool-output-image", threadId: item.threadId, itemId: item.id, index: 0 },
+    ]);
+  });
+
+  it("keeps a call with no arguments and no result closed", () => {
+    expect(turnItemHasDetail(toolItem(undefined))).toBe(false);
+    expect(turnItemHasDetail(toolItem({ type: "text", text: "  " }))).toBe(false);
   });
 });
