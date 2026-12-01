@@ -5286,7 +5286,7 @@
   "be755794314f7b37": "Entrée en cache",
   "5d177ec0d4e89cde": "{share} de l’entrée observée",
   "1c69c1b0ae721e62": "Entrée hors cache",
-  "032c2af56f844329": "{tokens} écritures en cache",
+  "4ab74446797722c5": "{n, plural, one {{tokens} token écrit en cache} other {{tokens} tokens écrits en cache}}",
   "a35786495a908d4a": "Sortie",
   "9d2acf4bdab6d880": "dont {tokens} de raisonnement",
   "4a71eca9a6fe0137": "Sans prix",
