@@ -121,8 +121,8 @@ export default function BinaryViewer(props: {
   const [error, setError] = useState<string | null>(null);
   const workerRef = useRef<Worker | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // The worker answers entry requests in order, so this counts replies to members the user left.
-  const dismissedEntriesRef = useRef(0);
+  // The worker answers entry requests in order; replies to members the user left are dropped.
+  const entryRepliesRef = useRef({ pending: 0, dismissed: 0 });
   const send = (request: BinaryWorkerRequest) => {
     setBusy(true);
     setError(null);
@@ -161,9 +161,13 @@ export default function BinaryViewer(props: {
     worker.addEventListener("message", (event: MessageEvent<BinaryWorkerResult>) => {
       if (controller.signal.aborted) return;
       const result = event.data;
-      if (dismissedEntriesRef.current > 0 && (result.type === "entry" || result.type === "error")) {
-        dismissedEntriesRef.current -= 1;
-        return;
+      const replies = entryRepliesRef.current;
+      if (replies.pending > 0 && (result.type === "entry" || result.type === "error")) {
+        replies.pending -= 1;
+        if (replies.dismissed > 0) {
+          replies.dismissed -= 1;
+          return;
+        }
       }
       if (timerRef.current) clearTimeout(timerRef.current);
       setBusy(false);
@@ -246,8 +250,9 @@ export default function BinaryViewer(props: {
             onPress={() => {
               setError(null);
               setEntry(null);
-              if (selectedPath && busy) {
-                dismissedEntriesRef.current += 1;
+              const replies = entryRepliesRef.current;
+              if (selectedPath && replies.pending > replies.dismissed) {
+                replies.dismissed += 1;
                 if (timerRef.current) clearTimeout(timerRef.current);
                 setBusy(false);
               }
@@ -391,6 +396,7 @@ export default function BinaryViewer(props: {
                         else {
                           setSelectedPath(item.path);
                           setEntry(null);
+                          entryRepliesRef.current.pending += 1;
                           send({ type: "entry", path: item.entryPath });
                         }
                       }}
