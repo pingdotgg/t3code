@@ -1375,6 +1375,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
       return;
     }
 
+    // Command+Down's standalone end settle bails when this generation changes.
+    // The jump below navigates with selfNavigatingRef set, so the viewport
+    // subscriber skips cancelHistoryTopJump(); a stale settle would otherwise
+    // scroll back to the end after the top layout writes offset 0.
+    standaloneEndJumpGenRef.current += 1;
     dismissPendingCitation({ releaseFollow: true });
     dismissActiveFindMatch();
     runWithBooleanRef(selfNavigatingRef, () => viewport.navigate({ releasesFollow: true }));

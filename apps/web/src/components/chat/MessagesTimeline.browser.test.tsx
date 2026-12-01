@@ -3657,6 +3657,41 @@ describe("macOS Command+Arrow timeline navigation and history loading", () => {
     );
   });
 
+  it("settles at the top when Command+ArrowUp cancels a pending standalone Command+ArrowDown", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const container = document.createElement("div");
+    container.style.cssText = "height: 360px; width: 700px; display: flex; flex-direction: column;";
+    const base = baseProps();
+
+    await using _screen = await render(
+      <MessagesTimeline {...base} liveFollowEnabled={false} timelineEntries={makeMessages(1, 30)} />,
+      { container },
+    );
+    const scrollNode = container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    await vi.waitFor(() =>
+      expect(scrollNode.scrollHeight).toBeGreaterThan(scrollNode.clientHeight),
+    );
+    await act(async () => {
+      scrollNode.scrollTop = scrollNode.scrollHeight - scrollNode.clientHeight;
+      scrollNode.focus();
+    });
+    await vi.waitFor(() => expect(scrollNode.scrollTop).toBeGreaterThan(100));
+
+    await userEvent.keyboard("{Meta>}{ArrowDown}{/Meta}");
+    await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
+    await vi.waitFor(() => expect(scrollNode.scrollTop).toBeLessThanOrEqual(1));
+    // The end settle corrects for many frames; it must not pull the viewport back down.
+    for (let frame = 0; frame < 8; frame += 1) {
+      await act(
+        () =>
+          new Promise<void>((resolve) => {
+            requestAnimationFrame(() => resolve());
+          }),
+      );
+      expect(scrollNode.scrollTop).toBeLessThanOrEqual(1);
+    }
+  });
+
   it("keeps focus inside a side-chat pane inside a sheet when the history button disables and unmounts", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
     const container = document.createElement("div");
