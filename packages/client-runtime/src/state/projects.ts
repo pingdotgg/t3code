@@ -13,6 +13,9 @@ export const isWindowsPlatform = (platform: string): boolean => {
   return /^win(dows)?/i.test(platform);
 };
 
+export const collapsePosixRoot = (value: string, platform: string): string =>
+  isWindowsPlatform(platform) ? value : value.replace(/^\/{2,}/, "/");
+
 function getAbsolutePathKind(value: string): "unix" | "windows" | null {
   if (isWindowsDrivePath(value) || isUncPath(value)) {
     return "windows";
@@ -94,8 +97,12 @@ export function isUnsupportedWindowsProjectPath(value: string, platform: string)
   return isWindowsAbsolutePath(value) && !isWindowsPlatform(platform);
 }
 
-export function resolveProjectPathForDispatch(value: string, cwd?: string | null): string {
-  const trimmedValue = value.trim();
+export function resolveProjectPathForDispatch(
+  value: string,
+  cwd: string | null | undefined,
+  platform: string,
+): string {
+  const trimmedValue = collapsePosixRoot(value.trim(), platform);
   const relativeTo = isExplicitRelativePath(trimmedValue) ? cwd : null;
   const base = splitAbsolutePath(normalizeProjectPathForDispatch(relativeTo || trimmedValue));
   if (!base) {
