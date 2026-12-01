@@ -3294,6 +3294,39 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
+  it.effect("keeps a removed worktree's T3 branch when the remote default has no symref", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const { service, fs, repo, worktree, command, setThreads } = yield* cleanupFixture();
+        const branch = "t3/read-only-child";
+        const branches = () =>
+          command(repo, ["for-each-ref", "--format=%(refname:short)", "refs/heads/"]).pipe(
+            Effect.map((result) => result.stdout.trim().split("\n")),
+          );
+        const remote = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" }),
+        );
+        yield* command(remote, ["init", "--bare", "-b", "main"]);
+        yield* command(repo, ["remote", "add", "origin", remote.replaceAll("\\", "/")]);
+        yield* command(repo, ["push", "origin", "main"]);
+        yield* command(worktree, ["branch", "-m", branch]);
+        yield* fs.writeFileString(`${worktree}/tracked.txt`, "merged elsewhere\n");
+        yield* command(worktree, ["commit", "-am", "merged elsewhere"]);
+        // Without `origin/HEAD`, resume cannot tell the remote default from this checkout's lagging
+        // branch, so the branch must stay for resume to rebuild from the checkout.
+        yield* command(repo, ["push", "origin", `${branch}:main`]);
+        yield* command(repo, ["fetch", "origin"]);
+        yield* command(repo, ["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"]);
+        setThreads([shell({ branch, worktreePath: worktree, archivedAt: at(-DAY_MS) })]);
+
+        const report = yield* service.runNow;
+        expect(report.entries[0]).toMatchObject({ outcome: "removed" });
+        expect(yield* fs.exists(worktree)).toBe(false);
+        expect(yield* branches()).toEqual(["main", branch]);
+      }),
+    ),
+  );
   it.effect("removes an idle No project thread's scratch folder past the retention", () =>
     runCleanupTest(
       Effect.gen(function* () {

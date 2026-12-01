@@ -345,16 +345,33 @@ export const make = Effect.gen(function* () {
           );
     }),
     isAncestor: Effect.fn("GitWorkflowService.isAncestor")(function (input) {
+      const args = ["merge-base", "--is-ancestor", input.ancestor, input.descendant];
       return ensureGitCommand("GitWorkflowService.isAncestor", input.cwd).pipe(
         Effect.andThen(
           git.execute({
             operation: "GitWorkflowService.isAncestor",
             cwd: input.cwd,
-            args: ["merge-base", "--is-ancestor", input.ancestor, input.descendant],
+            args,
             allowNonZeroExit: true,
           }),
         ),
-        Effect.map((result) => result.exitCode === 0),
+        // 1 is the only status that answers the question; anything else failed to read the refs.
+        Effect.flatMap((result) =>
+          result.exitCode === 0
+            ? Effect.succeed(true)
+            : result.exitCode === 1
+              ? Effect.succeed(false)
+              : Effect.fail(
+                  new GitCommandError({
+                    operation: "GitWorkflowService.isAncestor",
+                    command: "git",
+                    cwd: input.cwd,
+                    argumentCount: args.length,
+                    exitCode: result.exitCode,
+                    detail: "git merge-base failed instead of answering the ancestry check.",
+                  }),
+                ),
+        ),
       );
     }),
     status: Effect.fn("GitWorkflowService.status")(function (input) {

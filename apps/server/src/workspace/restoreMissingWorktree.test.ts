@@ -137,6 +137,27 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("restoreMissingWo
     }).pipe(Effect.scoped, Effect.provide(layerRestore)),
   );
 
+  it.effect("falls back to the checkout's branch when the remote default has no symref", () =>
+    Effect.gen(function* () {
+      const { repo, worktreePath, command, revParse, removeCheckout } = yield* setupRepository();
+      const restore = yield* makeRestoreMissingWorktree;
+      yield* command(repo, ["push", "origin", `${branch}:main`]);
+      yield* command(repo, ["fetch", "origin"]);
+      // Cleanup keeps the branch in this state, because resume can only read the checkout here.
+      yield* command(repo, ["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"]);
+      yield* removeCheckout();
+      yield* restore({ id: threadId, projectId, worktreePath, branch });
+      assert.strictEqual(
+        yield* revParse(`refs/heads/${branch}`),
+        yield* revParse("refs/heads/main"),
+      );
+      assert.notStrictEqual(
+        yield* revParse(`refs/heads/${branch}`),
+        yield* revParse("refs/remotes/origin/main"),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerRestore)),
+  );
+
   it.effect("keeps a checkout's own commits as the base when the default branch is behind", () =>
     Effect.gen(function* () {
       const { repo, worktreePath, command, revParse, removeCheckout } = yield* setupRepository();
