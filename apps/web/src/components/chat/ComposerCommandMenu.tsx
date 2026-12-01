@@ -237,7 +237,14 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                   isActive={props.activeItemId === item.id}
                   descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
                   onHighlight={props.onHighlightedItemChange}
-                  onHoverChange={(hovered) => setDescriptionDismissed(!hovered)}
+                  onHoverChange={(hovered) => {
+                    const list = listRef.current;
+                    setDescriptionDismissed(
+                      !hovered ||
+                        !list ||
+                        !isOwnFocusTarget(list, props.listId, list.ownerDocument.activeElement),
+                    );
+                  }}
                   onSelect={props.onSelect}
                 />
               ))}

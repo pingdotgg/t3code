@@ -59,11 +59,13 @@ it("keeps the tooltip open when highlighting scrolls a row into view", async () 
 it("closes the highlighted row's description tooltip when the pointer leaves it", async () => {
   await using screen = await render(
     <>
+      <input aria-label="Composer" aria-controls="suggestions" />
       <Menu activeItemId="command:0" />
       <div>Outside</div>
     </>,
   );
   const row = screen.getByText("/command-0", { exact: true });
+  await userEvent.click(screen.getByRole("textbox", { name: "Composer" }));
   await userEvent.hover(row);
   await vi.waitFor(() => expect(tooltipText()).toBe(`${LONG} 0`));
 
@@ -72,6 +74,27 @@ it("closes the highlighted row's description tooltip when the pointer leaves it"
 
   await userEvent.hover(row);
   await vi.waitFor(() => expect(tooltipText()).toBe(`${LONG} 0`));
+});
+
+it("keeps the description closed when the pointer returns to the row while focus is elsewhere", async () => {
+  await using screen = await render(
+    <>
+      <input aria-label="Composer" aria-controls="suggestions" />
+      <button type="button">Stash</button>
+      <Menu activeItemId="command:0" />
+    </>,
+  );
+  const row = screen.getByText("/command-0", { exact: true });
+  await userEvent.click(screen.getByRole("textbox", { name: "Composer" }));
+  await userEvent.hover(row);
+  await vi.waitFor(() => expect(tooltipText()).toBe(`${LONG} 0`));
+
+  await userEvent.click(screen.getByRole("button", { name: "Stash" }));
+  await vi.waitFor(() => expect(tooltipText()).toBeNull());
+
+  await userEvent.hover(row);
+  await expect.element(screen.getByRole("button", { name: "Stash" })).toHaveFocus();
+  expect(tooltipText()).toBeNull();
 });
 
 it("closes the highlighted row's description tooltip when a modal dialog opens over the menu", async () => {
