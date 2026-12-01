@@ -37,7 +37,7 @@ export default workflow(
 ```
 
 - `T3`, `Effect`, `Schema`, and `Option` are globals—no imports needed.
-- Workflows run inside the T3 Code server. Synchronous Node calls in a step (`execFileSync`, `execSync`, `spawnSync`) freeze the whole server until they return, and connected apps lose their connection. Use the async versions (`execFile`, `spawn`, `node:fs/promises`) instead.
+- Workflows run inside the T3 Code server. Synchronous Node calls anywhere in a workflow file, including steps and `onEnd` (`execFileSync`, `execSync`, `spawnSync`), freeze the whole server until they return, and connected apps lose their connection. Use the async versions (`execFile`, `spawn`, `node:fs/promises`) instead.
 - Filenames may use letters, digits, `-`, `_`, and `.`. Dot-files and subfolders are ignored (put shared helpers in a subfolder; restart the server after editing imported helpers).
 - **Versioning**: Keep older workflow versions defined while they have unfinished runs; bump `version` to deploy new steps alongside active runs.
 
