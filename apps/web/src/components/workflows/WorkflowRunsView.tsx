@@ -543,6 +543,7 @@ function WorkflowRunPanel({
   return (
     <RightPanelTabs
       mode={mode}
+      restoreFocusOnUnmount
       keybindings={keybindings}
       getShortcutContext={getWorkflowsShortcutContext}
       widthStorageKey="t3code:workflow-run-panel-width"

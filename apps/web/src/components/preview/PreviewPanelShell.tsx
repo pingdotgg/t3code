@@ -28,6 +28,7 @@ interface PreviewPanelShellProps {
   maximized?: boolean;
   inlineSize?: PreviewPanelInlineSize;
   open?: boolean;
+  restoreFocusOnUnmount?: boolean;
   /** Use a distinct key per surface to keep remembered widths independent. */
   widthStorageKey?: string;
   defaultWidth?: number;
@@ -83,6 +84,7 @@ function PreviewPanelShellFrame(
   const panelArea = workspaceAreaProps("panel", 4, props.workspaceLabel ?? gt("Workspace panel"));
   const isInline = props.mode === "inline";
   const collapsible = isInline && props.open !== undefined;
+  const restoreFocusOnUnmount = collapsible || props.restoreFocusOnUnmount === true;
   const open = props.open ?? true;
   const maximized = props.maximized ?? false;
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -133,7 +135,7 @@ function PreviewPanelShellFrame(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- on unmount, returns DOM focus to where it came from if removal dropped it on the body
   useLayoutEffect(() => {
     const host = hostRef.current;
-    if (!host || !collapsible) return;
+    if (!host || !restoreFocusOnUnmount) return;
     return () => {
       const heldFocus = holdsPanelFocus(host, pressedToggle.current);
       if (!heldFocus && !returnedFocus.current) return;
@@ -147,7 +149,7 @@ function PreviewPanelShellFrame(
         }
       });
     };
-  }, [collapsible, hostRef]);
+  }, [restoreFocusOnUnmount, hostRef]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves focus out of the host and sets inert on it before a collapse paints
   useLayoutEffect(() => {
     const host = hostRef.current;
