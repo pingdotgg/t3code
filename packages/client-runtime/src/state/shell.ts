@@ -903,7 +903,16 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           }
         }
         yield* Ref.set(awaitingCompletion, true);
-        yield* setSynchronizing;
+        // Resubscribing the session that already synchronized keeps a live shell silent while it
+        // catches up; a replacement session may have missed events, so it shows sync progress.
+        const resumingSameSession = yield* SubscriptionRef.get(state).pipe(
+          Effect.map((current) => current.commandHistory?.synchronizedSession === session),
+        );
+        yield* SubscriptionRef.update(state, (current) =>
+          current.status === "live" && Option.isSome(current.snapshot) && resumingSameSession
+            ? current
+            : { ...current, status: "synchronizing" as const, error: Option.none() },
+        );
 
         // Rows from a recent server snapshot with the same omissions and server build resume
         // from their cursor, in memory or from the cache. Anything else reloads the HTTP
