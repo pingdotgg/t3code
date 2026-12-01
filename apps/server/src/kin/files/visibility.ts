@@ -18,7 +18,7 @@ import {
   teamVisible,
   viewerOfPeople,
 } from "../work/teamView.ts";
-import { MAX_DEPTH } from "./names.ts";
+import { MAX_CHAIN, MAX_DEPTH } from "./names.ts";
 
 // Who may open each folder and file, from stored rows alone: Files, a mention in chat and the
 // asset route all ask here, and none of it touches the disk.
@@ -52,6 +52,8 @@ export type Row = {
   readonly kind: Kind;
   readonly parentId: string | null;
   readonly name: string;
+  /** Its name on disk: the name, unless another item in the folder had it first. */
+  readonly diskName: string;
   readonly audience: Audience;
   /** Kin keeps it to the owners wherever it goes: Money, From mail and what Kin files there. */
   readonly ownersOnly: number;
@@ -69,8 +71,11 @@ export type Row = {
   readonly trashedAt: number | null;
   readonly trashedByKind: ByKind | null;
   readonly trashedById: string | null;
+  /** Who could open it when it went to Trash, as `Reach` JSON: Restore never goes wider. */
+  readonly trashedReach: string | null;
 };
 const ROW = `f.file_id AS "fileId", f.serial, f.kind, f.parent_id AS "parentId", f.name,
+  f.disk_name AS "diskName", f.trashed_reach_json AS "trashedReach",
   f.audience, f.owners_only AS "ownersOnly", f.role, f.record_id AS "recordId",
   (SELECT d.key FROM kin_records d WHERE d.org_id = f.org_id AND d.record_id = f.record_id) AS "docKey",
   f.doc_version AS "docVersion", f.sha256, f.bytes, f.mime_type AS "mimeType", f.untrusted,
@@ -117,7 +122,7 @@ export const ancestry = Effect.fn("KinFiles.ancestry")(function* (
   const rows = yield* sql<Row>`WITH RECURSIVE up(file_id, depth) AS (
       SELECT file_id, 0 FROM kin_files WHERE org_id = ${orgId} AND file_id IN ${sql.in([...new Set(ids)])}
       UNION SELECT k.parent_id, up.depth + 1 FROM kin_files k JOIN up ON k.file_id = up.file_id
-        WHERE k.org_id = ${orgId} AND k.parent_id IS NOT NULL AND up.depth < ${MAX_DEPTH + 2}
+        WHERE k.org_id = ${orgId} AND k.parent_id IS NOT NULL AND up.depth < ${MAX_DEPTH}
     )
     SELECT ${sql.literal(ROW)} FROM kin_files f
     WHERE f.org_id = ${orgId} AND f.file_id IN (SELECT file_id FROM up)`;
@@ -128,7 +133,7 @@ export const ancestry = Effect.fn("KinFiles.ancestry")(function* (
 export const chainIn = (rows: ReadonlyMap<string, Row>, fileId: string) => {
   const chain: Array<Row> = [];
   let at: string | null = fileId;
-  while (at !== null && chain.length <= MAX_DEPTH + 2) {
+  while (at !== null && chain.length < MAX_CHAIN) {
     const row = rows.get(at);
     if (row === undefined) return [];
     chain.unshift(row);
@@ -184,6 +189,23 @@ export const recordsSeen = Effect.fn("KinFiles.recordsSeen")(function* (
   }
   return seen;
 });
+/**
+ * What gates a node: a client or project behind a role folder, or a mirrored doc at the version
+ * Files holds. A doc is open only when that version is the latest and the person reads it in
+ * Docs now: while the mirror is behind, it is closed below the owner level.
+ */
+const gateOf = (node: Row) =>
+  roleRecord(node.role) ??
+  (node.recordId === null ? undefined : `${node.recordId}@${node.docVersion ?? 0}`);
+/** A chain's reach as structure, the same whoever is on the team today. */
+export type Reach = { readonly owners: boolean; readonly gates: ReadonlyArray<string> };
+export const reachOf = (chain: ReadonlyArray<Row>): Reach => ({
+  owners: chain.some((node) => node.audience === "owners" || node.ownersOnly === 1),
+  gates: [...new Set(chain.flatMap((node) => gateOf(node) ?? []))].toSorted(),
+});
+/** `after` lets someone in that `before` kept out: the owners' no longer, or a gate gone. */
+export const exceeds = (after: Reach, before: Reach) =>
+  !after.owners && (before.owners || before.gates.some((gate) => !after.gates.includes(gate)));
 const docsSeen = Effect.fn("KinFiles.docsSeen")(function* (
   orgId: KinOrgId,
   personId: KinPersonId,
@@ -192,13 +214,14 @@ const docsSeen = Effect.fn("KinFiles.docsSeen")(function* (
   if (recordIds.length === 0) return [];
   const sql = yield* SqlClient.SqlClient;
   const reader: KinViewer = viewerOfPeople([personId]);
-  const rows = yield* sql<{ recordId: string }>`SELECT r.record_id AS "recordId" FROM kin_records r
+  const rows = yield* sql<{ recordId: string; version: number }>`SELECT r.record_id AS "recordId",
+      pv.version FROM kin_records r
     JOIN kin_doc_versions pv ON pv.org_id = r.org_id AND pv.record_id = r.record_id
       AND pv.version = (SELECT MAX(lv.version) FROM kin_doc_versions lv
         WHERE lv.org_id = r.org_id AND lv.record_id = r.record_id)
     WHERE r.org_id = ${orgId} AND r.register_id = 'docs' AND r.record_id IN ${sql.in(recordIds)}
       AND ${seenBy(sql, reader)} AND ${docVersionSeen(sql, personId)}`;
-  return rows.map((row) => row.recordId);
+  return rows.map((row) => `${row.recordId}@${row.version}`);
 });
 export const sees = (
   viewer: Viewer,
@@ -212,11 +235,11 @@ export const sees = (
         (person) =>
           person.files &&
           chain.every((node) => {
-            const record = roleRecord(node.role) ?? node.recordId ?? undefined;
+            const gate = gateOf(node);
             return (
               node.audience !== "owners" &&
               node.ownersOnly !== 1 &&
-              (record === undefined || seen.get(person.personId)?.has(record) === true)
+              (gate === undefined || seen.get(person.personId)?.has(gate) === true)
             );
           }),
       )));

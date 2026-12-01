@@ -17,6 +17,8 @@ export default Effect.gen(function* () {
     parent_id TEXT,
     name TEXT NOT NULL,
     name_key TEXT NOT NULL,
+    disk_name TEXT NOT NULL,
+    disk_key TEXT NOT NULL,
     audience TEXT CHECK (audience IN ('team', 'owners')),
     owners_only INTEGER NOT NULL DEFAULT 0 CHECK (owners_only IN (0, 1)),
     role TEXT,
@@ -35,6 +37,7 @@ export default Effect.gen(function* () {
     trashed_at INTEGER,
     trashed_by_kind TEXT CHECK (trashed_by_kind IN ('person', 'agent', 'system')),
     trashed_by_id TEXT,
+    trashed_reach_json TEXT,
     PRIMARY KEY (org_id, file_id),
     UNIQUE (org_id, serial),
     CHECK ((parent_id IS NULL) = (name = '')),
@@ -42,8 +45,11 @@ export default Effect.gen(function* () {
   )`;
   yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS kin_files_root ON kin_files (org_id)
     WHERE parent_id IS NULL`;
-  yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS kin_files_name
-    ON kin_files (org_id, parent_id, name_key) WHERE parent_id IS NOT NULL AND trashed_at IS NULL`;
+  // Names people see may repeat in a folder, so what one person can't see never changes the
+  // name another gets; the name on disk is the one kept unique.
+  yield* sql`CREATE INDEX IF NOT EXISTS kin_files_name ON kin_files (org_id, parent_id, name_key)`;
+  yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS kin_files_disk_name
+    ON kin_files (org_id, parent_id, disk_key) WHERE parent_id IS NOT NULL AND trashed_at IS NULL`;
   yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS kin_files_role ON kin_files (org_id, role)
     WHERE role IS NOT NULL AND trashed_at IS NULL`;
   yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS kin_files_record ON kin_files (org_id, record_id)

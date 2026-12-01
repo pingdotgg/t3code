@@ -799,11 +799,11 @@ describe("KinChatService", () => {
       // only through Files' own route, to the requester's own session (`files/http.test.ts`).
       yield* sql`UPDATE kin_people SET sees_docs = 1 WHERE person_id = ${memberId}`;
       yield* sql`INSERT INTO kin_files (org_id, file_id, serial, kind, parent_id, name, name_key,
-          audience, sha256, created_at, changed_at, changed_by_kind)
-        VALUES (${person.orgId}, 'F-1', 1, 'folder', NULL, '', '', 'team', NULL, 0, 0, 'system'),
-          (${person.orgId}, 'F-2', 2, 'folder', 'F-1', 'Money', 'money', 'owners', NULL, 0, 0, 'system'),
-          (${person.orgId}, 'F-3', 3, 'file', 'F-1', 'Brief.txt', 'brief.txt', NULL, 'team-sha', 0, 0, 'system'),
-          (${person.orgId}, 'F-4', 4, 'file', 'F-2', 'Pay.txt', 'pay.txt', NULL, 'money-sha', 0, 0, 'system')`;
+          disk_name, disk_key, audience, sha256, created_at, changed_at, changed_by_kind)
+        VALUES (${person.orgId}, 'F-1', 1, 'folder', NULL, '', '', '', '', 'team', NULL, 0, 0, 'system'),
+          (${person.orgId}, 'F-2', 2, 'folder', 'F-1', 'Money', 'money', 'Money', 'money', 'owners', NULL, 0, 0, 'system'),
+          (${person.orgId}, 'F-3', 3, 'file', 'F-1', 'Brief.txt', 'brief.txt', 'Brief.txt', 'brief.txt', NULL, 'team-sha', 0, 0, 'system'),
+          (${person.orgId}, 'F-4', 4, 'file', 'F-2', 'Pay.txt', 'pay.txt', 'Pay.txt', 'pay.txt', NULL, 'money-sha', 0, 0, 'system')`;
       const teamCopy = "kin-chat-33333333-3333-4333-8333-333333333333-txt";
       const moneyCopy = "kin-chat-44444444-4444-4444-8444-444444444444-txt";
       yield* sql`INSERT INTO kin_file_copies (org_id, sha256, attachment_id, bytes, made_at)
@@ -1005,12 +1005,12 @@ describe("KinChatService", () => {
         VALUES (${memberSession.sessionId}, ${person.orgId}, ${memberId}, 0)`;
       const members = yield* identity.resolve(memberSession);
       yield* sql`INSERT INTO kin_files (org_id, file_id, serial, kind, parent_id, name, name_key,
-          audience, created_at, changed_at, changed_by_kind)
-        VALUES (${person.orgId}, 'F-1', 1, 'folder', NULL, '', '', 'team', 0, 0, 'system'),
-          (${person.orgId}, 'F-2', 2, 'folder', 'F-1', 'Company', 'company', 'team', 0, 0, 'system'),
-          (${person.orgId}, 'F-3', 3, 'folder', 'F-1', 'Money', 'money', 'owners', 0, 0, 'system'),
-          (${person.orgId}, 'F-4', 4, 'file', 'F-2', 'Brief.md', 'brief.md', NULL, 0, 0, 'system'),
-          (${person.orgId}, 'F-5', 5, 'file', 'F-3', 'Q1 layoffs.md', 'q1 layoffs.md', NULL, 0, 0, 'system')`;
+          disk_name, disk_key, audience, created_at, changed_at, changed_by_kind)
+        VALUES (${person.orgId}, 'F-1', 1, 'folder', NULL, '', '', '', '', 'team', 0, 0, 'system'),
+          (${person.orgId}, 'F-2', 2, 'folder', 'F-1', 'Company', 'company', 'Company', 'company', 'team', 0, 0, 'system'),
+          (${person.orgId}, 'F-3', 3, 'folder', 'F-1', 'Money', 'money', 'Money', 'money', 'owners', 0, 0, 'system'),
+          (${person.orgId}, 'F-4', 4, 'file', 'F-2', 'Brief.md', 'brief.md', 'Brief.md', 'brief.md', NULL, 0, 0, 'system'),
+          (${person.orgId}, 'F-5', 5, 'file', 'F-3', 'Q1 layoffs.md', 'q1 layoffs.md', 'Q1 layoffs.md', 'q1 layoffs.md', NULL, 0, 0, 'system')`;
       const sent = yield* service.send(person, {
         chatId: chat.chatId,
         clientMessageId: "files",

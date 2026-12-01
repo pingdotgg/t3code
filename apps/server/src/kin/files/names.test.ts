@@ -42,3 +42,19 @@ describe("Files names", () => {
     assert.strictEqual(numbered("Q4", 3), "Q4 (3)");
   });
 });
+
+describe("Files names, the re-check", () => {
+  it("numbers a 255-byte name with a long extension within 255 bytes, still a valid name", () => {
+    for (const name of [
+      `a.${"x".repeat(253)}`,
+      `${"é".repeat(120)}.${"y".repeat(14)}`,
+      "x".repeat(255),
+    ]) {
+      assert.strictEqual(checkName(name), name, "accepted as given");
+      const next = numbered(name, 12);
+      assert.isAtMost(new TextEncoder().encode(next).length, 255, next);
+      assert.strictEqual(checkName(next), next);
+      assert.notStrictEqual(nameKey(next), nameKey(name));
+    }
+  });
+});

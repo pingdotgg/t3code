@@ -358,28 +358,30 @@ describe("KinFiles", () => {
       // The rename since stops the move's undo: it can't be put back as it was.
       assert.strictEqual((yield* failure(files.undo(orgId, owner, moved))).reason, "invalid_state");
       itemOf(yield* files.undo(orgId, member, renamed));
-      const unmove = yield* files.undo(orgId, owner, moved);
-      const back = itemOf(unmove);
-      assert.deepStrictEqual([back.parentId, back.name], [company, "Plan.txt"]);
-      assert.strictEqual(NodeFS.readFileSync(onDisk("Company", "Plan.txt"), "utf8"), "v1");
-      assert.isFalse(NodeFS.existsSync(onDisk("Unfiled", "Launch plan.txt")));
-      // Undone once only; an undo is itself a change, and undoing it is Redo.
+      // Anything done since, even undone again, keeps the move from being undone as it was.
       assert.strictEqual((yield* failure(files.undo(orgId, owner, moved))).reason, "invalid_state");
-      // Redo: undoing the undo puts the agent's move back.
+      // A fresh move undone puts back exactly; undone once only; undoing the undo is Redo.
+      const again = batchOf(yield* files.move(orgId, agent, [plan.id], company));
+      const unmove = yield* files.undo(orgId, owner, again);
+      const back = itemOf(unmove);
+      assert.deepStrictEqual([back.parentId, back.name], [unfiled, "Plan.txt"]);
+      assert.strictEqual(NodeFS.readFileSync(onDisk("Unfiled", "Plan.txt"), "utf8"), "v1");
+      assert.isFalse(NodeFS.existsSync(onDisk("Company", "Plan.txt")));
+      assert.strictEqual((yield* failure(files.undo(orgId, owner, again))).reason, "invalid_state");
       const redone = itemOf(yield* files.undo(orgId, owner, batchOf(unmove)));
-      assert.deepStrictEqual([redone.parentId, redone.name], [unfiled, "Plan.txt"]);
-      assert.isTrue(NodeFS.existsSync(onDisk("Unfiled", "Plan.txt")));
+      assert.deepStrictEqual([redone.parentId, redone.name], [company, "Plan.txt"]);
+      assert.isTrue(NodeFS.existsSync(onDisk("Company", "Plan.txt")));
       // Trash undone comes back where it was; a made folder undone goes to Trash, never away.
       const binned = batchOf(yield* files.trash(orgId, teamAgent, [plan.id]));
       const restored = itemOf(yield* files.undo(orgId, member, binned));
-      assert.deepStrictEqual([restored.parentId, restored.trashed], [unfiled, undefined]);
+      assert.deepStrictEqual([restored.parentId, restored.trashed], [company, undefined]);
       const made = batchOf(yield* files.makeFolder(orgId, owner, company, "Q4"));
       assert.strictEqual(itemOf(yield* files.undo(orgId, owner, made)).trashed?.daysLeft, 30);
     }));
 
   test("restore goes back where it was, or to the nearest folder still there, and says which", () =>
     Effect.gen(function* () {
-      const { files, roleOf, upload } = yield* setup;
+      const { files, roleOf, upload, onDisk } = yield* setup;
       const company = yield* roleOf("company");
       const q4 = itemOf(yield* files.makeFolder(orgId, owner, company, "Q4"));
       const memo = yield* upload(owner, q4.id, "Memo.txt", "m");
@@ -392,11 +394,10 @@ describe("KinFiles", () => {
       const twin = yield* upload(owner, company, "Notes.txt", "one");
       itemOf(yield* files.trash(orgId, owner, [twin.id]));
       yield* upload(owner, company, "Notes.txt", "two");
-      const named = yield* files.restore(orgId, owner, [twin.id]);
-      assert.strictEqual(
-        named._tag === "changed" ? named.placed?.[0]?.renamed : undefined,
-        "Notes (2).txt",
-      );
+      // Its name stays the one it had; only its name on disk is numbered beside the other.
+      const named = itemOf(yield* files.restore(orgId, owner, [twin.id]));
+      assert.strictEqual(named.name, "Notes.txt");
+      assert.strictEqual(NodeFS.readFileSync(onDisk("Company", "Notes (2).txt"), "utf8"), "one");
     }));
 
   test("no call reaches outside the files root: no .., no absolute path, no link out, no name that folds into another", () =>
@@ -437,19 +438,22 @@ describe("KinFiles", () => {
           "invalid_state",
           name,
         );
-      // One folder can't hold two names that differ only in case or in how a letter is composed.
-      itemOf(yield* files.makeFolder(orgId, owner, company, "Café"));
-      for (const name of ["café", "CAFÉ", "Cafe\u0301"])
+      // People keep the names they give; on disk no two names in a folder fold into one, by
+      // case or by how a letter is composed.
+      for (const name of ["Café", "café", "CAFÉ", "Cafe\u0301"])
         assert.strictEqual(
-          (yield* failure(files.makeFolder(orgId, owner, company, name))).reason,
-          "invalid_state",
-          name,
+          itemOf(yield* files.makeFolder(orgId, owner, company, name)).name,
+          name.normalize("NFC"),
         );
       const other = yield* upload(owner, company, "a.txt", "a");
       assert.strictEqual(
-        (yield* failure(files.rename(orgId, owner, other.id, "BRIEF.txt"))).reason,
-        "invalid_state",
+        itemOf(yield* files.rename(orgId, owner, other.id, "BRIEF.txt")).name,
+        "BRIEF.txt",
       );
+      const onDiskNow = NodeFS.readdirSync(onDisk("Company")).map((name) =>
+        name.normalize("NFKC").toLowerCase(),
+      );
+      assert.strictEqual(new Set(onDiskNow).size, onDiskNow.length);
       // A folder on disk that points outside the root is never followed, and the check says so.
       const outside = NodePath.join(stateDir, "elsewhere");
       NodeFS.mkdirSync(outside);

@@ -17,7 +17,7 @@ import { resolveAttachmentPathById } from "../../attachmentStore.ts";
 import { CHARACTER_ORIGIN } from "../work/docs.ts";
 import { iso } from "../work/recordRows.ts";
 import { asChatError, disk, type FilesCore, ownersRole } from "./core.ts";
-import { type FilesActor, roleRecord } from "./visibility.ts";
+import { type FilesActor, reachOf, roleRecord } from "./visibility.ts";
 import { checkName, fileNameOf, nameKey } from "./names.ts";
 
 /**
@@ -41,11 +41,12 @@ export const withUpkeep = (core: FilesCore) => {
     chainOf,
     addFile,
     newBatch,
-    trashOne,
+    trashItems,
     restoreOne,
     replaceBytes,
     record,
-    freeName,
+    freeDiskName,
+    checkChange,
     placeOf,
     commit,
     relocate,
@@ -54,6 +55,7 @@ export const withUpkeep = (core: FilesCore) => {
     starting,
   } = core.own;
   const { purgeExpired, check } = core;
+  const system: FilesActor = { _tag: "system" };
   const folderFor = Effect.fn("KinFiles.folderFor")(function* (
     orgId: KinOrgId,
     role: string,
@@ -206,12 +208,14 @@ export const withUpkeep = (core: FilesCore) => {
           );
           if (made === undefined) return false;
           if (dropped)
-            yield* trashOne(orgId, { _tag: "system" }, newBatch(), yield* chainOf(orgId, made));
+            yield* trashItems(orgId, system, { all: true }, newBatch(), [
+              yield* chainOf(orgId, made),
+            ]);
           return true;
         }
         let chain = yield* chainOf(orgId, held.fileId);
         if (dropped && held.trashedAt === null && !trashedIn(chain))
-          yield* trashOne(orgId, { _tag: "system" }, newBatch(), chain);
+          yield* trashItems(orgId, system, { all: true }, newBatch(), [chain]);
         if (!dropped && held.trashedAt !== null)
           yield* restoreOne(orgId, { _tag: "system" }, newBatch(), chain);
         chain = yield* chainOf(orgId, held.fileId);
@@ -226,16 +230,31 @@ export const withUpkeep = (core: FilesCore) => {
         const at = yield* Clock.currentTimeMillis;
         chain = yield* chainOf(orgId, held.fileId);
         const wanted = docName(doc, file);
-        if (!trashedIn(chain) && held.parentId !== null && nameKey(held.name) !== nameKey(wanted)) {
-          const name = yield* freeName(orgId, held.parentId, wanted);
-          if (name === held.name) return true;
+        if (!trashedIn(chain) && held.parentId !== null && held.name !== wanted) {
+          const name = wanted;
+          yield* checkChange({
+            orgId,
+            actor: system,
+            viewer: { all: true },
+            outcomes: [
+              {
+                before: reachOf(chain),
+                after: [...chain.slice(0, -1), { ...chain.at(-1)!, name }],
+              },
+            ],
+            whenWider: "require",
+          });
+          const placed = yield* freeDiskName(orgId, held.parentId, name, held.fileId);
           const from = yield* placeOf(orgId, chain);
-          const target = NodePath.join(NodePath.dirname(from), name);
+          const target = NodePath.join(NodePath.dirname(from), placed);
           yield* commit(
-            relocate(from, target).pipe(Effect.mapError(asChatError)),
-            relocate(target, from),
+            placed === held.diskName
+              ? Effect.void
+              : relocate(from, target).pipe(Effect.mapError(asChatError)),
+            placed === held.diskName ? Effect.void : relocate(target, from),
             Effect.gen(function* () {
-              yield* sql`UPDATE kin_files SET name = ${name}, name_key = ${nameKey(name)}
+              yield* sql`UPDATE kin_files SET name = ${name}, name_key = ${nameKey(name)},
+                  disk_name = ${placed}, disk_key = ${nameKey(placed)}
                 WHERE org_id = ${orgId} AND file_id = ${held.fileId}`;
               yield* touched(orgId, held.fileId, actor, at);
               yield* record(

@@ -6,6 +6,8 @@ export const TEMP_PREFIX = ".kin-";
 const NAME_BYTES = 255;
 /** One folder per path part is plenty for a company's files; deeper is refused. */
 export const MAX_DEPTH = 32;
+/** The longest chain of rows from the top of the tree to an item: the top and MAX_DEPTH more. */
+export const MAX_CHAIN = MAX_DEPTH + 1;
 
 export type NameRefusal = { readonly refused: string };
 
@@ -63,13 +65,21 @@ export const fileNameOf = (title: string, extension: string) => {
   return `${cut.trim() || "Untitled"}${extension}`;
 };
 
-/** `Brief.md` taken: `Brief (2).md`, then `(3)`, keeping the extension. */
+const bytesOf = (text: string) => new TextEncoder().encode(text).length;
+/**
+ * `Brief.md` taken: `Brief (2).md`, then `(3)`, keeping the extension. Stem, number and extension
+ * share the 255 bytes: the stem gives way first, then an over-long extension. Always a valid name.
+ */
 export const numbered = (name: string, n: number) => {
   const dot = name.lastIndexOf(".");
-  const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
-  const suffix = ` (${n})${extension}`;
-  let cut = stem;
-  while (cut.length > 0 && new TextEncoder().encode(`${cut}${suffix}`).length > NAME_BYTES)
-    cut = cut.slice(0, -1);
-  return `${cut.trimEnd()}${suffix}`;
+  let [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+  const mark = ` (${n})`;
+  const trimmed = (text: string) => text.replace(/[ .]+$/u, "");
+  while (stem.length > 0 && bytesOf(`${trimmed(stem)}${mark}${extension}`) > NAME_BYTES)
+    stem = [...stem].slice(0, -1).join("");
+  while (extension.length > 1 && bytesOf(`${trimmed(stem)}${mark}${extension}`) > NAME_BYTES)
+    extension = [...extension].slice(0, -1).join("");
+  const candidate = `${trimmed(stem) || "Untitled"}${mark}${extension.length > 1 ? extension : ""}`;
+  const checked = checkName(candidate);
+  return typeof checked === "string" ? checked : `Untitled${mark}`;
 };
