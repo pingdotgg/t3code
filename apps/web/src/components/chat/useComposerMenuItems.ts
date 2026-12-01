@@ -278,6 +278,13 @@ export function useComposerMenuItems({
                 label: "/btw",
                 description: sideChatDisabledReason ?? gt("Same as /side"),
               },
+              {
+                id: "slash:sidesol",
+                type: "slash-command",
+                command: "sidesol",
+                label: "/sidesol",
+                description: sideChatDisabledReason ?? gt("Open a side chat with GPT-6.2 Sol"),
+              },
             ] as const)
           : []),
         ...(freshSessionAvailable

@@ -56,8 +56,13 @@ export function useSideChat(input: {
     const error = squashAtomCommandFailure(failure);
     input.onError(thrownErrorMessage(error, m) ?? fallback);
   };
-  const start = async (threadRef: ScopedThreadRef, message: SideChatMessage | undefined) => {
-    const { runtimeMode, modelSelection } = input.readSettings();
+  const start = async (
+    threadRef: ScopedThreadRef,
+    message: SideChatMessage | undefined,
+    modelOverride: ModelSelection | undefined,
+  ) => {
+    const { runtimeMode, modelSelection: parentModel } = input.readSettings();
+    const modelSelection = modelOverride ?? parentModel;
     const targetThreadId = newThreadId();
     const fork = await forkSideChat({
       environmentId: threadRef.environmentId,
@@ -118,16 +123,18 @@ export function useSideChat(input: {
         return false;
       }
     } else if (modelSelection !== undefined) {
-      useComposerDraftStore.getState().setModelSelection(targetRef, modelSelection);
+      useComposerDraftStore
+        .getState()
+        .setModelSelection(targetRef, modelSelection, { explicit: modelOverride !== undefined });
     }
     useRightPanelStore.getState().openThread(threadRef, targetThreadId);
     return true;
   };
-  const open = async (message?: SideChatMessage) => {
+  const open = async (message?: SideChatMessage, modelOverride?: ModelSelection) => {
     const { threadRef } = input;
     if (!threadRef || pendingRef.current) return false;
     pendingRef.current = true;
-    return start(threadRef, message).finally(() => {
+    return start(threadRef, message, modelOverride).finally(() => {
       pendingRef.current = false;
     });
   };
