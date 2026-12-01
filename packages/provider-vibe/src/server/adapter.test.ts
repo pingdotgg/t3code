@@ -67,7 +67,10 @@ const fakeVibeProcess = Effect.fn("fakeVibeProcess")(function* (
     undefined,
 ) {
   const responses = yield* Queue.unbounded<Record<string, unknown>>();
-  const requests = yield* Queue.unbounded<{ readonly method: string; readonly params: unknown }>();
+  const requests = yield* Queue.unbounded<{
+    readonly method: string;
+    readonly params: Record<string, unknown>;
+  }>();
   const encoder = new TextEncoder();
   let activeStdout = yield* Queue.unbounded<Uint8Array, Cause.Done>();
   const send = (value: unknown) =>
@@ -1253,8 +1256,10 @@ describe("Vibe adapter against an in-memory app-server", () => {
         expect(yield* takeRequest("session/rewind")).toMatchObject({ entryId: "first-input" });
         yield* runtime.startTurn(input(5));
         const nextStart = yield* takeRequest("turn/start");
-        const [nextPrompt] = nextStart["message"] as ReadonlyArray<{ readonly text?: string }>;
-        expect(nextPrompt?.text).toContain("<pull_request_linking>");
+        expect(nextStart["message"]).toMatchObject([
+          { type: "text", text: expect.stringContaining("<pull_request_linking>") },
+          { type: "image" },
+        ]);
       }).pipe(Effect.provide(layerTest)),
     ),
   );
