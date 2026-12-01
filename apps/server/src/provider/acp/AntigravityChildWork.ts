@@ -2060,27 +2060,32 @@ async function readWorkerTranscriptProgress(
         return Option.isSome(decoded) ? [decoded.value] : [];
       });
     const lastStepIndex = steps.at(-1)?.step_index ?? -1;
-    let hasOpenToolCall = false;
-    let toolResultCount = 0;
+    const isRunning = (step: TranscriptStep) => {
+      const status = step.status?.trim().toUpperCase();
+      return status === "RUNNING" || status === "PENDING" || status === "IN_PROGRESS";
+    };
+    const resultSteps: Array<TranscriptStep> = [];
+    let planner: TranscriptStep | undefined;
     for (let index = steps.length - 1; index >= 0; index -= 1) {
       const step = steps[index]!;
       if (step.type === "CHECKPOINT") continue;
       if (!NON_TOOL_RESULT_STEP_TYPES.has(step.type)) {
-        toolResultCount += 1;
-        const normalized = step.status?.trim().toUpperCase();
-        if (normalized === "RUNNING" || normalized === "PENDING" || normalized === "IN_PROGRESS") {
-          hasOpenToolCall = true;
-        }
+        resultSteps.unshift(step);
         continue;
       }
-      if (step.type === "PLANNER_RESPONSE") {
-        const calls = step.tool_calls ?? [];
-        if (calls.filter((call) => call.name !== "swarm_wait").length > toolResultCount) {
-          hasOpenToolCall = true;
-        }
-      }
+      if (step.type === "PLANNER_RESPONSE") planner = step;
       break;
     }
+    // Results pair 1-to-1 with the planner's calls in order, as in the transcript projection.
+    // A worker blocked in `swarm_wait` waits on peers, so it does not hold the deadline.
+    const hasOpenToolCall =
+      planner === undefined
+        ? resultSteps.some(isRunning)
+        : (planner.tool_calls ?? []).some((call, callIndex) => {
+            if (call.name === "swarm_wait") return false;
+            const result = resultSteps[callIndex];
+            return result === undefined || isRunning(result);
+          });
     return { bytes: stat.size, lastStepIndex, hasOpenToolCall };
   } finally {
     await handle.close();

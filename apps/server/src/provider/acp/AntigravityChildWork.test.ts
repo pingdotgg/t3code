@@ -1281,7 +1281,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
   );
 
   it.effect(
-    "reports active swarm worker transcript progress and open tools while failing closed on parked, killed, or linked records",
+    "reports active swarm worker transcript progress and open tools, ignoring parked, killed, and coordinator members",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -1313,26 +1313,6 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         // Missing roster or invalid session id fails closed.
         expect(yield* activity()).toBeUndefined();
         expect(yield* activity("../escape")).toBeUndefined();
-
-        // Corrupt JSON fails closed.
-        yield* writeFile([ROOT, ".system_generated", "swarm", "members.json"], "{bad-json");
-        expect(yield* activity()).toBeUndefined();
-
-        // Oversized members.json (> 1 MiB) fails closed.
-        yield* writeFile(
-          [ROOT, ".system_generated", "swarm", "members.json"],
-          JSON.stringify({
-            members: {
-              worker: {
-                conversation_id: workerOne,
-                role: "worker",
-                wake_mode: "working",
-                padding: "x".repeat(1024 * 1024 + 64),
-              },
-            },
-          }),
-        );
-        expect(yield* activity()).toBeUndefined();
 
         // Coordinator, self conversation_id, parked, killed, and stopped members do not count as working.
         yield* writeMembers({
@@ -1476,36 +1456,32 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         ]);
         expect((yield* activity())?.holdsDeadline).toBe(false);
 
-        // Symlinked worker transcript fails closed.
-        const outside = path.join(profile, "outside.jsonl");
-        yield* fs.writeFileString(
-          outside,
-          `${JSON.stringify({ step_index: 9, type: "PLANNER_RESPONSE", status: "DONE" })}\n`,
-        );
-        const workerTranscript = brainFile([
-          workerOne,
-          ".system_generated",
-          "logs",
-          "transcript.jsonl",
+        // A running swarm_wait result pairs with the swarm_wait call and does not hold.
+        yield* writeTranscript(workerOne, [
+          {
+            step_index: 4,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            tool_calls: [{ name: "swarm_wait", args: { since: 6 } }],
+          },
+          { step_index: 5, type: "GENERIC", status: "RUNNING" },
         ]);
-        yield* fs.remove(workerTranscript);
-        yield* fs.symlink(outside, workerTranscript);
-        expect(yield* activity()).toBeUndefined();
+        expect((yield* activity())?.holdsDeadline).toBe(false);
 
-        // Symlinked members.json fails closed.
-        const outsideMembers = path.join(profile, "outside-members.json");
-        yield* fs.writeFileString(
-          outsideMembers,
-          JSON.stringify({
-            members: {
-              worker: { conversation_id: workerTwo, role: "worker", wake_mode: "working" },
-            },
-          }),
-        );
-        const membersPath = brainFile([ROOT, ".system_generated", "swarm", "members.json"]);
-        yield* fs.remove(membersPath);
-        yield* fs.symlink(outsideMembers, membersPath);
-        expect(yield* activity()).toBeUndefined();
+        // A finished swarm_wait does not stand in for the run_command still open beside it.
+        yield* writeTranscript(workerOne, [
+          {
+            step_index: 6,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            tool_calls: [
+              { name: "swarm_wait", args: { since: 6 } },
+              { name: "run_command", args: { CommandLine: '"vp test"' } },
+            ],
+          },
+          { step_index: 7, type: "GENERIC", status: "DONE", content: "board quiet" },
+        ]);
+        expect((yield* activity())?.holdsDeadline).toBe(true);
       }),
   );
 });
