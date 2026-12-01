@@ -385,6 +385,54 @@ it.layer(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer)))("branch 
       expect(yield* f.remoteHead("fork", "c")).toBe(yield* f.git(["rev-parse", "c"]));
     }).pipe(Effect.scoped),
   );
+  it.effect.each(["update", "continue", "abort", "push"] as const)(
+    "recovers when a merged return branch is deleted: %s",
+    (action) =>
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        yield* f.adopt;
+        const oldB = yield* f.git(["rev-parse", "b"]);
+        const oldC = yield* f.git(["rev-parse", "c"]);
+        const remoteHeads = yield* f.git(["ls-remote", "fork"]);
+        yield* f.git(["checkout", "a"]);
+        const update = f.stacks.update(f.cwd, {
+          mergedBranches: ["a"],
+          ...(action === "push" ? { publishThrough: "c" } : {}),
+          onProgress: (progress) =>
+            Effect.gen(function* () {
+              if (progress.label !== "Restacked c") return;
+              yield* f.git(["branch", "-D", "a"]).pipe(Effect.orDie);
+              if (action === "continue" || action === "abort")
+                return yield* Effect.die("Stopped before returning to the original branch");
+            }),
+        });
+        if (action === "continue" || action === "abort") {
+          expect((yield* update.pipe(Effect.exit))._tag).toBe("Failure");
+          expect((yield* f.stacks.inspect(f.cwd)).operation).not.toBeNull();
+          const restarted = yield* make;
+          yield* restarted.manage({ cwd: f.cwd, action });
+        } else {
+          yield* update;
+        }
+        expect(yield* f.git(["branch", "--list", "a"])).toBe("");
+        expect(yield* f.git(["branch", "--show-current"])).toBe("c");
+        expect((yield* f.stacks.inspect(f.cwd)).operation).toBeNull();
+        if (action === "abort") {
+          expect(yield* f.git(["rev-parse", "b"])).toBe(oldB);
+          expect(yield* f.git(["rev-parse", "c"])).toBe(oldC);
+        } else {
+          expect((yield* f.stacks.inspect(f.cwd)).layers.map((layer) => layer.branch)).toEqual([
+            "b",
+            "c",
+          ]);
+        }
+        if (action === "push") {
+          expect(yield* f.remoteHead("fork", "c")).toBe(yield* f.git(["rev-parse", "c"]));
+        } else {
+          expect(yield* f.git(["ls-remote", "fork"])).toBe(remoteHeads);
+        }
+      }).pipe(Effect.scoped),
+  );
   it.effect("keeps the publication boundary when continuing unfinished hooks", () =>
     Effect.gen(function* () {
       const f = yield* fixture;

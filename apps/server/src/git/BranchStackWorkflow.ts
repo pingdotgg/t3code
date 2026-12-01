@@ -302,6 +302,20 @@ export const make = Effect.gen(function* () {
   });
   const head = (cwd: string, branch: string) =>
     text(cwd, ["rev-parse", "--verify", `refs/heads/${branch}^{commit}`]);
+  const restoreCheckout = Effect.fn("BranchStack.restoreCheckout")(function* (
+    cwd: string,
+    branch: string,
+  ) {
+    const ref = yield* git(cwd, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], true);
+    // A merged return branch can disappear while its descendants are being restacked.
+    if (ref.exitCode === 1) return;
+    if (ref.exitCode !== 0)
+      return yield* failure(
+        cwd,
+        "Could not verify the original branch before restoring the checkout.",
+      );
+    yield* git(cwd, ["checkout", "--quiet", "--no-guess", branch, "--"]);
+  });
   const isAncestor = Effect.fn("BranchStack.isAncestor")(function* (
     cwd: string,
     a: string,
@@ -897,7 +911,7 @@ export const make = Effect.gen(function* () {
       );
     }
     if (journal.publishBranches?.length === 0) {
-      yield* git(cwd, ["checkout", "--quiet", journal.originalBranch]);
+      yield* restoreCheckout(cwd, journal.originalBranch);
       yield* saveStack(
         cwd,
         {
@@ -924,7 +938,7 @@ export const make = Effect.gen(function* () {
         hookIndex: journal.hookIndex ?? 0,
       });
       yield* writeOperation(cwd, journal);
-      yield* git(cwd, ["checkout", "--quiet", journal.originalBranch]);
+      yield* restoreCheckout(cwd, journal.originalBranch);
       if (report) yield* report("Pushing stack...");
       yield* progress("Pushing stack...", (steps) =>
         steps.map((item) =>
@@ -990,12 +1004,12 @@ export const make = Effect.gen(function* () {
         yield* writeOperation(cwd, journal);
       }
       yield* assertClean(cwd);
-      yield* git(cwd, ["checkout", "--quiet", journal.originalBranch]);
+      yield* restoreCheckout(cwd, journal.originalBranch);
     });
     yield* hooks.pipe(
       Effect.onError(() =>
         assertClean(cwd).pipe(
-          Effect.andThen(git(cwd, ["checkout", "--quiet", journal.originalBranch])),
+          Effect.andThen(restoreCheckout(cwd, journal.originalBranch)),
           Effect.ignore,
         ),
       ),
@@ -1244,7 +1258,7 @@ export const make = Effect.gen(function* () {
             if (branch === current) yield* git(cwd, ["reset", "--keep", sha]);
             else yield* git(cwd, ["update-ref", `refs/heads/${branch}`, sha, actual]);
           }
-          yield* git(cwd, ["checkout", "--quiet", pending.originalBranch]);
+          yield* restoreCheckout(cwd, pending.originalBranch);
           yield* removeOperation(cwd);
           return yield* inspect(cwd);
         }
