@@ -49,6 +49,10 @@ const RETRY_BASE_DELAY_MS = 1_000;
 const LEARNED_ROUTE_SAVE_RETRY_DELAY_MS = 1_000;
 const RETRY_MAX_DELAY_MS = 300_000;
 const SESSION_LOSS_RETRY_DELAY_MS = 250;
+// A host that restarts comes back within a couple of minutes (a T3 Connect host also has to
+// provision a tunnel), and nothing signals its return, so retries after a lost session stay short.
+const SESSION_LOSS_RETRY_WINDOW_MS = 120_000;
+const SESSION_LOSS_RETRY_MAX_DELAY_MS = 8_000;
 // Someone is approving this device on the host; check back soon rather than climbing the ladder.
 const APPROVAL_PENDING_RETRY_DELAY_MS = 4_000;
 // A request lives 10 minutes; past that nobody is approving, so a forgotten device backs off.
@@ -170,8 +174,8 @@ export interface EnvironmentSupervisorOptions {
   >;
 }
 
-function retryDelayMs(failureCount: number, random: number): number {
-  const ceiling = Math.min(RETRY_MAX_DELAY_MS, RETRY_BASE_DELAY_MS * 2 ** (failureCount + 1));
+function retryDelayMs(failureCount: number, random: number, maxDelayMs: number): number {
+  const ceiling = Math.min(maxDelayMs, RETRY_BASE_DELAY_MS * 2 ** (failureCount + 1));
   return Math.round(ceiling / 2 + (ceiling / 2) * random);
 }
 
@@ -1255,6 +1259,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     let approvalWaits = 0;
     let latestFailure: ConnectionAttemptError | null = null;
     let pendingRetry = Option.none<PendingRetryTrace>();
+    let sessionLostAtMs = Number.NEGATIVE_INFINITY;
     const resetRetryLadder = () => {
       failureCount = 0;
       backoffFailures = 0;
@@ -1371,6 +1376,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const awaitingApproval =
         error.reason === "approval-pending" && approvalWaits <= APPROVAL_PENDING_FAST_RETRIES;
       if (!awaitingApproval) backoffFailures += 1;
+      const failedAtMs = yield* Clock.currentTimeMillis;
+      if (outcome.established) sessionLostAtMs = failedAtMs;
+      const maxDelayMs =
+        failedAtMs - sessionLostAtMs < SESSION_LOSS_RETRY_WINDOW_MS
+          ? SESSION_LOSS_RETRY_MAX_DELAY_MS
+          : RETRY_MAX_DELAY_MS;
       const delayMs = awaitingApproval
         ? APPROVAL_PENDING_RETRY_DELAY_MS
         : firstLoss
@@ -1378,9 +1389,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           : error.reason === "approval-pending"
             ? Math.max(
                 APPROVAL_PENDING_RETRY_DELAY_MS,
-                retryDelayMs(backoffFailures - 1, yield* Random.next),
+                retryDelayMs(backoffFailures - 1, yield* Random.next, RETRY_MAX_DELAY_MS),
               )
-            : retryDelayMs(backoffFailures - 1, yield* Random.next);
+            : retryDelayMs(backoffFailures - 1, yield* Random.next, maxDelayMs);
       pendingRetry = Option.map(attemptSpan, (previousAttempt) => ({
         previousAttempt,
         failureCount,

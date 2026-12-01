@@ -747,6 +747,42 @@ describe("EnvironmentSupervisor", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect("keeps retries short for a while after losing a live session", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        prepare: (attempt) =>
+          attempt === 1 ? Effect.succeed(PREPARED_CONNECTION) : Effect.fail(transient()),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* TestClock.adjust("1 minute");
+      yield* harness.closeLatestSession(Exit.fail(transient("Session closed.")));
+      const lostAt = yield* Clock.currentTimeMillis;
+
+      let attempt = 0;
+      let delay = 0;
+      while ((yield* Clock.currentTimeMillis) - lostAt < 120_000) {
+        const backoff = yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "backoff" && state.attempt > attempt,
+        );
+        attempt = backoff.attempt;
+        delay = (backoff.retryAt ?? 0) - (yield* Clock.currentTimeMillis);
+        expect(delay).toBeLessThanOrEqual(8_000);
+        yield* TestClock.adjust(delay);
+      }
+
+      const later = yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "backoff" && state.attempt > attempt,
+      );
+      expect((later.retryAt ?? 0) - (yield* Clock.currentTimeMillis)).toBeGreaterThan(8_000);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect(
     "does not reuse a live session's generation when its attempt defects after going live",
     () =>
