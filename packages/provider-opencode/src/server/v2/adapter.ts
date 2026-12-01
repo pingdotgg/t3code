@@ -4434,7 +4434,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           });
           return page.data[0]?.id ?? null;
         }
-        if (id && (yield* isPrompt(sessionId, id))) return id;
+        const prompt = promptOf(turn);
+        if (prompt !== undefined && (yield* isPrompt(sessionId, prompt))) return prompt;
         if (operation === "fork" || promptOf(turn) === undefined) {
           return yield* new ProviderAdapter.ProviderAdapterProtocolError({
             driver: OPENCODE_PROVIDER,
@@ -4503,20 +4504,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const rolledBack = Effect.fnUntraced(function* (
       providerThread: OrchestrationV2ProviderThread,
       sessionId: string,
+      cut: boolean,
     ) {
-      // The history is already cut, so a failed read must not fail the rollback.
-      const head = yield* client.message
+      const read = client.message
         .list({ sessionID: Session.ID.make(sessionId), type: "user", order: "desc", limit: 1 })
         .pipe(
           Effect.map((page) => page.data[0]?.id),
           Effect.timeout(REQUEST_REPLY_TIMEOUT),
-          Effect.catch((cause) =>
-            Effect.logWarning("OpenCode rollback could not read the new conversation head", {
-              sessionId,
-              cause,
-            }).pipe(Effect.as(undefined)),
-          ),
         );
+      // After a cut, a failed read must not fail the rollback; without one it is the only check.
+      const head = cut
+        ? yield* read.pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("OpenCode rollback could not read the new conversation head", {
+                sessionId,
+                cause,
+              }).pipe(Effect.as(undefined)),
+            ),
+          )
+        : yield* read;
       return {
         providerThread: {
           ...providerThread,
@@ -5787,7 +5793,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (boundary !== null) {
             yield* rollBackTo(sessionId, SessionMessage.ID.make(boundary));
           }
-          return yield* rolledBack(providerThread, sessionId);
+          return yield* rolledBack(providerThread, sessionId, boundary !== null);
         },
         (effect, rollbackInput) =>
           effect.pipe(

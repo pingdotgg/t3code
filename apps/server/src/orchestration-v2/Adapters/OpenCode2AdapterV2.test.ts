@@ -7063,7 +7063,6 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         status: "completed",
         reason: "auto",
         summary: "Earlier turns",
-        recent: "",
       },
     ],
   ] as const)("skips a cut turn whose prompt %s and reverts at the next one", ([, found]) =>
@@ -7129,6 +7128,79 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           target: {
             type: "provider_turn",
             checkpointId: CheckpointId.make("checkpoint:rollback-lookup"),
+            appRunOrdinal: 1,
+            providerTurn: turns[0]!,
+          },
+          providerThreadTurns: turns,
+        })
+        .pipe(Effect.flip);
+      assert.equal(failure._tag, "ProviderAdapterRollbackThreadError");
+    }),
+  );
+
+  it.effect("rejects a cut turn whose native ref is not a message without asking OpenCode", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([]);
+      const now = yield* DateTime.now;
+      const turns = ["msg_kept", "ses_child:turn:1"].map((nativeId, index) => ({
+        id: ProviderTurnId.make(`provider-turn:rollback-child:${index}`),
+        providerThreadId: thread.id,
+        nodeId: NodeId.make(`node:rollback-child:${index}`),
+        runAttemptId: RunAttemptId.make(`attempt:rollback-child:${index}`),
+        nativeTurnRef: { driver: OPENCODE_PROVIDER, nativeId, strength: "weak" as const },
+        ordinal: index + 1,
+        status: "completed" as const,
+        startedAt: now,
+        completedAt: now,
+      }));
+      const failure = yield* runtime
+        .rollbackThread({
+          providerThread: thread,
+          target: {
+            type: "provider_turn",
+            checkpointId: CheckpointId.make("checkpoint:rollback-child"),
+            appRunOrdinal: 1,
+            providerTurn: turns[0]!,
+          },
+          providerThreadTurns: turns,
+        })
+        .pipe(Effect.flip);
+      assert.equal(failure._tag, "ProviderAdapterProtocolError");
+    }),
+  );
+
+  it.effect("fails a rollback with nothing to cut when the session is gone", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        out("message.list", { sessionID: SESSION, type: "user", order: "desc", limit: "1" }),
+        reply("message.list", {
+          status: 404,
+          body: {
+            _tag: "SessionNotFoundError",
+            sessionID: SESSION,
+            message: `Session not found: ${SESSION}`,
+          },
+        }),
+      ]);
+      const now = yield* DateTime.now;
+      const turns = ["msg_kept", "msg_dropped"].map((nativeId, index) => ({
+        id: ProviderTurnId.make(`provider-turn:rollback-gone:${index}`),
+        providerThreadId: thread.id,
+        nodeId: NodeId.make(`node:rollback-gone:${index}`),
+        runAttemptId: RunAttemptId.make(`attempt:rollback-gone:${index}`),
+        nativeTurnRef: { driver: OPENCODE_PROVIDER, nativeId, strength: "weak" as const },
+        ordinal: index + 1,
+        status: "completed" as const,
+        startedAt: now,
+        completedAt: now,
+        ...(index === 1 ? { promptDropped: true as const } : {}),
+      }));
+      const failure = yield* runtime
+        .rollbackThread({
+          providerThread: thread,
+          target: {
+            type: "provider_turn",
+            checkpointId: CheckpointId.make("checkpoint:rollback-gone"),
             appRunOrdinal: 1,
             providerTurn: turns[0]!,
           },
