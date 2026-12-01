@@ -52,7 +52,6 @@ import {
   sealPlans,
   CardPlan,
 } from "../widgets/cardPlans.ts";
-import { entryFor } from "../widgets/actionCatalogue.ts";
 import { choiceCardState, type AskInput } from "../widgets/choiceCard.ts";
 import { personClock, personOfChat } from "./openQuestions.ts";
 
@@ -199,6 +198,9 @@ const AnswerJson = Schema.fromJsonString(StoredAnswer);
 const encodeAnswer = Schema.encodeEffect(AnswerJson);
 const decodeAnswer = Schema.decodeUnknownEffect(AnswerJson);
 const privateStampKey = (key: string) => "ask-private:" + key;
+/** The action catalogue imports much of Kin, so it is read at the call: at load it is a cycle. */
+const catalogue = Effect.promise(() => import("../widgets/actionCatalogue.ts"));
+type EntryFor = Effect.Success<typeof catalogue>["entryFor"];
 const askStampKey = (askId: KinAskId) => `ask-source:${askId}`;
 type Request = Pick<Open, "orgId" | "agentId" | "to" | "clientId"> & {
   readonly askerChatId: KinChatId;
@@ -575,7 +577,7 @@ const make = Effect.gen(function* () {
    * The owners' decisions and a draft review are tapped by an owner or co-owner, never in words: as
    * is any action the catalogue marks protected or keeps to the owner level.
    */
-  const protects = (card: CardContent, owner: boolean) =>
+  const protects = (card: CardContent, owner: boolean, entryFor: EntryFor) =>
     owner ||
     card.extras?.draft !== undefined ||
     card.extras?.draftDoc !== undefined ||
@@ -593,7 +595,12 @@ const make = Effect.gen(function* () {
    * Whether each action on the card may run from it. An agent's ask keeps its own drawn kinds; the
    * host may seal any catalogue action, with no draw, and one drawn only by this card's agent.
    */
-  const plansFit = (card: CardContent, agentId: KinAgentId, by: "agent" | "host") =>
+  const plansFit = (
+    card: CardContent,
+    agentId: KinAgentId,
+    by: "agent" | "host",
+    entryFor: EntryFor,
+  ) =>
     !(card.plans ?? []).some(
       (one, i) =>
         one !== undefined &&
@@ -656,9 +663,10 @@ const make = Effect.gen(function* () {
     const name = yield* personName(orgId, personId);
     if (name === undefined) return yield* invalid(notAPerson);
     const person = { _tag: "person", orgId, personId } as const;
-    const protectedAsk = protects(card, owner);
+    const { entryFor } = yield* catalogue;
+    const protectedAsk = protects(card, owner, entryFor);
     if (
-      !plansFit(card, agentId, input.source) ||
+      !plansFit(card, agentId, input.source, entryFor) ||
       // Only the host asks the owners without a company plan (a draft review, Kin's own card).
       (owner &&
         input.source === "agent" &&
@@ -840,9 +848,10 @@ const make = Effect.gen(function* () {
     const before = yield* decodeCard(widget.state);
     const card = input.render();
     const owner = row.recipient === "owner_level";
-    if (!plansFit(card, row.agentId, "host") || card.extras?.send !== undefined)
+    const { entryFor } = yield* catalogue;
+    if (!plansFit(card, row.agentId, "host", entryFor) || card.extras?.send !== undefined)
       return yield* invalid("This action can't run from an ask.");
-    if ((protects(card, owner) ? 1 : 0) !== row.protected)
+    if ((protects(card, owner, entryFor) ? 1 : 0) !== row.protected)
       return yield* invalid("A revised card keeps who may answer it.");
     const { state, blocks } = yield* draw(card, {
       orgId: row.orgId,
