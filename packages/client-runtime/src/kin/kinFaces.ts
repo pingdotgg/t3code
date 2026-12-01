@@ -68,25 +68,34 @@ export function kinInitialsTone(id: string): (typeof KIN_INITIALS_TONES)[number]
 // Agents: a face for what the turn is doing
 
 /**
- * What an agent's face shows. `done` is the short happy moment after a turn ends; `waiting` is a
- * turn that is held (paused, out of budget, no output).
+ * What an agent's face shows. `done` is the short celebration after a turn lands; `noticed`, the
+ * moment it sees the person write; `waiting`, a turn held on a person (paused, deferred, stalled).
  */
 export type KinFaceState =
   | "idle"
   | "thinking"
   | "reading"
   | "writing"
+  | "tool"
   | "waiting"
   | "failed"
-  | "done";
+  | "done"
+  | "noticed";
 
-/** How long the happy moment lasts once a turn ends. */
-export const KIN_FACE_DONE_MS = 1400;
+/** How long the celebration lasts once a turn lands. */
+export const KIN_FACE_DONE_MS = 1800;
+/** How long a face shows it noticed the person's new message. */
+export const KIN_FACE_NOTICE_MS = 900;
 /** A direct chat with nothing new for this long: the face dozes, and its beats grow rare. */
 export const KIN_FACE_DOZE_AFTER_MS = 3 * 60_000;
 
 // The line's words come from the host's fixed table ("Checking my notes", "Making a doc").
+const TOOLS =
+  /^(?:checking (?:kin's computer|github|connected apps|which repos)|running|sending)\b/iu;
 const READS = /^(?:checking|reading|looking|searching|catching up|reviewing)\b/iu;
+const WRITES =
+  /^(?:writing|drafting|making|editing|drawing|putting|noting|commenting|adding|updating|answering)\b/iu;
+const WAITS = /^(?:asking you|waiting)\b/iu;
 const GENERIC = /^(?:thinking|working|starting)\b/iu;
 const REFUSED = /^couldn['’]t\b/iu;
 
@@ -112,7 +121,10 @@ export function kinAgentFaceState(shown: KinShownLine | undefined, failed: boole
       return "waiting";
   }
   if (text === "" || GENERIC.test(text)) return "thinking";
-  return READS.test(text) ? "reading" : "writing";
+  if (WAITS.test(text)) return "waiting";
+  if (TOOLS.test(text)) return "tool";
+  if (READS.test(text)) return "reading";
+  return WRITES.test(text) ? "writing" : "tool";
 }
 
 /** Whether a chat's newest message says its last turn failed. Progress updates don't count. */
@@ -123,6 +135,16 @@ export function kinLastTurnFailed(
     (message) => message.status === "posted" && message.progress !== true,
   );
   return last !== undefined && kinFailedTurnNotice(last);
+}
+
+/** The newest message a person posted in the chat: when it changes, the face notices. */
+export function kinLastPersonMessage(
+  messages: ReadonlyArray<Pick<KinMessage, "messageId" | "status" | "author">>,
+): string | null {
+  return (
+    messages.findLast((message) => message.status === "posted" && message.author._tag === "human")
+      ?.messageId ?? null
+  );
 }
 
 /** One agent turn, as its working line started it. */
@@ -215,55 +237,6 @@ export function kinEndedTurns(
     .filter((one) => one.state !== "seen" && !still.has(one.agentId))
     .map((one) => ({ agentId: one.agentId, wakeupId: one.wakeupId, startedAt: one.startedAt }));
 }
-
-// The idle rhythm: single beats with stillness between, never a loop
-
-export type KinFaceBeat = "blink" | "tilt" | "breath";
-
-const AWAKE: ReadonlyArray<readonly [KinFaceBeat, number]> = [
-  ["blink", 4200],
-  ["blink", 3600],
-  ["tilt", 5200],
-  ["blink", 4800],
-  ["breath", 3900],
-  ["blink", 5600],
-  ["blink", 3300],
-  ["breath", 6100],
-];
-const DOZING: ReadonlyArray<readonly [KinFaceBeat, number]> = [
-  ["breath", 14_000],
-  ["breath", 17_000],
-  ["breath", 21_000],
-];
-
-/** Where a face plays: each client weighs its beats by what a frame of motion costs there. */
-export type KinFaceClient = "web" | "phone";
-
-/**
- * On the phone every animated frame is a full layout commit, so its costly beats (tilt, breath)
- * come one in this many awake beats, alternating; the rest are blinks, a cheap cross-fade.
- */
-const PHONE_COSTLY_EVERY = 8;
-
-/**
- * The `index`th beat of a resting face and how long to wait before it. Awake, a beat every few
- * seconds; after `KIN_FACE_DOZE_AFTER_MS` of quiet, eyes shut and a slow breath now and then.
- */
-export function kinFaceBeat(
-  index: number,
-  quietMs: number,
-  client: KinFaceClient,
-): { readonly beat: KinFaceBeat; readonly waitMs: number } {
-  const at = Math.abs(Math.trunc(index));
-  const dozing = kinFaceDozing(quietMs);
-  const beats = dozing ? DOZING : AWAKE;
-  const [beat, waitMs] = beats[at % beats.length]!;
-  if (client === "web" || dozing) return { beat, waitMs };
-  if (at % PHONE_COSTLY_EVERY !== PHONE_COSTLY_EVERY - 1) return { beat: "blink", waitMs };
-  return { beat: Math.trunc(at / PHONE_COSTLY_EVERY) % 2 === 0 ? "tilt" : "breath", waitMs };
-}
-
-const kinFaceDozing = (quietMs: number) => quietMs >= KIN_FACE_DOZE_AFTER_MS;
 
 // Which faces live
 

@@ -1,108 +1,40 @@
 /*
- * A live agent face (KinAgentFace.tsx). Transform and opacity only, on plain elements, so the
- * compositor plays every frame: blobatar's own motion.css animates SVG internals and custom
- * properties, which repaint on the main thread, so it is not loaded. `useFaceRunning` in the component
- * sets the play state: paused off screen, in a hidden tab and under reduced motion.
+ * A live agent face (KinAgentFace.tsx): the body and the eyes are two images, each under a resting
+ * layer (the pose's tilt or slump) and a gesture layer the Web Animations play. Transform only, so
+ * the compositor draws every frame: blobatar's own motion.css animates SVG internals and repaints
+ * on the main thread, so it is not loaded.
  */
+[data-kin-face-rest],
 [data-kin-face-body] {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
   transform-origin: 50% 85%;
-  animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 }
 
-[data-kin-face-body] > img {
+[data-kin-face-eyes-rest],
+[data-kin-face-eyes] {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 50%;
+  will-change: var(--visible-animation-will-change, auto);
+}
+
+[data-kin-face-body] img,
+[data-kin-face-eyes] img {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
 }
 
-[data-kin-face-lid] {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-}
-
 @media (prefers-reduced-motion: no-preference) {
-  /* Thinking: a slow sway, weighing it up. */
-  [data-kin-face="thinking"] > [data-kin-face-body] {
-    animation: kin-face-ponder 2.4s ease-in-out infinite alternate;
-    animation-play-state: var(--visible-animation-state, paused);
-  }
-
-  /* Reading: a small nod down the lines. */
-  [data-kin-face="reading"] > [data-kin-face-body] {
-    animation: kin-face-nod 2.6s ease-in-out infinite;
-    animation-play-state: var(--visible-animation-state, paused);
-  }
-
-  /* Writing: a quicker lean into the page. */
-  [data-kin-face="writing"] > [data-kin-face-body] {
-    animation: kin-face-scribble 0.9s ease-in-out infinite;
-    animation-play-state: var(--visible-animation-state, paused);
-  }
-
-  /* Done: one happy hop, then still. */
-  [data-kin-face="done"] > [data-kin-face-body] {
-    animation: kin-face-hop 620ms cubic-bezier(0.22, 1, 0.36, 1) 1;
-    animation-play-state: var(--visible-animation-state, paused);
-  }
-
-  /* Failed: it sinks a little and stays there. */
-  [data-kin-face="failed"] > [data-kin-face-body] {
-    animation: kin-face-droop 520ms cubic-bezier(0.22, 1, 0.36, 1) 1 both;
-    animation-play-state: var(--visible-animation-state, paused);
-  }
-}
-
-@keyframes kin-face-ponder {
-  from {
-    transform: rotate(-5deg);
-  }
-  to {
-    transform: rotate(5deg);
-  }
-}
-
-@keyframes kin-face-nod {
-  0%,
-  100% {
-    transform: none;
-  }
-  50% {
-    transform: translateY(0.75px) rotate(4deg);
-  }
-}
-
-@keyframes kin-face-scribble {
-  0%,
-  100% {
-    transform: none;
-  }
-  50% {
-    transform: scale(1.05, 0.96);
-  }
-}
-
-@keyframes kin-face-hop {
-  0% {
-    transform: none;
-  }
-  35% {
-    transform: translateY(-18%) scale(0.96, 1.05);
-  }
-  70% {
-    transform: translateY(0) scale(1.06, 0.95);
-  }
-  100% {
-    transform: none;
-  }
-}
-
-@keyframes kin-face-droop {
-  from {
-    transform: none;
-  }
-  to {
-    transform: translateY(6%) scale(1.02, 0.97);
+  /* A new pose settles in with a little overshoot; under reduced motion it simply changes. */
+  [data-kin-face-rest],
+  [data-kin-face-eyes-rest] {
+    transition: transform 480ms cubic-bezier(0.34, 1.4, 0.64, 1);
   }
 }

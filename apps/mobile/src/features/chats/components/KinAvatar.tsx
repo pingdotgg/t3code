@@ -14,7 +14,8 @@ import { useAssetUrl } from "../../../state/assets";
 import { useKinHostProfiles } from "../state/useKinProfiles";
 import { KinAgentFace, type KinFace } from "./KinAgentFace";
 
-const SIZE = { mini: 18, small: 28, regular: 40, large: 48, profile: 88 } as const;
+// `bar` matches the navigation bar's round back button, so a chat's face reads beside it.
+const SIZE = { mini: 18, small: 28, bar: 44, regular: 40, large: 48, profile: 88 } as const;
 
 /**
  * Who a chat is with. A person is the picture they chose, else their initials; an agent or a
@@ -22,7 +23,7 @@ const SIZE = { mini: 18, small: 28, regular: 40, large: 48, profile: 88 } as con
  */
 export function KinAvatar(props: {
   readonly avatar: KinAvatarView;
-  /** `mini` leads an author line; `small` sits beside a title; `large` heads a details sheet. */
+  /** `mini` leads an author line; `bar` sits beside a chat's title; `large` heads a details sheet. */
   readonly size?: keyof typeof SIZE;
   /** An agent's state on an open chat; without it the face is still, as in every list. */
   readonly face?: KinFace | undefined;

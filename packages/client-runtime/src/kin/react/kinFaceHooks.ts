@@ -6,9 +6,11 @@ import { createKinFaceDoze } from "../kinFaceBeats.ts";
 import { createKinLabelHold, type KinLabelHoldSnapshot } from "../kinLive.ts";
 import {
   KIN_FACE_DONE_MS,
+  KIN_FACE_NOTICE_MS,
   KIN_FACE_REST,
   kinEndedTurns,
   kinFaceStep,
+  kinLastPersonMessage,
   kinLineSlots,
   kinTurnLanded,
   type KinFaceState,
@@ -27,8 +29,9 @@ const sameTurn = (a: KinFaceTurn | null, b: KinFaceTurn | null) =>
     a.startedAt === b.startedAt);
 
 /**
- * The state a face shows: its own, with a short happy moment once a turn it watched has landed a
- * reply. `turn` is its working line's turn while there is one; a stop or a failure just rests.
+ * The state a face shows: its own, with a short celebration once a turn it watched has landed a
+ * reply, and a start when the person writes. `turn` is its working line's turn while there is
+ * one; a stop or a failure just rests.
  */
 export function useKinShownFace(
   state: KinFaceState,
@@ -48,7 +51,21 @@ export function useKinShownFace(
     const timer = setTimeout(() => setHopping(false), KIN_FACE_DONE_MS);
     return () => clearTimeout(timer);
   }, [hopping]);
-  return hopping && state === "idle" ? "done" : state;
+  const person = kinLastPersonMessage(messages);
+  const [seen, setSeen] = useState(person);
+  const [noticing, setNoticing] = useState(false);
+  if (person !== seen) {
+    setSeen(person);
+    if (person !== null) setNoticing(true);
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the noticed moment on a timer
+  useEffect(() => {
+    if (!noticing) return;
+    const timer = setTimeout(() => setNoticing(false), KIN_FACE_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [noticing]);
+  if (state !== "idle") return state;
+  return hopping ? "done" : noticing ? "noticed" : "idle";
 }
 
 /**
