@@ -1020,7 +1020,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           const child = yield* spawner.spawn(
             ChildProcess.make(tar, ["-xOzf", archivePath, asset.executable.name], {
               stdout: "pipe",
-              stderr: "pipe",
+              stderr: "ignore",
             }),
           );
           let extractedBytes = 0;
