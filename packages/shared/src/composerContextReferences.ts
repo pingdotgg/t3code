@@ -166,7 +166,7 @@ const FENCE_CLOSER = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/;
 // Parsed rather than matched: a fence ends with its list item or blockquote, and a four-space
 // indent is not one. Only closed fences count: chips are appended at the end of the prompt, and
 // an unclosed fence above them would run to the end and silently drop their context.
-function fencedCodeRanges(markdown: string, inline = false) {
+function codeRanges(markdown: string, inline = false) {
   const ranges: Array<{ start: number; end: number }> = [];
   if (!markdown.includes(inline ? "`" : "```") && !markdown.includes("~~~")) return ranges;
   // Remark omits the leading BOM from its offsets.
@@ -178,7 +178,10 @@ function fencedCodeRanges(markdown: string, inline = false) {
       if (parserStart === undefined || parserEnd === undefined) return;
       const start = parserStart + sourceOffset;
       const end = parserEnd + sourceOffset;
-      if (node.type === "inlineCode") ranges.push({ start, end });
+      if (node.type === "inlineCode") {
+        ranges.push({ start, end });
+        return;
+      }
       const source = markdown.slice(start, end);
       const opener = FENCE_OPENER.exec(source)?.[0];
       const lastLineStart = Math.max(source.lastIndexOf("\n"), source.lastIndexOf("\r")) + 1;
@@ -205,7 +208,7 @@ export function collectComposerContextReferences(
 ): ComposerContextReferenceOccurrence[] {
   const occurrences: ComposerContextReferenceOccurrence[] = [];
   if (!text.includes("](t3-context:")) return occurrences;
-  const fences = fencedCodeRanges(text);
+  const fences = codeRanges(text);
   let fenceIndex = 0;
   for (const match of text.matchAll(CONTEXT_LINK)) {
     const start = match.index;
@@ -453,7 +456,7 @@ export function projectComposerContextForProvider(input: {
     recordsById.set(record.contextId, recordsById.has(record.contextId) ? undefined : record);
   }
   // Drafts keep a chip the user wrapped in backticks; only an unbound link there is an example.
-  const inline = fencedCodeRanges(input.text, true);
+  const inline = codeRanges(input.text, true);
   const isExample = ({ contextId, start, end }: ComposerContextReferenceOccurrence) =>
     !recordsById.has(contextId) && inline.some((code) => code.start <= start && end <= code.end);
   const body = expandAssistantCitationsForProvider(
