@@ -326,7 +326,9 @@ const make = Effect.gen(function* () {
             `workflow:interrupt:${thread}:${target.turnId ?? ""}:${yield* Clock.currentTimeMillis}`,
           ),
           reason: "Its workflow run was cancelled",
-          ...(target.turnId === undefined ? {} : { runId: target.turnId as RunId }),
+          ...(target.turnId === undefined
+            ? {}
+            : { runId: target.turnId as RunId, followRestart: true }),
         })
         .pipe(Effect.mapError(failed("Could not stop the thread")));
       return stopped.type === "interrupt_requested" ? ("stopped" as const) : ("ended" as const);

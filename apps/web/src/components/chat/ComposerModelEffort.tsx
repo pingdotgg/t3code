@@ -684,11 +684,14 @@ function PermissionsMenu(props: {
 }) {
   const gt = useGT();
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const current = props.options.find((option) => option.mode === props.runtimeMode);
   if (!current) return null;
   const CurrentIcon = current.icon;
   return (
     <Menu
+      open={menuOpen}
+      onOpenChange={setMenuOpen}
       onOpenChangeComplete={(open) => {
         if (open) focusCheckedPermission(triggerRef.current);
       }}
@@ -708,7 +711,21 @@ function PermissionsMenu(props: {
         {current.label}
         <ChevronUpIcon aria-hidden="true" className="size-3" />
       </MenuTrigger>
-      <MenuPopup side="top" align="end" {...composerFloatingLayerProps}>
+      <MenuPopup
+        side="top"
+        align="end"
+        {...composerFloatingLayerProps}
+        onBlur={(event) => {
+          // Base UI skips focus-out dismissal when focus returns to the pre-open trigger.
+          if (
+            event.relatedTarget instanceof Node &&
+            !event.currentTarget.contains(event.relatedTarget) &&
+            !triggerRef.current?.contains(event.relatedTarget)
+          ) {
+            setMenuOpen(false);
+          }
+        }}
+      >
         <ComposerPermissionsSection
           runtimeMode={props.runtimeMode}
           runtimeModeOptions={props.options}

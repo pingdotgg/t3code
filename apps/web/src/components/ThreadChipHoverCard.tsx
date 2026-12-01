@@ -47,7 +47,11 @@ export function ThreadChipHoverCard(props: {
       footer={
         supportsMultiplePullRequests && shell && shell.pullRequests.length > 0 ? (
           <div className="border-t border-border/60 pt-2 pl-0.5 text-xs text-muted-foreground">
-            <ThreadPullRequestsMiniList pullRequests={shell.pullRequests} />
+            <ThreadPullRequestsMiniList
+              environmentId={shell.environmentId}
+              projectId={shell.projectId}
+              pullRequests={shell.pullRequests}
+            />
           </div>
         ) : null
       }

@@ -1054,6 +1054,11 @@ export class GhosttyTerminalSurface {
     return this.core.selectionText();
   }
 
+  /** The selection with one line per terminal row, soft-wrapped rows included. */
+  getSelectionRows(): string {
+    return this.core.selectionText({ unwrap: false });
+  }
+
   /** An upper bound on the selection's size, read without formatting its text. */
   getSelectionCellCount(): number {
     const range = this.core.selectionRange();
