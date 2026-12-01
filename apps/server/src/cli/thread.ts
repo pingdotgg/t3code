@@ -835,13 +835,22 @@ export const titleFromMessage = (message: string) => {
       .split(/[\r\n\u2028\u2029]/, 1)[0]
       ?.trim() ?? "";
   if (firstLine.length <= TITLE_MAX_CHARS) return firstLine;
-  // Never split an emoji or cut a combining mark off its letter. Read one code
-  // point at the cut: a mark outside the BMP is two code units.
-  let title = firstLine.slice(0, TITLE_MAX_CHARS - 1).replace(/[\uD800-\uDBFF]$/u, "");
-  while (title && /^\p{M}/u.test(firstLine.slice(title.length, title.length + 2))) {
-    title = Array.from(title).slice(0, -1).join("");
+  const kept: string[] = [];
+  let length = 0;
+  let next = "";
+  for (const { segment } of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(
+    firstLine,
+  )) {
+    if (length + segment.length > TITLE_MAX_CHARS - 1) {
+      next = segment;
+      break;
+    }
+    kept.push(segment);
+    length += segment.length;
   }
-  return `${title.trimEnd()}…`;
+  // Some marks, such as Myanmar vowel signs, start their own grapheme; never cut one off its letter.
+  while (kept.length > 0 && /^\p{M}/u.test(next)) next = kept.pop() ?? "";
+  return `${kept.join("").trimEnd()}…`;
 };
 
 const launchWorkspaceStrategy = (input: {
