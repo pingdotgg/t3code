@@ -428,7 +428,10 @@ function PasteHarness(props: {
     countReservedAttachments: () => 0,
     addComposerImage: (image: ComposerImageAttachment) => [image.id],
     addComposerImagesToDraft: (images: ComposerImageAttachment[]) => images.map(({ id }) => id),
-    addComposerFilesToDraft: (files: ComposerFileAttachment[]) => files.map(({ id }) => id),
+    addComposerFilesToDraft: (files: ComposerFileAttachment[]) => {
+      const ids = files.map(({ id }) => id);
+      return { addedIds: ids, committedIds: ids };
+    },
     removeComposerImageFromDraft: () => {},
     insertAttachmentReferences: props.insertAttachmentReferences,
   });
