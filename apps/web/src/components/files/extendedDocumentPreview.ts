@@ -92,8 +92,8 @@ function odfStyleHidden(
   }
   return undefined;
 }
-// Writer saves bold, italic, underline and strikethrough as character style properties, like RTF's \b, \i, \ul and \strike.
-function odfStyleMarks(styles: Map<string, XmlNode>, name = "", family = "text") {
+// Writer saves bold, italic, underline and strikethrough as character or paragraph style properties, like RTF's \b, \i, \ul and \strike.
+function odfStyleMarks(styles: Map<string, XmlNode>, family: "text" | "paragraph", name = "") {
   const found: Partial<Record<string, string>> = {};
   let style = styles.get(`auto\n${family}\n${name}`) ?? styles.get(`common\n${family}\n${name}`);
   for (const seen = new Set<XmlNode>(); style && !seen.has(style);) {
@@ -291,8 +291,8 @@ async function odfHtml(
     node.name === "text:span" || node.name === "text:p"
       ? odfStyleMarks(
           listStyles,
-          node.attrs["text:style-name"],
           node.name === "text:p" ? "paragraph" : "text",
+          node.attrs["text:style-name"],
         )
       : { marks: [], normalWeight: false, normalStyle: false };
   const content = marks.reduceRight((html, mark) => `<${mark}>${html}</${mark}>`, children);
