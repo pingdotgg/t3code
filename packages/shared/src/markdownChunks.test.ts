@@ -78,6 +78,12 @@ describe("splitMarkdown", () => {
     const htmlBlock = ["<div>", "x".repeat(4100), "\u00a0", "# literal", "</div>"].join("\n");
     expect(splitLargeMarkdown(htmlBlock)).toHaveLength(1);
 
+    const rawTag = ["<pre\u00a0>", "", "x".repeat(4100), "", "# heading"].join("\n");
+    expect(splitLargeMarkdown(rawTag).map((chunk) => chunk.text.split("\n")[0])).toEqual([
+      "<pre\u00a0>",
+      "# heading",
+    ]);
+
     const listFence = "- ~~~md\n\u00a0\n\n  [real]: /right\n\n[real]";
     expect(splitMarkdown(listFence, 1).definitions).toBe("[real]: /right");
   });
@@ -839,6 +845,27 @@ describe("chunked Markdown footnotes", () => {
     expect(findFootnoteRefChunkIndex(footnotes!, 1, 3)).toBeNull();
   });
 
+  it.each([" \t", "  \t", "   \t"])(
+    "keeps a footnote paragraph indented with %j as a continuation",
+    (indent) => {
+      const definition = `[^b]: First paragraph\n\n${indent}Second paragraph`;
+      const { footnotes } = splitMarkdown(
+        `Filler ${"x".repeat(4100)}\n\nReal[^b]\n\n${definition}`,
+      );
+      expect(footnotes?.definitions).toBe(definition);
+    },
+  );
+
+  it.each([" \t", "  \t", "   \t"])(
+    "keeps a footnote-like reference in indented code after a list dedented with %j literal",
+    (indent) => {
+      const { footnotes } = splitMarkdown(
+        `Filler ${"x".repeat(4100)}\n\n123. item\n\n${indent}code\n\n    code[^a]\n\n[^a]: note`,
+      );
+      expect(footnotes).toBeUndefined();
+    },
+  );
+
   it("keeps task list offsets exact when footnote seed prefix is prepended", () => {
     const filler = Array.from({ length: 40 }, (_, i) => `Section ${i} ${"x".repeat(120)}`).join(
       "\n\n",
@@ -969,5 +996,50 @@ describe("chunked Markdown footnotes", () => {
     expect(footnotes?.chunkRefs.flat()).toEqual(["a", "b"]);
     const section = buildMarkdownFootnotesSection(definitions, footnotes)!.text;
     expect(section.startsWith("[^a] [^b]\n\n")).toBe(true);
+  });
+
+  it.each([
+    ["a list item", "- Item[^a]`"],
+    ["a quote", "> Quote[^a]`"],
+    ["a thematic break", "***\nText[^a]`"],
+  ])(
+    "scans %s that interrupts a paragraph apart from the surrounding code spans",
+    (_name, block) => {
+      const text = [
+        `Filler ${"x".repeat(4100)}`,
+        "",
+        "`open",
+        block,
+        "",
+        "Real[^b]",
+        "",
+        "[^a]: First note",
+        "[^b]: Second note",
+      ].join("\n");
+
+      const { chunks, footnotes } = splitMarkdown(text);
+      expect(chunks.length).toBeGreaterThan(1);
+      expect(footnotes?.chunkRefs.flat()).toEqual(["a", "b"]);
+    },
+  );
+
+  it.each([
+    ["a continued quote line", "> `open\n> Quote[^a]`"],
+    ["a list marker that cannot interrupt", "`open\n2. Item[^a]`"],
+  ])("keeps code spans paired across %s", (_name, block) => {
+    const text = [
+      `Filler ${"x".repeat(4100)}`,
+      "",
+      block,
+      "",
+      "Real[^b]",
+      "",
+      "[^a]: First note",
+      "[^b]: Second note",
+    ].join("\n");
+
+    const { chunks, footnotes } = splitMarkdown(text);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(footnotes?.chunkRefs.flat()).toEqual(["b"]);
   });
 });
