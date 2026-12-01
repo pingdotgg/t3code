@@ -4,8 +4,14 @@ import { useRef } from "react";
 
 import { Input } from "../ui/input";
 import { ForkBotRowLayoutRow } from "./ForkBotRowLayout";
+import { usePrimaryEnvironmentId } from "~/state/environments";
 import { ForkBotsMap } from "./ForkBotsMap";
-import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
+import {
+  SettingResetButton,
+  SettingsPageContainer,
+  SettingsRow,
+  SettingsSection,
+} from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useSearchableSetting } from "./settingsSearch";
 import {
@@ -14,8 +20,26 @@ import {
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 
+/** fork: bots. Settings → Bots: the bots directory, the sidebar's bot rows, and the fleet map. */
+export function ForkBotsSettings() {
+  const setting = useSearchableSetting();
+  const { scope } = useSettingsScope();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  // The map draws one machine's fleet: the selected one, else the primary.
+  const environmentId =
+    ("environmentId" in scope ? scope.environmentId : null) ?? primaryEnvironmentId;
+  return (
+    <SettingsPageContainer>
+      <ForkBotsSettingsSection />
+      <SettingsSection {...setting("fork-bots-map")}>
+        <ForkBotsMap environmentId={environmentId} />
+      </SettingsSection>
+    </SettingsPageContainer>
+  );
+}
+
 // Bots are per machine, so the row edits server settings only.
-export function ForkBotsSettingsSection() {
+function ForkBotsSettingsSection() {
   const gt = useGT();
   const setting = useSearchableSetting();
   const { scope, targets } = useSettingsScope();
@@ -69,7 +93,6 @@ export function ForkBotsSettingsSection() {
         }
       />
       {scope.kind === "all" ? <ForkBotRowLayoutRow /> : null}
-      {scope.kind === "all" ? <ForkBotsMap /> : null}
     </SettingsSection>
   );
 }

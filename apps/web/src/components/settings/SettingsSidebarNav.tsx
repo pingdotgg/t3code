@@ -12,6 +12,7 @@ import {
   FlaskConicalIcon,
   BotIcon,
   createLucideIcon,
+  BotMessageSquareIcon, // fork: bots
   CalendarClockIcon,
   FileDiffIcon,
   FolderTreeIcon,
@@ -107,6 +108,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/browser": GlobeIcon,
   "/settings/devices": SmartphoneIcon,
   "/settings/scheduled-tasks": CalendarClockIcon,
+  "/settings/bots": BotMessageSquareIcon, // fork: bots
   "/settings/source-control": GitBranchIcon,
   "/settings/worktrees": FolderTreeIcon,
   "/settings/connections": ServerIcon,

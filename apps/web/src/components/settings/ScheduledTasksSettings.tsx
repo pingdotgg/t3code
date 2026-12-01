@@ -119,7 +119,6 @@ import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuSeparator } from "../ui/men
 import { ToggleGroup, Toggle } from "../ui/toggle-group";
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "../ui/empty";
 import { Skeleton } from "../ui/skeleton";
-import { ForkBotsSettingsSection } from "./ForkBotsSettings"; // fork: bots
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { createModelSelection } from "@t3tools/shared/model";
@@ -521,8 +520,6 @@ export function ScheduledTasksSettings(target: {
           </div>
         )}
       </SettingsSection>
-      {/* fork: bots */}
-      <ForkBotsSettingsSection />
       {editor ? (
         <ScheduledTaskEditorDialog
           key={`${editor.environmentId}:${editor.task?.id ?? "new"}`}

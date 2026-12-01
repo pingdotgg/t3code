@@ -11,7 +11,9 @@ import {
   EyeIcon,
   EyeOffIcon,
   HistoryIcon,
+  NetworkIcon,
 } from "lucide-react";
+import { Link } from "@tanstack/react-router";
 import { createElement, lazy, Suspense, useState } from "react";
 
 import { useLocalStorage } from "../hooks/useLocalStorage";
@@ -141,6 +143,7 @@ export function BotsHeader(props: {
   const showAllLabel = section.showAll
     ? gt("Hide quiet bots", { $context: "sidebar bots section" })
     : gt("Show all bots", { $context: "sidebar bots section" });
+  const mapLabel = gt("Open the bots map", { $context: "sidebar bots section" });
   const dock = section.expanded ? [] : section.needsYou;
   return (
     <SortableSidebarMarker
@@ -178,6 +181,21 @@ export function BotsHeader(props: {
           ) : null}
         </div>
       ) : null}
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Link
+              to="/settings/bots"
+              hash="fork-bots-map"
+              aria-label={mapLabel}
+              className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+            />
+          }
+        >
+          <NetworkIcon className="size-3" />
+        </TooltipTrigger>
+        <TooltipPopup side="top">{mapLabel}</TooltipPopup>
+      </Tooltip>
       <Tooltip>
         <TooltipTrigger
           render={

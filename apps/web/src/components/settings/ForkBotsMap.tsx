@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { MaximizeIcon, MinusIcon, PlusIcon, SearchIcon } from "lucide-react";
@@ -8,7 +9,6 @@ import { type PointerEvent, useEffect, useEffectEvent, useId, useRef, useState }
 
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
-import { usePrimaryEnvironmentId } from "~/state/environments";
 import { useForkBots } from "~/state/forkBots";
 import { environmentThreadShells } from "~/state/threads";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -34,10 +34,10 @@ import {
 const CANVAS_HEIGHT = { min: 220, max: 720 };
 
 /** fork: bots. The fleet as clusters by group, with arrows for the links between briefs. */
-export function ForkBotsMap() {
+export function ForkBotsMap(props: { readonly environmentId: EnvironmentId | null }) {
   const gt = useGT();
   const navigate = useNavigate();
-  const environmentId = usePrimaryEnvironmentId();
+  const { environmentId } = props;
   const list = useForkBots(environmentId);
   const shells = useAtomValue(environmentThreadShells.threadShellsAtom);
   const [canvas, setCanvas] = useState<HTMLDivElement | null>(null);
