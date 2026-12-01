@@ -231,13 +231,15 @@ function serializeDetails(details: Element): string {
   const contentNode = details.querySelector(":scope > * [data-markdown-details-content]");
   const content = contentNode ? serializeChildren(contentNode).trim() : "";
   const open = details.getAttribute("data-markdown-details-open") === "true" ? " open" : "";
-  return `<details${open}>\n<summary>${summary}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
+  return `<details${open}>\n<summary>${escapeHtml(summary)}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
 }
 
 // Prose that would read as inline Markdown once pasted back: a backslash before punctuation,
-// backticks, opening brackets, and emphasis or strikethrough runs (user remark-gfm sets
-// singleTilde: false). A closing bracket stays bare: `\[…\]` would read as display math.
-const INLINE_MARKDOWN = /\\(?=[!-/:-@[-`{-~\n]|$)|[`[]|\*+|_+|~{2,}/g;
+// backticks, opening brackets, tag or autolink starts, character references, and emphasis or
+// strikethrough runs (user remark-gfm sets singleTilde: false). A closing bracket stays bare:
+// `\[…\]` would read as display math.
+const INLINE_MARKDOWN =
+  /\\(?=[!-/:-@[-`{-~\n]|$)|[`[]|<(?=[A-Za-z/!?])|&(?=#?[A-Za-z0-9]+;)|\*+|_+|~{2,}/g;
 const ESCAPED_PUNCTUATION = /\\([!-/:-@[-`{-~])/g;
 
 /** Where a word's unfinished drive path starts, after which backslashes and brackets read literally. */

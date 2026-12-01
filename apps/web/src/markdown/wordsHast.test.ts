@@ -3,7 +3,11 @@ import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { searchableMessageSegments } from "@t3tools/shared/threadFindText";
-import { extractMarkdownLinkHrefs, isMarkdownFileLinkLabel } from "@t3tools/shared/markdownLinks";
+import {
+  encodeMarkdownLinkBoundaryWhitespace,
+  extractMarkdownLinkHrefs,
+  isMarkdownFileLinkLabel,
+} from "@t3tools/shared/markdownLinks";
 
 import {
   decodeMarkdownLinkEscapes,
@@ -39,6 +43,20 @@ it.each([
   const anchor = paragraph.children[0] as Element;
   expect(decodeURIComponent(String(anchor.properties.href))).toBe(expected);
   expect(decodeMarkdownLinkEscapes(extractMarkdownLinkHrefs(markdown)[0]!)).toBe(expected);
+});
+
+it.each([
+  "</tmp/one/a.ts >",
+  "</tmp/one/a&amp;.ts\t>",
+  "< /tmp/one/b.ts >",
+  "</tmp/one/a% é[😀] b.ts >",
+])("keys angle destination %s by the href the renderer writes", (destination) => {
+  const markdown = `[a](${destination})`;
+  const anchor = (markdownTree(markdown).children[0] as Element).children[0] as Element;
+  const href = extractMarkdownLinkHrefs(markdown)[0]!;
+  expect(encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), false)).toBe(
+    anchor.properties.href,
+  );
 });
 
 // The chat's syntax in the shapes agents and review bots write it, and raw HTML, with the HTML
@@ -170,7 +188,11 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
   ],
   [
     '<picture><source media="(prefers-color-scheme: dark)" srcset="d.png"><source media="(prefers-color-scheme: light)" srcset="l.png"><img src="l.png" alt="x"></picture>',
-    '<p><picture><img src="l.png" alt="x" data-dark-src="d.png" data-light-src="l.png"></picture></p>',
+    '<p><picture><img src="l.png" alt="x" data-dark-src="d.png" data-light-src="l.png" data-standalone></picture></p>',
+  ],
+  [
+    '# H\n\n<picture>\n<source media="(prefers-color-scheme: dark)" srcset="d.png">\n<img src="l.png" alt="x">\n</picture>\n\nP',
+    '<h1 id="user-content-h" dir="ltr">H</h1>\n<picture>\n\n<img src="l.png" alt="x" data-dark-src="d.png" data-standalone>\n</picture>\n<p dir="ltr">P</p>',
   ],
   [
     "<details>\n<summary>⚠️ Outside diff (3)</summary><blockquote>\n\n**a**\n\n</blockquote></details>",
@@ -493,6 +515,14 @@ describe("wordsHast", () => {
   });
 
   it.each([
+    'Before :codex-followup{prompt="Look at [foo]"} after',
+    'Before :codex-followup[<!-- x -->]{prompt="go"} after',
+    'Before :codex-followup[:codex-file-citation{path="aaaaaaaaaaaaaaaaaaaaaaaa.ts"}]{prompt="go"} after',
+  ])("copies a follow-up without a visible label as written: %s", (markdown) => {
+    expect(renderCodexDirectivesForCopy(markdown)).toBe(markdown);
+  });
+
+  it.each([
     [
       ':codex-followup[try :codex-followup[inner]{prompt="i"} then]{prompt="o"} end',
       "try inner then end",
@@ -508,6 +538,14 @@ describe("wordsHast", () => {
     [
       ':codex-followup[read :codex-file-citation[a]{path="a.ts"}] end',
       ":codex-followup[read [a.ts](<a.ts>)] end",
+    ],
+    [
+      "Before :codex-followup[[Guide](https://example.com/a]b)]{prompt=go} after",
+      "Before [Guide](https://example.com/a]b) after",
+    ],
+    [
+      "Before :codex-followup[**[Guide](https://example.com/a]b)**]{prompt=go} after",
+      "Before **[Guide](https://example.com/a]b)** after",
     ],
   ])("copies nested directives without losing surrounding text: %s", (markdown, expected) => {
     expect(renderCodexDirectivesForCopy(markdown)).toBe(expected);
