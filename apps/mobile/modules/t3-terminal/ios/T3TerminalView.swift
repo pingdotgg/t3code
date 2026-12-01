@@ -150,8 +150,7 @@ private final class TerminalInputField: UITextField {
     if markedTextRange == nil, let selection = selectedTextRange, selection.isEmpty,
       text?.hasPrefix(T3TerminalView.inputSentinel) == true,
       offset(from: beginningOfDocument, to: selection.start) == 1,
-      offset(from: selection.start, to: endOfDocument) > 0
-    {
+      offset(from: selection.start, to: endOfDocument) > 0 {
       return
     }
     // Backspace edits marked or committed field text first; the field diff sends that DEL.
