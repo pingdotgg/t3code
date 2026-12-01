@@ -4261,10 +4261,24 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         source: "manual",
       });
       assert.isTrue((yield* maintenance.rebuild).valid);
-      assert.deepEqual(
-        (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.map((link) => link.number),
-        [2, 3, 4],
-      );
+      const sources = function* () {
+        return (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.map(
+          (link) => `${link.number}:${link.source}`,
+        );
+      };
+      // Clients fall back to the branch pull request, so unlinking it keeps a tombstone.
+      assert.deepEqual(yield* sources(), ["1:stack-dismissed", "2:manual", "3:manual", "4:manual"]);
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.link",
+        commandId: CommandId.make("branch-pr-relink"),
+        threadId,
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 1,
+        url: "https://github.com/pingdotgg/t3code/pull/1",
+        source: "manual",
+      });
+      assert.deepEqual(yield* sources(), ["2:manual", "3:manual", "4:manual", "1:manual"]);
       for (const [index, route] of ["pull", "pulls"].entries()) {
         yield* orchestrator.dispatch({
           type: "thread.pull-request.link",
