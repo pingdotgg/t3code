@@ -15,6 +15,25 @@ const SNIPPET_MAX_CHARS = 90;
 const COMPOSER_TEXTBOX_SELECTOR = 'textarea, [role="textbox"]';
 const snippetGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
+// Deleting the last entry closes the menu before the held key stops repeating.
+function suppressHeldBackspace() {
+  const heldKey = new AbortController();
+  const capture = { capture: true, signal: heldKey.signal };
+  const onBackspace = (event: KeyboardEvent) => {
+    if (event.key !== "Backspace") return;
+    // A fresh press also clears the listener if the browser missed the keyup.
+    if (event.type === "keyup" || !event.repeat) {
+      heldKey.abort();
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  window.addEventListener("keydown", onBackspace, capture);
+  window.addEventListener("keyup", onBackspace, capture);
+  window.addEventListener("blur", () => heldKey.abort(), { signal: heldKey.signal });
+}
+
 function missingImageCount(entry: PromptStashEntry): number {
   return entry.droppedImageNames.length + (entry.unreadableImageNames?.length ?? 0);
 }
@@ -146,7 +165,9 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       if (!highlightedEntry) return;
       event.preventDefault();
       event.stopPropagation();
-      if (!event.repeat) onDelete(highlightedEntry);
+      if (event.repeat) return;
+      suppressHeldBackspace();
+      onDelete(highlightedEntry);
     }
   });
 
