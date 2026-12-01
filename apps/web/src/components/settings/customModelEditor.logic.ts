@@ -92,14 +92,6 @@ export const DESCRIPTOR_PRESETS_BY_KIND: Partial<
     { id: "fastMode", label: msg("Fast Mode", { $context: "model option name" }), type: "boolean" },
     { id: "thinking", label: msg("Thinking", { $context: "model option name" }), type: "boolean" },
   ],
-  [ProviderDriverKind.make("grok")]: [
-    {
-      id: "reasoningEffort",
-      label: msg("Reasoning", { $context: "model option name" }),
-      type: "select",
-      choices: EFFORT_CHOICES,
-    },
-  ],
   [ProviderDriverKind.make("pi")]: [
     {
       id: "thinking",
