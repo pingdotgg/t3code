@@ -10,10 +10,10 @@ import type { KinFaceState } from "./kinFaces.ts";
 export type KinFacePose = KinFaceState | "dozing";
 
 /**
- * blobatar's pebble spans about 70% of its square at its longest, so a face on an
- * open chat is drawn this much larger than its box: the pebble itself, not its margin, fills it.
+ * Gestures and resting poses move a face in fractions of this many boxes, the square a typical
+ * pebble fills its box from, so a narrow pebble drawn larger doesn't jump higher than a wide one.
  */
-export const KIN_FACE_ZOOM = 1.4;
+const KIN_FACE_STAGE = 1.4;
 
 /** One layer's transform. `x`/`y` are fractions of the face's size; `r` is degrees. */
 export interface KinFaceTransform {
@@ -122,7 +122,7 @@ export const KIN_FACE_GESTURES = {
   perkUp: g(
     900,
     { t: 0.2, body: { sx: 1.1, sy: 0.88, y: 0.03 }, ease: "inOut" },
-    { t: 0.48, body: { sx: 0.9, sy: 1.14, y: -0.1 }, eyes: { sx: 1.25, sy: 1.25 }, ease: "out" },
+    { t: 0.48, body: { sx: 0.9, sy: 1.12, y: -0.07 }, eyes: { sx: 1.25, sy: 1.25 }, ease: "out" },
     { t: 0.72, body: { sx: 1.04, sy: 0.96 }, eyes: { sx: 1.1, sy: 1.1 }, ease: "in" },
     { t: 1, ease: "back" },
   ),
@@ -141,7 +141,7 @@ export const KIN_FACE_GESTURES = {
   bounce: g(
     750,
     { t: 0.18, body: { sx: 1.1, sy: 0.88, y: 0.03 }, ease: "inOut" },
-    { t: 0.44, body: { sx: 0.93, sy: 1.1, y: -0.17 }, ease: "out" },
+    { t: 0.44, body: { sx: 0.93, sy: 1.06, y: -0.1 }, ease: "out" },
     { t: 0.68, body: { sx: 1.08, sy: 0.9, y: 0 }, ease: "in" },
     { t: 1, ease: "back" },
   ),
@@ -177,7 +177,7 @@ export const KIN_FACE_GESTURES = {
   startle: g(
     760,
     { t: 0.12, body: { sx: 1.12, sy: 0.84, y: 0.04 }, ease: "in" },
-    { t: 0.36, body: { sx: 0.88, sy: 1.18, y: -0.24 }, eyes: { sx: 1.4, sy: 1.4 }, ease: "out" },
+    { t: 0.36, body: { sx: 0.9, sy: 1.12, y: -0.07 }, eyes: { sx: 1.4, sy: 1.4 }, ease: "out" },
     { t: 0.6, body: { sx: 1.1, sy: 0.88, y: 0 }, eyes: { sx: 1.15, sy: 1.15 }, ease: "in" },
     { t: 0.8, body: { sx: 0.98, sy: 1.03 }, ease: "out" },
     { t: 1, ease: "back" },
@@ -187,7 +187,7 @@ export const KIN_FACE_GESTURES = {
     { t: 0.18, body: { sx: 1.07, sy: 0.92, y: 0.02 }, ease: "inOut" },
     {
       t: 0.45,
-      body: { sx: 0.92, sy: 1.1, y: -0.09, r: 4 },
+      body: { sx: 0.92, sy: 1.1, y: -0.06, r: 4 },
       eyes: { sx: 1.3, sy: 1.3 },
       ease: "out",
     },
@@ -323,13 +323,13 @@ export const KIN_FACE_GESTURES = {
     { t: 0.12, body: { sx: 1.16, sy: 0.82, y: 0.04 }, ease: "in" },
     {
       t: 0.36,
-      body: { sx: 0.88, sy: 1.18, y: -0.26, r: -10 },
+      body: { sx: 0.9, sy: 1.08, y: -0.09, r: -16 },
       eyes: { sx: 1.2, sy: 1.2 },
       ease: "out",
     },
     {
       t: 0.5,
-      body: { sx: 0.97, sy: 1.05, y: -0.28, r: 10 },
+      body: { sx: 0.97, sy: 1.04, y: -0.11, r: 16 },
       eyes: { sx: 1.2, sy: 1.2 },
       ease: "inOut",
     },
@@ -350,7 +350,7 @@ export const KIN_FACE_GESTURES = {
     1100,
     {
       t: 0.2,
-      body: { y: -0.12, sx: 0.88, sy: 1.14, r: 7 },
+      body: { y: -0.06, sx: 0.88, sy: 1.12, r: 7 },
       eyes: { sx: 1.2, sy: 1.2 },
       ease: "out",
     },
@@ -548,4 +548,67 @@ export function kinFaceLayers(svg: string): {
     body: svg.slice(0, eyesStart) + svg.slice(eyesEnd + 4),
     eyes: `${svg.slice(0, openEnd)}${around.join("")}${eyesGroup}${"</g>".repeat(around.length)}</svg>`,
   };
+}
+
+/** Where a face sits in its box: drawn `drawn` wide at `left`/`top`, moving in steps of `unit`. */
+export interface KinFaceFrame {
+  readonly drawn: number;
+  readonly left: number;
+  readonly top: number;
+  readonly unit: number;
+}
+
+/**
+ * Draws a face so its visible body, not blobatar's square around it, is exactly as wide as its box
+ * and centred in it. `svg` is the face's still drawing in blobatar's 100-unit square; a drawing it
+ * can't read is drawn at the stage size.
+ */
+export function kinFaceFrame(svg: string, box: number): KinFaceFrame {
+  const bounds = kinFaceBodyBounds(kinFaceLayers(svg).body);
+  const unit = box * KIN_FACE_STAGE;
+  if (bounds === null) return { drawn: unit, left: (box - unit) / 2, top: (box - unit) / 2, unit };
+  const drawn = (box * 100) / (bounds.right - bounds.left);
+  return {
+    drawn,
+    left: box / 2 - ((bounds.left + bounds.right) / 200) * drawn,
+    top: box / 2 - ((bounds.top + bounds.bottom) / 200) * drawn,
+    unit,
+  };
+}
+
+/** The extent of a drawing's circles and absolute paths, or null when it has anything else. */
+function kinFaceBodyBounds(svg: string) {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (const [, cx, cy, r] of svg.matchAll(
+    /<circle cx="([\d.-]+)" cy="([\d.-]+)" r="([\d.-]+)"/g,
+  )) {
+    xs.push(Number(cx) - Number(r), Number(cx) + Number(r));
+    ys.push(Number(cy) - Number(r), Number(cy) + Number(r));
+  }
+  for (const [, d = ""] of svg.matchAll(/<path d="([^"]*)"/g)) {
+    let command = "";
+    let pair: number[] = [];
+    for (const [token] of d.matchAll(/[A-Za-z]|-?\d*\.?\d+(?:e-?\d+)?/g)) {
+      if (/[A-Za-z]/.test(token)) {
+        if (!"MLCQSTHVZ".includes(token)) return null;
+        command = token;
+        pair = [];
+      } else if (command === "H") xs.push(Number(token));
+      else if (command === "V") ys.push(Number(token));
+      else {
+        pair.push(Number(token));
+        if (pair.length === 2) {
+          xs.push(pair[0]!);
+          ys.push(pair[1]!);
+          pair = [];
+        }
+      }
+    }
+  }
+  if (xs.length === 0 || ys.length === 0 || /<(?:rect|ellipse|polygon)\b/.test(svg)) return null;
+  const right = Math.max(...xs);
+  const left = Math.min(...xs);
+  if (right - left < 10) return null;
+  return { left, right, top: Math.min(...ys), bottom: Math.max(...ys) };
 }

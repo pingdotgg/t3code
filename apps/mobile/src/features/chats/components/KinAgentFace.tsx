@@ -3,10 +3,11 @@ import { createKinFaceMotion } from "@t3tools/client-runtime/kin/kinFaceBeats";
 import {
   KIN_FACE_GESTURES,
   KIN_FACE_REST,
-  KIN_FACE_ZOOM,
+  kinFaceFrame,
   kinFaceLayers,
   kinFaceSeed,
   type KinFaceEase,
+  type KinFaceFrame,
   type KinFaceGestureName,
   type KinFaceKey,
   type KinFacePose,
@@ -92,14 +93,27 @@ export function KinAgentFace(props: {
     canMove,
   );
   const pose: KinFacePose = resting && dozing ? "dozing" : shown;
-  const drawn = Math.round(props.size * KIN_FACE_ZOOM);
+  const frame = useMemo(
+    () => kinFaceFrame(blobatar(props.seed, { size: 100 }), props.size),
+    [props.seed, props.size],
+  );
   return (
-    <View style={{ width: props.size, height: props.size }} className="items-center justify-center">
-      {canMove ? (
-        <LiveFace seed={props.seed} size={drawn} pose={pose} />
-      ) : (
-        <Blobatar name={props.seed} size={drawn} expression={POSE[pose]} />
-      )}
+    <View style={{ width: props.size, height: props.size }}>
+      <View
+        style={{
+          position: "absolute",
+          left: frame.left,
+          top: frame.top,
+          width: frame.drawn,
+          height: frame.drawn,
+        }}
+      >
+        {canMove ? (
+          <LiveFace seed={props.seed} frame={frame} pose={pose} />
+        ) : (
+          <Blobatar name={props.seed} size={frame.drawn} expression={POSE[pose]} />
+        )}
+      </View>
     </View>
   );
 }
@@ -128,29 +142,27 @@ function useLayer() {
 }
 type Layer = ReturnType<typeof useLayer>;
 
-/** A layer's transform about a point `origin` (fraction of the face below its centre). */
-function useLayerStyle(layer: Layer, size: number, origin: number) {
+/** A layer's transform about its centre, its steps in the frame's stage units. */
+function useLayerStyle(layer: Layer, frame: KinFaceFrame) {
+  const unit = frame.unit;
   return useAnimatedStyle(() => ({
     transform: [
-      { translateY: size * origin },
-      { translateX: layer.x.get() * size },
-      { translateY: layer.y.get() * size },
+      { translateX: layer.x.get() * unit },
+      { translateY: layer.y.get() * unit },
       { rotate: `${layer.r.get()}deg` },
       { scaleX: layer.sx.get() },
       { scaleY: layer.sy.get() },
-      { translateY: -size * origin },
     ],
   }));
 }
 
-const BODY_ORIGIN = 0.35;
-
 function LiveFace(props: {
   readonly seed: string;
-  readonly size: number;
+  readonly frame: KinFaceFrame;
   readonly pose: KinFacePose;
 }) {
-  const { pose, size } = props;
+  const { pose, frame } = props;
+  const size = frame.drawn;
   const art = useMemo(
     () => kinFaceLayers(blobatar(props.seed, { size, expression: POSE[pose] })),
     [props.seed, size, pose],
@@ -178,10 +190,10 @@ function LiveFace(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stops the gesture timer and any gesture in flight when the face goes
   useEffect(() => () => motion.dispose(), [motion]);
 
-  const restBodyStyle = useLayerStyle(restBody, size, BODY_ORIGIN);
-  const bodyStyle = useLayerStyle(body, size, BODY_ORIGIN);
-  const restEyesStyle = useLayerStyle(restEyes, size, 0);
-  const eyesStyle = useLayerStyle(eyes, size, 0);
+  const restBodyStyle = useLayerStyle(restBody, frame);
+  const bodyStyle = useLayerStyle(body, frame);
+  const restEyesStyle = useLayerStyle(restEyes, frame);
+  const eyesStyle = useLayerStyle(eyes, frame);
   const fill = { position: "absolute", top: 0, left: 0, width: size, height: size } as const;
 
   return (

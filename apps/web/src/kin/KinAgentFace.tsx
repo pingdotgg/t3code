@@ -3,10 +3,11 @@ import { createKinFaceMotion } from "@t3tools/client-runtime/kin/kinFaceBeats";
 import {
   KIN_FACE_GESTURES,
   KIN_FACE_REST,
-  KIN_FACE_ZOOM,
+  kinFaceFrame,
   kinFaceLayers,
   kinFaceSeed,
   type KinFaceEase,
+  type KinFaceFrame,
   type KinFaceGestureName,
   type KinFaceKey,
   type KinFacePose,
@@ -69,22 +70,27 @@ export function KinAgentFace(props: {
     props.face.landing?.turn ?? null,
     props.face.landing?.messages ?? NO_MESSAGES,
   );
-  const drawn = Math.round(props.size * KIN_FACE_ZOOM);
+  const frame = kinFaceFrame(blobatar(props.seed, { size: 100 }), props.size);
   return (
     <span
-      className="inline-flex flex-none items-center justify-center"
+      className="relative inline-flex flex-none"
       style={{ width: props.size, height: props.size }}
     >
-      {props.face.live ? (
-        <LiveFace
-          seed={props.seed}
-          size={drawn}
-          shown={shown}
-          quietSince={props.face.quietSince ?? null}
-        />
-      ) : (
-        <Blobatar name={props.seed} size={drawn} expression={POSE[shown]} alt="" />
-      )}
+      <span
+        className="absolute"
+        style={{ left: frame.left, top: frame.top, width: frame.drawn, height: frame.drawn }}
+      >
+        {props.face.live ? (
+          <LiveFace
+            seed={props.seed}
+            frame={frame}
+            shown={shown}
+            quietSince={props.face.quietSince ?? null}
+          />
+        ) : (
+          <Blobatar name={props.seed} size={frame.drawn} expression={POSE[shown]} alt="" />
+        )}
+      </span>
     </span>
   );
 }
@@ -93,7 +99,7 @@ const svgUrl = (svg: string) => `data:image/svg+xml;utf8,${encodeURIComponent(sv
 
 function LiveFace(props: {
   readonly seed: string;
-  readonly size: number;
+  readonly frame: KinFaceFrame;
   readonly shown: KinFaceState;
   readonly quietSince: string | null;
 }) {
@@ -110,18 +116,19 @@ function LiveFace(props: {
     eyes: layers.eyes === null ? null : svgUrl(layers.eyes),
   };
 
+  const step = props.frame.unit / props.frame.drawn;
   const motion = useRef<ReturnType<typeof createKinFaceMotion> | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the face's gesture timer for as long as it is mounted
   useEffect(() => {
     const own = createKinFaceMotion(kinFaceSeed(props.seed), (gesture) =>
-      playGesture(gesture, body.current, eyes.current),
+      playGesture(gesture, body.current, eyes.current, step),
     );
     motion.current = own;
     return () => {
       own.dispose();
       motion.current = null;
     };
-  }, [props.seed]);
+  }, [props.seed, step]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- gestures only while the face can move; a gesture in flight stops when it can't
   useEffect(() => {
     motion.current?.update({ moving: running, pose });
@@ -135,17 +142,17 @@ function LiveFace(props: {
       className="relative inline-flex flex-none leading-none"
       style={
         {
-          width: props.size,
-          height: props.size,
+          width: props.frame.drawn,
+          height: props.frame.drawn,
           "--visible-animation-will-change": running ? "transform" : "auto",
         } as CSSProperties
       }
     >
-      <span data-kin-face-rest="" style={{ transform: transformOf(rest.body) }}>
+      <span data-kin-face-rest="" style={{ transform: transformOf(rest.body, step) }}>
         <span ref={body} data-kin-face-body="">
           <img src={art.body} alt="" draggable={false} />
           {art.eyes === null ? null : (
-            <span data-kin-face-eyes-rest="" style={{ transform: transformOf(rest.eyes) }}>
+            <span data-kin-face-eyes-rest="" style={{ transform: transformOf(rest.eyes, step) }}>
               <span ref={eyes} data-kin-face-eyes="">
                 <img src={art.eyes} alt="" draggable={false} />
               </span>
@@ -195,24 +202,34 @@ const EASE: Record<KinFaceEase, string> = {
   back: "cubic-bezier(0.34, 1.56, 0.64, 1)",
 };
 
-const transformOf = (t: KinFaceTransform | undefined) =>
-  `translate(${(t?.x ?? 0) * 100}%, ${(t?.y ?? 0) * 100}%) rotate(${t?.r ?? 0}deg) scale(${t?.sx ?? 1}, ${t?.sy ?? 1})`;
+/** `step` turns the transform's stage fractions into fractions of the drawing it moves. */
+const transformOf = (t: KinFaceTransform | undefined, step: number) =>
+  `translate(${(t?.x ?? 0) * step * 100}%, ${(t?.y ?? 0) * step * 100}%) rotate(${t?.r ?? 0}deg) scale(${t?.sx ?? 1}, ${t?.sy ?? 1})`;
 
 /** A gesture's keys as one layer's keyframes; each segment eases as the key it arrives at asks. */
-const framesOf = (keys: ReadonlyArray<KinFaceKey>, layer: "body" | "eyes"): Keyframe[] =>
+const framesOf = (
+  keys: ReadonlyArray<KinFaceKey>,
+  layer: "body" | "eyes",
+  step: number,
+): Keyframe[] =>
   keys.map((key, index) => ({
     offset: key.t,
-    transform: transformOf(key[layer]),
+    transform: transformOf(key[layer], step),
     easing: EASE[keys[index + 1]?.ease ?? "inOut"],
   }));
 
 /** One gesture on the body and the eyes, transform only, so the compositor plays every frame. */
-function playGesture(name: KinFaceGestureName, body: HTMLElement | null, eyes: HTMLElement | null) {
+function playGesture(
+  name: KinFaceGestureName,
+  body: HTMLElement | null,
+  eyes: HTMLElement | null,
+  step: number,
+) {
   const { ms, keys } = KIN_FACE_GESTURES[name];
   const moves = [
-    body?.animate(framesOf(keys, "body"), { duration: ms }),
+    body?.animate(framesOf(keys, "body", step), { duration: ms }),
     keys.some((key) => key.eyes !== undefined)
-      ? eyes?.animate(framesOf(keys, "eyes"), { duration: ms })
+      ? eyes?.animate(framesOf(keys, "eyes", step), { duration: ms })
       : undefined,
   ];
   return {
