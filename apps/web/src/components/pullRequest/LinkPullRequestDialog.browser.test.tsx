@@ -1,3 +1,5 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { getTranslationsSnapshot, GTProvider } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
@@ -23,6 +25,7 @@ vi.mock(import("~/state/entities"), async (original) => ({
 
 import { RegistryContext } from "@effect/atom-react";
 
+import { retainThreadOverlaysForThread } from "~/components/chat/threadOverlayRetention";
 import { initializeI18n } from "~/i18n/initializeI18n";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { act, render } from "../../../test/render";
@@ -143,4 +146,65 @@ it("shows the number error in the UI language when the thread has no repository"
   expect(page.getByText(/this thread has no repository/).query()).toBeNull();
   initializeI18n(() => {});
   appAtomRegistry.reset();
+});
+
+it("closes when leaving its thread, drops unsaved input, and ignores a left thread's settling submit", async () => {
+  await using dialog = await openDialog();
+  const dialogPopup = page.getByRole("dialog", { name: "Link pull request" });
+  const threadA = {
+    environmentId: EnvironmentId.make("environment"),
+    threadId: ThreadId.make("thread"),
+  };
+  const threadB = {
+    environmentId: EnvironmentId.make("environment"),
+    threadId: ThreadId.make("other-thread"),
+  };
+
+  await expect.element(dialogPopup).toBeVisible();
+  await act(() => retainThreadOverlaysForThread(scopedThreadKey(threadA)));
+  await expect.element(dialogPopup).toBeVisible();
+
+  await dialog.input.fill(PR_URL);
+  await act(() => retainThreadOverlaysForThread(scopedThreadKey(threadB)));
+  await expect.element(dialogPopup).not.toBeInTheDocument();
+
+  await act(() => openLinkPullRequestDialog(threadA));
+  await expect.element(dialog.input).toHaveValue("");
+  await act(() => retainThreadOverlaysForThread(null));
+  await expect.element(dialogPopup).not.toBeInTheDocument();
+
+  const pending = Promise.withResolvers<void>();
+  linking.changeLink.mockReturnValueOnce(pending.promise);
+  await act(() => openLinkPullRequestDialog(threadA));
+  await dialog.input.fill(PR_URL);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(linking.changeLink).toHaveBeenCalledOnce());
+
+  await act(() => retainThreadOverlaysForThread(scopedThreadKey(threadB)));
+  await expect.element(dialogPopup).not.toBeInTheDocument();
+
+  await act(() => retainThreadOverlaysForThread(scopedThreadKey(threadA)));
+  await act(() => openLinkPullRequestDialog(threadA));
+  await expect.element(dialogPopup).toBeVisible();
+
+  await act(async () => {
+    pending.resolve(undefined);
+    await settlePromise(() => Promise.resolve());
+  });
+  await expect.element(dialogPopup).toBeVisible();
+
+  const sameThreadPending = Promise.withResolvers<void>();
+  linking.changeLink.mockReturnValueOnce(sameThreadPending.promise);
+  await dialog.input.fill(PR_URL);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(linking.changeLink).toHaveBeenCalledTimes(2));
+
+  await act(() => openLinkPullRequestDialog(threadA));
+  await expect.element(dialogPopup).toBeVisible();
+
+  await act(async () => {
+    sameThreadPending.resolve(undefined);
+    await settlePromise(() => Promise.resolve());
+  });
+  await expect.element(dialogPopup).not.toBeInTheDocument();
 });
