@@ -1,4 +1,8 @@
-import { GitCommandError, OrchestrationDispatchCommandError } from "@t3tools/contracts";
+import {
+  AgentToolsListError,
+  GitCommandError,
+  OrchestrationDispatchCommandError,
+} from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -7,11 +11,13 @@ import * as PstackPack from "./pstack/PstackPack.ts";
 import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import { listAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
+import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -35,8 +41,10 @@ import {
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
   AuthOrchestrationOperateScope,
+  AuthTerminalOperateScope,
   AuthProvidersManageScope,
   type AuthEnvironmentScope,
+  ProviderDriverKind,
   type ScheduledTaskListResult,
   WorkflowRequestError,
   AuthSessionId,
@@ -64,6 +72,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   CLIENT_CAPABILITIES_QUERY_PARAM,
+  HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
   SETTINGS_SECRET_REFERENCES_CAPABILITY,
   ORCHESTRATION_PROTOCOL_VERSION,
   OrchestrationV2DispatchCommandError,
@@ -197,9 +206,11 @@ import * as ProviderAuthService from "./provider/ProviderAuthService.ts";
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
 import * as NpmRelease from "./cloud/npmRelease.ts";
+import * as RelayTracing from "./cloud/relayTracing.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as ManagedProviders from "./policy/managedProviders.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
@@ -223,6 +234,7 @@ import { deletePendingAttachment, issueAttachmentUploadUrl } from "./assets/Atta
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
+import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalWrites.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
@@ -503,11 +515,28 @@ function machineCatalogNames(provider: Pick<ServerProvider, "slashCommands" | "s
 
 // Stable across restarts, so a client's cached lists stay current until the catalog changes.
 // It covers the full entries: a changed description or input hint must reach the client too.
-const machineCatalogDigest = (provider: Pick<ServerProvider, "slashCommands" | "skills">) =>
-  NodeCrypto.createHash("sha256")
-    .update(JSON.stringify([provider.slashCommands, provider.skills]))
+const machineCatalogDigests = new WeakMap<
+  ServerProvider["slashCommands"],
+  WeakMap<ServerProvider["skills"], string>
+>();
+function machineCatalogDigest({
+  slashCommands,
+  skills,
+}: Pick<ServerProvider, "slashCommands" | "skills">) {
+  let bySkills = machineCatalogDigests.get(slashCommands);
+  if (bySkills === undefined) {
+    bySkills = new WeakMap();
+    machineCatalogDigests.set(slashCommands, bySkills);
+  }
+  const cached = bySkills.get(skills);
+  if (cached !== undefined) return cached;
+  const digest = NodeCrypto.createHash("sha256")
+    .update(JSON.stringify([slashCommands, skills]))
     .digest("hex")
     .slice(0, 16);
+  bySkills.set(skills, digest);
+  return digest;
+}
 
 // Names, or the digest that stands for them, still change the config when the machine catalog
 // does, so the client refetches its cwd snapshot.
@@ -835,7 +864,10 @@ function hasCompatibleOrchestrationProtocol(url: URL): boolean {
 
 function readSettingsClient(url: URL) {
   const capabilities = url.searchParams.get(CLIENT_CAPABILITIES_QUERY_PARAM)?.split(",") ?? [];
-  return { secretReferences: capabilities.includes(SETTINGS_SECRET_REFERENCES_CAPABILITY) };
+  return {
+    secretReferences: capabilities.includes(SETTINGS_SECRET_REFERENCES_CAPABILITY),
+    httpUsageLimitSources: capabilities.includes(HTTP_USAGE_LIMIT_SOURCES_CAPABILITY),
+  };
 }
 
 function shouldUseBoundedThreadSnapshot(input: {
@@ -1151,7 +1183,11 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       ) {
         return yield* snapshotThenLive();
       }
-      const replay = coalesceLiveUpdatedEvents(replayed);
+      // A deleted thread reads as gone: its replay starts at the deletion.
+      const deletion = replayed.findLastIndex((item) => item.event.type === "thread.deleted");
+      const replay = coalesceLiveUpdatedEvents(
+        deletion === -1 ? replayed : replayed.slice(deletion),
+      );
       const plan = decideThreadResume({
         afterSequence: input.afterSequence,
         highWater,
@@ -1406,28 +1442,33 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         return yield* fromSnapshot;
       }
 
+      const projectMetadata = yield* Effect.forkChild(loadProjectMetadataSnapshot(highWater), {
+        startImmediately: true,
+      });
       subagentThreadIds = new Set(yield* threadManagement.listActiveSubagentThreadIds());
-
-      const loaded = yield* loadProjectMetadataSnapshot(highWater);
-      // Read before replying: the range is budgeted above, and a prune pass during the read
-      // publishes its boundary first, so the recheck below catches deleted rows.
-      const replayed = yield* applicationEvents
-        .readApplicationEvents({
-          afterSequence: input.afterSequence,
-          throughSequence: highWater,
-          // A row a newer build wrote (e.g. after a downgrade) must not fail
-          // every shell resubscribe. The live tail below resumes from
-          // highWater, so a dropped row never hides later events.
-          skipUnknownEventTypes: true,
-        })
-        .pipe(Stream.filter(filterSubagentTranscript), Stream.runCollect);
-      if (
-        input.afterSequence < highWater &&
-        input.afterSequence < (yield* applicationEvents.prunedThroughSequence)
-      ) {
-        return yield* fromSnapshot;
+      let tail = completionThenLive(highWater);
+      if (input.afterSequence < highWater) {
+        // Read before replying: the range is budgeted above, and a prune pass during the read
+        // publishes its boundary first, so the recheck below catches deleted rows.
+        const replayed = yield* applicationEvents
+          .readApplicationEvents({
+            afterSequence: input.afterSequence,
+            throughSequence: highWater,
+            // A row a newer build wrote (e.g. after a downgrade) must not fail every
+            // resubscribe. The live tail resumes from highWater regardless.
+            skipUnknownEventTypes: true,
+          })
+          .pipe(Stream.filter(filterSubagentTranscript), Stream.runCollect);
+        if (input.afterSequence < (yield* applicationEvents.prunedThroughSequence)) {
+          yield* Fiber.interrupt(projectMetadata);
+          return yield* fromSnapshot;
+        }
+        tail = Stream.concat(
+          toShellStream(Stream.fromIterable(replayed.map(toShellApplicationEvent))),
+          tail,
+        );
       }
-      const replay = toShellStream(Stream.fromIterable(replayed));
+      const loaded = yield* Fiber.join(projectMetadata);
       return composeShellStreamWithEnrichment({
         initial: initialEnrichmentItems({
           snapshot: loaded.snapshot,
@@ -1437,7 +1478,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
             knownProjectIdentities: input.knownProjectIdentities,
           }),
         }),
-        tail: Stream.concat(Stream.concat(replay, completionMarker), liveFrom(highWater)),
+        tail,
         enrichment: enrichmentRefreshes,
       });
     }).pipe(
@@ -1468,7 +1509,7 @@ export const layerWsRpc = (
   clientAnalyticsProps: Readonly<Record<string, unknown>>,
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
-  settingsClient: { readonly secretReferences: boolean },
+  settingsClient: ServerSettings.SettingsClient,
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -1599,16 +1640,20 @@ export const layerWsRpc = (
       const storageCleanup = yield* StorageCleanup.StorageCleanup;
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const hostEnvironment = yield* HostProcess.Environment;
       const secretResolver = yield* SecretResolver.SecretResolver;
       const pstack = yield* PstackPack.PstackPack;
       const peerLinks = yield* PeerLinks.PeerLinks;
       const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
       const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
       const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
+      const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
       const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
       const taskFolders = yield* TaskFolders.TaskFolders;
+      const layoutCommandApprovalWrites =
+        yield* LayoutCommandApprovalWrites.LayoutCommandApprovalWrites;
       const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
       const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
       const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
@@ -1655,6 +1700,13 @@ export const layerWsRpc = (
               ...result,
               tasks: result.tasks.map(({ webhook: _webhook, ...task }) => task),
             };
+      // A project's layout command is its owner's code: only a session that may already run
+      // commands on the host has it run from a worktree request.
+      const projectCommands: TaskFolders.ProjectCommands =
+        currentSession.scopes.includes(AuthOrchestrationOperateScope) ||
+        currentSession.scopes.includes(AuthTerminalOperateScope)
+          ? "permitted"
+          : "request-not-permitted";
       const authorizeEffect = <A, E, R>(
         requiredScope: AuthEnvironmentScope,
         effect: Effect.Effect<A, E, R>,
@@ -1668,6 +1720,14 @@ export const layerWsRpc = (
       ) {
         const project = yield* acpRegistrySessions.project(input.projectId);
         const { instance, manager } = yield* acpRegistrySessions.sessionManager(input.instanceId);
+        // Only a probed agent advertises listing, so a read never installs or first-starts one.
+        const snapshot = yield* instance.snapshot.getSnapshot;
+        if (snapshot.nativeSessions?.canList !== true) {
+          return yield* new AcpRegistryOperationError({
+            reason: "session_list_unsupported",
+            message: "The ACP agent does not advertise session listing.",
+          });
+        }
         const listed = yield* manager.listSessions({
           cwd: project.workspaceRoot,
           ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
@@ -1870,12 +1930,35 @@ export const layerWsRpc = (
       const loadServerConfig = Effect.fn("ws.loadServerConfig")(function* (options: {
         readonly usageLimitsCommand: boolean;
         readonly workspaceSnapshotsOnDemand: boolean;
-        readonly deferNetworkDiscovery: boolean;
+        readonly deferOpenDiscovery: boolean;
+        readonly omitKeybindings?: boolean;
         readonly catalogsPerCwd?: ReadonlySet<string>;
         readonly catalogDigests?: boolean;
       }) {
-        const keybindingsConfig = yield* keybindings.loadConfigState;
-        const currentProviders = yield* providerRegistry.getProviders;
+        const {
+          keybindingsConfig,
+          currentProviders,
+          currentSettings,
+          pstackSkills,
+          environment,
+          auth,
+          scratchWorkspaceRoot,
+          lastEventLoopStall,
+        } = yield* Effect.all(
+          {
+            keybindingsConfig: options.omitKeybindings
+              ? Effect.succeed({ keybindings: [], issues: [] })
+              : keybindings.loadConfigState,
+            currentProviders: providerRegistry.getProviders,
+            currentSettings: serverSettings.getSettings,
+            pstackSkills: pstack.catalog,
+            environment: serverEnvironment.getDescriptor,
+            auth: serverAuth.getDescriptor(),
+            scratchWorkspaceRoot: managedFolders.scratchRoot,
+            lastEventLoopStall: eventLoopMonitor.latestNoticeableStall,
+          },
+          { concurrency: "unbounded" },
+        );
         const commandProviders = options.usageLimitsCommand
           ? withUsageLimitsCommands(currentProviders, yield* usageLimitSources.current)
           : currentProviders;
@@ -1887,21 +1970,18 @@ export const layerWsRpc = (
             )
           : commandProviders;
         const settings = ServerSettings.redactServerSettingsForClient(
-          yield* serverSettings.getSettings,
+          currentSettings,
           settingsClient,
         );
-        const pstackSkills = yield* pstack.catalog;
-        const environment = yield* serverEnvironment.getDescriptor;
-        const auth = yield* serverAuth.getDescriptor();
-        const scratchWorkspaceRoot = yield* managedFolders.scratchRoot;
-        const lastEventLoopStall = yield* eventLoopMonitor.latestNoticeableStall;
         const discovery = yield* resolveOpenDiscoveryForConfig({
-          editors: externalLauncher.resolveAvailableEditors(),
+          editors: options.deferOpenDiscovery
+            ? Effect.succeed([])
+            : externalLauncher.resolveAvailableEditors(),
           fileManagerRevealKind: externalLauncher.resolveFileManagerRevealKind(),
-          remoteOpenTargets: options.deferNetworkDiscovery
+          remoteOpenTargets: options.deferOpenDiscovery
             ? Effect.succeed([])
             : remoteOpenTargets.resolveTargets(),
-          directEndpoints: options.deferNetworkDiscovery
+          directEndpoints: options.deferOpenDiscovery
             ? directEndpoints.resolveAvailable()
             : directEndpoints.resolve(),
         });
@@ -1944,6 +2024,10 @@ export const layerWsRpc = (
                 }
               : {}),
             otlpLogsEnabled: config.otlpLogsUrl !== undefined,
+            relayTracingAllowed: RelayTracing.allowedFor(
+              hostEnvironment,
+              serverSettings.managedPolicy,
+            ),
           },
           settings,
           ...(serverSettings.managedPolicy === undefined
@@ -2253,49 +2337,50 @@ export const layerWsRpc = (
             Effect.andThen(
               startup
                 .enqueueCommand(
-                  threadLaunch
-                    .checkWorktreeBase({
-                      commandId: input.commandId,
-                      projectId: input.projectId,
-                      workspaceStrategy: input.workspaceStrategy,
-                    })
-                    .pipe(
-                      Effect.andThen(
-                        ThreadMessageIntake.launchThread({
-                          commandId: input.commandId,
-                          ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
-                          ...(input.reuseExistingThread === undefined
-                            ? {}
-                            : { reuseExistingThread: input.reuseExistingThread }),
-                          projectId: input.projectId,
-                          title: input.title,
-                          ...(input.generateTitle === undefined
-                            ? {}
-                            : { generateTitle: input.generateTitle }),
-                          modelSelection: input.modelSelection,
-                          runtimeMode: input.runtimeMode,
-                          interactionMode: input.interactionMode,
-                          workspaceStrategy: input.workspaceStrategy,
-                          ...(input.initialMessage === undefined
-                            ? {}
-                            : {
-                                initialMessage: {
-                                  ...(input.initialMessage.messageId === undefined
-                                    ? {}
-                                    : { messageId: input.initialMessage.messageId }),
-                                  text: input.initialMessage.text,
-                                  attachments: input.initialMessage.attachments,
-                                  ...(input.initialMessage.context === undefined
-                                    ? {}
-                                    : { context: input.initialMessage.context }),
-                                },
-                              }),
-                          createdBy: "user",
-                          creationSource: input.creationSource ?? "web",
-                        }),
-                      ),
-                      Effect.provide(intakeContext),
+                  threadLaunch.resolveClientWorkspaceStrategy(input).pipe(
+                    Effect.tap((workspaceStrategy) =>
+                      threadLaunch.checkWorktreeBase({
+                        commandId: input.commandId,
+                        projectId: input.projectId,
+                        workspaceStrategy,
+                      }),
                     ),
+                    Effect.flatMap((workspaceStrategy) =>
+                      ThreadMessageIntake.launchThread({
+                        commandId: input.commandId,
+                        ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+                        ...(input.reuseExistingThread === undefined
+                          ? {}
+                          : { reuseExistingThread: input.reuseExistingThread }),
+                        projectId: input.projectId,
+                        title: input.title,
+                        ...(input.generateTitle === undefined
+                          ? {}
+                          : { generateTitle: input.generateTitle }),
+                        modelSelection: input.modelSelection,
+                        runtimeMode: input.runtimeMode,
+                        interactionMode: input.interactionMode,
+                        workspaceStrategy,
+                        ...(input.initialMessage === undefined
+                          ? {}
+                          : {
+                              initialMessage: {
+                                ...(input.initialMessage.messageId === undefined
+                                  ? {}
+                                  : { messageId: input.initialMessage.messageId }),
+                                text: input.initialMessage.text,
+                                attachments: input.initialMessage.attachments,
+                                ...(input.initialMessage.context === undefined
+                                  ? {}
+                                  : { context: input.initialMessage.context }),
+                              },
+                            }),
+                        createdBy: "user",
+                        creationSource: input.creationSource ?? "web",
+                      }),
+                    ),
+                    Effect.provide(intakeContext),
+                  ),
                 )
                 .pipe(
                   // A resumed launch is a retry of one already counted.
@@ -2405,17 +2490,36 @@ export const layerWsRpc = (
           ),
         [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
           providerSessionManager.subscribePromptSuggestion(input.threadId),
-        [WS_METHODS.workflowsSubscribe]: (_input) => workflows.watch,
+        [WS_METHODS.workflowsSubscribe]: (input) =>
+          input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,
         [WS_METHODS.workflowsGet]: (input) =>
           workflows.get(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
+        [WS_METHODS.workflowsAbout]: (input) =>
+          workflows.about(input).pipe(Effect.mapError(toWorkflowRequestError)),
         [WS_METHODS.workflowsAnswer]: (input) =>
-          workflows
-            .answer(input.runId, input.name, {
-              choice: input.choice,
-              ...(input.reason === undefined ? {} : { reason: input.reason }),
-            })
-            .pipe(Effect.mapError(toWorkflowRequestError)),
+          serverAuth.listClientSessions(currentSessionId).pipe(
+            Effect.map((sessions) =>
+              EnvironmentAuth.clientSessionLabel(
+                sessions.find((session) => session.current)?.client,
+              ),
+            ),
+            Effect.orElseSucceed(() => EnvironmentAuth.clientSessionLabel(undefined)),
+            // The label names it to others; the session tells its own client the answer is its own.
+            Effect.map((label) => ({ label, sessionId: currentSessionId })),
+            Effect.flatMap((answeredBy) =>
+              workflows.answer(
+                input.runId,
+                input.name,
+                {
+                  choice: input.choice,
+                  ...(input.reason === undefined ? {} : { reason: input.reason }),
+                },
+                answeredBy,
+              ),
+            ),
+            Effect.mapError(toWorkflowRequestError),
+          ),
         [WS_METHODS.workflowsResume]: (input) =>
           workflows.resume(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
         [WS_METHODS.workflowsCancel]: (input) =>
@@ -2466,7 +2570,7 @@ export const layerWsRpc = (
           loadServerConfig({
             usageLimitsCommand: false,
             workspaceSnapshotsOnDemand: false,
-            deferNetworkDiscovery: false,
+            deferOpenDiscovery: false,
           }),
         [WS_METHODS.serverSearchAcpRegistry]: (input) =>
           acpRegistryCatalog
@@ -2475,9 +2579,19 @@ export const layerWsRpc = (
         [WS_METHODS.serverPrepareAcpRegistryAgent]: (input) =>
           Effect.annotateCurrentSpan({ "acp_registry.agent_id": input.agentId }).pipe(
             Effect.andThen(
-              acpRegistryCatalog
-                .prepare(input)
-                .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError)),
+              Effect.suspend(() => {
+                const blocked = ManagedProviders.disallowedDriverReason(
+                  serverSettings.managedPolicy,
+                  ProviderDriverKind.make("acpRegistry"),
+                );
+                return blocked === undefined
+                  ? acpRegistryCatalog
+                      .prepare(input)
+                      .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError))
+                  : Effect.fail(
+                      new AcpRegistryOperationError({ reason: "install_failed", message: blocked }),
+                    );
+              }),
             ),
           ),
         [WS_METHODS.serverUninstallAcpRegistryManagedBinary]: (input) =>
@@ -2576,6 +2690,16 @@ export const layerWsRpc = (
               yield* providerRegistry.refreshModelCatalog;
               return { providers: [] };
             }
+            if (input.limitsOnly === true) {
+              yield* Effect.all(
+                [
+                  input.instanceId === undefined ? usageLimitSources.refresh : Effect.void,
+                  providerRegistry.refreshUsageLimits(input.instanceId),
+                ],
+                { concurrency: "unbounded", discard: true },
+              );
+              return { providers: [] };
+            }
             if (input.refreshModels) {
               yield* providerRegistry.invalidateModelCaches({
                 instanceId: input.instanceId,
@@ -2666,6 +2790,14 @@ export const layerWsRpc = (
                 }),
             };
           }),
+        [WS_METHODS.serverGetProviderRuntimeModeLimits]: Effect.fnUntraced(function* (input) {
+          return {
+            limits: yield* providerRegistry.runtimeModeLimits({
+              instanceId: input.instanceId,
+              scanCwd: yield* projectService.workspaceScanDirectory(input.cwd),
+            }),
+          };
+        }),
         [WS_METHODS.mcpAppsCallTool]: (input) => mcpAppRequests.callTool(input),
         [WS_METHODS.mcpAppsToolInfo]: (input) => mcpAppRequests.toolInfo(input),
         [WS_METHODS.mcpAppsUpdateModelContext]: (input) => mcpAppRequests.updateModelContext(input),
@@ -2816,6 +2948,73 @@ export const layerWsRpc = (
         [WS_METHODS.peerLinksAnswerRequest]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(peerLinkRequests.answer(input)),
+          ),
+        [WS_METHODS.toolsList]: Effect.fnUntraced(function* (input) {
+          const thread =
+            input.threadId === undefined
+              ? undefined
+              : (yield* threadManagement.getThreadRecords(input.threadId, []).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new AgentToolsListError({
+                        message: `Couldn't read thread ${input.threadId}.`,
+                        cause,
+                      }),
+                  ),
+                )).thread;
+          const projectId = thread?.projectId ?? input.projectId ?? null;
+          // Some providers (Claude) scan skills per folder: the thread's worktree or project root.
+          const cwd =
+            thread?.worktreePath ??
+            (projectId === null
+              ? undefined
+              : Option.getOrUndefined(
+                  Option.map(
+                    yield* projectService
+                      .getById(projectId)
+                      .pipe(Effect.orElseSucceed(() => Option.none())),
+                    (project) => project.workspaceRoot,
+                  ),
+                ));
+          if (cwd !== undefined) {
+            const scanCwd = yield* projectService.workspaceScanDirectory(cwd);
+            yield* Effect.forEach(
+              (yield* providerRegistry.getProviders).filter((provider) => provider.enabled),
+              (provider) =>
+                providerRegistry.refreshWorkspaceSnapshot({
+                  instanceId: provider.instanceId,
+                  cwd,
+                  scanCwd,
+                }),
+              { concurrency: "unbounded", discard: true },
+            );
+          }
+          return listAgentTools({
+            settings: yield* serverSettings.getSettings,
+            projectId,
+            overrides: thread?.toolOverrides,
+            providers: yield* providerRegistry.getProviders,
+            cwd,
+          });
+        }),
+        [WS_METHODS.threadHandoffOptions]: ({ threadId }) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId }).pipe(
+            Effect.andThen(threadHandoff.options(threadId)),
+            Effect.map((options) => ({ options })),
+          ),
+        [WS_METHODS.threadHandoffStart]: (input) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+            Effect.andThen(threadHandoff.start(input)),
+          ),
+        [WS_METHODS.threadHandoffAdopt]: ({ threadId }) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId }).pipe(
+            Effect.andThen(threadHandoff.adopt(threadId)),
+            Effect.as({}),
+          ),
+        [WS_METHODS.threadHandoffCancel]: (input) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+            Effect.andThen(threadHandoff.cancel(input)),
+            Effect.as({}),
           ),
         [WS_METHODS.serverGetSettings]: (_input) =>
           Effect.map(serverSettings.getSettings, (settings) =>
@@ -3175,6 +3374,16 @@ export const layerWsRpc = (
         [WS_METHODS.workspaceTaskFolder]: (input) =>
           taskFolders.find(input.worktreePath).pipe(Effect.map((taskFolder) => ({ taskFolder }))),
         [WS_METHODS.workspaceAddTaskFolderRepository]: (input) => taskFolders.addRepository(input),
+        [WS_METHODS.workspaceLayoutCommands]: (input) =>
+          taskFolders.layoutCommands(input.projectId),
+        // The one place an approval is recorded: a person's client session, behind the scope.
+        [WS_METHODS.workspaceApproveLayoutCommands]: (input) =>
+          Effect.forEach(
+            input.approvals,
+            (approval) =>
+              layoutCommandApprovalWrites.set({ projectId: input.projectId, ...approval }),
+            { discard: true },
+          ).pipe(Effect.andThen(taskFolders.layoutCommands(input.projectId))),
         [WS_METHODS.attachmentsCreateUploadUrl]: (input) => issueAttachmentUploadUrl(input),
         [WS_METHODS.attachmentsDelete]: (input) => deletePendingAttachment(input.attachmentId),
         [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
@@ -3342,7 +3551,7 @@ export const layerWsRpc = (
         [WS_METHODS.vcsListRefs]: (input) => gitWorkflow.listRefs(input),
         [WS_METHODS.vcsCreateWorktree]: (input) =>
           // A project that tracks repositories gets a task folder, as its new worktree threads do.
-          taskFolders.createForProjectFolder(input).pipe(
+          taskFolders.createForProjectFolder(input, { projectCommands }).pipe(
             Effect.mapError(
               (cause) =>
                 new GitCommandError({
@@ -3360,28 +3569,30 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.vcsRemoveWorktree]: (input) =>
           // A thread's worktree may be a task folder: its repositories' worktrees go with it.
-          taskFolders.removeIfTaskFolder({ path: input.path, force: input.force === true }).pipe(
-            Effect.mapError(
-              (cause) =>
-                new GitCommandError({
-                  operation: "TaskFolders.remove",
-                  command: "git worktree remove",
-                  cwd: input.cwd,
-                  detail: cause.detail,
-                }),
+          taskFolders
+            .removeIfTaskFolder({ path: input.path, force: input.force === true, projectCommands })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new GitCommandError({
+                    operation: "TaskFolders.remove",
+                    command: "git worktree remove",
+                    cwd: input.cwd,
+                    detail: cause.detail,
+                  }),
+              ),
+              Effect.flatMap((removed) =>
+                removed ? Effect.void : gitWorkflow.removeWorktree(input),
+              ),
+              // No project-root refresh here: the client awaits vcs.refreshStatus right after, and a
+              // second refresh would queue behind this one and reread an unchanged repository.
+              // Subscribers of the removed checkout learn it is no longer a repository.
+              Effect.tap(() =>
+                vcsStatusBroadcaster
+                  .refreshLocalStatus(input.path)
+                  .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid),
+              ),
             ),
-            Effect.flatMap((removed) =>
-              removed ? Effect.void : gitWorkflow.removeWorktree(input),
-            ),
-            // No project-root refresh here: the client awaits vcs.refreshStatus right after, and a
-            // second refresh would queue behind this one and reread an unchanged repository.
-            // Subscribers of the removed checkout learn it is no longer a repository.
-            Effect.tap(() =>
-              vcsStatusBroadcaster
-                .refreshLocalStatus(input.path)
-                .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid),
-            ),
-          ),
         [WS_METHODS.vcsCreateRef]: (input) =>
           (input.switchRef
             ? assertCheckoutIdle("GitWorkflowService.createRef", input.cwd)
@@ -3451,6 +3662,8 @@ export const layerWsRpc = (
         [WS_METHODS.previewReportProfiles]: (input) => reportProfiles(input),
         [WS_METHODS.previewReportStatus]: (input) => previewManager.reportStatus(input),
         [WS_METHODS.subscribePreviewEvents]: (_input) => previewManager.events,
+        [WS_METHODS.subscribeHtmlPreviewTheme]: ({ threadId, theme }) =>
+          threadViewers.watchPreviewTheme(threadId, theme),
         [WS_METHODS.deviceConfigure]: (input) => deviceService.configure(input),
         [WS_METHODS.deviceTestHost]: (input) => deviceService.testHost(input),
         [WS_METHODS.deviceEasAccount]: (input) => deviceService.easAccount(input),
@@ -3524,7 +3737,8 @@ export const layerWsRpc = (
                   : Effect.succeed(new Set<string>());
               const catalogDigests = input.providerCatalogDigests === true;
               // Buffer changes through discovery and the initial snapshot's send.
-              const keybindingsChanges = yield* keybindings.subscribeChanges;
+              const keybindingsChanges =
+                input.omitKeybindings === true ? Stream.empty : yield* keybindings.subscribeChanges;
               const settingsChanges = yield* serverSettings.subscribeChanges;
               const remoteTargets = yield* Effect.forkScoped(remoteOpenTargets.resolveTargets(), {
                 startImmediately: true,
@@ -3535,10 +3749,17 @@ export const layerWsRpc = (
                   .pipe(Effect.catchCause(() => directEndpoints.resolveAvailable())),
                 { startImmediately: true },
               );
+              const editorResult = yield* externalLauncher.resolveAvailableEditors().pipe(
+                Effect.flatMap((editors) =>
+                  resolveEditorConfig(editors, externalLauncher.resolveFileManagerRevealKind()),
+                ),
+                Effect.forkScoped({ startImmediately: true }),
+              );
               const config = yield* loadServerConfig({
                 usageLimitsCommand,
                 workspaceSnapshotsOnDemand,
-                deferNetworkDiscovery: true,
+                deferOpenDiscovery: true,
+                omitKeybindings: input.omitKeybindings === true,
                 catalogsPerCwd: yield* currentCatalogsPerCwd,
                 catalogDigests,
               });
@@ -3614,6 +3835,16 @@ export const layerWsRpc = (
                       })),
                     )
                   : Stream.empty;
+              const hostPressureUpdates =
+                input.hostPressure === true
+                  ? hostResources.pressure.pipe(
+                      Stream.map((payload) => ({
+                        version: 1 as const,
+                        type: "hostPressureUpdated" as const,
+                        payload,
+                      })),
+                    )
+                  : Stream.empty;
               const settingsUpdates = settingsChanges.pipe(
                 Stream.mapAccum(
                   () => config.settings.pstackEnabled,
@@ -3654,20 +3885,34 @@ export const layerWsRpc = (
                   providerStatuses,
                   Stream.merge(
                     settingsUpdates,
-                    Stream.merge(environmentThemeUpdates, usageLimitSourceUpdates),
+                    Stream.merge(
+                      environmentThemeUpdates,
+                      Stream.merge(usageLimitSourceUpdates, hostPressureUpdates),
+                    ),
                   ),
                 ),
               );
 
-              const remoteResult = yield* Effect.sync(() => remoteTargets.pollUnsafe());
-              const initialConfig =
-                remoteResult?._tag === "Success"
-                  ? { ...config, remoteOpenTargets: remoteResult.value }
-                  : config;
+              const editors = editorResult.pollUnsafe();
+              const remoteResult = remoteTargets.pollUnsafe();
+              const initialConfig = {
+                ...config,
+                ...(editors?._tag === "Success" ? editors.value : {}),
+                ...(remoteResult?._tag === "Success"
+                  ? { remoteOpenTargets: remoteResult.value }
+                  : {}),
+              };
               const updates = withLateConfigDiscovery(
                 initialConfig,
                 liveUpdates,
-                externalLauncher,
+                {
+                  resolveAvailableEditors: () =>
+                    Fiber.join(editorResult).pipe(Effect.map((value) => value.availableEditors)),
+                  resolveFileManagerRevealKind: () =>
+                    Fiber.join(editorResult).pipe(
+                      Effect.map((value) => value.shellRevealInFileManagerKind),
+                    ),
+                },
                 {
                   resolveTargets: () => Fiber.join(remoteTargets),
                 },
@@ -3799,6 +4044,7 @@ export const layer = Layer.unwrap(
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
+    const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -3907,6 +4153,7 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
+              Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(

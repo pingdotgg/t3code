@@ -11,9 +11,9 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 
 export function isCapabilityModelVisible(
   model: Pick<ServerProviderModel, "slug" | "isCustom">,
-  preferences: { readonly hiddenModels: ReadonlyArray<string> } | undefined,
+  preferences: { readonly hiddenModels?: ReadonlyArray<string> } | undefined,
 ): boolean {
-  return model.isCustom || !preferences?.hiddenModels.includes(model.slug);
+  return model.isCustom || !preferences?.hiddenModels?.includes(model.slug);
 }
 
 export function providerConstraints(

@@ -131,6 +131,7 @@ function setup() {
     multipleModelSelections: null,
     supportsMultipleModels: false,
     onMultipleModelSelectionsChange: noop,
+    onSteerNextQueuedMessage: () => false,
     activeThreadId: thread.id,
     activeThread: thread,
     activeThreadRuns: [],

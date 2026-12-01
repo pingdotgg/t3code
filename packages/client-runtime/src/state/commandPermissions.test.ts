@@ -180,23 +180,28 @@ describe("command permissions", () => {
   );
 
   it.effect.each([
-    WS_METHODS.serverCheckOtlpEndpoint,
-    WS_METHODS.serverCheckSecretSource,
-    WS_METHODS.serverRefreshSkillsLibrary,
-  ])("requires the destination settings grant for %s", (method) =>
+    { method: WS_METHODS.serverCheckOtlpEndpoint, scopes: [AuthSettingsWriteScope] },
+    {
+      method: WS_METHODS.serverCheckSecretSource,
+      scopes: [AuthSettingsWriteScope, AuthProvidersManageScope],
+    },
+    { method: WS_METHODS.serverRefreshSkillsLibrary, scopes: [AuthSettingsWriteScope] },
+  ])("requires every destination grant in $scopes for $method", ({ method, scopes }) =>
     Effect.gen(function* () {
       const registry = yield* setup;
       const check = createCommandPermissions(runtime, method);
       registry.set(sessions(env), AsyncResult.success(grant(true)));
       expect(registry.get(check.permissionAtom(env))).toBe(false);
-      registry.set(
-        sessions(env),
-        AsyncResult.success({
-          ...grant(false),
-          scopes: [AuthSettingsWriteScope],
-          permissions: [AuthSettingsWriteScope],
-        }),
-      );
+      const hold = (held: typeof scopes) =>
+        registry.set(
+          sessions(env),
+          AsyncResult.success({ ...grant(false), scopes: held, permissions: held }),
+        );
+      for (const missing of scopes) {
+        hold(scopes.filter((scope) => scope !== missing));
+        expect(registry.get(check.permissionAtom(env))).toBe(false);
+      }
+      hold(scopes);
       expect(registry.get(check.permissionAtom(env))).toBe(true);
       yield* check.authorize(registry, env);
     }),
@@ -569,11 +574,16 @@ it.effect("requires access management to answer a link request", () =>
   }),
 );
 
-it.effect("requires thread operation to answer a feedback card", () =>
+it.effect.each([
+  WS_METHODS.agentFeedbackAnswerRequest,
+  WS_METHODS.threadHandoffStart,
+  WS_METHODS.threadHandoffCancel,
+  WS_METHODS.threadHandoffAdopt,
+] as const)("requires thread operation for %s", (tag) =>
   Effect.gen(function* () {
     const registry = yield* setup;
     registry.set(sessions(env), AsyncResult.success(grant(false)));
-    const answer = createCommandPermissions(runtime, WS_METHODS.agentFeedbackAnswerRequest);
+    const answer = createCommandPermissions(runtime, tag);
     expect(registry.get(answer.permissionAtom(env))).toBe(false);
     expect((yield* answer.authorize(registry, env).pipe(Effect.flip)).requiredPermission).toBe(
       AuthOrchestrationOperateScope,

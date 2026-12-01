@@ -14,6 +14,7 @@ import {
   exchangeRemoteDpopAccessToken,
   issueRemoteLanCredential,
   type RemoteEnvironmentAuthError,
+  resolveDirectBearerWebSocketConnection,
   resolveRemoteDpopWebSocketConnectionUrl,
   resolveRemoteWebSocketConnectionUrl,
 } from "./remote.ts";
@@ -59,8 +60,17 @@ export interface AuthorizedRemoteEnvironment {
   readonly label: string;
   readonly httpBaseUrl: string;
   readonly socketUrl: string;
+  readonly socketHeaders?: Readonly<Record<string, string>>;
   readonly httpAuthorization: PreparedHttpAuthorization;
   readonly descriptor?: ExecutionEnvironmentDescriptor;
+}
+
+export interface RemoteEnvironmentAuthorizationOptions {
+  /**
+   * Send Bearer authorization directly on the WebSocket upgrade instead of minting a ticket first.
+   * Only enable when the runtime `Socket.WebSocketConstructor` accepts a `{ headers }` options object.
+   */
+  readonly directWebSocketHeaders?: boolean;
 }
 
 export interface AuthorizedRemoteHttpEnvironment {
@@ -188,7 +198,9 @@ const fetchDescriptor = Effect.fn("clientRuntime.connection.remote.fetchDescript
   }).pipe(Effect.mapError((error) => mapRemoteEnvironmentError(error, connectionMethod)));
 });
 
-export const make = Effect.gen(function* () {
+const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(function* (
+  options: RemoteEnvironmentAuthorizationOptions = {},
+) {
   const serviceScope = yield* Scope.Scope;
   const signer = yield* ManagedRelay.ManagedRelayDpopSigner;
   const relay = yield* ManagedRelay.ManagedRelayClient;
@@ -269,21 +281,31 @@ export const make = Effect.gen(function* () {
       readonly connectionMethod: ClientConnectionMethod;
     }) {
       const descriptor = yield* verifyDirectEndpoint(input);
-      const socketUrl = yield* resolveRemoteWebSocketConnectionUrl({
-        wsBaseUrl: input.wsBaseUrl,
-        httpBaseUrl: input.httpBaseUrl,
-        bearerToken: input.bearerToken,
-        clientMetadata: presentation.metadata,
-        connectionMethod: input.connectionMethod,
-      }).pipe(
-        Effect.mapError(mapRemoteEnvironmentError),
-        Effect.provideService(HttpClient.HttpClient, httpClient),
-      );
+      const socket =
+        options.directWebSocketHeaders === true
+          ? yield* resolveDirectBearerWebSocketConnection({
+              wsBaseUrl: input.wsBaseUrl,
+              bearerToken: input.bearerToken,
+              clientMetadata: presentation.metadata,
+              connectionMethod: input.connectionMethod,
+            })
+          : {
+              socketUrl: yield* resolveRemoteWebSocketConnectionUrl({
+                wsBaseUrl: input.wsBaseUrl,
+                httpBaseUrl: input.httpBaseUrl,
+                bearerToken: input.bearerToken,
+                clientMetadata: presentation.metadata,
+                connectionMethod: input.connectionMethod,
+              }).pipe(
+                Effect.mapError(mapRemoteEnvironmentError),
+                Effect.provideService(HttpClient.HttpClient, httpClient),
+              ),
+            };
       return {
         environmentId: descriptor.environmentId,
         label: descriptor.label,
         httpBaseUrl: input.httpBaseUrl,
-        socketUrl,
+        ...socket,
         descriptor,
         httpAuthorization: {
           _tag: "Bearer" as const,
@@ -363,15 +385,16 @@ export const make = Effect.gen(function* () {
     function* (
       token: TokenStore.RemoteDpopAccessToken,
       timeoutMs?: number,
-      endpoint: { readonly httpBaseUrl: string; readonly wsBaseUrl: string } = token.endpoint,
+      directEndpoint?: { readonly httpBaseUrl: string; readonly wsBaseUrl: string },
     ) {
+      const endpoint = directEndpoint ?? token.endpoint;
       return yield* resolveRemoteDpopWebSocketConnectionUrl({
         wsBaseUrl: endpoint.wsBaseUrl,
         httpBaseUrl: endpoint.httpBaseUrl,
         accessToken: token.accessToken,
         createProof: createSocketProof,
         clientMetadata: presentation.metadata,
-        connectionMethod: "relay",
+        connectionMethod: directEndpoint === undefined ? "relay" : "direct",
         ...(timeoutMs === undefined ? {} : { timeoutMs }),
       });
     },
@@ -755,6 +778,7 @@ export const make = Effect.gen(function* () {
     input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDpop"]>[0],
   ) {
     const endpoint = input.directEndpoint;
+    const connectionMethod = endpoint === undefined ? "relay" : "direct";
     const directDescriptor =
       endpoint === undefined
         ? undefined
@@ -795,12 +819,12 @@ export const make = Effect.gen(function* () {
         return cachedSocket.success;
       }
       if (cachedSocket.failure._tag === "ConnectionBlockedError") {
-        return yield* mapDpopSocketError(cachedSocket.failure);
+        return yield* mapDpopSocketError(cachedSocket.failure, connectionMethod);
       }
       // An unreachable direct address says nothing about the token, so keep
       // it for the T3 Connect route rather than forcing a relay round trip.
       if (endpoint !== undefined && cachedSocket.failure._tag !== "EnvironmentAuthInvalidError") {
-        return yield* mapDpopSocketError(cachedSocket.failure);
+        return yield* mapDpopSocketError(cachedSocket.failure, connectionMethod);
       }
       yield* assertSession(selected.identity);
       selected = yield* getDpopToken({
@@ -815,7 +839,7 @@ export const make = Effect.gen(function* () {
           removeRejectedToken(input.expectedEnvironmentId, selected.token.accessToken),
         );
       }
-      return yield* mapDpopSocketError(socket.failure);
+      return yield* mapDpopSocketError(socket.failure, connectionMethod);
     }
     yield* assertSession(selected.identity);
     return socket.success;
@@ -887,4 +911,9 @@ export const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(RemoteEnvironmentAuthorization, make);
+export const make = makeWithOptions();
+
+export const layerWithOptions = (options: RemoteEnvironmentAuthorizationOptions = {}) =>
+  Layer.effect(RemoteEnvironmentAuthorization, makeWithOptions(options));
+
+export const layer = layerWithOptions();

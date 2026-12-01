@@ -59,7 +59,7 @@ import {
   UnplugIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
@@ -92,7 +92,8 @@ import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
 
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
 import { Spinner } from "../ui/spinner";
 import { cn } from "~/lib/utils";
@@ -261,6 +262,37 @@ function LineageTooltipContent(props: { readonly title: string; readonly hint: s
   );
 }
 
+function LineageSubagentTooltip({
+  childRef,
+  ...props
+}: Omit<ComponentProps<typeof SubagentTooltipContent>, "provider"> & {
+  readonly childRef: ScopedThreadRef;
+}) {
+  // Idle children may be omitted from the shell. Read their family only while the card is open.
+  const family = useEnvironmentQuery(
+    props.origin === "app_owned" && props.childThread === undefined
+      ? orchestrationEnvironment.threadFamily({
+          environmentId: childRef.environmentId,
+          input: { threadId: childRef.threadId },
+        })
+      : null,
+  );
+  const child =
+    props.childThread ?? family.data?.threads.find((thread) => thread.id === childRef.threadId);
+  const selection = props.origin === "app_owned" ? child?.modelSelection : undefined;
+  const providerInstanceId = selection?.instanceId ?? props.providerInstanceId;
+  return (
+    <SubagentTooltipContent
+      {...props}
+      model={selection?.model ?? props.model}
+      providerInstanceId={providerInstanceId}
+      modelSelection={selection ?? props.modelSelection}
+      provider={props.providers?.find((provider) => provider.instanceId === providerInstanceId)}
+      childThread={child}
+    />
+  );
+}
+
 function currentSubagent<Agent extends RuntimeSubagent>(
   agent: Agent | undefined,
   childThread: OrchestrationV2ThreadShell | null | undefined,
@@ -306,10 +338,27 @@ function RemoteSubagentRow(props: {
   const gt = useGT();
   const m = useMessages();
   const { remoteChild } = props.agent;
+  const childRef = scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
+  const child = useQuietThreadShell(childRef);
+  const connected = useEnvironment(remoteChild.environmentId)?.connection.phase === "connected";
+  const titles = useEnvironmentQuery(
+    connected && child === null
+      ? orchestrationEnvironment.threadTitles({
+          environmentId: childRef.environmentId,
+          input: { threadIds: [childRef.threadId] },
+        })
+      : null,
+  );
   const status = props.agent.status;
   const failed = status === "failed";
+  const timing = {
+    status,
+    startedAt: props.agent.startedAt ? DateTime.formatIso(props.agent.startedAt) : null,
+    completedAt: props.agent.completedAt ? DateTime.formatIso(props.agent.completedAt) : null,
+  };
+  const showElapsed = !failed && deriveSubagentElapsedMs(timing, 0) !== null;
   const title = relationshipThreadTitle({
-    title: props.agent.title ?? gt("Subagent"),
+    title: child?.title ?? titles.data?.[childRef.threadId] ?? props.agent.title ?? gt("Subagent"),
     isSubagent: true,
   });
   const opener = useLinkedThreadOpener(props.parentRef, remoteChild, title);
@@ -349,7 +398,14 @@ function RemoteSubagentRow(props: {
                 on <Var>{remoteChild.label}</Var>
               </T>
             </span>
-            <span className="shrink-0">· {threadRelationshipStatusLabel(status, m)}</span>
+            <span className="shrink-0 tabular-nums">
+              ·{" "}
+              {showElapsed ? (
+                <AgentElapsed agent={timing} compact />
+              ) : (
+                threadRelationshipStatusLabel(status, m)
+              )}
+            </span>
           </span>
         </TooltipTrigger>
         <TooltipPopup side="left">
@@ -842,11 +898,11 @@ export function ThreadRelationshipsPanel(props: {
         threadId,
       isSubagent,
     });
-    const provider = providers?.find(
-      (entry) =>
-        entry.instanceId === (agent?.providerInstanceId ?? node?.thread?.providerInstanceId),
-    );
-    const providerDriver = agent?.driver ?? provider?.driver;
+    const childSelection = agent?.origin === "app_owned" ? node?.thread?.modelSelection : undefined;
+    const providerInstanceId =
+      childSelection?.instanceId ?? agent?.providerInstanceId ?? node?.thread?.providerInstanceId;
+    const provider = providers?.find((entry) => entry.instanceId === providerInstanceId);
+    const providerDriver = provider?.driver ?? agent?.driver;
     const canStopWorkflow =
       canOperateWorkflow &&
       workflowGroup?.workflow.status === "running" &&
@@ -864,13 +920,13 @@ export function ThreadRelationshipsPanel(props: {
         : { onClick: () => openThread(threadId) };
     const RelationshipPopup = agent ? ThreadHoverCardPopup : TooltipPopup;
     const relationshipTooltip = agent ? (
-      <SubagentTooltipContent
+      <LineageSubagentTooltip
+        childRef={scopeThreadRef(props.environmentId, threadId)}
         title={threadTitle}
         model={agent.model}
         providerInstanceId={agent.providerInstanceId}
         origin={agent.origin}
         modelSelection={agent.modelSelection}
-        provider={provider}
         providers={providers}
         driver={providerDriver}
         elapsed={<AgentElapsed agent={agent} />}
@@ -981,37 +1037,36 @@ export function ThreadRelationshipsPanel(props: {
               <RelationshipPopup side="left">{relationshipTooltip}</RelationshipPopup>
             </Tooltip>
             <span aria-hidden="true" className={THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS} />
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <ThreadDetailsControl
-                    size="sm"
-                    variant="ghost"
-                    part="secondary"
-                    aria-label={
-                      parentTitle
-                        ? gt("Merge back to {parentTitle}", { parentTitle })
-                        : gt("Merge back to source conversation")
-                    }
-                    aria-disabled={!canMerge || busyAction !== null || undefined}
-                    onClick={() => void merge()}
-                  >
-                    {busyAction === "merge" ? (
-                      <Spinner size="xs" />
-                    ) : (
-                      <PullRequestGlyph.merged className="size-3" />
-                    )}
-                  </ThreadDetailsControl>
-                }
-              />
-              <TooltipPopup side="left">
-                {latestMergeBackRun === null
+            <SharedTooltipTrigger
+              render={
+                <ThreadDetailsControl
+                  size="sm"
+                  variant="ghost"
+                  part="secondary"
+                  aria-label={
+                    parentTitle
+                      ? gt("Merge back to {parentTitle}", { parentTitle })
+                      : gt("Merge back to source conversation")
+                  }
+                  aria-disabled={!canMerge || busyAction !== null || undefined}
+                  onClick={() => void merge()}
+                >
+                  {busyAction === "merge" ? (
+                    <Spinner size="xs" />
+                  ) : (
+                    <PullRequestGlyph.merged className="size-3" />
+                  )}
+                </ThreadDetailsControl>
+              }
+              label={
+                latestMergeBackRun === null
                   ? gt("Complete a run in this fork before merging it back")
                   : parentTitle
                     ? gt("Merge this conversation back into {parentTitle}", { parentTitle })
-                    : gt("Merge this conversation back into its source")}
-              </TooltipPopup>
-            </Tooltip>
+                    : gt("Merge this conversation back into its source")
+              }
+              side="left"
+            />
             <span className="shrink-0 border border-transparent ps-1 pe-2.5 text-2xs font-medium text-muted-foreground">
               {threadRelationshipStatusLabel(rowStatus, m)}
             </span>
@@ -1021,30 +1076,31 @@ export function ThreadRelationshipsPanel(props: {
         )}
         {canStop && agent ? (
           <div className="pointer-events-none absolute right-1 top-1/2 -translate-y-1/2 opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <ThreadDetailsControl
-                    size="icon-xs"
-                    variant="ghost"
-                    part="icon"
-                    tone="destructive"
-                    aria-label={gt("Stop subagent {threadTitle}", { threadTitle })}
-                    disabled={stoppingId !== null}
-                    onClick={() => void stopSubagent(threadId, agent)}
-                  />
-                }
-              >
-                {stoppingId === threadId ? (
-                  <Spinner aria-hidden size="xs" />
-                ) : (
-                  <SquareIcon aria-hidden className="size-3 fill-current" />
-                )}
-              </TooltipTrigger>
-              <TooltipPopup side="left">
-                <T>Stop subagent</T>
-              </TooltipPopup>
-            </Tooltip>
+            <SharedTooltipTrigger
+              render={
+                <ThreadDetailsControl
+                  size="icon-xs"
+                  variant="ghost"
+                  part="icon"
+                  tone="destructive"
+                  aria-label={gt("Stop subagent {threadTitle}", { threadTitle })}
+                  disabled={stoppingId !== null}
+                  onClick={() => void stopSubagent(threadId, agent)}
+                />
+              }
+              label={
+                <>
+                  <T>Stop subagent</T>
+                </>
+              }
+              side="left"
+            >
+              {stoppingId === threadId ? (
+                <Spinner aria-hidden size="xs" />
+              ) : (
+                <SquareIcon aria-hidden className="size-3 fill-current" />
+              )}
+            </SharedTooltipTrigger>
           </div>
         ) : null}
       </li>
@@ -1052,7 +1108,7 @@ export function ThreadRelationshipsPanel(props: {
   };
 
   return (
-    <>
+    <TooltipProvider>
       {lineageVisible ? (
         <ThreadDetailsSection
           headingId="thread-details-lineage-heading"
@@ -1150,6 +1206,6 @@ export function ThreadRelationshipsPanel(props: {
           </ThreadLineageGroup>
         </ThreadDetailsSection>
       ) : null}
-    </>
+    </TooltipProvider>
   );
 }

@@ -18,6 +18,8 @@ export interface PreparedSshEnvironment {
 }
 
 export interface ProvisionedSshEnvironment extends PreparedSshEnvironment {
+  /** Settles the tunnel opened for this add after the save succeeds or fails. */
+  readonly finishTunnelClaim?: (retain: boolean) => Effect.Effect<void>;
   readonly environmentId: EnvironmentId;
   readonly label: string;
 }

@@ -46,6 +46,10 @@ import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import {
+  EMPTY_MCP_PROVIDER_SESSION_TOOLS,
+  type McpProviderSessionTools,
+} from "@t3tools/provider-core/server/mcpSession";
 
 import {
   advanceOpenCodePromptAdmission,
@@ -130,6 +134,31 @@ function permissionAction(rules: ReturnType<typeof openCodePermissionRules>, per
   return rules.findLast((rule) => rule.permission === "*" || rule.permission === permission)
     ?.action;
 }
+
+function skillAction(rules: ReturnType<typeof openCodePermissionRules>, skill: string) {
+  return rules.findLast(
+    (rule) =>
+      (rule.permission === "*" || rule.permission === "skill") &&
+      (rule.pattern === "*" || rule.pattern === skill),
+  )?.action;
+}
+
+const setUserTools = Effect.fn("setUserTools")(function* (
+  threadId: ThreadId,
+  tools: Partial<McpProviderSessionTools>,
+) {
+  const sessions = yield* McpProviderSessions.McpProviderSessions;
+  yield* sessions.set({
+    environmentId: EnvironmentId.make("environment-opencode-test"),
+    threadId,
+    providerSessionId: `mcp-${threadId}`,
+    providerInstanceId: ProviderInstanceId.make("opencode-test"),
+    endpoint: "http://t3.invalid/mcp",
+    authorizationHeader: "Bearer test",
+    browserToolsAvailable: false,
+    tools: { ...EMPTY_MCP_PROVIDER_SESSION_TOOLS, ...tools },
+  });
+});
 
 function providerTurn(input: {
   readonly id: string;
@@ -232,6 +261,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
       compatibility: () => Effect.undefined,
       ...host,
     } as unknown as ProviderHost.ProviderHost["Service"]),
+    Effect.provide(NodeServices.layer),
   );
   const runtime = yield* adapter.openSession({
     threadId,
@@ -729,6 +759,7 @@ describe("OpenCodeAdapterV2", () => {
           get: async () => ({
             data: {
               id: "root",
+              directory: "/workspace",
               permission: openCodePermissionRules(fullAccess),
               time: { created: 1, updated: 1 },
             },
@@ -764,6 +795,66 @@ describe("OpenCodeAdapterV2", () => {
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
+  it.effect("prompts a session bound to the thread's cwd after a worktree handoff", () =>
+    Effect.gen(function* () {
+      // OpenCode 1.x runs a session in the directory it was created in and publishes its
+      // events on that directory's /event stream, not the one the adapter subscribed to.
+      const directories = new Map<string, string>();
+      const prompted: string[] = [];
+      let created = 0;
+      const harness = yield* makeOpenCodeRuntimeHarness("worktree-handoff", "root", {
+        event: { subscribe: async () => ({ stream: asyncEventStream().stream }) },
+        session: {
+          create: async () => {
+            // The first session predates the handoff and lives in the repository root.
+            const id = created++ === 0 ? "root" : `ses_worktree_${created}`;
+            directories.set(id, id === "root" ? "/repo" : "/workspace");
+            return {
+              data: { id, directory: directories.get(id), time: { created: 1, updated: 1 } },
+            };
+          },
+          get: async ({ sessionID }: { sessionID: string }) => ({
+            data: {
+              id: sessionID,
+              directory: directories.get(sessionID),
+              time: { created: 1, updated: 1 },
+            },
+          }),
+          update: async (input: { sessionID: string }) => ({
+            data: { id: input.sessionID, time: { created: 1, updated: 2 } },
+          }),
+          promptAsync: async ({ sessionID }: { sessionID: string }) => {
+            prompted.push(sessionID);
+            return { data: true };
+          },
+          abort: async () => ({ data: true }),
+          children: async () => ({ data: [] }),
+        },
+        path: { get: async () => ({ data: { directory: "/workspace" } }) },
+        client: {
+          post: async (input: {
+            url: string;
+            body: { sessionID: string; destination: { directory: string } };
+          }) => {
+            assert.equal(input.url, "/experimental/control-plane/move-session");
+            directories.set(input.body.sessionID, input.body.destination.directory);
+            return { data: undefined };
+          },
+        },
+      });
+      assert.equal(directories.get("root"), "/repo");
+
+      const resumed = yield* harness.runtime.resumeThread({
+        providerThread: harness.providerThread,
+        runtimePolicy: harness.policy,
+      });
+      yield* harness.startTurn("continue in the worktree", resumed);
+
+      assert.equal(prompted.length, 1);
+      assert.equal(directories.get(prompted[0]!), harness.policy.cwd);
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+  );
+
   it.effect("applies a changed runtime policy to existing subagent sessions", () =>
     Effect.gen(function* () {
       const nativeEvents = asyncEventStream();
@@ -777,9 +868,11 @@ describe("OpenCodeAdapterV2", () => {
       const root = "ses_root";
       const child = "ses_child";
       const taskDeny = { permission: "task", pattern: "*", action: "deny" as const };
+      // OpenCode copies the parent's denies, the skill switch among them, into a new child.
+      const skillDeny = { permission: "skill", pattern: "grill-me", action: "deny" as const };
       const nativePermissions = new Map<string, (typeof updates)[number]["permission"]>([
         [root, openCodePermissionRules(fullAccess)],
-        [child, [taskDeny]],
+        [child, [skillDeny, taskDeny]],
       ]);
       let failNextChildUpdate = false;
       const harness = yield* makeOpenCodeRuntimeHarness("child-policy-change", root, {
@@ -789,6 +882,7 @@ describe("OpenCodeAdapterV2", () => {
           get: async ({ sessionID }: { sessionID: string }) => ({
             data: {
               id: sessionID,
+              directory: "/workspace",
               ...(sessionID === child ? { parentID: root } : {}),
               permission: nativePermissions.get(sessionID),
               time: { created: 1, updated: 1 },
@@ -808,6 +902,7 @@ describe("OpenCodeAdapterV2", () => {
           children: async () => ({ data: [] }),
         },
       });
+      yield* setUserTools(harness.threadId, { disabledSkills: ["grill-me"] });
 
       yield* harness.startTurn("hello", harness.providerThread, fullAccess);
       yield* push({
@@ -842,13 +937,17 @@ describe("OpenCodeAdapterV2", () => {
       assert.equal(childUpdates().length, 2);
       assert.equal(permissionAction(childRules, "bash"), "ask");
       assert.equal(permissionAction(childRules, "task"), "deny");
-      assert.deepStrictEqual(childRules, openCodeChildPermissionRules(supervised, [taskDeny]));
+      assert.deepStrictEqual(
+        childRules,
+        openCodeChildPermissionRules(openCodePermissionRules(supervised, ["grill-me"]), [taskDeny]),
+      );
 
       yield* harness.runtime.resumeThread({
         providerThread: harness.providerThread,
         runtimePolicy: fullAccess,
       });
       assert.equal(permissionAction(nativePermissions.get(child)!, "bash"), "allow");
+      assert.equal(skillAction(nativePermissions.get(child)!, "grill-me"), "deny");
 
       failNextChildUpdate = true;
       const failed = yield* Effect.exit(
@@ -864,6 +963,45 @@ describe("OpenCodeAdapterV2", () => {
       });
       assert.equal(permissionAction(nativePermissions.get(child)!, "bash"), "ask");
       assert.equal(permissionAction(nativePermissions.get(child)!, "task"), "deny");
+      assert.equal(skillAction(nativePermissions.get(child)!, "grill-me"), "deny");
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+  );
+
+  it.effect("adds the user's MCP servers only to an OpenCode server T3 started", () =>
+    Effect.gen(function* () {
+      const register = Effect.fn("register")(function* (suffix: string, owned: boolean) {
+        const added: string[] = [];
+        yield* setUserTools(ThreadId.make(`thread-opencode-${suffix}`), {
+          servers: [
+            {
+              name: "reports",
+              transport: { type: "stdio", command: "reports-mcp", args: [], env: [] },
+            },
+          ],
+        });
+        yield* makeOpenCodeRuntimeHarness(
+          suffix,
+          "root",
+          {
+            event: { subscribe: async () => ({ stream: asyncEventStream().stream }) },
+            session: {
+              create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
+            },
+            mcp: {
+              add: async ({ name }: { name: string }) => {
+                added.push(name);
+                return { data: { [name]: { status: "connected" } } };
+              },
+            },
+          },
+          {},
+          owned ? { exitCode: Effect.never } : {},
+        );
+        return added;
+      });
+      assert.deepEqual(yield* register("user-mcp-owned", true), ["t3-code", "reports"]);
+      // Another thread in the same directory would reach a server added to a shared one.
+      assert.deepEqual(yield* register("user-mcp-external", false), []);
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
@@ -1126,7 +1264,9 @@ describe("OpenCodeAdapterV2", () => {
         event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
         session: {
           create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
-          get: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
+          get: async () => ({
+            data: { id: "root", directory: "/workspace", time: { created: 1, updated: 1 } },
+          }),
           promptAsync: async (input: { messageID: string }) => {
             promptId = input.messageID;
             return { data: true };
@@ -2411,7 +2551,9 @@ describe("OpenCodeAdapterV2", () => {
                 create: async () => ({
                   data: { id: "ses_replacement", time: { created: 1, updated: 1 } },
                 }),
-                get: async () => ({ data: { id: root, time: { created: 1, updated: 1 } } }),
+                get: async () => ({
+                  data: { id: root, directory: "/workspace", time: { created: 1, updated: 1 } },
+                }),
                 messages: async () => ({
                   data: [
                     {
@@ -3851,6 +3993,7 @@ describe("OpenCodeAdapterV2", () => {
           resolveAttachmentPath: () => null,
           compatibility: () => Effect.undefined,
         } as unknown as ProviderHost.ProviderHost["Service"]),
+        Effect.provide(NodeServices.layer),
       );
       const threadId = ThreadId.make("thread-opencode-admission-race");
       const providerSessionId = ProviderSessionId.make("session-opencode-admission-race");
@@ -4421,13 +4564,25 @@ describe("OpenCodeAdapterV2", () => {
       ),
   );
 
-  it.effect("interrupts an initial prompt while its SDK request is pending", () =>
+  it.effect.each(["preparing", "submitted"])("stops a pending prompt (%s)", (stage) =>
     Effect.gen(function* () {
       const nativeEvents = asyncEventStream();
       const promptStarted = promiseGate<void>();
       const abortCalled = promiseGate<void>();
       let abortCalls = 0;
+      let promptCalls = 0;
       const client = {
+        command: {
+          list: async (_input: unknown, options?: { readonly signal?: AbortSignal }) => {
+            promptStarted.resolve();
+            await new Promise<void>((resolve) => {
+              const signal = options?.signal;
+              if (signal?.aborted) resolve();
+              else signal?.addEventListener("abort", () => resolve(), { once: true });
+            });
+            return { data: [] };
+          },
+        },
         event: {
           subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
             options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
@@ -4442,6 +4597,7 @@ describe("OpenCodeAdapterV2", () => {
             data: { id: "native-opencode-initial-stop", time: { created: 1, updated: 1 } },
           }),
           promptAsync: async (_input: unknown, options?: { readonly signal?: AbortSignal }) => {
+            promptCalls += 1;
             promptStarted.resolve();
             await new Promise<void>((_resolve, reject) => {
               const signal = options?.signal;
@@ -4456,7 +4612,10 @@ describe("OpenCodeAdapterV2", () => {
           status: async () => ({
             data: { "native-opencode-initial-stop": { type: "idle" as const } },
           }),
-          messages: async () => ({ data: [] }),
+          message: async () => ({
+            response: { status: 404 },
+            error: { name: "NotFoundError" },
+          }),
           children: async () => ({ data: [] }),
           abort: async () => {
             abortCalls += 1;
@@ -4481,6 +4640,7 @@ describe("OpenCodeAdapterV2", () => {
           resolveAttachmentPath: () => null,
           compatibility: () => Effect.undefined,
         } as unknown as ProviderHost.ProviderHost["Service"]),
+        Effect.provide(NodeServices.layer),
       );
       const threadId = ThreadId.make("thread-opencode-initial-stop");
       const providerSessionId = ProviderSessionId.make("session-opencode-initial-stop");
@@ -4544,7 +4704,7 @@ describe("OpenCodeAdapterV2", () => {
             createdBy: "user",
             creationSource: "web",
             messageId: MessageId.make("message-opencode-initial-stop"),
-            text: "hello",
+            text: stage === "preparing" ? "/hello" : "hello",
             attachments: [],
           },
           modelSelection,
@@ -4574,8 +4734,14 @@ describe("OpenCodeAdapterV2", () => {
       const events = Array.from(yield* Fiber.join(terminalEvents));
       const terminals = events.filter((event) => event.type === "turn.terminal");
       assert.equal(abortCalls, 1);
+      assert.equal(promptCalls, stage === "preparing" ? 0 : 1);
       assert.lengthOf(terminals, 1);
       assert.equal(terminals[0]?.status, "interrupted");
+      assert.equal(terminals[0]?.promptDropped, stage === "preparing" ? true : undefined);
+      const finalTurn = events
+        .filter((event) => event.type === "provider_turn.updated")
+        .findLast((event) => event.providerTurn.status === "interrupted");
+      assert.equal(finalTurn?.providerTurn.promptDropped, stage === "preparing" ? true : undefined);
       assert.isNull(terminals[0]?.failure ?? null);
       assert.isFalse(
         events.some(
@@ -5027,6 +5193,7 @@ describe("OpenCodeAdapterV2", () => {
         Layer.mergeAll(
           IdAllocator.layer,
           McpProviderSessions.layer,
+          NodeServices.layer,
           TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
         ),
       ),
@@ -5142,9 +5309,10 @@ describe("OpenCodeAdapterV2", () => {
   });
 
   it("preserves OpenCode's recursion guard on task-created child sessions", () => {
-    const childRules = openCodeChildPermissionRules(runtimePolicy("full-access"), [
-      { permission: "task", pattern: "*", action: "deny" },
-    ]);
+    const childRules = openCodeChildPermissionRules(
+      openCodePermissionRules(runtimePolicy("full-access")),
+      [{ permission: "task", pattern: "*", action: "deny" }],
+    );
 
     assert.equal(permissionAction(childRules, "read"), "allow");
     assert.equal(permissionAction(childRules, "bash"), "allow");
@@ -5158,18 +5326,19 @@ describe("OpenCodeAdapterV2", () => {
     assert.equal(permissionAction(initialChildRules, "edit"), "deny");
     assert.equal(permissionAction(initialChildRules, "unknown_plugin_tool"), "deny");
 
-    const childApprovalRules = openCodeChildPermissionRules(approvalRequiredPolicy, [
-      ...initialChildRules,
-      { permission: "task", pattern: "*", action: "deny" },
-    ]);
+    const childApprovalRules = openCodeChildPermissionRules(
+      openCodePermissionRules(approvalRequiredPolicy),
+      [...initialChildRules, { permission: "task", pattern: "*", action: "deny" }],
+    );
     assert.equal(permissionAction(childApprovalRules, "bash"), "ask");
     assert.equal(permissionAction(childApprovalRules, "task"), "deny");
 
-    const fullAccessChildRules = openCodeChildPermissionRules(runtimePolicy("full-access"), [
-      { permission: "task", pattern: "*", action: "deny" },
-    ]);
+    const fullAccessChildRules = openCodeChildPermissionRules(
+      openCodePermissionRules(runtimePolicy("full-access")),
+      [{ permission: "task", pattern: "*", action: "deny" }],
+    );
     const reappliedRules = openCodeChildPermissionRules(
-      approvalRequiredPolicy,
+      openCodePermissionRules(approvalRequiredPolicy),
       fullAccessChildRules,
       openCodePermissionRules(runtimePolicy("full-access")),
     );

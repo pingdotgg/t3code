@@ -16,6 +16,7 @@ runs:
           -exec sed -i -E \
           's#https?://(([^/]+\.)?archive|security)\.ubuntu\.com/ubuntu/?#mirror+file:/etc/apt/ci-ubuntu-mirrors.txt#g' {} +
 
-        # Move on to a fallback before an unreachable server exhausts the job.
-        printf '%s\n' 'Acquire::http::Timeout "15";' 'Acquire::https::Timeout "15";' \
+        # Move on to a fallback before an unreachable server exhausts the job. apt tries every
+        # file on a stalled server first and waits this long for each one.
+        printf '%s\n' 'Acquire::http::Timeout "5";' 'Acquire::https::Timeout "5";' \
           | sudo tee /etc/apt/apt.conf.d/80-mirror-timeouts > /dev/null

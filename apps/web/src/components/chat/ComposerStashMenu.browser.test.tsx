@@ -6,7 +6,15 @@ import { act, render } from "../../../test/render";
 import { Dialog, DialogPopup } from "../ui/dialog";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 
-function Composer({ dialog = false }: { dialog?: boolean }) {
+function Composer({
+  dialog = false,
+  disabled = false,
+  initialOpen = true,
+}: {
+  dialog?: boolean;
+  disabled?: boolean;
+  initialOpen?: boolean;
+}) {
   const composerFormRef = useRef<HTMLFormElement>(null);
   const [entries, setEntries] = useState(
     ["first", "second"].map((id) => ({
@@ -18,14 +26,16 @@ function Composer({ dialog = false }: { dialog?: boolean }) {
     })),
   );
   const [draft, setDraft] = useState("Unsent draft");
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(initialOpen);
   const [dialogOpen, setDialogOpen] = useState(dialog);
   const [answer, setAnswer] = useState<string | null>(null);
   return (
     <>
+      <div tabIndex={-1} role="region" aria-label="Message timeline" />
       <form ref={composerFormRef}>
         <textarea
           aria-label="Message"
+          disabled={disabled}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
         />
@@ -35,7 +45,15 @@ function Composer({ dialog = false }: { dialog?: boolean }) {
         <p role="status">{answer ? `Selected: ${answer}` : "Choose an answer"}</p>
       </form>
       <input aria-label="Search threads" />
-      <button onClick={() => setOpen(true)}>Open stash</button>
+      <button
+        type="button"
+        data-prompt-stash-badge="true"
+        aria-label={`Stashed prompts: ${entries.length}. Open stash.`}
+        onPointerDown={(event) => event.preventDefault()}
+        onClick={() => setOpen((current) => !current)}
+      >
+        Open stash
+      </button>
       {open && (
         <ComposerStashMenu
           composerFormRef={composerFormRef}
@@ -108,3 +126,73 @@ it("leaves dialog, unrelated input and question button shortcuts alone while the
   expect(stash().element().textContent).toContain("second prompt");
   await expect.element(editor()).toHaveValue("Unsent draft");
 });
+
+it("leaves IME composition keys in the composer alone while the stash is open", async () => {
+  for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
+    for (const key of ["ArrowDown", "Enter", "Escape"]) {
+      await using _screen = await render(<Composer />);
+      const textarea = editor().element();
+      await focus(textarea);
+      const event = new KeyboardEvent("keydown", {
+        key,
+        ...composing,
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(async () => {
+        textarea.dispatchEvent(event);
+      });
+      expect(event.defaultPrevented, `${key} ${JSON.stringify(composing)}`).toBe(false);
+      await expect.element(stash()).toBeInTheDocument();
+      await expect.element(editor()).toHaveValue("Unsent draft");
+    }
+  }
+
+  await using _control = await render(<Composer />);
+  await focus(editor().element());
+  await press("{Enter}");
+  await expect.element(editor()).toHaveValue("first prompt");
+});
+
+it("restores the highlighted prompt on Enter from the stash badge while keeping drawer button Enter native", async () => {
+  await using _screen = await render(<Composer initialOpen={false} />);
+  const badge = page.getByRole("button", { name: /Open stash/ }).element();
+  await focus(badge);
+  await press("{Enter}");
+  await expect.element(stash()).toBeInTheDocument();
+
+  await press("{ArrowDown}{Enter}");
+  await expect.element(editor()).toHaveValue("second prompt");
+  await expect.element(stash()).not.toBeInTheDocument();
+
+  await focus(badge);
+  await press("{Enter}");
+  await expect.element(stash()).toBeInTheDocument();
+  await focus(page.getByRole("button", { name: "Delete stashed prompt" }).element());
+  await press("{Enter}");
+  await expect.element(stash()).not.toBeInTheDocument();
+  await expect.element(editor()).toHaveValue("second prompt");
+});
+
+it.each([false, true])(
+  "takes stash keys after opening from the timeline or a button (disabled composer: %s)",
+  async (disabled) => {
+    await using _screen = await render(<Composer initialOpen={false} disabled={disabled} />);
+    const timeline = page.getByRole("region", { name: "Message timeline" }).element();
+    const badge = page.getByRole("button", { name: /Open stash/ });
+
+    await focus(timeline);
+    await userEvent.click(badge);
+    await expect.element(stash()).toBeInTheDocument();
+    await press("{Escape}");
+    await expect.element(stash()).not.toBeInTheDocument();
+
+    await focus(page.getByRole("button", { name: "Continue", exact: true }).element());
+    await userEvent.click(badge);
+    await expect.element(stash()).toBeInTheDocument();
+    await press("{ArrowDown}{Enter}");
+    await expect.element(editor()).toHaveValue("second prompt");
+    await expect.element(stash()).not.toBeInTheDocument();
+    expect(page.getByRole("status").element().textContent).toBe("Choose an answer");
+  },
+);

@@ -11,21 +11,78 @@ import {
   type IssueDetail,
   type IssueListEntry,
   type IssueListResult,
+  WS_METHODS,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@effect/vitest";
 
 import {
+  AVAILABLE_CONNECTION_STATE,
+  PrimaryConnectionTarget,
+  type PreparedConnection,
+  type SupervisorConnectionState,
+} from "../connection/model.ts";
+import { EnvironmentRegistry } from "../connection/registry.ts";
+import { EnvironmentSupervisor } from "../connection/supervisor.ts";
+import type { RpcSession } from "../rpc/session.ts";
+import {
+  beginIssueCommentPost,
+  clearIssueCommentDraftsEnvironment,
   createIssueCommentPager,
+  createIssueEnvironmentAtoms,
   createMergedIssueCandidatesAtoms,
   createMergedIssueListAtoms,
+  editIssueCommentDraft,
+  finishIssueCommentPost,
+  issueCommentDraftAtom,
   issueEntryKey,
   mergeIssueListPage,
   type IssueListTarget,
 } from "./issues.ts";
+
+describe("issue comment drafts", () => {
+  it.each([true, false])(
+    "discards drafts when removing an environment (late send succeeded: %s)",
+    (sent) => {
+      const registry = AtomRegistry.make();
+      const environmentId = EnvironmentId.make("local");
+      const otherEnvironmentId = EnvironmentId.make("local:other");
+      const firstUrl = "https://example.atlassian.net/browse/SUP-12";
+      const draft = issueCommentDraftAtom(environmentId, firstUrl);
+      const otherIssue = issueCommentDraftAtom(
+        environmentId,
+        "https://example.atlassian.net/browse/SUP-13",
+      );
+      const otherEnvironment = issueCommentDraftAtom(otherEnvironmentId, firstUrl);
+      try {
+        editIssueCommentDraft(registry, draft, { body: "Original reply", audience: "public" });
+        editIssueCommentDraft(registry, otherIssue, { body: "Another issue" });
+        editIssueCommentDraft(registry, otherEnvironment, { body: "Another environment" });
+        const oldPost = beginIssueCommentPost(registry, draft)!;
+
+        clearIssueCommentDraftsEnvironment(registry, environmentId);
+
+        expect(registry.get(draft)).toEqual({ body: "", audience: "internal", posting: false });
+        expect(registry.get(otherIssue).body).toBe("");
+        expect(registry.get(otherEnvironment).body).toBe("Another environment");
+
+        editIssueCommentDraft(registry, draft, { body: "New reply after re-pairing" });
+        const newPost = beginIssueCommentPost(registry, draft);
+        finishIssueCommentPost(registry, draft, oldPost, sent);
+
+        expect(registry.get(draft)).toBe(newPost);
+      } finally {
+        registry.dispose();
+      }
+    },
+  );
+});
 
 function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListEntry {
   return {
@@ -355,4 +412,77 @@ describe("createMergedIssueListAtoms", () => {
       registry.dispose();
     }
   });
+});
+
+describe("createIssueEnvironmentAtoms", () => {
+  it.effect("reuses a fresh listing for the same labels selected in a different order", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const environmentId = EnvironmentId.make("env");
+        const target = new PrimaryConnectionTarget({
+          environmentId,
+          label: "Test environment",
+          httpBaseUrl: "https://issues.example.test",
+          wsBaseUrl: "wss://issues.example.test",
+        });
+        const answer: IssueListResult = {
+          viewers: { "github.com": "octocat" },
+          entries: [entry({ key: "1" })],
+          trackers: [],
+          nextCursors: {},
+          errors: [],
+        };
+        let reads = 0;
+        const client = {
+          [WS_METHODS.issuesList]: () =>
+            Effect.sync(() => {
+              reads += 1;
+              return answer;
+            }),
+        };
+        const supervisor = EnvironmentSupervisor.of({
+          target,
+          state: yield* SubscriptionRef.make<SupervisorConnectionState>({
+            ...AVAILABLE_CONNECTION_STATE,
+            phase: "connected",
+            network: "online",
+            desired: true,
+            generation: 1,
+          }),
+          session: yield* SubscriptionRef.make(Option.some({ client } as unknown as RpcSession)),
+          prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none()),
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+          setDiscoveredRoutes: () => Effect.void,
+        });
+        const environment = EnvironmentRegistry.of({
+          run: (_id, effect) => Effect.provideService(effect, EnvironmentSupervisor, supervisor),
+          followStream: (_id, stream) =>
+            Stream.provideService(stream, EnvironmentSupervisor, supervisor),
+        } as Pick<
+          EnvironmentRegistry["Service"],
+          "run" | "followStream"
+        > as EnvironmentRegistry["Service"]);
+        const runtime = Atom.runtime(Layer.succeed(EnvironmentRegistry, environment));
+        const { list } = createIssueEnvironmentAtoms(runtime);
+        const registry = AtomRegistry.make();
+        yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+        for (const labels of [
+          ["bug", "p1"],
+          ["p1", "bug"],
+        ]) {
+          const atom = list({ environmentId, input: { state: "open", labels } });
+          yield* Effect.acquireRelease(
+            Effect.sync(() => registry.mount(atom)),
+            (unmount) => Effect.sync(unmount),
+          ).pipe(
+            Effect.andThen(AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true })),
+            Effect.scoped,
+          );
+        }
+        expect(reads, "issue searches for the same selected labels").toBe(1);
+      }),
+    ),
+  );
 });

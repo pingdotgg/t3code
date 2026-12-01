@@ -127,6 +127,7 @@ it.effect("reports SSH setup failures without misidentifying the peer", () =>
         ensureEnvironment: () =>
           Effect.fail(new SshReadinessError({ message: "refused", cause: null })),
         disconnectEnvironment: () => Effect.void,
+        finishTunnelClaim: () => Effect.void,
         closeAllTunnels: Effect.void,
       });
       const error = yield* a.links
@@ -162,6 +163,7 @@ it.effect("allows SSH bootstrap to finish before starting the descriptor deadlin
             }),
           ),
         disconnectEnvironment: () => Effect.void,
+        finishTunnelClaim: () => Effect.void,
         closeAllTunnels: Effect.void,
       });
       const pairing = yield* b.auth.issuePairingCredential();
@@ -203,6 +205,7 @@ it.effect(
             Effect.sync(() => {
               disconnected.push(target.hostname);
             }),
+          finishTunnelClaim: () => Effect.void,
           closeAllTunnels: Effect.void,
         });
         const pairing = yield* b.auth.issuePairingCredential();
@@ -261,6 +264,7 @@ it.effect("rejects SSH passwords, paths, and arguments before opening a connecti
             throw new Error("must not connect");
           }),
         disconnectEnvironment: () => Effect.void,
+        finishTunnelClaim: () => Effect.void,
         closeAllTunnels: Effect.void,
       });
       for (const url of [
@@ -313,6 +317,7 @@ it.effect.each(["address", "machine"] as const)(
               };
             }),
           disconnectEnvironment: () => Effect.void,
+          finishTunnelClaim: () => Effect.void,
           closeAllTunnels: Effect.void,
         });
         const pairing = yield* b.auth.issuePairingCredential();
@@ -610,6 +615,28 @@ it.effect("never sends a link's token to an address that stops answering as that
       expect(failed.message).toContain("Box did not answer");
       expect(yield* Ref.get(b.bearers)).toEqual([]);
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["unreachable"]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a peer that answers the listing again no longer lists the call that missed it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      const pairing = yield* b.auth.issuePairingCredential();
+      yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
+      yield* probe(a);
+
+      // One linked call while the peer is away, as a laptop asleep with its lid closed.
+      yield* Ref.set(b.descriptor, descriptorOf("environment-impostor", "Impostor"));
+      const missed = yield* probe(a).pipe(Effect.flip);
+      expect(missed.message).toContain("Box did not answer");
+
+      yield* Ref.set(b.descriptor, box);
+      const [listed] = yield* a.links.list;
+      expect(listed?.status).toBe("reachable");
+      expect(listed?.lastError).toBeNull();
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
