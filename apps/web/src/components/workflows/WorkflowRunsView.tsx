@@ -322,13 +322,18 @@ export function WorkflowRunsView({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {problemAlert}
-      <div className="flex min-h-0 min-w-0 flex-1">
+      <div
+        className={cn(
+          "flex min-h-0 min-w-0 flex-1",
+          paneOpen && "xl:[&>[data-preview-panel-mode=inline]]:shrink",
+        )}
+      >
         {/* Below md there is room for one of the two: the list, or the run picked from it. */}
         <div
           className={cn(
             "min-h-0 min-w-0 flex-1 flex-col",
             selectedRunId === null || !panelOpen ? "flex" : "hidden",
-            paneOpen ? "xl:flex" : "md:flex",
+            paneOpen ? "xl:flex xl:min-w-min" : "md:flex",
           )}
         >
           <div className="space-y-2 p-2 pb-1">

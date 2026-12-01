@@ -193,12 +193,18 @@ export function WorkflowsPage() {
       {...workspaceAreaProps("workflows", 1)}
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
-      <div className="flex min-h-0 min-w-0 flex-1">
+      <div
+        className={cn(
+          "flex min-h-0 min-w-0 flex-1",
+          paneOpen && "xl:[&>[data-preview-panel-mode=inline]]:shrink",
+        )}
+      >
         {/* Below md there is room for one thing, and an open pane is that thing. */}
         <div
           className={cn(
             "min-h-0 min-w-0 flex-1 flex-col bg-background",
-            paneOpen ? "hidden md:flex" : "flex",
+            // Share space with the reference before it squeezes the list and run together.
+            paneOpen ? "hidden md:flex xl:basis-xl" : "flex",
           )}
         >
           <WorkspacePageHeader
