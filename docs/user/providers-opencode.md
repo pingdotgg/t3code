@@ -15,6 +15,16 @@ T3 Code detects your installed version automatically. OpenCode 1.x has **Limited
 - **External server**: Set **Server URL** and password in provider settings (does not forward local `OPENCODE_SERVER_PASSWORD`).
 - **Updating a local service**: When **Server URL** points to a local OpenCode background service (using its exact host/port—`127.0.0.1` for `0.0.0.0`, `[::1]` for `[::]`, not `localhost`), T3 Code upgrades the CLI and restarts the service (interrupting active turns; configure service env vars with `opencode service set env <name> <value>`). Other external servers must be restarted manually.
 
+## Ollama and oMLX
+
+Use OpenCode **2.0.28 or later** for coding threads backed by a local inference server. In **Settings → Providers**, add an OpenCode instance and give it a name such as Ollama or oMLX. Leave **Server URL** empty and fill in these settings:
+
+- **Local model API URL** — typically `http://127.0.0.1:11434/v1` for Ollama or `http://127.0.0.1:8000/v1` for oMLX. The address is relative to the machine running the T3 environment.
+- **Local model ID** — the exact ID reported by the endpoint’s `/models` response. Choose a model that supports tool calls.
+- **Local model API key** — add a key if the inference server requires authentication.
+
+Save, refresh the provider, then choose your local model in the thread model picker. To use both Ollama and oMLX, add one OpenCode instance per endpoint.
+
 ## Compaction, approvals, and catalog refresh
 
 - **Compaction**: Send `/compact` manually, or configure `compaction` (`auto`, `buffer`, `keep.tokens`) in `opencode.json` on OpenCode 2.

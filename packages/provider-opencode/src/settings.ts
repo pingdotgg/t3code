@@ -50,13 +50,52 @@ export const OpenCodeSettings = makeProviderSettingsSchema(
         },
       }),
     ),
+    localModelUrl: Schema.optional(TrimmedString).pipe(
+      Schema.annotateKey({
+        title: "Local model API URL",
+        description:
+          "OpenAI-compatible API URL for Ollama or oMLX. Requires a T3-managed OpenCode 2 server.",
+        providerSettingsForm: {
+          placeholder: "http://127.0.0.1:11434/v1",
+          clearWhenEmpty: "omit",
+        },
+      }),
+    ),
+    localModelId: Schema.optional(TrimmedString).pipe(
+      Schema.annotateKey({
+        title: "Local model ID",
+        description:
+          "Enter the model ID reported by the local server. Choose a model that supports tool calls.",
+        providerSettingsForm: { clearWhenEmpty: "omit" },
+      }),
+    ),
+    localModelApiKey: Schema.optional(SettingsSecretValue).pipe(
+      Schema.annotateKey({
+        settingsSecret: true,
+        settingsSecretReference: true,
+        title: "Local model API key",
+        description: "Optional bearer token for the local model server.",
+        providerSettingsForm: {
+          control: "password",
+          placeholder: "Optional",
+          clearWhenEmpty: "omit",
+        },
+      }),
+    ),
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
   },
   {
-    order: ["binaryPath", "serverUrl", "serverPassword"],
+    order: [
+      "binaryPath",
+      "serverUrl",
+      "serverPassword",
+      "localModelUrl",
+      "localModelId",
+      "localModelApiKey",
+    ],
   },
 );
 export type OpenCodeSettings = typeof OpenCodeSettings.Type;
