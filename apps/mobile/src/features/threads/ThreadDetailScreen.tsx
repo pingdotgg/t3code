@@ -219,6 +219,8 @@ import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import { isOthersOpenThread } from "./messageAuthors";
+import { currentMessageAuthorName } from "../../state/message-author";
 import { useIsDictatingInto, useVoiceInputSession } from "../voice-input/VoiceInputProvider";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
@@ -378,6 +380,7 @@ const threadVisitTracker = createThreadVisitTracker({
   threadShellAtom: (ref) => wakeAwareVisitShell(threadKey(ref)),
   sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
   visit: threadEnvironment.visit,
+  holdsVisit: (shell) => isOthersOpenThread(shell, currentMessageAuthorName()),
 });
 
 // Past the composer's 180 ms height animation.

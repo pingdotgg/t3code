@@ -31,8 +31,8 @@ interface VisitedShell {
   readonly wokeAt?: string | null | undefined;
 }
 
-export interface ThreadVisitTrackerOptions {
-  readonly threadShellAtom: (ref: ScopedThreadRef) => Atom.Atom<VisitedShell | null>;
+export interface ThreadVisitTrackerOptions<Shell extends VisitedShell = VisitedShell> {
+  readonly threadShellAtom: (ref: ScopedThreadRef) => Atom.Atom<Shell | null>;
   readonly sessionGenerationAtom: (environmentId: EnvironmentId) => Atom.Atom<number>;
   readonly visit: AtomCommand<
     { readonly environmentId: EnvironmentId; readonly input: VisitThreadInput },
@@ -49,6 +49,11 @@ export interface ThreadVisitTrackerOptions {
    * recorded; the open and the watermark catch up when it turns true.
    */
   readonly viewingAtom?: Atom.Atom<boolean>;
+  /**
+   * Whether viewing this shell should leave its watermark alone, so the thread stays unseen for
+   * whoever it belongs to. Nothing is recorded while true; it catches up once false.
+   */
+  readonly holdsVisit?: (shell: Shell) => boolean;
 }
 
 /**
@@ -56,7 +61,9 @@ export interface ThreadVisitTrackerOptions {
  * records one open (which also feeds search ranking), and every shell update
  * after that advances the visit watermark, throttled while a run streams.
  */
-export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
+export function createThreadVisitTracker<Shell extends VisitedShell>(
+  options: ThreadVisitTrackerOptions<Shell>,
+) {
   const family = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
     return Atom.make((get) => {
@@ -94,7 +101,7 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
           lastAcceptedUpdatedAt = visitedAt;
       };
 
-      const dispatch = (shell: VisitedShell, visitedAt: string, opened: boolean) => {
+      const dispatch = (shell: Shell, visitedAt: string, opened: boolean) => {
         clearTimer();
         retryPending = false;
         lastDispatchedUpdatedAt = visitedAt;
@@ -131,10 +138,11 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         });
       };
 
-      const onShell = (shell: VisitedShell | null) => {
+      const onShell = (shell: Shell | null) => {
         clearTimer();
         if (shell === null) return;
         if (options.viewingAtom && !registry.get(options.viewingAtom)) return;
+        if (options.holdsVisit?.(shell)) return;
 
         const shellUpdatedAtMs = Date.parse(shell.updatedAt);
         if (Number.isNaN(shellUpdatedAtMs)) return;

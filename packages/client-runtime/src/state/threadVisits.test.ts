@@ -17,6 +17,7 @@ interface Shell {
   readonly lastVisitedAt?: string | null;
   readonly latestRun: { readonly completedAt: string | null } | null;
   readonly wokeAt?: string | null;
+  readonly held?: boolean;
 }
 
 function at(seconds: number) {
@@ -55,6 +56,7 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
         }),
     },
     markLocalVisit: (_ref, visitedAt) => localVisits.push(visitedAt),
+    holdsVisit: (shell) => shell.held === true,
   });
   const registry = AtomRegistry.make();
   return {
@@ -180,6 +182,22 @@ it("waits for the shell and records local visits for servers without tracking", 
   t.update({ updatedAt: at(11) });
   expect(t.visits).toEqual([]);
   expect(t.localVisits).toEqual([at(10), at(11)]);
+});
+
+it("leaves a held thread unseen and catches up once it is released", () => {
+  using t = setup("thread-held", {
+    updatedAt: at(10),
+    lastVisitedAt: at(0),
+    latestRun: { completedAt: at(10) },
+    held: true,
+  });
+  t.mount();
+  t.update({ updatedAt: at(20), latestRun: { completedAt: at(20) } });
+  vi.advanceTimersByTime(VISIT_DISPATCH_THROTTLE_MS);
+  expect(t.attempts).toEqual([]);
+
+  t.update({ held: false });
+  expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(20), opened: true }]);
 });
 
 it("drops a pending visit when the thread is no longer viewed", () => {
