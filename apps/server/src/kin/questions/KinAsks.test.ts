@@ -1986,3 +1986,47 @@ it.effect(
         );
     }).pipe(Effect.provide(layer)),
 );
+
+it.effect("a host-made ask may state its own expiry within thirty days; an agent's may not", () =>
+  Effect.gen(function* () {
+    const { asks, open, sql } = yield* seed();
+    const lasting = (expiresAt: number, clientId: string) =>
+      asks.open({
+        source: "host",
+        orgId,
+        agentId,
+        to: zoya.personId,
+        about: [],
+        clientId,
+        expiresAt,
+        render: () => ({
+          question: "Is the Juniper invoice still owed?",
+          options: [{ label: "Yes" }, { label: "No" }],
+        }),
+      });
+    const expiry = (askId: string) =>
+      sql<{ expires: number }>`SELECT expires_at AS expires FROM kin_asks
+          WHERE ask_id = ${askId}`.pipe(Effect.map((rows) => rows[0]!.expires));
+    // Shorter than due + 7 days, and longer, both hold as stated.
+    const short = yield* lasting(started + 2 * DAY_MS, "short");
+    const long = yield* lasting(started + 30 * DAY_MS, "long");
+    assert.strictEqual(yield* expiry(short.askId), started + 2 * DAY_MS);
+    assert.strictEqual(yield* expiry(long.askId), started + 30 * DAY_MS);
+    assert.strictEqual(yield* asks.expire(orgId, started + 2 * DAY_MS), 1);
+    assert.isNotNull((yield* asks.read(short.askId, [zoya])).widget.closedAt);
+    assert.isNull((yield* asks.read(long.askId, [zoya])).widget.closedAt);
+    // Past the ceiling, or already over: refused, nothing asked.
+    for (const [at, clientId] of [
+      [started + 30 * DAY_MS + 1, "too-long"],
+      [started, "over"],
+    ] as const)
+      assert.propertyVal(yield* Effect.flip(lasting(at, clientId)), "reason", "invalid_state");
+    // An agent's ask keeps its own life: a stated expiry is refused.
+    assert.propertyVal(
+      yield* Effect.flip(open({ clientId: "agent-life", expiresAt: started + DAY_MS } as never)),
+      "reason",
+      "invalid_state",
+    );
+    assert.lengthOf(yield* sql`SELECT 1 FROM kin_asks`, 2);
+  }).pipe(Effect.provide(layer)),
+);

@@ -101,6 +101,8 @@ type Open = {
        * endings wake carries it, so its continuation runs as confined as that turn was.
        */
       readonly outside?: string;
+      /** When it stops taking answers, if not due + 7 days: at most `HOST_LIFE_MAX_MS` from now. */
+      readonly expiresAt?: number;
       /** Trusted server renderer: no turn payload may be captured here. */
       readonly render: () => CardContent;
     } & { readonly [K in keyof CardContent]?: never })
@@ -209,6 +211,8 @@ const privateStampKey = (key: string) => "ask-private:" + key;
 const ID_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const ID_LENGTH = 5;
 const CLOSE_TEXT_MAX = 200;
+/** The longest a host-made ask may state it lives, from when it is asked. */
+const HOST_LIFE_MAX_MS = 30 * DAY_MS;
 /** The action catalogue imports much of Kin, so it is read at the call: at load it is a cycle. */
 const catalogue = Effect.promise(() => import("../widgets/actionCatalogue.ts"));
 type EntryFor = Effect.Success<typeof catalogue>["entryFor"];
@@ -786,7 +790,16 @@ const make = Effect.gen(function* () {
       );
     if (dueAt === undefined || !Number.isSafeInteger(dueAt) || dueAt <= now)
       return yield* invalid("The ask needs a due date in the future.");
-    const expiresAt = dueAt + 7 * DAY_MS;
+    const stated = "expiresAt" in input ? input.expiresAt : undefined;
+    if (
+      stated !== undefined &&
+      (input.source !== "host" ||
+        !Number.isSafeInteger(stated) ||
+        stated <= now ||
+        stated > now + HOST_LIFE_MAX_MS)
+    )
+      return yield* invalid("The ask needs an end in the next 30 days.");
+    const expiresAt = stated ?? dueAt + 7 * DAY_MS;
     const [next] = yield* sql<{ serial: number }>`SELECT COALESCE(MAX(serial), 0) + 1 AS serial
       FROM kin_asks WHERE org_id = ${orgId}`;
     const serial = next!.serial;
