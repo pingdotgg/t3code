@@ -283,6 +283,8 @@ export interface AcpAdapterV2UserInputRequest {
 
 export interface AcpAdapterV2ExtensionContext {
   readonly runtime: AcpSessionRuntime.AcpSessionRuntime["Service"];
+  /** The session's working directory, for agent requests that need one. */
+  readonly cwd: string;
   readonly reportProviderRetry: (input: {
     readonly sessionId: string;
     readonly failure: OrchestrationV2ProviderFailure;
@@ -293,6 +295,16 @@ export interface AcpAdapterV2ExtensionContext {
     readonly status: "completed" | "failed" | "cancelled";
     readonly result: string | null;
   }) => Effect.Effect<void>;
+  /**
+   * For subagents reported outside tool calls. Between turns it updates a subagent carried over
+   * from an earlier turn (`subagentsReportAfterPrompt`); others wait for the next turn.
+   */
+  readonly emitSubagent: (notice: {
+    readonly sessionId: string;
+    readonly update: AcpAdapterV2SubagentUpdate;
+  }) => Effect.Effect<void>;
+  /** For agents that report a steer's delivery outside `session/update`. */
+  readonly reportSteerInjected: (steerId: string) => Effect.Effect<void>;
   readonly applyBackgroundTaskMutation: (mutation: {
     readonly sessionId: string;
     readonly taskId: string;
@@ -590,6 +602,12 @@ export interface AcpAdapterV2Flavor {
   ) => Effect.Effect<void>;
   readonly subagentsIdleOnTurnCompletion?: boolean;
   /**
+   * Subagents go on after the prompt and the agent reports their changes by itself, so they
+   * neither hold the turn nor go idle. Running and idle ones carry over and keep updating the
+   * run that started them, and frames under a carried child's session reach its thread.
+   */
+  readonly subagentsReportAfterPrompt?: boolean;
+  /**
    * Subagents the agent goes on running after its prompt, with no update when one ends. Asked
    * when the prompt ends and when a reply the agent started by itself ends; the native task ids
    * it returns hold the turn open and the rest become idle.
@@ -616,6 +634,10 @@ export interface AcpAdapterV2Flavor {
     readonly injectedSteerId?: (
       notification: EffectAcpSchema.SessionNotification,
     ) => string | undefined;
+    /** Without it the running agent cannot steer, and a message restarts the turn instead. */
+    readonly supported?: (initializeResult: EffectAcpSchema.InitializeResponse) => boolean;
+    /** A `send` failure that means no turn can take the message, so it runs as the next turn. */
+    readonly declined?: (error: EffectAcpErrors.AcpError) => boolean;
   };
   /**
    * Steers with another `session/prompt` while one runs: the agent answers the running prompt
@@ -834,6 +856,8 @@ export interface AcpAdapterV2SubagentUpdate {
   readonly childSessionId: string | null;
   readonly result: string | null;
   readonly suppressNormalTool?: boolean;
+  /** What the subagent is doing now, shown while it runs or waits. */
+  readonly progress?: string;
 }
 
 export interface AcpAdapterV2Options {
@@ -1026,6 +1050,7 @@ function negotiatedCapabilities(
   modelOptionArrivesLate: boolean,
   forksFromTurn: boolean,
   steersWithPrompt: boolean,
+  steeringSupported = true,
 ): OrchestrationV2ProviderCapabilities {
   const agent = started.initializeResult.agentCapabilities ?? {};
   const session = agent.sessionCapabilities;
@@ -1048,7 +1073,8 @@ function negotiatedCapabilities(
     },
     turns: {
       ...base.turns,
-      supportsActiveSteering: base.turns.supportsActiveSteering || steersWithPrompt,
+      supportsActiveSteering:
+        (base.turns.supportsActiveSteering && steeringSupported) || steersWithPrompt,
     },
     tools: {
       ...base.tools,
@@ -2010,6 +2036,18 @@ function acpSubagentStatusIsTerminal(status: OrchestrationV2Subagent["status"]):
     status === "cancelled" ||
     status === "idle"
   );
+}
+
+/** A running or idle subagent keeps its status line; an ended one drops it. */
+function withAcpSubagentProgress(
+  task: OrchestrationV2Subagent,
+  progress: string | undefined,
+): OrchestrationV2Subagent {
+  const { progress: _previous, ...rest } = task;
+  return progress !== undefined &&
+    (task.status === "idle" || !acpSubagentStatusIsTerminal(task.status))
+    ? { ...rest, progress }
+    : rest;
 }
 
 function acpSubagentStatusBlocksTurnSettlement(status: OrchestrationV2Subagent["status"]): boolean {
@@ -3700,7 +3738,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const projectSubagentNotification = Effect.fnUntraced(function* (
           subagent: ActiveAcpSubagent,
           notification: EffectAcpSchema.SessionNotification,
-          owner: ActiveAcpTurn,
+          owner?: ActiveAcpTurn,
         ) {
           const update = notification.update;
           if (update.sessionUpdate === "agent_message_chunk") {
@@ -3895,30 +3933,33 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const turnItemOrdinal =
             existing?.turnItemOrdinal ?? (yield* resolveItemOrdinal(context, nativeTaskId));
           const taskStatus = update.status;
-          const task: OrchestrationV2Subagent = {
-            ...(existing?.task ?? {
-              id: nodeId,
-              threadId: context.input.threadId,
-              runId: context.input.runId,
-              parentNodeId: context.input.rootNodeId,
-              origin: "provider_native" as const,
-              createdBy: "agent" as const,
-              driver,
-              providerInstanceId: context.input.modelSelection.instanceId,
-              providerThreadId: null,
-              childThreadId,
-              nativeTaskRef: nativeItemRef,
-              prompt: update.prompt,
-              title: update.title,
-              result: null,
-              startedAt: now,
-            }),
-            model: update.model?.trim() || existing?.task.model || null,
-            status: taskStatus,
-            result: update.result ?? existing?.task.result ?? null,
-            completedAt: acpSubagentStatusIsTerminal(taskStatus) ? now : null,
-            updatedAt: now,
-          };
+          const task: OrchestrationV2Subagent = withAcpSubagentProgress(
+            {
+              ...(existing?.task ?? {
+                id: nodeId,
+                threadId: context.input.threadId,
+                runId: context.input.runId,
+                parentNodeId: context.input.rootNodeId,
+                origin: "provider_native" as const,
+                createdBy: "agent" as const,
+                driver,
+                providerInstanceId: context.input.modelSelection.instanceId,
+                providerThreadId: null,
+                childThreadId,
+                nativeTaskRef: nativeItemRef,
+                prompt: update.prompt,
+                title: update.title,
+                result: null,
+                startedAt: now,
+              }),
+              model: update.model?.trim() || existing?.task.model || null,
+              status: taskStatus,
+              result: update.result ?? existing?.task.result ?? null,
+              completedAt: acpSubagentStatusIsTerminal(taskStatus) ? now : null,
+              updatedAt: now,
+            },
+            update.progress ?? existing?.task.progress,
+          );
           const subagent: ActiveAcpSubagent = existing ?? {
             task,
             childThreadId,
@@ -4120,6 +4161,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               providerInstanceId: context.input.modelSelection.instanceId,
               childThreadId,
               prompt: subagent.task.prompt,
+              ...(subagent.task.progress === undefined ? {} : { progress: subagent.task.progress }),
               result,
             },
           });
@@ -4500,8 +4542,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           // finalizeTurn idles these subagents, so waiting on them would never settle.
           if (
-            flavor.subagentsIdleOnTurnCompletion === true &&
-            flavor.subagentsOutlivingPrompt === undefined
+            (flavor.subagentsIdleOnTurnCompletion === true &&
+              flavor.subagentsOutlivingPrompt === undefined) ||
+            flavor.subagentsReportAfterPrompt === true
           )
             return false;
           for (const subagent of context.subagents.values()) {
@@ -6191,6 +6234,32 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (yield* Ref.get(stoppedRunQuarantine)) {
               return;
             }
+            // A child carried over from an earlier turn, such as a transcript the flavor loaded.
+            const carriedChild =
+              flavor.subagentsReportAfterPrompt !== true ||
+              notification.sessionId === (yield* Ref.get(activeSessionId))
+                ? undefined
+                : (yield* Ref.get(carryoverSubagents))?.subagents.find(
+                    (subagent) => subagent.childSessionId === notification.sessionId,
+                  );
+            if (carriedChild !== undefined) {
+              if (
+                update.sessionUpdate !== "tool_call" &&
+                update.sessionUpdate !== "tool_call_update"
+              ) {
+                yield* projectSubagentNotification(carriedChild, notification);
+                return;
+              }
+              for (const event of parseSessionUpdateEvent(notification).events) {
+                if (event._tag !== "ToolCallUpdated") continue;
+                yield* projectSubagentTool(
+                  carriedChild,
+                  notification.sessionId,
+                  flavor.normalizeToolCall?.(event.toolCall) ?? event.toolCall,
+                );
+              }
+              return;
+            }
             const bufferOutcome = yield* bufferPostSettleWake(notification);
             // Completed roots retain subscribers and can project terminals now; interrupted roots may lack runId ownership.
             const carryover = yield* Ref.get(carryoverSubagents);
@@ -6989,13 +7058,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ? resultOverride
               : (subagent.task.result ?? (subagent.assistantText || null));
           const completedAt = acpSubagentStatusIsTerminal(status) ? now : null;
-          subagent.task = {
-            ...subagent.task,
-            status,
-            result,
-            completedAt,
-            updatedAt: now,
-          };
+          subagent.task = withAcpSubagentProgress(
+            { ...subagent.task, status, result, completedAt, updatedAt: now },
+            subagent.task.progress,
+          );
         });
 
         const projectCarryoverSubagentStatus = Effect.fnUntraced(function* (
@@ -7087,6 +7153,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               providerInstanceId: subagent.task.providerInstanceId,
               childThreadId: subagent.childThreadId,
               prompt: subagent.task.prompt,
+              ...(subagent.task.progress === undefined ? {} : { progress: subagent.task.progress }),
               result,
             },
           });
@@ -7119,7 +7186,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* projectCarryoverSubagentStatus(match, status, result);
             return true;
           }
-          if (match.task.status !== "running" && match.task.status !== "pending") {
+          // A carried idle subagent can still end; it never goes back to running.
+          const idleCanEnd =
+            flavor.subagentsReportAfterPrompt === true &&
+            match.task.status === "idle" &&
+            status !== "running" &&
+            status !== "pending";
+          if (match.task.status !== "running" && match.task.status !== "pending" && !idleCanEnd) {
             return false;
           }
           if (!shouldProject) {
@@ -7902,6 +7975,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (flavor.registerExtensions !== undefined) {
             yield* flavor.registerExtensions({
               runtime: targetRuntime,
+              cwd: latestRuntimePolicy.cwd ?? process.cwd(),
               reportProviderRetry: (notice) =>
                 runRuntimeCallbackAtGeneration(handlerGeneration, reportProviderRetry(notice)).pipe(
                   Effect.asVoid,
@@ -7918,6 +7992,52 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     yield* finishSubagentFromNotice(notice);
                   }),
                 ).pipe(Effect.asVoid),
+              emitSubagent: ({ sessionId, update }) =>
+                runRuntimeCallbackAtGeneration(
+                  handlerGeneration,
+                  Effect.gen(function* () {
+                    if (yield* Ref.get(stoppedRunQuarantine)) return;
+                    if ((yield* Ref.get(activeSessionId)) !== sessionId) return;
+                    const context = yield* Ref.get(activeTurn);
+                    if (context !== null && !context.finalized) {
+                      yield* emitSubagent(context, update);
+                      yield* rearmDeferredFinalize(context);
+                      return;
+                    }
+                    const key = update.childSessionId ?? update.nativeTaskId;
+                    if (
+                      update.status === "completed" ||
+                      update.status === "failed" ||
+                      update.status === "cancelled"
+                    ) {
+                      yield* finishSubagentFromNotice({
+                        childSessionId: key,
+                        status: update.status,
+                        result: update.result,
+                      });
+                      return;
+                    }
+                    const carryover = yield* Ref.get(carryoverSubagents);
+                    const carried = carryover?.subagents.find(
+                      (subagent) =>
+                        subagent.childSessionId === key ||
+                        (subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id)) ===
+                          update.nativeTaskId,
+                    );
+                    if (carryover === null || carried === undefined) return;
+                    carried.task = withAcpSubagentProgress(
+                      carried.task,
+                      update.progress ?? carried.task.progress,
+                    );
+                    yield* updateCarryoverSubagentStatus(key, update.status, update.result, {
+                      project:
+                        carryover.sessionId === (yield* Ref.get(activeSessionId)) &&
+                        carryover.projectsLateTerminals,
+                    });
+                  }),
+                ).pipe(Effect.asVoid),
+              reportSteerInjected: (steerId) =>
+                Deferred.succeed(steerInjection(steerId), undefined).pipe(Effect.asVoid),
               markSessionCompacted: (sessionId) =>
                 runRuntimeCallbackAtGeneration(
                   handlerGeneration,
@@ -8308,6 +8428,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           flavor.modelOptionArrivesLate === true,
           flavor.forkFromTurn?.supported(started.initializeResult) === true,
           steersWithPrompt,
+          flavor.steering?.supported?.(started.initializeResult) !== false,
         );
         const canLoadSession = started.initializeResult.agentCapabilities?.loadSession === true;
         const canResumeSession =
@@ -9040,7 +9161,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 },
           );
           const subagentsRequiringCarryover = [...context.subagents.values()].filter(
-            acpSubagentHasPendingBackgroundWork,
+            (subagent) =>
+              acpSubagentHasPendingBackgroundWork(subagent) ||
+              (flavor.subagentsReportAfterPrompt === true && subagent.task.status === "idle"),
           );
           if (subagentsRequiringCarryover.length > 0 && !directStopQuarantine) {
             const sessionId = yield* Ref.get(activeSessionId);
@@ -10654,12 +10777,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     : appContextEntries.map(formatAcpAppContextEntry).join("\n");
               const appContextSequence =
                 appContextEntries.length === 0 ? 0 : ++context.appContextSequence;
-              const steerId = yield* steering.send(
-                runtime,
-                context.nativeThreadId,
-                steerText,
-                images,
-              );
+              const steerId = yield* steering
+                .send(runtime, context.nativeThreadId, steerText, images)
+                .pipe(
+                  Effect.catchIf(
+                    (error) => steering.declined?.(error) === true,
+                    () =>
+                      new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                        driver,
+                        providerThreadId: turnInput.providerThread.id,
+                        providerTurnId: turnInput.providerTurnId,
+                      }),
+                  ),
+                );
               let steerConfirmed = true;
               if (steerId !== undefined) {
                 const injected = steerInjection(steerId);
@@ -10670,8 +10800,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   Deferred.await(injected).pipe(Effect.as("injected" as const)),
                   Deferred.await(context.promptWireSettled).pipe(Effect.as("settled" as const)),
                 ).pipe(Effect.timeoutOption(STEER_DELIVERY_BOUND));
-                steerInjections.delete(steerId);
                 if (Option.contains(outcome, "settled") && !(yield* Deferred.isDone(injected))) {
+                  steerInjections.delete(steerId);
                   return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                     driver,
                     detail: `Provider turn ${turnInput.providerTurnId} ended before it read the steering message.`,
@@ -10679,6 +10809,31 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
                 // A steer still unread at the bound may yet be dropped, so its notes stay unsent.
                 steerConfirmed = yield* Deferred.isDone(injected);
+                if (steerConfirmed) {
+                  steerInjections.delete(steerId);
+                } else {
+                  // The agent reads it at a later safe point. Until then it shows as unread, and
+                  // one the prompt ends without stays pending for the orchestrator to send next.
+                  const steerStatus = (status: "pending" | "completed") =>
+                    emitProviderEvent({
+                      type: "steer.updated",
+                      driver,
+                      threadId: turnInput.threadId,
+                      runId: turnInput.runId,
+                      messageId: turnInput.message.messageId,
+                      status,
+                    });
+                  yield* steerStatus("pending");
+                  yield* Effect.raceFirst(
+                    Deferred.await(injected),
+                    Deferred.await(context.promptWireSettled),
+                  ).pipe(
+                    Effect.andThen(Deferred.isDone(injected)),
+                    Effect.flatMap((landed) => (landed ? steerStatus("completed") : Effect.void)),
+                    Effect.ensuring(Effect.sync(() => steerInjections.delete(steerId))),
+                    Effect.forkIn(sessionScope),
+                  );
+                }
               }
               if (
                 steerConfirmed &&
@@ -10702,7 +10857,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             (effect, turnInput) =>
               effect.pipe(
                 Effect.mapError((cause) =>
-                  cause._tag === "ProviderAdapterSteerRunUnsupportedError"
+                  cause._tag === "ProviderAdapterSteerRunUnsupportedError" ||
+                  cause._tag === "ProviderAdapterSteerDeclinedError"
                     ? cause
                     : new ProviderAdapter.ProviderAdapterSteerRunError({
                         driver,

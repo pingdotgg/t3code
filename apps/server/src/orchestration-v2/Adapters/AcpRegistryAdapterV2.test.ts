@@ -3055,6 +3055,417 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
+  describe("jcode's _jcode/* extension", () => {
+    // Frames from docs/acp-jcode-extension.md in the jcode repo, recorded from a live jcode run.
+    const jcodeOpen = (agentCapabilities: Record<string, unknown>) =>
+      claudeFrames.open.map((entry) =>
+        entry.frame.method === "initialize" && entry.type === "emit_inbound"
+          ? {
+              ...entry,
+              frame: {
+                ...entry.frame,
+                result: {
+                  protocolVersion: 1,
+                  agentInfo: { name: "jcode", title: "Jcode", version: "0.x.y" },
+                  agentCapabilities,
+                  authMethods: [],
+                },
+              },
+            }
+          : entry,
+      );
+    const extensions = ["steer", "subagents", "background_tasks", "usage"];
+    const jcodeNote = (method: string, params: Record<string, unknown>, label?: string) => ({
+      type: "emit_inbound",
+      ...(label === undefined ? {} : { label }),
+      frame: {
+        kind: "notification",
+        method,
+        params: { sessionId: CLAUDE_ROOT_SESSION, ...params },
+      },
+    });
+    const request = (method: string, params: unknown = "<any>") => ({
+      type: "expect_outbound",
+      frame: { kind: "request", method, params },
+    });
+    const reply = (method: string, outcome: { result: unknown } | { error: unknown }) => ({
+      type: "emit_inbound",
+      frame: { kind: "response", method, ...outcome },
+    });
+    const taskTool = (update: Record<string, unknown>) =>
+      claudeFrames.update(CLAUDE_ROOT_SESSION, {
+        toolCallId: "toolu_1",
+        title: "Task",
+        kind: "other",
+        ...update,
+      });
+    const taskInput = {
+      description: "Find flaky tests",
+      prompt: "Search the repo for flaky tests",
+    };
+    const taskNote = (update: Record<string, unknown>) =>
+      jcodeNote("_jcode/subagent", {
+        subagentId: "toolu_1",
+        source: "tool",
+        toolName: "Task",
+        parentToolCallId: "toolu_1",
+        ...update,
+      });
+    const steer = (
+      session: Effect.Success<ReturnType<typeof openClaudeReplaySession>>,
+      ordinal: number,
+      providerTurnId: ProviderAdapter.ProviderAdapterV2SteerInput["providerTurnId"],
+      label: string,
+    ) =>
+      session.runtime.steerTurn({
+        threadId: session.turnInput(ordinal).threadId,
+        runId: session.turnInput(ordinal).runId,
+        providerThread: session.providerThread,
+        providerTurnId,
+        message: {
+          createdBy: "user",
+          creationSource: "web",
+          messageId: MessageId.make(`steer-${label}`),
+          text: "use the smaller fixture instead",
+          attachments: [],
+        },
+      });
+    const runningTurnId = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) => {
+      const turn = events.find((event) => event.type === "provider_turn.updated");
+      if (turn?.type !== "provider_turn.updated") throw new Error("Missing provider turn");
+      return turn.providerTurn.id;
+    };
+
+    it.live("steers, shows subagents and maps a usage limit for a local jcode command", () =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["late injection"]);
+        const session = yield* openClaudeReplaySession(
+          [
+            ...jcodeOpen({
+              loadSession: true,
+              _meta: { jcode: { extensionVersion: 1, extensions } },
+            }),
+            request("session/prompt"),
+            // Claude Code's Task call: jcode reports the subagent just before each tool update.
+            taskTool({ sessionUpdate: "tool_call", status: "pending" }),
+            taskTool({ sessionUpdate: "tool_call_update", rawInput: taskInput }),
+            taskNote({ title: "Find flaky tests", status: "running", prompt: taskInput.prompt }),
+            taskTool({
+              sessionUpdate: "tool_call_update",
+              status: "in_progress",
+              rawInput: taskInput,
+            }),
+            taskNote({ status: "completed", result: "Two tests are flaky." }),
+            taskTool({
+              sessionUpdate: "tool_call_update",
+              status: "completed",
+              content: [
+                { type: "content", content: { type: "text", text: "Two tests are flaky." } },
+              ],
+              rawOutput: { output: "Two tests are flaky.", error: null },
+            }),
+            jcodeNote("_jcode/subagent", {
+              subagentId: "session_fox_123",
+              source: "swarm",
+              childSessionId: "session_fox_123",
+              title: "Fix parser tests",
+              name: "fox",
+              status: "running",
+              rawStatus: "running",
+              progress: "running cargo test",
+              role: "agent",
+              model: "claude-opus-4-1",
+              provider: "claude-code",
+              todoProgress: { completed: 2, total: 5 },
+            }),
+            jcodeNote("_jcode/background_task", {
+              taskId: "bg_7",
+              status: "running",
+              kind: "command",
+              label: "cargo test",
+            }),
+            claudeMarker("working"),
+            request("_jcode/steer", {
+              sessionId: CLAUDE_ROOT_SESSION,
+              prompt: [{ type: "text", text: "use the smaller fixture instead" }],
+            }),
+            reply("_jcode/steer", { result: { queued: true, clientId: "steer-abc" } }),
+            jcodeNote("_jcode/steer_update", {
+              clientId: "steer-abc",
+              status: "injected",
+              point: "C",
+              content: "use the smaller fixture instead",
+            }),
+            request("_jcode/steer"),
+            reply("_jcode/steer", { result: { queued: true, clientId: "steer-late" } }),
+            // A long tool holds the steer past T3's delivery wait.
+            jcodeNote(
+              "_jcode/steer_update",
+              { clientId: "steer-late", status: "injected", point: "D", content: "late" },
+              "late injection",
+            ),
+            jcodeNote("_jcode/background_task", {
+              taskId: "bg_7",
+              status: "completed",
+              kind: "command",
+              label: "cargo test",
+              toolName: "bash",
+              durationSecs: 41.2,
+              exitCode: 0,
+              failureSummary: null,
+              outputPreview: "test result: ok. 212 passed",
+            }),
+            reply("session/prompt", { result: { stopReason: "end_turn" } }),
+            request("session/prompt"),
+            claudeMarker("turn 2"),
+            request("_jcode/steer"),
+            reply("_jcode/steer", {
+              error: {
+                code: -32000,
+                message: "No running turn to steer; send it with session/prompt",
+                data: { jcode: { kind: "no_active_turn" } },
+              },
+            }),
+            reply("session/prompt", {
+              error: {
+                code: -32000,
+                message: "Claude usage limit reached. Resets at 3pm.",
+                data: {
+                  jcode: {
+                    kind: "usage_limit",
+                    retryAfterSecs: 5400,
+                    resetsAt: "2026-12-01T15:00:00Z",
+                    serverResumes: false,
+                  },
+                },
+              },
+            }),
+            claudeFrames.closeRequest,
+            claudeFrames.closed,
+          ],
+          gate,
+          false,
+          { source: "local", commandPath: "/usr/local/bin/jcode" },
+        );
+        let initialize: { readonly params?: unknown } | undefined;
+        while (initialize === undefined) {
+          const frame = (yield* Queue.take(session.outgoing)) as {
+            readonly method?: string;
+            readonly params?: unknown;
+          };
+          if (frame.method === "initialize") initialize = frame;
+        }
+        assert.deepNestedInclude(initialize, {
+          "params.clientCapabilities._meta.jcode": { extensions },
+        });
+        const turns = session.runtime.providerSession.capabilities.turns;
+        assert.isTrue(turns.supportsActiveSteering);
+        assert.isFalse(turns.activeSteeringInterruptsTools);
+
+        yield* session.runtime.startTurn(session.turnInput(1));
+        const working = yield* session.throughMarker("working");
+        const children = working.flatMap((event) =>
+          event.type === "app_thread.created" ? [event.appThread.title] : [],
+        );
+        assert.lengthOf(children, 2);
+        const items = working.flatMap((event) =>
+          event.type === "turn_item.updated" ? [event.turnItem] : [],
+        );
+        const taskItems = items.filter(
+          (item) => item.nativeItemRef?.nativeId?.endsWith("toolu_1") === true,
+        );
+        assert.isNotEmpty(taskItems);
+        assert.isTrue(
+          taskItems.every((item) => item.type === "subagent"),
+          "the Task call shows as its subagent, not as a tool row",
+        );
+        assert.equal(taskItems.at(-1)?.status, "completed");
+        const swarm = working.findLast(
+          (event) =>
+            event.type === "subagent.updated" && event.subagent.title === "Fix parser tests",
+        );
+        assert.equal(swarm?.type === "subagent.updated" ? swarm.subagent.status : null, "running");
+
+        const turnId = runningTurnId(working);
+        yield* steer(session, 1, turnId, "now");
+        // Returns once T3's delivery wait ends, with the steer still unread.
+        yield* steer(session, 1, turnId, "late");
+        gate.release("late injection");
+        const rest = yield* session.until((event) => event.type === "turn.terminal");
+        const steerStatuses = [...working, ...rest].flatMap((event) =>
+          event.type === "steer.updated" ? [`${event.messageId}:${event.status}`] : [],
+        );
+        assert.deepEqual(steerStatuses, ["steer-late:pending", "steer-late:completed"]);
+        const terminal = rest.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "completed");
+
+        yield* session.runtime.startTurn(session.turnInput(2));
+        const turn2 = yield* session.throughMarker("turn 2");
+        const declined = yield* Effect.exit(steer(session, 2, runningTurnId(turn2), "declined"));
+        assert.isTrue(
+          Exit.isFailure(declined) &&
+            Option.exists(
+              Exit.findErrorOption(declined),
+              (error) => error._tag === "ProviderAdapterSteerDeclinedError",
+            ),
+          "no_active_turn sends the message as the next turn",
+        );
+        const failed = yield* session.terminal;
+        assert.equal(failed.status, "failed");
+        assert.deepInclude(failed.failure, {
+          class: "usage_limit",
+          code: "usage_limit",
+          resetAt: "2026-12-01T15:00:00.000Z",
+        });
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+    );
+
+    it.effect("ends the turn at once and follows work that reports between turns", () =>
+      Effect.gen(function* () {
+        const worker = (status: string, extra: Record<string, unknown>) =>
+          jcodeNote("_jcode/subagent", {
+            subagentId: "session_fox_123",
+            source: "swarm",
+            childSessionId: "session_fox_123",
+            title: "Fix parser tests",
+            name: "fox",
+            status,
+            rawStatus: status === "idle" ? "ready" : status,
+            ...extra,
+          });
+        const session = yield* openClaudeReplaySession(
+          [
+            ...jcodeOpen({
+              loadSession: true,
+              _meta: { jcode: { extensionVersion: 1, extensions } },
+            }),
+            request("session/prompt"),
+            worker("running", {
+              progress: "reading the parser",
+              todoProgress: { completed: 0, total: 3 },
+            }),
+            jcodeNote("_jcode/background_task", {
+              taskId: "bg_9",
+              status: "running",
+              kind: "command",
+              label: "cargo test",
+            }),
+            reply("session/prompt", { result: { stopReason: "end_turn" } }),
+            // Between prompts: jcode reports the worker and the task as they change.
+            worker("running", {
+              progress: "running cargo test",
+              todoProgress: { completed: 2, total: 3 },
+            }),
+            worker("idle", { progress: "waiting for instructions" }),
+            request("session/load", {
+              sessionId: "session_fox_123",
+              cwd: "<workspace>",
+              mcpServers: [],
+            }),
+            claudeFrames.update("session_fox_123", {
+              sessionUpdate: "agent_message_chunk",
+              messageId: "session_fox_123:history:1",
+              content: { type: "text", text: "Fixed the parser tests." },
+            }),
+            reply("session/load", { result: { _meta: { jcode: { readOnly: true } } } }),
+            // A worker stopped while idle leaves the swarm as finished.
+            worker("completed", { rawStatus: "removed", result: "waiting for instructions" }),
+            jcodeNote("_jcode/background_task", {
+              taskId: "bg_9",
+              status: "completed",
+              kind: "command",
+              label: "cargo test",
+              exitCode: 0,
+              outputPreview: "test result: ok",
+            }),
+            // The finished task wakes jcode, which replies with no prompt open.
+            claudeFrames.update(CLAUDE_ROOT_SESSION, {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "cargo test passed." },
+            }),
+            claudeFrames.closeRequest,
+            claudeFrames.closed,
+          ],
+          undefined,
+          true,
+          { source: "local", commandPath: "jcode" },
+        );
+        yield* session.runtime.startTurn(session.turnInput(1));
+        const turn = yield* session.until((event) => event.type === "turn.terminal");
+        const terminal = turn.at(-1);
+        assert.equal(
+          terminal?.type === "turn.terminal" ? terminal.status : null,
+          "completed",
+          "a running worker or task does not hold the turn",
+        );
+        const created = turn.find((event) => event.type === "app_thread.created");
+        if (created?.type !== "app_thread.created") throw new Error("Missing child thread");
+        const childThreadId = created.appThread.id;
+
+        const later = yield* session.until(
+          (event) =>
+            event.type === "message.updated" &&
+            event.message.threadId === childThreadId &&
+            event.message.role === "assistant",
+        );
+        const workerStates = [...turn, ...later].flatMap((event) =>
+          event.type === "subagent.updated"
+            ? [[event.subagent.status, event.subagent.progress]]
+            : [],
+        );
+        assert.deepInclude(workerStates, ["running", "running cargo test (2/3 todos)"]);
+        assert.deepInclude(workerStates, ["idle", "waiting for instructions"]);
+        const transcript = later.at(-1);
+        assert.equal(
+          transcript?.type === "message.updated" ? transcript.message.text : null,
+          "Fixed the parser tests.",
+        );
+        yield* session.until(
+          (event) => event.type === "subagent.updated" && event.subagent.status === "completed",
+        );
+        yield* Queue.take(session.offered);
+        assert.lengthOf(session.offers, 1, "jcode's own reply runs as a turn of its own");
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+    );
+
+    it.effect("keeps plain ACP for a jcode that lists no extensions", () =>
+      Effect.gen(function* () {
+        const session = yield* openClaudeReplaySession(
+          [
+            ...jcodeOpen({ loadSession: true }),
+            request("session/prompt"),
+            taskTool({ sessionUpdate: "tool_call", status: "pending" }),
+            taskTool({
+              sessionUpdate: "tool_call_update",
+              status: "in_progress",
+              rawInput: taskInput,
+            }),
+            taskTool({ sessionUpdate: "tool_call_update", status: "completed" }),
+            reply("session/prompt", { result: { stopReason: "end_turn" } }),
+            claudeFrames.closeRequest,
+            claudeFrames.closed,
+          ],
+          undefined,
+          false,
+          { source: "local", commandPath: "jcode" },
+        );
+        assert.isFalse(session.runtime.providerSession.capabilities.turns.supportsActiveSteering);
+        yield* session.runtime.startTurn(session.turnInput(1));
+        const events = yield* session.until((event) => event.type === "turn.terminal");
+        assert.isFalse(events.some((event) => event.type === "app_thread.created"));
+        const taskRow = events.findLast(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId?.endsWith("toolu_1") === true,
+        );
+        assert.notEqual(
+          taskRow?.type === "turn_item.updated" ? taskRow.turnItem.type : "subagent",
+          "subagent",
+        );
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+    );
+  });
+
   it.effect("keeps stopped child tools interrupted when a late output chunk arrives", () =>
     Effect.gen(function* () {
       const { update } = claudeFrames;

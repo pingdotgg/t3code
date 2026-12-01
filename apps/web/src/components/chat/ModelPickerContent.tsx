@@ -18,6 +18,8 @@ import {
   getJcodeModelRoute,
   groupJcodeModelRoutes,
   groupModelsBySubProvider,
+  jcodeRouteDetail,
+  jcodeRouteGroup,
 } from "@t3tools/client-runtime/providerSubProviders";
 import { useNavigate } from "@tanstack/react-router";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
@@ -720,13 +722,14 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     let result = flatModels;
 
     if (providerChoice) {
-      result = result.filter(
-        (model) =>
-          model.instanceId === providerChoice.instanceId &&
-          getJcodeModelRoute(model)?.name === providerChoice.name &&
-          matchesLockedProvider(model),
+      const routes = jcodeRouteGroup(
+        result.filter(
+          (model) => model.instanceId === providerChoice.instanceId && matchesLockedProvider(model),
+        ),
+        (model) => model,
+        providerChoice.name,
       );
-      return rankModelPickerSearch(result, searchQuery, (model) => ({
+      return rankModelPickerSearch(routes, searchQuery, (model) => ({
         name: model.name,
         slug: model.slug,
         driverKind: model.driverKind,
@@ -1297,7 +1300,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     subProvider={
                       route
                         ? providerChoice
-                          ? route.apiMethod
+                          ? jcodeRouteDetail(route, providerChoice.name)
                           : hasProviderChoices
                             ? gt("Choose provider")
                             : route.provider

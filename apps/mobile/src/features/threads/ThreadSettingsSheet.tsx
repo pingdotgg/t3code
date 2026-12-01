@@ -76,6 +76,8 @@ import {
   getJcodeModelRoute,
   groupJcodeModelRoutes,
   groupModelsBySubProvider,
+  jcodeRouteDetail,
+  jcodeRouteGroup,
 } from "@t3tools/client-runtime/providerSubProviders";
 import { applyProviderOptionSelection } from "../../lib/providerOptions";
 import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
@@ -763,7 +765,8 @@ type ThreadSettingsCatalogItem =
 function ThreadSettingsModelListRow(props: {
   readonly option: ModelOption;
   readonly routes?: ReadonlyArray<ModelOption>;
-  readonly providerChoice?: boolean;
+  /** The model whose providers this row lists. */
+  readonly providerChoice?: string | undefined;
   readonly onSelected?: () => void;
   readonly isFirst: boolean;
   readonly isLast: boolean;
@@ -778,11 +781,15 @@ function ThreadSettingsModelListRow(props: {
   const hasProviderChoices = (props.routes?.length ?? 0) > 1;
   const onPress = () => {
     if (hasProviderChoices && route) {
+      // The group's first route carries its plainest name.
+      const first = props.routes![0]!;
+      const modelName =
+        getJcodeModelRoute({ slug: first.selection.model, name: first.label })?.name ?? route.name;
       navigation.navigate("ThreadSettingsChoice", {
         kind: "provider",
         providerKey: props.option.providerKey,
-        modelName: route.name,
-        title: gt("Choose provider for {model}", { model: route.name }),
+        modelName,
+        title: gt("Choose provider for {model}", { model: modelName }),
       });
     } else {
       session.pressModel(props.option);
@@ -816,7 +823,7 @@ function ThreadSettingsModelListRow(props: {
                 : {}),
               label: props.providerChoice ? route.provider : route.name,
               subtitle: props.providerChoice
-                ? route.apiMethod
+                ? jcodeRouteDetail(route, props.providerChoice)
                 : hasProviderChoices
                   ? gt("Choose provider")
                   : route.provider,
@@ -1277,13 +1284,16 @@ function ThreadSettingsChoiceContent(props: {
   const submenu = props.submenu;
   const providerRoutes =
     submenu.kind === "provider"
-      ? (session.providerGroups
-          .find((group) => group.providerKey === submenu.providerKey)
-          ?.models.filter(
-            (option) =>
-              getJcodeModelRoute({ slug: option.selection.model, name: option.label })?.name ===
-              submenu.modelName,
-          ) ?? [])
+      ? jcodeRouteGroup(
+          session.providerGroups.find((group) => group.providerKey === submenu.providerKey)
+            ?.models ?? [],
+          (option) => ({
+            instanceId: option.selection.instanceId,
+            slug: option.selection.model,
+            name: option.label,
+          }),
+          submenu.modelName,
+        )
       : null;
 
   const activeDescriptor =
@@ -1369,7 +1379,7 @@ function ThreadSettingsChoiceContent(props: {
               <ThreadSettingsModelListRow
                 key={option.key}
                 option={option}
-                providerChoice
+                providerChoice={submenu.kind === "provider" ? submenu.modelName : undefined}
                 onSelected={props.onSelected}
                 isFirst={index === 0}
                 isLast={index === providerRoutes.length - 1}
