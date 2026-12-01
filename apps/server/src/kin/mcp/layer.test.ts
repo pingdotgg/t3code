@@ -1,9 +1,12 @@
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import * as UsageService from "../../usage/UsageService.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ClaudeAdapter from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import * as CodexAdapter from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import { provideDeterministicTestRuntime } from "../../orchestration-v2/testkit/DeterministicRuntime.ts";
-import { cacheSessionsOf } from "../host/cacheSessions.ts";
+import { cacheSessionsOf, KinCacheSessions, recordCopyRequest } from "../host/cacheSessions.ts";
+import { savedScope, storedRoster } from "../host/sessionRoster.ts";
+import * as Stream from "effect/Stream";
 import { KinWorkspace } from "../gendocs/workspace.ts";
 import {
   harnessWith,
@@ -43,7 +46,9 @@ import {
   KinOrgId,
   KinPersonId,
   KIN_TEAM_ROOM_TEAM_ID,
+  KinWakeupId,
   KinWidgetId,
+  DEFAULT_SERVER_SETTINGS,
   ProviderInstanceId,
   ProviderSessionId,
   ThreadId,
@@ -91,6 +96,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
+import * as Clock from "effect/Clock";
 import * as TestClock from "effect/testing/TestClock";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -663,6 +669,7 @@ it.effect.each([true, false])(
           {},
           initialized.headers["mcp-session-id"],
         );
+        const ownerListSha = Context.get(services, KinAgentSessions).lastToolList(threadId);
         const ownerRoster = yield* bodyOf(toolList);
         const toolNames = decodeToolList(ownerRoster).result.tools.map((tool) => tool.name);
         // The owner's own thread: Kin's tools and T3's, GitHub connected or not.
@@ -855,6 +862,171 @@ it.effect.each([true, false])(
           issued.config.authorizationHeader,
           initialized.headers["mcp-session-id"],
         );
+        // With no warm template (a restart, a cold small parent), an answered copy leaves keep-warm
+        // a template built from its launch. The copy's thread ends with its wake, so the template
+        // must lease the parent's thread, as today's template from the owner thread does (above).
+        yield* Effect.gen(function* () {
+          const copyThread = ThreadId.make("kin:owner-fork:copy");
+          yield* identity.registerAgentThread({
+            orgId: person.orgId,
+            agentId,
+            threadId: copyThread,
+          });
+          yield* startAgentWakeup({ orgId: person.orgId, agentId, threadId: copyThread }).pipe(
+            Effect.provide(services),
+          );
+          const copyIssued = yield* registry.issue({
+            threadId: copyThread,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          });
+          const unused = Effect.die("unexpected SDK operation");
+          // The copy's launch, observed as the Claude provider observes a fork.
+          const copyQuery = yield* cache.observeQuery(
+            {
+              options: {
+                model: "claude-opus-5-5",
+                sessionId: "invented-copy",
+                resume: "invented-parent",
+                forkSession: true,
+                tools: [],
+                permissionMode: "default",
+                mcpServers: {
+                  "t3-code": {
+                    type: "http",
+                    url: copyIssued.config.endpoint,
+                    headers: { Authorization: copyIssued.config.authorizationHeader },
+                  },
+                },
+              },
+              threadId: copyThread,
+              seat: "owner",
+              block: {
+                type: "text",
+                text: "Invented instructions",
+                cache_control: { type: "ephemeral", ttl: "1h" },
+              },
+            },
+            DEFAULT_SERVER_SETTINGS,
+            {
+              offer: () => Effect.void,
+              messages: Stream.make({
+                type: "stream_event",
+                parent_tool_use_id: null,
+                event: {
+                  type: "message_start",
+                  message: {
+                    id: "invented",
+                    usage: {
+                      cache_read_input_tokens: 31_000,
+                      cache_creation_input_tokens: 100,
+                      input_tokens: 4,
+                      output_tokens: 1,
+                    },
+                  },
+                },
+              } as SDKMessage),
+              setModel: () => unused,
+              applyFlagSettings: () => unused,
+              setPermissionMode: () => unused,
+              renameSession: () => unused,
+              stopTask: () => unused,
+              backgroundTasks: () => unused,
+              mcpServerStatus: unused,
+              readMcpResource: () => unused,
+              mcpAuthenticate: () => unused,
+              mcpSubmitOAuthCallbackUrl: () => unused,
+              reconnectMcpServer: () => unused,
+              callMcpTool: () => unused,
+              listPermissionRules: unused,
+              interrupt: unused,
+              close: unused,
+            } satisfies ClaudeAdapter.ClaudeAgentSdkQuerySession,
+          );
+          // The copy lists its tools before its first request, as the provider waits for them.
+          const copyInit = yield* request(
+            "/kin/mcp",
+            copyIssued.config.authorizationHeader,
+            "initialize",
+            initialize,
+          );
+          assert.equal(copyInit.status, 200);
+          assert.equal(
+            (yield* request(
+              "/kin/mcp",
+              copyIssued.config.authorizationHeader,
+              "tools/list",
+              {},
+              copyInit.headers["mcp-session-id"],
+            )).status,
+            200,
+          );
+          // Its request is answered: the first frame measures its read.
+          yield* copyQuery.offer({
+            type: "user",
+            message: { role: "user", content: "Invented outside event" },
+            session_id: "invented-copy",
+            parent_tool_use_id: null,
+          });
+          yield* Stream.runDrain(copyQuery.messages);
+          const wakeupId = KinWakeupId.make("copy-wake");
+          const at = yield* Clock.currentTimeMillis;
+          // As WakeupRunner.capture records an answered copy, with no parent template.
+          const read = yield* cache.recordTurn({
+            orgId: person.orgId,
+            agentId,
+            wakeupId,
+            threadId: copyThread,
+            lastRequestAt: at,
+          });
+          const part = {
+            orgId: person.orgId,
+            agentId,
+            seat: "owner" as const,
+            model: "claude-opus-5-5",
+            fingerprint: "invented-parent-part",
+          };
+          const parentScope = yield* kinSessions.resolveAgent(
+            issued.config.authorizationHeader.replace(/^Bearer /, ""),
+          );
+          // The parent's roster as WakeupRunner saves it with the parent's session: from the tool
+          // list its provider took during its wake.
+          const saved = storedRoster(parentScope!, issued.config.endpoint, ownerListSha!);
+          yield* recordCopyRequest(
+            part,
+            { wakeupId, startedAt: at, lastRequestAt: at, read },
+            copyThread,
+            { scope: savedScope(saved, DEFAULT_SERVER_SETTINGS), sha: saved.sha },
+          ).pipe(Effect.provideService(KinCacheSessions, cache));
+          // Then, as WakeupRunner.endDisposable does once the wake is over.
+          yield* endAgentWakeups({
+            orgId: person.orgId,
+            threadId: copyThread,
+            status: "completed",
+          }).pipe(Effect.provide(KinEventQueue.layer), Effect.provide(services));
+          yield* identity.endAgentThread({ orgId: person.orgId, threadId: copyThread });
+          const template = cache.current(part, "{}", DEFAULT_SERVER_SETTINGS);
+          assert.isDefined(template, "the copy's launch stands in as the parent's template");
+          assert.equal(template!.scope.thread.threadId, threadId);
+          // Fifty minutes on, keep-warm's ping opens the template's lease (sessionUpkeepQuery.send).
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const lease = yield* cache.lease(template!);
+              const credential = `Bearer ${lease.token}`;
+              const init = yield* request("/kin/mcp", credential, "initialize", initialize);
+              const session = init.headers["mcp-session-id"];
+              yield* request("/kin/mcp", credential, "notifications/initialized", {}, session);
+              const listed = yield* request("/kin/mcp", credential, "tools/list", {}, session);
+              const ready = (yield* Deferred.isDone(lease.ready))
+                ? yield* Deferred.await(lease.ready)
+                : undefined;
+              assert.deepEqual(
+                [init.status, listed.status, ready],
+                [200, 200, true],
+                "keep-warm's ping after a copy reaches the parent's tool list",
+              );
+            }),
+          );
+        }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
         yield* startAgentWakeup({ orgId: person.orgId, agentId, threadId }).pipe(
           Effect.provide(services),
         );

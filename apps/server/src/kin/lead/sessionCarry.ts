@@ -22,7 +22,12 @@ import { BILLS_THREAD_PREFIX } from "./billsOnly.ts";
 import { REVIEW_THREAD_PREFIX } from "./outsideReview.ts";
 import { TRIAGE_THREAD_PREFIX } from "./outsideTriage.ts";
 
-import { confinedTranscriptProven, singleChatWake } from "./sessionAudience.ts";
+import {
+  OWNER_CHAT_THREAD_PREFIX,
+  OWNER_FORK_THREAD_PREFIX,
+  confinedTranscriptProven,
+  singleChatWake,
+} from "./sessionAudience.ts";
 
 export interface CarryFacts {
   readonly enabled: boolean;
@@ -42,6 +47,8 @@ export interface CarryFacts {
   readonly compactedSince?: boolean;
   readonly conversationTokens?: number | null;
   readonly summaryAvailable?: boolean;
+  /** An outside wake on a copy came after the session's last turn, and the session is now cold. */
+  readonly copiedCold?: boolean;
   readonly sameModel: boolean;
   readonly sameInstructions: boolean;
   readonly sameToolList: boolean;
@@ -54,6 +61,7 @@ export interface CarryFacts {
 
 // Leave five minutes of the one-hour cache for launching the request.
 export const WARM_SESSION_MS = 55 * 60_000;
+export const FORK_MAX_CONTEXT_TOKENS = 120_000;
 // Measure past the whole first request, warm or cold. At $8 per million, rewriting up to
 // 5,000 conversation tokens costs about $0.04 on top of the fresh briefing's rewrite cost.
 export const SMALL_CONVERSATION_TOKENS = 5_000;
@@ -103,6 +111,8 @@ export function decideCarry(facts: CarryFacts) {
                                         ? "unseen"
                                         : undefined;
   if (reason !== undefined) return { carry: false as const, reason };
+  // Today that outside read would have marked the session; cold, it sends the fresh briefing.
+  if (facts.copiedCold) return { carry: false as const, reason: "copied_cold" as const };
   if (facts.summaryAvailable) return { carry: false as const, reason: "summary" as const };
   if (
     !warmSession(facts.gapMs) &&
@@ -223,6 +233,8 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
       readonly seenAudience?: string;
     };
     readonly summaryAvailable?: boolean;
+    /** The host's copy switch; off, nothing a copy left behind is read. */
+    readonly copies?: boolean;
     readonly toolListSha: string | null;
     /** The briefing's standing parts besides the rulebook, whose edits arrive as a note. */
     readonly standing: string | null;
@@ -324,11 +336,13 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
           lastRequestKin: number | null;
           contextTokens: number | null;
           draft: number;
+          outsideAtBuild: string | null;
           compactedAfterPrevious: number;
         }>`
       SELECT w.wakeup_id AS "wakeupId", w.last_request_at AS "lastRequest",
         w.last_request_kin_at AS "lastRequestKin",
         w.context_tokens AS "contextTokens",
+        json_type(w.carry_json, '$.outsideAtBuild') AS "outsideAtBuild",
         CASE WHEN w.kind = 'upkeep' AND (w.started_at, w.wakeup_id) > (${previous.startedAt}, ${previous.wakeupId})
           AND json_extract(w.carry_json, '$.compacted') = 1 THEN 1 ELSE 0 END AS "compactedAfterPrevious",
         CASE WHEN json_extract(w.carry_json, '$.approvedDraft') = 1
@@ -343,14 +357,17 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
           OR r.provider_thread_id = ${previous.providerThreadId})
       ORDER BY w.last_request_at DESC NULLS LAST, w.started_at DESC, w.wakeup_id DESC
       LIMIT ${SESSION_HISTORY_LIMIT + 1}`;
-  let markSource: "earlier_outside" | "approved_draft" | undefined;
+  let markSource: "earlier_outside" | "earlier_outside_mid_turn" | "approved_draft" | undefined;
   for (const member of history) {
     if (member.draft === 1) {
       markSource = "approved_draft";
       break;
     }
     if (yield* outsideRead({ orgId, wakeupId: member.wakeupId })) {
-      markSource = "earlier_outside";
+      markSource =
+        member.outsideAtBuild === "false" && threadId.startsWith(OWNER_CHAT_THREAD_PREFIX)
+          ? "earlier_outside_mid_turn"
+          : "earlier_outside";
       break;
     }
   }
@@ -382,9 +399,33 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
   const conversationTokens =
     last?.contextTokens == null || base == null ? null : Math.max(0, last.contextTokens - base);
   const gapMs = last?.lastRequest == null ? null : input.wallNow - last.lastRequest;
+  // Any outside wake on a disposable thread since this session's last turn would have marked it
+  // today. Only a copy whose request was answered (a measured first read) read this session's
+  // prefix and kept it warm.
+  const [copied] =
+    input.copies !== true || previous === undefined || chat === null
+      ? []
+      : yield* sql<{ any: number; read: number | null }>`
+        SELECT COUNT(*) AS any,
+          MAX(CASE WHEN json_extract(f.carry_json, '$.sent') = 'fork'
+              AND json_extract(f.carry_json, '$.forkRead') IS NOT NULL
+            THEN f.last_request_at END) AS read
+        FROM kin_wakeups f
+        JOIN kin_agent_threads ft ON ft.org_id = f.org_id AND ft.thread_id = f.thread_id
+        WHERE f.org_id = ${orgId} AND f.agent_id = ${agentId} AND f.kind = 'turn'
+          AND f.wakeup_id <> ${wakeupId} AND ft.chat_id = ${chat}
+          AND substr(f.thread_id, 1, ${OWNER_FORK_THREAD_PREFIX.length}) = ${OWNER_FORK_THREAD_PREFIX}
+          AND f.started_at > ${previous.startedAt}`;
+  const warmSince = Math.max(copied?.read ?? -Infinity, last?.lastRequest ?? -Infinity);
+  const copiedCold =
+    (copied?.any ?? 0) > 0 &&
+    (!Number.isFinite(warmSince) || !warmSession(input.wallNow - warmSince));
   const companyGapMs =
     prior?.ageClock !== 2 || last?.lastRequestKin == null ? null : input.now - last.lastRequestKin;
-  const ownerThread = input.ownerThread && threadId.startsWith("kin:");
+  const ownerThread =
+    input.ownerThread &&
+    threadId.startsWith("kin:") &&
+    !threadId.startsWith(OWNER_FORK_THREAD_PREFIX);
   const lane = threadId.startsWith(TRIAGE_THREAD_PREFIX)
     ? "triage"
     : threadId.startsWith(REVIEW_THREAD_PREFIX)
@@ -480,6 +521,7 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     compactedSince,
     conversationTokens,
     ...(input.summaryAvailable === undefined ? {} : { summaryAvailable: input.summaryAvailable }),
+    copiedCold,
     sameModel: fingerprint.model === priorFingerprint?.model,
     sameInstructions:
       fingerprint.instructions !== null &&

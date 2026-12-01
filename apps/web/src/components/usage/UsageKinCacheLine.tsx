@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   KIN_CACHE_DAILY_COPY,
+  kinCacheDayBreakdown,
   kinCacheDayLine,
   kinCacheLabel,
 } from "@t3tools/client-runtime/kin/kinCacheDaily";
@@ -51,9 +52,9 @@ function KinCacheLines(props: {
     days === null
       ? null
       : [
-          kinCacheDayLine("today", days.day, messages),
-          kinCacheDayLine("yesterday", days.before, messages),
-        ];
+          { ...kinCacheDayLine("today", days.day, messages), figure: days.day },
+          { ...kinCacheDayLine("yesterday", days.before, messages), figure: days.before },
+        ].map((line) => ({ ...line, kinds: kinCacheDayBreakdown(line.figure, messages) }));
   return (
     <section aria-label={props.label ?? undefined} className="flex flex-col">
       {props.label === null ? null : (
@@ -61,9 +62,26 @@ function KinCacheLines(props: {
       )}
       {lines !== null ? (
         lines.map((line) => (
-          <p key={line.label} className={LINE}>
-            <span className="text-foreground">{line.label}:</span> {line.body}
-          </p>
+          <div key={line.label} className="flex flex-col">
+            <p className={LINE}>
+              <span className="text-foreground">{line.label}:</span> {line.body}
+            </p>
+            {line.kinds.length === 0 ? null : (
+              // Up to a score of kinds a day, so they wait behind one line and keep the page put.
+              <details className={LINE}>
+                <summary className="w-fit cursor-pointer font-medium select-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+                  {KIN_CACHE_DAILY_COPY.byKind}
+                </summary>
+                <ul className="pl-3">
+                  {line.kinds.map((kind) => (
+                    <li key={kind.label}>
+                      <span className="text-foreground">{kind.label}:</span> {kind.body}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </div>
         ))
       ) : AsyncResult.isFailure(result) ? (
         <p role="status" className={LINE}>

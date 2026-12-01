@@ -1,16 +1,20 @@
 import { assert, it } from "@effect/vitest";
 import {
   KIN_CHOICE_UNDO_ACTION,
+  KinChatError,
   KinMessageId,
   type KinWidget,
   KinWidgetId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { KinConnections } from "../connections/ConnectionsService.ts";
 import { DAY_MS } from "../durations.ts";
 import { recordReceipt } from "../gendocs/receipts.ts";
 import {
+  arjun,
   at,
   askTurn,
   layer,
@@ -32,7 +36,17 @@ import {
   prepare,
   runTap,
 } from "./actionCatalogue.ts";
-import { ASK_ACTIONS, type ActionName, type CardPlan, planFor } from "./cardPlans.ts";
+import { askQuestion, inAskTurn } from "../questions/askTool.ts";
+import {
+  ASK_ACTIONS,
+  type ActionName,
+  type CardPlan,
+  KIN_CARD_ACTIONS,
+  planFor,
+} from "./cardPlans.ts";
+
+/** A suggestion's tap reaches Connections only to resume one, which no fixture does. */
+const withConnections = Layer.merge(layer, Layer.mock(KinConnections)({}));
 
 type Env = Effect.Success<ReturnType<typeof seed>> & {
   readonly lead: Effect.Success<ReturnType<typeof askTurn>>;
@@ -181,11 +195,265 @@ const task = (kind: "done" | "drop") =>
     };
   });
 
+/** The host seals Kin's own cards' plans: it hands each one in whole. */
+const hostCtx: PrepareCtx = { by: "host", orgId };
+
+/** A milestone due in two days whose one open task is due in five: Kin's card proposes its day. */
+const milestoneDue = Effect.fn("test.milestoneDue")(function* (
+  env: Env,
+  kind: "move_due" | "keep_due",
+) {
+  const from = started + 2 * DAY_MS;
+  const to = started + 5 * DAY_MS;
+  const { row: project } = yield* env.records.create(orgId, writer, {
+    list: "projects",
+    title: `Pilot ${kind} project`,
+    owner,
+    originKey: `project-${kind}`,
+  });
+  const { row: milestone } = yield* env.records.create(orgId, writer, {
+    list: "milestones",
+    title: `Pilot ${kind}`,
+    owner,
+    projectId: project.recordId,
+    dueAt: from,
+    originKey: `milestone-${kind}`,
+  });
+  const { row: task } = yield* env.records.create(orgId, writer, {
+    list: "work",
+    title: `Load test ${kind}`,
+    owner,
+    projectId: project.recordId,
+    dueAt: to,
+    originKey: `task-${kind}`,
+  });
+  yield* env.sql`UPDATE kin_records
+    SET fields_json = json_set(fields_json, '$.milestone', ${milestone.key})
+    WHERE org_id = ${orgId} AND record_id = ${task.recordId}`;
+  const input = Effect.map(env.records.get(orgId, milestone.key), (now) => ({
+    plan: {
+      kind,
+      factKey: `milestone_at_risk:${milestone.key}:due=${from}`,
+      round: 0,
+      personId: meera.personId,
+      personName: "Meera",
+      agentId: env.lead.agentId,
+      recordId: milestone.recordId,
+      key: milestone.key,
+      title: milestone.title,
+      rev: now!.rev,
+      from,
+      to,
+      fromDay: "Sun 29 Nov",
+      toDay: "Wed 2 Dec",
+    },
+  }));
+  const dueAt = (at: number) => env.records.update(orgId, writer, milestone.key, { dueAt: at });
+  return {
+    ready: { input: yield* input, ctx: hostCtx },
+    change: dueAt(from + DAY_MS),
+    again: Effect.andThen(dueAt(from), input).pipe(
+      Effect.map((one) => ({ input: one, ctx: hostCtx })),
+    ),
+    witness:
+      kind === "move_due"
+        ? env.records.get(orgId, milestone.key).pipe(Effect.map((one) => one?.dueAt))
+        : env.sql`SELECT handled_by_id, handled_note FROM kin_pulse_facts
+            WHERE org_id = ${orgId} AND fact_key LIKE ${`milestone_%:${milestone.key}:%`}`,
+  };
+});
+
+/** Kin's own cards' actions, each sealed by the host from its card's record. */
+const KIN_CARD_FIXTURES = {
+  "bills.sender": Effect.fn("test.billSender")(function* (env: Env) {
+    const address = "bills@inkspot.example";
+    const sender = (state: string, widgetId: string | null) =>
+      env.sql`INSERT INTO kin_bill_senders (org_id, address, state, widget_id, seen_count,
+          first_seen_at, last_seen_at, created_at)
+        VALUES (${orgId}, ${address}, ${state}, ${widgetId}, 1, ${started}, ${started}, ${started})
+        ON CONFLICT (org_id, address) DO UPDATE SET state = excluded.state,
+          widget_id = excluded.widget_id`;
+    yield* sender("candidate", null);
+    const input = {
+      plan: { kind: "bill_sender" as const, address, state: "approved" as const },
+    };
+    return {
+      ready: { input, ctx: hostCtx },
+      change: sender("declined", null),
+      again: sender("candidate", "run-bills.sender").pipe(Effect.as({ input, ctx: hostCtx })),
+      witness: env.sql`SELECT state FROM kin_bill_senders WHERE org_id = ${orgId}`,
+    };
+  }),
+  "people.leaver": Effect.fn("test.leaver")(function* (env: Env) {
+    const { row: client } = yield* env.records.create(orgId, writer, {
+      list: "clients",
+      title: "Bluefin Cold Stores",
+      owner: { _tag: "person", personId: arjun.personId },
+      originKey: "arjun-client",
+    });
+    yield* env.sql`UPDATE kin_records SET category = 'client', state = 'open'
+      WHERE org_id = ${orgId} AND record_id = ${client.recordId}`;
+    const removedAt = started - DAY_MS;
+    const gone = (at: number | null) =>
+      env.sql`UPDATE kin_people SET removed_at = ${at}
+        WHERE org_id = ${orgId} AND person_id = ${arjun.personId}`;
+    yield* gone(removedAt);
+    const input = {
+      plan: {
+        kind: "leaver" as const,
+        personId: arjun.personId,
+        personName: "Arjun",
+        removedAt,
+        to: { personId: meera.personId, name: "Meera" },
+      },
+    };
+    return {
+      ready: { input, ctx: hostCtx },
+      change: gone(null),
+      again: gone(removedAt).pipe(Effect.as({ input, ctx: hostCtx })),
+      witness: env.records.get(orgId, client.key).pipe(Effect.map((row) => row?.ownerId)),
+    };
+  }),
+  "facts.waited": Effect.fn("test.waited")(function* (env: Env) {
+    const { row } = yield* env.records.create(orgId, writer, {
+      list: "work",
+      title: "Revised pilot quote",
+      owner: { _tag: "person", personId: zoya.personId },
+      originKey: "waited-quote",
+    });
+    const waits = env.records.update(orgId, writer, row.key, {
+      state: "waiting",
+      waitingOn: { _tag: "person", personId: meera.personId },
+    });
+    yield* waits;
+    const input = Effect.map(env.records.get(orgId, row.key), (now) => ({
+      plan: {
+        kind: "waited_answer" as const,
+        answer: "done" as const,
+        factKey: `waiting_long:${row.key}`,
+        round: 0,
+        personId: meera.personId,
+        personName: "Meera",
+        agentId: env.lead.agentId,
+        recordId: row.recordId,
+        key: row.key,
+        title: row.title,
+        rev: now!.rev,
+        holder: { personId: zoya.personId, name: "Zoya" },
+        until: null,
+        day: null,
+      },
+    }));
+    return {
+      ready: { input: yield* input, ctx: hostCtx },
+      change: env.records.update(orgId, writer, row.key, { state: "open" }),
+      again: Effect.andThen(waits, input).pipe(Effect.map((one) => ({ input: one, ctx: hostCtx }))),
+      witness: env.records.get(orgId, row.key).pipe(Effect.map((one) => one?.state)),
+    };
+  }),
+  "facts.move_due": (env: Env) => milestoneDue(env, "move_due"),
+  "facts.keep_due": (env: Env) => milestoneDue(env, "keep_due"),
+  "recommend.suggestion": Effect.fn("test.suggestion")(function* (env: Env) {
+    const limits = (leadUnits: number) =>
+      env.sql`INSERT INTO kin_budget_limits (org_id, limits_json)
+        VALUES (${orgId}, ${JSON.stringify({ leadUnits, workerUnits: 40 })})
+        ON CONFLICT (org_id) DO UPDATE SET limits_json = excluded.limits_json`;
+    yield* limits(100);
+    const recId = "rec-limit";
+    const plan = {
+      kind: "recommend" as const,
+      answer: "not_now" as const,
+      recId,
+      rule: "daily_limit",
+      subject: "daily_limit",
+      change: {
+        kind: "daily_limit" as const,
+        fromLeadUnits: 100,
+        fromWorkerUnits: 40,
+        fromName: "Usual",
+        toLeadUnits: 200,
+        toWorkerUnits: 80,
+        toName: "Twice usual",
+      },
+    };
+    const state = (to: string) =>
+      env.sql`UPDATE kin_recommendations SET state = ${to}
+        WHERE org_id = ${orgId} AND rec_id = ${recId}`;
+    yield* env.sql`INSERT INTO kin_recommendations (org_id, rec_id, rule, subject, widget_id,
+        change_json, noticed, state, posted_at)
+      VALUES (${orgId}, ${recId}, ${plan.rule}, ${plan.subject}, 'run-recommend.suggestion',
+        ${JSON.stringify(plan.change)}, 'The daily limit ran out on 4 of the last 7 days.',
+        'open', ${started})`;
+    return {
+      ready: { input: { plan }, ctx: hostCtx },
+      change: state("stale"),
+      again: state("open").pipe(Effect.as({ input: { plan }, ctx: hostCtx })),
+      witness: env.sql`SELECT state FROM kin_recommendations
+        WHERE org_id = ${orgId} AND rec_id = ${recId}`,
+    };
+  }),
+};
+
 /**
  * One entry's records, by its name: drawn as offered (`ready`), changed under the card (`change`),
  * then restored and offered again (`again`); `witness` is what a run changes.
  */
+/** A company mailbox's proposal waiting on its card, as `KinConnections.askFor` stores it. */
+const mailFixture = Effect.fn("test.mailFixture")(function* (env: Env, name: ActionName) {
+  const askId = `ask_${name.replace(".", "_")}`;
+  yield* env.sql`INSERT INTO kin_connections (org_id, connection_id, preset, label, kind,
+      url_host, auth, reach, state, created_at, updated_at)
+    VALUES (${orgId}, 'juniper-mail', 'google', 'Gmail', 'builtin', '', 'oauth', 'closed',
+      'active', ${started}, ${started})
+    ON CONFLICT DO NOTHING`;
+  yield* env.sql`INSERT INTO kin_connection_asks (org_id, ask_id, connection_id, tool_name,
+      pin_digest, payload_json, agent_id, wakeup_id, chat_id, widget_id, proposed_at)
+    VALUES (${orgId}, ${askId}, 'juniper-mail', 'mail_send', 'pin', '{}', ${env.lead.agentId},
+      ${env.lead.wakeupId}, ${env.direct.chatId}, ${`guard-${name}`}, ${started})`;
+  const ctx: PrepareCtx = { by: "host", orgId };
+  return {
+    ready: { input: { connectionAskId: askId }, ctx },
+    change: env.sql`UPDATE kin_connection_asks SET state = 'stale',
+        reason = 'The mailbox it would go from was disconnected, so nothing was sent.'
+      WHERE org_id = ${orgId} AND ask_id = ${askId}`.pipe(Effect.asVoid),
+    again: env.sql`UPDATE kin_connection_asks SET state = 'open', reason = NULL,
+        widget_id = ${`run-${name}`}
+      WHERE org_id = ${orgId} AND ask_id = ${askId}`.pipe(
+      Effect.as({ input: { connectionAskId: askId }, ctx }),
+    ),
+    witness: env.sql`SELECT state, decided_by AS "decidedBy" FROM kin_connection_asks
+      WHERE org_id = ${orgId} AND ask_id = ${askId}`,
+  };
+});
+/**
+ * The connection's own Confirm, as far as a mail entry reaches it: the proposal moves once, as the
+ * person who tapped. Its checks are `MailEndToEnd.test.ts`'s.
+ */
+const connectionsStub = Layer.unwrap(
+  Effect.map(SqlClient.SqlClient, (sql) =>
+    Layer.mock(KinConnections)({
+      answerAsk: (input) =>
+        sql<{ askId: string }>`UPDATE kin_connection_asks
+            SET state = ${input.confirmed ? "sending" : "declined"}, decided_by = ${input.personId}
+          WHERE org_id = ${input.orgId} AND ask_id = ${input.askId ?? ""}
+            AND widget_id = ${input.widgetId} AND state = 'open'
+          RETURNING ask_id AS "askId"`.pipe(
+          Effect.orDie,
+          Effect.flatMap(([moved]) =>
+            moved === undefined
+              ? Effect.fail(new KinChatError({ reason: "widget_changed", message: "Answered." }))
+              : Effect.succeed({
+                  _tag: input.confirmed ? ("send" as const) : ("declined" as const),
+                  askId: moved.askId,
+                }),
+          ),
+        ),
+    }),
+  ),
+);
+
 const FIXTURES = {
+  ...KIN_CARD_FIXTURES,
   "task.done": task("done"),
   "task.drop": task("drop"),
   "list.create": Effect.fn("test.list")(function* (env: Env) {
@@ -400,6 +668,8 @@ const FIXTURES = {
       witness: env.records.get(orgId, invoice.key).pipe(Effect.map((row) => row?.amountMinor)),
     };
   }),
+  "mail.send": (env: Env) => mailFixture(env, "mail.send"),
+  "mail.cancel": (env: Env) => mailFixture(env, "mail.cancel"),
 } satisfies Record<ActionName, unknown>;
 
 /** Meera's tap, as the co-owner, on a card in Rhea's chat. */
@@ -455,7 +725,7 @@ it.effect("every catalogue entry prepares a card, refuses a stale record, and ru
         Effect.result,
       );
       if (staleTap._tag === "Success")
-        assert.match(staleTap.success.title, /^(Nothing was done|Not recorded)$/, name);
+        assert.match(staleTap.success.title, /^(Nothing was done|Not recorded|Not sent)$/, name);
 
       const fresh = yield* again;
       const offered = yield* prepare(name, fresh.input, fresh.ctx);
@@ -468,7 +738,52 @@ it.effect("every catalogue entry prepares a card, refuses a stale record, and ru
       yield* sql.withTransaction(entry.run(offered.plan, ctx)).pipe(Effect.exit);
       assert.strictEqual(JSON.stringify(yield* witness), once, `${name} applied once`);
     }
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(connectionsStub.pipe(Layer.provideMerge(layer)))),
+);
+
+// Kin's own cards' actions are the host's alone: no agent turn seals one, through the catalogue,
+// through kin_ask's tool handler, or by carrying the host's own plan on an agent's ask.
+it.effect("no agent turn or kin_ask input reaches an action of Kin's own cards", () =>
+  Effect.gen(function* () {
+    const seeded = yield* seed();
+    const lead = yield* askTurn("Sort out the cards", seeded.direct.chatId, rhea);
+    const env: Env = { ...seeded, lead };
+    const asks = env.sql<{ n: number }>`SELECT COUNT(*) AS n FROM kin_asks`;
+    for (const [name, kind] of Object.entries(KIN_CARD_ACTIONS)) {
+      const { ready } = yield* fixtureOf(name as ActionName)!(env);
+      const refused = yield* prepare(name as ActionName, ready.input, yield* agentCtx(env)).pipe(
+        Effect.flip,
+      );
+      assert.strictEqual(refused.message, "This action can't be offered from here.", name);
+      const before = yield* asks;
+      const input = {
+        question: "Go ahead?",
+        answers: [{ label: "Yes", run: kind }, { label: "No" }],
+        about: ["P-12"],
+      };
+      yield* inAskTurn(lead, "kin_ask", input, (turn, here) =>
+        askQuestion(turn, here, input as never),
+      ).pipe(Effect.flip);
+      const sealed = yield* prepare(name as ActionName, ready.input, ready.ctx);
+      const carried = yield* env.asks
+        .open({
+          source: "agent",
+          wakeupId: lead.wakeupId,
+          orgId,
+          agentId: lead.agentId,
+          askerChatId: env.direct.chatId,
+          to: rhea.personId,
+          about: [],
+          clientId: `carry-${name}`,
+          question: "Go ahead?",
+          options: [{ label: "Yes" }, { label: "No" }],
+          plans: [{ plan: sealed.plan, label: sealed.button, line: sealed.line }],
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(carried.message, "This action can't run from an ask.", name);
+      assert.deepStrictEqual(yield* asks, before, name);
+    }
+  }).pipe(Effect.provide(withConnections)),
 );
 
 it("an entry without check can't be defined", () => {
@@ -497,6 +812,12 @@ it("who may tap each action is the owner level, but for a task's own people", ()
       [...CATALOGUE].map(([name, entry]) => [name, [entry.tapper, entry.protected]]),
     ),
     {
+      "bills.sender": ["owner_level", false],
+      "people.leaver": ["owner_level", true],
+      "facts.waited": ["turn_people", false],
+      "facts.move_due": ["turn_people", false],
+      "facts.keep_due": ["turn_people", false],
+      "recommend.suggestion": ["owner_level", true],
       "task.done": ["turn_people", false],
       "task.drop": ["turn_people", false],
       "list.create": ["owner_level", false],
@@ -508,6 +829,8 @@ it("who may tap each action is the owner level, but for a task's own people", ()
       "money.mark_bill_paid": ["owner_level", true],
       "money.correct_payment": ["owner_level", true],
       "money.invoice_amount": ["owner_level", true],
+      "mail.send": ["owner_level", true],
+      "mail.cancel": ["owner_level", true],
     },
   );
 });
@@ -552,5 +875,5 @@ it.effect("a stale list card says whether the list was made or the proposal chan
       (yield* tap(changed.plan, "changed")).text,
       "The proposal changed, so nothing was done.",
     );
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(withConnections)),
 );

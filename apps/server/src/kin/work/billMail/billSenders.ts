@@ -77,7 +77,10 @@ const closeCard = Effect.fn("KinBillSenders.closeCard")(function* (
   address: string,
 ) {
   if (widgetId === null) return;
-  yield* (yield* KinChatService).closeReplaced({
+  const chat = yield* KinChatService;
+  // Its ask ends as moot on its address; a card from before asks closes with the decision.
+  yield* chat.mootAsks({ orgId, reason: { kind: "record", key: address, state } });
+  yield* chat.closeReplaced({
     orgId,
     widgetId: KinWidgetId.make(widgetId),
     outcome: decisionOutcome(state, address),

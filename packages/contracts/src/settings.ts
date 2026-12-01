@@ -1421,6 +1421,10 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("first_block" as const)),
   ),
   kinSessionCarry: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  // Host-local: only the host's own settings file sets these; no client patch carries them.
+  // On: live captures showed every copy reading its parent's whole cached prefix.
+  kinSessionFork: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  kinForkShortCache: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   kinSessionUpkeep: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   kinSessionCompactAtTokens: KinSessionCompactAtTokens.pipe(
     Schema.withDecodingDefault(Effect.succeed(500_000)),

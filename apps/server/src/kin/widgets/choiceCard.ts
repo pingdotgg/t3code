@@ -145,7 +145,11 @@ export const choiceCardState = (input: AskInput): KinChoiceCardState => {
     return {
       optionId: `option-${index + 1}`,
       label: action?.label ?? option.label,
-      ...(option.kind === undefined || action !== undefined ? {} : { kind: option.kind }),
+      // A send card's Confirm and Cancel keep theirs: clients find Confirm by it (no reaction
+      // answers an ask).
+      ...(option.kind === undefined || (action !== undefined && input.send === undefined)
+        ? {}
+        : { kind: option.kind }),
       ...(action === undefined ? {} : { action: { line: action.line } }),
     };
   });

@@ -165,6 +165,12 @@ export const diskMessage = (failure: DiskFailure, done = "nothing was changed") 
 // for these before it lets go of the folders, so nothing is written after they are gone.
 const inFlight = new Set<Promise<unknown>>();
 export const diskSettled = Effect.promise(() => Promise.allSettled(inFlight));
+/** Disk work that finishes in the background still counts until it has. */
+const track = (work: Promise<unknown>) => {
+  inFlight.add(work);
+  const done = () => void inFlight.delete(work);
+  work.then(done, done);
+};
 export const disk = <A>(label: string, run: () => Promise<A>) =>
   Effect.tryPromise({
     try: () => {
@@ -371,20 +377,24 @@ export function build(
       }),
     );
   /** Puts `write`'s result at `target`, never over anything there: a temp beside it, then a link. */
-  const placeNew = (target: string, write: (temp: string) => Promise<unknown>) =>
-    disk("place", async () => {
-      const temp = NodePath.join(
-        NodePath.dirname(target),
-        `${TEMP_PREFIX}${NodeCrypto.randomUUID()}`,
-      );
-      try {
-        await write(temp);
-        await NodeFS.promises.link(temp, target);
-      } finally {
-        await NodeFS.promises.rm(temp, { force: true });
-      }
-      return (await NodeFS.promises.lstat(target)).ino;
-    });
+  // Every disk step below leaves nothing half-done in the tree that a later change could move
+  // away from under it: a late step then finds its paths gone and fails cleanly.
+  const placeNow = async (
+    orgId: KinOrgId,
+    target: string,
+    write: (temp: string) => Promise<unknown>,
+  ) => {
+    // Written in the company's staging folder, never inside the target's folder.
+    const staging = await anchor({ kind: "staging", orgId, parts: [] });
+    const temp = NodePath.join(staging, `${TEMP_PREFIX}${NodeCrypto.randomUUID()}`);
+    try {
+      await write(temp);
+      await NodeFS.promises.link(temp, target);
+    } finally {
+      await NodeFS.promises.rm(temp, { force: true });
+    }
+    return (await NodeFS.promises.lstat(target)).ino;
+  };
   const cloneTo = (source: string) => (temp: string) =>
     NodeFS.promises.copyFile(source, temp, NodeFS.constants.COPYFILE_FICLONE);
   /**
@@ -392,37 +402,55 @@ export function build(
    * and a folder only into an empty name; on any failure the item is back where it was. A
    * case-only rename goes the same way, through a temp name beside it.
    */
-  const relocate = (from: string, to: string) =>
-    disk("relocate", async () => {
-      const info = await NodeFS.promises.lstat(from);
-      if (info.isSymbolicLink()) throw fail("LINK");
-      await NodeFS.promises.mkdir(NodePath.dirname(to), { recursive: true });
+  const relocateNow = async (orgId: KinOrgId, from: string, to: string) => {
+    const info = await NodeFS.promises.lstat(from);
+    if (info.isSymbolicLink()) throw fail("LINK");
+    // Never makes the target's folder: one that is gone stays gone.
+    const caseOnly =
+      from !== to &&
+      NodePath.dirname(from) === NodePath.dirname(to) &&
+      nameKey(NodePath.basename(from)) === nameKey(NodePath.basename(to));
+    if (caseOnly) {
+      // A disk that folds case would take `to` for `from`: through a temp name beside it.
       const temp = NodePath.join(
         NodePath.dirname(from),
         `${TEMP_PREFIX}${NodeCrypto.randomUUID()}`,
       );
       await NodeFS.promises.rename(from, temp);
-      let linked = false;
-      try {
-        if (info.isDirectory()) {
-          if ((await lstatOrNone(to)) !== undefined) throw fail("EEXIST");
-          await NodeFS.promises.rename(temp, to);
-        } else {
-          await NodeFS.promises.link(temp, to);
-          linked = true;
-          await NodeFS.promises.unlink(temp);
-        }
-      } catch (cause) {
-        if (linked) await NodeFS.promises.unlink(to).catch(() => undefined);
+      await NodeFS.promises.rename(temp, to).catch(async (cause: unknown) => {
         await NodeFS.promises.rename(temp, from).catch(() => undefined);
         throw cause;
-      }
+      });
+      return;
+    }
+    if (info.isDirectory()) {
+      if ((await lstatOrNone(to)) !== undefined) throw fail("EEXIST");
+      await NodeFS.promises.rename(from, to);
+      return;
+    }
+    // A file is linked at its new name, never over anything; its old name then goes out of the
+    // tree at once (into staging) and is dropped there.
+    await NodeFS.promises.link(from, to);
+    const staging = await anchor({ kind: "staging", orgId, parts: [] });
+    const gone = NodePath.join(staging, `${TEMP_PREFIX}${NodeCrypto.randomUUID()}`);
+    await NodeFS.promises.rename(from, gone).catch(async (cause: NodeJS.ErrnoException) => {
+      if (cause.code === "EXDEV") return NodeFS.promises.unlink(from);
+      await NodeFS.promises.unlink(to).catch(() => undefined);
+      throw cause;
     });
+    await NodeFS.promises.unlink(gone).catch(() => undefined);
+  };
+  /** An item moved from `from` to `to` as a step's act, with its way back. */
+  const relocating = (orgId: KinOrgId, from: string, to: string) => async () => {
+    await relocateNow(orgId, from, to);
+    // Back only while no later change owns the item; one that does has moved it on since.
+    return (late: Late) => (late.stale ? Promise.resolve() : relocateNow(orgId, to, from));
+  };
   /** Deleting for good happens only in Kin's Trash folder, at a slot that is no link. */
-  const removeInTrash = (orgId: KinOrgId, fileId: string) =>
-    disk("remove", async () => {
+  const dropEmptySlot = (orgId: KinOrgId, fileId: string) =>
+    disk("dropSlot", async () => {
       const slot = await anchor({ kind: "trash", orgId, parts: [fileId] });
-      await NodeFS.promises.rm(slot, { recursive: true, force: true });
+      await NodeFS.promises.rmdir(slot);
     });
 
   const copyPath = (attachmentId: string) => {
@@ -434,6 +462,8 @@ export function build(
           relativePath: `${attachmentId}.${extension}`,
         });
   };
+  /** Restore copies whose removal is in flight, by `org/sha256`. */
+  const dropping = new Set<string>();
   const copyOf = Effect.fn("KinFiles.copyOf")(function* (orgId: KinOrgId, sha: string | null) {
     if (sha === null) return undefined;
     const [row] = yield* sql<{ attachmentId: string; bytes: number }>`SELECT
@@ -457,7 +487,13 @@ export function build(
   ) {
     if (content.bytes > COPY_MAX_BYTES) return undefined;
     const held = yield* copyOf(orgId, content.sha256);
-    if (held !== undefined) return held.attachmentId;
+    const leaving = dropping.has(`${orgId}/${content.sha256}`);
+    // A copy whose removal may still land is never adopted: the content gets a fresh one, and
+    // the old stays tracked under its own key until its bytes are gone, landed or failed.
+    if (held !== undefined && !leaving) return held.attachmentId;
+    if (held !== undefined)
+      yield* sql`UPDATE kin_file_copies SET sha256 = ${`stray:${held.attachmentId}`}
+        WHERE org_id = ${orgId} AND sha256 = ${content.sha256}`;
     const extension = NodePath.extname(source.name).slice(1) || "bin";
     const attachmentId = createAttachmentId("kin-chat", extension);
     const target = attachmentId === null ? null : copyPath(attachmentId);
@@ -481,7 +517,8 @@ export function build(
     const now = yield* Clock.currentTimeMillis;
     yield* sql`INSERT INTO kin_file_copies (org_id, sha256, attachment_id, bytes, made_at)
       VALUES (${orgId}, ${content.sha256}, ${attachmentId}, ${content.bytes}, ${now})
-      ON CONFLICT (org_id, sha256) DO NOTHING`;
+      ON CONFLICT (org_id, sha256) DO UPDATE SET attachment_id = excluded.attachment_id,
+        bytes = excluded.bytes, made_at = excluded.made_at`;
     return attachmentId;
   });
   /** Copies no file and no change of the last 30 days still names: only time, or emptying Trash. */
@@ -493,13 +530,27 @@ export function build(
         AND NOT EXISTS (SELECT 1 FROM kin_files f WHERE f.org_id = c.org_id AND f.sha256 = c.sha256)
         AND NOT EXISTS (SELECT 1 FROM kin_file_changes h WHERE h.org_id = c.org_id
           AND h.at > ${now - TRASH_MS} AND c.sha256 IN (h.before_sha, h.after_sha))`;
+    // A copy stays recorded until its bytes are gone, so a failed removal is tried again; one
+    // given up on but still running is marked until it settles, so nothing adopts it meanwhile.
     for (const copy of unused) {
       const path = copyPath(copy.attachmentId);
-      if (path !== null)
-        yield* disk("dropCopy", () => NodeFS.promises.rm(path, { force: true })).pipe(
-          Effect.ignore,
-        );
-      yield* sql`DELETE FROM kin_file_copies WHERE org_id = ${orgId} AND sha256 = ${copy.sha256}`;
+      const key = `${orgId}/${copy.sha256}`;
+      const removed =
+        path === null
+          ? true
+          : yield* disk("dropCopy", async () => {
+              dropping.add(key);
+              try {
+                await NodeFS.promises.rm(path, { force: true });
+              } finally {
+                dropping.delete(key);
+              }
+            }).pipe(
+              Effect.as(true),
+              Effect.orElseSucceed(() => false),
+            );
+      if (removed)
+        yield* sql`DELETE FROM kin_file_copies WHERE org_id = ${orgId} AND sha256 = ${copy.sha256}`;
     }
   });
 
@@ -609,6 +660,12 @@ export function build(
   /** One step of a change: what it does on disk, how to put that back, and its index rows. */
   type Step = {
     readonly onDisk: Effect.Effect<void, KinChatError>;
+    /** Told the run gave up before its commit: disk work that lands later undoes itself. */
+    readonly giveUp?: () => void;
+    /** Its disk work, while it is still running. */
+    readonly inFlight?: () => Promise<unknown> | undefined;
+    /** The items whose place on disk it changes, fenced once the run commits. */
+    readonly touches?: ReadonlyArray<Touch>;
     readonly putBack: Effect.Effect<void, DiskFailure>;
     readonly index: Effect.Effect<void, KinChatError | SqlError>;
     /** Tidying once the index has taken the change; it never undoes anything. */
@@ -690,35 +747,114 @@ export function build(
       chains.flatMap((chain) => (sees(viewer, chain, records) ? [chain.at(-1)!.fileId] : [])),
     );
   });
+  /** An item a step moves or writes, and where it is once the step is done. */
+  type Touch = { readonly key: string; readonly path: string };
+  const touch = (orgId: KinOrgId, fileId: string, path: string): Touch => ({
+    key: `${orgId}/${fileId}`,
+    path,
+  });
   /**
-   * Runs a planned change whole or not at all: the disk steps in order, and on any failure those
-   * done are put back newest first; then the index takes every step in one transaction, and if
-   * that fails the disk is put back too.
+   * Each item's fence: bumped, with its place on disk, whenever a run that changed it commits.
+   * A step given up on reads it before acting again: a later change owns the item now.
+   */
+  const fences = new Map<string, { readonly gen: number; readonly path: string }>();
+  /** What a late step knows when it goes back: whether its items changed since, and where. */
+  type Late = { readonly stale: boolean; readonly now: (key: string) => string | undefined };
+  /**
+   * A step's disk work: `act` does it and returns its way back. Given up on while still going
+   * (a timeout, an interrupted tap), it lands later and goes back by itself, unless a later
+   * change owns its items by then; the act, the flag and the put-back share one thread.
+   */
+  const diskAct = (
+    label: string,
+    act: () => Promise<((late: Late) => Promise<unknown>) | undefined>,
+    touches: ReadonlyArray<Touch>,
+    failed: (failure: DiskFailure) => KinChatError = asChatError,
+  ): Pick<Step, "onDisk" | "giveUp" | "inFlight" | "touches" | "putBack"> => {
+    const seen = touches.map((one) => fences.get(one.key)?.gen ?? 0);
+    const late = (): Late => ({
+      stale: touches.some((one, n) => (fences.get(one.key)?.gen ?? 0) !== seen[n]),
+      now: (key) => fences.get(key)?.path,
+    });
+    let gaveUp = false;
+    let undo: ((late: Late) => Promise<unknown>) | undefined;
+    let running: Promise<unknown> | undefined;
+    let settled = false;
+    return {
+      onDisk: disk(
+        label,
+        () =>
+          (running = (async () => {
+            const back = await act();
+            if (back === undefined) return;
+            if (gaveUp) await back(late());
+            else undo = back;
+          })().finally(() => void (settled = true))),
+      ).pipe(Effect.mapError(failed)),
+      giveUp: () => void (gaveUp = true),
+      inFlight: () => (settled ? undefined : running),
+      touches,
+      putBack: Effect.suspend(() => {
+        const back = undo;
+        undo = undefined;
+        return back === undefined
+          ? Effect.void
+          : disk(`${label}.back`, () => back(late())).pipe(Effect.asVoid);
+      }),
+    };
+  };
+  /**
+   * Runs a change whole or not at all on one decision, the commit: before it any failure puts
+   * everything back (after a step still landing, under the lock, without holding the answer);
+   * after it nothing goes back and only `settle` runs, interrupted or not.
    */
   const run = Effect.fn("KinFiles.run")(function* (steps: ReadonlyArray<Step>) {
-    const done: Array<Step> = [];
-    const putBack = Effect.suspend(() =>
-      Effect.forEach(
-        done.toReversed(),
-        (step) =>
-          step.putBack.pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Kin couldn't put a file back after a failed change.", cause),
-            ),
+    let committed = false;
+    const back: Effect.Effect<void> = Effect.forEach(
+      steps.toReversed(),
+      (step) =>
+        step.putBack.pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Kin couldn't put a file back after a failed change.", cause),
           ),
-        { discard: true },
-      ),
+        ),
+      { discard: true },
     );
-    // One put-back for the whole run, on failure or interruption alike; a step is counted done
-    // the moment it finishes, with no gap an interruption could fall into.
-    yield* Effect.gen(function* () {
+    const putBack = Effect.suspend((): Effect.Effect<void> => {
+      for (const step of steps) step.giveUp?.();
+      const landing = steps.flatMap((step) => step.inFlight?.() ?? []);
+      if (landing.length === 0) return back;
+      const done = Promise.withResolvers<void>();
+      track(done.promise);
+      return Effect.promise(() => Promise.allSettled(landing)).pipe(
+        Effect.andThen(lock.withPermits(1)(back)),
+        Effect.ensuring(Effect.sync(() => done.resolve())),
+        Effect.forkDetach,
+        Effect.asVoid,
+      );
+    });
+    const settle = Effect.suspend(() =>
+      committed
+        ? Effect.forEach(steps, (step) => step.settle ?? Effect.void, { discard: true })
+        : Effect.void,
+    );
+    const fence = () => {
+      committed = true;
       for (const step of steps)
-        yield* Effect.uninterruptibleMask((restore) =>
-          restore(step.onDisk).pipe(Effect.tap(() => Effect.sync(() => void done.push(step)))),
-        );
-      yield* sql.withTransaction(Effect.forEach(steps, (step) => step.index, { discard: true }));
-    }).pipe(Effect.onError(() => putBack));
-    for (const step of steps) if (step.settle !== undefined) yield* step.settle;
+        for (const one of step.touches ?? [])
+          fences.set(one.key, { gen: (fences.get(one.key)?.gen ?? 0) + 1, path: one.path });
+    };
+    yield* Effect.gen(function* () {
+      for (const step of steps) yield* step.onDisk;
+      yield* sql.withTransaction(
+        sql
+          .afterCommit(Effect.sync(fence))
+          .pipe(Effect.andThen(Effect.forEach(steps, (step) => step.index, { discard: true }))),
+      );
+    }).pipe(
+      Effect.onError(() => Effect.suspend(() => (committed ? Effect.void : putBack))),
+      Effect.ensuring(settle),
+    );
   });
   /** Whether the turn behind this change read text from outside the company. */
   const readOutside = Effect.fn("KinFiles.readOutside")(function* (
@@ -832,7 +968,12 @@ export function build(
     readonly gather?: Gather;
   };
   type Verdict =
-    | { readonly _tag: "go"; readonly narrow: ReadonlySet<number> }
+    | {
+        readonly _tag: "go";
+        readonly narrow: ReadonlySet<number>;
+        /** A planned widening's check, run again inside the committing transaction. */
+        readonly recheck?: Effect.Effect<void, KinChatError | SqlError>;
+      }
     | {
         readonly _tag: "wider";
         readonly gains: ReadonlyArray<{ personId: KinPersonId; name: string }>;
@@ -885,40 +1026,47 @@ export function build(
       yield* guardWiden(actor, viewer);
       return yield* refused(ASK_OWNER);
     }
-    const { gains } = yield* readersOf(
-      orgId,
-      proposal.outcomes.flatMap((outcome) => [...(outcome.beforeChain ?? []), ...outcome.after]),
-    );
-    const named = new Map<KinPersonId, { personId: KinPersonId; name: string }>();
-    for (const n of wider) {
-      const outcome = proposal.outcomes[n]!;
-      for (const person of gains(outcome.beforeChain ?? [], outcome.after))
-        named.set(person.personId, person);
-    }
     // Every route that widens (move, copy, Who can see, Undo) runs only from a plan this host
     // made for it; Undo binds once, for all its steps together.
+    const widening = [...wider].map((n) => proposal.outcomes[n]!);
     const touched = proposal.outcomes.flatMap((outcome) => outcome.beforeChain ?? []);
     if (proposal.gather !== undefined) {
-      proposal.gather.wider = true;
-      for (const [personId, person] of named) proposal.gather.gains.set(personId, person);
+      proposal.gather.outcomes.push(...widening);
       for (const row of touched) proposal.gather.rows.set(row.fileId, row);
       return { _tag: "go", narrow: new Set<number>() } satisfies Verdict;
     }
     if (proposal.ask === undefined) return yield* refused(ASK_OWNER);
-    const bound = yield* bindPlan(
+    return yield* bindPlan(
       orgId,
       actor,
       proposal.whenWider === "ask" ? { key: proposal.ask.key } : proposal.ask,
       touched,
-      named,
+      widening,
     );
-    return bound ?? ({ _tag: "go", narrow: new Set<number>() } satisfies Verdict);
   });
   type Gains = Map<KinPersonId, { personId: KinPersonId; name: string }>;
   /** What a person asked, as one key: the change and every item and target it names. */
   const askKey = (...parts: ReadonlyArray<string>) => parts.join("\u0000");
   type Ask = { readonly key: string; readonly plan?: string | undefined };
-  type Gather = { wider: boolean; readonly gains: Gains; readonly rows: Map<string, Row> };
+  type Gather = { readonly outcomes: Array<Outcome>; readonly rows: Map<string, Row> };
+  /** Who below the owner level would gain sight of each item, by its outcome. */
+  const gainsPerItem = Effect.fn("KinFiles.gainsPerItem")(function* (
+    orgId: KinOrgId,
+    outcomes: ReadonlyArray<Outcome>,
+  ) {
+    const { gains } = yield* readersOf(
+      orgId,
+      outcomes.flatMap((outcome) => [...(outcome.beforeChain ?? []), ...outcome.after]),
+    );
+    return outcomes.map((outcome) => gains(outcome.beforeChain ?? [], outcome.after));
+  });
+  const idsOf = (people: ReadonlyArray<{ readonly personId: KinPersonId }>) =>
+    people.map((person) => person.personId).toSorted();
+  /** A widening whose readers or asker changed between its plan's check and its commit. */
+  const replan = new KinChatError({
+    reason: "invalid_state",
+    message: "Who would see this changed since you were asked. Look again.",
+  });
   /** A plan the person may tap is good this long; past it, they are asked again. An assumption. */
   const PLAN_MS = 10 * 60 * 1000;
   /**
@@ -932,15 +1080,17 @@ export function build(
     actor: FilesActor,
     ask: Ask,
     rows: Iterable<Row>,
-    named: Gains,
+    widening: ReadonlyArray<Outcome>,
   ) {
+    const perItem = yield* gainsPerItem(orgId, widening);
+    const named: Gains = new Map(perItem.flat().map((person) => [person.personId, person]));
     const personId = actor._tag === "person" ? actor.personId : "";
     const stored = new Map([...rows].map((row) => [row.fileId, row]));
     const hash = NodeCrypto.createHash("sha256").update(`${ask.key}\0${personId}\0`);
     for (const row of [...stored.values()].toSorted((a, b) => a.fileId.localeCompare(b.fileId)))
       for (const [field, value] of Object.entries(row).toSorted(([a], [b]) => a.localeCompare(b)))
         hash.update(`${field}=${String(value)}\0`);
-    for (const personId of [...named.keys()].toSorted()) hash.update(`gains=${personId}\0`);
+    perItem.forEach((people, n) => hash.update(`item${n}=${idsOf(people).join(",")}\0`));
     const seal = hash.digest("hex");
     const now = yield* Clock.currentTimeMillis;
     if (ask.plan !== undefined) {
@@ -948,7 +1098,21 @@ export function build(
         WHERE org_id = ${orgId} AND plan_id = ${ask.plan} AND person_id = ${personId}
           AND ask = ${ask.key} AND seal = ${seal} AND used_at IS NULL AND expires_at > ${now}
         RETURNING plan_id`;
-      if (taken.length > 0) return undefined;
+      // Inside the commit, against live membership: the same people gain per item, and the asker
+      // is still a person at the owner level; any difference refuses, and they are asked again.
+      if (taken.length > 0)
+        return {
+          _tag: "go",
+          narrow: new Set<number>(),
+          recheck: Effect.gen(function* () {
+            const viewer = yield* viewerOf(orgId, actor);
+            const now = yield* gainsPerItem(orgId, widening);
+            const same = now.every(
+              (people, n) => idsOf(people).join(",") === idsOf(perItem[n]!).join(","),
+            );
+            if (!viewer.all || !same) return yield* replan;
+          }).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+        } satisfies Verdict;
     }
     yield* sql`DELETE FROM kin_file_plans WHERE org_id = ${orgId}
       AND (expires_at <= ${now} OR used_at IS NOT NULL)`;
@@ -963,6 +1127,36 @@ export function build(
       ),
       planId,
     } satisfies Verdict;
+  });
+  /**
+   * Runs a change whose widening was planned: the plan's recheck goes first inside the commit,
+   * and if live membership or the asker changed since its check, nothing happens and the
+   * person is asked again with a fresh plan.
+   */
+  const runPlanned = Effect.fn("KinFiles.runPlanned")(function* (
+    steps: ReadonlyArray<Step>,
+    verdict: Verdict,
+    proposal: Proposal,
+  ) {
+    if (verdict._tag !== "go" || verdict.recheck === undefined) {
+      yield* run(steps);
+      return undefined;
+    }
+    const replanned = yield* run([indexOnly(verdict.recheck), ...steps]).pipe(
+      Effect.as(false),
+      Effect.catchIf(
+        (error) => error === replan,
+        () => Effect.succeed(true),
+      ),
+    );
+    if (!replanned) return undefined;
+    // Asked again as they stand now: an asker no longer at the owner level is refused.
+    const again = yield* checkChange({
+      ...proposal,
+      viewer: yield* viewerOf(proposal.orgId, proposal.actor),
+      ...(proposal.ask === undefined ? {} : { ask: { key: proposal.ask.key } }),
+    });
+    return again._tag === "wider" ? again : yield* replan;
   });
   const stale = invalid("That has changed since, so it can't be undone as it was.");
   const STARTING: ReadonlyArray<{
@@ -1183,21 +1377,24 @@ export function build(
     draft.rows.set(fileId, row);
     let inode: number | null = null;
     draft.steps.push({
-      onDisk:
-        source === undefined
-          ? // A role's folder takes over one left on disk by a change that never reached the index.
-            disk("mkdir", () =>
-              NodeFS.promises.mkdir(target, { recursive: fields.role != null }),
-            ).pipe(Effect.asVoid, Effect.mapError(asChatError))
-          : placeNew(target, cloneTo(source.path)).pipe(
-              Effect.tap((ino) => Effect.sync(() => (inode = ino))),
-              Effect.asVoid,
-              Effect.mapError(asChatError),
-            ),
-      putBack:
-        source === undefined
-          ? disk("rmdir", () => NodeFS.promises.rmdir(target))
-          : disk("unplace", () => NodeFS.promises.rm(target, { force: true })),
+      ...(source === undefined
+        ? // A role's folder takes over one left on disk by a change that never reached the index.
+          diskAct(
+            "mkdir",
+            async () => {
+              await NodeFS.promises.mkdir(target, { recursive: fields.role != null });
+              return () => NodeFS.promises.rmdir(target);
+            },
+            [touch(orgId, fileId, target)],
+          )
+        : diskAct(
+            "place",
+            async () => {
+              inode = await placeNow(orgId, target, cloneTo(source.path));
+              return () => NodeFS.promises.rm(target, { force: true });
+            },
+            [touch(orgId, fileId, target)],
+          )),
       index: Effect.gen(function* () {
         const at = yield* Clock.currentTimeMillis;
         yield* insertRow(
@@ -1710,9 +1907,9 @@ export function build(
       audience: change.audience,
     });
     draft.steps.push({
-      onDisk:
-        from === target ? Effect.void : relocate(from, target).pipe(Effect.mapError(asChatError)),
-      putBack: from === target ? Effect.void : relocate(target, from),
+      ...(from === target
+        ? { onDisk: Effect.void, putBack: Effect.void }
+        : diskAct("relocate", relocating(orgId, from, target), [touch(orgId, row.fileId, target)])),
       index: Effect.gen(function* () {
         const at = yield* Clock.currentTimeMillis;
         yield* sql`UPDATE kin_files SET parent_id = ${toId}, name = ${change.name},
@@ -1828,7 +2025,7 @@ export function build(
             );
             owner.push(...plan);
           }
-          const verdict = yield* checkChange({
+          const proposal: Proposal = {
             orgId,
             actor,
             viewer,
@@ -1838,7 +2035,8 @@ export function build(
               key: askKey(op, toId, ...[...new Set(ids)].toSorted()),
               plan: whenWider === "widen" ? plan : undefined,
             },
-          });
+          };
+          const verdict = yield* checkChange(proposal);
           if (verdict._tag === "wider") return verdict satisfies KinFilesChangeResult;
           // Kept narrow: a copied node to the owners; a moved item at its top, which covers all below.
           for (const n of verdict.narrow) {
@@ -1863,7 +2061,8 @@ export function build(
             });
             out.push(row.fileId);
           }
-          yield* run(draft.steps);
+          const again = yield* runPlanned(draft.steps, verdict, proposal);
+          if (again !== undefined) return again satisfies KinFilesChangeResult;
           return changed(batchId, yield* itemsOf(orgId, viewer, out));
         }),
       );
@@ -1961,8 +2160,14 @@ export function build(
       trashedReach: reach,
     });
     draft.steps.push({
-      onDisk: relocate(from, slot).pipe(Effect.mapError(asChatError)),
-      putBack: relocate(slot, from),
+      ...diskAct(
+        "trash",
+        async () => {
+          await NodeFS.promises.mkdir(NodePath.dirname(slot), { recursive: true });
+          return relocating(orgId, from, slot)();
+        },
+        [touch(orgId, row.fileId, slot)],
+      ),
       index: Effect.gen(function* () {
         const at = yield* Clock.currentTimeMillis;
         const by = actorColumns(actor);
@@ -2106,8 +2311,7 @@ export function build(
     const target = NodePath.join(yield* placeOf(orgId, homeChain), name);
     draft.rows.set(row.fileId, { ...landed, diskName: name, audience });
     draft.steps.push({
-      onDisk: relocate(from, target).pipe(Effect.mapError(asChatError)),
-      putBack: relocate(target, from),
+      ...diskAct("restore", relocating(orgId, from, target), [touch(orgId, row.fileId, target)]),
       index: Effect.gen(function* () {
         const at = yield* Clock.currentTimeMillis;
         yield* sql`UPDATE kin_files SET trashed_at = NULL, trashed_by_kind = NULL,
@@ -2147,7 +2351,8 @@ export function build(
             at,
           );
       }),
-      settle: removeInTrash(orgId, row.fileId).pipe(Effect.ignore),
+      // Only the emptied slot: never what may have been trashed into it again since.
+      settle: dropEmptySlot(orgId, row.fileId).pipe(Effect.ignore),
     });
     return {
       id: row.fileId,
@@ -2161,6 +2366,7 @@ export function build(
     batchId: string,
     chain: ReadonlyArray<Row>,
   ) {
+    yield* recoverHolds(orgId);
     const draft = draftOf(orgId);
     const placed = yield* planRestore(draft, actor, batchId, chain);
     yield* run(draft.steps);
@@ -2176,6 +2382,8 @@ export function build(
     yield* rootOf(orgId);
     return yield* lockedChange(
       Effect.gen(function* () {
+        // A stopped Empty Trash may have left a slot set aside: back first, so Restore finds it.
+        yield* recoverHolds(orgId);
         const chains: Array<ReadonlyArray<Row>> = [];
         for (const id of new Set(ids)) {
           const chain = yield* seen(orgId, viewer, id, "trashed");
@@ -2206,33 +2414,35 @@ export function build(
 
   const HOLD_PREFIX = `${TEMP_PREFIX}purge-`;
   /**
-   * What an earlier purge left set aside (it stopped, or the host did): a slot whose row is
-   * still in Trash goes back to it; one whose row was deleted for good is reclaimed now. Runs
-   * under the change lock, at every purge and every sweep, so no purge is ever in progress.
+   * What an earlier purge left set aside (it stopped, or the host did): back to its slot while
+   * its row is in Trash, else reclaimed; and slots no trashed row names, as below. Runs under the
+   * change lock, at every purge, sweep, Restore and Undo, so no purge is ever in progress.
    */
   const recoverHolds = Effect.fn("KinFiles.recoverHolds")(function* (orgId: KinOrgId) {
     const found = yield* disk("findHolds", async () => {
       const base = await anchor({ kind: "trash", orgId, parts: [] });
-      const holds = (await NodeFS.promises.readdir(base)).filter((name) =>
-        name.startsWith(HOLD_PREFIX),
+      const names = await NodeFS.promises.readdir(base);
+      const holds = await Promise.all(
+        names
+          .filter((name) => name.startsWith(HOLD_PREFIX))
+          .map(async (hold) => ({
+            hold,
+            ids: await NodeFS.promises.readdir(
+              await anchor({ kind: "trash", orgId, parts: [hold] }),
+            ),
+          })),
       );
-      return Promise.all(
-        holds.map(async (hold) => ({
-          hold,
-          ids: await NodeFS.promises.readdir(await anchor({ kind: "trash", orgId, parts: [hold] })),
-        })),
-      );
-    }).pipe(Effect.orElseSucceed(() => []));
-    if (found.length === 0) return;
-    const ids = found.flatMap(({ ids }) => ids);
-    const kept = new Set(
-      ids.length === 0
-        ? []
-        : (yield* sql<{ fileId: string }>`SELECT file_id AS "fileId" FROM kin_files
-            WHERE org_id = ${orgId} AND file_id IN ${sql.in(ids)}`).map((row) => row.fileId),
-    );
+      return { holds, slots: names.filter((name) => !name.startsWith(TEMP_PREFIX)) };
+    }).pipe(Effect.orElseSucceed(() => ({ holds: [], slots: [] })));
+    const ids = [...found.holds.flatMap(({ ids }) => ids), ...found.slots];
+    if (ids.length === 0) return;
+    const rows = yield* sql<{ fileId: string; trashed: number }>`SELECT file_id AS "fileId",
+        trashed_at IS NOT NULL AS trashed FROM kin_files
+      WHERE org_id = ${orgId} AND file_id IN ${sql.in(ids)}`;
+    const kept = new Set(rows.map((row) => row.fileId));
+    const inTrash = new Set(rows.flatMap((row) => (row.trashed === 1 ? [row.fileId] : [])));
     yield* disk("recoverHolds", async () => {
-      for (const { hold, ids } of found) {
+      for (const { hold, ids } of found.holds) {
         for (const id of ids) {
           const aside = await anchor({ kind: "trash", orgId, parts: [hold, id] });
           const slot = await anchor({ kind: "trash", orgId, parts: [id] });
@@ -2242,6 +2452,15 @@ export function build(
         }
         const place = await anchor({ kind: "trash", orgId, parts: [hold] });
         await NodeFS.promises.rmdir(place).catch(() => undefined);
+      }
+      // A slot no row is in Trash for: empty once its item came back (removed), or holding the
+      // bytes of an item since deleted for good (reclaimed). A live item's slot that still
+      // holds anything is never touched.
+      for (const id of found.slots) {
+        if (inTrash.has(id)) continue;
+        const slot = await anchor({ kind: "trash", orgId, parts: [id] });
+        if (kept.has(id)) await NodeFS.promises.rmdir(slot).catch(() => undefined);
+        else await NodeFS.promises.rm(slot, { recursive: true, force: true });
       }
     }).pipe(
       Effect.catchCause((cause) =>
@@ -2265,61 +2484,55 @@ export function build(
     const hold = `${HOLD_PREFIX}${NodeCrypto.randomUUID()}`;
     const notEmptied = (failure: DiskFailure) =>
       invalid(diskMessage(failure, "Trash wasn't emptied"));
-    // A staging step given up on (a slow disk, a dropped tap) still finishes on disk: once the
-    // purge has given up, whatever lands late moves itself straight back.
-    let givenUp = false;
-    const steps = rows.map((row): Step => {
-      let held: { readonly slot: string; readonly aside: string } | undefined;
-      return {
-        onDisk: disk("holdAside", async () => {
+    // A staging step given up on (a slow disk, a dropped tap) still finishes on disk: the
+    // runner's put-back covers it, landing late or not.
+    const steps = rows.map((row): Step => ({
+      ...diskAct(
+        "holdAside",
+        async () => {
           const slot = await anchor({ kind: "trash", orgId, parts: [row.fileId] });
           const aside = await anchor({ kind: "trash", orgId, parts: [hold, row.fileId] });
-          if (givenUp || (await lstatOrNone(slot)) === undefined) return;
+          if ((await lstatOrNone(slot)) === undefined) return undefined;
           await NodeFS.promises.mkdir(NodePath.dirname(aside), { recursive: true });
           await NodeFS.promises.rename(slot, aside);
-          if (!givenUp) {
-            held = { slot, aside };
-            return;
-          }
-          await NodeFS.promises.rename(aside, slot);
-          await NodeFS.promises.rmdir(NodePath.dirname(aside)).catch(() => undefined);
-        }).pipe(
-          Effect.onError(() => Effect.sync(() => void (givenUp = true))),
-          Effect.mapError(notEmptied),
-        ),
-        putBack: disk("putBackAside", async () => {
-          if (held !== undefined) await NodeFS.promises.rename(held.aside, held.slot);
-        }),
-        index: Effect.gen(function* () {
-          const at = yield* Clock.currentTimeMillis;
-          yield* record(
-            orgId,
-            actor,
-            batchId,
-            {
-              fileId: row.fileId,
-              op: "purge",
-              fromParent: row.parentId,
-              fromName: row.name,
-              beforeSha: row.sha256,
-            },
-            at,
-          );
-          yield* sql`WITH RECURSIVE down(file_id) AS (
+          // Not once a later purge owns the item: the sweep reclaims what is left set aside.
+          return async (late: Late) => {
+            if (late.stale) return;
+            await NodeFS.promises.rename(aside, slot);
+            await NodeFS.promises.rmdir(NodePath.dirname(aside)).catch(() => undefined);
+          };
+        },
+        [touch(orgId, row.fileId, `${hold}/${row.fileId}`)],
+        notEmptied,
+      ),
+      index: Effect.gen(function* () {
+        const at = yield* Clock.currentTimeMillis;
+        yield* record(
+          orgId,
+          actor,
+          batchId,
+          {
+            fileId: row.fileId,
+            op: "purge",
+            fromParent: row.parentId,
+            fromName: row.name,
+            beforeSha: row.sha256,
+          },
+          at,
+        );
+        yield* sql`WITH RECURSIVE down(file_id) AS (
               SELECT ${row.fileId}
               UNION SELECT k.file_id FROM kin_files k JOIN down ON k.parent_id = down.file_id
                 WHERE k.org_id = ${orgId} AND k.trashed_at IS NULL
             )
             DELETE FROM kin_files WHERE org_id = ${orgId} AND file_id IN (SELECT file_id FROM down)`;
-        }),
-      };
-    });
+      }),
+    }));
     const aside = disk("hold", () => anchor({ kind: "trash", orgId, parts: [hold] }));
     yield* run(steps).pipe(
       // Put back, the hold is empty: remove it only if so, never what failed to go back.
       Effect.onError(() =>
-        Effect.sync(() => void (givenUp = true)).pipe(
-          Effect.andThen(aside),
+        aside.pipe(
           Effect.flatMap((path) => disk("dropHold", () => NodeFS.promises.rmdir(path))),
           Effect.ignore,
         ),
@@ -2431,7 +2644,7 @@ export function build(
           chain.slice(0, -1),
           (one, top) => (top ? { ...one, audience } : one),
         );
-        const verdict = yield* checkChange({
+        const proposal: Proposal = {
           orgId,
           actor,
           viewer,
@@ -2439,13 +2652,15 @@ export function build(
           label: { before: row.audience, after: audience },
           whenWider: "require",
           ask: { key: askKey(kind, id, audience ?? "inherit"), plan },
-        });
+        };
+        const verdict = yield* checkChange(proposal);
         if (verdict._tag === "wider") return verdict satisfies KinFilesChangeResult;
         const batchId = newBatch();
         if (row.audience !== audience) {
           const draft = draftOf(orgId);
           planLabel(draft, actor, batchId, chain, audience);
-          yield* run(draft.steps);
+          const again = yield* runPlanned(draft.steps, verdict, proposal);
+          if (again !== undefined) return again satisfies KinFilesChangeResult;
         }
         return changed(batchId, yield* itemsOf(orgId, viewer, [id]));
       }),
@@ -2515,6 +2730,7 @@ export function build(
     yield* rootOf(orgId);
     return yield* lockedChange(
       Effect.gen(function* () {
+        yield* recoverHolds(orgId);
         const steps = yield* changesOf(orgId, batchId);
         if (steps.length === 0) return yield* notFound;
         // Whether it was undone, or what it did, is said only to someone who sees every item in it.
@@ -2536,7 +2752,7 @@ export function build(
         });
         const draft = draftOf(orgId);
         const undoId = newBatch();
-        const gather: Gather = { wider: false, gains: new Map(), rows: new Map() };
+        const gather: Gather = { outcomes: [], rows: new Map() };
         // Trash's own narrowing of what it kept out goes back with the move that made it needed.
         const keptLabel = new Map(
           steps.flatMap((step) =>
@@ -2631,23 +2847,44 @@ export function build(
             }
           }
         }
-        if (gather.wider) {
-          const asked = yield* bindPlan(
-            orgId,
-            actor,
-            { key: askKey("undo", batchId), plan },
-            gather.rows.values(),
-            gather.gains,
-          );
-          if (asked !== undefined) return asked satisfies KinFilesChangeResult;
-        }
+        const bound: Verdict =
+          gather.outcomes.length === 0
+            ? ({ _tag: "go", narrow: new Set<number>() } satisfies Verdict)
+            : yield* bindPlan(
+                orgId,
+                actor,
+                { key: askKey("undo", batchId), plan },
+                gather.rows.values(),
+                gather.outcomes,
+              );
+        if (bound._tag === "wider") return bound satisfies KinFilesChangeResult;
         draft.steps.push(
           indexOnly(
             sql`UPDATE kin_file_changes SET undone_in = ${undoId}
               WHERE org_id = ${orgId} AND batch_id = ${batchId}`.pipe(Effect.asVoid),
           ),
         );
-        yield* run(draft.steps);
+        if (bound.recheck !== undefined) {
+          const again = yield* run([indexOnly(bound.recheck), ...draft.steps]).pipe(
+            Effect.as(undefined),
+            Effect.catchIf(
+              (error) => error === replan,
+              () =>
+                Effect.gen(function* () {
+                  yield* guardWiden(actor, yield* viewerOf(orgId, actor));
+                  return yield* bindPlan(
+                    orgId,
+                    actor,
+                    { key: askKey("undo", batchId) },
+                    gather.rows.values(),
+                    gather.outcomes,
+                  );
+                }),
+            ),
+          );
+          if (again?._tag === "wider") return again satisfies KinFilesChangeResult;
+          if (again !== undefined) return yield* replan;
+        } else yield* run(draft.steps);
         return changed(undoId, yield* itemsOf(orgId, viewer, asked));
       }),
     );
@@ -2677,11 +2914,8 @@ export function build(
     yield* keepCopy(orgId, { path: source, name: row.name, linkable: false }, content);
     const untrusted = row.untrusted === 1 || (yield* readOutside(orgId, actor));
     const docVersion = extra.docVersion ?? row.docVersion;
-    const temp = NodePath.join(
-      NodePath.dirname(target),
-      `${TEMP_PREFIX}${NodeCrypto.randomUUID()}`,
-    );
     const previous = yield* copyOf(orgId, row.sha256);
+    const item = touch(orgId, row.fileId, target);
     draft.rows.set(row.fileId, {
       ...row,
       sha256: content.sha256,
@@ -2690,19 +2924,35 @@ export function build(
       untrusted: untrusted ? 1 : 0,
     });
     draft.steps.push({
-      onDisk: disk("replace", async () => {
-        await NodeFS.promises.copyFile(source, temp, NodeFS.constants.COPYFILE_FICLONE);
-        await NodeFS.promises.rename(temp, target);
-      }).pipe(
-        Effect.tapError(() =>
-          disk("cleanup", () => NodeFS.promises.rm(temp, { force: true })).pipe(Effect.ignore),
-        ),
-        Effect.mapError(asChatError),
+      ...diskAct(
+        "replace",
+        async () => {
+          // Written in staging, never beside the target, then renamed over it in one step.
+          const staging = await anchor({ kind: "staging", orgId, parts: [] });
+          const temp = NodePath.join(staging, `${TEMP_PREFIX}${NodeCrypto.randomUUID()}`);
+          let landed: number;
+          try {
+            await NodeFS.promises.copyFile(source, temp, NodeFS.constants.COPYFILE_FICLONE);
+            landed = (await NodeFS.promises.lstat(temp)).ino;
+            await NodeFS.promises.rename(temp, target);
+          } catch (cause) {
+            await NodeFS.promises.rm(temp, { force: true }).catch(() => undefined);
+            throw cause;
+          }
+          return async (late: Late) => {
+            // A later change owns the file: never write over it. Only a landing of this step's
+            // own at a name the file no longer has is taken away again.
+            if (late.stale) {
+              if (late.now(item.key) === target) return;
+              const there = await lstatOrNone(target);
+              if (there?.ino === landed) await NodeFS.promises.unlink(target);
+              return;
+            }
+            if (previous !== undefined) await NodeFS.promises.copyFile(previous.path, target);
+          };
+        },
+        [item],
       ),
-      putBack:
-        previous === undefined
-          ? Effect.void
-          : disk("unreplace", () => NodeFS.promises.copyFile(previous.path, target)),
       index: Effect.gen(function* () {
         const at = yield* Clock.currentTimeMillis;
         yield* sql`UPDATE kin_files SET sha256 = ${content.sha256}, bytes = ${content.bytes},

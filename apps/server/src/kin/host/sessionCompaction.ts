@@ -26,6 +26,7 @@ import {
 } from "../lead/sessionCarry.ts";
 import {
   OWNER_CHAT_THREAD_PREFIX,
+  OWNER_FORK_THREAD_PREFIX,
   ownerSessionAudience,
   ownerSessionWake,
 } from "../lead/sessionAudience.ts";
@@ -119,7 +120,17 @@ export const check = Effect.fn("KinSessionCompaction.check")(function* (input: C
             AND a.paused_at IS NULL AND a.retired_at IS NULL AND t.ended_at IS NULL AND t.chat_id = ${prior.chatId}
             AND l.models_json = ${candidate.modelsJson} AND COALESCE(o.paused, 0) = 0
             AND NOT EXISTS (SELECT 1 FROM kin_wakeups WHERE org_id = ${orgId} AND agent_id = ${agentId}
-              AND kind = 'turn' AND status = 'running')`;
+              AND kind = 'turn' AND status = 'running')
+            -- An outside wake on a copy that sent its request left this session clean; today's
+            -- road would have marked it. With copying off, no copy row is read.
+            AND (${settings.kinSessionFork ? 1 : 0} = 0 OR NOT EXISTS (SELECT 1 FROM kin_wakeups f
+              JOIN kin_agent_threads ft ON ft.org_id = f.org_id AND ft.thread_id = f.thread_id
+              WHERE f.org_id = ${orgId} AND f.agent_id = ${agentId} AND f.kind = 'turn'
+                AND json_extract(f.carry_json, '$.sent') = 'fork' AND f.last_request_at IS NOT NULL
+                AND substr(f.thread_id, 1, ${OWNER_FORK_THREAD_PREFIX.length}) = ${OWNER_FORK_THREAD_PREFIX}
+                AND ft.chat_id = ${prior.chatId}
+                AND f.started_at > (SELECT started_at FROM kin_wakeups
+                  WHERE org_id = ${orgId} AND wakeup_id = ${prior.wakeupId})))`;
           if (idle === undefined || (yield* budget.admit(orgId, "P1")).atLimit) return false;
           const previousTurn = { orgId, agentId, wakeupId: prior.wakeupId };
           const scope = yield* ownerSessionAudience(previousTurn, prior.chatId);
@@ -140,6 +151,7 @@ export const check = Effect.fn("KinSessionCompaction.check")(function* (input: C
             {
               threadId,
               ownerThread: true,
+              copies: settings.kinSessionFork,
               driver,
               model,
               toolListSha,

@@ -1053,6 +1053,10 @@ export const tick = Effect.fn("KinPulse.tick")(function* (orgId: KinOrgId, at: n
           visibleTo(orgId, { _tag: "people", people: [personId] }, some, shell),
       });
       yield* postCountryAsk(ctx);
+      // A leaver's card that ran out while they still hold clients comes back to the owners.
+      // Read at the call: `people/leaver.ts` reaches the chat service, which reaches this module.
+      const { leaverCardsAgain } = yield* Effect.promise(() => import("../people/leaver.ts"));
+      yield* leaverCardsAgain(orgId);
       // A person's own task, due now: an agent makes its first piece for them (`draftWake.ts`).
       const drafted = yield* draftWakes({
         ctx,

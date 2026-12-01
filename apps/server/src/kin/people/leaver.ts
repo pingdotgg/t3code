@@ -8,8 +8,8 @@ import {
   type KinOrgId,
   KinPersonId,
   KinWidgetId,
-  ThreadId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -21,23 +21,25 @@ import { KinChatRepository } from "../chat/KinChatRepository.ts";
 import { sharedChatOf } from "../triggers/deferralOrigin.ts";
 
 import { KinChatService } from "../chat/KinChatService.ts";
-import * as LeadAccess from "../lead/LeadAccess.ts";
+import { DAY_MS } from "../durations.ts";
 import { CHIEF_OF_STAFF_DOMAIN, liveLead } from "../lead/orgLeads.ts";
 import { noticeHolder } from "../pulse/holderNotice.ts";
-import { type LeaverPlan, sealPlans } from "../widgets/cardPlans.ts";
+import type { LeaverPlan } from "../widgets/cardPlans.ts";
 import { handOverLeaver, LEAVER_OWNERS_ONLY, type LeaverHeld, leaverHeld } from "../work/deals.ts";
 import { accessSql, ownerLevel } from "./KinAccess.ts";
 
 /*
- * When someone who looked after clients leaves: one card for the owner and each co-owner, in their
- * chat with the Chief of staff, with "Give them to…" one person or "Leave them as they are". The
- * first answer closes every copy. Everything said here is Kin's own words, never an agent's.
+ * When someone who looked after clients leaves: one card for the owner level, in the owner's chat
+ * with the Chief of staff, with "Give them to…" one person or "Leave them as they are". The owner
+ * or any co-owner answers it once. Everything said here is Kin's own words, never an agent's.
  */
 
 /** One option per person who could take them, and Leave: a choice card holds eight. */
 const RECEIVERS_SHOWN = 7;
 const LABEL_MAX = 80;
 const LEAVE = "Leave them as they are";
+/** The longest a host ask may live (`KinAsks.open`); one that runs out comes back (`leaverCardsAgain`). */
+const ASK_LIFE_MS = 30 * DAY_MS;
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
@@ -74,35 +76,16 @@ export const leaverShown = (plan: Pick<LeaverPlan, "personName" | "to">) =>
         line: `${plan.to.name} looks after every one from now on, and is told once`,
       };
 
-/** Where the card goes for `personId`: their direct chat with the lead, opened if needed. */
-const chatFor = Effect.fn("KinLeaver.chatFor")(function* (
-  lead: NonNullable<Effect.Success<ReturnType<typeof liveLead>>>,
-  orgId: KinOrgId,
-  personId: KinPersonId,
-) {
-  const sql = yield* SqlClient.SqlClient;
-  const [open] = yield* sql<{ chatId: string }>`SELECT c.chat_id AS "chatId" FROM kin_chats c
-    JOIN kin_chat_members m ON m.org_id = c.org_id AND m.chat_id = c.chat_id
-      AND m.principal_kind = 'person' AND m.person_id = ${personId} AND m.left_at IS NULL
-    WHERE c.org_id = ${orgId} AND c.kind = 'direct'
-      AND c.direct_key = ${LeadAccess.directKey(personId, lead.agentId)}
-    ORDER BY c.chat_id LIMIT 1`;
-  if (open !== undefined) return KinChatId.make(open.chatId);
-  const chat = yield* (yield* KinChatService).createDirect(
-    { _tag: "person", orgId, personId },
-    { orgId, agentId: lead.agentId },
-  );
-  return chat.chatId;
-});
-
 /**
  * In the removal's transaction: when `gone` looked after anything a hand-over moves, one card for
- * the owner and each co-owner. A card that can't be posted is logged and never fails the removal.
+ * the owner level. A card that can't be posted is logged and never fails the removal. `expired`
+ * counts this removal's asks that ran out, so the card offered again has a key of its own.
  */
 export const leaverCards = Effect.fn("KinLeaver.cards")(function* (input: {
   readonly orgId: KinOrgId;
   readonly gone: { readonly personId: KinPersonId; readonly displayName: string };
   readonly removedAt: number;
+  readonly expired?: number;
 }) {
   const { orgId, gone, removedAt } = input;
   const held = yield* leaverHeld(orgId, gone.personId);
@@ -110,10 +93,6 @@ export const leaverCards = Effect.fn("KinLeaver.cards")(function* (input: {
   const sql = yield* SqlClient.SqlClient;
   const lead = yield* liveLead(sql, orgId, { prefer: CHIEF_OF_STAFF_DOMAIN });
   if (lead === undefined) return;
-  const [thread] = yield* sql<{ threadId: string }>`SELECT thread_id AS "threadId"
-    FROM kin_leads WHERE org_id = ${orgId} AND agent_id = ${lead.agentId}
-      AND thread_id IS NOT NULL`;
-  if (thread === undefined) return;
   // Whoever could hold them, the one who already looks after the most first.
   const receivers = yield* sql<{ personId: string; name: string }>`SELECT p.person_id AS
       "personId", p.display_name AS name FROM kin_people p
@@ -143,55 +122,68 @@ export const leaverCards = Effect.fn("KinLeaver.cards")(function* (input: {
         ]
       : []),
   ].join(" ");
-  const asked = yield* sql<{ personId: string }>`SELECT person_id AS "personId" FROM kin_people p
-    WHERE p.org_id = ${orgId} AND p.removed_at IS NULL
-      AND ${sql.literal(accessSql("p"))} IN ('owner', 'co_owner')
-    ORDER BY p.person_id`;
-  const chat = yield* KinChatService;
-  for (const { personId } of asked)
-    yield* sql
-      .withTransaction(
-        Effect.gen(function* () {
-          const chatId = yield* chatFor(lead, orgId, KinPersonId.make(personId));
-          const card = yield* chat.ask(
-            {
-              _tag: "agent",
-              hostPosted: true,
-              orgId,
-              agentId: lead.agentId,
-              ownerPersonId: lead.ownerPersonId,
-              threadId: ThreadId.make(thread.threadId),
-            },
-            {
-              chatId,
-              clientMessageId: `kin-leaver:${gone.personId}:${removedAt}`,
-              question: clamp(
-                `${gone.displayName} left the team and looked after ${heldText(held)}. Who takes them?`,
-                240,
-              ),
-              detail,
-              whileOpen: detail,
-              options: words.map((one) => ({ label: one.label })),
-              actions: words,
-              untilAnswered: true,
-              forChat: true,
-              silent: true,
-            },
-          );
-          yield* sealPlans({
-            orgId,
-            chatId,
-            widgetId: card.widgetId,
-            plans: plans.map((plan, index) => ({ optionId: `option-${index + 1}`, plan })),
-            now: removedAt,
-          });
-        }),
-      )
-      .pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Kin couldn't ask who takes what a leaver looked after", { cause }),
+  // One card for the owner level, in the owner's chat with the lead: the owner or any co-owner
+  // answers it. Kin asks it itself, so it wakes no agent; coming back moots it by the name.
+  yield* (yield* KinChatService)
+    .openHostAsk({
+      source: "host",
+      orgId,
+      agentId: lead.agentId,
+      to: { level: "owner" },
+      about: [gone.displayName],
+      clientId: `kin-leaver:${gone.personId}:${removedAt}${input.expired ? `:${input.expired}` : ""}`,
+      expiresAt: (yield* Clock.currentTimeMillis) + ASK_LIFE_MS,
+      render: () => ({
+        question: clamp(
+          `${gone.displayName} left the team and looked after ${heldText(held)}. Who takes them?`,
+          240,
         ),
-      );
+        detail,
+        options: words.map((one) => ({ label: one.label, kind: undefined })),
+        plans: plans.map((plan, i) => ({ plan, label: words[i]!.label, line: words[i]!.line })),
+        extras: { whileOpen: detail },
+      }),
+    })
+    .pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Kin couldn't ask who takes what a leaver looked after", { cause }),
+      ),
+    );
+});
+
+/**
+ * In the pulse: a removal whose last ask ran out unanswered, while the person is still gone, is
+ * asked again (`leaverCards` posts nothing once they hold nothing). A dismissed or answered ask
+ * is not asked again.
+ */
+export const leaverCardsAgain = Effect.fn("KinLeaver.cardsAgain")(function* (orgId: KinOrgId) {
+  const chat = yield* Effect.serviceOption(KinChatService);
+  if (Option.isNone(chat)) return;
+  const sql = yield* SqlClient.SqlClient;
+  const asks = sql`SELECT a.serial, a.ending FROM kin_asks a
+    WHERE a.org_id = p.org_id AND a.widget_id IN (SELECT c.widget_id FROM kin_card_plans c
+      WHERE c.org_id = p.org_id AND json_extract(c.plan_json, '$.kind') = 'leaver'
+        AND json_extract(c.plan_json, '$.personId') = p.person_id
+        AND json_extract(c.plan_json, '$.removedAt') = p.removed_at)`;
+  const rows = yield* sql<{
+    personId: string;
+    displayName: string;
+    removedAt: number;
+    expired: number;
+  }>`SELECT p.person_id AS "personId", p.display_name AS "displayName",
+      p.removed_at AS "removedAt",
+      (SELECT COUNT(*) FROM (${asks}) WHERE ending = 'expired') AS expired
+    FROM kin_people p
+    WHERE p.org_id = ${orgId} AND p.removed_at IS NOT NULL
+      AND (SELECT ending FROM (${asks}) ORDER BY serial DESC LIMIT 1) = 'expired'
+    ORDER BY p.person_id`;
+  for (const row of rows)
+    yield* leaverCards({
+      orgId,
+      gone: { personId: KinPersonId.make(row.personId), displayName: row.displayName },
+      removedAt: row.removedAt,
+      expired: row.expired,
+    }).pipe(Effect.provideService(KinChatService, chat.value));
 });
 
 /** Every open card about `personId`'s leaving; `removedAt` limits it to that removal's. */
@@ -211,14 +203,17 @@ const openCards = Effect.fn("KinLeaver.openCards")(function* (
 });
 
 type CardChat = Pick<KinChatService["Service"], "closeReplaced">;
+type BackChat = Pick<KinChatService["Service"], "closeReplaced" | "mootAsks">;
 
 /** Back with a new link: an unanswered card about their leaving closes, saying so. */
 export const leaverBack = Effect.fn("KinLeaver.back")(function* (
   orgId: KinOrgId,
   gone: { readonly personId: KinPersonId; readonly displayName: string },
-  chat: CardChat,
+  chat: BackChat,
 ) {
   const name = gone.displayName;
+  // Its ask ends as no longer needed; a card from before asks closes saying they came back.
+  yield* chat.mootAsks({ orgId, reason: { kind: "record", key: name, state: "back on the team" } });
   for (const widgetId of yield* openCards(orgId, gone.personId))
     yield* chat.closeReplaced({
       orgId,

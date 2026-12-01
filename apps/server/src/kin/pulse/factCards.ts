@@ -11,6 +11,7 @@ import {
   type KinPulseFact,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -57,6 +58,8 @@ import { DAY_MS, thresholds, toMs } from "./thresholds.ts";
 
 /** An unanswered nudge holds off the next for this long, as an agent's nudge does (`nudge.ts`). */
 const NUDGE_BACK_OFF_MS = 7 * DAY_MS;
+/** The longest a host ask may live (`KinAsks.open`): a card that runs out comes back while its fact stands. */
+const ASK_LIFE_MS = 30 * DAY_MS;
 const QUESTION_MAX = 240;
 const ACTION_LINE_MAX = 200;
 const clamp = (text: string, max: number) =>
@@ -169,6 +172,16 @@ const closedOutcome = (plan: FactCardPlan): KinChoiceOutcome => {
 };
 
 type CardOption = { readonly label: string; readonly plan?: FactCardPlan };
+/**
+ * The kinds whose card is an ask (`KinAsks`): every answer is sealed. Stuck and Give notice wake
+ * their agent through the card's own tap (`ChatWake.wakeFactCard`), which an ask's answer can't
+ * carry, and None of these has no outcome, so those cards stay plain choice cards.
+ */
+const ASKED_KINDS: ReadonlySet<FactCardPlan["kind"]> = new Set([
+  "waited_answer",
+  "move_due",
+  "keep_due",
+]);
 
 /** Every fact card's sealed plans in the org, with whether its card is still open. */
 const factCardRows = Effect.fn("KinFactCards.rows")(function* (orgId: KinOrgId) {
@@ -197,6 +210,9 @@ const factCardRows = Effect.fn("KinFactCards.rows")(function* (orgId: KinOrgId) 
 type CardRow = Effect.Success<ReturnType<typeof factCardRows>>[number];
 /** A card closed with "Nothing was done" asked nothing: it counts for no one. */
 export const DID_NOTHING = "Nothing was done";
+/** An ask that ran out unanswered (`KinAsks.expire`) is asked again while its fact stands. */
+const EXPIRED = "Expired";
+const askedNothing = (row: CardRow) => row.outcome === DID_NOTHING || row.outcome === EXPIRED;
 const asked = (
   posted: ReadonlyArray<CardRow>,
   factKey: string,
@@ -208,7 +224,7 @@ const asked = (
       row.factKey === factKey &&
       (personId === undefined || row.personId === personId) &&
       (round === undefined || row.round === round) &&
-      row.outcome !== DID_NOTHING,
+      !askedNothing(row),
   );
 
 /**
@@ -310,7 +326,7 @@ export const postFactCard = Effect.fn("KinFactCards.post")(function* (input: {
   const chats = yield* Effect.serviceOption(KinChatService);
   if (Option.isNone(chats)) return undefined;
   if (asked(input.posted, input.factKey, personId, input.round)) return undefined;
-  // Each card that did nothing on this fact and round needs a key of its own for the next.
+  // Each card that did nothing or ran out on this fact and round needs a key of its own for the next.
   const tries = new Set(
     input.posted
       .filter(
@@ -318,7 +334,7 @@ export const postFactCard = Effect.fn("KinFactCards.post")(function* (input: {
           row.factKey === input.factKey &&
           row.round === input.round &&
           row.personId === personId &&
-          row.outcome === DID_NOTHING,
+          askedNothing(row),
       )
       .map((row) => row.widgetId),
   ).size;
@@ -367,6 +383,34 @@ export const postFactCard = Effect.fn("KinFactCards.post")(function* (input: {
           }))
         )
           return undefined;
+        const clientId = `kin-fact-card:${input.factKey}:${input.round}:${personId}${tries === 0 ? "" : `:${tries}`}`;
+        const sealed = input.options.flatMap((one) => (one.plan === undefined ? [] : [one.plan]));
+        if (
+          sealed.length === input.options.length &&
+          sealed.every((plan) => ASKED_KINDS.has(plan.kind))
+        ) {
+          // Kin's own ask: no agent asked it, so none is told; its subject closing ends it.
+          const card = yield* chat.openHostAsk({
+            source: "host",
+            orgId,
+            agentId: via,
+            to: personId,
+            about: [sealed[0]!.key],
+            clientId,
+            expiresAt: (yield* Clock.currentTimeMillis) + ASK_LIFE_MS,
+            render: () => ({
+              question: clamp(input.question, QUESTION_MAX),
+              ...(input.detail === undefined ? {} : { detail: input.detail }),
+              options: sealed.map((plan) => ({
+                label: factCardShown(plan).label,
+                kind: undefined,
+              })),
+              plans: sealed.map((plan) => ({ plan, ...factCardShown(plan) })),
+              ...(input.whileOpen === undefined ? {} : { extras: { whileOpen: input.whileOpen } }),
+            }),
+          });
+          return { widgetId: card.widgetId, messageId: card.messageId };
+        }
         const shown = input.options.map((one) =>
           one.plan === undefined ||
           (one.plan.kind === "invoice_choice" && one.plan.payment === null)
@@ -384,7 +428,7 @@ export const postFactCard = Effect.fn("KinFactCards.post")(function* (input: {
           },
           {
             chatId,
-            clientMessageId: `kin-fact-card:${input.factKey}:${input.round}:${personId}${tries === 0 ? "" : `:${tries}`}`,
+            clientMessageId: clientId,
             question: clamp(input.question, QUESTION_MAX),
             ...(input.detail === undefined ? {} : { detail: input.detail }),
             ...(input.whileOpen === undefined ? {} : { whileOpen: input.whileOpen }),
@@ -404,7 +448,7 @@ export const postFactCard = Effect.fn("KinFactCards.post")(function* (input: {
           ),
           now: at,
         });
-        return card;
+        return { widgetId: card.widgetId, messageId: card.messageId };
       }),
     )
     .pipe(

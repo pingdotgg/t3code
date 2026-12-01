@@ -31,11 +31,31 @@ export const MONEY_ACTIONS = {
   invoice_amount: "money.invoice_amount",
 } as const;
 
+/** A connection's Confirm card: sealed only by the host, owner level without being money. */
+const MAIL_ACTIONS = {
+  "mail.send": "mail_send",
+  "mail.cancel": "mail_cancel",
+} as const;
+
+/**
+ * The actions on cards Kin asks for itself. Only the host seals them, from the card's own record,
+ * and none carries a draw, so no agent's ask can carry one.
+ */
+export const KIN_CARD_ACTIONS = {
+  "bills.sender": "bill_sender",
+  "people.leaver": "leaver",
+  "facts.waited": "waited_answer",
+  "facts.move_due": "move_due",
+  "facts.keep_due": "keep_due",
+  "recommend.suggestion": "recommend",
+} as const;
+
 /**
  * The action catalogue's name index (`actionCatalogue.ts`): every name a button may carry, and the
  * one plan kind it runs. The catalogue holds exactly these names; nothing else can be tapped.
  */
 export const ASK_ACTIONS = {
+  ...KIN_CARD_ACTIONS,
   [ASK_RUNS.done]: "done",
   [ASK_RUNS.drop]: "drop",
   [ASK_RUNS.create_list]: "create_list",
@@ -47,6 +67,7 @@ export const ASK_ACTIONS = {
   [MONEY_ACTIONS.mark_bill_paid]: "mark_bill_paid",
   [MONEY_ACTIONS.correct_payment]: "correct_payment",
   [MONEY_ACTIONS.invoice_amount]: "invoice_amount",
+  ...MAIL_ACTIONS,
 } as const;
 export type ActionName = keyof typeof ASK_ACTIONS;
 
@@ -337,6 +358,18 @@ const InvoiceAmountPlan = Schema.Struct({
   draw: CardDraw,
 });
 export type InvoiceAmountPlan = typeof InvoiceAmountPlan.Type;
+/**
+ * What a connection's Confirm card does on a tap: send, or drop, the one proposal in
+ * `kin_connection_asks` it names. Sealed by the host when it posts the card, never by an agent.
+ */
+const MailPlan = Schema.Struct({
+  kind: Schema.Literals(["mail_send", "mail_cancel"]),
+  connectionAskId: Schema.String,
+});
+export type MailPlan = typeof MailPlan.Type;
+/** A connection's Confirm or Cancel: Kin's own, never drawn again for an agent or a default. */
+export const isMailPlan = (plan: { readonly kind: string }): plan is MailPlan =>
+  plan.kind === "mail_send" || plan.kind === "mail_cancel";
 const RunPlan = Schema.Union([
   RecordPlan,
   StartPlan,
@@ -600,6 +633,7 @@ export const CardPlan = Schema.Union([
   QuietPlan,
   CorrectPlan,
   InvoiceAmountPlan,
+  MailPlan,
 ]);
 export type CardPlan = typeof CardPlan.Type;
 export type FactCardPlan = WaitedPlan | StallPlan | DuePlan | NoticePlan | InvoiceChoicePlan;

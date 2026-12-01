@@ -2,11 +2,14 @@ import { assert, it } from "@effect/vitest";
 import { decodeKinAskBlocks, KinChoiceCardState, type KinWidget } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { DAY_MS } from "../durations.ts";
 import * as CreditNotes from "../gendocs/creditNotes.ts";
 import { KinEventQueue } from "../lead/KinEventQueue.ts";
 import { markOutside } from "../lead/OutsideContent.ts";
+import { closeSubject } from "../open/closeSubject.ts";
+import { openAskLines } from "../questions/KinAsks.ts";
 import {
   askTurn,
   layer,
@@ -762,4 +765,203 @@ it.effect(
         state: "done",
       });
     }).pipe(Effect.provide(layer)),
+);
+
+// A payment card whose bank row changed since it was drawn does nothing, and its fact is told again
+// on the next pass, as a card that is not an ask is: the tap's rollback keeps that retell.
+it.effect("a stale payment ask does nothing and still tells its payment again", () =>
+  Effect.gen(function* () {
+    const { direct, chat, records, sql } = yield* seed();
+    const writer = {
+      actor: { _tag: "person", personId: rhea.personId },
+      askedBy: rhea.personId,
+      via: "owner",
+    } as const;
+    const owner = { _tag: "person", personId: rhea.personId } as const;
+    const { row: client } = yield* records.create(orgId, writer, {
+      list: "clients",
+      title: "Juniper Cold Chain",
+      owner,
+      originKey: "client",
+    });
+    yield* defineList(orgId, yield* proposalFor(orgId, { template: "invoices" }), started);
+    const { row: invoice } = yield* records.create(orgId, writer, {
+      list: "invoices",
+      title: "Shipment audit",
+      owner,
+      partyId: client.recordId,
+      amount: { minor: 400_00, currency: "INR" },
+      originKey: "invoice",
+    });
+    yield* sql`UPDATE kin_records SET state = 'waiting', date_at = ${started - 10 * DAY_MS},
+      fields_json = json_set(fields_json, '$.number', 'TID-1')
+      WHERE org_id = ${orgId} AND record_id = ${invoice.recordId}`;
+    const bankList = yield* ensureBankList(orgId, started);
+    const { row: credit } = yield* records.create(
+      orgId,
+      { actor: { _tag: "system" }, via: "owner" },
+      {
+        list: bankList.id,
+        title: "CR JUNIPER COLD CHAIN TID-1",
+        owner,
+        amount: { minor: 400_00, currency: "INR" },
+        dateAt: started - DAY_MS,
+        fields: { direction: "credit", reference: "INVENTED-00001", account: "Invented Bank 0001" },
+        originKey: "credit",
+      },
+    );
+    const lead = yield* askTurn("bank-check", direct.chatId);
+    const opened = yield* proposeMoney(lead, { kind: "record_payment", target: credit.key });
+    const { widget } = yield* chat.readAsk([rhea], opened.askId);
+    // Rhea was told of the payment.
+    const fact = `payment_seen:${credit.key}`;
+    yield* sql`INSERT INTO kin_pulse_told (org_id, person_id, fact_key, event_id, sig, told_at)
+      VALUES (${orgId}, ${rhea.personId}, ${fact}, 'told-1', 'sig', ${started})`;
+    // The bank row changes after the card was drawn: the tap does nothing.
+    yield* records.update(orgId, writer, credit.key, { notes: "Checked against the statement." });
+    yield* chat
+      .act(rhea, {
+        widgetId: widget.widgetId,
+        revision: widget.revision,
+        actionId: "choose",
+        value: "option-1",
+        clientActionId: "stale",
+      })
+      .pipe(Effect.exit);
+    assert.isNotNull((yield* chat.readAsk([rhea], opened.askId)).widget.closedAt);
+    assert.strictEqual((yield* records.get(orgId, invoice.key))!.paid, 0);
+    assert.deepStrictEqual(
+      yield* sql`SELECT fact_key AS fact FROM kin_pulse_told WHERE org_id = ${orgId}
+        AND fact_key = ${fact}`,
+      [],
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+// A bill tap refused because the bill changed since the card was drawn ends as stale, like every
+// other stale tap: never as an answer.
+it.effect("a stale bill ask ends as stale, not answered", () =>
+  Effect.gen(function* () {
+    const { direct, chat, records, sql } = yield* seed();
+    const writer = {
+      actor: { _tag: "person", personId: rhea.personId },
+      askedBy: rhea.personId,
+      via: "owner",
+    } as const;
+    const owner = { _tag: "person", personId: rhea.personId } as const;
+    yield* defineList(orgId, yield* proposalFor(orgId, { template: "expenses" }), started);
+    const { row: bill } = yield* records.create(orgId, writer, {
+      list: "expenses",
+      title: "Office rent",
+      owner,
+      amount: { minor: 450_00, currency: "INR" },
+      dateAt: started + 2 * DAY_MS,
+      fields: { vendor: "Office rent" },
+      originKey: "bill",
+    });
+    yield* sql`UPDATE kin_records SET confirmed = 0, state = 'open'
+      WHERE org_id = ${orgId} AND record_id = ${bill.recordId}`;
+    const lead = yield* askTurn("bill-check", direct.chatId);
+    const opened = yield* proposeMoney(lead, { kind: "record_bill", target: bill.key });
+    const { widget } = yield* chat.readAsk([rhea], opened.askId);
+    // The bill changes after the card was drawn.
+    yield* records.update(orgId, writer, bill.key, { notes: "Renewal period checked." });
+    yield* chat
+      .act(rhea, {
+        widgetId: widget.widgetId,
+        revision: widget.revision,
+        actionId: "choose",
+        value: "option-1",
+        clientActionId: "stale-bill",
+      })
+      .pipe(Effect.exit);
+    assert.strictEqual((yield* records.get(orgId, bill.key))!.confirmed, 0, "nothing was recorded");
+    const after = decode((yield* chat.readAsk([rhea], opened.askId)).widget.state);
+    const events = yield* sql<{ key: string }>`SELECT dedupe_key AS key FROM kin_events
+      WHERE org_id = ${orgId} AND dedupe_key LIKE ${`ask:${opened.askId}:%`} ORDER BY rowid`;
+    assert.deepStrictEqual(
+      {
+        refused: after.outcome?.refused,
+        decidedBy: after.decidedBy?.name,
+        events: events.map((one) => one.key),
+      },
+      { refused: true, decidedBy: undefined, events: [`ask:${opened.askId}:stale`] },
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+// Voiding the invoice a payment ask would pay closes its card with the invoice: its ask ends too.
+it.effect("a card closed with its record ends its ask too, and its agent is told once", () =>
+  Effect.gen(function* () {
+    const { direct, chat, records, sql } = yield* seed();
+    const writer = {
+      actor: { _tag: "person", personId: rhea.personId },
+      askedBy: rhea.personId,
+      via: "owner",
+    } as const;
+    const owner = { _tag: "person", personId: rhea.personId } as const;
+    const { row: client } = yield* records.create(orgId, writer, {
+      list: "clients",
+      title: "Juniper Cold Chain",
+      owner,
+      originKey: "client",
+    });
+    yield* defineList(orgId, yield* proposalFor(orgId, { template: "invoices" }), started);
+    const { row: invoice } = yield* records.create(orgId, writer, {
+      list: "invoices",
+      title: "Shipment audit",
+      owner,
+      partyId: client.recordId,
+      amount: { minor: 400_00, currency: "INR" },
+      originKey: "invoice",
+    });
+    yield* sql`UPDATE kin_records SET state = 'waiting', date_at = ${started - 10 * DAY_MS},
+      fields_json = json_set(fields_json, '$.number', 'TID-1')
+      WHERE org_id = ${orgId} AND record_id = ${invoice.recordId}`;
+    const bankList = yield* ensureBankList(orgId, started);
+    const { row: credit } = yield* records.create(
+      orgId,
+      { actor: { _tag: "system" }, via: "owner" },
+      {
+        list: bankList.id,
+        title: "CR JUNIPER COLD CHAIN TID-1",
+        owner,
+        amount: { minor: 400_00, currency: "INR" },
+        dateAt: started - DAY_MS,
+        fields: { direction: "credit", reference: "INVENTED-00001", account: "Invented Bank 0001" },
+        originKey: "credit",
+      },
+    );
+    // The server's own close hooks (`layer.ts`); the testkit stubs `subject`.
+    yield* records.attachClosing({
+      subject: (subject) =>
+        closeSubject(subject, chat).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+      savedFacts: () => Effect.void,
+      mootAsks: ({ key, state }) =>
+        chat.mootAsks({ orgId, reason: { kind: "record", key, state } }).pipe(Effect.asVoid),
+    });
+    const lead = yield* askTurn("bank-check", direct.chatId);
+    const opened = yield* proposeMoney(lead, { kind: "record_payment", target: credit.key });
+    yield* records.update(orgId, writer, invoice.key, { state: "dropped" });
+    const { widget } = yield* chat.readAsk([rhea], opened.askId);
+    const [row] = yield* sql<{ ending: string | null }>`SELECT ending FROM kin_asks
+      WHERE org_id = ${orgId} AND ask_id = ${opened.askId}`;
+    const lines = yield* openAskLines({ orgId, agentId: lead.agentId, chatId: direct.chatId });
+    assert.deepStrictEqual(
+      {
+        cardClosed: widget.closedAt !== null,
+        askEnding: row?.ending ?? null,
+        agentStillSeesItWaiting: lines.some((line) => line.startsWith(opened.askId)),
+      },
+      { cardClosed: true, askEnding: "moot", agentStillSeesItWaiting: false },
+    );
+    // The agent asked it, so it hears the ending once, as when its ask's own record closes.
+    assert.deepStrictEqual(
+      (yield* sql<{ key: string }>`SELECT dedupe_key AS key FROM kin_events
+        WHERE org_id = ${orgId} AND dedupe_key LIKE ${`ask:${opened.askId}:%`}`).map(
+        (one) => one.key,
+      ),
+      [`ask:${opened.askId}:moot`],
+    );
+  }).pipe(Effect.provide(layer)),
 );

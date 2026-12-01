@@ -3398,6 +3398,59 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );
 
+  it.effect("passes fresh, resumed and chosen-id fork identities to the SDK", () =>
+    Effect.gen(function* () {
+      type Options = ClaudeAdapterV2.ClaudeAgentSdkQueryOptions;
+      const base = {
+        model: "claude-sonnet-4-6",
+        permissionMode: "default",
+        tools: [],
+      } satisfies Pick<Options, "model" | "permissionMode" | "tools">;
+      // @ts-expect-error A chosen id can accompany resume only for an explicit fork.
+      const invalid: Options = { ...base, sessionId: "new", resume: "clean" };
+      assert.isUndefined(invalid.forkSession);
+      const variants: ReadonlyArray<readonly [Options, ReadonlyArray<string>]> = [
+        [{ ...base, sessionId: "new" }, ["--session-id", "new"]],
+        [{ ...base, resume: "clean" }, ["--resume", "clean"]],
+        [
+          { ...base, sessionId: "new", resume: "clean", forkSession: true },
+          ["--session-id", "new", "--resume", "clean", "--fork-session"],
+        ],
+      ];
+      const runner = yield* ClaudeAdapterV2.ClaudeAgentSdkQueryRunner;
+      for (const [options, expected] of variants) {
+        const cli = makeFakeClaudeCli();
+        const session = yield* runner.open({
+          threadId: ThreadId.make("sdk-identity"),
+          providerSessionId: ProviderSessionId.make("sdk-identity"),
+          options: {
+            ...options,
+            mcpServers: { "t3-code": t3McpServer },
+            pathToClaudeCodeExecutable: "/opt/claude/cli.js",
+            spawnClaudeCodeProcess: cli.spawn,
+          },
+        });
+        yield* session.close;
+        const args = cli.spawns[0]?.args ?? [];
+        const actual = ["--session-id", "--resume", "--fork-session"].flatMap((flag) => {
+          const index = args.indexOf(flag);
+          if (index >= 0) return flag === "--fork-session" ? [flag] : args.slice(index, index + 2);
+          const pair = args.find((arg) => arg.startsWith(`${flag}=`));
+          return pair === undefined ? [] : [flag, pair.slice(flag.length + 1)];
+        });
+        assert.deepEqual(actual, expected, args.join(" "));
+      }
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(ClaudeAdapterV2.layerQueryRunner.pipe(Layer.provide(PortScanner.layerTest))),
+      Effect.provideService(
+        ProviderEventLoggers.ProviderEventLoggers,
+        ProviderEventLoggers.NoOpProviderEventLoggers,
+      ),
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    ),
+  );
+
   const openingBlock = {
     type: "text",
     text: "Fixture standing instructions.",

@@ -5417,8 +5417,9 @@ it.effect("a Confirm refused for its sent-mail tick redraws that card once, with
         yield* sql`UPDATE kin_connection_asks SET result_json = ${JSON.stringify({ after: first.askId })}
             WHERE ask_id = ${retry.askId}`;
         const gone = { tryId: first.askId, at: DateTime.formatIso(DateTime.makeUnsafe(MON)) };
+        // A company mailbox's card is an ask: its Confirm runs a sealed plan, so it has no yes.
         const confirmOf = (widget: { readonly state: unknown }) =>
-          card(widget).options.find((option) => option.kind === "yes")!.optionId;
+          card(widget).options.find((option) => option.label === "Confirm")!.optionId;
         const press = (
           who: { readonly _tag: "person"; readonly personId: KinPersonId },
           widgetId: string,

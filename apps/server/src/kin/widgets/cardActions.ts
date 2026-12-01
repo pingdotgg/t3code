@@ -64,6 +64,7 @@ import {
 } from "./actionCatalogue.ts";
 import {
   ASK_ACTIONS,
+  isMailPlan,
   type ActionName,
   type CardActionInput,
   type CardDraw,
@@ -120,6 +121,8 @@ const labelOf = (plan: PresentedPlan): string => {
     case "mark_bill_paid":
     case "correct_payment":
     case "invoice_amount":
+    case "mail_send":
+    case "mail_cancel":
       return catalogueShown(plan).button;
     case "start":
       return "Start it now";
@@ -168,6 +171,8 @@ const lineOf = (plan: PresentedPlan): string => {
     case "mark_bill_paid":
     case "correct_payment":
     case "invoice_amount":
+    case "mail_send":
+    case "mail_cancel":
       return catalogueShown(plan).line;
     case "start":
       return `Start ${quoted(plan.title)} now`;
@@ -300,7 +305,7 @@ const drawDefault = Effect.fn("KinCardActions.drawDefault")(function* (
     sealed?.kind === "undo_repaid" ||
     sealed?.kind === "correct_payment" ||
     sealed?.kind === "invoice_amount" ||
-    (sealed !== undefined && (isFactCard(sealed) || isQuiet(sealed)))
+    (sealed !== undefined && (isFactCard(sealed) || isQuiet(sealed) || isMailPlan(sealed)))
   )
     return yield* refuse("That question has no default to take.");
   if (sealed?.kind === "take_default")
@@ -439,6 +444,7 @@ export const redraw = Effect.fn("KinCardActions.redraw")(function* (
     sealed.kind === "undo_repaid" ||
     sealed.kind === "correct_payment" ||
     sealed.kind === "invoice_amount" ||
+    isMailPlan(sealed) ||
     isFactCard(sealed) ||
     isTaken(sealed) ||
     isAnswered(sealed) ||
@@ -709,6 +715,7 @@ const runOne = Effect.fn("KinCardActions.runOne")(function* (
       owner,
       draws,
       answering: [tap.widget.widgetId, ...alsoAnswering],
+      values: tap.checkedSent === undefined ? {} : { checkedSent: tap.checkedSent },
     });
   switch (plan.kind) {
     case "start": {

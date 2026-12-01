@@ -28,6 +28,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as Clock from "effect/Clock";
 import * as TestClock from "effect/testing/TestClock";
 
 import { SessionStore } from "../../auth/SessionStore.ts";
@@ -43,6 +44,7 @@ import { KinHostCare } from "../host/KinHostCare.ts";
 import { environment } from "../chat/TaskCard.testkit.ts";
 import { authorityLayer } from "../chat/WakeupAuthority.testkit.ts";
 import * as Kin from "../layer.ts";
+import * as KinPulse from "../pulse/KinPulse.ts";
 import * as Retirement from "../lead/Retirement.ts";
 import * as KinPersistence from "../persistence/KinPersistence.ts";
 import type { Services } from "../KinServer.ts";
@@ -404,8 +406,183 @@ it.effect("promotion fences the Team room if the member's row never left", () =>
   ),
 );
 
+// Kin's own leaver card is one ask to the owner level: it waits until the owner or a co-owner
+// answers it, it expires or the leaver comes back, ends once, and wakes no agent.
+it.effect("leaver: its card is an ask that lives until answered, expiry or moot", () =>
+  run((ctx) =>
+    Effect.gen(function* () {
+      yield* ctx.people.removeAccess(ownerSession, { orgId: ctx.orgId, personId: zoyaId });
+      const [card] = yield* cards(ctx);
+      assert.strictEqual(card!.chatId, ctx.ownerChat);
+      const askOf = (widgetId: string) =>
+        ctx.sql<{ askId: string; ending: string | null }>`SELECT ask_id AS "askId", ending
+          FROM kin_asks WHERE org_id = ${ctx.orgId} AND widget_id = ${widgetId}`;
+      const [ask] = yield* askOf(card!.widgetId);
+      assert.match(ask?.askId ?? "", /^ASK-[0-9A-Z]{5}$/);
+      // Kin's own card waits in Needs you without ringing.
+      assert.deepStrictEqual(
+        yield* ctx.sql`SELECT m.silent FROM kin_widgets w JOIN kin_messages m
+          ON m.org_id = w.org_id AND m.message_id = w.message_id
+          WHERE w.org_id = ${ctx.orgId} AND w.widget_id = ${card!.widgetId}`,
+        [{ silent: 1 }],
+      );
+      assert.deepStrictEqual(
+        yield* ctx.sql`SELECT person_id AS "personId" FROM kin_waiting
+          WHERE org_id = ${ctx.orgId} AND widget_id = ${card!.widgetId} AND resolved_at IS NULL`,
+        [{ personId: ctx.owner.personId }],
+      );
+
+      // A day on, nothing has answered it.
+      yield* TestClock.adjust("25 hours");
+      yield* ctx.chats.sweepAsks(ctx.orgId, yield* Clock.currentTimeMillis);
+      assert.deepStrictEqual(yield* askOf(card!.widgetId), [{ askId: ask!.askId, ending: null }]);
+
+      // Meera, a co-owner, answers it as herself; a second tap of hers changes nothing.
+      yield* tap(ctx, meeraId, card!, "Leave them as they are");
+      yield* tap(ctx, meeraId, card!, "Leave them as they are");
+      assert.deepStrictEqual(yield* askOf(card!.widgetId), [
+        { askId: ask!.askId, ending: "answered" },
+      ]);
+      const [answered] = yield* cards(ctx);
+      assert.strictEqual(answered!.outcome?.title, "Left as they are");
+
+      // Removed again and back before anyone answers: the new card ends as no longer needed.
+      yield* bringBack(ctx, "Zoya", zoyaId);
+      yield* TestClock.adjust("1 hour");
+      yield* ctx.people.removeAccess(ownerSession, { orgId: ctx.orgId, personId: zoyaId });
+      const again = (yield* cards(ctx)).at(-1)!;
+      assert.notStrictEqual(again.widgetId, card!.widgetId);
+      yield* bringBack(ctx, "Zoya", zoyaId);
+      assert.strictEqual((yield* askOf(again.widgetId))[0]?.ending, "moot");
+      assert.deepStrictEqual((yield* cards(ctx)).at(-1)!.outcome, {
+        title: "No longer needed",
+        text: "No longer needed: Zoya is back on the team.",
+      });
+      // Kin asked it itself: no agent hears of any ending.
+      assert.deepStrictEqual(
+        yield* ctx.sql`SELECT dedupe_key FROM kin_events
+          WHERE org_id = ${ctx.orgId} AND dedupe_key LIKE 'ask:%'`,
+        [],
+      );
+    }),
+  ),
+);
+
+/** The leaver asks, oldest first. */
+const leaverAsks = (ctx: Ctx) =>
+  ctx.sql<{ widgetId: string; ending: string | null; expiresAt: number; askedAt: number }>`SELECT
+      widget_id AS "widgetId", ending, expires_at AS "expiresAt", asked_at AS "askedAt"
+    FROM kin_asks WHERE org_id = ${ctx.orgId} AND about_json LIKE '%Zoya%' ORDER BY serial`;
+/**
+ * Lets the last leaver ask run out. Its end is brought near first: the test clock would otherwise
+ * run a month of passes for each.
+ */
+const runOut = (ctx: Ctx) =>
+  Effect.gen(function* () {
+    const last = (yield* leaverAsks(ctx)).at(-1)!;
+    const now = yield* Clock.currentTimeMillis;
+    yield* ctx.sql`UPDATE kin_asks SET expires_at = ${now + 60 * 60 * 1000}
+      WHERE org_id = ${ctx.orgId} AND widget_id = ${last.widgetId}`;
+    yield* TestClock.adjust("2 hours");
+    yield* ctx.chats.sweepAsks(ctx.orgId, yield* Clock.currentTimeMillis);
+    assert.strictEqual((yield* leaverAsks(ctx)).at(-1)!.ending, "expired");
+  });
+/** The pulse, twice, an hour apart. */
+const pulse = (ctx: Ctx) =>
+  Effect.gen(function* () {
+    yield* KinPulse.tick(ctx.orgId, yield* Clock.currentTimeMillis);
+    yield* TestClock.adjust("1 hour");
+    yield* KinPulse.tick(ctx.orgId, yield* Clock.currentTimeMillis);
+  });
+const openCards = (ctx: Ctx) =>
+  cards(ctx).pipe(Effect.map((all) => all.filter((one) => !one.closed)));
+
 it.effect(
-  "a leaver's card: once per removal for the owner and each co-owner, none for someone who held nothing; a co-owner gives it all and the owner's copy closes; the receiver is told once and keeps it when they come back",
+  "leaver: an ask that runs out while the clients are still held comes back to the owners; not after a dismiss, a hand-over or a return",
+  () =>
+    run((ctx) =>
+      Effect.gen(function* () {
+        yield* ctx.people.removeAccess(ownerSession, { orgId: ctx.orgId, personId: zoyaId });
+        const [first] = yield* cards(ctx);
+        const [ask] = yield* leaverAsks(ctx);
+        // It runs to the ask record's 30-day ceiling, the most it may.
+        assert.strictEqual(ask!.expiresAt, ask!.askedAt + 30 * 24 * 60 * 60 * 1000);
+        const before = JSON.stringify(yield* holders(ctx));
+        yield* runOut(ctx);
+        yield* pulse(ctx);
+        assert.strictEqual(JSON.stringify(yield* holders(ctx)), before, "nothing was handed over");
+        // The same card again, once, for the owner level: silent, waiting on the owners.
+        const [again, ...more] = yield* openCards(ctx);
+        assert.deepStrictEqual(more, []);
+        assert.notStrictEqual(again!.widgetId, first!.widgetId);
+        assert.deepStrictEqual(
+          [again!.chatId, again!.question, again!.labels, again!.whileOpen],
+          [first!.chatId, first!.question, first!.labels, first!.whileOpen],
+        );
+        assert.deepStrictEqual(
+          yield* ctx.sql`SELECT m.silent FROM kin_widgets w JOIN kin_messages m
+            ON m.org_id = w.org_id AND m.message_id = w.message_id
+            WHERE w.org_id = ${ctx.orgId} AND w.widget_id = ${again!.widgetId}`,
+          [{ silent: 1 }],
+        );
+        assert.deepStrictEqual(
+          yield* ctx.sql`SELECT person_id AS "personId" FROM kin_waiting
+            WHERE org_id = ${ctx.orgId} AND widget_id = ${again!.widgetId} AND resolved_at IS NULL`,
+          [{ personId: ctx.owner.personId }],
+        );
+        // A teammate still can't answer it.
+        assert.strictEqual(
+          yield* refusal(tap(ctx, arjunId, again!, "Leave them as they are")),
+          "Kin record not found.",
+        );
+        // It runs out a second time: a third card, under a key of its own.
+        yield* runOut(ctx);
+        yield* pulse(ctx);
+        const [third, ...extra] = yield* openCards(ctx);
+        assert.deepStrictEqual(extra, []);
+        assert.notStrictEqual(third!.widgetId, again!.widgetId);
+
+        // Rhea dismisses it: that is an answer, not a run-out, so nothing comes back.
+        yield* ctx.chats.act(ctx.person(ctx.owner.personId), {
+          widgetId: third!.widgetId,
+          revision: 1,
+          actionId: "dismiss",
+          clientActionId: "dismiss-leaver",
+        });
+        yield* pulse(ctx);
+        assert.deepStrictEqual(yield* openCards(ctx), []);
+
+        // A week on (a dismissed ask holds its subject that long), back and removed again; this ask runs out once Zoya is back: nothing comes back.
+        yield* TestClock.adjust("8 days");
+        yield* bringBack(ctx, "Zoya", zoyaId);
+        yield* ctx.people.removeAccess(ownerSession, { orgId: ctx.orgId, personId: zoyaId });
+        yield* runOut(ctx);
+        yield* bringBack(ctx, "Zoya", zoyaId);
+        yield* pulse(ctx);
+        assert.deepStrictEqual(yield* openCards(ctx), []);
+
+        // Removed again; its ask runs out after the clients were handed on: nothing comes back.
+        yield* ctx.people.removeAccess(ownerSession, { orgId: ctx.orgId, personId: zoyaId });
+        yield* runOut(ctx);
+        yield* Deals.handOverLeaver({
+          orgId: ctx.orgId,
+          by: ctx.owner.personId,
+          from: zoyaId,
+          to: meeraId,
+        });
+        assert.deepStrictEqual(
+          yield* Deals.leaverHeld(ctx.orgId, zoyaId),
+          { deals: 0, prospects: 0, clients: 0, followUps: 0, promises: 0, watches: 0 },
+          "everything was handed on",
+        );
+        yield* pulse(ctx);
+        assert.deepStrictEqual(yield* openCards(ctx), []);
+      }),
+    ),
+);
+
+it.effect(
+  "a leaver's card: once per removal for the owner level, none for someone who held nothing; a co-owner gives it all from it; the receiver is told once and keeps it when they come back",
   () =>
     run((ctx) =>
       Effect.gen(function* () {
@@ -468,12 +645,13 @@ it.effect(
         // A retried removal asks nothing more.
         yield* ctx.people.removeAccess(ownerSession, { orgId: ctx.orgId, personId: zoyaId });
         const asked = yield* cards(ctx);
+        // One card, for the owner or any co-owner, in Rhea's chat with the Chief of staff.
         assert.deepStrictEqual(
-          asked.map((card) => card.chatId).toSorted(),
-          [yield* chatOf(ctx, ctx.owner.personId), yield* chatOf(ctx, meeraId)].toSorted(),
+          asked.map((card) => card.chatId),
+          [yield* chatOf(ctx, ctx.owner.personId)],
         );
         for (const card of asked) {
-          // Shown only while nobody has chosen, on every copy.
+          // Shown only while nobody has chosen.
           assert.strictEqual(
             card.whileOpen,
             "Until someone chooses, they stay in Zoya's name and can still be found.",
@@ -486,11 +664,10 @@ it.effect(
             "Leave them as they are",
           ]);
         }
-        const meeras = asked.find((card) => card.chatId !== ctx.ownerChat)!;
-        const rheas = asked.find((card) => card.chatId === ctx.ownerChat)!;
-        // Arjun can't answer it: it isn't in a chat of his.
+        const owners = asked[0]!;
+        // Arjun can't answer it: it is the owner level's.
         assert.isTrue(
-          (yield* tap(ctx, arjunId, rheas, "Give them to Arjun").pipe(Effect.result))._tag ===
+          (yield* tap(ctx, arjunId, owners, "Give them to Arjun").pipe(Effect.result))._tag ===
             "Failure",
         );
 
@@ -510,7 +687,7 @@ it.effect(
         const allMoved = HELD.replace("1 follow-up", "2 follow-ups");
         const refresh = (yield* KinRefreshHub).changes(ctx.orgId).pipe(Stream.runHead);
         const before = Option.getOrThrow(yield* refresh);
-        yield* tap(ctx, meeraId, meeras, "Give them to Arjun");
+        yield* tap(ctx, meeraId, owners, "Give them to Arjun");
         assert.strictEqual(Option.getOrThrow(yield* refresh).watches, before.watches + 1);
         assert.include(yield* ctx.records.get(ctx.orgId, proposal.key), {
           ownerId: arjunId,
@@ -541,21 +718,17 @@ it.effect(
             `Zoya left the team and looked after ${HELD}. Who takes them?`,
           );
         const after = "To move a record on, change who looks after it on its page.";
-        const settled = yield* cards(ctx);
-        assert.deepStrictEqual(settled.find((card) => card.widgetId === meeras.widgetId)?.outcome, {
+        const [settled] = yield* cards(ctx);
+        assert.isTrue(settled!.closed);
+        assert.deepStrictEqual(settled!.outcome, {
           title: "Given to Arjun",
           text: `Arjun now looks after ${allMoved} that Zoya looked after, and was told. ${after}`,
         });
-        const closed = settled.find((card) => card.widgetId === rheas.widgetId)!;
-        assert.isTrue(closed.closed);
-        assert.deepStrictEqual(closed.outcome, {
-          title: "Given to Arjun",
-          text: `Meera gave Arjun ${allMoved} that Zoya looked after. ${after}`,
-        });
-        // Answered once for all: Rhea's copy takes no tap.
+        // Answered once for all: Rhea's tap on it does nothing.
         assert.isTrue(
-          (yield* tap(ctx, ctx.owner.personId, rheas, "Leave them as they are").pipe(Effect.result))
-            ._tag === "Failure",
+          (yield* tap(ctx, ctx.owner.personId, owners, "Leave them as they are").pipe(
+            Effect.result,
+          ))._tag === "Failure",
         );
         assert.deepStrictEqual(
           yield* holders(ctx),
@@ -603,9 +776,7 @@ it.effect(
         yield* ctx.people.removeAccess(ownerSession, { orgId: ctx.orgId, personId: zoyaId });
         assert.deepStrictEqual(yield* shellRow, shellBefore);
         assert.isFalse(Shell.sectionOn(yield* Shell.get(ctx.orgId), "docs"));
-        const [rheas, meeras] = yield* cards(ctx).pipe(
-          Effect.map((all) => all.toSorted((a) => (a.chatId === ctx.ownerChat ? -1 : 1))),
-        );
+        const [owners] = yield* cards(ctx);
         // Arjun's Clients went off after the card was drawn: Rhea's tap is refused, nothing moves.
         yield* ctx.people.setPlaces(ownerSession, {
           orgId: ctx.orgId,
@@ -613,11 +784,11 @@ it.effect(
           clients: false,
         });
         assert.strictEqual(
-          yield* refusal(tap(ctx, ctx.owner.personId, rheas!, "Give them to Arjun")),
+          yield* refusal(tap(ctx, ctx.owner.personId, owners!, "Give them to Arjun")),
           "Arjun can't take them: Clients is off for Arjun. Give them to the owner, a co-owner or someone with Clients on.",
         );
-        // Meera is a member now, still let message the Chief of staff: her copy is no longer hers
-        // to answer.
+        // Meera is a member now, still let message the Chief of staff: the owner level's card is no
+        // longer hers to find.
         yield* ctx.sql`INSERT INTO kin_lead_access (org_id, agent_id, person_id, granted_by,
             granted_at, revoked_at)
           VALUES (${ctx.orgId}, ${chief}, ${meeraId}, ${ctx.owner.personId}, 0, NULL)`;
@@ -627,27 +798,21 @@ it.effect(
           access: "member",
         });
         assert.strictEqual(
-          yield* refusal(tap(ctx, meeraId, meeras!, "Give them to Meera")),
-          "Only the owner or a co-owner gives away what someone who left looked after.",
+          yield* refusal(tap(ctx, meeraId, owners!, "Give them to Meera")),
+          "Kin record not found.",
         );
         assert.deepStrictEqual(
           yield* holders(ctx),
           ctx.keys.map(() => zoyaId),
         );
 
-        yield* tap(ctx, ctx.owner.personId, rheas!, "Leave them as they are");
+        yield* tap(ctx, ctx.owner.personId, owners!, "Leave them as they are");
         assert.deepStrictEqual(yield* watch(ctx, "open-watch"), openBefore);
         const text = `${HELD} stay in Zoya's name. If Zoya comes back with a new link, they are Zoya's again.`;
-        const settled = yield* cards(ctx);
+        const [settled] = yield* cards(ctx);
         assert.deepStrictEqual(
-          [rheas!, meeras!].map((one) => {
-            const card = settled.find((each) => each.widgetId === one.widgetId)!;
-            return [card.closed, card.outcome];
-          }),
-          [
-            [true, { title: "Left as they are", text }],
-            [true, { title: "Left as they are", text: `Rhea left them as they are. ${text}` }],
-          ],
+          [settled!.closed, settled!.outcome],
+          [true, { title: "Left as they are", text }],
         );
         assert.deepStrictEqual(
           yield* holders(ctx),
@@ -677,18 +842,18 @@ it.effect(
           );
         }
 
-        // Removed again, a new card; back before anyone answers, it closes and says why.
+        // Removed again, a new card; back before anyone answers, it is no longer needed.
         yield* TestClock.adjust("1 hour");
         yield* ctx.people.removeAccess(ownerSession, { orgId: ctx.orgId, personId: zoyaId });
-        const again = (yield* cards(ctx)).slice(2);
+        const again = (yield* cards(ctx)).slice(1);
         assert.deepStrictEqual(
           again.map((card) => [card.chatId, card.closed]),
           [[ctx.ownerChat, false]],
         );
         yield* bringBack(ctx, "Zoya", zoyaId);
-        assert.deepStrictEqual((yield* cards(ctx)).slice(2)[0]?.outcome, {
-          title: "Back on the team",
-          text: "Zoya came back, so what Zoya looked after is Zoya's again.",
+        assert.deepStrictEqual((yield* cards(ctx)).slice(1)[0]?.outcome, {
+          title: "No longer needed",
+          text: "No longer needed: Zoya is back on the team.",
         });
       }),
     ),
