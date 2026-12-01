@@ -4,13 +4,17 @@ import {
   type EnvironmentMachineKind,
   type ServerConfig,
   type ServerProvider,
+  type ServerProviderModel,
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 export type ThreadListProvider = Pick<
   ServerProvider,
   "instanceId" | "driver" | "enabled" | "displayName" | "accentColor" | "iconUrl"
->;
+> & {
+  /** Only what a row needs to name a thread's model. */
+  readonly models: ReadonlyArray<Pick<ServerProviderModel, "slug" | "name" | "shortName">>;
+};
 
 const capabilityKeys = ["threadAutoSettleOptOut"] as const;
 
@@ -18,13 +22,14 @@ function selectEnvironment(config: ServerConfig, isConnected: boolean) {
   return {
     isConnected,
     providers: config.providers.map(
-      ({ instanceId, driver, enabled, displayName, accentColor, iconUrl }) => ({
+      ({ instanceId, driver, enabled, displayName, accentColor, iconUrl, models }) => ({
         instanceId,
         driver,
         enabled,
         displayName,
         accentColor,
         iconUrl,
+        models,
       }),
     ),
     machineKind: resolveEnvironmentMachineKind(config),
@@ -34,6 +39,21 @@ function selectEnvironment(config: ServerConfig, isConnected: boolean) {
 }
 
 type ListEnvironment = ReturnType<typeof selectEnvironment>;
+
+function sameModels(left: ThreadListProvider["models"], right: ThreadListProvider["models"]) {
+  return (
+    left === right ||
+    (left.length === right.length &&
+      left.every((model, index) => {
+        const other = right[index]!;
+        return (
+          model.slug === other.slug &&
+          model.name === other.name &&
+          model.shortName === other.shortName
+        );
+      }))
+  );
+}
 
 function sameProviders(
   left: ReadonlyArray<ThreadListProvider>,
@@ -49,7 +69,8 @@ function sameProviders(
         provider.enabled === other.enabled &&
         provider.displayName === other.displayName &&
         provider.accentColor === other.accentColor &&
-        provider.iconUrl === other.iconUrl
+        provider.iconUrl === other.iconUrl &&
+        sameModels(provider.models, other.models)
       );
     })
   );
