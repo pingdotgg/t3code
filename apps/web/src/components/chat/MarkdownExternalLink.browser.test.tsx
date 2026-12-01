@@ -88,11 +88,11 @@ it("keeps slash-heavy long links bounded in the DOM while still wrapping in narr
 });
 
 it("wraps long slash-separated links after / instead of dropping the whole link onto the next line", async () => {
-  const url = "https://linear.app/stashgg/issue/STORE-6060";
+  const url = "https://linear.app/acme/issue/APP-4200";
   await using screen = await render(
     <div className="chat-markdown w-[560px] text-sm">
       <p>
-        {"B is never posted: this is phase 3's job, STORE-6060 ("}
+        {"Duplicate findings keep the earlier fingerprint, APP-4200 ("}
         <a href={url}>
           <MarkdownExternalLinkContent host="linear.app" plainText={url}>
             {url}
@@ -146,11 +146,11 @@ function textNodeRange(root: Node, target: string): Range {
 }
 
 it("keeps protocol slashes attached to the host and skips trailing or short-label slashes", async () => {
-  const url = "https://linear.app/stashgg/issue/STORE-6060";
+  const url = "https://linear.app/acme/issue/APP-4200";
   await using screen = await render(
     <div className="chat-markdown text-sm">
       <p data-testid="protocol">
-        {"B is never posted: this is phase 3's job, STORE-6060 ("}
+        {"Duplicate findings keep the earlier fingerprint, APP-4200 ("}
         <a href={url}>
           <MarkdownExternalLinkContent host="linear.app" plainText={url}>
             {url}
@@ -217,7 +217,7 @@ it("keeps protocol slashes attached to the host and skips trailing or short-labe
   const protocolAnchor = protocolParagraph.querySelector("a")!;
   const prefixRect = textNodeRange(
     protocolParagraph,
-    "B is never posted: this is phase 3's job, STORE-6060 (",
+    "Duplicate findings keep the earlier fingerprint, APP-4200 (",
   ).getBoundingClientRect();
   const schemeRect = textNodeRange(protocolAnchor, "https://").getBoundingClientRect();
   const hostRect = textNodeRange(protocolAnchor, "linear.app/").getBoundingClientRect();
@@ -226,7 +226,7 @@ it("keeps protocol slashes attached to the host and skips trailing or short-labe
 
   const wrappedPrefixRect = textNodeRange(
     protocolParagraph,
-    "B is never posted: this is phase 3's job, STORE-6060 (",
+    "Duplicate findings keep the earlier fingerprint, APP-4200 (",
   ).getBoundingClientRect();
   const wrappedSchemeRect = textNodeRange(protocolAnchor, "https://").getBoundingClientRect();
   const wrappedHostRect = textNodeRange(protocolAnchor, "linear.app/").getBoundingClientRect();
@@ -257,7 +257,7 @@ it("keeps protocol slashes attached to the host and skips trailing or short-labe
   );
   expect(embeddedWbrs.map((node) => node.previousSibling?.textContent)).toEqual([
     "https://linear.app/",
-    "stashgg/",
+    "acme/",
     "issue/",
   ]);
 });
