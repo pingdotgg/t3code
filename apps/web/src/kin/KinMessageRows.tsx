@@ -363,6 +363,7 @@ export function KinMessageRow(props: {
         <div className="min-w-0 w-full max-w-[85%]">
           <KinAskInPlaceCard
             askId={inPlace.askId}
+            ended={message.askRef?.ended?.ending ?? null}
             environmentId={props.environmentId}
             orgId={props.orgId}
             viewerPersonId={props.viewerPersonId}
@@ -411,13 +412,16 @@ export function KinMessageRow(props: {
 /** A private ask drawn where its group line is, read once from the host for the asked person. */
 function KinAskInPlaceCard(props: {
   readonly askId: string;
+  /** How the line says the ask ended; a change reads the card again, so it drops its buttons. */
+  readonly ended: string | null;
   readonly environmentId: EnvironmentId;
   readonly orgId: string;
   readonly viewerPersonId: KinPersonId | null;
 }) {
   const read = kinClient.askCard({
     environmentId: props.environmentId,
-    input: { askId: props.askId },
+    input:
+      props.ended === null ? { askId: props.askId } : { askId: props.askId, ended: props.ended },
   });
   const card = Option.getOrNull(AsyncResult.value(useAtomValue(read)));
   if (card?.kind !== "card") return null;

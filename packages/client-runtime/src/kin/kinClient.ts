@@ -1302,8 +1302,12 @@ export function makeKinClient<R, ER>(
      */
     askCard: createKinQueryAtomFamily(runtime, {
       label: "kin:ask-card",
-      execute: Effect.fn("KinClient.askCard")(function* (input: { readonly askId: KinAskId }) {
-        return yield* readKinAskInPlace(readAsk(input));
+      // `ended` is the line's status: once it changes, the card is read again, no new stream.
+      execute: Effect.fn("KinClient.askCard")(function* (input: {
+        readonly askId: KinAskId;
+        readonly ended?: string;
+      }) {
+        return yield* readKinAskInPlace(readAsk({ askId: input.askId }));
       }),
     }),
     widgetAction: createKinRpcCommand(runtime, {

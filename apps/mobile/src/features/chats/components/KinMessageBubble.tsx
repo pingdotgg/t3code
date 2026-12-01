@@ -552,6 +552,7 @@ function KinMessageBubbleRow(props: {
       {asking && askId !== undefined ? (
         <KinAskSheet
           askId={askId}
+          ended={message.askRef?.ended?.ending ?? null}
           environmentId={props.environmentId}
           viewerPersonId={props.viewerPersonId}
           onOpenLink={props.onLinkPress}

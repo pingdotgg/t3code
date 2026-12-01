@@ -914,6 +914,7 @@ export const KinChoiceCard = memo(function KinChoiceCard(props: {
           onChange={tick}
         />
       )}
+      {answered !== null && pending === null ? notice : null}
       {answered !== null ? (
         answered.text === null ? null : (
           <View className="gap-1">
@@ -938,9 +939,12 @@ export const KinChoiceCard = memo(function KinChoiceCard(props: {
           </View>
         )
       ) : phase === "expired" ? (
-        <Text textRole="footnote" className="text-foreground-muted">
-          {kinChoiceClosedLine(choice, props.viewerPersonId, new Date(nowMs))}
-        </Text>
+        <>
+          {notice}
+          <Text textRole="footnote" className="text-foreground-muted">
+            {kinChoiceClosedLine(choice, props.viewerPersonId, new Date(nowMs))}
+          </Text>
+        </>
       ) : !canAct ? (
         <Text textRole="footnote" className="text-foreground-muted">
           {KIN_DEVICE_COPY.cantAct("phone", "answer")}

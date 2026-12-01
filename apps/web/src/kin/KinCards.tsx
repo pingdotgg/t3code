@@ -999,6 +999,7 @@ function KinChoiceCard(props: {
           onChange={tick}
         />
       )}
+      {answered !== null && pending === null ? <CardNotice notice={status?.notice} /> : null}
       {answered !== null ? (
         answered.text === null ? null : (
           <div className="flex flex-wrap items-center gap-2">
@@ -1013,9 +1014,12 @@ function KinChoiceCard(props: {
           </div>
         )
       ) : phase === "expired" ? (
-        <p className="text-xs text-muted-foreground">
-          {kinChoiceClosedLine(choice, props.viewerPersonId, new Date(nowMs))}
-        </p>
+        <>
+          <CardNotice notice={status?.notice} />
+          <p className="text-xs text-muted-foreground">
+            {kinChoiceClosedLine(choice, props.viewerPersonId, new Date(nowMs))}
+          </p>
+        </>
       ) : !canAct ? (
         <p className="text-xs text-muted-foreground">{CANT_ACT_TEXT}</p>
       ) : shownEdit !== null ? null : held !== null ? (
