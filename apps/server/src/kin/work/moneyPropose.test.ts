@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { DAY_MS } from "../durations.ts";
+import { KinEventQueue } from "../lead/KinEventQueue.ts";
 import { markOutside } from "../lead/OutsideContent.ts";
 import {
   askTurn,
@@ -340,4 +341,90 @@ it.effect("a payment correction card states the old and new figures in every cli
     yield* chat.act(meera, tapOf(widget, "correct"));
     assert.deepStrictEqual((yield* records.get(orgId, invoice.key))!.paid, 300_00);
   }).pipe(Effect.provide(layer)),
+);
+
+/** A bank credit from Juniper Cold Chain citing INV/26-27/031, as Kin's statement read it. */
+const juniperCredit = Effect.fn("test.juniperCredit")(function* (
+  records: Effect.Success<ReturnType<typeof seed>>["records"],
+  owner: { readonly _tag: "person"; readonly personId: typeof rhea.personId },
+  minor: number,
+) {
+  const bankList = yield* ensureBankList(orgId, started);
+  const { row } = yield* records.create(
+    orgId,
+    { actor: { _tag: "system" }, via: "owner" },
+    {
+      list: bankList.id,
+      title: "CR JUNIPER COLD CHAIN INV/26-27/031",
+      owner,
+      amount: { minor, currency: "INR" },
+      dateAt: started - DAY_MS,
+      fields: { direction: "credit", reference: "INVENTED-00031", account: "Invented Bank 0001" },
+      originKey: "credit",
+    },
+  );
+  return row;
+});
+
+it.effect(
+  "an open bank payment card with no invoice binding closes as stale, records nothing, and a fresh card records once",
+  () =>
+    Effect.gen(function* () {
+      const { direct, chat, records, sql, owner, invoice } = yield* juniperInvoice(400_00);
+      const credit = yield* juniperCredit(records, owner, 400_00);
+      const lead = yield* askTurn("bank-check", direct.chatId);
+      const old = yield* proposeMoney(lead, { kind: "record_payment", target: credit.key });
+      const { widget } = yield* chat.readAsk([meera], old.askId);
+      // As drawn before the binding existed: the same card, without its sealed invoice.
+      yield* sql`UPDATE kin_card_plans SET plan_json = json_remove(plan_json, '$.invoiceAt')
+        WHERE org_id = ${orgId} AND widget_id = ${widget.widgetId}`;
+      yield* chat.act(meera, tapOf(widget, "old-card")).pipe(Effect.exit);
+      assert.strictEqual((yield* records.get(orgId, invoice.key))!.paid, 0);
+      yield* (yield* KinEventQueue).finish({ orgId, wakeupId: lead.wakeupId, status: "completed" });
+      const fresh = yield* proposeMoney(yield* askTurn("bank-check again", direct.chatId), {
+        kind: "record_payment",
+        target: credit.key,
+      });
+      assert.notStrictEqual(fresh.askId, old.askId);
+      const card = (yield* chat.readAsk([meera], fresh.askId)).widget;
+      yield* chat.act(meera, tapOf(card, "fresh-card"));
+      yield* chat.act(rhea, tapOf(card, "fresh-again")).pipe(Effect.exit);
+      assert.strictEqual((yield* records.get(orgId, invoice.key))!.paid, 400_00);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "a split payment card refuses the whole write when one invoice's number changed since it was drawn",
+  () =>
+    Effect.gen(function* () {
+      const { direct, chat, records, sql, writer, owner, client, invoice } =
+        yield* juniperInvoice(400_00);
+      const { row: second } = yield* records.create(orgId, writer, {
+        list: "invoices",
+        title: "Reefer hire",
+        owner,
+        partyId: client.recordId,
+        amount: { minor: 200_00, currency: "INR" },
+        originKey: "second-invoice",
+      });
+      yield* sql`UPDATE kin_records SET state = 'waiting', date_at = ${started - 9 * DAY_MS},
+        fields_json = json_set(fields_json, '$.number', 'REEFER-32')
+        WHERE org_id = ${orgId} AND record_id = ${second.recordId}`;
+      const credit = yield* juniperCredit(records, owner, 600_00);
+      const lead = yield* askTurn("bank-check", direct.chatId);
+      const opened = yield* proposeMoney(lead, {
+        kind: "record_payment",
+        target: `${credit.key} ${invoice.key} ${second.key}`,
+      });
+      const { widget } = yield* chat.readAsk([meera], opened.askId);
+      yield* records.update(orgId, writer, second.key, { fields: { number: "FREEZER-32" } });
+      yield* chat.act(meera, tapOf(widget, "split")).pipe(Effect.exit);
+      assert.deepStrictEqual(
+        [
+          (yield* records.get(orgId, invoice.key))!.paid,
+          (yield* records.get(orgId, second.key))!.paid,
+        ],
+        [0, 0],
+      );
+    }).pipe(Effect.provide(layer)),
 );

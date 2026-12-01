@@ -158,20 +158,53 @@ const drawSameChoice = Effect.fn("KinCreditPayment.drawSameChoice")(function* (
   return { ...payment, draw } satisfies PaymentPlan;
 });
 
-/** An invoice's revision and client as Kin's records hold them now: sealed at the draw. */
-export const invoiceAt = Effect.fn("KinCreditPayment.invoiceAt")(function* (
+type InvoiceSeal = NonNullable<PaymentTerms["invoiceAt"]>;
+/** An invoice's revision, client and printed number as Kin's records hold them now. */
+const invoiceAt = Effect.fn("KinCreditPayment.invoiceAt")(function* (
   orgId: KinOrgId,
   recordId: string,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const [row] = yield* sql<{ rev: number; clientId: string | null }>`SELECT rev,
-      party_id AS "clientId" FROM kin_records WHERE org_id = ${orgId} AND record_id = ${recordId}`;
-  return row === undefined ? { rev: -1, clientId: null } : { rev: row.rev, clientId: row.clientId };
+  const [row] = yield* sql<{ rev: number; clientId: string | null; fieldsJson: string }>`SELECT
+      rev, party_id AS "clientId", fields_json AS "fieldsJson" FROM kin_records
+    WHERE org_id = ${orgId} AND record_id = ${recordId}`;
+  if (row === undefined) return { rev: -1, clientId: null, number: null } satisfies InvoiceSeal;
+  const number = parseFields(row.fieldsJson).number;
+  return {
+    rev: row.rev,
+    clientId: row.clientId,
+    number: typeof number === "string" ? number : null,
+  } satisfies InvoiceSeal;
 });
-export const sameInvoice = (
-  now: { readonly rev: number; readonly clientId: string | null },
-  drawn: { readonly rev: number; readonly clientId: string | null },
-) => now.rev === drawn.rev && now.clientId === drawn.clientId;
+const sameInvoice = (now: InvoiceSeal, drawn: InvoiceSeal) =>
+  now.rev === drawn.rev &&
+  now.clientId === drawn.clientId &&
+  (drawn.number === undefined || now.number === drawn.number);
+
+/**
+ * An ordinary payment card that can't prove which invoices, and whose, it showed: drawn before
+ * each was sealed. It records nothing; its fact is told again, so a fresh card is offered.
+ */
+export const paymentUnbound = (plan: PaymentTerms) =>
+  plan.invoiceRev === undefined &&
+  (plan.invoiceAt === undefined || (plan.splits ?? []).some((part) => part.at === undefined));
+
+/** Whether every invoice the card shows is as drawn: revision, client and number, each one. */
+export const invoicesHold = Effect.fn("KinCreditPayment.invoicesHold")(function* (
+  orgId: KinOrgId,
+  plan: PaymentTerms,
+) {
+  if (paymentUnbound(plan)) return false;
+  const sealed = [
+    ...(plan.invoiceAt === undefined ? [] : [{ recordId: plan.recordId, at: plan.invoiceAt }]),
+    ...(plan.splits ?? []).flatMap((part) =>
+      part.at === undefined ? [] : [{ recordId: part.recordId, at: part.at }],
+    ),
+  ];
+  for (const one of sealed)
+    if (!sameInvoice(yield* invoiceAt(orgId, one.recordId), one.at)) return false;
+  return true;
+});
 
 export const drawPayment = Effect.fn("KinCreditPayment.draw")(function* (
   orgId: KinOrgId,
@@ -267,6 +300,7 @@ export const drawPayment = Effect.fn("KinCreditPayment.draw")(function* (
         seen: invoice.seen,
         amountMinor,
         owedAfterMinor: balance - amountMinor,
+        at: yield* invoiceAt(orgId, invoice.recordId),
       });
       rest -= amountMinor;
     }
@@ -398,8 +432,7 @@ export const recordPayment = Effect.fn("KinCreditPayment.record")(
       selected?.invoice.rev !== plan.invoiceRev ||
       !clientMatches ||
       pair.invoice.seen !== plan.seen ||
-      (plan.invoiceAt !== undefined &&
-        !sameInvoice(yield* invoiceAt(orgId, plan.recordId), plan.invoiceAt)) ||
+      !(yield* invoicesHold(orgId, plan)) ||
       ratePair?.rate !== plan.rate ||
       ratePair?.received.minor !== plan.received?.minor ||
       ratePair?.received.currency !== plan.received?.currency ||

@@ -123,6 +123,12 @@ const ListPlan = Schema.Struct({
  * pair when drawn: the credit at its revision, the invoice at what it owed then (`seen`), and what
  * the card said from the records: the invoice's printed number, its client and what stays owed.
  */
+/** An invoice as a payment card showed it: its revision, its client and its printed number. */
+const InvoiceSeal = Schema.Struct({
+  rev: Schema.Number,
+  clientId: Schema.NullOr(Schema.String),
+  number: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
 const PaymentTerms = Schema.Struct({
   kind: Schema.Literal("record_payment"),
   recordId: Schema.String,
@@ -143,6 +149,8 @@ const PaymentTerms = Schema.Struct({
         rev: Schema.optionalKey(Schema.Number),
         amountMinor: Schema.Number,
         owedAfterMinor: Schema.Number,
+        /** This invoice as drawn, as `invoiceAt` is for the ranked one. */
+        at: Schema.optionalKey(InvoiceSeal),
       }),
     ),
   ),
@@ -161,10 +169,8 @@ const PaymentTerms = Schema.Struct({
   /** What the invoice still owes once this is recorded: zero settles it. */
   owedAfterMinor: Schema.Number,
   invoiceRev: Schema.optionalKey(Schema.Number),
-  /** The ranked invoice as drawn: its revision and its client, both read again at the tap. */
-  invoiceAt: Schema.optionalKey(
-    Schema.Struct({ rev: Schema.Number, clientId: Schema.NullOr(Schema.String) }),
-  ),
+  /** The ranked invoice as drawn: its revision, client and number, all read again at the tap. */
+  invoiceAt: Schema.optionalKey(InvoiceSeal),
 });
 export type PaymentTerms = typeof PaymentTerms.Type;
 const PaymentPlan = Schema.Struct({ ...PaymentTerms.fields, draw: CardDraw });

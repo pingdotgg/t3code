@@ -62,13 +62,13 @@ import {
   applyLine,
   drawApply,
   drawPayment,
-  invoiceAt,
+  invoicesHold,
   PAYMENT_TAP_REFUSAL,
   paymentChanged,
   paymentLabel,
   paymentLine,
+  paymentUnbound,
   recordPayment,
-  sameInvoice,
 } from "../work/statements/creditPayment.ts";
 import {
   billNotRecorded,
@@ -603,13 +603,14 @@ const recordPaymentEntry = define({
       `${plan.bankKey} or ${plan.key} changed since this was offered`,
       `payment_seen:${plan.bankKey}`,
     );
-    // The invoice it pays, and whose it is, as drawn: another client's invoice is not this card's.
-    if (
-      plan.invoiceAt !== undefined &&
-      !sameInvoice(yield* invoiceAt(ctx.tap.orgId, plan.recordId), plan.invoiceAt)
-    ) {
+    // Every invoice it shows, and whose, as drawn; a card that can't say is drawn afresh.
+    if (!(yield* invoicesHold(ctx.tap.orgId, plan))) {
       yield* retell(ctx.tap.orgId, `payment_seen:${plan.bankKey}`);
-      return yield* stale(`${plan.bankKey} or ${plan.key} changed since this was offered`);
+      return yield* stale(
+        paymentUnbound(plan)
+          ? `this card for ${plan.bankKey} was made before Kin sealed which invoices it pays; ask for a fresh one`
+          : `${plan.bankKey} or an invoice on this card changed since this was offered`,
+      );
     }
   }),
   run: Effect.fn("KinActionCatalogue.runPayment")(function* (plan: PaymentPlan, ctx: TapCtx) {
