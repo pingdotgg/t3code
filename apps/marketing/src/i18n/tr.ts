@@ -76,7 +76,7 @@ export const tr: Messages = {
       },
     ],
     stars: "{stars} yıldız",
-    forkOnGithub: "GitHub'da fork'la",
+    forkOnGithub: "GitHub'da fork'layın",
     browseSource: "Kaynak koda göz atın",
     ctaTitle: "Ajanlarınız bir terminalden daha iyisini hak ediyor.",
     ctaSub:

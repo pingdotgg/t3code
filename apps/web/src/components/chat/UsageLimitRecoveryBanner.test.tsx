@@ -6,6 +6,14 @@ import { usageLimitRecoveryBannerItem } from "./UsageLimitRecoveryBanner";
 
 const stoppedAt = new Date(2026, 9, 20, 12, 0);
 
+function localTime(date: Date, hour12: boolean): string {
+  return new Intl.DateTimeFormat(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12,
+  }).format(date);
+}
+
 function bannerItem(resetAt: Date, timestampFormat: TimestampFormat = "24-hour") {
   return usageLimitRecoveryBannerItem({
     runId: RunId.make("run-1"),
@@ -23,16 +31,20 @@ function bannerItem(resetAt: Date, timestampFormat: TimestampFormat = "24-hour")
 
 describe("usageLimitRecoveryBannerItem", () => {
   it.each([
-    ["12-hour", "Resets 5:30 PM"],
-    ["24-hour", "Resets 17:30"],
-  ] as const)("formats a same-day reset with the %s setting", (timestampFormat, expected) => {
+    ["12-hour", true],
+    ["24-hour", false],
+  ] as const)("formats a same-day reset with the %s setting", (timestampFormat, hour12) => {
     using _now = vi.spyOn(Date, "now").mockReturnValue(stoppedAt.getTime());
-    expect(bannerItem(new Date(2026, 9, 20, 17, 30), timestampFormat).description).toBe(expected);
+    const resetAt = new Date(2026, 9, 20, 17, 30);
+    expect(bannerItem(resetAt, timestampFormat).description).toBe(
+      `Resets ${localTime(resetAt, hour12)}`,
+    );
   });
 
   it("names the day when the reset is tomorrow", () => {
     using _now = vi.spyOn(Date, "now").mockReturnValue(stoppedAt.getTime());
-    expect(bannerItem(new Date(2026, 9, 21, 17, 30)).description).toBe("Resets tomorrow at 17:30");
+    const resetAt = new Date(2026, 9, 21, 17, 30);
+    expect(bannerItem(resetAt).description).toBe(`Resets tomorrow at ${localTime(resetAt, false)}`);
   });
 
   it("uses past-tense copy after the reset time has passed", () => {
@@ -41,11 +53,11 @@ describe("usageLimitRecoveryBannerItem", () => {
       using _before = vi
         .spyOn(Date, "now")
         .mockReturnValue(new Date(2026, 9, 20, 14, 57).getTime());
-      expect(bannerItem(resetAt).description).toBe("Resets 15:00");
+      expect(bannerItem(resetAt).description).toBe(`Resets ${localTime(resetAt, false)}`);
     }
     {
       using _after = vi.spyOn(Date, "now").mockReturnValue(new Date(2026, 9, 20, 15, 14).getTime());
-      expect(bannerItem(resetAt).description).toBe("Reset 15:00");
+      expect(bannerItem(resetAt).description).toBe(`Reset ${localTime(resetAt, false)}`);
     }
   });
 
@@ -74,13 +86,13 @@ describe("usageLimitRecoveryBannerItem", () => {
       using _between = vi
         .spyOn(Date, "now")
         .mockReturnValue(new Date(2026, 9, 20, 15, 14).getTime());
-      expect(makeScheduled().description).toBe("Resumes 16:00");
+      expect(makeScheduled().description).toBe(`Resumes ${localTime(snoozedUntil, false)}`);
     }
     {
       using _afterSnooze = vi
         .spyOn(Date, "now")
         .mockReturnValue(new Date(2026, 9, 20, 16, 5).getTime());
-      expect(makeScheduled().description).toBe("Reset 15:00");
+      expect(makeScheduled().description).toBe(`Reset ${localTime(resetAt, false)}`);
     }
   });
 });
