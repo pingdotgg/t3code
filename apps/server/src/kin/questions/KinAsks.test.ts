@@ -1828,3 +1828,71 @@ it.effect(
       ]);
     }).pipe(Effect.provide(layer)),
 );
+
+it.effect(
+  "a Done on a card Kin asked tells only the agent holding the task that its record changed, nothing of the card",
+  () =>
+    Effect.gen(function* () {
+      const { asks, chat, records, sql } = yield* seed();
+      const { row } = yield* records.create(orgId, writer, {
+        title: "Chase the Meridian Reefers deposit",
+        originKey: "meridian-deposit",
+        owner: { _tag: "agent", agentId },
+      });
+      const before = yield* sql<{ n: number }>`SELECT COUNT(*) AS n FROM kin_events
+        WHERE org_id = ${orgId}`;
+      const asked = yield* asks.open({
+        source: "host",
+        orgId,
+        agentId,
+        to: rhea.personId,
+        about: [row.key],
+        clientId: "kin-done",
+        render: () => ({
+          question: "Is the private Meridian Reefers deposit chase done?",
+          options: [{ label: "Done" }, { label: "Not yet" }],
+          plans: [
+            {
+              plan: {
+                kind: "done" as const,
+                draw,
+                recordId: row.recordId,
+                key: row.key,
+                title: row.title,
+                rev: row.rev,
+              },
+              label: "Done",
+              line: `Mark ${row.key} done`,
+            },
+          ],
+        }),
+      });
+      yield* chat.act(rhea, tap((yield* asks.read(asked.askId, [rhea])).widget));
+      const woken = yield* sql<{ tag: string; agent: string; json: string }>`SELECT tag,
+          agent_id AS agent, json FROM kin_events WHERE org_id = ${orgId}
+        ORDER BY rowid LIMIT -1 OFFSET ${before[0]!.n}`;
+      // The one wake is the task's holder hearing its record changed: which record, by whom.
+      assert.deepStrictEqual(
+        woken.map(({ tag, agent }) => ({ tag, agent })),
+        [{ tag: "record.changed", agent: agentId }],
+      );
+      const event = JSON.parse(woken[0]!.json) as Record<string, unknown>;
+      assert.sameMembers(Object.keys(event), [
+        "_tag",
+        "orgId",
+        "eventId",
+        "agentId",
+        "receivedAt",
+        "dedupeKey",
+        "provenance",
+        "recordId",
+        "key",
+        "seq",
+        "reason",
+      ]);
+      assert.include(event, { recordId: row.recordId, key: row.key, reason: "withdrawn" });
+      assert.deepInclude(event.provenance as object, { _tag: "human", personId: rhea.personId });
+      for (const card of ["Meridian Reefers deposit chase", "Done", asked.askId])
+        assert.notInclude(woken[0]!.json, card);
+    }).pipe(Effect.provide(layer)),
+);

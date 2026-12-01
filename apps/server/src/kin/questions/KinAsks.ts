@@ -352,7 +352,9 @@ const make = Effect.gen(function* () {
     ending: Ending | "due",
     now: number,
   ) {
-    // No agent asked Kin's own card, so none is told of it.
+    // No agent asked Kin's own card, so none is told of it. The one named exception is not the
+    // ask's: an action its tap runs may change a record an agent holds, and that agent hears its
+    // record changed (which record, by whom), as when a person changes it in Tasks; never the card.
     if (row.source === "kin") return;
     if (Option.isNone(queue)) return yield* unavailable;
     const { enqueue } = queue.value;
