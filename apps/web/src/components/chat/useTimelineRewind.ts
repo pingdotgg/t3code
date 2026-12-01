@@ -191,7 +191,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     readonly runId: RunId;
   }) => {
     if (!activeThread || activeEnvironmentUnavailable) return;
-    const location = router.latestLocation;
+    const sourcePathname = router.latestLocation.pathname;
     const targetThreadId = newThreadId();
     const targetThreadRef = scopeThreadRef(environmentId, targetThreadId);
     const result = await forkThreadFromRun({
@@ -225,10 +225,8 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       );
       return;
     }
-    // The fork can outlast the user's stay on this thread; a late fork must not pull them away.
-    if (currentRouteThreadKeyRef.current !== routeThreadKey || router.latestLocation !== location) {
-      return;
-    }
+    // latestLocation includes a pending navigation, so a late fork never overrides a chat being opened.
+    if (router.latestLocation.pathname !== sourcePathname) return;
     await navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(targetThreadRef),
