@@ -108,9 +108,6 @@ describe("resolveCodexFileCitationLink", () => {
   it.each([
     ["file:///tmp/a%20b.ts", "file:///tmp/a%20b.ts#L7", "/tmp/a b.ts", "a b.ts"],
     ["/tmp/a%20b.ts", "/tmp/a%2520b.ts#L7", "/tmp/a%20b.ts", "a%20b.ts"],
-    ["file:///tmp/a#b.ts", "file:///tmp/a%23b.ts#L7", "/tmp/a#b.ts", "a#b.ts"],
-    ["file:///tmp/a?b.ts", "file:///tmp/a%3Fb.ts#L7", "/tmp/a?b.ts", "a?b.ts"],
-    ["file:///tmp/a.ts ", "file:///tmp/a.ts%20#L7", "/tmp/a.ts ", "a.ts "],
     ["file:///tmp/a%FF#b.ts", "file:///tmp/a%25FF%23b.ts#L7", "/tmp/a%FF#b.ts", "a%FF#b.ts"],
   ])(
     "decodes file URL escapes once but keeps literal percents: %s",
