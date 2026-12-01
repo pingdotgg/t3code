@@ -1021,7 +1021,8 @@ const make = Effect.gen(function* () {
 
   /**
    * An ask's card closed from outside the ask (its record closed, or a newer card replaced it):
-   * the ask ends with it, quietly, as the host's own close does. No agent is told.
+   * the ask ends with it. Kin's own card tells no agent; an agent's own ask tells its agent, as
+   * any other ending of that ask does.
    */
   const endWithCard = Effect.fn("KinAsks.endWithCard")(function* (input: {
     readonly orgId: KinOrgId;
@@ -1037,7 +1038,7 @@ const make = Effect.gen(function* () {
       yield* Clock.currentTimeMillis,
       input.outcome ?? { title: "Replaced", text: "Replaced by a newer question." },
       {
-        retiring: true,
+        ...(row.source === "kin" || row.source === "kin-told" ? { retiring: true as const } : {}),
         ...(input.replacedBy === undefined ? {} : { replacedBy: input.replacedBy }),
       },
     );
