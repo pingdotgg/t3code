@@ -131,6 +131,10 @@ const DEFAULT_MAX_RETAINED_INACTIVE_SESSIONS = 128;
 const MAX_PENDING_TERMINAL_METADATA_CHANGES = 256;
 const DEFAULT_OPEN_COLS = 120;
 const DEFAULT_OPEN_ROWS = 30;
+// Line editors (zsh, fish, nu, bash 5.1+) enable bracketed paste when they start reading a command.
+export const BRACKETED_PASTE_ON = "\x1b[?2004h";
+// Longer than one subprocess poll plus its ps timeout, so a startup prompt is seen as busy first.
+export const SHELL_QUIET_FALLBACK = "3 seconds";
 // The tmux/screen/Zellij keys name the multiplexer pane that launched the server,
 // so inheriting them points multiplexer-aware tools at that unrelated pane.
 const TERMINAL_ENV_BLOCKLIST = new Set([
@@ -344,6 +348,8 @@ interface TerminalSessionState {
   runtimeEnv: Record<string, string> | null;
   stopOnSettle: boolean;
   startupError: string | null;
+  lineEditorStarted: boolean;
+  lineEditorScanCarry: string;
 }
 
 interface TerminalGrid {
@@ -849,6 +855,12 @@ function processTableSnapshotFromProcesses(
 }
 
 // A root with one of these names is still an interactive shell, e.g. after `.bashrc` runs `exec zsh`.
+// PowerShell and cmd have no line-editor signal.
+function shellSignalsLineEditor(shell: string): boolean {
+  const name = (shell.split(/[/\\]/).at(-1) ?? shell).toLowerCase().replace(/\.exe$/, "");
+  return name !== "cmd" && name !== "pwsh" && name !== "powershell";
+}
+
 const INTERACTIVE_SHELL_NAMES = new Set([
   "bash",
   "zsh",
@@ -2789,6 +2801,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           if (sanitized.visibleText.length > 0) {
             session.history.append(sanitized.visibleText);
           }
+          if (!session.lineEditorStarted) {
+            const scanned = session.lineEditorScanCarry + nextEvent.data;
+            session.lineEditorStarted = scanned.includes(BRACKETED_PASTE_ON);
+            session.lineEditorScanCarry = scanned.slice(-(BRACKETED_PASTE_ON.length - 1));
+          }
           const eventStamp = advanceEventSequence(session);
 
           return {
@@ -3024,6 +3041,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     yield* modifyManagerState((state) => {
       session.status = "starting";
       session.startupError = null;
+      session.lineEditorStarted = false;
+      session.lineEditorScanCarry = "";
       session.shell = null;
       session.cwd = input.cwd;
       session.worktreePath = input.worktreePath ?? null;
@@ -3526,6 +3545,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         runtimeEnv: normalizedRuntimeEnv(input.env),
         stopOnSettle: input.stopOnSettle ?? false,
         startupError: null,
+        lineEditorStarted: false,
+        lineEditorScanCarry: "",
       };
 
       const createdSession = session;
@@ -3986,9 +4007,55 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       }),
     );
 
+  // Input typed before the line editor starts sits in the tty's canonical buffer, which drops
+  // bytes past its line limit (1024 on macOS), so a long command arrives cut off.
+  const awaitShellStartup = Effect.fn("terminal.awaitShellStartup")(function* (
+    threadId: string,
+    terminalId: string,
+  ) {
+    const settled = (session: Option.Option<TerminalSessionState>) =>
+      Option.match(session, {
+        onNone: () => true,
+        onSome: (current) =>
+          current.lineEditorStarted ||
+          current.status === "exited" ||
+          current.status === "error" ||
+          (current.shell !== null && !shellSignalsLineEditor(current.shell)),
+      });
+    const ready = yield* Deferred.make<void>();
+    let activity = 0;
+    const unsubscribe = yield* subscribe((event) => {
+      if (event.threadId !== threadId || event.terminalId !== terminalId) return Effect.void;
+      activity += 1;
+      return getSession(threadId, terminalId).pipe(
+        Effect.flatMap((session) =>
+          settled(session) ? Deferred.succeed(ready, undefined) : Effect.void,
+        ),
+        Effect.asVoid,
+      );
+    });
+    // A startup prompt (fnm, nvm) runs as a child process, so a busy shell keeps waiting for the user.
+    const quiet = Effect.gen(function* () {
+      while (true) {
+        const seen = activity;
+        yield* Effect.sleep(SHELL_QUIET_FALLBACK);
+        if (activity !== seen) continue;
+        const session = yield* getSession(threadId, terminalId);
+        if (Option.isNone(session) || !session.value.hasRunningSubprocess) return;
+      }
+    });
+    yield* getSession(threadId, terminalId).pipe(
+      Effect.flatMap((session) =>
+        settled(session) ? Effect.void : Deferred.await(ready).pipe(Effect.raceFirst(quiet)),
+      ),
+      Effect.ensuring(Effect.sync(unsubscribe)),
+    );
+  });
+
   const write: TerminalManager["Service"]["write"] = Effect.fn("terminal.write")(
     function* (input, viewerId) {
       const terminalId = input.terminalId;
+      if (input.afterShellStartup) yield* awaitShellStartup(input.threadId, terminalId);
       const phase = input.bracketedPaste ?? input.plainWrite;
       const bracketed = input.bracketedPaste !== undefined;
       const found = yield* getSession(input.threadId, terminalId);

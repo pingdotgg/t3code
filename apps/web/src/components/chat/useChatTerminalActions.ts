@@ -287,6 +287,8 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       options?.shellHistory === "preserve"
         ? `${script.command}\r`
         : projectScriptTerminalInput(script.command),
+      // A new shell may still be starting; anything typed before its line editor runs can be cut off.
+      reusableTerminalId === null ? { afterShellStartup: true } : undefined,
     );
     if (!writeResult) return;
     if (writeResult._tag === "Failure") {

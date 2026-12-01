@@ -1196,6 +1196,35 @@ it.layer(
     }),
   );
 
+  it.effect("holds a write after shell startup until the line editor starts reading", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      yield* manager.open(openInput());
+      const shell = ptyAdapter.processes[0]!;
+      const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+      const outputs = yield* Queue.unbounded<string>();
+      yield* manager.subscribe((event) =>
+        event.type === "output"
+          ? Queue.offer(outputs, event.data).pipe(Effect.asVoid)
+          : Effect.void,
+      );
+      const held = yield* manager
+        .write({ ...target, data: "long command\r", afterShellStartup: true })
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+
+      shell.emitData("loading rc files\r\n\x1b[?20");
+      yield* Queue.take(outputs);
+      expect(shell.writes).toEqual([]);
+
+      shell.emitData("04h$ ");
+      yield* Fiber.join(held);
+      expect(shell.writes).toEqual(["long command\r"]);
+
+      yield* manager.write({ ...target, data: "next\r", afterShellStartup: true });
+      expect(shell.writes).toEqual(["long command\r", "next\r"]);
+    }),
+  );
+
   it.effect(
     "closes idle shells and opted-in actions on settlement without stopping other commands",
     () =>
