@@ -1,4 +1,5 @@
 import { STORED_UPDATE_PREFIX } from "../reply/turnVoice.ts";
+import { filesSwitch } from "../files/switch.ts";
 import { ACTIVE_RUN_STATUSES } from "../../orchestration-v2/ThreadManagementService.ts";
 import type { McpThreadCaller } from "../../mcp/McpInvocationContext.ts";
 import { wakeupOfRuns } from "./wakeupRuns.ts";
@@ -919,6 +920,10 @@ const sameRefs = (
 const refRefused = (message: string) => new KinChatError({ reason: "not_allowed", message });
 
 const make = Effect.gen(function* () {
+  // Files dark: a mention stored while it was on reads as none, for everyone, and stays stored.
+  const columns = (yield* filesSwitch)
+    ? messageColumns
+    : messageColumns.replace('file_refs_json AS "storedFileRefs"', 'NULL AS "storedFileRefs"');
   const sql = yield* SqlClient.SqlClient;
   const linked = (...args: Parameters<typeof withLinks>) =>
     withLinks(...args).pipe(Effect.provideService(SqlClient.SqlClient, sql));
@@ -1069,7 +1074,7 @@ const make = Effect.gen(function* () {
         Request: Schema.Unknown,
         Result: MessageRow,
         execute: () =>
-          sql`SELECT ${sql.literal(messageColumns)} FROM kin_messages WHERE org_id = ${input.orgId} AND message_id = ${input.messageId}`,
+          sql`SELECT ${sql.literal(columns)} FROM kin_messages WHERE org_id = ${input.orgId} AND message_id = ${input.messageId}`,
       })(input).pipe(NodeSqliteClient.readOnly);
     },
     Effect.mapError(toRepositoryError("KinChatRepository.getMessage")),
@@ -1845,7 +1850,7 @@ const make = Effect.gen(function* () {
           Request: Schema.Unknown,
           Result: MessageRow,
           execute: () =>
-            sql`SELECT ${sql.literal(messageColumns)} FROM kin_messages
+            sql`SELECT ${sql.literal(columns)} FROM kin_messages
               WHERE org_id = ${input.orgId} AND chat_id = ${input.chatId} AND message_id IN (
                 SELECT message_id FROM (SELECT message_id FROM kin_messages
                   WHERE org_id = ${input.orgId} AND chat_id = ${input.chatId} AND seq > ${input.afterSeq} AND ${visible} AND ${readable} AND NOT ${arrival}
@@ -2218,7 +2223,7 @@ const make = Effect.gen(function* () {
         return SqlSchema.findOneOption({
           Request: Schema.Unknown,
           Result: MessageRow,
-          execute: () => sql`SELECT ${sql.literal(messageColumns)} FROM kin_messages
+          execute: () => sql`SELECT ${sql.literal(columns)} FROM kin_messages
  WHERE org_id = ${input.orgId} AND chat_id = ${input.chatId} AND author_member_id = ${input.memberId}
  AND client_message_id = ${`${input.kind}:${input.clientId}`}`,
         })(input).pipe(NodeSqliteClient.readOnly);
@@ -2350,7 +2355,7 @@ const make = Effect.gen(function* () {
                 Request: Schema.Unknown,
                 Result: MessageRow,
                 execute:
-                  () => sql`SELECT ${sql.literal(messageColumns)} FROM kin_messages WHERE org_id = ${input.orgId}
+                  () => sql`SELECT ${sql.literal(columns)} FROM kin_messages WHERE org_id = ${input.orgId}
  AND chat_id = ${input.chatId} AND author_member_id = ${memberId} AND client_message_id = ${clientId}`,
               })(input);
               if (Option.isSome(existing)) {
@@ -2594,7 +2599,7 @@ const make = Effect.gen(function* () {
                 Request: Schema.Unknown,
                 Result: MessageRow,
                 execute:
-                  () => sql`SELECT ${sql.literal(messageColumns)} FROM kin_messages WHERE org_id = ${input.orgId}
+                  () => sql`SELECT ${sql.literal(columns)} FROM kin_messages WHERE org_id = ${input.orgId}
  AND chat_id = ${input.chatId} AND seq < ${request.beforeSeq}
  AND (${viewer === null || viewer.role === "owner" ? 1 : 0} = 1 OR status NOT IN ('suggested', 'dismissed') OR author_member_id = ${viewer?.memberId ?? null})
  AND ${readableBy(sql, input.orgId, viewer?.memberId)}
@@ -2641,7 +2646,7 @@ const make = Effect.gen(function* () {
           Request: Schema.Unknown,
           Result: MessageRow,
           execute:
-            () => sql`SELECT ${sql.literal(messageColumns)} FROM kin_messages WHERE org_id = ${input.orgId}
+            () => sql`SELECT ${sql.literal(columns)} FROM kin_messages WHERE org_id = ${input.orgId}
  AND chat_id = ${input.chatId} AND seq > ${request.afterSeq}${input.beforeSeq === undefined ? sql`` : sql` AND seq < ${input.beforeSeq}`}
  AND (${input.viewerMemberId ?? null} IS NULL OR status NOT IN ('suggested', 'dismissed') OR author_member_id = ${input.viewerMemberId ?? null} OR EXISTS (SELECT 1 FROM kin_chat_members WHERE org_id = ${input.orgId} AND chat_id = ${input.chatId} AND member_id = ${input.viewerMemberId ?? null} AND role = 'owner'))
  AND ${readableBy(sql, input.orgId, input.viewerMemberId, input.fromHistoryFloor === true ? input.chatId : undefined)} ORDER BY seq ${input.latest === true ? sql`DESC` : sql`ASC`} LIMIT ${request.limit}`,
