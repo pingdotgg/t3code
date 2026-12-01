@@ -886,11 +886,11 @@ export function decodeDiscussionsJson(
     let line: number | null | undefined;
     if (position.position_type === "text") {
       side = position.new_line === null || position.new_line === undefined ? "left" : "right";
-      path = trimmed(side === "left" ? position.old_path : position.new_path);
+      path = (side === "left" ? position.old_path : position.new_path) || null;
       line = side === "left" ? position.old_line : position.new_line;
     } else if (position.position_type === "file" || position.position_type === "image") {
       side = "right";
-      path = trimmed(position.new_path) ?? trimmed(position.old_path);
+      path = position.new_path || position.old_path || null;
       line = null;
     } else {
       continue;
@@ -978,7 +978,7 @@ export function decodeNotesJson(
       body,
       createdAt: value.created_at,
       url: null,
-      path: trimmed(value.position?.new_path) ?? trimmed(value.position?.old_path),
+      path: value.position?.new_path || value.position?.old_path || null,
       reviewState: null,
     });
   }
