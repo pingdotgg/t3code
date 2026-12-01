@@ -950,4 +950,24 @@ describe("chunked Markdown footnotes", () => {
     const section = buildMarkdownFootnotesSection(definitions, footnotes)!.text;
     expect(section.startsWith("[^1] [^2]\n\n")).toBe(true);
   });
+
+  it("scans a heading that interrupts a paragraph apart from the surrounding code spans", () => {
+    const text = [
+      `Filler ${"x".repeat(4100)}`,
+      "",
+      "`open",
+      "# Heading[^a]`",
+      "",
+      "Real[^b]",
+      "",
+      "[^a]: Heading note",
+      "[^b]: Body note",
+    ].join("\n");
+
+    const { chunks, definitions, footnotes } = splitMarkdown(text);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(footnotes?.chunkRefs.flat()).toEqual(["a", "b"]);
+    const section = buildMarkdownFootnotesSection(definitions, footnotes)!.text;
+    expect(section.startsWith("[^a] [^b]\n\n")).toBe(true);
+  });
 });
