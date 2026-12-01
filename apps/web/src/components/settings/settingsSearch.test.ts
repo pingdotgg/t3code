@@ -200,6 +200,8 @@ describe("searchSettings", () => {
     expect(searchSettings("hold to quit")).toEqual([]);
     expect(searchSettings("wsl")).toEqual([]);
     expect(searchSettings("update track")).toEqual([]);
+    expect(SETTINGS_SEARCH_ITEMS.some((item) => item.id === "ssh-link-routes")).toBe(true);
+    expect(searchSettings("keep ssh machines linked")).toEqual([]);
   });
 
   it("hides settings whose controls are unavailable", () => {

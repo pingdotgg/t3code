@@ -1425,6 +1425,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     desktopOnly: true,
   },
   {
+    id: "ssh-link-routes",
+    title: msg("Keep SSH machines linked"),
+    to: "/settings/connections",
+    searchTerms: [msg("ssh devbox link move thread continue another machine tunnel route")],
+    desktopOnly: true,
+  },
+  {
     id: "network-access",
     title: msg("Network access"),
     to: "/settings/access",
