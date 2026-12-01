@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { compactT3McpToolOutput } from "@t3tools/shared/toolOutput";
+import { openCodeToolTurnItem } from "../../../provider-opencode/src/server/toolItems.ts";
 
 import {
   resolveViewedImageAsset,
@@ -367,6 +368,27 @@ it("distinguishes saved file globs from content searches in a tool group", () =>
   expect(toolGroupSummaryKind([glob])).toBe("file-search");
   expect(toolGroupSummaryKind([grep])).toBe("code-search");
   expect(summarizeToolGroup([glob, grep]).summary).toBe("Searched files and searched code 1 time");
+});
+
+it("summarizes a group of OpenCode filename globs as a file search", () => {
+  const entries = ["*.ts", "*.tsx"].map((pattern): WorkLogPresentationEntry => {
+    const item = openCodeToolTurnItem(commandItem({ id: TurnItemId.make(pattern) }), {
+      name: "glob",
+      input: { pattern, path: "/workspace/src" },
+      output: `/workspace/src/index${pattern.slice(1)}`,
+      completedMetadata: { count: 1, truncated: false },
+    });
+    return {
+      id: item.id,
+      createdAt: DateTime.formatIso(item.updatedAt),
+      label: item.title ?? "",
+      tone: "tool",
+      itemType: item.type,
+      structuredPayload: item,
+    };
+  });
+
+  expect(summarizeToolGroup(entries).summary).toBe("Searched files");
 });
 
 describe("summarizeToolGroup read counts", () => {
