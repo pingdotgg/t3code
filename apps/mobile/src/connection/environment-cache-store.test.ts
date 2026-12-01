@@ -25,6 +25,9 @@ import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
+
+vi.mock("expo-sqlite", () => ({ openDatabaseSync: vi.fn() }));
 
 import * as MobileDatabase from "../persistence/mobile-database";
 import { make } from "./environment-cache-store";

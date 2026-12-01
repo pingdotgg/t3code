@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type { SQLiteDatabase } from "expo-sqlite";
+import { openDatabaseSync, type SQLiteDatabase } from "expo-sqlite";
 
 const DATABASE_NAME = "t3code-client.db";
 const DATABASE_SCHEMA_VERSION = 1;
@@ -143,9 +143,7 @@ const SCHEMA_SQL = `
  * Opens and migrates synchronously: the launch reads the cache in the task that starts the
  * connections, and each async step would let the UI modules evaluate first.
  */
-function openMigratedDatabase(
-  openDatabaseSync: typeof import("expo-sqlite").openDatabaseSync,
-): SQLiteDatabase {
+function openMigratedDatabase(): SQLiteDatabase {
   const database = openDatabaseSync(DATABASE_NAME);
   try {
     database.execSync("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
@@ -165,11 +163,7 @@ function openMigratedDatabase(
 
 const makeAvailable = Effect.gen(function* () {
   const database = yield* Effect.acquireRelease(
-    Effect.tryPromise({
-      // A release bundle resolves this import in a microtask, so the open stays in the launch task.
-      try: async () => openMigratedDatabase((await import("expo-sqlite")).openDatabaseSync),
-      catch: databaseError("open"),
-    }),
+    Effect.try({ try: openMigratedDatabase, catch: databaseError("open") }),
     (openDatabase) =>
       Effect.tryPromise({
         try: () => openDatabase.closeAsync(),

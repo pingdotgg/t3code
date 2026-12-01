@@ -53,6 +53,8 @@ import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import { configureAndroidAgentNotifications } from "./androidNotifications";
 
+vi.mock("expo-sqlite", () => ({ openDatabaseSync: vi.fn() }));
+
 vi.mock("./androidNotifications", () => ({
   supportsAndroidAgentNotifications: vi.fn(() => true),
   configureAndroidAgentNotifications: vi.fn(),

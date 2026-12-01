@@ -11,6 +11,8 @@ import { RegistryContext } from "@effect/atom-react";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 
+vi.mock("expo-sqlite", () => ({ openDatabaseSync: vi.fn() }));
+
 vi.mock("expo-secure-store", () => ({
   getItemAsync: vi.fn(),
   setItemAsync: vi.fn(),
