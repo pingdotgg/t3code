@@ -18,17 +18,24 @@ case "$rev" in
   checkpoint)
     sha="$(sed -n '/<!-- provider-audit-checkpoint:start -->/,/<!-- provider-audit-checkpoint:end -->/s/.*Upstream reviewed through:\*\* `\([0-9a-f]\{40\}\)`.*/\1/p' "$here/../docs/upkeep.md")"
     ;;
-  tip) sha="$(git ls-remote --exit-code "$url" refs/heads/main | cut -f1)" ;;
+  tip) sha=tip ;;
   *) sha="$rev" ;;
 esac
-[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full upstream commit SHA, got '$sha'." >&2; exit 2; }
+[[ "$sha" = tip || "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full upstream commit SHA, got '$sha'." >&2; exit 2; }
 
 checkout="$(mktemp -d "${TMPDIR:-/tmp}/conn-t3-audit.XXXXXX")"
 trap 'rm -rf "$checkout"' EXIT
 git -C "$checkout" init -q
 git -C "$checkout" remote add origin "$url"
-git -C "$checkout" fetch --quiet --filter=blob:none --no-tags origin "$sha"
-git -C "$checkout" checkout --quiet --detach FETCH_HEAD
+git -C "$checkout" fetch --quiet --filter=blob:none --no-tags origin refs/heads/main:refs/remotes/origin/main
+if [[ "$sha" = tip ]]; then
+  sha="$(git -C "$checkout" rev-parse refs/remotes/origin/main)"
+fi
+git -C "$checkout" merge-base --is-ancestor "$sha" refs/remotes/origin/main || {
+  echo "Commit $sha is outside upstream main history." >&2
+  exit 2
+}
+git -C "$checkout" checkout --quiet --detach "$sha"
 if "$install"; then
   (cd "$checkout" && CI=1 vp i --frozen-lockfile) >&2
 fi
