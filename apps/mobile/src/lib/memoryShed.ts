@@ -16,8 +16,12 @@ const BACKGROUND_GRACE_MS = 8_000;
 const LATE_TIMER_MS = BACKGROUND_GRACE_MS + 4_000;
 // Removed atoms interrupt their fibers on later tasks; collect after those settle.
 const COLLECT_DELAY_MS = 250;
+// Memory warnings come in bursts; one shed covers the burst.
+const MIN_SHED_INTERVAL_MS = 5_000;
 
-type ShedReason = "background";
+type ShedReason = "background" | "memory-warning-background" | "memory-warning-foreground";
+
+let lastShedAt = Number.NEGATIVE_INFINITY;
 
 function collectUiRuntimeGarbage() {
   "worklet";
@@ -35,17 +39,30 @@ function collectAllGarbage() {
  * (the open thread, Home rows, navigation), keep-alive state (drafts, outbox) and decoded images
  * that views still show. Disk caches stay.
  */
-function shed(reason: ShedReason): void {
+function shed(reason: ShedReason): boolean {
+  const now = Date.now();
+  if (now - lastShedAt < MIN_SHED_INTERVAL_MS) return false;
+  lastShedAt = now;
   perfProbe?.mark(`memory-shed:${reason}`);
   releaseIdleAtoms(appAtomRegistry);
   trimSourceFileDocumentCache();
   trimReviewParsedDiffCache();
+  if (reason === "memory-warning-foreground") {
+    // RN already collected its heap for this warning, and SDWebImage and Glide trim their own
+    // memory caches; clearing images here would only make rows re-decode while the user scrolls.
+    scheduleOnUI(collectUiRuntimeGarbage);
+    return true;
+  }
   // A row that mounts later reloads its image from the disk cache.
   void Image.clearMemoryCache().catch(() => false);
   setTimeout(collectAllGarbage, COLLECT_DELAY_MS);
+  return true;
 }
 
-/** Sheds memory a short while after the app goes to the background, so iOS keeps it alive longer. */
+/**
+ * Sheds memory a short while after the app goes to the background, and at once on a memory
+ * warning, so iOS keeps the app alive longer. Android sends no memory warnings to JS.
+ */
 export function installMemoryShed(): () => void {
   let backgroundTimer: ReturnType<typeof setTimeout> | null = null;
   const cancelBackgroundShed = () => {
@@ -66,9 +83,13 @@ export function installMemoryShed(): () => void {
 
   onAppStateChange(AppState.currentState);
   const appState = AppState.addEventListener("change", onAppStateChange);
-  // iOS memory warnings collect only RN's heap; collect worklets too to release shadow nodes and serializables.
   const memoryWarning = AppState.addEventListener("memoryWarning", () => {
-    scheduleOnUI(collectUiRuntimeGarbage);
+    if (AppState.currentState !== "background") {
+      shed("memory-warning-foreground");
+      return;
+    }
+    // A warning inside a foreground shed's burst window leaves the timer to shed later.
+    if (shed("memory-warning-background")) cancelBackgroundShed();
   });
   return () => {
     cancelBackgroundShed();
