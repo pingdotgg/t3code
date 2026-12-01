@@ -1006,8 +1006,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         serverConfig.settingsPath,
         JSON.stringify({
           providers: { opencode: { serverUrl: "http://127.0.0.1:4096" }, cursor: {} },
+          defaultModelSelection: { instanceId: "cursor_work", model: "auto" },
+          textGenerationModelSelection: { instanceId: "grok_work", model: "grok-build" },
           providerInstances: {
-            cursor_work: { driver: "cursor", config: {} },
+            cursor_work: {
+              driver: "cursor",
+              displayName: "Cursor",
+              config: { customModels: ["saved-sdk-model"] },
+            },
+            cursor_custom: { driver: "cursor", displayName: "Work account" },
+            grok_work: { driver: "grok", enabled: true, config: { binaryPath: "/opt/grok" } },
             opencode_unused: { driver: "opencode", config: {} },
           },
         }),
@@ -1024,8 +1032,27 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         config: { serverUrl: "http://127.0.0.1:4096" },
       });
 
-      assert.isTrue(settings.providerInstances[ProviderInstanceId.make("grok")]?.enabled);
-      assert.isTrue(settings.providerInstances[ProviderInstanceId.make("cursor_work")]?.enabled);
+      assert.isUndefined(settings.providerInstances[ProviderInstanceId.make("grok")]);
+      assert.deepEqual(settings.providerInstances[ProviderInstanceId.make("cursor_work")], {
+        driver: ProviderDriverKind.make("cursor"),
+        displayName: "Grok Build",
+        enabled: true,
+        config: { customModels: ["saved-sdk-model"] },
+      });
+      assert.equal(
+        settings.providerInstances[ProviderInstanceId.make("cursor_custom")]?.displayName,
+        "Work account",
+      );
+      assert.equal(settings.defaultModelSelection?.instanceId, "cursor_work");
+      assert.equal(settings.defaultModelSelection?.model, "auto");
+      assert.equal(settings.textGenerationModelSelection.instanceId, "codex");
+      const legacy = settings.providerInstances[ProviderInstanceId.make("grok_work")];
+      assert.deepEqual(legacy, {
+        driver: ProviderDriverKind.make("grok"),
+        enabled: true,
+        config: { binaryPath: "/opt/grok" },
+      });
+      assert.isFalse(resolveProviderInstanceEnabled(legacy!));
 
       assert.isTrue(settings.providerInstances[ProviderInstanceId.make("cursor")]?.enabled);
       const unused = settings.providerInstances[ProviderInstanceId.make("opencode_unused")];
@@ -3475,7 +3502,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           })
           .pipe(Effect.flip);
         assert.equal(rejected.operation, "use-disallowed-provider");
-        assert.equal(rejected.message, "Example Corp's policy does not allow the Cursor provider.");
+        assert.equal(
+          rejected.message,
+          "Example Corp's policy does not allow the Grok Build provider.",
+        );
         // Switching it on for one project is enabling it too.
         const perProject = yield* service
           .updateSettings({
