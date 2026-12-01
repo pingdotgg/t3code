@@ -72,7 +72,6 @@ describe("SidebarProjectGroupingMenu", () => {
       expect.objectContaining({ sidebarProjectGroupingMode: picked }),
     );
 
-    await userEvent.click(page.getByRole("button", { name: "Project grouping" }));
     await expect
       .element(page.getByRole("menuitemradio", { name: LABELS[picked] }))
       .toHaveAttribute("aria-checked", "true");
