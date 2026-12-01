@@ -80,14 +80,19 @@ function readStoredBrowserDpopKey(): Effect.Effect<BrowserDpopKey | null, Browse
   );
 }
 
-function writeStoredBrowserDpopKey(key: BrowserDpopKey): Effect.Effect<void, BrowserDpopError> {
+// Read and write share one transaction so tabs racing to create the key all keep the first one.
+// Sessions are bound to the key, so a tab holding a key that lost this race could never renew them.
+function storeBrowserDpopKeyUnlessPresent(
+  candidate: BrowserDpopKey,
+): Effect.Effect<BrowserDpopKey, BrowserDpopError> {
   if (typeof indexedDB === "undefined") {
-    return Effect.void;
+    return Effect.succeed(candidate);
   }
   return Effect.acquireUseRelease(
     openDpopDatabase(),
     (database) =>
-      Effect.callback<void, BrowserDpopError>((resume) => {
+      Effect.callback<BrowserDpopKey, BrowserDpopError>((resume) => {
+        let kept = candidate;
         const transaction = database.transaction(DPOP_KEY_STORE_NAME, "readwrite");
         transaction.addEventListener("error", () =>
           resume(
@@ -96,8 +101,17 @@ function writeStoredBrowserDpopKey(key: BrowserDpopKey): Effect.Effect<void, Bro
             ),
           ),
         );
-        transaction.addEventListener("complete", () => resume(Effect.void));
-        transaction.objectStore(DPOP_KEY_STORE_NAME).put(key, DPOP_KEY_ID);
+        transaction.addEventListener("complete", () => resume(Effect.succeed(kept)));
+        const store = transaction.objectStore(DPOP_KEY_STORE_NAME);
+        const existing = store.get(DPOP_KEY_ID);
+        existing.addEventListener("success", () => {
+          const stored = existing.result as BrowserDpopKey | undefined;
+          if (stored === undefined) {
+            store.put(candidate, DPOP_KEY_ID);
+          } else {
+            kept = stored;
+          }
+        });
       }),
     (database) => Effect.sync(() => database.close()),
   );
@@ -145,8 +159,9 @@ const generateBrowserDpopKey = Effect.gen(function* () {
 export const loadOrCreateProofKey = Effect.fn("dpop.loadOrCreateProofKey")(function* () {
   const signature = yield* Signature.Signature;
   const stored = yield* readStoredBrowserDpopKey();
-  const browserKey = stored ?? (yield* generateBrowserDpopKey);
-  if (stored === null) yield* writeStoredBrowserDpopKey(browserKey);
+  const browserKey =
+    stored ??
+    (yield* generateBrowserDpopKey.pipe(Effect.flatMap(storeBrowserDpopKeyUnlessPresent)));
   const privateKey = yield* Signature.privateKeyFromCryptoKey(
     Signature.ecdsaP256,
     browserKey.privateKey,
