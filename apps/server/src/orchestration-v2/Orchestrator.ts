@@ -703,6 +703,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.pull-request-link.sync":
     case "thread.issue.link":
     case "thread.issue.unlink":
+    case "thread.issue-watch.sync":
     case "thread.pull-request.watch":
     case "thread.pull-request-watch.sync":
     case "thread.pull-request-watch.checks-reopen":
@@ -1230,9 +1231,16 @@ function isStalePullRequestWatchWake(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
   run: OrchestrationV2Run,
 ): boolean {
-  const stamps = monitorPullRequestStamps(
-    projection.messages.find((message) => message.id === run.userMessageId)?.notification?.source,
-  );
+  const source = projection.messages.find((message) => message.id === run.userMessageId)
+    ?.notification?.source;
+  if (source?.kind === "monitor" && source.issue !== undefined) {
+    const stamp = source.issue;
+    return (
+      projection.thread.issues?.find((link) => threadIssueKeysEqual(link, stamp))?.watch
+        ?.startedAt !== stamp.watchStartedAt
+    );
+  }
+  const stamps = monitorPullRequestStamps(source);
   return (
     stamps.length > 0 && stamps.every((stamp) => isStalePullRequestWatchStamp(projection, stamp))
   );
@@ -2641,7 +2649,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         // A thread waiting to move, moving or moved starts nothing more here.
-        (projection.thread.handoff !== undefined && projection.thread.handoff.state !== "failed") ||
+        (projection.thread.handoff && projection.thread.handoff.state !== "failed") ||
         projection.runs.some(isActiveRun)
       ) {
         return;
@@ -4403,6 +4411,72 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   // Recheck under the lock after reading the host. Record the watch first so wake events carry it.
+  const dispatchIssueWatchSync = Effect.fn("orchestrationV2.dispatch.issueWatchSync")(function* (
+    command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.issue-watch.sync" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    const thread = yield* projectionStore
+      .getThread(command.threadId)
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+    const link = thread.issues?.find((link) => threadIssueKeysEqual(link, command));
+    if (
+      link === undefined ||
+      (command.expectedStartedAt !== undefined &&
+        link.watch?.startedAt !== command.expectedStartedAt) ||
+      (command.expectedFingerprint !== undefined &&
+        link.watch?.fingerprint !== command.expectedFingerprint) ||
+      ((command.watch !== null || command.wake !== undefined) &&
+        (thread.archivedAt !== null ||
+          thread.settledOverride === "settled" ||
+          (thread.handoff !== undefined && thread.handoff.state !== "failed") ||
+          isProviderNativeSubagentThread(thread)))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The issue watch changed or its thread is unavailable.",
+      });
+    }
+    yield* dispatchThreadMutation(command, events, effects);
+    if (command.wake === undefined) return;
+    yield* dispatchMessage(
+      {
+        type: "message.dispatch",
+        commandId: command.commandId,
+        threadId: command.threadId,
+        messageId: command.wake.messageId,
+        text: command.wake.text,
+        notification: {
+          source: command.wake.final
+            ? { kind: "monitor" }
+            : {
+                kind: "monitor",
+                issue: {
+                  tracker: link.tracker,
+                  host: link.host,
+                  scope: link.scope,
+                  key: link.key,
+                  watchStartedAt: command.expectedStartedAt!,
+                },
+              },
+          outcome: "completed",
+          summary: `${link.displayKey}: issue updated`,
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      },
+      events,
+      effects,
+    );
+  });
+
   const dispatchPullRequestWatchSync = Effect.fn("orchestrationV2.dispatch.pullRequestWatchSync")(
     function* (
       command: Extract<
@@ -4625,6 +4699,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.pull-request-link.sync"
           | "thread.issue.link"
           | "thread.issue.unlink"
+          | "thread.issue-watch.sync"
           | "thread.pull-request.watch"
           | "thread.pull-request-watch.sync"
           | "thread.pull-request-watch.checks-reopen"
@@ -5568,6 +5643,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: command.type === "thread.pull-request-link.sync" ? thread.updatedAt : now,
           };
         }
+        case "thread.issue-watch.sync": {
+          return {
+            ...thread,
+            issues: (thread.issues ?? []).map((link) => {
+              if (!threadIssueKeysEqual(link, command)) return link;
+              const { watch: _, ...rest } = link;
+              return command.watch === null ? rest : { ...rest, watch: command.watch };
+            }),
+          };
+        }
         case "thread.issue.link":
         case "thread.issue.unlink": {
           const links = thread.issues ?? [];
@@ -5852,6 +5937,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.pull-request-synced" as const;
         case "thread.issue.link":
         case "thread.issue.unlink":
+        case "thread.issue-watch.sync":
           return "thread.issue-synced" as const;
         case "thread.runtime-mode.set":
           return "thread.runtime-mode-updated" as const;
@@ -16828,6 +16914,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       case "thread.pull-request-watch.checks-reopen":
         yield* dispatchThreadMutation(command, events, effects);
+        break;
+      case "thread.issue-watch.sync":
+        yield* dispatchIssueWatchSync(command, events, effects);
         break;
       case "thread.pull-request-watch.sync":
         yield* dispatchPullRequestWatchSync(command, events, effects);

@@ -10,6 +10,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import * as IssueWatchService from "../../../issue/IssueWatchService.ts";
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
@@ -51,11 +52,13 @@ function listThreadIssues(
       source: link.source,
       displayKey: link.displayKey,
       title: link.title,
+      watching: link.watch !== undefined,
     })),
   };
 }
 
 const make = Effect.gen(function* () {
+  const watches = yield* IssueWatchService.IssueWatchService;
   const engine = yield* Orchestrator.OrchestratorV2;
   const issues = yield* IssueService.IssueService;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
@@ -288,6 +291,53 @@ const make = Effect.gen(function* () {
           })
           .pipe(Effect.catchCause(linkFailure));
         return { ...identityOf(target), url, alreadyLinked };
+      }),
+    ),
+    watch_issue: writesThread((input) =>
+      Effect.gen(function* () {
+        const thread = yield* requireThread(input.threadId);
+        const target: ResolvedTarget = yield* resolveTarget({
+          ...input,
+          projectId: input.projectId ?? thread.projectId,
+        });
+        const issue = target.issue ?? (yield* issues.linkMetadata(refOf(target)));
+        const url = target.url ?? issue.url;
+        yield* threadIssues
+          .link({
+            threadId: thread.id,
+            ref: refOf(target),
+            url,
+            displayKey: issue.displayKey,
+            title: issue.title,
+            source: "agent",
+          })
+          .pipe(Effect.catchCause(linkFailure));
+        const result = yield* watches.setWatching({
+          threadId: thread.id,
+          ref: refOf(target),
+          watching: true,
+        });
+        return { ...identityOf(target), url, ...result };
+      }),
+    ),
+    unwatch_issue: writesThread((input) =>
+      Effect.gen(function* () {
+        const thread = yield* requireThread(input.threadId);
+        const matches = (thread.issues ?? []).filter((link) =>
+          input.url !== undefined
+            ? link.url.split("#")[0] === input.url.split("#")[0]
+            : input.key !== undefined &&
+              link.key === input.key &&
+              (input.projectId === undefined || input.projectId === link.projectId),
+        );
+        if (matches.length !== 1) return yield* new IssueTargetIncompleteError();
+        const link = matches[0]!;
+        const result = yield* watches.setWatching({
+          threadId: thread.id,
+          ref: link,
+          watching: false,
+        });
+        return { ...identityOf({ ...link, writable: false }), url: link.url, ...result };
       }),
     ),
     unlink_issue: writesThread((input) =>
