@@ -207,6 +207,67 @@ const page = (
 );
 
 describe("WorkflowRunsView", () => {
+  it("uses the available space for both reference layouts and keeps every wide filter usable", async () => {
+    setup({
+      runs: [run({ runId: "report", title: "Linked report", status: "completed" })],
+      questions: [],
+    });
+    await using _desktop = await desktop();
+    const view = (width: number) => (
+      <div className="flex" style={{ width }}>
+        {page("report", {}, { thread: "notes" })}
+      </div>
+    );
+    await using screen = await render(view(384));
+    const filters = screen.getByRole("group", { name: "Which runs" });
+    const report = screen.getByRole("article", { name: "Linked report" });
+    await expect.element(report).toBeVisible();
+    await expect.element(filters).not.toBeInTheDocument();
+
+    await browserPage.viewport(1920, 800);
+    await screen.rerender(view(1024));
+    await expect.element(filters).toBeVisible();
+    await expect.element(report).toBeVisible();
+    for (const name of ["Needs you", "Running", "All"]) {
+      const filter = filters.getByRole("button", { name, exact: true }).element();
+      const label = document.createRange();
+      label.selectNodeContents(filter);
+      const rects = [...label.getClientRects()];
+      expect(rects.length).toBeGreaterThan(0);
+      for (const { left, right, top, height } of rects) {
+        for (const x of [left + 1, right - 1]) {
+          expect(filter.contains(document.elementFromPoint(x, top + height / 2)), name).toBe(true);
+        }
+      }
+    }
+    const running = filters.getByRole("button", { name: "Running", exact: true });
+    await running.click();
+    await expect.element(running).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("shows either the list or the selected run when the sidebar leaves a narrow row", async () => {
+    setup({ runs: [run({ runId: "report", title: "Linked report" })], questions: [] });
+    await using _desktop = await desktop();
+    await browserPage.viewport(900, 800);
+    const view = (selectedRunId: string | null) => (
+      <div className="flex" style={{ width: 550 }}>
+        {page(selectedRunId)}
+      </div>
+    );
+    await using screen = await render(view(null));
+    const filters = screen.getByRole("group", { name: "Which runs" });
+    const report = screen.getByRole("article", { name: "Linked report" });
+    await expect.element(filters).toBeVisible();
+    await expect.element(report).not.toBeInTheDocument();
+
+    await screen.rerender(view("report"));
+    await expect.element(report).toBeVisible();
+    await expect.element(filters).not.toBeInTheDocument();
+
+    await screen.rerender(view(null));
+    await expect.element(filters).toBeVisible();
+  });
+
   it("opens on the question that waits, and answers it with the reason given", async () => {
     setup(
       {

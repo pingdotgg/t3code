@@ -7,6 +7,7 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { PREVIEW_PANEL_ROW_MIN_WIDTH } from "../../hooks/usePreviewPanelInlineSize";
 import { isElectron } from "../../env";
 import { observeResize } from "../../lib/observeResize";
 import { isTerminalFocused } from "../../lib/terminalFocus";
@@ -72,8 +73,6 @@ const EVERY_WORKFLOW = "";
 // Never a kind: the questions of no kind are filtered by the empty kind.
 const EVERY_KIND = "*";
 const QUESTION_KIND_KEY = "t3code:workflows:question-kind";
-// At this width the run panel's inline sizing can leave 360px for the list.
-const RUN_LIST_AND_PANEL_MIN_WIDTH = 720;
 const TABS: ReadonlyArray<{ readonly value: WorkflowListTab; readonly label: string }> = [
   {
     value: "needs-you",
@@ -139,16 +138,14 @@ export function WorkflowRunsView({
   const gt = useGT();
   const m = useMessages();
   const [showSkipped, setShowSkipped] = useState(false);
-  const wide = useMediaQuery("md");
-  const extraWide = useMediaQuery("xl");
-  const [hasRoomBesideReference, setHasRoomBesideReference] = useState(false);
+  const allowsInlineRun = useMediaQuery(paneOpen ? "xl" : "md");
+  const [hasRoomForListAndRun, setHasRoomForListAndRun] = useState(false);
   const observeRunsRow = (row: HTMLDivElement) => {
-    const measure = () =>
-      setHasRoomBesideReference(row.clientWidth >= RUN_LIST_AND_PANEL_MIN_WIDTH);
+    const measure = () => setHasRoomForListAndRun(row.clientWidth >= PREVIEW_PANEL_ROW_MIN_WIDTH);
     measure();
     return observeResize(row, measure);
   };
-  const listBeside = paneOpen ? extraWide && hasRoomBesideReference : wide;
+  const listBeside = allowsInlineRun && hasRoomForListAndRun;
   const panelOpen = useRightPanelStore(
     (state) => selectThreadRightPanelState(state.byThreadKey, WORKFLOWS_PANEL_REF).isOpen,
   );
@@ -329,8 +326,8 @@ export function WorkflowRunsView({
     onSelect((row === undefined ? null : askingKind([row], kind)?.run.runId) ?? runId);
   };
   const currentRunId = listedFor(shown);
-  const showList =
-    listBeside || !panelOpen || (selectedRunId === null && (!paneOpen || shown === null));
+  const showRun = selectedRunId !== null || (shown !== null && listBeside);
+  const showList = listBeside || !panelOpen || !showRun;
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {problemAlert}
@@ -475,12 +472,12 @@ export function WorkflowRunsView({
             </nav>
           </ScrollArea>
         </div>
-        {(shown === null && selectedRunId === null) || (selectedRunId === null && !wide) ? null : (
+        {showRun ? (
           <WorkflowRunPanel
             environmentId={environmentId}
             runId={shown?.run.runId ?? selectedRunId ?? ""}
             title={shown?.run.title ?? gt("Workflow run")}
-            mode={listBeside || (!paneOpen && selectedRunId === null) ? "inline" : "embedded"}
+            mode={listBeside ? "inline" : "embedded"}
             named={selectedRunId !== null}
             onClose={() => onSelect(null)}
           >
@@ -501,7 +498,7 @@ export function WorkflowRunsView({
               )}
             </ScrollArea>
           </WorkflowRunPanel>
-        )}
+        ) : null}
       </div>
     </div>
   );
