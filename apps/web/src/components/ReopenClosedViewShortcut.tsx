@@ -33,6 +33,7 @@ import {
   selectSelectedRightPanelSurface,
   selectThreadRightPanelState,
   useRightPanelStore,
+  WORKFLOWS_PANEL_REF,
 } from "../rightPanelStore";
 import { serverEnvironment } from "../state/server";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -76,6 +77,8 @@ const isGlobalPullRequests = (ref: ScopedThreadRef) =>
   scopedThreadKey(ref) === scopedThreadKey(PULL_REQUESTS_PANEL_REF);
 const isGlobalIssues = (ref: ScopedThreadRef) =>
   scopedThreadKey(ref) === scopedThreadKey(ISSUES_PANEL_REF);
+const isGlobalWorkflows = (ref: ScopedThreadRef) =>
+  scopedThreadKey(ref) === scopedThreadKey(WORKFLOWS_PANEL_REF);
 
 export function ReopenClosedViewShortcut() {
   const gt = useGT();
@@ -113,7 +116,7 @@ export function ReopenClosedViewShortcut() {
     const { drop, restore } = planNextReopen(useClosedViewStore.getState().entries, (entry) => {
       const ref = entry.threadRef;
       const panel = selectThreadRightPanelState(panelsByThread, ref);
-      if (isGlobalPullRequests(ref) || isGlobalIssues(ref)) {
+      if (isGlobalPullRequests(ref) || isGlobalIssues(ref) || isGlobalWorkflows(ref)) {
         return {
           environmentKnown: true,
           catalogReady: true,
@@ -145,18 +148,34 @@ export function ReopenClosedViewShortcut() {
     const ref = restore.threadRef;
     const globalPullRequests = isGlobalPullRequests(ref);
     const globalIssues = isGlobalIssues(ref);
-    const thread = globalPullRequests || globalIssues ? null : readThreadShell(ref);
-    const owner = thread ?? drafts.getDraftThreadByRef(ref);
-    const project = owner ? readProject(scopeProjectRef(ref.environmentId, owner.projectId)) : null;
-    if (!(await reopenClosedView(restore, { openPreview, workspaceAvailable: project !== null }))) {
-      useClosedViewStore.getState().defer(restore.id);
-      return;
+    const workflowRun =
+      restore.kind === "panel-tab" && restore.surface.kind === "workflow-run"
+        ? restore.surface
+        : null;
+    const thread = globalPullRequests || globalIssues || workflowRun ? null : readThreadShell(ref);
+    if (!workflowRun) {
+      const owner = thread ?? drafts.getDraftThreadByRef(ref);
+      const project = owner
+        ? readProject(scopeProjectRef(ref.environmentId, owner.projectId))
+        : null;
+      if (
+        !(await reopenClosedView(restore, { openPreview, workspaceAvailable: project !== null }))
+      ) {
+        useClosedViewStore.getState().defer(restore.id);
+        return;
+      }
     }
     useClosedViewStore.getState().remove(restore.id);
     if (router.history.location !== request.location) return;
 
     let destination;
-    if (globalPullRequests || globalIssues) {
+    if (workflowRun) {
+      // The Workflows route opens the panel for the run it names.
+      destination = linkOptions({
+        to: "/workflows",
+        search: { env: workflowRun.environmentId, run: workflowRun.runId },
+      });
+    } else if (globalPullRequests || globalIssues) {
       const selected = selectSelectedRightPanelSurface(
         useRightPanelStore.getState().byThreadKey,
         ref,

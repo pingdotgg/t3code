@@ -5,6 +5,7 @@ import { WorkflowIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { useClosedViewStore } from "../../closedViewStore";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { isElectron } from "../../env";
@@ -537,6 +538,12 @@ function WorkflowRunPanel({
   const surface = panel.surfaces[0];
   if (!panel.isOpen || surface?.kind !== "workflow-run") return null;
   const close = () => {
+    // Keep the run available to the panel toggle after closing its tab.
+    useClosedViewStore.getState().remember({
+      kind: "panel-tab",
+      threadRef: WORKFLOWS_PANEL_REF,
+      surface,
+    });
     useRightPanelStore.getState().close(WORKFLOWS_PANEL_REF);
     onClose();
   };
