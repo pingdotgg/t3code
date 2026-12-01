@@ -41,6 +41,9 @@ const answersOnLoopback = (port: number) =>
     socket.once("error", () => resolve(false));
   });
 
+export const isValidTcpPort = (port: number) =>
+  Number.isInteger(port) && port >= 1 && port <= 65535;
+
 const pickPort = Command.make("pick-port", {
   portFile: Argument.String("port-file"),
   defaultPort: Argument.Int("default-port"),
@@ -119,7 +122,12 @@ const runtimePort = Command.make("runtime-port", {
         };
         const pid = Number(runtime.pid);
         const port = Number(runtime.port);
-        if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(port)) {
+        if (!Number.isInteger(pid) || pid <= 0) {
+          process.exitCode = 1;
+          return;
+        }
+        if (!isValidTcpPort(port)) {
+          process.stderr.write(`Invalid TCP port: ${String(runtime.port)}\n`);
           process.exitCode = 1;
           return;
         }
