@@ -37,6 +37,8 @@ interface Interpreter {
   readonly shortFlags?: RegExp;
   readonly valueOptions?: ReadonlySet<string>;
   readonly scriptFileOptions?: ReadonlySet<string>;
+  /** A script file named `-` is read from stdin. */
+  readonly stdinScriptFile?: boolean;
   readonly stdin: "always" | "without-script-file" | "never";
   readonly positionalScript?: number;
   readonly repeatable?: boolean;
@@ -64,7 +66,7 @@ const PYTHON: Interpreter = {
   // Bundles like -uc and -IBc; -W and -X take a value, so a c after them is that value.
   inline: flagIn("-c"),
   shortFlags: /^-(?!-)[bBdEiIOPqRsStuvx]*/u,
-  valueOptions: new Set(["-W", "-X"]),
+  valueOptions: new Set(["-W", "-X", "--check-hash-based-pycs"]),
   scriptFileOptions: new Set(["-m"]),
   stdin: "without-script-file",
 };
@@ -95,7 +97,13 @@ const INTERPRETERS: Record<string, Interpreter> = {
   dash: SHELL,
   ash: SHELL,
   ksh: SHELL,
-  fish: { language: "fish", inline: flagIn("-c", "--command"), stdin: "without-script-file" },
+  fish: {
+    language: "fish",
+    inline: flagIn("-c", "--command"),
+    // Bundles like -lc and -ic; a c after -C, -d, -o or -p is that option's value.
+    shortFlags: /^-(?!-)[hilnNPv]*/u,
+    stdin: "without-script-file",
+  },
   node: {
     language: "javascript",
     inline: flagIn("-e", "--eval", "-p", "--print", "-pe"),
@@ -161,6 +169,7 @@ const INTERPRETERS: Record<string, Interpreter> = {
     // Bundles like -Atc and -Xtf; a c or f after -d, -h, -U and the like is that option's value.
     shortFlags: /^-(?!-)[aAbeEHlnqsStwWxXz01]*/u,
     scriptFileOptions: new Set(["-f", "--file"]),
+    stdinScriptFile: true,
   },
   mysql: {
     ...SQL_SHELL,
@@ -179,9 +188,45 @@ const INTERPRETERS: Record<string, Interpreter> = {
 INTERPRETERS.powershell = INTERPRETERS.pwsh!;
 INTERPRETERS.mariadb = INTERPRETERS.mysql!;
 
+const JXA: Interpreter = { ...INTERPRETERS.osascript!, language: "javascript" };
+
+/** `osascript -l JavaScript` runs JXA; the last `-l` option wins, and the name is case-sensitive. */
+function isJxa(args: ReadonlyArray<Word>): boolean {
+  let language = "AppleScript";
+  for (let index = 0; index < args.length; index += 1) {
+    const value = args[index]!.value;
+    if (value === "-l") language = args[++index]?.value ?? language;
+    else if (value.startsWith("-l")) language = value.slice(2);
+    else if (value === "-e" || value === "-s") index += 1;
+    else if (!value.startsWith("-") || value === "-" || value === "--") break;
+  }
+  return language === "JavaScript";
+}
+
 const PROGRAM_WRAPPERS: Record<string, ReadonlySet<string>> = {
   env: new Set(["-u", "--unset", "-C", "--chdir"]),
-  sudo: new Set(["-u", "--user", "-g", "--group", "-C", "-D", "--chdir"]),
+  sudo: new Set([
+    "-u",
+    "--user",
+    "-g",
+    "--group",
+    "-C",
+    "--close-from",
+    "-D",
+    "--chdir",
+    "-p",
+    "--prompt",
+    "-h",
+    "--host",
+    "-r",
+    "--role",
+    "-t",
+    "--type",
+    "-T",
+    "--command-timeout",
+    "-R",
+    "--chroot",
+  ]),
   nice: new Set(["-n", "--adjustment"]),
   nohup: new Set(),
   exec: new Set(["-a"]),
@@ -310,7 +355,11 @@ function programIndex(words: ReadonlyArray<Word>): number {
       // `env -- FOO=1 cmd` still takes assignments after the options end.
       if (isOption || /^[A-Za-z_]\w*=/u.test(value)) {
         const takesValue =
-          isOption && (valueOptions.has(value) || (isTimeout && /^-[fpv]*[ks]$/u.test(value)));
+          isOption &&
+          (valueOptions.has(value) ||
+            (isTimeout && /^-[fpv]*[ks]$/u.test(value)) ||
+            (name === "env" && /^-[i0v]+[uC]$/u.test(value)) ||
+            (name === "sudo" && /^-[ABEHKNPSVbiklnsv]+[ugCDprtTR]$/u.test(value)));
         index += takesValue ? 2 : 1;
       } else {
         break;
@@ -331,8 +380,8 @@ function commandScripts(
   const program = words[index];
   if (!program) return [];
   const name = programName(program);
-  const interpreter = interpreterFor(name);
   const args = words.slice(index + 1);
+  const interpreter = name === "osascript" && isJxa(args) ? JXA : interpreterFor(name);
   const scripts: Array<{ language: string; mapped: MappedText }> = [];
 
   let readsStdinScript = false;
@@ -344,7 +393,8 @@ function commandScripts(
       scripts.push({ language: interpreter.language, mapped: sliceMapped(mapped, script.start) });
     }
     readsStdinScript =
-      interpreter.stdin !== "never" && found.scripts.length === 0 && !found.scriptFromFile;
+      interpreter.stdin !== "never" &&
+      (found.useStdin || (found.scripts.length === 0 && !found.scriptFromFile));
   }
 
   const stdinLanguage = readsStdinScript ? interpreter?.language : undefined;
@@ -379,13 +429,14 @@ function interpreterArgs(
   interpreter: Interpreter,
   args: ReadonlyArray<Word>,
   program: string,
-): { scripts: ScriptArgument[]; scriptFromFile: boolean } {
+): { scripts: ScriptArgument[]; scriptFromFile: boolean; useStdin?: boolean } {
   const positionals: Word[] = [];
   const scripts: ScriptArgument[] = [];
   const whole = (word: Word): ScriptArgument => ({ word, start: 0 });
   let optionsEnded = false;
   let scriptFromFile = false;
   let shellInline = false;
+  let useStdin = false;
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!;
     const flag = interpreter.ignoreCase ? arg.value.toLowerCase() : arg.value;
@@ -403,18 +454,25 @@ function interpreterArgs(
       if (at && at < flag.length) [name, value] = [`-${flag[at]}`, flag.slice(at + 1) || undefined];
       if (interpreter.scriptFileOptions?.has(name)) {
         if (!interpreter.repeatable) return { scripts, scriptFromFile: true };
+        const file = value ?? args[index + 1]?.value;
+        if (file === undefined) return { scripts, scriptFromFile: true };
+        if (interpreter.stdinScriptFile && file === "-") useStdin = true;
         // SQL shells run `-f` files and `-c` statements alike, in order.
         scriptFromFile = true;
         if (value === undefined) index += 1;
         continue;
       }
       if (interpreter === SHELL) {
-        // bash, dash, and sh accept `--long` options only before `-c`.
-        if (shellInline && name.startsWith("--") && LONG_OPTIONS_FIRST.has(program)) {
+        // bash, dash, and sh accept `--long` options only before `-c` or `-s`.
+        if ((shellInline || useStdin) && name.startsWith("--") && LONG_OPTIONS_FIRST.has(program)) {
           return { scripts, scriptFromFile: true };
         }
+        // zsh and ksh attach `-o` names (`-oshwordsplit`).
+        const opts = program === "zsh" || program === "ksh" ? flag.split("o", 1)[0]! : flag;
         // `-c` makes the first operand the script, so more options may follow it.
-        if (interpreter.inline(name)) shellInline = true;
+        if (interpreter.inline(opts)) shellInline = true;
+        // `-s` reads the script from stdin even with operands.
+        if (/^[+-][a-zA-Z]*s[a-zA-Z]*$/u.test(opts)) useStdin = opts[0] === "-";
         if (value === undefined) index += shellOptionValues(program, flag);
         continue;
       }
@@ -444,7 +502,7 @@ function interpreterArgs(
     scripts.push(...positionals.slice(interpreter.positionalScript).map(whole));
   }
   // SQL shells take databases as positional arguments, not script files.
-  if (interpreter.stdin === "always") return { scripts, scriptFromFile };
+  if (interpreter.stdin === "always" || useStdin) return { scripts, scriptFromFile, useStdin };
   const first = positionals[0];
   return { scripts, scriptFromFile: first !== undefined && first.value !== "-" };
 }
@@ -457,7 +515,9 @@ function shellOptionValues(program: string, flag: string): number {
     return (program === "bash" || program === "sh") && SHELL.valueOptions?.has(flag) ? 1 : 0;
   }
   // zsh and ksh take an `-o` value attached (`-oextendedglob`); other shells read one word per o or O in a bundle (`-oe pipefail`).
-  if (program === "zsh" || program === "ksh") return /^[-+][a-zA-Z]*[oO]$/u.test(flag) ? 1 : 0;
+  if (program === "zsh" || program === "ksh") {
+    return /^[-+][a-zA-Z]+$/u.test(flag) && flag.indexOf("o") === flag.length - 1 ? 1 : 0;
+  }
   return /^[-+][a-zA-Z]+$/u.test(flag) ? (flag.match(/[oO]/gu)?.length ?? 0) : 0;
 }
 
