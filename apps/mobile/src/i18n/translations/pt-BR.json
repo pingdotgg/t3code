@@ -5014,6 +5014,8 @@
   "df880341ff5855a4": "Indisponível · toque em reproduzir para tentar novamente",
   "c789ca71fee32889": "Imagem Markdown",
   "b544b6d03b40aa09": "Imagem indisponível. {detail}",
+  "402dbc52161d1b40": "Carregar imagem de {host}",
+  "fdbb4a26ea0a842d": "Toque para carregar a imagem de {host}",
   "280c97ea2a4db41e": "Carregando a imagem…",
   "dafcea6833ff1b2f": "{appName}, Threads",
   "9e665ecb41862e2b": "Carregando threads…",
