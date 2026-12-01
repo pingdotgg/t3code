@@ -4562,6 +4562,7 @@
   "06b6bb85f2e34802": "Vad ska vi bygga i {project}?",
   "1cc924f00febd08c": "Öppnar projektväljaren",
   "79ca5bab2b8e2539": "Projekt: {project}",
+  "79651e9fc66c6bca": "Välj miljö, {label}, ansluter",
   "81bc5bb1f6f0704e": "Byter till en ny worktree",
   "94c87818ec98ced9": "Byter till den aktuella utcheckningen",
   "95a656f676dd6e45": "Väljer vilka repon den nya worktreen innehåller",

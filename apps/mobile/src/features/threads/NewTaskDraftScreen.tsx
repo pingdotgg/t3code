@@ -914,7 +914,9 @@ export function NewTaskDraftScreen(props: {
           accessibilityLabel={
             connectionState === "connected"
               ? gt("Choose environment, {label}, Connected", { label: selectedEnvironmentLabel })
-              : gt("Choose environment, {label}, Offline", { label: selectedEnvironmentLabel })
+              : connectionState === "connecting" || connectionState === "reconnecting"
+                ? gt("Choose environment, {label}, Connecting", { label: selectedEnvironmentLabel })
+                : gt("Choose environment, {label}, Offline", { label: selectedEnvironmentLabel })
           }
           chevronDirection="right"
           disabled={isComposerInteractionLocked}
@@ -930,7 +932,7 @@ export function NewTaskDraftScreen(props: {
           onPress={() => openContextPicker("NewTaskEnvironment")}
           suffix={
             connectionState === "connected" ? null : (
-              <ConnectionStatusDot state="error" pulse={false} size={6} />
+              <ConnectionStatusDot state={connectionState} pulse={false} size={6} />
             )
           }
         />
@@ -1039,11 +1041,17 @@ export function NewTaskDraftScreen(props: {
   );
 
   if (!flow.selectedModel) {
+    const fallbackSubtitle =
+      flow.environments.length > 1
+        ? `${contextProjectLabel} · ${selectedEnvironmentLabel}`
+        : contextProjectLabel;
     return (
-      <ThreadScreenFallback header={<AppBar title={gt("New thread")} onBack={goBack} />}>
+      <ThreadScreenFallback
+        header={<AppBar title={gt("New thread")} subtitle={fallbackSubtitle} onBack={goBack} />}
+      >
         <KeyboardStickyView pointerEvents="box-none" style={{ flex: 1 }}>
           <View pointerEvents="box-none" className="flex-1 justify-end gap-3 p-4">
-            {environmentControl}
+            {contextControls}
             <Text className="text-foreground-muted">
               {environmentConnected && selectedEnvironmentServerConfig ? (
                 <T>
@@ -1089,7 +1097,13 @@ export function NewTaskDraftScreen(props: {
       <ThreadScreenBinding
         environmentId={selectedProject.environmentId}
         header={
-          <DraftThreadHeader thread={thread} project={selectedProject} cwd={flow.workspaceCwd} />
+          <DraftThreadHeader
+            thread={thread}
+            project={selectedProject}
+            cwd={flow.workspaceCwd}
+            projectLabel={contextProjectLabel}
+            environmentLabel={flow.environments.length > 1 ? selectedEnvironmentLabel : null}
+          />
         }
         draftMode={{
           content: heroViewport,

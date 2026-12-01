@@ -4556,6 +4556,7 @@
   "06b6bb85f2e34802": "O que vamos construir em {project}?",
   "1cc924f00febd08c": "Abre o seletor de projetos",
   "79ca5bab2b8e2539": "Projeto: {project}",
+  "79651e9fc66c6bca": "Escolher ambiente, {label}, conectando",
   "81bc5bb1f6f0704e": "Muda para um novo worktree",
   "94c87818ec98ced9": "Muda para o checkout atual",
   "95a656f676dd6e45": "Escolhe os repositórios que o novo worktree contém",
