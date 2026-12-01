@@ -1714,14 +1714,19 @@ it.effect(
         "This action can't run from an ask.",
       );
       // A host plan drawn by another agent, or a kind the catalogue doesn't hold, is refused.
-      const leaver = {
-        kind: "leaver" as const,
-        personId: zoya.personId,
-        personName: "Zoya",
-        removedAt: 1,
-        to: null,
+      // The mail-rule card stays its own card type, so its plan is never an ask's.
+      const mailRule = {
+        kind: "mail_rule" as const,
+        personId: rhea.personId,
+        shown: {
+          mailbox: { connectionId: "mail-1", label: "Tidewater Freight billing" },
+          lead: { agentId, name: "Finance" },
+          contentSha256: "0".repeat(64),
+          monthlyCap: 20,
+          expiresAt: 1,
+        },
       };
-      for (const plan of [{ ...payment, draw: { ...draw, agentId: "someone-else" } }, leaver])
+      for (const plan of [{ ...payment, draw: { ...draw, agentId: "someone-else" } }, mailRule])
         assert.propertyVal(
           yield* Effect.flip(
             asks.open({
