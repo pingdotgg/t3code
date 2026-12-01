@@ -1044,12 +1044,7 @@ export const OrchestratorMcpMcpSignInInput = Schema.Struct({
 export type OrchestratorMcpMcpSignInInput = typeof OrchestratorMcpMcpSignInInput.Type;
 
 export const OrchestratorMcpMcpSignInResult = Schema.Struct({
-  status: Schema.Literals([
-    "signed_in",
-    "unavailable",
-    "cancelled",
-    "timed_out",
-  ]).annotate({
+  status: Schema.Literals(["signed_in", "unavailable", "cancelled", "timed_out"]).annotate({
     description:
       "signed_in: its tools work from your next turn. unavailable: this model can't use it; `note` says why. cancelled: the user replied or the run ended.",
   }),
