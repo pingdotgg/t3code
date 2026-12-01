@@ -53,6 +53,7 @@ import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.t
 import { onThreadRequestsResolved, type ThreadRequestsResolved } from "./threadRequests.ts";
 import { EMPTY_THREAD_HISTORY_META } from "./threadHistoryMerge.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
+import { ThreadFirstWindowTurns } from "./threadFirstWindow.ts";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   makeEnvironmentThreadState,
@@ -148,6 +149,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   const lastRequestCompletionMarker = yield* Ref.make(false);
   const lastAcceptBoundedSnapshot = yield* Ref.make<true | undefined>(undefined);
   const lastAcceptCompactTurnItems = yield* Ref.make<true | undefined>(undefined);
+  const lastSnapshotUserTurns = yield* Ref.make<number | undefined>(undefined);
   const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
   const savedThreads = yield* Ref.make<ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>>([]);
   const removedThreads = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
@@ -170,6 +172,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
       readonly requestCompletionMarker?: true;
       readonly acceptBoundedSnapshot?: true;
       readonly acceptCompactTurnItems?: true;
+      readonly snapshotUserTurns?: number;
     }) =>
       Stream.unwrap(
         Effect.all([
@@ -177,6 +180,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
           Ref.set(lastRequestCompletionMarker, input.requestCompletionMarker === true),
           Ref.set(lastAcceptBoundedSnapshot, input.acceptBoundedSnapshot),
           Ref.set(lastAcceptCompactTurnItems, input.acceptCompactTurnItems),
+          Ref.set(lastSnapshotUserTurns, input.snapshotUserTurns),
         ]).pipe(
           Effect.andThen(SubscriptionRef.updateAndGet(subscriptionCount, (count) => count + 1)),
           Effect.map(
@@ -310,6 +314,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     lastRequestCompletionMarker,
     lastAcceptBoundedSnapshot,
     lastAcceptCompactTurnItems,
+    lastSnapshotUserTurns,
     supervisorState,
     supervisorSession,
     savedThreads,
@@ -951,6 +956,26 @@ describe("EnvironmentThreads", () => {
       expect(settled.status).toBe("deleted");
       expect(yield* Ref.get(harness.loaderCalls)).toBe(1);
     }),
+  );
+
+  it.effect.each([
+    ["the server's default", undefined],
+    ["the client's first-window size", 3],
+  ] as const)("asks a cold open for %s", ([, turns]) =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ socketSnapshots: true });
+      yield* Queue.offer(harness.inputs, {
+        kind: "snapshot",
+        snapshotSequence: 3,
+        projection: BASE_PROJECTION,
+        historyCursor: "first-window-cursor",
+        hasMoreHistory: true,
+        latestLocalTurnOrdinal: 3,
+      });
+      yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+      expect(yield* Ref.get(harness.lastAcceptBoundedSnapshot)).toBe(true);
+      expect(yield* Ref.get(harness.lastSnapshotUserTurns)).toBe(turns);
+    }).pipe(Effect.provideService(ThreadFirstWindowTurns, turns)),
   );
 
   it.effect("resumes a warm cache via afterSequence without an HTTP fetch", () =>
