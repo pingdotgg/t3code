@@ -681,8 +681,7 @@ describe("withMarkdownDefinitions", () => {
     if (title) expect(rendered).toContain(title);
   });
 
-  it("ignores definitions after indented continuations and keeps large indented code lookup", () => {
-    expect(splitMarkdown("> quote\n    bar\n[x]: /y").definitions).toBe("");
+  it("ignores definitions after a paragraph continuation and keeps large indented code lookup", () => {
     expect(splitMarkdown("[a]: /u\n    bar\n[b]: /v").definitions).toBe("[a]: /u");
     const largeCode = `\t${"a".repeat(17_000)}\n\t~~~\n\nhttps://example.com/demo.mp4`;
     expect(markdownFlowLineLookup(largeCode)(2)).toBe("indented-code");

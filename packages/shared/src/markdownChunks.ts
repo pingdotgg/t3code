@@ -856,7 +856,6 @@ function splitMarkdownBlocks(
           const indentedCode: boolean =
             !canStartBlock &&
             !paragraphOpen &&
-            !afterQuote &&
             !blank &&
             (contentColumn > 0 || first || afterBlankLine || afterHeading || afterClosedBlock);
           // Indented code has no closing marker. Reprocess the first dedented line outside it.
