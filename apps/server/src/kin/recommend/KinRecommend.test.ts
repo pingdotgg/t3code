@@ -1922,6 +1922,68 @@ const billingCards = (ctx: Ctx) => ctx.sql<{
   FROM kin_bill_senders b JOIN kin_widgets w ON w.org_id = b.org_id AND w.widget_id = b.widget_id
   WHERE b.org_id = ${ctx.orgId} ORDER BY b.address`;
 
+// Kin's own billing-sender card is an ask to the owner level: it waits until a tap, its expiry or
+// a decision made elsewhere ends it, once, and no agent is woken by any of it.
+it.effect("bill sender: its card is an ask that lives until answered, expiry or moot", () =>
+  run(({ ctx }) =>
+    Effect.gen(function* () {
+      yield* idle(ctx);
+      const now = yield* Clock.currentTimeMillis;
+      for (const address of ["bills@inkspot.example", "billing@harbor.example"])
+        yield* ctx.sql`INSERT INTO kin_bill_senders
+          (org_id, address, state, seen_count, first_seen_at, last_seen_at, created_at)
+          VALUES (${ctx.orgId}, ${address}, 'candidate', 2, ${now}, ${now}, ${now})`;
+      yield* BillSenderCards.offer(ctx.orgId, now);
+      const [harbor, inkspot] = yield* billingCards(ctx);
+      const askOf = (card: { readonly state: string }) =>
+        (JSON.parse(card.state) as { askId?: string }).askId ?? "";
+      assert.match(askOf(harbor!), /^ASK-[0-9A-Z]{5}$/);
+      assert.match(askOf(inkspot!), /^ASK-[0-9A-Z]{5}$/);
+      assert.deepStrictEqual(
+        yield* ctx.sql`SELECT (SELECT a.ask_id FROM kin_asks a WHERE a.org_id = w.org_id
+            AND a.widget_id = w.widget_id) AS "askId"
+          FROM kin_waiting w WHERE w.org_id = ${ctx.orgId} AND w.widget_id = ${harbor!.widgetId}
+            AND w.person_id = ${ctx.owner.personId} AND w.resolved_at IS NULL`,
+        [{ askId: askOf(harbor!) }],
+      );
+      const endings = ctx.sql<{ ending: string | null }>`SELECT ending FROM kin_asks
+        WHERE org_id = ${ctx.orgId} ORDER BY serial`;
+
+      // A day on, nothing has answered or closed either card.
+      yield* TestClock.adjust("25 hours");
+      yield* ctx.chats.sweepAsks(ctx.orgId, yield* Clock.currentTimeMillis);
+      assert.deepStrictEqual(yield* endings, [{ ending: null }, { ending: null }]);
+      const widgets = ctx.sql<{ closedAt: string | null }>`SELECT w.closed_at AS "closedAt"
+        FROM kin_bill_senders b JOIN kin_widgets w ON w.org_id = b.org_id
+          AND w.widget_id = b.widget_id
+        WHERE b.org_id = ${ctx.orgId} ORDER BY b.address`;
+      assert.deepStrictEqual(yield* widgets, [{ closedAt: null }, { closedAt: null }]);
+
+      // Rhea's tap decides once, however often it arrives.
+      yield* tap(ctx, harbor!.widgetId, "option-2");
+      yield* tap(ctx, harbor!.widgetId, "option-2");
+      // Meera, a co-owner, declines the other in Settings: its card ends as no longer needed.
+      yield* BillSenders.decide(ctx.orgId, ctx.devId, "bills@inkspot.example", "declined");
+      assert.deepStrictEqual(yield* endings, [{ ending: "answered" }, { ending: "moot" }]);
+      assert.deepStrictEqual(
+        yield* ctx.sql`SELECT address, state FROM kin_bill_senders
+          WHERE org_id = ${ctx.orgId} ORDER BY address`,
+        [
+          { address: "billing@harbor.example", state: "declined" },
+          { address: "bills@inkspot.example", state: "declined" },
+        ],
+      );
+      assert.isTrue((yield* widgets).every((one) => one.closedAt !== null));
+      // Kin asked these itself: no agent hears of any ending.
+      assert.deepStrictEqual(
+        yield* ctx.sql`SELECT dedupe_key FROM kin_events
+          WHERE org_id = ${ctx.orgId} AND dedupe_key LIKE 'ask:%'`,
+        [],
+      );
+    }),
+  ),
+);
+
 it.effect(
   "billing sender Settings checks each role, resolves cards and reverses remove and decline",
   () =>
@@ -2119,14 +2181,14 @@ it.effect(
           .pipe(Effect.flip);
         assert.include(stale, { reason: "widget_changed" });
         assert.deepStrictEqual(yield* states(), waiting);
-        // Demoted between the draw and the tap: the tap meets the same gate as Settings.
+        // Demoted between the draw and the tap: the owner level's ask is no longer hers to find.
         const setAccess = (personId: KinPersonId, access: string) =>
           ctx.sql`UPDATE kin_people SET access = ${access}
             WHERE org_id = ${ctx.orgId} AND person_id = ${personId}`;
         yield* setAccess(ctx.owner.personId, "member");
         yield* setAccess(ctx.devId, "owner");
         assert.include(yield* Effect.flip(tap(ctx, harbor!.widgetId, "option-1", ":demoted")), {
-          reason: "not_allowed",
+          reason: "not_found",
         });
         assert.deepStrictEqual(yield* states(), waiting);
         yield* setAccess(ctx.devId, "co_owner");

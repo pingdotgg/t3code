@@ -567,6 +567,10 @@ export class KinChatService extends Context.Service<
       askId: KinAskId,
     ) => Effect.Effect<{ askId: KinAskId; chatId: KinChatId; widget: KinWidget }, ServiceError>;
     readonly mootAsks: (input: Asks.MootInput) => Effect.Effect<number, ServiceError>;
+    /** A card Kin asks through the ask record (`KinAsks.open`, host source), and where it is. */
+    readonly openHostAsk: (
+      input: HostAsk,
+    ) => Effect.Effect<{ askId: KinAskId; widgetId: KinWidgetId; retry: boolean }, ServiceError>;
     readonly sweepAsks: (orgId: KinOrgId, now: number) => Effect.Effect<void, ServiceError>;
     readonly ask: (
       identity: AgentIdentity,
@@ -798,6 +802,26 @@ const cardTapError = (cause: KinChatError | SqlError.SqlError | Schema.SchemaErr
     : SqlError.isSqlError(cause)
       ? toPersistenceSqlError("KinChatService.cardTap")(cause)
       : new KinChatError({ reason: "invalid_state", message: "Invalid widget state." });
+
+/** What the host asks on a card of its own (`KinAsks.open`, host source), drawn by `render`. */
+type HostAsk = {
+  readonly source: "host";
+  readonly orgId: KinOrgId;
+  readonly agentId: KinAgentId;
+  readonly to: KinPersonId | { readonly level: "owner" };
+  readonly about: ReadonlyArray<string>;
+  readonly dueAt?: number;
+  readonly clientId: string;
+  /** The chat an agent asked from; without one Kin asks for itself and wakes no agent. */
+  readonly askerChatId?: KinChatId;
+  readonly render: () => Pick<ChoiceCard.AskInput, "question" | "detail" | "options"> & {
+    readonly plans?: ReadonlyArray<
+      | { readonly plan: CardPlans.CardPlan; readonly label: string; readonly line: string }
+      | undefined
+    >;
+    readonly extras?: Pick<ChoiceCard.AskInput, "askedBy" | "whileOpen" | "draft" | "draftDoc">;
+  };
+};
 
 const askError = (cause: unknown) =>
   isKinChatError(cause) ? cause : toPersistenceSqlError("KinChatService.askRecord")(cause);
@@ -5110,6 +5134,13 @@ const make = Effect.gen(function* () {
     mootAsks: Effect.fn("KinChatService.mootAsks")((input) =>
       asks.moot(input).pipe(Effect.mapError(askError)),
     ),
+    openHostAsk: Effect.fn("KinChatService.openHostAsk")(function* (input) {
+      const opened = yield* asks.open(input).pipe(Effect.provideService(KinChatService, self));
+      const [row] = yield* sql<{ widgetId: KinWidgetId }>`SELECT widget_id AS "widgetId"
+          FROM kin_asks WHERE org_id = ${input.orgId} AND ask_id = ${opened.askId}`;
+      if (row === undefined) return yield* notFound;
+      return { askId: opened.askId, widgetId: row.widgetId, retry: opened.retry };
+    }, Effect.mapError(askError)),
     sweepAsks: Effect.fn("KinChatService.sweepAsks")((orgId, at) =>
       asks
         .expire(orgId, at)

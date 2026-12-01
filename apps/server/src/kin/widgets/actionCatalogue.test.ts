@@ -32,7 +32,14 @@ import {
   prepare,
   runTap,
 } from "./actionCatalogue.ts";
-import { ASK_ACTIONS, type ActionName, type CardPlan, planFor } from "./cardPlans.ts";
+import { askQuestion, inAskTurn } from "../questions/askTool.ts";
+import {
+  ASK_ACTIONS,
+  type ActionName,
+  type CardPlan,
+  KIN_CARD_ACTIONS,
+  planFor,
+} from "./cardPlans.ts";
 
 type Env = Effect.Success<ReturnType<typeof seed>> & {
   readonly lead: Effect.Success<ReturnType<typeof askTurn>>;
@@ -181,11 +188,38 @@ const task = (kind: "done" | "drop") =>
     };
   });
 
+/** The host seals Kin's own cards' plans: it hands each one in whole. */
+const hostCtx: PrepareCtx = { by: "host", orgId };
+
+/** Kin's own cards' actions, each sealed by the host from its card's record. */
+const KIN_CARD_FIXTURES = {
+  "bills.sender": Effect.fn("test.billSender")(function* (env: Env) {
+    const address = "bills@inkspot.example";
+    const sender = (state: string, widgetId: string | null) =>
+      env.sql`INSERT INTO kin_bill_senders (org_id, address, state, widget_id, seen_count,
+          first_seen_at, last_seen_at, created_at)
+        VALUES (${orgId}, ${address}, ${state}, ${widgetId}, 1, ${started}, ${started}, ${started})
+        ON CONFLICT (org_id, address) DO UPDATE SET state = excluded.state,
+          widget_id = excluded.widget_id`;
+    yield* sender("candidate", null);
+    const input = {
+      plan: { kind: "bill_sender" as const, address, state: "approved" as const },
+    };
+    return {
+      ready: { input, ctx: hostCtx },
+      change: sender("declined", null),
+      again: sender("candidate", "run-bills.sender").pipe(Effect.as({ input, ctx: hostCtx })),
+      witness: env.sql`SELECT state FROM kin_bill_senders WHERE org_id = ${orgId}`,
+    };
+  }),
+};
+
 /**
  * One entry's records, by its name: drawn as offered (`ready`), changed under the card (`change`),
  * then restored and offered again (`again`); `witness` is what a run changes.
  */
 const FIXTURES = {
+  ...KIN_CARD_FIXTURES,
   "task.done": task("done"),
   "task.drop": task("drop"),
   "list.create": Effect.fn("test.list")(function* (env: Env) {
@@ -471,6 +505,51 @@ it.effect("every catalogue entry prepares a card, refuses a stale record, and ru
   }).pipe(Effect.provide(layer)),
 );
 
+// Kin's own cards' actions are the host's alone: no agent turn seals one, through the catalogue,
+// through kin_ask's tool handler, or by carrying the host's own plan on an agent's ask.
+it.effect("no agent turn or kin_ask input reaches an action of Kin's own cards", () =>
+  Effect.gen(function* () {
+    const seeded = yield* seed();
+    const lead = yield* askTurn("Sort out the cards", seeded.direct.chatId, rhea);
+    const env: Env = { ...seeded, lead };
+    const asks = env.sql<{ n: number }>`SELECT COUNT(*) AS n FROM kin_asks`;
+    for (const [name, kind] of Object.entries(KIN_CARD_ACTIONS)) {
+      const { ready } = yield* fixtureOf(name as ActionName)!(env);
+      const refused = yield* prepare(name as ActionName, ready.input, yield* agentCtx(env)).pipe(
+        Effect.flip,
+      );
+      assert.strictEqual(refused.message, "This action can't be offered from here.", name);
+      const before = yield* asks;
+      const input = {
+        question: "Go ahead?",
+        answers: [{ label: "Yes", run: kind }, { label: "No" }],
+        about: ["P-12"],
+      };
+      yield* inAskTurn(lead, "kin_ask", input, (turn, here) =>
+        askQuestion(turn, here, input as never),
+      ).pipe(Effect.flip);
+      const sealed = yield* prepare(name as ActionName, ready.input, ready.ctx);
+      const carried = yield* env.asks
+        .open({
+          source: "agent",
+          wakeupId: lead.wakeupId,
+          orgId,
+          agentId: lead.agentId,
+          askerChatId: env.direct.chatId,
+          to: rhea.personId,
+          about: [],
+          clientId: `carry-${name}`,
+          question: "Go ahead?",
+          options: [{ label: "Yes" }, { label: "No" }],
+          plans: [{ plan: sealed.plan, label: sealed.button, line: sealed.line }],
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(carried.message, "This action can't run from an ask.", name);
+      assert.deepStrictEqual(yield* asks, before, name);
+    }
+  }).pipe(Effect.provide(layer)),
+);
+
 it("an entry without check can't be defined", () => {
   const entry = CATALOGUE.get("task.done")!;
   assert.throws(
@@ -497,6 +576,7 @@ it("who may tap each action is the owner level, but for a task's own people", ()
       [...CATALOGUE].map(([name, entry]) => [name, [entry.tapper, entry.protected]]),
     ),
     {
+      "bills.sender": ["owner_level", false],
       "task.done": ["turn_people", false],
       "task.drop": ["turn_people", false],
       "list.create": ["owner_level", false],

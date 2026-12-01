@@ -32,10 +32,19 @@ export const MONEY_ACTIONS = {
 } as const;
 
 /**
+ * The actions on cards Kin asks for itself. Only the host seals them, from the card's own record,
+ * and none carries a draw, so no agent's ask can carry one.
+ */
+export const KIN_CARD_ACTIONS = {
+  "bills.sender": "bill_sender",
+} as const;
+
+/**
  * The action catalogue's name index (`actionCatalogue.ts`): every name a button may carry, and the
  * one plan kind it runs. The catalogue holds exactly these names; nothing else can be tapped.
  */
 export const ASK_ACTIONS = {
+  ...KIN_CARD_ACTIONS,
   [ASK_RUNS.done]: "done",
   [ASK_RUNS.drop]: "drop",
   [ASK_RUNS.create_list]: "create_list",

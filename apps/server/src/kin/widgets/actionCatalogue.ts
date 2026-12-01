@@ -35,6 +35,7 @@ import { toolAdmitted } from "../lead/SharedTools.ts";
 import { ownerLevel } from "../people/KinAccess.ts";
 import { retell } from "../pulse/KinPulse.ts";
 import { billPaidFactKey } from "../work/statements/debitBill.ts";
+import * as BillSenders from "../work/billMail/billSenders.ts";
 import { KinRecords } from "../work/KinRecords.ts";
 import { homeCurrency } from "../work/companyProfile.ts";
 import { paymentChange } from "../work/leadMoney.ts";
@@ -101,8 +102,9 @@ import {
   type ApplyPlan,
   type BillPaidPlan,
   type BillPlan,
+  type BillSenderPlan,
   type CardDraw,
-  type CardPlan,
+  CardPlan,
   type CorrectPlan,
   type InvoiceAmountPlan,
   type PaymentPlan,
@@ -847,6 +849,68 @@ const markBillPaidEntry = define({
   }),
 });
 
+/*
+ * Kin's own cards. The host hands in the plan it drew from its own record (`HostPlan`); `prepare`
+ * refuses one that no longer holds. Each runs as that card's own tap always ran it.
+ */
+const HostPlan = Schema.Struct({ plan: CardPlan });
+const notTheKind = () => refuse("That action's details don't fit it.");
+
+const billSenderShown = (plan: BillSenderPlan) => ({
+  button: BillSenders.decisionLabel(plan.state),
+  line: `${BillSenders.decisionLabel(plan.state)} · ${plan.address}`,
+});
+const billSenderWaits = Effect.fn("KinActionCatalogue.billSenderWaits")(function* (
+  orgId: KinOrgId,
+  address: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [row] = yield* sql<{ state: string; widgetId: string | null }>`SELECT state,
+      widget_id AS "widgetId" FROM kin_bill_senders WHERE org_id = ${orgId} AND address = ${address}`;
+  return row?.state === "candidate" ? row : undefined;
+});
+
+const billSenderEntry = define({
+  name: "bills.sender",
+  kind: "bill_sender",
+  protected: false,
+  tapper: "owner_level",
+  sealedBy: "host",
+  input: HostPlan,
+  shown: (plan: BillSenderPlan) => billSenderShown(plan),
+  prepare: Effect.fn("KinActionCatalogue.prepareBillSender")(function* (
+    input: typeof HostPlan.Type,
+    ctx: HostCtx,
+  ) {
+    const plan = input.plan;
+    if (plan.kind !== "bill_sender") return yield* notTheKind();
+    if ((yield* billSenderWaits(ctx.orgId, plan.address)) === undefined)
+      return yield* refuse(`${plan.address} isn't waiting for a decision.`);
+    return { plan, ...billSenderShown(plan) };
+  }),
+  check: Effect.fn("KinActionCatalogue.checkBillSender")(function* (
+    plan: BillSenderPlan,
+    ctx: TapCtx,
+  ) {
+    if (!ctx.owner) return yield* notAllowed(BillSenders.BILL_SENDERS_OWNER_ONLY);
+    const row = yield* billSenderWaits(ctx.tap.orgId, plan.address);
+    if (row?.widgetId !== ctx.tap.widget.widgetId)
+      return yield* stale(`${plan.address} was decided since this card was made`);
+  }),
+  run: Effect.fn("KinActionCatalogue.runBillSender")(function* (plan: BillSenderPlan, ctx: TapCtx) {
+    yield* BillSenders.decide(
+      ctx.tap.orgId,
+      ctx.tap.personId,
+      plan.address,
+      plan.state,
+      ctx.tap.widget.widgetId,
+    );
+    return BillSenders.decisionOutcome(plan.state, plan.address);
+  }),
+});
+
+const KIN_CARD_ENTRIES = [billSenderEntry] as const;
+
 /** What only an agent's live call can seal: its turn's own chat and writer go into the plan. */
 const liveCall = (ctx: AgentCtx) =>
   ctx.live === undefined
@@ -1233,6 +1297,7 @@ const invoiceAmountEntry = define({
 });
 
 const ENTRIES = [
+  ...KIN_CARD_ENTRIES,
   TASKS.done,
   TASKS.drop,
   listCreate,
