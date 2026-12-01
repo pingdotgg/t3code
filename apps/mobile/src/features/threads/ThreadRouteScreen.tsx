@@ -673,7 +673,8 @@ function ThreadRouteContent(
     renameThread,
     regenerateThreadTitle,
   } = useThreadListActions();
-  const [customSnoozeOpen, setCustomSnoozeOpen] = useState(false);
+  // Held as the thread it opened for, since the route reuses this screen for the next thread.
+  const [customSnoozeThread, setCustomSnoozeThread] = useState<typeof selectedThread>(null);
   const threadListNow = useThreadListNow(selectedThread ? [selectedThread] : []);
   const continueThreadRun = useAtomCommand(threadEnvironment.startTurn, {
     label: "continue thread",
@@ -1375,7 +1376,7 @@ function ThreadRouteContent(
               id: "snooze:custom",
               title: gt("Custom…", { $context: "custom snooze time" }),
               icon: "calendar.badge.clock",
-              onPress: () => setCustomSnoozeOpen(true),
+              onPress: () => setCustomSnoozeThread(thread),
             },
           ],
         });
@@ -1553,11 +1554,11 @@ function ThreadRouteContent(
           content={inspectorContent}
         />
       ) : null}
-      {customSnoozeOpen ? (
+      {customSnoozeThread !== null ? (
         <CustomSnoozeSheet
-          onClose={() => setCustomSnoozeOpen(false)}
+          onClose={() => setCustomSnoozeThread(null)}
           onSnooze={(snoozedUntil) => {
-            void snoozeThread(selectedThread, snoozedUntil);
+            void snoozeThread(customSnoozeThread, snoozedUntil);
           }}
         />
       ) : null}
