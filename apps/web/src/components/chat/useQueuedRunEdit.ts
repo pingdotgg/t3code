@@ -439,11 +439,10 @@ export function useQueuedRunEdit(input: {
       useComposerDraftStore.getState().getComposerDraft(draftTarget),
     );
     if (finishRemoval(!changedDuringCancel) && !changedDuringCancel) {
-      if (currentRouteThreadKeyRef.current === editKey) {
-        move.clearComposer();
-        focusComposerSoon();
-      }
+      // Clears the draft without releasing the uploads the stash entry now holds.
+      move.clearComposer();
       discardQueuedEditDraft(queuedRunEditDraftId(routeThreadRef, runId));
+      focusComposerSoon();
     }
     return true;
   });

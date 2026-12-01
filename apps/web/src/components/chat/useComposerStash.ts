@@ -743,8 +743,11 @@ export function useComposerStash(input: {
         });
       }
 
+      // A queued edit's cancel can settle after the user switched threads; the live refs then
+      // belong to the thread on screen.
       const clearComposer = () => {
-        promptRef.current = "";
+        const targetOpen = isComposerDraftTargetOpen(composerTargetKey(stashTarget));
+        if (targetOpen) promptRef.current = "";
         clearComposerDraftPromptAndImages(stashTarget);
         clearComposerDraftTerminalContexts(stashTarget);
         setComposerDraftThreadContexts(stashTarget, []);
@@ -761,8 +764,10 @@ export function useComposerStash(input: {
         for (const image of images) {
           releaseAttachmentUpload(image.id);
         }
-        setComposerCursor(0);
-        setComposerTrigger(null);
+        if (targetOpen) {
+          setComposerCursor(0);
+          setComposerTrigger(null);
+        }
       };
       if (movedQueuedMessage) {
         // Written before the cancel so a failed write leaves the message queued; a refused

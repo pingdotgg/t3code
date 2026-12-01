@@ -295,6 +295,42 @@ it("moves an edited queued message to the stash and ends the edit", async () => 
   expect(onMovedToStash).toHaveBeenCalledTimes(1);
 });
 
+it("leaves the thread on screen alone when a queued edit's cancel settles after switching", async () => {
+  const target = DraftId.make("stash-queued-edit-switched");
+  using _draft = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  useComposerDraftStore.getState().setPrompt(target, "Queued follow-up, edited");
+  const promptRef = { current: "Queued follow-up, edited" };
+  let targetOpen = true;
+  const onMovedToStash = vi.fn(async (move: QueuedMessageStashMove) => {
+    targetOpen = false;
+    promptRef.current = "Another thread's draft";
+    move.clearComposer();
+    return true;
+  });
+  await using _screen = await render(
+    <Harness
+      input={{
+        ...queuedEditInput(target, promptRef, { canMoveToStash: true, onMovedToStash }),
+        isComposerDraftTargetOpen: () => targetOpen,
+      }}
+    />,
+  );
+
+  await act(pressStashShortcut);
+
+  await vi.waitFor(() => expect(onMovedToStash).toHaveBeenCalledTimes(1));
+  expect(promptRef.current).toBe("Another thread's draft");
+  expect(useComposerDraftStore.getState().getComposerDraft(target)?.prompt ?? "").toBe("");
+});
+
 it("leaves an edited queued message alone when the stash cannot hold all of it", async () => {
   const target = DraftId.make("stash-queued-edit-attachments");
   using _draft = {
