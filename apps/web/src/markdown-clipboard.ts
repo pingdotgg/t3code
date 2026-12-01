@@ -190,8 +190,16 @@ function numberedListItems(list: Element): { item: Element; number: number }[] {
 function serializeList(list: Element, ordered: boolean, inTableCell: boolean): string {
   const items = numberedListItems(list);
   if (items.length === 0) return "";
+  // Markers past nine digits read as text; numbers counted on from a valid marker follow it anyway.
+  let cap = Infinity;
   return `${items
-    .map(({ item, number }) => serializeListItem(item, ordered, number, inTableCell))
+    .map(({ item, number }, index) => {
+      if (index === 0 || item.hasAttribute("value")) {
+        cap = number <= 999_999_999 ? 999_999_999 : Infinity;
+        return serializeListItem(item, ordered, number, inTableCell);
+      }
+      return serializeListItem(item, ordered, Math.min(number, cap), inTableCell);
+    })
     .join("\n")}\n\n`;
 }
 
