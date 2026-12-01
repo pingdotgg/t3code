@@ -15,7 +15,7 @@ import {
   TODO_LIST_PROMPT,
 } from "../shared.ts";
 
-export function assertTodoListGrokOutput(
+export function assertTodoListRegistryOutput(
   result: OrchestratorV2ScenarioResult,
   transcript: ProviderReplayTranscript,
 ) {
