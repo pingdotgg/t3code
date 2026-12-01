@@ -380,6 +380,22 @@ describe("RemoteEnvironmentAuthorization", () => {
     }),
   );
 
+  it.effect("opens an outdated host's update socket with a ticket, not upgrade headers", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        responses: [websocketTicket("update-ticket")],
+        descriptor: DESCRIPTOR,
+        upgradeHeaders: true,
+      });
+      const { resolver, entry } = yield* directBearerResolver(harness);
+
+      const { prepared } = yield* resolver.prepareForUpdate(entry);
+
+      expect(prepared.socketHeaders).toBeUndefined();
+      expect(prepared.socketUrl).toContain("wsTicket=update-ticket");
+    }),
+  );
+
   it.effect("signs a T3 Connect upgrade for the socket request it authorizes", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({

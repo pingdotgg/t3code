@@ -31,7 +31,8 @@ model.
   the credential (and a DPoP proof for the upgrade request) on `/ws` and skip the ticket. A header
   upgrade refused with 401 or 403 retries once with a ticket, since a proxy can strip headers. A
   route prepared without a connect, as in a check for a better route, still asks for a ticket: no
-  upgrade follows there to refuse a bad credential. A successful handshake grants no extra
+  upgrade follows there to refuse a bad credential. The update socket of an outdated host asks for
+  one too, since it has no retry. A successful handshake grants no extra
   authority: every RPC declares and checks its required scope in
   [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
 - **Secret references need `providers:manage`.** A request that names a secret for the server to

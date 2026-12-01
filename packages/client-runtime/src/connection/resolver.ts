@@ -390,7 +390,8 @@ export const make = Effect.gen(function* () {
     ),
     prepareForUpdate: Effect.fn("clientRuntime.connection.broker.prepareForUpdate")(
       function* (entry) {
-        const { prepared, label, describe } = yield* authorize(entry, false);
+        // This socket has no ticket retry, so a proxy that drops upgrade headers would end it.
+        const { prepared, label, describe } = yield* authorize(entry, true);
         const descriptor = yield* describe;
         return { prepared: { ...prepared, label: label ?? descriptor.label }, descriptor };
       },
