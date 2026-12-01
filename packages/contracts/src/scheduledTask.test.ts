@@ -49,6 +49,7 @@ it.each([
   "{{body.issue..id}}",
   "{{body.issue. .id}}",
   "{{query.foo.}}",
+  "{{query. }}",
 ])("rejects invalid dedupe template %s", (replayKey) => {
   expect(() => decodeUpsertSchedule({ type: "webhook", dedupe: { replayKey } })).toThrow();
   expect(() =>
@@ -61,9 +62,6 @@ it("accepts dedupe templates whose key names contain spaces", () => {
     coalesceKey: "pr-{{ body.pull request.id }}",
   };
   expect(decodeUpsertSchedule({ type: "webhook", dedupe })).toEqual({ type: "webhook", dedupe });
-  expect(() =>
-    decodeUpsertSchedule({ type: "webhook", dedupe: { replayKey: "{{query. }}" } }),
-  ).toThrow();
 });
 describe("webhook filters", () => {
   const accepts = (filters: unknown) => {
