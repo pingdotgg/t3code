@@ -600,6 +600,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.toolCallVisibility !== DEFAULT_UNIFIED_SETTINGS.toolCallVisibility
       ? [gt("Tool calls in chat")]
       : []),
+    ...(settings.showReasoning !== DEFAULT_UNIFIED_SETTINGS.showReasoning
+      ? [gt("Reasoning in chat")]
+      : []),
     ...(settings.screenReaderAnnouncements !== DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements
       ? [gt("Screen reader announcements")]
       : []),
@@ -731,6 +734,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
       sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
       toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
+      showReasoning: DEFAULT_UNIFIED_SETTINGS.showReasoning,
       screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
       screenReaderWindowTitle: DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle,
       environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
@@ -1472,6 +1476,7 @@ export function ChatSettingsPanel() {
 
       <SettingsSection id="activity" title={gt("Activity")}>
         <ToolCallVisibilityRow />
+        <ShowReasoningRow />
       </SettingsSection>
 
       <SettingsSection id="screen-reader" title={gt("Screen reader")}>
@@ -1597,6 +1602,38 @@ function ScreenReaderAnnouncementsRow() {
             ))}
           </SelectPopup>
         </Select>
+      }
+    />
+  );
+}
+
+function ShowReasoningRow() {
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      {...setting("show-reasoning")}
+      description={gt(
+        "Show the agent's thinking between its steps. Turn it off to see only its actions and messages.",
+      )}
+      resetAction={
+        settings.showReasoning !== DEFAULT_UNIFIED_SETTINGS.showReasoning ? (
+          <SettingResetButton
+            ariaLabel={gt("Reset reasoning in chat to default")}
+            onClick={() =>
+              updateSettings({ showReasoning: DEFAULT_UNIFIED_SETTINGS.showReasoning })
+            }
+          />
+        ) : null
+      }
+      control={
+        <Switch
+          checked={settings.showReasoning}
+          onCheckedChange={(checked) => updateSettings({ showReasoning: checked })}
+          aria-label={gt("Reasoning in chat")}
+        />
       }
     />
   );

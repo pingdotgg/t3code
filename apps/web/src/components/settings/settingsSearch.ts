@@ -547,6 +547,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "show-reasoning",
+    title: msg("Reasoning in chat"),
+    to: "/settings/chat",
+    searchTerms: [
+      msg("hide reasoning thinking thoughts chain of thought traces quiet chat activity"),
+    ],
+  },
+  {
     id: "screen-reader-announcements",
     title: msg("Screen reader announcements"),
     to: "/settings/chat",
