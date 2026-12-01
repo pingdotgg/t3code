@@ -3433,6 +3433,18 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 headers: [{ name: "Authorization", value: "Bearer lin", sensitive: true }],
               },
             },
+            {
+              name: "gmail",
+              transport: {
+                type: "http",
+                url: "https://gmailmcp.googleapis.com/mcp/v1",
+                headers: [],
+                oauth: {
+                  clientId: "client-id",
+                  clientSecret: { value: "client-secret", sensitive: true },
+                },
+              },
+            },
           ],
           disabledSkills: ["grill-me"],
           fingerprint: "a",
@@ -3480,6 +3492,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       assert.deepEqual(config["mcp_servers.linear"], {
         url: "https://mcp.linear.app/mcp",
         http_headers: { Authorization: "Bearer lin" },
+      });
+      // A client the user registered with Google, which offers no self-registration.
+      assert.deepEqual(config["mcp_servers.gmail"], {
+        url: "https://gmailmcp.googleapis.com/mcp/v1",
+        http_headers: {},
+        oauth: { client_id: "client-id", client_secret: "client-secret" },
       });
       assert.isUndefined(config.mcp_servers);
       assert.deepEqual(config.skills, { config: [{ name: "grill-me", enabled: false }] });
