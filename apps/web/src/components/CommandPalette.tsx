@@ -308,7 +308,7 @@ import { readPullRequestListPreferences } from "~/components/pullRequest/pullReq
 import { readIssueListPreferences } from "~/components/issue/issueListPreferences";
 import { IssueGlyph } from "~/components/issue/issuePresentation";
 import { NoteCaptureDialogHost, openNoteCapture } from "~/components/issue/NoteCaptureDialog";
-import { NOTES_TRACKER } from "~/components/issue/noteCapture.logic";
+import { notesSearchFromUrl } from "~/components/notes/notesSearch.logic";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
@@ -1872,10 +1872,7 @@ function OpenCommandPaletteDialog(props: {
       title: gt("Open notes"),
       icon: <StickyNoteIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        await navigate({
-          to: "/issues",
-          search: { ...readIssueListPreferences(), host: NOTES_TRACKER },
-        });
+        await navigate({ to: "/notes", search: notesSearchFromUrl({}) });
       },
     });
   }

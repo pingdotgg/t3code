@@ -20,6 +20,7 @@ import {
 } from "../../lib/assistantCitationNavigation";
 import { SidebarProvider } from "../ui/sidebar";
 import {
+  isSidebarUtilityPage,
   startMainAppLocationTracking,
   useCloseAppModal,
   useNavigateToMainApp,
@@ -32,6 +33,7 @@ const liveSources = vi.hoisted(() => new Map<string, Atom.Writable<LiveResult>>(
 const knownEnvironments = vi.hoisted(() => ({
   listed: [] as string[],
   connected: [] as string[],
+  issuesSupported: false,
 }));
 
 vi.mock(import("~/rpc/pluginCards"), async (importOriginal) => ({
@@ -45,6 +47,7 @@ vi.mock(import("../../state/environments"), async (importOriginal) => ({
   useConnectedEnvironmentIds: () => knownEnvironments.connected.map((id) => EnvironmentId.make(id)),
   useEnvironmentIdentities: () =>
     knownEnvironments.listed.map((id) => ({ environmentId: EnvironmentId.make(id), label: id })),
+  useIssuesSupported: () => knownEnvironments.issuesSupported,
 }));
 
 const THREAD_PATH = "/environment-one/thread-one";
@@ -403,5 +406,60 @@ describe("sidebar Board entry", () => {
     await expect
       .element(screen.getByRole("button", { name: "Board, 1 decision waiting", exact: true }))
       .toBeVisible();
+  });
+});
+
+describe("sidebar Notes entry", () => {
+  function showFooter(issuesSupported: boolean, path = "/") {
+    knownEnvironments.listed = [];
+    knownEnvironments.connected = [];
+    knownEnvironments.issuesSupported = issuesSupported;
+    return render(
+      <SidebarProvider>
+        <SidebarChromeFooter />
+      </SidebarProvider>,
+      { router: path },
+    );
+  }
+
+  it("sits directly after Issues while issues are supported", async () => {
+    await using screen = await showFooter(true);
+
+    await expect.element(screen.getByRole("button", { name: "Notes", exact: true })).toBeVisible();
+    const names = screen
+      .getByRole("button")
+      .elements()
+      .map((button) => button.getAttribute("aria-label"));
+    expect(names.indexOf("Notes")).toBe(names.indexOf("Issues") + 1);
+    expect(names.indexOf("Issues")).toBeGreaterThanOrEqual(0);
+  });
+
+  it("is not shown while no environment supports issues", async () => {
+    await using screen = await showFooter(false);
+
+    await expect.element(screen.getByRole("button", { name: "Board", exact: true })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Notes", exact: true }).query()).toBeNull();
+    expect(screen.getByRole("button", { name: "Issues", exact: true }).query()).toBeNull();
+  });
+
+  it("opens /notes, where Back returns to the page the app was on", async () => {
+    await using screen = await showFooter(true, THREAD_PATH);
+    const router = screen.router!;
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+
+    await screen.getByRole("button", { name: "Notes", exact: true }).click();
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/notes"));
+    expect(router.state.location.search).toEqual({});
+    await screen.getByRole("button", { name: "Back", exact: true }).click();
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
+  });
+
+  it.each([
+    ["/notes", true],
+    ["/notes/", false],
+    ["/notebook", false],
+    ["/note", false],
+  ])("classifies %j as a sidebar utility page: %s", (pathname, expected) => {
+    expect(isSidebarUtilityPage(pathname)).toBe(expected);
   });
 });

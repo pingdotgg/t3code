@@ -8,7 +8,6 @@ import {
   issueFilterScopes,
   issueTrackerKey,
   createIssuePageRereader,
-  type EnvironmentIssueEntry,
   type HeldIssuePage,
 } from "@t3tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
@@ -32,7 +31,6 @@ import {
   CircleCheckIcon,
   ClockIcon,
   LayersIcon,
-  NotebookPenIcon,
   PenLineIcon,
   Plug2Icon,
   UserCheckIcon,
@@ -51,10 +49,6 @@ import {
 } from "react";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
-import { openNoteCapture } from "~/components/issue/NoteCaptureDialog";
-import { addComposerDraftNoteContexts } from "~/composerDraftStore";
-import { useHandleNewThread } from "~/hooks/useHandleNewThread";
-import { resolveThreadActionProjectRef } from "~/lib/chatThreadActions";
 import { IssueDetailPanel } from "~/components/issue/IssueDetailPanel";
 import { IssueRow, type IssueRowTarget } from "~/components/issue/IssueRow";
 import {
@@ -77,18 +71,6 @@ import { resolveFilterOptions } from "../pullRequest/pullRequestListOptions";
 import { IssueFiltersMenu } from "./IssueListFilterPickers";
 import { issueFilterProjects, issueListTargets, issueProjectKeys } from "./issuesSearch.logic";
 import { NOTES_TRACKER } from "./noteCapture.logic";
-import {
-  EMPTY_NOTE_SELECTION,
-  canStartNoteThread,
-  groupNotesByRepository,
-  isNoteSelected,
-  noteChipRefFromEntry,
-  noteEmptyReason,
-  selectedNotes,
-  startThreadWithNotes,
-  toggleNoteSelection,
-} from "./noteSelection.logic";
-import type { NoteChipRef } from "~/lib/noteContext";
 import { ISSUE_SAVED_VIEWS } from "./issueSavedViews";
 import { SavedViewsMenu } from "~/components/SavedViewsMenu";
 import { PullRequestCompactFilterMenu } from "../pullRequest/PullRequestCompactFilterMenu";
@@ -98,7 +80,7 @@ import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "~/components/Works
 import { WorkspacePageContainer } from "~/components/WorkspacePageContainer";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
 import { PanelLayoutControls } from "~/components/chat/PanelLayoutControls";
-import { Button, InlineButton } from "~/components/ui/button";
+import { Button } from "~/components/ui/button";
 import {
   Empty,
   EmptyContent,
@@ -109,8 +91,6 @@ import {
 } from "~/components/ui/empty";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/components/ui/menu";
 import { SidebarInset } from "~/components/ui/sidebar";
-import { toastManager } from "~/components/ui/toast";
-import { Toggle } from "~/components/ui/toggle";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
@@ -129,7 +109,7 @@ import {
 } from "~/rightPanelStore";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { useProjects, useServerConfigs } from "~/state/entities";
+import { useProjects } from "~/state/entities";
 import { useEnvironments, useIssuesSupported } from "~/state/environments";
 import { issueEnvironment, useIssueList } from "~/state/issues";
 import { useDebouncedValue } from "~/state/queries";
@@ -245,12 +225,14 @@ export function IssuesPage() {
   );
   const hiddenProjects = issueProjectKeys(search.hideProjects);
 
+  // Notes have their own page; a link or saved view from before still names their host.
+  const host = search.host?.toLowerCase() === NOTES_TRACKER ? undefined : search.host;
   const debouncedQuery = useDebouncedValue(search.q ?? "", 300);
   const listInput: IssueListInput = {
     state: search.status,
     involvement: search.who,
     limit: PAGE_SIZE,
-    ...(search.host ? { host: search.host } : {}),
+    ...(host ? { host } : {}),
     ...(debouncedQuery ? { query: debouncedQuery } : {}),
     ...(search.label?.length ? { labels: search.label } : {}),
     ...(search.assignee ? { assignee: search.assignee } : {}),
@@ -309,8 +291,6 @@ export function IssuesPage() {
     );
   });
   const [loadingMore, setLoadingMore] = useState<string | null>(null);
-  const [noteSelection, setNoteSelection] = useState(EMPTY_NOTE_SELECTION);
-  const [groupNotes, setGroupNotes] = useState(false);
   // One tracker group's button carries on that tracker's scopes only.
   const loadMore = async (environmentId: EnvironmentId, host: string) => {
     const page = held.get(environmentId);
@@ -331,70 +311,45 @@ export function IssuesPage() {
   // Rows grouped per tracker account, so a tracker that cannot be read says so where its rows
   // would be, and each tracker's rows carry on from their own cursors.
   // The server names every tracker so the menu can switch hosts, but reads only the chosen one.
-  const chosenHost = search.host?.toLowerCase();
+  const chosenHost = host?.toLowerCase();
+  const visibleProject = (environmentId: EnvironmentId, id: ProjectId) =>
+    !hiddenProjects.has(pullRequestProjectKey({ environmentId, id }));
   // A server older than `excludeProjectIds` still answers for hidden projects.
-  const shown =
-    chosenHost || hiddenProjects.size > 0
-      ? new Map(
-          [...held].map(([environmentId, page]) => [
-            environmentId,
-            {
-              ...page,
-              entries: page.entries.filter(
-                (entry) =>
-                  !hiddenProjects.has(
-                    pullRequestProjectKey({ environmentId, id: entry.projectId }),
-                  ),
-              ),
-              errors: page.errors.filter(
-                (error) =>
-                  !hiddenProjects.has(
-                    pullRequestProjectKey({ environmentId, id: error.projectId }),
-                  ),
-              ),
-              answer: {
-                ...page.answer,
-                scopes: page.answer.scopes?.filter(
-                  (scope) =>
-                    !hiddenProjects.has(
-                      pullRequestProjectKey({ environmentId, id: scope.projectId }),
-                    ),
-                ),
-                trackers: chosenHost
-                  ? page.answer.trackers.filter(
-                      (tracker) => tracker.host.toLowerCase() === chosenHost,
-                    )
-                  : page.answer.trackers,
-              },
-            },
-          ]),
-        )
-      : held;
-  const groups = groupIssues(shown, debouncedQuery, projects, search.order ?? "updated");
-  const noteRows = groups.flatMap((group) =>
-    group.rows.flatMap((row) => noteChipRefFromEntry(row) ?? []),
+  const shown = new Map(
+    [...held].map(([environmentId, page]) => [
+      environmentId,
+      {
+        ...page,
+        entries: page.entries.filter(
+          (entry) =>
+            entry.tracker !== NOTES_TRACKER && visibleProject(environmentId, entry.projectId),
+        ),
+        errors: page.errors.filter((error) => visibleProject(environmentId, error.projectId)),
+        answer: {
+          ...page.answer,
+          scopes: page.answer.scopes?.filter((scope) =>
+            visibleProject(environmentId, scope.projectId),
+          ),
+          trackers: page.answer.trackers.filter(
+            (tracker) =>
+              tracker.tracker !== NOTES_TRACKER &&
+              (!chosenHost || tracker.host.toLowerCase() === chosenHost),
+          ),
+        },
+      },
+    ]),
   );
-  const selectedNoteRefs = selectedNotes(noteSelection, listKey, noteRows);
-  const notesEnvironmentId =
-    [...shown].find(([, page]) =>
-      page.answer.trackers.some((tracker) => tracker.tracker === NOTES_TRACKER),
-    )?.[0] ?? null;
-  const emptyReason = noteEmptyReason({
-    query: debouncedQuery,
-    status: search.status,
-    involvement: search.who,
-    labels: search.label ?? [],
-    assignee: search.assignee,
-  });
-  const openNotesSetting = () => void navigate({ to: "/settings/source-control" });
+  const groups = groupIssues(shown, debouncedQuery, projects, search.order ?? "updated");
   const filterScopes = issueFilterScopes(
     shown,
     projects.filter((project) => !hiddenProjects.has(pullRequestProjectKey(project))),
   );
 
   const hostOptions = hostOptionsFor(
-    [...held.values()].flatMap((page) => page.answer.trackers),
-    search.host,
+    [...held.values()].flatMap((page) =>
+      page.answer.trackers.filter((tracker) => tracker.tracker !== NOTES_TRACKER),
+    ),
+    host,
     resolve,
   );
 
@@ -639,13 +594,12 @@ export function IssuesPage() {
       ) : null}
       {groups.map((group) => {
         const presentation = issueTrackerPresentation(group.tracker.tracker);
-        const isNotes = group.tracker.tracker === NOTES_TRACKER;
         const showScope = new Set(group.rows.map((row) => row.scope.toLowerCase())).size > 1;
-        const heading = (
-          <h2 className="flex min-w-0 items-center gap-1.5 whitespace-nowrap px-3 text-xs font-medium text-muted-foreground">
-            <presentation.Icon aria-hidden className="size-3.5 shrink-0" />
-            <span className="shrink-0">{presentation.providerName}</span>
-            {isNotes ? null : (
+        return (
+          <section key={issueTrackerKey(group.tracker)} className="flex flex-col gap-1">
+            <h2 className="flex min-w-0 items-center gap-1.5 whitespace-nowrap px-3 text-xs font-medium text-muted-foreground">
+              <presentation.Icon aria-hidden className="size-3.5 shrink-0" />
+              <span className="shrink-0">{presentation.providerName}</span>
               <span className="min-w-0 truncate font-normal">
                 {presentation.providerName.toLowerCase() !== group.tracker.host
                   ? `· ${group.tracker.host} `
@@ -655,57 +609,7 @@ export function IssuesPage() {
                   count: group.tracker.projectCount,
                 })}
               </span>
-            )}
-          </h2>
-        );
-        const renderRow = (row: EnvironmentIssueEntry) => {
-          const key = issueEntryKey(row);
-          const selected =
-            renderedSurface?.kind === "issue" &&
-            renderedSurface.environmentId === row.environmentId &&
-            issueEntryKey({
-              ...renderedSurface,
-              host: renderedSurface.host ?? "",
-              projectId: renderedSurface.projectId as ProjectId,
-            }) === key;
-          const note = isNotes ? noteChipRefFromEntry(row) : null;
-          return (
-            <IssueRow
-              key={`${row.environmentId}:${key}`}
-              entry={row}
-              selected={selected}
-              showScope={showScope}
-              showTracker={showTracker}
-              {...(capableEnvironments.length > 1 && environmentLabels.has(row.environmentId)
-                ? { environmentLabel: environmentLabels.get(row.environmentId) }
-                : {})}
-              {...(note === null
-                ? {}
-                : {
-                    noteSelected: isNoteSelected(noteSelection, listKey, note),
-                    onToggleNote: () =>
-                      setNoteSelection((current) => toggleNoteSelection(current, listKey, note)),
-                  })}
-              onSelect={selectEntry}
-            />
-          );
-        };
-        const folderEnvironmentId = group.errors[0]?.environmentId ?? notesEnvironmentId;
-        return (
-          <section key={issueTrackerKey(group.tracker)} className="flex flex-col gap-1">
-            {isNotes ? (
-              <div className="flex min-w-0 items-center justify-between gap-2">
-                {heading}
-                <NotesGroupActions
-                  selected={selectedNoteRefs}
-                  groupByRepository={groupNotes}
-                  onGroupByRepository={setGroupNotes}
-                  onStarted={() => setNoteSelection(EMPTY_NOTE_SELECTION)}
-                />
-              </div>
-            ) : (
-              heading
-            )}
+            </h2>
             {!group.tracker.configured ? (
               <p className="px-3 text-sm text-muted-foreground">
                 {group.tracker.detail === null
@@ -718,52 +622,42 @@ export function IssuesPage() {
                 key={`${error.environmentId}:${error.projectTitle}`}
                 className="px-3 text-xs text-destructive"
               >
-                {isNotes ? error.message : `${error.projectTitle}: ${error.message}`}
+                {`${error.projectTitle}: ${error.message}`}
               </p>
             ))}
-            {isNotes && group.errors.length > 0 && folderEnvironmentId !== null ? (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 text-xs text-muted-foreground">
-                <NotesFolderLine
-                  environmentId={folderEnvironmentId}
-                  onOpenSetting={openNotesSetting}
-                />
-                <Button size="xs" variant="outline" onClick={list.retry}>
-                  <T>Retry</T>
-                </Button>
-              </div>
-            ) : null}
             {group.tracker.configured && group.rows.length === 0 && group.errors.length === 0 ? (
-              isNotes ? (
-                <NotesEmptyState
-                  reason={emptyReason}
-                  environmentId={notesEnvironmentId}
-                  onOpenSetting={openNotesSetting}
-                />
-              ) : (
-                <p className="px-3 text-sm text-muted-foreground">
-                  {debouncedQuery ? (
-                    <T>Nothing matches that.</T>
-                  ) : (
-                    <T>No issues under these filters.</T>
-                  )}
-                </p>
-              )
+              <p className="px-3 text-sm text-muted-foreground">
+                {debouncedQuery ? (
+                  <T>Nothing matches that.</T>
+                ) : (
+                  <T>No issues under these filters.</T>
+                )}
+              </p>
             ) : null}
-            {isNotes && groupNotes
-              ? groupNotesByRepository(group.rows).map((repositoryGroup) => (
-                  <div
-                    key={repositoryGroup.repository ?? ""}
-                    role="group"
-                    aria-label={repositoryGroup.repository ?? gt("No repository")}
-                    className="flex flex-col gap-1"
-                  >
-                    <h3 className="truncate px-3 pt-2 font-mono text-xs text-muted-foreground">
-                      {repositoryGroup.repository ?? gt("No repository")}
-                    </h3>
-                    {repositoryGroup.rows.map(renderRow)}
-                  </div>
-                ))
-              : group.rows.map(renderRow)}
+            {group.rows.map((row) => {
+              const key = issueEntryKey(row);
+              const selected =
+                renderedSurface?.kind === "issue" &&
+                renderedSurface.environmentId === row.environmentId &&
+                issueEntryKey({
+                  ...renderedSurface,
+                  host: renderedSurface.host ?? "",
+                  projectId: renderedSurface.projectId as ProjectId,
+                }) === key;
+              return (
+                <IssueRow
+                  key={`${row.environmentId}:${key}`}
+                  entry={row}
+                  selected={selected}
+                  showScope={showScope}
+                  showTracker={showTracker}
+                  {...(capableEnvironments.length > 1 && environmentLabels.has(row.environmentId)
+                    ? { environmentLabel: environmentLabels.get(row.environmentId) }
+                    : {})}
+                  onSelect={selectEntry}
+                />
+              );
+            })}
             {group.more.map((environmentId) => {
               const page = held.get(environmentId);
               const moreFailure = page ? issueMoreFailureForHost(page, group.tracker.host) : null;
@@ -903,7 +797,7 @@ export function IssuesPage() {
                 {hostOptions.length > 1 ? (
                   <FilterMenu
                     label={gt("Filter by tracker")}
-                    value={search.host ?? ""}
+                    value={host ?? ""}
                     options={hostOptions}
                     onChange={(host) => updateSearch({ host: host || undefined })}
                   />
@@ -1075,156 +969,5 @@ function FilterMenu<Value extends string>({
         </MenuRadioGroup>
       </MenuPopup>
     </Menu>
-  );
-}
-
-function readableError(error: unknown) {
-  return error instanceof Error && error.message ? error.message : m(msg("The request failed."));
-}
-
-function useNotesFolderLabel(environmentId: EnvironmentId | null) {
-  const gt = useGT();
-  const configs = useServerConfigs();
-  const configured =
-    environmentId === null ? undefined : configs.get(environmentId)?.settings.notesDirectory;
-  return configured ?? gt("RuCode home/notes");
-}
-
-function NotesFolderLine({
-  environmentId,
-  onOpenSetting,
-}: {
-  readonly environmentId: EnvironmentId | null;
-  readonly onOpenSetting: () => void;
-}) {
-  const folder = useNotesFolderLabel(environmentId);
-  return (
-    <span className="flex min-w-0 flex-wrap items-center gap-x-1.5">
-      <span className="min-w-0 truncate font-mono">{folder}</span>
-      <InlineButton onClick={onOpenSetting}>
-        <T>Change in Settings</T>
-      </InlineButton>
-    </span>
-  );
-}
-
-function NotesEmptyState({
-  reason,
-  environmentId,
-  onOpenSetting,
-}: {
-  readonly reason: "search" | "filtered" | "empty";
-  readonly environmentId: EnvironmentId | null;
-  readonly onOpenSetting: () => void;
-}) {
-  if (reason === "search") {
-    return (
-      <p className="px-3 text-sm text-muted-foreground">
-        <T>Nothing matches that.</T>
-      </p>
-    );
-  }
-  if (reason === "filtered") {
-    return (
-      <div className="flex flex-wrap items-center gap-3 px-3 text-sm text-muted-foreground">
-        <p>
-          <T>No notes under these filters.</T>
-        </p>
-        <Button size="xs" variant="outline" onClick={openNoteCapture}>
-          <T>New note</T>
-        </Button>
-      </div>
-    );
-  }
-  return (
-    <Empty>
-      <EmptyMedia variant="icon">
-        <NotebookPenIcon />
-      </EmptyMedia>
-      <EmptyHeader>
-        <EmptyTitle>
-          <T>No notes yet</T>
-        </EmptyTitle>
-        <EmptyDescription>
-          <T>Jot something down now and start a thread from it later.</T>
-        </EmptyDescription>
-      </EmptyHeader>
-      <EmptyContent>
-        <Button variant="outline" onClick={openNoteCapture}>
-          <T>New note</T>
-        </Button>
-        <div className="text-xs text-muted-foreground">
-          <NotesFolderLine environmentId={environmentId} onOpenSetting={onOpenSetting} />
-        </div>
-      </EmptyContent>
-    </Empty>
-  );
-}
-
-function NotesGroupActions({
-  selected,
-  groupByRepository,
-  onGroupByRepository,
-  onStarted,
-}: {
-  readonly selected: ReadonlyArray<NoteChipRef>;
-  readonly groupByRepository: boolean;
-  readonly onGroupByRepository: (next: boolean) => void;
-  readonly onStarted: () => void;
-}) {
-  const context = useHandleNewThread();
-  const [starting, setStarting] = useState(false);
-  const start = async () => {
-    if (starting) return;
-    setStarting(true);
-    const outcome = await startThreadWithNotes({
-      notes: selected,
-      projectRef: resolveThreadActionProjectRef({
-        ...context,
-        activeThread: context.activeThread ?? undefined,
-      }),
-      newThread: (projectRef, options) => context.handleNewThread(projectRef, options),
-      addNotes: (draftId, notes) => addComposerDraftNoteContexts(draftId, notes),
-    });
-    setStarting(false);
-    if (outcome.status === "started") {
-      onStarted();
-      return;
-    }
-    toastManager.add({
-      type: "error",
-      title: m(msg("Could not start a thread")),
-      description:
-        outcome.status === "failed"
-          ? readableError(outcome.error)
-          : outcome.status === "timed-out"
-            ? m(msg("The server did not answer."))
-            : outcome.status === "mixed-environments"
-              ? m(msg("These notes are on different machines. Select notes from one machine."))
-              : m(msg("Pick a project first.")),
-      ...(outcome.status === "mixed-environments"
-        ? {}
-        : { actionProps: { children: m(msg("Retry")), onClick: () => void start() } }),
-    });
-  };
-  return (
-    <div className="flex shrink-0 items-center gap-1.5">
-      <Toggle
-        size="xs"
-        variant="outline"
-        pressed={groupByRepository}
-        onPressedChange={onGroupByRepository}
-      >
-        <T>Group by repository</T>
-      </Toggle>
-      <Button
-        size="xs"
-        variant="outline"
-        disabled={!canStartNoteThread(selected) || starting}
-        onClick={() => void start()}
-      >
-        <T>Start a thread with these</T>
-      </Button>
-    </div>
   );
 }
