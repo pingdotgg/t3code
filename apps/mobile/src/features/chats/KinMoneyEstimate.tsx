@@ -13,7 +13,7 @@ import {
   type KinRates,
 } from "@t3tools/client-runtime/kin/kinCurrency";
 import { kinListSend } from "@t3tools/client-runtime/kin/kinLists";
-import { kinRatesLine } from "@t3tools/client-runtime/kin/kinMoneyHome";
+import { kinNoOwnRatesLine, kinRatesLine } from "@t3tools/client-runtime/kin/kinMoneyHome";
 import {
   EnvironmentId,
   KinOrgId,
@@ -243,9 +243,7 @@ function KinRatesForm(
       <ListSection title={KIN_CURRENCY.ownRates}>
         {profile.rates.length === 0 ? (
           <Text textRole="body" className="bg-grouped-card px-4 py-3 text-foreground-muted">
-            {(profile.referenceRates ?? []).length > 0
-              ? KIN_CURRENCY.noOwnRates
-              : KIN_CURRENCY.noRates}
+            {kinNoOwnRatesLine(profile)}
           </Text>
         ) : (
           profile.rates.map((rate) => (

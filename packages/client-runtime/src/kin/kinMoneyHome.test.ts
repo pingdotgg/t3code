@@ -13,6 +13,7 @@ import {
   kinBankHero,
   kinFigureEntries,
   kinNextDaysLine,
+  kinNoOwnRatesLine,
   kinOwedRows,
   kinPartnerRows,
   kinRatesLine,
@@ -635,6 +636,17 @@ describe("kinRatesLine", () => {
     );
     expect(kinRatesLine({ rates: [], autoRates: false }, now, zone)).toBe(
       "Reference rates are off, so only rates you set are used",
+    );
+  });
+
+  it("with none set by hand, says Kin uses the reference rates, and 'no rates' only when there are none", () => {
+    const reference = [{ currency: "EUR", rate: "0.0108", asOf: "2026-11-30" }];
+    expect(kinNoOwnRatesLine({ referenceRates: reference } as never)).toBe(
+      "None. Kin uses the reference rates.",
+    );
+    expect(kinNoOwnRatesLine({})).toBe("No rates yet, so no foreign amount shows an estimate.");
+    expect(kinNoOwnRatesLine({ referenceRates: [] })).toBe(
+      "No rates yet, so no foreign amount shows an estimate.",
     );
   });
 });
