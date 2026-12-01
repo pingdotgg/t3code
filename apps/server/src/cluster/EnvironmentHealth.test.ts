@@ -47,6 +47,7 @@ const healthWith = (options: { readonly failing?: boolean } = {}) =>
               hosts: options.failing
                 ? Effect.fail(unreachable)
                 : Effect.succeed({ now: 1_000_000, hosts: registryHosts }),
+              lastHosts: Effect.succeedNone,
               leases: Effect.succeed([]),
               acquire: () => Effect.die("unused"),
               readState: (name: string) =>

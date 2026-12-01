@@ -661,16 +661,54 @@ describe("VoiceOutbox", () => {
     expect(h.stored.get("voice-1")?.phase).toBe("processing");
   });
 
-  it("puts the words of a delivery that gave up into the draft", async () => {
+  it("sends the words itself when the service gave up delivering them", async () => {
+    const h = harness({ speaker: "Gerrit" });
+    await h.finish("send");
+    h.jobs.set("voice-1", {
+      ...h.done("hallo"),
+      status: "failed",
+      lastError: "Could not deliver to the chat: This service cannot address the chat's thread id.",
+    });
+    await h.outbox.poll();
+    expect(h.sendToThread).toHaveBeenCalledWith({
+      id: "voice-1",
+      environmentId: "env",
+      threadId: "thread",
+      text: "[Voice message from Gerrit]\n\ntyped\n\nhallo",
+      steers: false,
+    });
+    expect(h.client.acknowledge).toHaveBeenCalledWith("voice-1");
+    expect(h.stored.size).toBe(0);
+  });
+
+  it("keeps undelivered words when this phone cannot queue them either, and retries from here", async () => {
     const h = harness();
     await h.finish("send");
+    h.sendToThread.mockRejectedValueOnce(new Error("storage full"));
     h.jobs.set("voice-1", {
       ...h.done("hallo"),
       status: "failed",
       lastError: "Could not deliver to the chat: server down",
     });
     await h.outbox.poll();
-    expect(h.stored.get("voice-1")).toMatchObject({ phase: "failed", transcript: "hallo" });
+    expect(h.stored.get("voice-1")).toMatchObject({
+      phase: "failed",
+      transcript: "hallo",
+      error: "This phone could not queue the words: storage full",
+    });
+
+    await h.outbox.retry("voice-1");
+    expect(h.client.retry).not.toHaveBeenCalled();
+    expect(h.sendToThread).toHaveBeenCalledTimes(2);
+    expect(h.stored.size).toBe(0);
+  });
+
+  it("puts undelivered words into the draft on dismiss", async () => {
+    const h = harness();
+    await h.finish("send");
+    h.sendToThread.mockRejectedValueOnce(new Error("storage full"));
+    h.jobs.set("voice-1", { ...h.done("hallo"), status: "failed", lastError: "x" });
+    await h.outbox.poll();
 
     await h.outbox.dismiss("voice-1");
     expect(h.drafts.get("owner")).toBe("typed\n\nhallo");

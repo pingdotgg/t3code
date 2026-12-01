@@ -2420,6 +2420,80 @@ it.effect.each([
   ).pipe(Effect.provide(layer)),
 );
 
+// Each answer takes about a frame; awaiting it made every wheel wait for the one before.
+it.effect("streamed wheels go out without waiting for Chromium's answer, up to a bound", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      const session = contexts[0]!.sessions.at(-1)!;
+      const send = session.send.getMockImplementation()!;
+      const answer = Promise.withResolvers<void>();
+      yield* Effect.addFinalizer(() => Effect.sync(() => answer.resolve()));
+      session.send.mockClear();
+      session.send.mockImplementation(async (method, input) => {
+        if (method === "Input.dispatchMouseEvent") await answer.promise;
+        return send(method, input);
+      });
+      const wheels = (from: number, to: number) =>
+        Effect.forEach(
+          Array.from({ length: to - from }, (_, index) => from + index),
+          (x) => viewer.input({ type: "wheel", x, y: 1, deltaY: 10 }),
+        );
+      // Different points never merge, so each one is its own dispatch.
+      yield* wheels(0, 4);
+      const pending = yield* wheels(4, 6).pipe(Effect.forkScoped({ startImmediately: true }));
+      const dispatched = () =>
+        session.send.mock.calls.flatMap(([method, input]) =>
+          method === "Input.dispatchMouseEvent" ? [input] : [],
+        );
+      expect(dispatched()).toMatchObject([0, 1, 2, 3].map((x) => ({ type: "mouseWheel", x })));
+      answer.resolve();
+      yield* Fiber.join(pending);
+      expect(dispatched()).toMatchObject(
+        [0, 1, 2, 3, 4, 5].map((x) => ({ type: "mouseWheel", x })),
+      );
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+// A phone asks for 3x its CSS size, but the page renders at 2x: half the cap was 3/4 of the capture.
+it.effect("motion frames shrink from the page's capture, not from the viewer's cap", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer({
+        ...viewerInput(tabId, true),
+        maxWidth: 3840,
+        maxHeight: 2400,
+      });
+      yield* viewer.input({ type: "takeControl" });
+      const session = contexts[0]!.sessions.at(-1)!;
+      const send = session.send.getMockImplementation()!;
+      const restarted = Promise.withResolvers<unknown>();
+      session.send.mockClear();
+      session.send.mockImplementation(async (method, input) => {
+        if (method === "Page.startScreencast") restarted.resolve(input);
+        return send(method, input);
+      });
+      yield* viewer.input({ type: "wheel", x: 1, y: 1, deltaY: 10 });
+      for (const sessionId of [1, 2, 3, 4]) {
+        session.emit("Page.screencastFrame", {
+          data: Buffer.from(`frame ${sessionId}`).toString("base64"),
+          sessionId,
+          metadata: { deviceWidth: 1280 },
+        });
+      }
+      // The fake page is 1280x800 CSS pixels, captured at 2560x1600.
+      expect(yield* Effect.promise(() => restarted.promise)).toMatchObject({
+        maxWidth: 960,
+        maxHeight: 600,
+      });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("only the controlling viewer's copy and cut keys reach its clipboard", () =>
   Effect.scoped(
     Effect.gen(function* () {

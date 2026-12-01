@@ -112,6 +112,10 @@ const SCREENCAST_SETTLE_MS = 200;
 const SCREENCAST_MOTION_FRAMES = 4;
 const SCREENCAST_MOTION_WINDOW_MS = 300;
 const SCREENCAST_MOTION_QUALITY = 50;
+// Of the full capture: 3/4 of a CSS pixel. Over a tunnel the link's bandwidth sets the frame rate.
+const SCREENCAST_MOTION_SCALE = 0.375;
+// Chromium answers a wheel only once the page handled it; this many may wait for that answer.
+const WHEELS_IN_FLIGHT = 4;
 const HOST_RECONNECT_DELAY = "1 second";
 const DESKTOP_ATTACH_TIMEOUT = "10 seconds";
 // A viewer still is best-effort; a capture Chromium never answers must not hold the capture lock.
@@ -424,6 +428,8 @@ interface ViewerState {
   readonly pause: () => Promise<void>;
   readonly resume: () => Promise<void>;
   scrolledAt: number;
+  /** Wheels Chromium has not answered yet. */
+  readonly wheels: Set<Promise<void>>;
 
   requestedSize: { width: number; height: number; order: number } | null;
 }
@@ -3295,17 +3301,25 @@ const make = Effect.gen(function* () {
         }
         return;
       }
-      case "wheel":
+      case "wheel": {
         viewer.scrolledAt = Date.now();
-        await session.send("Input.dispatchMouseEvent", {
-          type: "mouseWheel",
-          x: num(message.x),
-          y: num(message.y),
-          deltaX: num(message.deltaX),
-          deltaY: num(message.deltaY),
-          modifiers,
-        });
+        // Awaiting each answer (about a frame) would make scrolling lag on every wheel; a stuck
+        // page still holds later wheels in the merging queue.
+        if (viewer.wheels.size >= WHEELS_IN_FLIGHT) await Promise.race(viewer.wheels);
+        const wheel = session
+          .send("Input.dispatchMouseEvent", {
+            type: "mouseWheel",
+            x: num(message.x),
+            y: num(message.y),
+            deltaX: num(message.deltaX),
+            deltaY: num(message.deltaY),
+            modifiers,
+          })
+          .then(constVoid, constVoid)
+          .finally(() => viewer.wheels.delete(wheel));
+        viewer.wheels.add(wheel);
         return;
+      }
       case "key": {
         const key = typeof message.key === "string" ? message.key : "";
         const code = typeof message.code === "string" ? message.code : "";
@@ -3473,6 +3487,17 @@ const make = Effect.gen(function* () {
     const recentFrames: Array<number> = [];
     let screencastParams = Promise.resolve();
     let screencastScale = 1;
+    // A viewer's cap is usually larger than the page's real capture (a phone asks for 3x, the
+    // page renders at 2x), so motion frames shrink from the capture, not from the cap.
+    const screencastSize = (scale: number) => {
+      const page = scale < 1 && !tab.desktop ? tab.page.viewportSize() : null;
+      const width = page ? Math.min(input.maxWidth, page.width * RENDER_SCALE) : input.maxWidth;
+      const height = page ? Math.min(input.maxHeight, page.height * RENDER_SCALE) : input.maxHeight;
+      return {
+        maxWidth: Math.max(1, Math.round(width * scale)),
+        maxHeight: Math.max(1, Math.round(height * scale)),
+      };
+    };
     const startScreencast = (scale: number) => {
       screencastScale = scale;
       screencastParams = screencastParams.then(async () => {
@@ -3482,8 +3507,7 @@ const make = Effect.gen(function* () {
           .send("Page.startScreencast", {
             format: "jpeg",
             quality: screencastScale < 1 ? Math.min(quality, SCREENCAST_MOTION_QUALITY) : quality,
-            maxWidth: Math.max(1, Math.round(input.maxWidth * screencastScale)),
-            maxHeight: Math.max(1, Math.round(input.maxHeight * screencastScale)),
+            ...screencastSize(screencastScale),
           })
           .catch(constVoid);
       });
@@ -3537,6 +3561,7 @@ const make = Effect.gen(function* () {
       },
       resume: () => startScreencast(screencastScale),
       scrolledAt: 0,
+      wheels: new Set(),
       requestedSize: null,
     };
     yield* Effect.acquireRelease(
@@ -3595,7 +3620,7 @@ const make = Effect.gen(function* () {
         arrivedAt - viewer.scrolledAt < SCREENCAST_MOTION_WINDOW_MS
       ) {
         motion = true;
-        void startScreencast(0.5);
+        void startScreencast(SCREENCAST_MOTION_SCALE);
       } else if (motion && arrivedAt - viewer.scrolledAt > SCREENCAST_SETTLE_MS) {
         motion = false;
         recentFrames.length = 0;

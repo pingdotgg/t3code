@@ -1,9 +1,14 @@
-import { isLinkedThreadWorking, linkedThreadFailure } from "@t3tools/client-runtime/linked-thread";
+import {
+  isLinkedThreadWorking,
+  linkedThreadCopyNotice,
+  linkedThreadFailure,
+} from "@t3tools/client-runtime/linked-thread";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { EyeIcon, PlugIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { useClientSettings } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type LinkedThreadSurface, linkedThreadTitle } from "../../linkedThreadSurface";
 import { useEnvironment } from "../../state/environments";
@@ -22,6 +27,7 @@ import {
   ReadOnlyComposerStatus,
 } from "./ReadOnlyComposerBar";
 import { Spinner } from "../ui/spinner";
+import { formatDateTimeTimestamp } from "../../timestampFormat";
 import { toastManager } from "../ui/toast";
 import type { MessagesTimelineHistoryControls } from "./MessagesTimeline";
 import { ReadOnlyThreadTimeline } from "./ReadOnlyThreadTimeline";
@@ -151,6 +157,21 @@ export function LinkedThread(props: {
     </Button>
   );
   const failure = error === null ? null : linkedThreadFailure(error, { via, label }, m);
+  const timestampFormat = useClientSettings((s) => s.timestampFormat);
+  const copyNotice =
+    failure !== null || view === null || view.copiedAt === null
+      ? null
+      : linkedThreadCopyNotice(
+          {
+            via,
+            label,
+            copiedAt: formatDateTimeTimestamp(
+              new Date(view.copiedAt).toISOString(),
+              timestampFormat,
+            ),
+          },
+          m,
+        );
   const retryAction = failure?.retryable ? (
     <AlertAction>
       <Button size="sm" variant="outline" onClick={retry}>
@@ -228,6 +249,16 @@ export function LinkedThread(props: {
         >
           {() => (
             <>
+              {copyNotice === null ? null : (
+                <div className="chat-composer-lane shrink-0 pb-2">
+                  <div className="chat-content-lane">
+                    <Alert variant="warning">
+                      <AlertTitle>{copyNotice.title}</AlertTitle>
+                      <AlertDescription>{copyNotice.detail}</AlertDescription>
+                    </Alert>
+                  </div>
+                </div>
+              )}
               {failure === null ? null : (
                 <div className="chat-composer-lane shrink-0 pb-2">
                   <div className="chat-content-lane">

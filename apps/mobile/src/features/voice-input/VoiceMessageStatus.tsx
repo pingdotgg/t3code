@@ -1,4 +1,5 @@
 import { T, useGT, useMessages } from "gt-react-native";
+import { useState } from "react";
 import { Pressable, View } from "react-native";
 import Reanimated, { ReduceMotion, useAnimatedStyle, withTiming } from "react-native-reanimated";
 
@@ -14,10 +15,13 @@ import {
   useVoiceProgress,
   voiceOutbox,
 } from "./voiceOutboxRuntime";
+import { copyVoiceWords, hasVoiceAudio, shareVoiceAudio } from "./voiceRescue";
 import {
   canToggleVoiceSteering,
+  voiceFailureDetail,
   voiceItemLabel,
   voiceItemSteers,
+  voiceItemWords,
   voiceProgressDisplay,
 } from "./voiceThreadMessages";
 
@@ -77,6 +81,28 @@ export function VoiceItemStatus(props: {
       onConfirm: () => void voiceOutbox.dismiss(item.id),
     });
   };
+  const words = voiceItemWords(item);
+  const [copied, setCopied] = useState(false);
+  // What happened in full, and the words or the audio to take elsewhere, whatever the phase.
+  const openDetails = () => {
+    const detail = voiceFailureDetail(item, label);
+    const audio = hasVoiceAudio(item);
+    Dialog.alert(
+      gt("Voice message"),
+      [
+        progress.notice ? `${label} · ${progress.notice}` : label,
+        detail ? gt("Details: {detail}", { detail }) : null,
+        words ? null : audio ? gt("No words yet. You can share the recording itself.") : null,
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+      [
+        ...(words ? [{ text: gt("Copy words"), onPress: () => copyVoiceWords(item) }] : []),
+        ...(audio ? [{ text: gt("Share recording"), onPress: () => shareVoiceAudio(item) }] : []),
+        { text: gt("Close"), style: "cancel" as const },
+      ],
+    );
+  };
   const textSize = compact ? "text-xs" : "text-sm";
   return (
     <View className={cn("min-w-0 shrink flex-row items-center", compact ? "gap-1.5" : "gap-2")}>
@@ -99,18 +125,26 @@ export function VoiceItemStatus(props: {
           </Text>
         </>
       )}
-      <Text
+      <Pressable
+        accessibilityHint={gt("Shows what happened, with the words to copy")}
         accessibilityLabel={spoken}
         accessibilityLiveRegion="polite"
-        className={cn(
-          "min-w-0 shrink font-t3-medium",
-          textSize,
-          item.phase === "failed" ? "text-danger-foreground" : "text-foreground-muted",
-        )}
-        numberOfLines={2}
+        accessibilityRole="button"
+        className="min-h-7 min-w-0 shrink justify-center active:opacity-70"
+        onPress={openDetails}
       >
-        {progress.notice ? `${label} · ${progress.notice}` : label}
-      </Text>
+        <Text
+          className={cn(
+            "font-t3-medium",
+            textSize,
+            item.phase === "failed" ? "text-danger-foreground" : "text-foreground-muted",
+          )}
+          importantForAccessibility="no"
+          numberOfLines={2}
+        >
+          {progress.notice ? `${label} · ${progress.notice}` : label}
+        </Text>
+      </Pressable>
       {progress.fraction === null ? null : (
         <Text
           className={cn(
@@ -124,6 +158,31 @@ export function VoiceItemStatus(props: {
           {progress.remaining ?? ""}
         </Text>
       )}
+      {item.phase === "failed" ? (
+        <Pressable
+          accessibilityLabel={words ? gt("Copy words") : gt("Share recording")}
+          accessibilityRole="button"
+          className="size-7 items-center justify-center active:opacity-70"
+          hitSlop={8}
+          onPress={() => {
+            if (!words) {
+              if (hasVoiceAudio(item)) shareVoiceAudio(item);
+              else openDetails();
+              return;
+            }
+            copyVoiceWords(item);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1_500);
+          }}
+        >
+          <SymbolView
+            name={copied ? "checkmark" : words ? "doc.on.doc" : "square.and.arrow.up"}
+            size={13}
+            tintColorClassName="accent-icon-muted"
+            type="monochrome"
+          />
+        </Pressable>
+      ) : null}
       {item.phase === "failed" || canTryNow ? (
         <Pressable
           accessibilityRole="button"

@@ -31,6 +31,39 @@ export const peerLinkListsAtom = environmentAtomList("peer-links:lists", (enviro
   peerLinkEnvironment.list({ environmentId, input: {} }),
 );
 
+const peerLinkNamesListAtom = environmentAtomList("peer-links:names", (environmentId) =>
+  peerLinkEnvironment.names({ environmentId, input: {} }),
+);
+
+/**
+ * A connected environment this client may read threads on that links to `environmentId`, so a
+ * thread there can still be read through it while `environmentId` itself is out of reach. Asks
+ * only while `environmentId` is given.
+ */
+export function useLinkedReader(environmentId: EnvironmentId | null): {
+  readonly viaEnvironmentId: EnvironmentId;
+  readonly via: string;
+  readonly label: string;
+} | null {
+  const hosts = usePeerLinkHosts().filter(
+    (environment) => environmentId !== null && environment.environmentId !== environmentId,
+  );
+  const lists = useAtomValue(
+    peerLinkNamesListAtom(environmentIdsKey(hosts.map((host) => host.environmentId))),
+  );
+  for (const [index, host] of hosts.entries()) {
+    const list = lists[index];
+    const link =
+      list?._tag === "Success"
+        ? list.value.links.find((candidate) => candidate.environmentId === environmentId)
+        : undefined;
+    if (link !== undefined) {
+      return { viaEnvironmentId: host.environmentId, via: host.label, label: link.label };
+    }
+  }
+  return null;
+}
+
 /** Whether `environmentId` offers links, so its threads may name another machine. */
 export const offersLinkedEnvironmentsAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) =>

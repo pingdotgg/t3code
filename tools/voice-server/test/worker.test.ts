@@ -14,6 +14,7 @@ import { JobStore, type JobMeta } from "../src/jobStore.ts";
 import {
   composeMessage,
   MAX_SEND_ATTEMPTS,
+  UndeliverableError,
   UnclearRecordingError,
   Worker,
   type ThreadSender,
@@ -191,6 +192,27 @@ NodeTest.test("sending retries while T3 is down, then gives up with the words ke
   NodeAssert.equal(failed?.status, "failed");
   NodeAssert.equal(failed?.transcript, "text");
   NodeAssert.match(failed?.lastError ?? "", /^Could not deliver to the chat: .*server down/);
+});
+
+NodeTest.test("a send that cannot heal fails at once with the words kept", async () => {
+  let tries = 0;
+  const { store, worker, add } = await harness(
+    { transcribe: async () => "text" },
+    {
+      send: async () => {
+        tries += 1;
+        throw new UndeliverableError("This service cannot address the chat's thread id.");
+      },
+      hasMessage: async () => false,
+    },
+  );
+  await add("job-00025");
+  await worker.runNext();
+  const failed = store.get("job-00025");
+  NodeAssert.equal(tries, 1);
+  NodeAssert.equal(failed?.status, "failed");
+  NodeAssert.equal(failed?.transcript, "text");
+  NodeAssert.match(failed?.lastError ?? "", /^Could not deliver to the chat: /);
 });
 
 NodeTest.test(

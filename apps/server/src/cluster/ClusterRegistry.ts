@@ -76,6 +76,17 @@ export class ClusterRegistry extends Context.Service<
         { readonly now: number; readonly hosts: ReadonlyArray<RegistryHost> },
         ClusterRegistryError
       >;
+      /**
+       * The last host list `hosts` read, with when (this machine's clock): readers that only follow
+       * the cluster use it instead of spending another request of the shared budget.
+       */
+      readonly lastHosts: Effect.Effect<
+        Option.Option<{
+          readonly at: number;
+          readonly now: number;
+          readonly hosts: ReadonlyArray<RegistryHost>;
+        }>
+      >;
       readonly leases: Effect.Effect<ReadonlyArray<RegistryLease>, ClusterRegistryError>;
       readonly acquire: (
         name: string,
@@ -171,11 +182,28 @@ export const makeFromDir = Effect.fn("ClusterRegistry.makeFromDir")(function* (c
       HttpClientRequest.setBody(HttpBody.text(JSON.stringify(body), "application/json")),
     );
 
+  const lastHosts = yield* Ref.make<
+    Option.Option<{
+      readonly at: number;
+      readonly now: number;
+      readonly hosts: ReadonlyArray<RegistryHost>;
+    }>
+  >(Option.none());
+
   return ClusterRegistry.of({
     client: Option.some({
       heartbeat: (host, info) =>
         send("heartbeat", post("/heartbeat", { host, info }), Schema.Unknown).pipe(Effect.asVoid),
-      hosts: send("hosts", (url) => HttpClientRequest.get(`${url}/hosts`), Hosts),
+      hosts: send("hosts", (url) => HttpClientRequest.get(`${url}/hosts`), Hosts).pipe(
+        Effect.tap((listed) =>
+          Clock.currentTimeMillis.pipe(
+            Effect.flatMap((at) =>
+              Ref.set(lastHosts, Option.some({ at, now: listed.now, hosts: listed.hosts })),
+            ),
+          ),
+        ),
+      ),
+      lastHosts: Ref.get(lastHosts),
       leases: send("leases", (url) => HttpClientRequest.get(`${url}/leases`), Leases).pipe(
         Effect.map((result) => result.leases),
       ),
