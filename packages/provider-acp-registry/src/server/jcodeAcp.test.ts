@@ -5,6 +5,7 @@ import type {
 } from "@t3tools/provider-acp/server/adapter";
 import type { ProviderUsageLimitsReport } from "@t3tools/provider-core/server/snapshot";
 import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import type * as AcpSchema from "effect-acp/compat";
 import * as AcpErrors from "effect-acp/errors";
@@ -89,6 +90,7 @@ const registerJcode = () =>
       tasks: [] as Array<unknown>,
       usage: [] as Array<ProviderUsageLimitsReport>,
     };
+    const loads = yield* Queue.unbounded<{ method: string; payload: unknown }>();
     const flavor = makeJcodeAcpFlavor({
       onUsageLimits: (report) => Effect.sync(() => void calls.usage.push(report)),
     });
@@ -104,9 +106,14 @@ const registerJcode = () =>
             decode(payload).pipe(Effect.orDie, Effect.flatMap(handler)),
           );
         }),
+      request: (method: string, payload: unknown) =>
+        Queue.offer(loads, { method, payload }).pipe(
+          Effect.as({ _meta: { jcode: { readOnly: true } } }),
+        ),
     };
     const context = {
       runtime,
+      cwd: "/work/project",
       reportSteerInjected: (steerId: string) =>
         Effect.sync(() => void calls.injected.push(steerId)),
       emitSubagent: (notice: { sessionId: string; update: AcpAdapterV2SubagentUpdate }) =>
@@ -120,7 +127,7 @@ const registerJcode = () =>
       assert.isDefined(handler, method);
       return handler!(payload);
     };
-    return { flavor, calls, notify };
+    return { flavor, calls, notify, loads };
   });
 
 describe("jcode ACP extension", () => {
@@ -227,6 +234,39 @@ describe("jcode ACP extension", () => {
           },
         },
       ]);
+    }),
+  );
+
+  it.effect("loads a swarm worker's transcript once, when it first waits or ends", () =>
+    Effect.gen(function* () {
+      const { calls, notify, loads } = yield* registerJcode();
+      const worker = (status: string, extra: Record<string, unknown> = {}) =>
+        notify("_jcode/subagent", {
+          sessionId: "session_parent",
+          subagentId: "session_fox_123",
+          source: "swarm",
+          childSessionId: "session_fox_123",
+          title: "Fix parser tests",
+          status,
+          ...extra,
+        });
+      yield* worker("running", { progress: "running cargo test" });
+      yield* worker("idle", { progress: "waiting for instructions" });
+      assert.deepStrictEqual(yield* Queue.take(loads), {
+        method: "session/load",
+        payload: { sessionId: "session_fox_123", cwd: "/work/project", mcpServers: [] },
+      });
+      yield* worker("completed", { result: "All parser tests pass." });
+      for (let index = 0; index < 10; index++) yield* Effect.yieldNow;
+      assert.equal(yield* Queue.size(loads), 0, "a later end does not replay it again");
+      assert.deepStrictEqual(
+        calls.subagents.map(({ update }) => [update.status, update.progress, update.result]),
+        [
+          ["running", "running cargo test", null],
+          ["idle", "waiting for instructions", null],
+          ["completed", undefined, "All parser tests pass."],
+        ],
+      );
     }),
   );
 

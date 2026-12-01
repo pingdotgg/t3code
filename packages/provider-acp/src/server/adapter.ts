@@ -283,6 +283,8 @@ export interface AcpAdapterV2UserInputRequest {
 
 export interface AcpAdapterV2ExtensionContext {
   readonly runtime: AcpSessionRuntime.AcpSessionRuntime["Service"];
+  /** The session's working directory, for agent requests that need one. */
+  readonly cwd: string;
   readonly reportProviderRetry: (input: {
     readonly sessionId: string;
     readonly failure: OrchestrationV2ProviderFailure;
@@ -602,7 +604,7 @@ export interface AcpAdapterV2Flavor {
   /**
    * Subagents go on after the prompt and the agent reports their changes by itself, so they
    * neither hold the turn nor go idle. Running and idle ones carry over and keep updating the
-   * run that started them.
+   * run that started them, and frames under a carried child's session reach its thread.
    */
   readonly subagentsReportAfterPrompt?: boolean;
   /**
@@ -3736,7 +3738,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const projectSubagentNotification = Effect.fnUntraced(function* (
           subagent: ActiveAcpSubagent,
           notification: EffectAcpSchema.SessionNotification,
-          owner: ActiveAcpTurn,
+          owner?: ActiveAcpTurn,
         ) {
           const update = notification.update;
           if (update.sessionUpdate === "agent_message_chunk") {
@@ -6232,6 +6234,32 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (yield* Ref.get(stoppedRunQuarantine)) {
               return;
             }
+            // A child carried over from an earlier turn, such as a transcript the flavor loaded.
+            const carriedChild =
+              flavor.subagentsReportAfterPrompt !== true ||
+              notification.sessionId === (yield* Ref.get(activeSessionId))
+                ? undefined
+                : (yield* Ref.get(carryoverSubagents))?.subagents.find(
+                    (subagent) => subagent.childSessionId === notification.sessionId,
+                  );
+            if (carriedChild !== undefined) {
+              if (
+                update.sessionUpdate !== "tool_call" &&
+                update.sessionUpdate !== "tool_call_update"
+              ) {
+                yield* projectSubagentNotification(carriedChild, notification);
+                return;
+              }
+              for (const event of parseSessionUpdateEvent(notification).events) {
+                if (event._tag !== "ToolCallUpdated") continue;
+                yield* projectSubagentTool(
+                  carriedChild,
+                  notification.sessionId,
+                  flavor.normalizeToolCall?.(event.toolCall) ?? event.toolCall,
+                );
+              }
+              return;
+            }
             const bufferOutcome = yield* bufferPostSettleWake(notification);
             // Completed roots retain subscribers and can project terminals now; interrupted roots may lack runId ownership.
             const carryover = yield* Ref.get(carryoverSubagents);
@@ -7941,6 +7969,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (flavor.registerExtensions !== undefined) {
             yield* flavor.registerExtensions({
               runtime: targetRuntime,
+              cwd: latestRuntimePolicy.cwd ?? process.cwd(),
               reportProviderRetry: (notice) =>
                 runRuntimeCallbackAtGeneration(handlerGeneration, reportProviderRetry(notice)).pipe(
                   Effect.asVoid,

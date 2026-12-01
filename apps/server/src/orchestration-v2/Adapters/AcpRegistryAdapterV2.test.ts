@@ -3315,6 +3315,109 @@ describe("AcpRegistryAdapterV2", () => {
       }).pipe(Effect.provide(layerTest), Effect.scoped),
     );
 
+    it.effect("ends the turn at once and follows work that reports between turns", () =>
+      Effect.gen(function* () {
+        const worker = (status: string, extra: Record<string, unknown>) =>
+          jcodeNote("_jcode/subagent", {
+            subagentId: "session_fox_123",
+            source: "swarm",
+            childSessionId: "session_fox_123",
+            title: "Fix parser tests",
+            name: "fox",
+            status,
+            rawStatus: status === "idle" ? "ready" : status,
+            ...extra,
+          });
+        const session = yield* openClaudeReplaySession(
+          [
+            ...jcodeOpen({
+              loadSession: true,
+              _meta: { jcode: { extensionVersion: 1, extensions } },
+            }),
+            request("session/prompt"),
+            worker("running", {
+              progress: "reading the parser",
+              todoProgress: { completed: 0, total: 3 },
+            }),
+            jcodeNote("_jcode/background_task", {
+              taskId: "bg_9",
+              status: "running",
+              kind: "command",
+              label: "cargo test",
+            }),
+            reply("session/prompt", { result: { stopReason: "end_turn" } }),
+            // Between prompts: jcode reports the worker and the task as they change.
+            worker("running", {
+              progress: "running cargo test",
+              todoProgress: { completed: 2, total: 3 },
+            }),
+            worker("idle", { progress: "waiting for instructions" }),
+            request("session/load", {
+              sessionId: "session_fox_123",
+              cwd: "<workspace>",
+              mcpServers: [],
+            }),
+            claudeFrames.update("session_fox_123", {
+              sessionUpdate: "agent_message_chunk",
+              messageId: "session_fox_123:history:1",
+              content: { type: "text", text: "Fixed the parser tests." },
+            }),
+            reply("session/load", { result: { _meta: { jcode: { readOnly: true } } } }),
+            jcodeNote("_jcode/background_task", {
+              taskId: "bg_9",
+              status: "completed",
+              kind: "command",
+              label: "cargo test",
+              exitCode: 0,
+              outputPreview: "test result: ok",
+            }),
+            // The finished task wakes jcode, which replies with no prompt open.
+            claudeFrames.update(CLAUDE_ROOT_SESSION, {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "cargo test passed." },
+            }),
+            claudeFrames.closeRequest,
+            claudeFrames.closed,
+          ],
+          undefined,
+          true,
+          { source: "local", commandPath: "jcode" },
+        );
+        yield* session.runtime.startTurn(session.turnInput(1));
+        const turn = yield* session.until((event) => event.type === "turn.terminal");
+        const terminal = turn.at(-1);
+        assert.equal(
+          terminal?.type === "turn.terminal" ? terminal.status : null,
+          "completed",
+          "a running worker or task does not hold the turn",
+        );
+        const created = turn.find((event) => event.type === "app_thread.created");
+        if (created?.type !== "app_thread.created") throw new Error("Missing child thread");
+        const childThreadId = created.appThread.id;
+
+        const later = yield* session.until(
+          (event) =>
+            event.type === "message.updated" &&
+            event.message.threadId === childThreadId &&
+            event.message.role === "assistant",
+        );
+        const workerStates = [...turn, ...later].flatMap((event) =>
+          event.type === "subagent.updated"
+            ? [[event.subagent.status, event.subagent.progress]]
+            : [],
+        );
+        assert.deepInclude(workerStates, ["running", "running cargo test (2/3 todos)"]);
+        assert.deepInclude(workerStates, ["idle", "waiting for instructions"]);
+        const transcript = later.at(-1);
+        assert.equal(
+          transcript?.type === "message.updated" ? transcript.message.text : null,
+          "Fixed the parser tests.",
+        );
+        yield* Queue.take(session.offered);
+        assert.lengthOf(session.offers, 1, "jcode's own reply runs as a turn of its own");
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+    );
+
     it.effect("keeps plain ACP for a jcode that lists no extensions", () =>
       Effect.gen(function* () {
         const session = yield* openClaudeReplaySession(

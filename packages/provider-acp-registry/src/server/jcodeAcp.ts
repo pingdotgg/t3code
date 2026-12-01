@@ -30,6 +30,8 @@ export const JCODE_ACCOUNT_USAGE_METHOD = "_jcode/account_usage";
 const JCODE_STEER_METHOD = "_jcode/steer";
 // jcode's names for tools that run a subagent: its own `subagent` and Claude Code's Task/Agent.
 const SUBAGENT_TOOL_TITLES = new Set(["subagent", "Task", "Agent"]);
+// jcode retries a busy worker's transcript read for up to 30 seconds.
+const JCODE_BACKFILL_TIMEOUT = "60 seconds";
 
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
 const OptionalText = Schema.optionalKey(Schema.NullOr(Schema.String));
@@ -283,6 +285,19 @@ export function makeJcodeAcpFlavor(options: {
   // Keyed by the tool call that runs the subagent, so its tool row shows as the subagent.
   // shortcut: entries live as long as the adapter, fine for the few subagent calls a thread makes.
   const toolSubagents = new Map<string, AcpAdapterV2SubagentUpdate>();
+  const backfilledChildren = new Set<string>();
+
+  // A worker's transcript, replayed under its session once it waits or ends. jcode replays the
+  // whole transcript on each load, so one load per worker keeps the child thread from doubling.
+  const backfillTranscript = (context: AcpAdapterV2ExtensionContext, childSessionId: string) =>
+    context.runtime
+      .request("session/load", { sessionId: childSessionId, cwd: context.cwd, mcpServers: [] })
+      .pipe(
+        Effect.timeout(JCODE_BACKFILL_TIMEOUT),
+        Effect.ignore,
+        Effect.forkDetach,
+        Effect.asVoid,
+      );
 
   const registerExtensions = (context: AcpAdapterV2ExtensionContext) =>
     Effect.all(
@@ -300,7 +315,15 @@ export function makeJcodeAcpFlavor(options: {
             toolCallId ? toolSubagents.get(toolCallId) : undefined,
           );
           if (toolCallId) toolSubagents.set(toolCallId, update);
-          return context.emitSubagent({ sessionId: notice.sessionId, update });
+          const child = notice.source === "swarm" ? notice.childSessionId : undefined;
+          const loadTranscript =
+            child && notice.status !== "running" && !backfilledChildren.has(child);
+          if (loadTranscript) backfilledChildren.add(child);
+          return context
+            .emitSubagent({ sessionId: notice.sessionId, update })
+            .pipe(
+              Effect.andThen(loadTranscript ? backfillTranscript(context, child) : Effect.void),
+            );
         }),
         context.runtime.handleExtNotification(
           "_jcode/background_task",
