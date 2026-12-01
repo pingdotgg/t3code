@@ -27,10 +27,11 @@ import {
   encodePullRequestDragPayload,
 } from "~/components/chat/composerMentionDrag";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { findProjectForChangeRequest } from "@t3tools/client-runtime/change-request-links";
+import { findProjectOnChangeRequestHost } from "@t3tools/client-runtime/change-request-links";
 import { pullRequestLinkPanelTarget, useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useClientSettings } from "~/hooks/useSettings";
 import { usePrimaryEnvironmentId } from "~/state/environments";
+import { useSharedPullRequestSummary } from "~/state/pullRequests";
 import { usePullRequestIntentPrefetch } from "./usePullRequestIntentPrefetch";
 import { cn } from "~/lib/utils";
 import { useShortcutModifierState } from "~/shortcutModifierState";
@@ -123,21 +124,25 @@ function LinkRowImpl({
     : undefined;
   const { link, depth, stack } = line;
   const snapshot = link.snapshot;
-  const open = snapshot === null || snapshot.state === "open";
+  const reference =
+    projectId === null
+      ? null
+      : { projectId, host: link.host, repository: link.repository, number: link.number };
+  const summary = useSharedPullRequestSummary(threadRef.environmentId, reference, true);
+  const status = summary ?? snapshot;
+  const isDraft = status?.isDraft ?? snapshot?.isDraft ?? false;
+  const open = status === null || status.state === "open";
   const watching = link.watch !== undefined;
   const linkHost =
     sourceControlClients.findByChangeRequestUrl(link.url) ?? UNKNOWN_SOURCE_CONTROL_CLIENT;
   const linkHostActions = linkHost.changeRequestActions;
   const actionEntry =
-    projectId !== null && snapshot !== null && snapshot.state !== "merged"
+    reference !== null && status !== null && status.state !== "merged"
       ? {
+          ...reference,
           environmentId: threadRef.environmentId,
-          projectId,
-          host: link.host,
-          repository: link.repository,
-          number: link.number,
-          state: snapshot.state,
-          isDraft: snapshot.isDraft,
+          state: status.state,
+          isDraft,
           ...(link.stack === null ? {} : { stack: link.stack }),
         }
       : null;
@@ -163,17 +168,17 @@ function LinkRowImpl({
       style={{ paddingLeft: `${0.5 + Math.min(depth, 3) * 1.25}rem` }}
     >
       {depth > 0 ? <span aria-hidden className="-ml-2 h-6 w-px shrink-0 bg-border/70" /> : null}
-      {snapshot === null ? (
+      {status === null ? (
         <PullRequestGlyph.pullRequest
           aria-label={gt("Waiting for host state")}
           className="size-4 shrink-0 text-muted-foreground"
         />
       ) : (
         <PullRequestRowGlyph
-          state={snapshot.state}
-          isDraft={snapshot.isDraft}
-          mergeability={snapshot.mergeability}
-          baseBranch={snapshot.baseBranch}
+          state={status.state}
+          isDraft={isDraft}
+          mergeability={status.mergeability ?? snapshot?.mergeability}
+          baseBranch={status.baseBranch}
         />
       )}
       <a
@@ -192,8 +197,8 @@ function LinkRowImpl({
                     url: link.url,
                     headBranch: snapshot.headBranch,
                     baseBranch: snapshot.baseBranch,
-                    state: snapshot.state,
-                    isDraft: snapshot.isDraft,
+                    state: status?.state ?? snapshot.state,
+                    isDraft,
                   }),
                 )
         }
@@ -571,7 +576,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
               threadRef={threadRef}
               projectId={
                 capabilities !== undefined
-                  ? (findProjectForChangeRequest(environmentProjects, line.link)?.id ??
+                  ? (findProjectOnChangeRequestHost(environmentProjects, line.link)?.id ??
                     thread?.projectId ??
                     null)
                   : null

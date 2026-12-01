@@ -1,4 +1,6 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
+import { it as effectIt } from "@effect/vitest";
+import type { PullRequestAnswerHandlers } from "@t3tools/client-runtime/state/pull-requests";
 import {
   EnvironmentId,
   ProjectId,
@@ -15,6 +17,9 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const listAnswers = vi.hoisted(() => new Map<string, unknown>());
+const listObservation = vi.hoisted(() => ({
+  onAnswer: undefined as PullRequestAnswerHandlers["list"],
+}));
 const registry = await vi.hoisted(async () =>
   (await import("effect/reactivity")).AtomRegistry.make(),
 );
@@ -31,11 +36,14 @@ vi.mock("@t3tools/client-runtime/state/pull-requests", async (importOriginal) =>
     ...actual,
     createPullRequestEnvironmentAtoms: (
       ...args: Parameters<typeof actual.createPullRequestEnvironmentAtoms>
-    ) => ({
-      ...actual.createPullRequestEnvironmentAtoms(...args),
-      list: ({ environmentId }: { readonly environmentId: string }) =>
-        listAnswers.get(environmentId),
-    }),
+    ) => {
+      listObservation.onAnswer = args[1]?.list;
+      return {
+        ...actual.createPullRequestEnvironmentAtoms(...args),
+        list: ({ environmentId }: { readonly environmentId: string }) =>
+          listAnswers.get(environmentId),
+      };
+    },
   };
 });
 
@@ -52,6 +60,7 @@ import {
   threadPullRequestLinkToSummary,
   observeFailedPullRequestList,
   usePullRequestList,
+  useSharedPullRequestSummary,
 } from "./pullRequests";
 
 it("observes both typed list failures without changing their status or replaying cached timestamps", () => {
@@ -191,13 +200,60 @@ describe("pull request summary cache", () => {
     expect(newestPullRequestSummary(fresh, saved)).toBe(fresh);
     expect(threadPullRequestLinkToSummary({ ...link, snapshot: null }, stale.projectId)).toBeNull();
     expect(
-      threadPullRequestLinkToSummary(
-        { ...link, snapshot: { ...link.snapshot, updatedAt: null } },
-        stale.projectId,
+      newestPullRequestSummary(
+        stale,
+        threadPullRequestLinkToSummary(
+          { ...link, snapshot: { ...link.snapshot, state: "merged", updatedAt: null } },
+          stale.projectId,
+        ),
       ),
-    ).toBeNull();
+    ).toMatchObject({ state: "merged" });
   });
 });
+
+effectIt.effect(
+  "shares observed status across host aliases and keeps distinct hosts separate",
+  function* () {
+    const environmentId = EnvironmentId.make("multi-host-status");
+    const github = {
+      ...summary({ state: "merged" }),
+      host: "github.com",
+      projectTitle: "demo",
+      author: null,
+      isDraft: false,
+      mergeability: "mergeable",
+      additions: 0,
+      deletions: 0,
+      createdAt: "2026-09-01T00:00:00Z",
+      viewerReviewRequested: false,
+      labels: [],
+    } satisfies PullRequestListEntry;
+    const bitbucket = {
+      ...github,
+      provider: SourceControlProviderKind.make("bitbucket"),
+      host: "bitbucket.org",
+      url: "https://bitbucket.org/acme/widget/pull-requests/7",
+      state: "open",
+    } satisfies PullRequestListEntry;
+    yield* listObservation.onAnswer!(
+      { environmentId, input: { state: "all", involvement: "all" } },
+      {
+        viewers: {},
+        providers: [],
+        entries: [github, bitbucket],
+        errors: [],
+        truncated: false,
+        nextCursors: {},
+      },
+      registry,
+    );
+    expect(useSharedPullRequestSummary(environmentId, github)?.state).toBe("merged");
+    expect(
+      useSharedPullRequestSummary(environmentId, { ...bitbucket, host: "altssh.bitbucket.org" })
+        ?.state,
+    ).toBe("open");
+  },
+);
 
 describe("pull request observations", () => {
   const fromSummary = (value: PullRequestSummary, observedAt: number) =>

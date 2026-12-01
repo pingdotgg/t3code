@@ -43,7 +43,10 @@ import {
   type EnvironmentPullRequestStat,
   type MergedPullRequestList,
 } from "../components/pullRequest/pullRequestList.logic";
-import { writePullRequestDetailSnapshot } from "../components/pullRequest/pullRequestDetail.logic";
+import {
+  readPullRequestDetailSnapshot,
+  writePullRequestDetailSnapshot,
+} from "../components/pullRequest/pullRequestDetail.logic";
 import { pullRequestChecksState } from "../components/pullRequest/pullRequestPresentation";
 import { useGuideRunStore } from "../components/pullRequest/guide/guideRunStore";
 import { formatEnvironmentQueryError } from "./query";
@@ -112,13 +115,13 @@ export function pullRequestListEntryToSummary(entry: PullRequestListEntry): Pull
   };
 }
 
-// Project ids pin the remote host; omit host so legacy, URL, and list references share entries.
 function pullRequestSummaryKey(environmentId: EnvironmentId, reference: PullRequestRef): string {
   return JSON.stringify([
     environmentId,
     reference.projectId,
-    reference.repository.toLowerCase(),
-    reference.number,
+    reference.host === undefined
+      ? [reference.repository.toLowerCase(), reference.number]
+      : threadPullRequestKeyOf({ ...reference, host: reference.host }),
   ]);
 }
 
@@ -523,8 +526,7 @@ export function threadPullRequestLinkToSummary(
   link: ThreadPullRequestLink,
   projectId: ProjectId,
 ): PullRequestSummary | null {
-  const updatedAt = link.snapshot?.updatedAt;
-  if (link.snapshot === null || updatedAt == null) return null;
+  if (link.snapshot === null) return null;
   return {
     ...link.snapshot,
     provider: (
@@ -534,7 +536,8 @@ export function threadPullRequestLinkToSummary(
     repository: link.repository,
     number: link.number,
     url: link.url,
-    updatedAt,
+    // Undated links supply fallback fields and can still establish a final merged state.
+    updatedAt: link.snapshot.updatedAt ?? "1970-01-01T00:00:00.000Z",
   };
 }
 
@@ -578,10 +581,19 @@ export function observedPullRequestTitle(
   );
 }
 
+const restoredPullRequestDetailAtom = Atom.family((key: string) =>
+  Atom.make(() => {
+    if (key === "") return null;
+    const [environmentId, reference] = JSON.parse(key) as [EnvironmentId, PullRequestRef];
+    return readPullRequestDetailSnapshot(snapshotStorage(), environmentId, reference);
+  }),
+);
+
 /** The newest of every list, detail, checks and linked-summary answer and the thread's saved link. */
 export function useSharedPullRequestSummary(
   environmentId: EnvironmentId | null,
   reference: PullRequestRef | null,
+  restoreDetail = false,
 ): PullRequestSummary | null {
   const key =
     environmentId === null || reference === null
@@ -597,7 +609,20 @@ export function useSharedPullRequestSummary(
         : savedPullRequestKey(environmentId, reference),
     ),
   );
-  return applyPullRequestSummaryEdits(reference, newestPullRequestSummary(saved, observed), edits);
+  const cached = useAtomValue(
+    restoredPullRequestDetailAtom(
+      restoreDetail && environmentId !== null && reference !== null
+        ? JSON.stringify([environmentId, reference])
+        : "",
+    ),
+  );
+  const remembered = newestPullRequestSummary(saved, cached);
+  const summary = newestPullRequestSummary(remembered, observed);
+  const withDraft =
+    summary !== null && summary.isDraft === undefined && remembered?.isDraft !== undefined
+      ? { ...summary, isDraft: remembered.isDraft }
+      : summary;
+  return applyPullRequestSummaryEdits(reference, withDraft, edits);
 }
 export const pullRequestStackAtom = createPullRequestStackAtomFamily(
   connectionAtomRuntime,
