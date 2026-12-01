@@ -828,6 +828,8 @@ const finishRun = Effect.fn("cli.thread.finishRun")(function* (
   }
 });
 
+const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 export const titleFromMessage = (message: string) => {
   const firstLine =
     message
@@ -838,9 +840,7 @@ export const titleFromMessage = (message: string) => {
   const kept: string[] = [];
   let length = 0;
   let next = "";
-  for (const { segment } of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(
-    firstLine,
-  )) {
+  for (const { segment } of titleGraphemes.segment(firstLine)) {
     if (length + segment.length > TITLE_MAX_CHARS - 1) {
       next = segment;
       break;
