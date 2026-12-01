@@ -11382,7 +11382,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           },
         );
 
-        const promptInactivityPaused = Effect.fn("AcpAdapterV2.promptInactivityPaused")(function* (
+        const promptHeldByOpenWork = Effect.fn("AcpAdapterV2.promptHeldByOpenWork")(function* (
           context: ActiveAcpTurn,
           ignoreTool?: (tool: AcpToolCallState) => boolean,
         ) {
@@ -11396,17 +11396,25 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           for (const subagent of context.subagents.values()) {
             if (acpSubagentStatusBlocksTurnSettlement(subagent.task.status)) return true;
           }
-          if (flavor.readPromptBackgroundActivity !== undefined) {
-            const activity = yield* readPromptBackgroundActivity(context.nativeThreadId);
-            if (activity === undefined) {
-              context.lastBackgroundProgressToken = undefined;
-              return false;
-            }
-            const progressed = activity.progressToken !== context.lastBackgroundProgressToken;
-            context.lastBackgroundProgressToken = activity.progressToken;
-            return activity.holdsDeadline || progressed;
-          }
           return false;
+        });
+
+        const promptInactivityPaused = Effect.fn("AcpAdapterV2.promptInactivityPaused")(function* (
+          context: ActiveAcpTurn,
+        ) {
+          if (yield* promptHeldByOpenWork(context)) return true;
+          if (flavor.readPromptBackgroundActivity === undefined) return false;
+          const activity = yield* readPromptBackgroundActivity(context.nativeThreadId);
+          const previousToken = context.lastBackgroundProgressToken;
+          context.lastBackgroundProgressToken = activity?.progressToken;
+          if (
+            activity !== undefined &&
+            (activity.holdsDeadline || activity.progressToken !== previousToken)
+          ) {
+            return true;
+          }
+          // The read can yield while a request, tool or subagent opens.
+          return yield* promptHeldByOpenWork(context);
         });
 
         /**

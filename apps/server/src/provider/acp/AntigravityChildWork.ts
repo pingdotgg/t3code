@@ -2038,14 +2038,14 @@ async function readWorkerTranscriptProgress(
     }
     // Results pair 1-to-1 with the planner's calls in order, as in the transcript projection.
     // A worker blocked in `swarm_wait` waits on peers, so it does not hold the deadline.
+    // Without its planner in the tail a result's call is unknown, so only progress counts.
     const hasOpenToolCall =
-      planner === undefined
-        ? resultSteps.some(isRunning)
-        : (planner.tool_calls ?? []).some((call, callIndex) => {
-            if (call.name === "swarm_wait") return false;
-            const result = resultSteps[callIndex];
-            return result === undefined || isRunning(result);
-          });
+      planner !== undefined &&
+      (planner.tool_calls ?? []).some((call, callIndex) => {
+        if (call.name === "swarm_wait") return false;
+        const result = resultSteps[callIndex];
+        return result === undefined || isRunning(result);
+      });
     return { bytes: stat.size, lastStepIndex, hasOpenToolCall };
   } finally {
     await handle.close();

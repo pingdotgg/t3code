@@ -1458,6 +1458,19 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         ]);
         expect((yield* activity())?.holdsDeadline).toBe(false);
 
+        // A running result whose planner is beyond the read tail is not known to be an open tool.
+        yield* writeTranscript(workerOne, [
+          {
+            step_index: 4,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            content: "x".repeat(300 * 1024),
+            tool_calls: [{ name: "swarm_wait", args: { since: 6 } }],
+          },
+          { step_index: 5, type: "GENERIC", status: "RUNNING" },
+        ]);
+        expect((yield* activity())?.holdsDeadline).toBe(false);
+
         // A finished swarm_wait does not stand in for the run_command still open beside it.
         yield* writeTranscript(workerOne, [
           {
