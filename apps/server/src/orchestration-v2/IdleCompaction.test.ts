@@ -39,7 +39,11 @@ const providerThreadId = ProviderThreadId.make("provider-thread");
 const modelSelection = { instanceId, model: "claude-opus-5-5" };
 
 function records(
-  usage: { readonly usedTokens?: number; readonly cacheExpiresInMs?: number } = {},
+  usage: {
+    readonly usedTokens?: number;
+    readonly cacheExpiresInMs?: number;
+    readonly autoCompactThreshold?: number;
+  } = {},
 ): { -readonly [Key in keyof IdleCompactionRecords]: IdleCompactionRecords[Key] } {
   const messageId = MessageId.make("message-1");
   const nodeId = NodeId.make("root-node");
@@ -135,6 +139,9 @@ function records(
         completedAt: at(),
         tokenUsage: {
           usedTokens: usage.usedTokens ?? 250_000,
+          ...(usage.autoCompactThreshold === undefined
+            ? {}
+            : { autoCompactThreshold: usage.autoCompactThreshold }),
           ...(usage.cacheExpiresInMs === undefined
             ? {}
             : { promptCacheExpiresAt: DateTime.formatIso(at(usage.cacheExpiresInMs)) }),
@@ -190,6 +197,31 @@ describe("idleCompactionWindow", () => {
       lineage: { ...sideChat.thread.lineage, relationshipToParent: "fork", sideChat: true },
     };
     expect(idleCompactionWindow(sideChat, NOW_MS)).toBeNull();
+  });
+
+  it("follows a lower auto-compact threshold instead of the 200K default", () => {
+    const cache = { cacheExpiresInMs: 60 * MINUTE_MS };
+    // Claude Code compacts at 140,000, so the thread never reaches the 200K default.
+    expect(
+      idleCompactionWindow(
+        records({ ...cache, usedTokens: 150_000, autoCompactThreshold: 140_000 }),
+        NOW_MS,
+      )?.runId,
+    ).toBe(runId);
+    // The 100K floor still keeps a short thread out.
+    expect(
+      idleCompactionWindow(
+        records({ ...cache, usedTokens: 99_999, autoCompactThreshold: 140_000 }),
+        NOW_MS,
+      ),
+    ).toBeNull();
+    // A window wide enough for the default keeps it, so 1M-window logins are unchanged.
+    expect(
+      idleCompactionWindow(
+        records({ ...cache, usedTokens: 199_999, autoCompactThreshold: 967_000 }),
+        NOW_MS,
+      ),
+    ).toBeNull();
   });
 
   it("still compacts while a delegated child thread runs on its own", () => {
