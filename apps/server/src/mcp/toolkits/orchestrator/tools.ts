@@ -322,7 +322,7 @@ const ThreadInterruptTool = Tool.make("conn_thread_interrupt", {
 
 const EnvironmentLinksTool = Tool.make("conn_environment_links", {
   description:
-    "List linked environments (the user's other machines) and whether each answers now. Pass one's `environmentId` to a tool to act there; `delegate_task` takes `target.environmentId`. Expired: link it again with `conn_environment_link`.",
+    "List linked external machines and status. Pass `environmentId` (`target.environmentId` for `delegate_task`). Renew expired links with `conn_environment_link`. Orbit instances use `conn-environment-session`. On 202 follow the operation, then re-read. Use the held bearer at its returned `url` without printing it.",
   success: OrchestratorMcpEnvironmentLinksResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
@@ -336,7 +336,7 @@ const EnvironmentLinksTool = Tool.make("conn_environment_links", {
 
 const EnvironmentLinkTool = Tool.make("conn_environment_link", {
   description:
-    "Ask the user to link another machine, in a card. For a machine the user names that is not linked. Pass `hint` from their words, `environmentId` when one names it (already linked: returns `linked`), `url` only when the user gave an address. Returns `pending`; the outcome arrives as a message in this thread. Do not wait, poll, or call it again to check. Never ask for a pairing code in chat.",
+    "Open a card only for a requested external machine. Orbit instances use `conn-environment-session`. Pass the user's `hint`, known `environmentId`, and `url` only if supplied. Returns `linked` or `pending`. For `pending`, the outcome arrives here. Never wait, poll or ask for a pairing code in chat.",
   parameters: OrchestratorMcpEnvironmentLinkInput,
   success: OrchestratorMcpEnvironmentLinkResult,
   failure: OrchestratorMcpFailure,

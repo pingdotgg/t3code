@@ -389,6 +389,9 @@ it.effect("an agent here works on a linked environment's threads within its own 
 
       const listed = yield* a.call("thread:laptop-full", "conn_environment_links", {});
       expect(listed.structuredContent).toMatchObject({
+        notListed: expect.stringMatching(
+          /Orbit instance.*conn-environment-session.*external machine.*conn_environment_link/,
+        ),
         environmentId: laptop.environmentId,
         links: [
           { environmentId: box.environmentId, label: "Box", status: "reachable", access: "auto" },

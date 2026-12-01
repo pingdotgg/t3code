@@ -83,7 +83,7 @@ export class PeerForwarding extends Context.Service<
 export const linkedEnvironmentsOff = new OrchestratorMcpFailure({
   code: "capability_denied",
   message:
-    "Linked environments is off on this machine, so no tool can act on another machine. Leave out environmentId to work here; the user can turn it on in Settings → Labs.",
+    "Linked environments is off on this machine. For an Orbit instance, use Orbit's conn-environment-list and conn-environment-session. For an external machine the user explicitly requests, enable Linked environments in Settings → Labs.",
 });
 
 const isRuntimeMode = Schema.is(RuntimeMode);
@@ -251,12 +251,8 @@ const make = Effect.gen(function* () {
     return Effect.andThen(requireEnabled, forwarded);
   };
 
-  /**
-   * The next step for an agent whose machine is not linked: without it, an
-   * empty list reads as a dead end and agents go looking elsewhere.
-   */
   const NOT_LISTED =
-    "Not listed: not linked yet. Call conn_environment_link with a hint from the user's words.";
+    "For an Orbit instance, use Orbit's conn-environment-list and conn-environment-session. For an unlisted external machine the user explicitly requests, call conn_environment_link with a hint from their words.";
 
   const listLinks: PeerForwarding["Service"]["links"] = Effect.fn("PeerForwarding.listLinks")(
     function* (scope) {

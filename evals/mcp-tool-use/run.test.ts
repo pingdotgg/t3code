@@ -15,6 +15,9 @@ import {
 } from "@t3tools/contracts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 
+import { OrchestratorToolkit } from "../../apps/server/src/mcp/toolkits/orchestrator/tools.ts";
+import { T3_CODE_ORCHESTRATION_INSTRUCTIONS } from "../../packages/provider-core/src/server/orchestrationInstructions.ts";
+
 import {
   answerToolCall,
   buildBase,
@@ -5023,4 +5026,35 @@ it.each([
     }),
     [],
   );
+});
+
+it("keeps Orbit session and external peer routes in the Rust and TypeScript agent contracts", () => {
+  const rust = new URL("../../apps/conn-server/crates/conn-mcp/src/", import.meta.url);
+  const instructions = NodeFS.readFileSync(new URL("instructions.txt", rust), "utf8");
+  const routes = instructions
+    .split("\n")
+    .filter((line) => /\b(conn-environment-list|conn_environment_link)\b/.test(line));
+  expect(routes).toHaveLength(2);
+  expect(routes[0]).toMatch(
+    /instance_id.*conn-environment-list.*conn-environment-session\(\{environment: environment_id\}\)/,
+  );
+  expect(routes[0]).toMatch(/Never print bearers.*Report errors.*No card or host fallback/);
+  expect(routes[1]).toMatch(
+    /Requested external machine.*conn_environment_links.*Unlinked.*conn_environment_link\(hint\)/,
+  );
+  for (const route of routes) expect(T3_CODE_ORCHESTRATION_INSTRUCTIONS).toContain(route);
+
+  expect(OrchestratorToolkit.tools.conn_environment_links.description).toMatch(
+    /202.*follow the operation.*re-read.*held bearer.*returned `url` without printing/,
+  );
+  const catalog = NodeFS.readFileSync(new URL("catalog.jsonl", rust), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as { name: string; description: string });
+  for (const name of ["conn_environment_links", "conn_environment_link"] as const) {
+    const description = OrchestratorToolkit.tools[name].description;
+    expect(description).toMatch(/external machine/i);
+    expect(description).toContain("conn-environment-session");
+    expect(catalog.find((tool) => tool.name === name)?.description).toBe(description);
+  }
 });

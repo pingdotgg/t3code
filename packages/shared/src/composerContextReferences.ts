@@ -372,7 +372,7 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
       return [
         `label: ${record.label}`,
         `environmentId: ${record.environmentId}`,
-        "The user means this machine. Not linked here yet: call conn_environment_link with this environmentId. Linked: pass it as environmentId, or target.environmentId for delegate_task.",
+        "For an Orbit instance, use Orbit's conn-environment-list and conn-environment-session. For a requested external machine, pass this environmentId to Conn tools (target.environmentId for delegate_task). If unlinked, call conn_environment_link with this environmentId.",
       ].join("\n");
   }
 }
