@@ -992,7 +992,12 @@ export const App = Html.component({
               Stream.mapEffect(([state, systemDark]) =>
                 Effect.sync(() => {
                   const resolved = resolveCoreTheme(state, systemDark);
-                  applyT3ThemeColors(resolved.colors, resolved.appearance, resolved.themeId);
+                  applyT3ThemeColors(
+                    resolved.colors,
+                    resolved.appearance,
+                    resolved.themeId,
+                    resolved.syntax,
+                  );
                   return AppMessage.ResolvedTheme({
                     appearance: resolved.appearance,
                     palette: resolved.paletteId,

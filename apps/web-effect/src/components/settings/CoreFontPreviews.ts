@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { resolveSyntaxThemeName, themeSyntaxChanges } from "../../lib/syntaxTheme.ts";
 import { fileTypeIconStyle, LucideIcon } from "../../ui/index.ts";
 
 // apps/web's SettingsFontPreviews: a prompt, a diff and a terminal transcript drawn in the fonts
@@ -99,19 +100,25 @@ const DIFF_PREVIEW_THEME_BRIDGE = `
 const DrawDiffPreview = Mount.make(
   "DrawDiffPreview",
   { args: { theme: Schema.Literals(["dark", "light"]) } },
-  (node: HTMLDivElement, _initial, changes) =>
-    changes.pipe(
+  (node: HTMLDivElement, initial, changes) => {
+    let latest = initial;
+    return Stream.merge(
+      changes.pipe(Stream.tap((args) => Effect.sync(() => (latest = args)))),
+      themeSyntaxChanges.pipe(Stream.map(() => latest)),
+    ).pipe(
       Stream.mapEffect(({ theme }) =>
-        Effect.promise(() =>
-          preloadPatchFile({
+        Effect.promise(async () => {
+          const diffs = await import("@pierre/diffs");
+          const base = theme === "dark" ? "pierre-dark" : "pierre-light";
+          return preloadPatchFile({
             patch: DIFF_PREVIEW_PATCH,
             options: {
               diffStyle: "unified",
-              theme: theme === "dark" ? "pierre-dark" : "pierre-light",
+              theme: resolveSyntaxThemeName(diffs, theme, base),
               preferredHighlighter: "highlights",
             },
-          }),
-        ),
+          });
+        }),
       ),
       Stream.runForEach((results) =>
         Effect.sync(() => {
@@ -123,7 +130,8 @@ const DrawDiffPreview = Mount.make(
         }),
       ),
       Effect.as(Component.noop),
-    ),
+    );
+  },
 );
 
 export const CodeFontPreview = <M>(h: Html.H<M>, theme: "dark" | "light") =>

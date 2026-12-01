@@ -10,6 +10,7 @@ import { msg } from "gt-i18n";
 
 import { messagesFor } from "../i18n/messages.ts";
 import * as FilesApi from "../services/FilesApi.ts";
+import { resolveSyntaxThemeName, themeSyntaxChanges } from "./syntaxTheme.ts";
 
 // apps/web's t3-light: pierre-light with each syntax colour darkened until it reads on the
 // darkest light code surface (a changed word on a deleted line).
@@ -89,6 +90,16 @@ const loadDiffs = Effect.promise(
     })),
 );
 
+/** Pierre's palettes, with the applied theme's syntax colors for `appearance` once they load. */
+function diffThemesFor(diffs: Diffs, appearance: "dark" | "light") {
+  const name = resolveSyntaxThemeName(diffs, appearance, DIFF_THEMES[appearance]);
+  return { name, themes: { ...DIFF_THEMES, [appearance]: name } };
+}
+
+/** Runs `redraw` on each syntax color change for the rest of the scope. */
+const onThemeSyntaxChange = (redraw: () => void) =>
+  Stream.runForEach(themeSyntaxChanges, () => Effect.sync(redraw)).pipe(Effect.forkScoped);
+
 function normalizePatch(fileName: string, rawDiff: string): string {
   const trimmed = rawDiff.trim();
   if (trimmed.length === 0) return "";
@@ -154,6 +165,8 @@ export const MountPierreDiff = Mount.make(
       Effect.gen(function* () {
         const diffs = yield* loadDiffs;
         let activeInstance: FileDiff<undefined> | null = null;
+        let latest: typeof _initial | null = null;
+        let drawnTheme = "";
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             activeInstance?.cleanUp();
@@ -161,40 +174,45 @@ export const MountPierreDiff = Mount.make(
           }),
         );
 
-        yield* Stream.runForEach(changes, (args) =>
-          Effect.sync(() => {
-            if (typeof window === "undefined" || !("innerHTML" in node)) return;
-            activeInstance?.cleanUp();
-            activeInstance = null;
-            node.innerHTML = "";
+        const draw = (args: typeof _initial) => {
+          if (typeof window === "undefined" || !("innerHTML" in node)) return;
+          latest = args;
+          const { name, themes } = diffThemesFor(diffs, args.theme);
+          drawnTheme = name;
+          activeInstance?.cleanUp();
+          activeInstance = null;
+          node.innerHTML = "";
 
-            const fileDiff = buildFileDiffMetadata(diffs, args);
-            if (!fileDiff) {
-              const empty = document.createElement("div");
-              empty.className = "p-3 font-mono text-xs opacity-60";
-              empty.textContent =
-                args.emptyLabel ??
-                messagesFor(undefined)(msg("No diff content available for this file."));
-              node.appendChild(empty);
-              return;
-            }
+          const fileDiff = buildFileDiffMetadata(diffs, args);
+          if (!fileDiff) {
+            const empty = document.createElement("div");
+            empty.className = "p-3 font-mono text-xs opacity-60";
+            empty.textContent =
+              args.emptyLabel ??
+              messagesFor(undefined)(msg("No diff content available for this file."));
+            node.appendChild(empty);
+            return;
+          }
 
-            const instance = new diffs.FileDiff({
-              theme: DIFF_THEMES,
-              themeType: args.theme,
-              diffStyle: args.diffStyle,
-              disableFileHeader: true,
-              overflow: "scroll",
-              preferredHighlighter: PREFERRED_HIGHLIGHTER,
-              unsafeCSS: DIFF_SURFACE_CSS,
-            });
-            activeInstance = instance;
-            instance.render({
-              fileDiff,
-              containerWrapper: node,
-            });
-          }),
-        );
+          const instance = new diffs.FileDiff({
+            theme: themes,
+            themeType: args.theme,
+            diffStyle: args.diffStyle,
+            disableFileHeader: true,
+            overflow: "scroll",
+            preferredHighlighter: PREFERRED_HIGHLIGHTER,
+            unsafeCSS: DIFF_SURFACE_CSS,
+          });
+          activeInstance = instance;
+          instance.render({
+            fileDiff,
+            containerWrapper: node,
+          });
+        };
+        yield* onThemeSyntaxChange(() => {
+          if (latest && diffThemesFor(diffs, latest.theme).name !== drawnTheme) draw(latest);
+        });
+        yield* Stream.runForEach(changes, (args) => Effect.sync(() => draw(args)));
 
         return Component.noop;
       }),
@@ -389,6 +407,7 @@ function reviewDiffStream<A extends ReviewDiffArgs>(
       let args = initial;
       let instance: FileDiff<undefined> | null = null;
       let visible = false;
+      let drawnTheme = "";
       // Pierre asks for both file sides with a Promise; reads still running end with the mount.
       const runPromise = yield* FiberSet.makeRuntimePromise();
 
@@ -420,8 +439,10 @@ function reviewDiffStream<A extends ReviewDiffArgs>(
           return;
         }
         const expandable = Boolean(args.expand) && loadContents !== null;
+        const { name, themes } = diffThemesFor(diffs, args.theme);
+        drawnTheme = name;
         instance = new diffs.FileDiff({
-          theme: DIFF_THEMES,
+          theme: themes,
           themeType: args.theme,
           diffStyle: args.diffStyle,
           disableFileHeader: true,
@@ -465,6 +486,9 @@ function reviewDiffStream<A extends ReviewDiffArgs>(
           if (visible) draw();
         }),
       ).pipe(Effect.forkScoped);
+      yield* onThemeSyntaxChange(() => {
+        if (visible && diffThemesFor(diffs, args.theme).name !== drawnTheme) draw();
+      });
     }),
   );
 }
@@ -550,6 +574,7 @@ export const RenderPierreFile = Mount.makeStream(
         const diffs = yield* loadDiffs;
         let instance: File<undefined> | null = null;
         let rendered: typeof initial | null = null;
+        let renderedTheme = "";
         const highlights =
           typeof CSS !== "undefined" && "highlights" in CSS ? CSS.highlights : null;
 
@@ -583,8 +608,10 @@ export const RenderPierreFile = Mount.makeStream(
 
         const draw = (args: typeof initial) => {
           current = args;
+          const { name, themes } = diffThemesFor(diffs, args.theme);
           const needsRender =
             rendered === null ||
+            renderedTheme !== name ||
             rendered.contents !== args.contents ||
             rendered.fileName !== args.fileName ||
             rendered.theme !== args.theme ||
@@ -593,8 +620,9 @@ export const RenderPierreFile = Mount.makeStream(
           if (needsRender) {
             instance?.cleanUp();
             node.innerHTML = "";
+            renderedTheme = name;
             instance = new diffs.File({
-              theme: DIFF_THEMES,
+              theme: themes,
               themeType: args.theme,
               disableFileHeader: true,
               overflow: args.wrap ? "wrap" : "scroll",
@@ -625,6 +653,9 @@ export const RenderPierreFile = Mount.makeStream(
         yield* Stream.runForEach(changes, (args) => Effect.sync(() => draw(args))).pipe(
           Effect.forkScoped,
         );
+        yield* onThemeSyntaxChange(() => {
+          if (rendered !== null) draw(current);
+        });
       }),
     ),
 );

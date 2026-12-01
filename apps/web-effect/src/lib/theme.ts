@@ -4,10 +4,12 @@ import {
   type ThemeAppearance,
   type ThemeColorRole,
   type ThemeColors,
+  type ThemeDefinition,
 } from "@t3tools/shared/themePalettes";
 import * as Schema from "effect/Schema";
 
 import { STANDARD_CONTEXT_CHIP_VARIABLES } from "./standardContextChips.ts";
+import { setAppliedThemeSyntax } from "./syntaxTheme.ts";
 
 // Moved to storage.ts; re-exported for existing imports.
 export {
@@ -54,8 +56,10 @@ export function applyT3ThemeColors(
   colors: ThemeColors,
   appearance: ThemeAppearance,
   themeId: string | null = "custom",
+  syntax?: ThemeDefinition["syntax"],
 ): void {
   if (typeof document === "undefined") return;
+  setAppliedThemeSyntax(syntax);
   const root = document.documentElement;
   root.classList.toggle("dark", appearance === "dark");
   root.classList.toggle("light", appearance === "light");

@@ -18,7 +18,12 @@ import * as Layers from "./services/layers.ts";
 import { readResolvedTheme } from "./services/SettingsCoreApi.ts";
 
 const storedTheme = readResolvedTheme();
-applyT3ThemeColors(storedTheme.colors, storedTheme.appearance, storedTheme.themeId);
+applyT3ThemeColors(
+  storedTheme.colors,
+  storedTheme.appearance,
+  storedTheme.themeId,
+  storedTheme.syntax,
+);
 
 startWorkspaceFocusTracking();
 startWindowChrome();

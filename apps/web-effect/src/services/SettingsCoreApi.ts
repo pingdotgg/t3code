@@ -507,6 +507,7 @@ function storedThemeEntry(theme: CoreThemeDefinition) {
     ...(theme.variants ? { variants: theme.variants } : {}),
     ...(theme.collection ? { collection: theme.collection } : {}),
     ...(theme.css ? { css: theme.css } : {}),
+    ...(theme.syntax ? { syntax: theme.syntax } : {}),
   };
 }
 

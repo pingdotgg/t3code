@@ -8,6 +8,7 @@ import {
   type ThemeColorRole,
   type ThemeColors,
 } from "@t3tools/shared/themePalettes";
+import { parseThemeSyntax } from "@t3tools/shared/themeFile";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 
@@ -29,6 +30,20 @@ export const CoreAppearanceMode = Schema.Literals(["system", "light", "dark"]);
 export type CoreAppearanceMode = typeof CoreAppearanceMode.Type;
 
 const ThemeColorRecord = Schema.Record(Schema.String, Schema.String);
+const ThemeSyntaxStyles = Schema.Record(
+  Schema.String,
+  Schema.Struct({
+    color: Schema.optionalKey(Schema.String),
+    font_style: Schema.optionalKey(Schema.Literals(["italic", "normal"])),
+    font_weight: Schema.optionalKey(Schema.Literals([400, 700])),
+  }),
+);
+/** Code colors by Highlights token type for each appearance, as imported VS Code themes carry. */
+export const CoreThemeSyntax = Schema.Struct({
+  light: Schema.optionalKey(ThemeSyntaxStyles),
+  dark: Schema.optionalKey(ThemeSyntaxStyles),
+});
+export type CoreThemeSyntax = typeof CoreThemeSyntax.Type;
 
 export const CoreThemeDefinition = Schema.Struct({
   id: Schema.String,
@@ -43,6 +58,7 @@ export const CoreThemeDefinition = Schema.Struct({
   ),
   collection: Schema.optionalKey(Schema.Struct({ id: Schema.String, label: Schema.String })),
   css: Schema.optionalKey(Schema.String),
+  syntax: Schema.optionalKey(CoreThemeSyntax),
 });
 export type CoreThemeDefinition = typeof CoreThemeDefinition.Type;
 
@@ -104,6 +120,7 @@ export function themeDefinitions(state: CoreThemeState): ReadonlyArray<CoreTheme
       appearance: theme.appearance,
       colors: theme.colors,
       ...(theme.variants ? { variants: theme.variants } : {}),
+      ...(theme.syntax ? { syntax: theme.syntax } : {}),
     })),
     ...state.customThemes,
     ...state.environmentThemes.filter(
@@ -145,6 +162,8 @@ export interface ResolvedCoreTheme {
   readonly colors: ThemeColors;
   /** The App palette that matches, when the theme is built in. */
   readonly paletteId: ThemePaletteId;
+  /** The theme's code colors, by appearance. */
+  readonly syntax: CoreThemeSyntax | undefined;
 }
 
 const isPaletteId = Schema.is(ThemePaletteId);
@@ -165,6 +184,7 @@ export function resolveCoreTheme(state: CoreThemeState, systemDark: boolean): Re
     themeId,
     colors,
     paletteId: themeId === null ? "default" : isPaletteId(themeId) ? themeId : "default",
+    syntax: theme?.syntax,
   };
 }
 
@@ -265,6 +285,7 @@ export function parseThemeFile(value: unknown): CoreThemeDefinition {
   if (value.css !== undefined && (typeof value.css !== "string" || value.css.length > 20_000)) {
     throw new Error(msg("Theme CSS must be text of 20000 characters or fewer."));
   }
+  const syntax = parseThemeSyntax(value.syntax);
   return {
     id,
     label: name,
@@ -273,6 +294,7 @@ export function parseThemeFile(value: unknown): CoreThemeDefinition {
     ...(Object.keys(variants).length > 0 ? { variants } : {}),
     ...(collection ? { collection } : {}),
     ...(typeof value.css === "string" && value.css ? { css: value.css } : {}),
+    ...(syntax ? { syntax } : {}),
   };
 }
 
@@ -287,6 +309,7 @@ export function serializeThemeFile(theme: CoreThemeDefinition): string {
       ...(theme.variants ? { variants: theme.variants } : {}),
       ...(theme.collection ? { collection: theme.collection } : {}),
       ...(theme.css ? { css: theme.css } : {}),
+      ...(theme.syntax ? { syntax: theme.syntax } : {}),
     },
     null,
     2,

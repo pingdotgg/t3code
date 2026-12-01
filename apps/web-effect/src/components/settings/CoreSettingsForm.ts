@@ -44,6 +44,7 @@ import {
   themeIdFromName,
   findTheme,
   CoreThemeDefinition,
+  CoreThemeSyntax,
 } from "./CoreThemes.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { Alert, Settings } from "../../ui/index.ts";
@@ -81,6 +82,8 @@ export const CoreThemeDialog = Schema.Union([
     name: Schema.String,
     appearance: Schema.Literals(["light", "dark"]),
     colors: Schema.Record(Schema.String, Schema.String),
+    /** The source theme's code colors for `appearance`, kept when the theme saves. */
+    syntax: Schema.optionalKey(CoreThemeSyntax),
     error: Schema.NullOr(Schema.String),
   }),
 ]);
@@ -420,6 +423,16 @@ class RunSpeechAction extends Command.Service<RunSpeechAction>()(
 }
 
 /** A theme id free in the library, so a copy never replaces the theme it was made from. */
+/** The theme's code colors for the appearance the editor saves, as apps/web's editor keeps them. */
+function editorSyntax(
+  theme: CoreThemeDefinition | null,
+  appearance: "light" | "dark",
+): CoreThemeSyntax | undefined {
+  const styles = theme?.syntax?.[appearance];
+  if (!styles) return undefined;
+  return appearance === "dark" ? { dark: styles } : { light: styles };
+}
+
 function freeThemeId(state: CoreThemeState, base: string): string {
   const taken = (id: string) => findTheme(state, id) !== null;
   if (!taken(base)) return base;
@@ -746,6 +759,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
           const seed = findTheme(state, seedId);
           const appearance = seed?.appearance ?? resolved.appearance;
           const colors = themeColorsFor(seed, appearance) ?? standardColors(appearance);
+          const syntax = editorSyntax(seed, appearance);
           return $.evolve({
             themeDialog: {
               _tag: "Editor",
@@ -755,6 +769,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
               ),
               appearance,
               colors: { ...colors },
+              ...(syntax ? { syntax } : {}),
               error: null,
             },
           });
@@ -762,6 +777,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
         PressedEditTheme: ($, { id }) => {
           const theme = $.model.theme?.customThemes.find((candidate) => candidate.id === id);
           if (!theme) return $;
+          const syntax = editorSyntax(theme, theme.appearance);
           return $.evolve({
             themeDialog: {
               _tag: "Editor",
@@ -769,6 +785,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
               name: theme.label,
               appearance: theme.appearance,
               colors: { ...(themeColorsFor(theme, theme.appearance) ?? theme.colors) },
+              ...(syntax ? { syntax } : {}),
               error: null,
             },
           });
@@ -782,7 +799,14 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
           $.evolve({
             themeDialog: (dialog) =>
               dialog?._tag === "Editor" && dialog.appearance !== appearance
-                ? { ...dialog, appearance, colors: { ...standardColors(appearance) } }
+                ? {
+                    _tag: "Editor",
+                    editingId: dialog.editingId,
+                    name: dialog.name,
+                    appearance,
+                    colors: { ...standardColors(appearance) },
+                    error: dialog.error,
+                  }
                 : dialog,
           }),
         UpdatedThemeEditorColor: ($, { role, value }) =>
@@ -814,6 +838,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
             colors: dialog.colors,
             ...(previous?.collection ? { collection: previous.collection } : {}),
             ...(previous?.css ? { css: previous.css } : {}),
+            ...(dialog.syntax ? { syntax: dialog.syntax } : {}),
           };
           const patch: CoreThemeStatePatch = {
             customThemes: previous

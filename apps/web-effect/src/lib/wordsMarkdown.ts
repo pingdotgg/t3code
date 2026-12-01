@@ -55,6 +55,11 @@ import {
   type FileChipGesture,
 } from "./markdown/fileLinks.ts";
 import { replaceWithCitationCard } from "./markdown/citations.ts";
+import {
+  appliedSyntaxThemeName,
+  resolveSyntaxThemeName,
+  themeSyntaxChanges,
+} from "./syntaxTheme.ts";
 import { applyImages, imageGallery, prepareImages, type ImageRequest } from "./markdown/images.ts";
 import type { LightboxItem } from "./markdown/lightbox.ts";
 import "./chatMarkdown.css";
@@ -149,19 +154,26 @@ function renderUncachedWordsHtml(markdown: string): string {
 const sharedHighlighter = (lang: string) =>
   Effect.tryPromise({
     try: () =>
-      import("@pierre/diffs").then(({ getSharedHighlighter }) =>
-        getSharedHighlighter({
-          themes: [HIGHLIGHT_THEMES.dark, HIGHLIGHT_THEMES.light],
-          langs: [lang as SupportedLanguages],
-          preferredHighlighter: "highlights",
-        }),
+      import("@pierre/diffs").then((diffs) =>
+        diffs
+          .getSharedHighlighter({
+            themes: [HIGHLIGHT_THEMES.dark, HIGHLIGHT_THEMES.light],
+            langs: [lang as SupportedLanguages],
+            preferredHighlighter: "highlights",
+          })
+          .then((highlighter) => ({ diffs, highlighter })),
       ),
     catch: (error) => String(error),
-  }).pipe(Effect.map((highlighter) => ({ highlighter, lang })));
+  }).pipe(Effect.map(({ diffs, highlighter }) => ({ diffs, highlighter, lang })));
 
-function getPierreHighlighter(
-  language: string,
-): Effect.Effect<{ readonly highlighter: DiffsHighlighter; readonly lang: string }, string> {
+function getPierreHighlighter(language: string): Effect.Effect<
+  {
+    readonly diffs: typeof import("@pierre/diffs");
+    readonly highlighter: DiffsHighlighter;
+    readonly lang: string;
+  },
+  string
+> {
   return sharedHighlighter(language).pipe(
     Effect.catch(() =>
       language === "text" ? Effect.fail("text highlighter unavailable") : sharedHighlighter("text"),
@@ -192,8 +204,8 @@ function highlightCodeElement(
   const code = codeEl.textContent ?? "";
   if (code.length === 0) return Effect.void;
   const lang = extractCodeLanguage(codeEl);
-  const cacheKey = `${theme}:${lang}:${code}`;
-  const cached = highlightedHtmlCache.get(cacheKey);
+  const wantedTheme = appliedSyntaxThemeName(theme) ?? HIGHLIGHT_THEMES[theme];
+  const cached = highlightedHtmlCache.get(`${wantedTheme}:${lang}:${code}`);
   const frame = { lang, code, resolve, onRun, isStale };
   if (cached !== undefined) {
     return Effect.sync(() => {
@@ -203,14 +215,13 @@ function highlightCodeElement(
   }
 
   return getPierreHighlighter(lang).pipe(
-    Effect.map(({ highlighter, lang: resolvedLang }) => {
-      const themeName = HIGHLIGHT_THEMES[theme];
-      return highlighter.codeToHtml(code, {
-        lang: resolvedLang,
-        theme: themeName,
-      });
+    Effect.map(({ diffs, highlighter, lang: resolvedLang }) => {
+      const themeName = resolveSyntaxThemeName(diffs, theme, HIGHLIGHT_THEMES[theme]);
+      const html = highlighter.codeToHtml(code, { lang: resolvedLang, theme: themeName });
+      // Until the syntax palette loads, the base palette's HTML is cached under its own name.
+      return { html, cacheKey: `${themeName}:${lang}:${code}` };
     }),
-    Effect.tap((html) =>
+    Effect.tap(({ html, cacheKey }) =>
       Effect.sync(() => {
         if (highlightedHtmlCache.size >= MAX_HIGHLIGHT_CACHE) {
           const oldest = highlightedHtmlCache.keys().next().value;
@@ -1082,6 +1093,16 @@ const sameInput = (a: MarkdownInput, b: MarkdownInput) =>
   a.cwd === b.cwd &&
   sameLabels(a.environmentLabels, b.environmentLabels);
 
+/** `changes`, plus `null` when the syntax colors change under drawn code blocks. */
+const withCodeRedraws = <A>(node: HTMLElement, changes: Stream.Stream<A>) =>
+  Stream.merge(
+    changes,
+    themeSyntaxChanges.pipe(
+      Stream.filter(() => "querySelector" in node && node.querySelector("pre") !== null),
+      Stream.as(null),
+    ),
+  );
+
 const loadLightbox = () => import("./markdown/lightbox.ts");
 
 function openLightboxItems(items: ReadonlyArray<LightboxItem>, index: number, locale?: string) {
@@ -1116,8 +1137,11 @@ export const MountWordsMarkdown = Mount.make(
     if (typeof window !== "undefined" && "addEventListener" in node) {
       listenForImagePreview(node, () => locale);
     }
-    return Stream.runForEach(changes, (input) => {
+    let latest = initial;
+    return Stream.runForEach(withCodeRedraws(node, changes), (next) => {
       if (typeof window === "undefined" || !("innerHTML" in node)) return Effect.void;
+      const input = next ?? latest;
+      latest = input;
       locale = input.locale;
       const current = ++generation;
       return renderMarkdown(node, input, () => generation !== current || !node.isConnected, {
@@ -1221,8 +1245,12 @@ const DrawChatMarkdown = Mount.makeStream(
           offer({ _tag: "chip", target, gesture: "menu", ...pointOf(event) });
         });
       }
-      return Stream.runForEach(changes, (input) => {
+      let latest = initial;
+      return Stream.runForEach(withCodeRedraws(node, changes), (next) => {
         if (typeof window === "undefined") return Effect.void;
+        const input = next ?? latest;
+        latest = input;
+        if (next === null) drawn = null;
         locale = input.locale;
         actions = input.actions;
         const resolve = messagesFor(input.locale);
