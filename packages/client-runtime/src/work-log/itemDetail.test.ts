@@ -252,6 +252,23 @@ describe("tool text output formatting", () => {
   });
 
   it.each([
+    '{"total":2,"1":"a","0":"b"}',
+    '{"items":{"b":1,"2":2}}',
+    '{"10":1,"9":2}',
+    '{"01":1,"1":2}',
+  ])("keeps %j as returned when stringifying would reorder its keys", (text) => {
+    expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(text);
+  });
+
+  it.each(['{"0":"a","1":"b","name":"c"}', '{"2":1,"10":2,"a":3}'])(
+    "still pretty-prints %j when its keys already stringify in order",
+    (text) => {
+      const output = turnItemOutputText(toolItem({ content: [{ type: "text", text }] }));
+      expect(output).toBe(JSON.stringify(JSON.parse(text), null, 2));
+    },
+  );
+
+  it.each([
     '{"id":42,"note":"12345678901234567890"}',
     '[{"port":80},{"port":443,"note":"port"}]',
     '{"price":1.50,"rate":25e-1}',
