@@ -20,8 +20,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { McpSchema, McpServer } from "effect/ai";
+import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 
 import * as ServerConfig from "../config.ts";
 import type { ProjectionTimelinePageOptions } from "../orchestration-v2/ProjectionStore.ts";
@@ -40,6 +41,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as RemoteDelegation from "./RemoteDelegation.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as McpToolAccess from "../mcp/McpToolAccess.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
@@ -116,6 +118,7 @@ const boxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) => {
       Ref.update(seen, (current) => ({ ...current, reads: [...current.reads, options] })).pipe(
         Effect.as({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
       ),
+    listActiveShellIndex: () => Effect.succeed([]),
     listProjectThreads: () => linked.pipe(Effect.map((shell) => [shell] as never)),
     getShellSnapshot: () => linked.pipe(Effect.map((shell) => ({ threads: [shell] }) as never)),
     sendToThread: (input) =>
@@ -469,6 +472,67 @@ it.effect("an agent here works on a linked environment's threads within its own 
         `thread.stop ${boxThread}`,
         `delegated-tasks.stop ${boxThread}`,
       ]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("forwards future and legacy pending request kinds through the peer wire", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const a = yield* makeLaptop;
+      const legacy = {
+        threadId: boxThread,
+        projectId: boxProject,
+        title: "Peer task",
+        createdBy: "user",
+        creationSource: "web",
+        status: "waiting",
+        latestRunId: boxRun,
+        providerInstanceId: "codex",
+        model: "gpt-5",
+        runtimeMode: "auto",
+        interactionMode: "default",
+        linkedPullRequest: null,
+        settled: false,
+        settledAt: null,
+        snoozed: false,
+        snoozedUntil: null,
+        parentThreadId: null,
+        relationshipToParent: null,
+        itemCount: 0,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      };
+      const wirePage = {
+        projectId: boxProject,
+        currentThreadId: null,
+        nextCursor: null,
+        threads: [{ ...legacy, pendingRequestKind: "future_user_action" }, legacy],
+        total: 2,
+      };
+      const futureToolkit = Toolkit.make(
+        Tool.make("t3_thread_list", {
+          parameters: Schema.Struct({ allProjects: Schema.Boolean }),
+          success: Schema.Unknown,
+        }),
+      );
+      const future = descriptorOf("environment-future", "Future");
+      const peer = yield* servePeer(
+        future,
+        McpHttpServer.toolkitRegistration(
+          futureToolkit,
+          McpToolAccess.toLayer(futureToolkit, {
+            t3_thread_list: McpToolAccess.reads(() => Effect.succeed(wirePage)),
+          }),
+        ),
+      );
+      yield* linkTo(a.links, peer, "auto");
+      const result = yield* a.call("thread:laptop-full", "t3_thread_list", {
+        environmentId: future.environmentId,
+        allProjects: true,
+      });
+      expect(failureOf(result)).toBeUndefined();
+      expect(result.structuredContent).toMatchObject(wirePage);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

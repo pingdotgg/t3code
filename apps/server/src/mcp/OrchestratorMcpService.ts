@@ -68,6 +68,12 @@ import {
   resolveProjectProviderInstanceEnabled,
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
+import {
+  type RolledUpRequest,
+  pendingRequestKindForUser,
+  pendingSubagentRequestsByThread,
+  threadRequestDescendants,
+} from "@t3tools/shared/agentAwareness";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -990,6 +996,7 @@ function listItemFromShell(
   scope: McpInvocationScope,
   shell: OrchestrationV2ThreadShell,
   nowMs: number,
+  descendantRequest: RolledUpRequest | undefined,
 ): OrchestratorMcpThreadListItem {
   return {
     threadId: shell.id,
@@ -1010,6 +1017,8 @@ function listItemFromShell(
     ...threadSnooze(shell, nowMs),
     pinned: shell.pinnedAt != null,
     ...threadBackgroundWork(shell),
+    // Always sent, null included: a linked environment reads its absence as a server that predates it.
+    pendingRequestKind: pendingRequestKindForUser(shell, descendantRequest),
     parentThreadId: shell.lineage.parentThreadId,
     relationshipToParent: shell.lineage.relationshipToParent,
     ...(shell.delegatedFrom == null ? {} : { delegatedFrom: shell.delegatedFrom }),
@@ -3440,18 +3449,19 @@ const make = Effect.gen(function* () {
           ? null
           : new Set(input.statuses);
       const titleContains = input.titleContains?.toLocaleLowerCase();
+      const listShellIndex = threadManagement
+        .listActiveShellIndex()
+        .pipe(Effect.mapError(listFailure));
       // A live status needs a source the index's mayBeLive covers, so a live-only filter
       // skips building shells for every thread that cannot match.
-      const mayBeLiveIds =
+      const liveFilterIndex =
         statuses !== null && [...statuses].every(isUnfinishedRunStatus)
-          ? new Set(
-              (yield* threadManagement
-                .listActiveShellIndex()
-                .pipe(Effect.mapError(listFailure))).flatMap((entry) =>
-                entry.mayBeLive ? [entry.id] : [],
-              ),
-            )
+          ? yield* listShellIndex
           : null;
+      const mayBeLiveIds =
+        liveFilterIndex === null
+          ? null
+          : new Set(liveFilterIndex.flatMap((entry) => (entry.mayBeLive ? [entry.id] : [])));
       const candidates = projectThreads
         .filter((thread) => mayBeLiveIds === null || mayBeLiveIds.has(thread.id))
         .filter(
@@ -3498,11 +3508,23 @@ const make = Effect.gen(function* () {
         total = filtered.length;
         page = filtered.slice(cursor, cursor + limit);
       }
+      const shellIndex = page.length === 0 ? [] : (liveFilterIndex ?? (yield* listShellIndex));
+      // A request needs a live source, so descendants the index rules out skip their shells.
+      const liveDescendants = yield* shellsOf(
+        threadRequestDescendants(shellIndex, page).filter((entry) => entry.mayBeLive),
+      );
+      const descendantRequests = pendingSubagentRequestsByThread(
+        [...page, ...liveDescendants],
+        [],
+        shellIndex,
+      );
       const nextCursor = cursor + limit < total ? cursor + limit : null;
       return {
         projectId,
         currentThreadId: parent?.thread.id ?? null,
-        threads: page.map((shell) => listItemFromShell(scope, shell, nowMs)),
+        threads: page.map((shell) =>
+          listItemFromShell(scope, shell, nowMs, descendantRequests.get(shell.id)),
+        ),
         nextCursor,
         total,
       } satisfies OrchestratorMcpThreadListResult;

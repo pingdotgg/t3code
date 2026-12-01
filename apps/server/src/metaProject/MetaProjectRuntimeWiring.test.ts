@@ -46,15 +46,6 @@ const thread = (threadId: string, projectId: string, status: string, settled = f
   itemCount: 4,
 });
 
-it("maps peer thread statuses onto rollup statuses", () => {
-  expect(MetaProjectRuntimeWiring.toRollupThreadStatus("running", false)).toBe("running");
-  expect(MetaProjectRuntimeWiring.toRollupThreadStatus("queued", false)).toBe("running");
-  expect(MetaProjectRuntimeWiring.toRollupThreadStatus("waiting", false)).toBe("waiting_input");
-  expect(MetaProjectRuntimeWiring.toRollupThreadStatus("failed", false)).toBe("error");
-  expect(MetaProjectRuntimeWiring.toRollupThreadStatus("completed", false)).toBe("idle");
-  expect(MetaProjectRuntimeWiring.toRollupThreadStatus("idle", true)).toBe("settled");
-});
-
 it.effect("fetches a linked peer's projects and threads, paging, and marks failures offline", () =>
   Effect.gen(function* () {
     const calls: Array<{ readonly environmentId: string; readonly tool: string; cursor: unknown }> =

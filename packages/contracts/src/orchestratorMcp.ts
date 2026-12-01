@@ -424,6 +424,11 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   blockedOnThreadWait: Schema.optional(Schema.Boolean),
   /** Absent from linked environments that predate it. */
   pendingBackgroundTasks: Schema.optional(Schema.Array(OrchestratorMcpThreadBackgroundTask)),
+  /**
+   * What the thread's pending request needs from the user; null when it needs nothing, which a
+   * `waiting` status alone does not say. Older peers omit it; future kinds remain strings on the wire.
+   */
+  pendingRequestKind: Schema.optional(Schema.NullOr(Schema.String)),
   parentThreadId: Schema.NullOr(ThreadId),
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
   /** The linked environment's thread that delegated this one; absent otherwise. */
