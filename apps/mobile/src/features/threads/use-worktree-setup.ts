@@ -9,7 +9,8 @@ export function useWorktreeSetup(input: {
   environmentId: EnvironmentId | null;
   threadId: ThreadId | null;
   preparing: boolean;
-  turnStarted: boolean;
+  hasWorktree: boolean;
+  runs: Parameters<typeof resolveVisibleWorktreeSetup>[0]["runs"];
   followUpSent: boolean;
 }) {
   const key = JSON.stringify([input.environmentId, input.threadId]);
@@ -18,7 +19,7 @@ export function useWorktreeSetup(input: {
   const query = useEnvironmentQuery(
     input.environmentId &&
       input.threadId &&
-      (live?.phase === "running" || (!live && input.preparing))
+      (input.preparing || live?.phase === "running" || (!live && input.hasWorktree))
       ? vcsEnvironment.worktreeSetup({
           environmentId: input.environmentId,
           input: { threadId: input.threadId },
@@ -35,7 +36,7 @@ export function useWorktreeSetup(input: {
     visible: resolveVisibleWorktreeSetup({
       live: snapshot,
       recorded: null,
-      turnStarted: input.turnStarted,
+      runs: input.runs,
       followUpSent: input.followUpSent,
     }),
   };

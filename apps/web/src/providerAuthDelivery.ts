@@ -1,17 +1,21 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { readCodexAuthDelivery } from "@t3tools/shared/codexAuthHandoff";
+import { Atom } from "effect/reactivity";
+import { msg } from "gt-react";
 
 import { toastManager } from "./components/ui/toast";
+import { m } from "./i18n/messages";
 import { appAtomRegistry } from "./rpc/atomRegistry";
-import { environmentPresentations } from "./state/presentation";
+import { environmentPresentations, environmentUnreachableAtom } from "./state/presentation";
 import { serverEnvironment } from "./state/server";
 
 type ProviderAuthDelivery = NonNullable<ReturnType<typeof readCodexAuthDelivery>>;
 
 /**
  * Remove the code before the router, tracing, or welcome screen sees the incoming address,
- * then hand it to its environment once that environment connects. Hosted web receives only
- * the one-time code; the selected environment verifies and stores tokens.
+ * then hand it to its environment once that environment connects, or report that it never
+ * will. Hosted web receives only the one-time code; the selected environment verifies and
+ * stores tokens.
  */
 export function startProviderAuthDelivery(): void {
   if (!window.location.hash.startsWith("#codex-auth=")) return;
@@ -24,14 +28,28 @@ export function startProviderAuthDelivery(): void {
   if (!delivery) return;
 
   const presentationAtom = environmentPresentations.presentationAtom(delivery.environmentId);
-  if (appAtomRegistry.get(presentationAtom)?.connection.phase === "connected") {
-    void completeProviderAuth(delivery);
-    return;
-  }
-  const unsubscribe = appAtomRegistry.subscribe(presentationAtom, (presentation) => {
-    if (presentation?.connection.phase !== "connected") return;
-    unsubscribe();
-    void completeProviderAuth(delivery);
+  const unreachableAtom = environmentUnreachableAtom(delivery.environmentId);
+  const destinationAtom = Atom.make((get) => {
+    if (get(presentationAtom)?.connection.phase === "connected") return "connected";
+    return get(unreachableAtom) ? "unavailable" : "pending";
+  });
+  const deliver = (destination: "connected" | "unavailable" | "pending"): boolean => {
+    if (destination === "pending") return false;
+    if (destination === "connected") void completeProviderAuth(delivery);
+    else reportUnavailableEnvironment();
+    return true;
+  };
+  if (deliver(appAtomRegistry.get(destinationAtom))) return;
+  const unsubscribe = appAtomRegistry.subscribe(destinationAtom, (destination) => {
+    if (deliver(destination)) unsubscribe();
+  });
+}
+
+function reportUnavailableEnvironment(): void {
+  toastManager.add({
+    type: "error",
+    title: m(msg("ChatGPT sign-in couldn't finish")),
+    description: m(msg("The environment it was for isn't available on this device.")),
   });
 }
 
@@ -53,15 +71,15 @@ async function completeProviderAuth(delivery: ProviderAuthDelivery): Promise<voi
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: "ChatGPT sign-in couldn't finish",
-        description: "Return to the provider and try again.",
+        title: m(msg("ChatGPT sign-in couldn't finish")),
+        description: m(msg("Return to the provider and try again.")),
       });
     }
   } catch {
     toastManager.add({
       type: "error",
-      title: "ChatGPT sign-in couldn't finish",
-      description: "Reconnect to the environment and try again.",
+      title: m(msg("ChatGPT sign-in couldn't finish")),
+      description: m(msg("Reconnect to the environment and try again.")),
     });
   }
 }
