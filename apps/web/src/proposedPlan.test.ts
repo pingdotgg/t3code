@@ -53,7 +53,6 @@ describe("buildCollapsedProposedPlanPreviewMarkdown", () => {
 
   it("keeps trailing code spaces when the plan title is the last block", () => {
     const plan = "Example:\n\n    value  \n\n# Rollout";
-    expect(stripDisplayedPlanMarkdown(plan)).toBe("Example:\n\n    value  ");
     expect(buildCollapsedProposedPlanPreviewMarkdown(plan)).toBe("Example:\n\n    value  ");
   });
 

@@ -97,19 +97,11 @@ it("strips the summary after a title that follows a code example", () => {
 });
 
 it("keeps trailing spaces on the last code line before the plan title", () => {
-  const markdown =
-    "Example:\r\n\r\n    value with two trailing spaces  \r\n\r\n# Rollout\r\n\r\nDeploy.";
-  const codeValues = (root: ReturnType<typeof parseDisplayedPlan>) =>
-    root.children.flatMap((node) => (node.type === "code" ? [node.value] : []));
-  const original = unified().use(remarkParse).parse(markdown);
-  const body = parseDisplayedPlan(markdown);
-  expect(codeValues(body)).toEqual(codeValues(original));
-  expect(codeValues(body)).toEqual(["value with two trailing spaces  "]);
-  expect(body.children.filter((node) => node.type !== "definition")).toMatchObject([
-    { type: "paragraph" },
-    { type: "code" },
-    { type: "paragraph", children: [{ type: "text", value: "Deploy." }] },
-  ]);
+  const code = "Example:\r\n\r\n    value  \r\n\r\n# Rollout";
+  expect(stripDisplayedPlanMarkdown(code)).toBe("Example:\n\n    value  ");
+  expect(stripDisplayedPlanMarkdown(`${code}\r\n\r\nDeploy.`)).toBe(
+    "Example:\n\n    value  \n\n[0]: <>\n\nDeploy.",
+  );
 });
 
 it("keeps the ordered lists on either side of the plan title separate", () => {
