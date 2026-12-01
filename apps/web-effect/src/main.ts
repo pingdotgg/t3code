@@ -23,6 +23,7 @@ applyT3ThemeColors(
   storedTheme.appearance,
   storedTheme.themeId,
   storedTheme.syntax,
+  { immediate: true },
 );
 
 startWorkspaceFocusTracking();

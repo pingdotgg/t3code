@@ -1068,21 +1068,24 @@ export const App = Html.component({
         Stream.unwrap(
           Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
             Stream.zipLatest(api.themeState, api.systemDark).pipe(
-              Stream.mapEffect(([state, systemDark]) =>
-                Effect.sync(() => {
-                  const resolved = resolveCoreTheme(state, systemDark);
-                  applyT3ThemeColors(
-                    resolved.colors,
-                    resolved.appearance,
-                    resolved.themeId,
-                    resolved.syntax,
-                  );
-                  return AppMessage.ResolvedTheme({
-                    appearance: resolved.appearance,
-                    palette: resolved.paletteId,
-                  });
-                }),
-              ),
+              // The whole theme paints in one step, then the components that take it re-render.
+              Stream.mapEffect(([state, systemDark]) => {
+                const resolved = resolveCoreTheme(state, systemDark);
+                const painted = applyT3ThemeColors(
+                  resolved.colors,
+                  resolved.appearance,
+                  resolved.themeId,
+                  resolved.syntax,
+                  { followsSystem: state.appearanceMode === "system" },
+                );
+                const message = AppMessage.ResolvedTheme({
+                  appearance: resolved.appearance,
+                  palette: resolved.paletteId,
+                });
+                return painted === undefined
+                  ? Effect.succeed(message)
+                  : Effect.promise(() => painted).pipe(Effect.as(message));
+              }),
             ),
           ),
         ),

@@ -209,6 +209,17 @@ const sharedHighlighter = (lang: string) =>
     catch: (error) => String(error),
   }).pipe(Effect.map(({ diffs, highlighter }) => ({ diffs, highlighter, lang })));
 
+type LoadedHighlighter = {
+  readonly diffs: typeof import("@pierre/diffs");
+  readonly highlighter: DiffsHighlighter;
+  readonly lang: string;
+};
+
+// Languages whose highlighter has loaded, so a redraw highlights in the same task, as apps/web's
+// code blocks do once `use()` has the highlighter. Otherwise a theme switch would paint the new
+// colours around code that is still plain for a frame.
+const loadedHighlighters = new Map<string, LoadedHighlighter>();
+
 function getPierreHighlighter(language: string): Effect.Effect<
   {
     readonly diffs: typeof import("@pierre/diffs");
@@ -221,7 +232,42 @@ function getPierreHighlighter(language: string): Effect.Effect<
     Effect.catch(() =>
       language === "text" ? Effect.fail("text highlighter unavailable") : sharedHighlighter("text"),
     ),
+    Effect.tap((loaded) => Effect.sync(() => loadedHighlighters.set(language, loaded))),
   );
+}
+
+/** Highlights `pre` now when its colours are cached or its language's highlighter has loaded. */
+function highlightCodeElementNow(
+  pre: HTMLPreElement,
+  codeEl: Element,
+  theme: "dark" | "light",
+  frame: Omit<CodeFrameInput, "lang" | "code">,
+): boolean {
+  const code = codeEl.textContent ?? "";
+  if (code.length === 0) return true;
+  const lang = extractCodeLanguage(codeEl);
+  const wantedTheme = appliedSyntaxThemeName(theme) ?? HIGHLIGHT_THEMES[theme];
+  const cached = highlightedHtmlCache.get(`${wantedTheme}:${lang}:${code}`);
+  if (cached !== undefined) {
+    applyHighlightedHtml(pre, cached, { ...frame, lang, code });
+    return true;
+  }
+  const loaded = loadedHighlighters.get(lang);
+  if (loaded === undefined) return false;
+  const themeName = resolveSyntaxThemeName(loaded.diffs, theme, HIGHLIGHT_THEMES[theme]);
+  let html: string;
+  try {
+    html = loaded.highlighter.codeToHtml(code, { lang: loaded.lang, theme: themeName });
+  } catch {
+    return false;
+  }
+  if (highlightedHtmlCache.size >= MAX_HIGHLIGHT_CACHE) {
+    const oldest = highlightedHtmlCache.keys().next().value;
+    if (oldest !== undefined) highlightedHtmlCache.delete(oldest);
+  }
+  highlightedHtmlCache.set(`${themeName}:${lang}:${code}`, html);
+  applyHighlightedHtml(pre, html, { ...frame, lang, code });
+  return true;
 }
 
 function extractCodeLanguage(codeEl: Element): string {
@@ -1099,9 +1145,13 @@ function renderMarkdown(
       if (pending.length > 0) handlers.onImages?.(pending);
     }
     const blocks: Array<{ readonly pre: HTMLPreElement; readonly code: Element }> = [];
+    const frame = { resolve, onRun: handlers.onRun, isStale };
     for (const pre of node.querySelectorAll("pre")) {
       const code = pre.querySelector("code");
-      if (code) blocks.push({ pre, code });
+      // In this same task when it can be, so the new markdown never paints unhighlighted.
+      if (code && !highlightCodeElementNow(pre, code, input.theme, frame)) {
+        blocks.push({ pre, code });
+      }
     }
     return blocks;
   });

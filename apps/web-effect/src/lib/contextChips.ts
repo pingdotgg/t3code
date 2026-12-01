@@ -101,12 +101,3 @@ export function contextChipVariables(colors: ThemeColors): Readonly<Record<strin
   if (!messageMatchesCanvas) variables[MESSAGE_VARIABLE] = colors.messageForeground;
   return variables;
 }
-
-/** Writes the chip colours for `colors` on `root`, clearing the two that only some themes set. */
-export function applyContextChipVariables(root: HTMLElement, colors: ThemeColors): void {
-  root.style.removeProperty(MESSAGE_VARIABLE);
-  root.style.removeProperty(INVALID_VARIABLE);
-  for (const [variable, value] of Object.entries(contextChipVariables(colors))) {
-    root.style.setProperty(variable, value);
-  }
-}
