@@ -334,10 +334,7 @@ export function WorkflowRunsView({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {problemAlert}
-      <div
-        ref={paneOpen && extraWide ? observeRunsRow : undefined}
-        className="flex min-h-0 min-w-0 flex-1"
-      >
+      <div ref={observeRunsRow} className="flex min-h-0 min-w-0 flex-1">
         <div className={cn("min-h-0 min-w-0 flex-1 flex-col", showList ? "flex" : "hidden")}>
           <div className="space-y-2 p-2 pb-1">
             <ToggleGroup
