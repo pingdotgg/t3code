@@ -2,7 +2,6 @@ import { ClientCapabilities, PlatformConnectionSource } from "@t3tools/client-ru
 import {
   ConnectionBlockedError,
   ConnectionTransientError,
-  Connectivity,
   Wakeups,
 } from "@t3tools/client-runtime/connection";
 import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
@@ -25,72 +24,8 @@ import * as MobileStorage from "../persistence/mobile-storage";
 import { appAtomRegistry } from "../state/atom-registry";
 import { mobileApplicationActiveWakeup } from "./app-state-wakeups";
 import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
+import * as NetworkStatus from "./network-status";
 import * as ConnectionStorage from "./storage";
-
-function networkStatus(state: Network.NetworkState): "unknown" | "offline" | "online" {
-  if (state.isConnected === false) {
-    return "offline";
-  }
-  if (state.isConnected === true) {
-    return "online";
-  }
-  return "unknown";
-}
-
-const readNetworkStatus = () =>
-  Network.getNetworkStateAsync().then(networkStatus, () => "unknown" as const);
-
-// Started with the module, before the registry asks. Until it answers, the status is unknown,
-// which connects as the network allows: awaiting it would let the UI modules evaluate before
-// the first request leaves. Its answer reaches the registry and supervisors as a change.
-let bootStatus: "unknown" | "offline" | "online" | undefined;
-const bootStatusRead = readNetworkStatus().then((status) => {
-  bootStatus = status;
-  return status;
-});
-
-const layerConnectivity = Connectivity.layer({
-  status: Effect.suspend(() =>
-    bootStatus === undefined
-      ? Effect.succeed("unknown" as const)
-      : Effect.promise(readNetworkStatus),
-  ),
-  changes: Stream.callback((queue) =>
-    Effect.acquireRelease(
-      Effect.sync(() => {
-        let active = true;
-        if (bootStatus === undefined) {
-          void bootStatusRead.then((status) => {
-            if (active) Queue.offerUnsafe(queue, status);
-          });
-        }
-        const networkSubscription = Network.addNetworkStateListener((state) => {
-          Queue.offerUnsafe(queue, networkStatus(state));
-        });
-        const appStateSubscription = AppState.addEventListener("change", (state) => {
-          if (state !== "active") {
-            return;
-          }
-          void Network.getNetworkStateAsync()
-            .then((current) => {
-              if (active) {
-                Queue.offerUnsafe(queue, networkStatus(current));
-              }
-            })
-            .catch(() => undefined);
-        });
-        return {
-          close: () => {
-            active = false;
-            networkSubscription.remove();
-            appStateSubscription.remove();
-          },
-        };
-      }),
-      ({ close }) => Effect.sync(close),
-    ).pipe(Effect.asVoid),
-  ),
-});
 
 /** Wake connections on network path changes; online/offline misses Wi-Fi-to-cellular moves. */
 const networkPathChanges = Stream.callback<"network-changed">((queue) =>
@@ -278,7 +213,7 @@ const layerProvidedCapabilities = layerCapabilities.pipe(Layer.provide(Runtime.l
 type ConnectionPlatformLayerSource =
   | typeof layerProvidedConnectionStorage
   | typeof Runtime.layer
-  | typeof layerConnectivity
+  | typeof NetworkStatus.layer
   | typeof layerWakeups
   | typeof layerProvidedCapabilities
   | typeof layerPlatformConnectionSource
@@ -291,7 +226,7 @@ export const layer: Layer.Layer<
 > = Layer.mergeAll(
   layerProvidedConnectionStorage,
   Runtime.layer,
-  layerConnectivity,
+  NetworkStatus.layer,
   layerWakeups,
   layerProvidedCapabilities,
   layerPlatformConnectionSource,
