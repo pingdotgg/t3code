@@ -1,17 +1,25 @@
+import { useAtomValue } from "@effect/atom-react";
 import { type EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { WorkflowIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { isElectron } from "../../env";
+import { isTerminalFocused } from "../../lib/terminalFocus";
+import {
+  selectThreadRightPanelState,
+  useRightPanelStore,
+  WORKFLOWS_PANEL_REF,
+} from "../../rightPanelStore";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
-import { PreviewPanelShell } from "../preview/PreviewPanelShell";
+import { RightPanelTabs } from "../RightPanelTabs";
 import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
@@ -41,6 +49,22 @@ import {
   type WorkflowRunNode,
   workflowRunInvolves,
 } from "@t3tools/client-runtime/workflows";
+
+const EMPTY_SET: ReadonlySet<string> = new Set();
+const EMPTY_RECORD = {} as const;
+const EMPTY_MAP = new Map<string, string>();
+
+export function getWorkflowsShortcutContext() {
+  return {
+    terminalFocus: isTerminalFocused(),
+    terminalOpen: false,
+    previewFocus: false,
+    previewOpen: false,
+    modelPickerOpen: false,
+    isWeb: !isElectron,
+    isDesktop: isElectron,
+  };
+}
 
 const WORKFLOWS_GUIDE_URL = "https://github.com/pingdotgg/t3code/blob/main/docs/user/workflows.md";
 const EVERY_WORKFLOW = "";
@@ -115,6 +139,9 @@ export function WorkflowRunsView({
   const wide = useMediaQuery("md");
   // Mirrors the list's own breakpoints below: where it shows, the run sits beside it.
   const listBeside = useMediaQuery(paneOpen ? "xl" : "md");
+  const panelOpen = useRightPanelStore(
+    (state) => selectThreadRightPanelState(state.byThreadKey, WORKFLOWS_PANEL_REF).isOpen,
+  );
   const snapshot = live.data;
   if (live.error) {
     return <WorkflowsEmpty title={gt("Could not load workflow runs")} description={live.error} />;
@@ -300,7 +327,7 @@ export function WorkflowRunsView({
         <div
           className={cn(
             "min-h-0 min-w-0 flex-1 flex-col",
-            selectedRunId === null ? "flex" : "hidden",
+            selectedRunId === null || !panelOpen ? "flex" : "hidden",
             paneOpen ? "xl:flex" : "md:flex",
           )}
         >
@@ -444,10 +471,12 @@ export function WorkflowRunsView({
           </ScrollArea>
         </div>
         {(shown === null && selectedRunId === null) || (selectedRunId === null && !wide) ? null : (
-          <PreviewPanelShell
+          <WorkflowRunPanel
+            environmentId={environmentId}
+            runId={shown?.run.runId ?? selectedRunId ?? ""}
+            title={shown?.run.title ?? gt("Workflow run")}
             mode={selectedRunId === null || listBeside ? "inline" : "embedded"}
-            widthStorageKey="t3code:workflow-run-panel-width"
-            defaultWidth={typeof window === "undefined" ? 640 : Math.floor(window.innerWidth / 2)}
+            onClose={() => onSelect(null)}
           >
             <ScrollArea className="@container/feed min-h-0 min-w-0 flex-1">
               {shown === null ? (
@@ -465,10 +494,87 @@ export function WorkflowRunsView({
                 />
               )}
             </ScrollArea>
-          </PreviewPanelShell>
+          </WorkflowRunPanel>
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * The app's right panel, holding the run shown as its one tab. Closing it closes the run, and
+ * what opens a run opens the panel again.
+ */
+function WorkflowRunPanel({
+  environmentId,
+  runId,
+  title,
+  mode,
+  onClose,
+  children,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly runId: string;
+  readonly title: string;
+  readonly mode: "inline" | "embedded";
+  readonly onClose: () => void;
+  readonly children: ReactNode;
+}) {
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const panel = useRightPanelStore((state) =>
+    selectThreadRightPanelState(state.byThreadKey, WORKFLOWS_PANEL_REF),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the right panel store's tab on the run shown
+  useEffect(() => {
+    useRightPanelStore
+      .getState()
+      .openWorkflowRun(WORKFLOWS_PANEL_REF, { environmentId, runId, title });
+  }, [environmentId, runId, title]);
+  const surface = panel.surfaces[0];
+  if (!panel.isOpen || surface?.kind !== "workflow-run") return null;
+  const close = () => {
+    useRightPanelStore.getState().close(WORKFLOWS_PANEL_REF);
+    onClose();
+  };
+  return (
+    <RightPanelTabs
+      mode={mode}
+      keybindings={keybindings}
+      getShortcutContext={getWorkflowsShortcutContext}
+      widthStorageKey="t3code:workflow-run-panel-width"
+      defaultWidth={typeof window === "undefined" ? 640 : Math.floor(window.innerWidth / 2)}
+      surfaces={panel.surfaces}
+      environmentId={environmentId}
+      activeSurfaceId={surface.id}
+      pendingSurfaceIds={EMPTY_SET}
+      previewSessions={EMPTY_RECORD}
+      desktopByTabId={EMPTY_RECORD}
+      terminalLabelsById={EMPTY_MAP}
+      onActivate={() => undefined}
+      onCloseSurface={close}
+      onCloseSelectedSurfaces={close}
+      onCloseOtherSurfaces={() => undefined}
+      onCloseSurfacesToRight={() => undefined}
+      onCloseAllSurfaces={close}
+      onCopyFilePath={() => undefined}
+      onAddBrowser={() => undefined}
+      onAddBrowserInProfile={() => undefined}
+      onAddTerminal={() => undefined}
+      onAddDiff={() => undefined}
+      onAddFiles={() => undefined}
+      onAddPullRequest={() => undefined}
+      onAddPullRequests={() => undefined}
+      onAddDevice={() => undefined}
+      browserAvailable={false}
+      terminalAvailable={false}
+      diffAvailable={false}
+      filesAvailable={false}
+      pullRequestAvailable={false}
+      pullRequestsAvailable={false}
+      deviceAvailable={false}
+    >
+      {children}
+    </RightPanelTabs>
   );
 }
 

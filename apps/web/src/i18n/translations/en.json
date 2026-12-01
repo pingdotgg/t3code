@@ -13293,5 +13293,7 @@
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}",
   "0ab16faca23d31b4": "Attach to chat",
   "5fa1bf9356566f49": "Open the chat this capture came from and try again.",
-  "fe58cbefbe807434": "Retry or remove failed file uploads before stashing this prompt"
+  "fe58cbefbe807434": "Retry or remove failed file uploads before stashing this prompt",
+  "987dc6b9898eff50": "Workflow run",
+  "cc33fdbe7deb587e": "Select a run first"
 }

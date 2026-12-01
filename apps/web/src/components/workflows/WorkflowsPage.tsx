@@ -1,24 +1,33 @@
+import { useAtomValue } from "@effect/atom-react";
 import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { FileCode2Icon } from "lucide-react";
-import { lazy, Suspense, useState, type MouseEvent } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useState, type MouseEvent } from "react";
 
+import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
+import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
+import {
+  selectThreadRightPanelState,
+  useRightPanelStore,
+  WORKFLOWS_PANEL_REF,
+} from "~/rightPanelStore";
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { readLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
 import {
   useConnectedEnvironmentIds,
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "../../state/environments";
 import { useWorkflowEnvironmentIds } from "./useWorkflowEnvironmentIds";
+import { PanelLayoutControls } from "../chat/PanelLayoutControls";
 import { PreviewPanelShell } from "../preview/PreviewPanelShell";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -30,7 +39,7 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
-import { WorkflowRunsView, WorkflowsEmpty } from "./WorkflowRunsView";
+import { getWorkflowsShortcutContext, WorkflowRunsView, WorkflowsEmpty } from "./WorkflowRunsView";
 import WorkflowPane from "./WorkflowPane";
 import {
   activeWorkflowPaneTab,
@@ -141,6 +150,46 @@ export function WorkflowsPage() {
       run: runId,
       ...toggleWorkflowPaneTab(runId === search.run ? pane : {}, tab),
     });
+  const selectRun = (runId: string | null) => {
+    // Picking a run opens the panel the user may have closed.
+    if (runId !== null) useRightPanelStore.getState().show(WORKFLOWS_PANEL_REF);
+    select({ ...env, ...(runId === null ? {} : { run: runId }) });
+  };
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const runPanel = useRightPanelStore((state) =>
+    selectThreadRightPanelState(state.byThreadKey, WORKFLOWS_PANEL_REF),
+  );
+  const panelRun = runPanel.surfaces[0];
+  const runPanelAvailable =
+    environmentId !== null &&
+    !editing &&
+    panelRun?.kind === "workflow-run" &&
+    panelRun.environmentId === environmentId;
+  const runPanelOpen = runPanelAvailable && runPanel.isOpen;
+  const toggleRunPanel = () => {
+    if (!runPanelAvailable) return;
+    if (runPanelOpen) {
+      useRightPanelStore.getState().close(WORKFLOWS_PANEL_REF);
+      selectRun(null);
+    } else selectRun(panelRun.runId);
+  };
+  const onRightPanelKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented || isCommandPaletteOpen() || !runPanelAvailable) return;
+    const command = resolveShortcutCommand(event, keybindings, {
+      context: { ...getWorkflowsShortcutContext(), rightPanelOpen: runPanelOpen },
+    });
+    if (command === "rightPanel.close" && !runPanelOpen) return;
+    if (command !== "rightPanel.toggle" && command !== "rightPanel.close") return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat) return;
+    toggleRunPanel();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the document right panel shortcut
+  useEffect(() => {
+    document.addEventListener("keydown", onRightPanelKeyDown);
+    return () => document.removeEventListener("keydown", onRightPanelKeyDown);
+  }, []);
 
   return (
     <SidebarInset
@@ -258,6 +307,33 @@ export function WorkflowsPage() {
                 <T context="workflow definition files">Definitions</T>
               </Button>
             )}
+            {environmentId === null || editing ? null : (
+              <div
+                className="flex items-center gap-1 [-webkit-app-region:no-drag]"
+                data-workspace-titlebar-controls
+              >
+                <PanelLayoutControls
+                  showTerminalControl={false}
+                  showThreadPanelControl={false}
+                  terminalAvailable={false}
+                  terminalOpen={false}
+                  terminalShortcutLabel={null}
+                  threadPanelOpen={false}
+                  threadPanelPresentation="inline"
+                  threadPanelShortcutLabel={null}
+                  onToggleThreadPanel={() => undefined}
+                  rightPanelAvailable={runPanelAvailable}
+                  rightPanelOpen={runPanelOpen}
+                  rightPanelShortcutLabel={shortcutLabelForCommand(
+                    keybindings,
+                    "rightPanel.toggle",
+                  )}
+                  rightPanelUnavailableLabel={gt("Select a run first")}
+                  onToggleTerminal={() => undefined}
+                  onToggleRightPanel={toggleRunPanel}
+                />
+              </div>
+            )}
           </WorkspacePageHeader>
           {editing && fileEnvironmentId !== null ? (
             <Suspense
@@ -309,7 +385,7 @@ export function WorkflowsPage() {
               selectedRunId={search.run ?? null}
               paneOpen={paneOpen}
               shownTab={shownTab}
-              onSelect={(runId) => select({ ...env, ...(runId === null ? {} : { run: runId }) })}
+              onSelect={selectRun}
               onOpenThread={(runId, thread) =>
                 togglePane(runId, {
                   thread: thread.threadId,
