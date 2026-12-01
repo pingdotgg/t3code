@@ -105,7 +105,7 @@ Because `teams-release.yml` forwards `secrets: inherit` to upstream's `release-d
    - Verify with `vp run check:changed` and `vp run scenarios:team` before merging to `main`, then rebase any active feature worktrees onto the updated `main`.
 3. **Cutting a release on the fork:**
    - Use clean 3-part SemVer tags on the fork (e.g., `v1.0.0`, `v1.1.0`) so `electron-updater`'s `latest` channel works without prerelease quirks, and note the upstream base version in the release title/notes (e.g., `T3 Code Teams v1.0.0 (upstream v0.1.12)`).
-   - **Test build (safe draft):** Actions → **Teams Release** → `channel=preview`, `targets=mac-and-linux` (skips Windows builds; optionally `skip_tests=true` for faster turnaround). Unsigned macOS `.dmg`/`.zip` + Linux server `t3-*-linux-*.tar.gz` archives build with zero signing secrets.
+   - **Test build (safe draft):** Actions → **Teams Release** → `channel=preview`, `targets=mac-and-linux` (builds Apple Silicon macOS + Linux, skipping Intel macOS and Windows; optionally `skip_tests=true` for faster turnaround). Unsigned macOS `arm64` `.dmg`/`.zip` + Linux server `t3-*-linux-*.tar.gz` archives build with zero signing secrets.
    - **Nightly:** Actions → **Teams Release** → `channel=nightly` on `main`.
    - **Stable:** Actions → **Teams Release** → `channel=stable` on `main` (leave `version` empty to promote the latest nightly, or specify e.g. `1.0.0`), or push a tag `git tag v1.0.0 && git push origin v1.0.0`.
 4. **Never delete the `update-feed` release** once created—nightly desktop clients read `nightly.json` from it.

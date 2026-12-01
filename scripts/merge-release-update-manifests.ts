@@ -20,25 +20,28 @@ function pairArchitectures(
   platformLabel: string,
   arm64: ReadonlyMap<string, string>,
   x64: ReadonlyMap<string, string>,
-  allowEmpty = false,
+  options?: { readonly allowEmpty?: boolean; readonly allowArm64Only?: boolean },
 ): ReadonlyArray<{ readonly channel: string; readonly arm64: string; readonly x64: string }> {
   const channels = new Set([...arm64.keys(), ...x64.keys()]);
   if (channels.size === 0) {
-    if (allowEmpty) return [];
+    if (options?.allowEmpty === true) return [];
     throw new Error(
       `Incomplete ${platformLabel} updater manifests: no architecture manifests found.`,
     );
   }
-  return [...channels].toSorted().map((channel) => {
+  return [...channels].toSorted().flatMap((channel) => {
     const arm64Manifest = arm64.get(channel);
     const x64Manifest = x64.get(channel);
     if (arm64Manifest === undefined || x64Manifest === undefined) {
+      if (options?.allowArm64Only === true && arm64Manifest !== undefined) {
+        return [];
+      }
       const missing = arm64Manifest === undefined ? "arm64" : "x64";
       throw new Error(
         `Incomplete ${platformLabel} updater manifests: ${channel} is missing its ${missing} manifest.`,
       );
     }
-    return { channel, arm64: arm64Manifest, x64: x64Manifest };
+    return [{ channel, arm64: arm64Manifest, x64: x64Manifest }];
   });
 }
 
@@ -70,19 +73,20 @@ function planReleaseUpdateManifestMerges(
     }
   }
 
-  const allowEmpty = options?.allowMissingPlatforms === true;
+  const allowPartial = options?.allowMissingPlatforms === true;
   // electron-builder names the macOS arm64 manifest without an arch suffix,
   // so the merged macOS feed keeps that name; Windows gets `<channel>.yml`.
   return [
-    ...pairArchitectures("macOS", macArm64, macX64, allowEmpty).map(
-      ({ arm64, x64 }): ReleaseUpdateManifestMerge => ({
-        platform: "mac",
-        primary: arm64,
-        secondary: x64,
-        output: arm64,
-      }),
-    ),
-    ...pairArchitectures("Windows", winArm64, winX64, allowEmpty).map(
+    ...pairArchitectures("macOS", macArm64, macX64, {
+      allowEmpty: allowPartial,
+      allowArm64Only: allowPartial,
+    }).map(({ arm64, x64 }): ReleaseUpdateManifestMerge => ({
+      platform: "mac",
+      primary: arm64,
+      secondary: x64,
+      output: arm64,
+    })),
+    ...pairArchitectures("Windows", winArm64, winX64, { allowEmpty: allowPartial }).map(
       ({ channel, arm64, x64 }): ReleaseUpdateManifestMerge => ({
         platform: "win",
         primary: x64,

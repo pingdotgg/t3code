@@ -105,4 +105,24 @@ it.layer(NodeServices.layer)("merge release update manifests", (it) => {
       assert.isFalse(yield* fs.exists(path.join(releaseAssetsDir, "latest.yml")));
     }),
   );
+
+  it.effect("keeps arm64-only macOS manifest untouched when allowMissingPlatforms is set", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const releaseAssetsDir = yield* fs.makeTempDirectoryScoped({
+        prefix: "merge-release-update-manifests-mac-arm64-only-",
+      });
+      yield* fs.writeFileString(
+        path.join(releaseAssetsDir, "latest-mac.yml"),
+        manifest("T3-Code-1.2.3-arm64.zip"),
+      );
+
+      yield* mergeReleaseUpdateManifestFiles(releaseAssetsDir, { allowMissingPlatforms: true });
+
+      const mac = yield* fs.readFileString(path.join(releaseAssetsDir, "latest-mac.yml"));
+      assert.include(mac, "T3-Code-1.2.3-arm64.zip");
+      assert.isFalse(yield* fs.exists(path.join(releaseAssetsDir, "latest.yml")));
+    }),
+  );
 });
