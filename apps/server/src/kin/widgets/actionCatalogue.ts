@@ -35,8 +35,15 @@ import { billPaidFactKey } from "../work/statements/debitBill.ts";
 import { KinRecords } from "../work/KinRecords.ts";
 import { paymentChange } from "../work/leadMoney.ts";
 import { type Lead, viewOf } from "../work/leadWork.ts";
-import { dayIn } from "../work/money.ts";
-import { ownerZone } from "../work/recordRows.ts";
+import { parseFields } from "../work/lists.ts";
+import { dayIn, formatMoney, parseAmount } from "../work/money.ts";
+import {
+  byKey,
+  isSuggestion,
+  issuedNumber,
+  ownerZone,
+  stillSuggestion,
+} from "../work/recordRows.ts";
 import {
   defineProposed,
   listDef,
@@ -87,6 +94,7 @@ import {
   type CardDraw,
   type CardPlan,
   type CorrectPlan,
+  type InvoiceAmountPlan,
   type PaymentPlan,
   type RepaidPlan,
   RepaidUndoPlan,
@@ -924,6 +932,138 @@ const correctPaymentEntry = define({
   }),
 });
 
+const AmountInput = Schema.Struct({
+  target: KinTrimmedText.check(Schema.isMaxLength(200)),
+  amount: KinTrimmedText.check(Schema.isMaxLength(40)),
+});
+const owedOn = (to: { readonly minor: number; readonly currency: string }, paidMinor: number) =>
+  formatMoney({ minor: to.minor - paidMinor, currency: to.currency });
+const amountShown = (plan: InvoiceAmountPlan) => {
+  const button = `Change ${plan.number} to ${formatMoney(plan.to)}`;
+  return {
+    button: button.length <= 80 ? button : `Change ${plan.key} to ${formatMoney(plan.to)}`,
+    line: `${plan.number}: ${formatMoney(plan.from)} becomes ${formatMoney(plan.to)}; ${owedOn(plan.to, plan.paidMinor)} stays owed on it`.slice(
+      0,
+      200,
+    ),
+  };
+};
+
+/** An issued invoice's amount, changed only by this tap; its number and history stay. */
+const invoiceAmountEntry = define({
+  name: "money.invoice_amount",
+  kind: "invoice_amount",
+  protected: true,
+  tapper: "owner_level",
+  sealedBy: "agent",
+  input: AmountInput,
+  shown: amountShown,
+  prepare: Effect.fn("KinActionCatalogue.prepareAmount")(function* (
+    input: typeof AmountInput.Type,
+    ctx: AgentCtx,
+  ) {
+    yield* liveCall(ctx);
+    yield* ownerTier(ctx, "record_update", { kind: "invoice_amount", target: input.target });
+    const orgId = ctx.lead.orgId;
+    const row = yield* byKey(orgId, input.target.toUpperCase());
+    if (row === undefined || row.registerId !== "invoices")
+      return yield* notFound(`invoice ${input.target.slice(0, 40)}`);
+    if (isSuggestion(row)) return yield* refuse(stillSuggestion(row.key));
+    const number = issuedNumber(parseFields(row.fieldsJson).number).number;
+    if (number === undefined)
+      return yield* refuse(
+        `${row.key} is a draft, so its amount changes with record_update. Nothing was put to anyone.`,
+      );
+    if (row.state === "dropped")
+      return yield* refuse(`${row.key} is void, so its amount stays. Nothing was put to anyone.`);
+    if (row.amountMinor === null || row.currency === null)
+      return yield* refuse(`${row.key} has no amount to change. Nothing was put to anyone.`);
+    const from = { minor: row.amountMinor, currency: row.currency };
+    const parsed = parseAmount(input.amount, from.currency);
+    if ("error" in parsed) return yield* parsed.error;
+    const to = parsed.money;
+    if (to.currency !== from.currency)
+      return yield* refuse(
+        `${number} is in ${from.currency}; give its new amount in ${from.currency}. Nothing was put to anyone.`,
+      );
+    if (to.minor === from.minor)
+      return yield* refuse(`${number} is ${formatMoney(from)} already. Nothing was put to anyone.`);
+    if (to.minor <= 0 || to.minor < row.paid)
+      return yield* refuse(
+        `${formatMoney({ minor: row.paid, currency: from.currency })} is paid on ${number} already, so its amount can't go below that. Nothing was put to anyone.`,
+      );
+    const sql = yield* SqlClient.SqlClient;
+    const [payments] = yield* sql<{ count: number }>`SELECT COUNT(*) AS count
+      FROM kin_record_payments WHERE org_id = ${orgId} AND record_id = ${row.recordId}
+        AND voided_at IS NULL`;
+    const plan = {
+      kind: "invoice_amount" as const,
+      recordId: row.recordId,
+      key: row.key,
+      number,
+      rev: row.rev,
+      from,
+      to,
+      paidMinor: row.paid,
+      payments: payments?.count ?? 0,
+      draw: ctx.turn.drawn,
+    };
+    const shown = amountShown(plan);
+    return {
+      plan,
+      ...shown,
+      show: [
+        {
+          type: "table" as const,
+          rows: [
+            { label: "Amount", value: formatMoney(to), was: formatMoney(from) },
+            { label: "Still owed", value: owedOn(to, row.paid), was: owedOn(from, row.paid) },
+          ],
+          fallback: shown.line,
+        },
+      ],
+    };
+  }),
+  check: Effect.fn("KinActionCatalogue.checkAmount")(function* (
+    plan: InvoiceAmountPlan,
+    ctx: TapCtx,
+  ) {
+    if (!ctx.owner)
+      return yield* notAllowed("Only the owner or a co-owner changes an issued invoice's amount.");
+    yield* refuseOff(ctx.tap.orgId, "invoices");
+    const held = yield* drawsHold(ctx.tap.orgId, ctx.draws);
+    if (held !== undefined) return yield* stale(held);
+    const row = yield* ctx.records.get(ctx.tap.orgId, plan.key);
+    if (row === undefined || row.recordId !== plan.recordId)
+      return yield* stale(`${plan.number} is gone`);
+    const sql = yield* SqlClient.SqlClient;
+    const [payments] = yield* sql<{ count: number }>`SELECT COUNT(*) AS count
+      FROM kin_record_payments WHERE org_id = ${ctx.tap.orgId} AND record_id = ${plan.recordId}
+        AND voided_at IS NULL`;
+    if (row.paid !== plan.paidMinor || (payments?.count ?? 0) !== plan.payments)
+      return yield* stale(`a payment on ${plan.number} changed since this card was made`);
+    if (
+      row.rev !== plan.rev ||
+      row.amountMinor !== plan.from.minor ||
+      row.currency !== plan.from.currency
+    )
+      return yield* stale(`${plan.number} changed since this card was made`);
+  }),
+  run: Effect.fn("KinActionCatalogue.runAmount")(function* (plan: InvoiceAmountPlan, ctx: TapCtx) {
+    yield* ctx.records.update(
+      ctx.tap.orgId,
+      tapWriter(ctx),
+      plan.key,
+      { amount: plan.to },
+      plan.rev,
+    );
+    return {
+      title: "Amount changed",
+      text: `${plan.number} is ${formatMoney(plan.to)} now; it was ${formatMoney(plan.from)}. ${owedOn(plan.to, plan.paidMinor)} stays owed on it.`,
+    };
+  }),
+});
+
 const ENTRIES = [
   TASKS.done,
   TASKS.drop,
@@ -935,6 +1075,7 @@ const ENTRIES = [
   recordBillEntry,
   markBillPaidEntry,
   correctPaymentEntry,
+  invoiceAmountEntry,
 ] as const;
 
 type Entry = (typeof ENTRIES)[number];

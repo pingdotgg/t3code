@@ -41,12 +41,12 @@ const built = {
   mark_repaid: [],
   mark_bill_paid: [],
   correct_payment: ["amount", "day", "invoice"],
+  invoice_amount: ["amount"],
 } as const satisfies Record<Kind, ReadonlyArray<keyof Input>>;
 const later = {
   partner_received: ["amount", "day", "person"],
   handed_over: ["day"],
   platform_fee: ["amount"],
-  invoice_amount: ["amount"],
   bill_unpaid: [],
   expense_restore: [],
   undo_repaid: [],
@@ -72,6 +72,7 @@ const select = (input: Input) => {
     return { refusal: accepts(input, extra) ? notBuilt : fields(extra) };
   }
   const extra = built[kind];
+  if (kind === "invoice_amount" && input.amount === undefined) return { refusal: fields(extra) };
   if (!accepts(input, extra)) {
     if (extra.length > 0) return { refusal: fields(extra) };
     const fromWords =

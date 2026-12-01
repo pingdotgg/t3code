@@ -88,6 +88,7 @@ const CLIENTS: Record<string, string> = {
   "INV/26-27/031": "Juniper Cold Chain",
   "INV/26-27/032": "Meridian Reefers",
   "INV/26-27/033": "Harbor Ice Works",
+  "INV/26-27/034": "Saltmarsh Foods",
 };
 
 /** A client with an issued invoice of `rupees`, numbered as printed. */
@@ -374,6 +375,31 @@ const FIXTURES = {
         ORDER BY amount_minor`,
     };
   }),
+  "money.invoice_amount": Effect.fn("test.invoiceAmount")(function* (env: Env) {
+    yield* invoicesList;
+    const { invoice } = yield* issuedInvoice(env, "INV/26-27/034", 400);
+    const ctx = yield* agentCtx(env);
+    const input = { target: invoice.key, amount: "450" };
+    const payment = { id: "" };
+    return {
+      ready: { input, ctx },
+      change: env.records
+        .pay(orgId, writer, invoice.key, {
+          amount: INR(100),
+          paidOn: "2026-11-22",
+          originKey: "part-034",
+        })
+        .pipe(
+          Effect.map((paid) => {
+            payment.id = paid.paymentId;
+          }),
+        ),
+      again: Effect.suspend(() =>
+        env.records.voidPayment(orgId, writer, invoice.key, payment.id),
+      ).pipe(Effect.as({ input, ctx })),
+      witness: env.records.get(orgId, invoice.key).pipe(Effect.map((row) => row?.amountMinor)),
+    };
+  }),
 } satisfies Record<ActionName, unknown>;
 
 /** Meera's tap, as the co-owner, on a card in Rhea's chat. */
@@ -481,6 +507,7 @@ it("who may tap each action is the owner level, but for a task's own people", ()
       "money.record_bill": ["owner_level", true],
       "money.mark_bill_paid": ["owner_level", true],
       "money.correct_payment": ["owner_level", true],
+      "money.invoice_amount": ["owner_level", true],
     },
   );
 });

@@ -28,6 +28,7 @@ export const MONEY_ACTIONS = {
   mark_repaid: "money.mark_repaid",
   mark_bill_paid: "money.mark_bill_paid",
   correct_payment: "money.correct_payment",
+  invoice_amount: "money.invoice_amount",
 } as const;
 
 /**
@@ -45,6 +46,7 @@ export const ASK_ACTIONS = {
   "money.undo_repaid": "undo_repaid",
   [MONEY_ACTIONS.mark_bill_paid]: "mark_bill_paid",
   [MONEY_ACTIONS.correct_payment]: "correct_payment",
+  [MONEY_ACTIONS.invoice_amount]: "invoice_amount",
 } as const;
 export type ActionName = keyof typeof ASK_ACTIONS;
 
@@ -283,6 +285,23 @@ const CorrectPlan = Schema.Struct({
   draw: CardDraw,
 });
 export type CorrectPlan = typeof CorrectPlan.Type;
+/**
+ * An issued invoice's amount changed from `from` to `to`, as the card showed it: the invoice at its
+ * revision, with what was paid on it then. Its number and history stay as they are.
+ */
+const InvoiceAmountPlan = Schema.Struct({
+  kind: Schema.Literal("invoice_amount"),
+  recordId: Schema.String,
+  key: Schema.String,
+  number: Schema.String,
+  rev: Schema.Number,
+  from: KinMoney,
+  to: KinMoney,
+  paidMinor: Schema.Number,
+  payments: Schema.Number,
+  draw: CardDraw,
+});
+export type InvoiceAmountPlan = typeof InvoiceAmountPlan.Type;
 const RunPlan = Schema.Union([
   RecordPlan,
   StartPlan,
@@ -545,6 +564,7 @@ export const CardPlan = Schema.Union([
   BillPaidPlan,
   QuietPlan,
   CorrectPlan,
+  InvoiceAmountPlan,
 ]);
 export type CardPlan = typeof CardPlan.Type;
 export type FactCardPlan = WaitedPlan | StallPlan | DuePlan | NoticePlan | InvoiceChoicePlan;
