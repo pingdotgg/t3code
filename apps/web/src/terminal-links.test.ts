@@ -283,6 +283,22 @@ describe("extractTerminalLinks", () => {
   );
 
   it.each([
+    ['  File "/home/dev/app/x.py", line 12, in f', "/home/dev/app/x.py"],
+    [String.raw`  File "C:\app\x.py", line 12, in <module>`, String.raw`C:\app\x.py`],
+  ])("opens the quoted path at the line that follows it in %s", (line, path) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:12`, start, end: start + path.length },
+    ]);
+  });
+
+  it("keeps the position a quoted traceback path already carries", () => {
+    expect(extractTerminalLinks('  File "/home/dev/app/x.py:5", line 12')).toEqual([
+      { kind: "path", text: "/home/dev/app/x.py:5", start: 8, end: 28 },
+    ]);
+  });
+
+  it.each([
     ["see /home/dev/app/notes:line for details", "/home/dev/app/notes:line"],
     ["see /home/dev/app/notes:line 0x1d", "/home/dev/app/notes:line"],
     ["see /home/dev/app/ok.py(3)f(x) for details", "/home/dev/app/ok.py(3)f(x)"],
