@@ -209,7 +209,7 @@ function CloseDialogBody({
           </span>
           <pre
             tabIndex={0}
-            className="max-h-48 overflow-auto whitespace-pre rounded-md border bg-muted/40 px-3 py-2 font-mono text-xs"
+            className="max-h-48 overflow-y-auto whitespace-pre-wrap break-all rounded-md border bg-muted/40 px-3 py-2 font-mono text-xs"
           >
             {lines.join("\n")}
           </pre>
