@@ -327,12 +327,14 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
 
   yield* runCachePersistence(persistence, persist).pipe(Effect.forkScoped);
 
+  // Every supervisor stage lands in one of these, and each publish wakes every reader of the
+  // shell, so a stage that changes nothing here publishes nothing.
   const setDisconnected = Ref.set(awaitingCompletion, false).pipe(
     Effect.andThen(
-      SubscriptionRef.update(state, (current) => ({
-        ...current,
-        status: shellStatusForSnapshot(current.snapshot),
-      })),
+      SubscriptionRef.updateSome(state, (current) => {
+        const status = shellStatusForSnapshot(current.snapshot);
+        return current.status === status ? Option.none() : Option.some({ ...current, status });
+      }),
     ),
     Effect.andThen(flushLiveShellSnapshot.pipe(Effect.forkScoped)),
     Effect.asVoid,

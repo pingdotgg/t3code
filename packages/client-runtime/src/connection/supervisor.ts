@@ -126,6 +126,33 @@ function mergeRefusedRoutes(
     : next;
 }
 
+// Every reader of these refs, every environment query among them, wakes on each publish, and
+// an attempt reports a stage or lease it already holds. Only a change is published.
+function setIfChanged<A>(
+  ref: SubscriptionRef.SubscriptionRef<A>,
+  next: A,
+  same: (current: A, next: A) => boolean,
+) {
+  return SubscriptionRef.updateSome(ref, (current) =>
+    same(current, next) ? Option.none() : Option.some(next),
+  );
+}
+
+const sameConnectionState = (current: SupervisorConnectionState, next: SupervisorConnectionState) =>
+  (Object.keys(next) as Array<keyof SupervisorConnectionState>).every((key) =>
+    Object.is(current[key], next[key]),
+  );
+
+const setLease = <A>(
+  ref: SubscriptionRef.SubscriptionRef<Option.Option<A>>,
+  next: Option.Option<A>,
+) =>
+  setIfChanged(
+    ref,
+    next,
+    (current, value) => Option.getOrUndefined(current) === Option.getOrUndefined(value),
+  );
+
 interface TracedAttemptFailure {
   readonly error: ConnectionAttemptError;
   readonly attemptSpan: Option.Option<Tracer.Span>;
@@ -503,22 +530,19 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
   const clearLease = Effect.all(
     [
-      SubscriptionRef.set(session, Option.none()),
-      SubscriptionRef.set(openingSession, Option.none()),
-      SubscriptionRef.set(prepared, Option.none()),
+      setLease(session, Option.none()),
+      setLease(openingSession, Option.none()),
+      setLease(prepared, Option.none()),
     ],
     { discard: true },
   );
 
-  const setState = Effect.fn("EnvironmentSupervisor.setState")(function* (
-    next: SupervisorConnectionState,
-  ) {
-    yield* SubscriptionRef.set(state, next);
-  });
+  // These and `reportProgress` are untraced: they run per event inside the attempt's span, and
+  // a traced call captures a stack each time.
+  const setState = (next: SupervisorConnectionState) =>
+    setIfChanged(state, next, sameConnectionState);
 
-  const signal = Effect.fn("EnvironmentSupervisor.signal")(function* (next: SupervisorSignal) {
-    yield* Queue.offer(signals, next);
-  });
+  const signal = (next: SupervisorSignal) => Queue.offer(signals, next).pipe(Effect.asVoid);
 
   const logManagedRelayAccountChange = Effect.logInfo(
     "Managed relay account changed; restarting the environment connection.",
@@ -547,22 +571,22 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
   };
 
-  const reportProgress = Effect.fn("EnvironmentSupervisor.reportProgress")(function* (
+  const reportProgress = Effect.fnUntraced(function* (
     attempt: number,
     nextGeneration: number,
     lastFailure: ConnectionAttemptError | null,
     progress: ConnectionDriver.ConnectionDriverProgress,
   ) {
     if ("prepared" in progress) {
-      yield* SubscriptionRef.set(prepared, Option.some(progress.prepared));
-      yield* SubscriptionRef.set(
+      yield* setLease(prepared, Option.some(progress.prepared));
+      yield* setLease(
         openingSession,
         progress.stage === "synchronizing"
           ? Option.fromUndefinedOr(progress.session)
           : Option.none(),
       );
     } else {
-      yield* SubscriptionRef.set(openingSession, Option.none());
+      yield* setLease(openingSession, Option.none());
     }
     yield* setState(
       connectingState(yield* Ref.get(intent), nextGeneration, attempt, lastFailure, progress.stage),
@@ -1035,7 +1059,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     ignoreOffline: boolean,
   ) {
     const switchingTo = yield* Ref.get(preferredRouteId);
-    yield* SubscriptionRef.set(prepared, Option.none());
+    yield* setLease(prepared, Option.none());
     const synchronizedRoutes = yield* Ref.make(0);
     const establishment = yield* Effect.raceAllFirst([
       Effect.exit(
@@ -1154,9 +1178,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
     const connectedAt = yield* Clock.currentTimeMillis;
     generation = nextGeneration;
-    yield* SubscriptionRef.set(prepared, Option.some(connectedLease.prepared));
-    yield* SubscriptionRef.set(session, Option.some(connectedLease.session));
-    yield* SubscriptionRef.set(openingSession, Option.none());
+    yield* setLease(prepared, Option.some(connectedLease.prepared));
+    yield* setLease(session, Option.some(connectedLease.session));
+    yield* setLease(openingSession, Option.none());
     if (options?.learnRoutes !== undefined) {
       yield* learnRoutesFrom(options.learnRoutes, connectedLease).pipe(Effect.forkScoped);
     }

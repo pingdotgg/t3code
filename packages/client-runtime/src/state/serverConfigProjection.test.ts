@@ -1,6 +1,7 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   ServerSettings,
+  shareModelCapabilities,
   type ServerConfig,
   type ServerConfigStreamEvent,
   CALM_HOST_PRESSURE,
@@ -136,6 +137,36 @@ describe("applyServerConfigProjection provider catalogs", () => {
     expect(legacy.slashCommands).toBe(slashCommands);
     expect(legacy.loadedCatalogDigest).toBeUndefined();
   });
+
+  it("gives every consumer the capabilities a shared table stood for", () => {
+    const capabilities = { optionDescriptors: [{ id: "effort", label: "Effort", type: "select" }] };
+    const models = ["a", "b"].map((slug) => ({ slug, name: slug, isCustom: false, capabilities }));
+    const full = provider({ models, slashCommands: [], skills: [] });
+    const shared = shareModelCapabilities(full as ServerConfig["providers"][number]);
+    expect(shared.capabilityTable).toHaveLength(1);
+
+    for (const event of [
+      { type: "snapshot", config: { providers: [shared] } },
+      { type: "providerStatuses", payload: { providers: [shared] } },
+    ]) {
+      expect(apply(projection([]), event)).toEqual(full);
+    }
+    // A delta carries its table with the models; an unchanged one keeps the held, expanded models.
+    expect(
+      apply(projection([provider({ models: [], slashCommands: [], skills: [] })]), {
+        type: "providerStatusDeltas",
+        payload: { providers: [shared] },
+      }),
+    ).toEqual(full);
+    const held = provider({ models, slashCommands: [], skills: [] });
+    const { models: _m, capabilityTable: _t, ...quiet } = shared;
+    expect(
+      apply(projection([held]), {
+        type: "providerStatusDeltas",
+        payload: { providers: [quiet] },
+      }).models,
+    ).toBe(held.models);
+  });
 });
 
 describe("applyServerConfigProjection hostPressureUpdated", () => {
@@ -150,8 +181,8 @@ describe("applyServerConfigProjection hostPressureUpdated", () => {
       ({
         type: "snapshot",
         version: 1,
-        config: { environment: { capabilities: { hostPressure } } },
-      }) as ServerConfigStreamEvent;
+        config: { environment: { capabilities: { hostPressure } }, providers: [] },
+      }) as unknown as ServerConfigStreamEvent;
     const snapshot = snapshotFrom(true);
     // Kept, not dropped: a session that drops it cannot replay the calm to a client still holding severe.
     const fresh = applyServerConfigProjection(Option.none(), snapshot);
