@@ -277,6 +277,107 @@ class OwnershipTests(unittest.TestCase):
 
 
 class DockerInventoryTests(unittest.TestCase):
+    def test_malformed_inspect_json_marks_inventory_incomplete(self):
+        container_id = "a" * 64
+        runner = StubRunner(
+            outputs={
+                ("docker", "ps", "-aq", "--no-trunc"): f"{container_id}\n",
+                ("docker", "container", "inspect", container_id): "not valid json {",
+            }
+        )
+        inv = DockerClient(runner).inventory()
+        self.assertTrue(
+            any("container inspect returned malformed JSON" in error for error in inv.errors)
+        )
+
+    def test_non_list_inspect_json_marks_inventory_incomplete(self):
+        volume_name = "v1"
+        runner = StubRunner(
+            outputs={
+                ("docker", "volume", "ls", "-q"): f"{volume_name}\n",
+                ("docker", "volume", "inspect", volume_name): '{"Name": "v1"}',
+            }
+        )
+        inv = DockerClient(runner).inventory()
+        self.assertTrue(
+            any("volume inspect returned malformed JSON" in error for error in inv.errors)
+        )
+
+    def test_inspect_with_fewer_resources_marks_inventory_incomplete(self):
+        first = "b" * 64
+        second = "c" * 64
+        payload = json.dumps(
+            [
+                {
+                    "Id": first,
+                    "Name": "/c1",
+                    "Config": {"Image": "img", "Labels": {}},
+                    "State": {"Status": "exited"},
+                }
+            ]
+        )
+        runner = StubRunner(
+            outputs={
+                ("docker", "ps", "-aq", "--no-trunc"): f"{first}\n{second}\n",
+                ("docker", "container", "inspect", first, second): payload,
+            }
+        )
+        inv = DockerClient(runner).inventory()
+        self.assertTrue(
+            any("returned 1 of 2 requested resources" in error for error in inv.errors)
+        )
+        self.assertTrue(
+            any("could not verify 1 requested resource" in error for error in inv.errors)
+        )
+
+    def test_inspect_that_returns_a_different_resource_is_incomplete(self):
+        requested = "d" * 64
+        other = "e" * 64
+        payload = json.dumps(
+            [
+                {
+                    "Id": other,
+                    "Name": "/other",
+                    "Config": {"Image": "img", "Labels": {}},
+                    "State": {"Status": "exited"},
+                }
+            ]
+        )
+        runner = StubRunner(
+            outputs={
+                ("docker", "ps", "-aq", "--no-trunc"): f"{requested}\n",
+                ("docker", "container", "inspect", requested): payload,
+            }
+        )
+        inv = DockerClient(runner).inventory()
+        self.assertTrue(
+            any("could not verify 1 requested resource" in error for error in inv.errors)
+        )
+
+    def test_valid_short_network_id_matches_full_inspect_id(self):
+        short = "0123456789ab"
+        full = short + "f" * 52
+        payload = json.dumps(
+            [
+                {
+                    "Id": full,
+                    "Name": "bridge",
+                    "Driver": "bridge",
+                    "Labels": {},
+                    "Containers": {},
+                }
+            ]
+        )
+        runner = StubRunner(
+            outputs={
+                ("docker", "network", "ls", "-q"): f"{short}\n",
+                ("docker", "network", "inspect", short): payload,
+            }
+        )
+        inv = DockerClient(runner).inventory()
+        self.assertEqual(inv.errors, [])
+        self.assertEqual([n.name for n in inv.networks], ["bridge"])
+
     def test_failed_listing_marks_inventory_incomplete(self):
         cases = [
             ("containers", ("docker", "ps", "-aq", "--no-trunc"), "could not list containers"),
@@ -692,10 +793,15 @@ class ThresholdTests(unittest.TestCase):
 
 
 class StubRunner:
-    """Minimal Docker CLI stub that can fail selected commands."""
+    """Minimal Docker CLI stub that can fail selected commands.
 
-    def __init__(self, fail_commands=()):
+    Exact commands can be mapped to canned stdout so tests can exercise the
+    inspect parsing paths without touching a real Docker daemon.
+    """
+
+    def __init__(self, fail_commands=(), outputs=None):
         self.fail_commands = {tuple(command) for command in fail_commands}
+        self.outputs = {tuple(command): text for command, text in (outputs or {}).items()}
         self.commands: list[list[str]] = []
 
     def run(self, args, timeout=None, check=False):
@@ -703,6 +809,8 @@ class StubRunner:
         self.commands.append(argv)
         if tuple(argv) in self.fail_commands:
             return CommandResult(argv, 1, "", "simulated listing failure")
+        if tuple(argv) in self.outputs:
+            return CommandResult(argv, 0, self.outputs[tuple(argv)], "")
         if argv[:2] == ["docker", "version"]:
             return CommandResult(argv, 0, "24.0.0\n", "")
         return CommandResult(argv, 0, "", "")

@@ -40,9 +40,10 @@ These are enforced in code, not just documented:
 - **Fail closed.** If the T3 state database is missing, unreadable, or only
   partially read, the snapshot is marked unavailable and no T3-owned destructive
   action runs. There is no fallback to a stale snapshot. Likewise, if any Docker
-  listing command fails or any inspect call is incomplete, the inventory is
-  treated as incomplete and every Docker removal and prune action is disabled for
-  that sweep.
+  listing command fails, any inspect call fails, or any inspect response is
+  malformed or omits a requested resource, the inventory is treated as
+  incomplete and every Docker removal and prune action is disabled for that
+  sweep.
 - **Unknown volume content is data.** A volume whose payload cannot be classified
   is treated like a database volume: longer retention plus the explicit
   `safety.allow_data_volume_removal` opt-in. Adoption with an empty role therefore

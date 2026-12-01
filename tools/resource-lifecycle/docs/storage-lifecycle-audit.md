@@ -124,9 +124,11 @@ Decision pipeline:
 3. Audit worktrees and scratch folders. Referenced worktrees are always reported,
    never deleted. Dirty orphan worktrees are kept. Orphan deletion is opt-in.
 4. Inventory Docker. Any failed listing or inspect marks the inventory
-   incomplete and disables every Docker removal/prune action for the sweep.
-   Classify volume contents from the mountpoint; unknown content is treated as
-   data.
+   incomplete and disables every Docker removal/prune action for the sweep. Inspect
+   responses must be a JSON array of objects and must cover every requested ID;
+   malformed JSON, non-list payloads, and missing resources are treated as
+   incomplete inventory. Classify volume contents from the mountpoint; unknown
+   content is treated as data.
 5. Resolve ownership: an explicit adoption record is authoritative; otherwise
    complete `io.t3code.*` labels. Anything else is unowned and kept.
 6. Validate ownership metadata (managed flag, owner, resource type, existing task
@@ -224,7 +226,7 @@ The audit is read-only. It did not create reports or modify the registry.
 python3 -m unittest discover -s tests -v
 ```
 
-57 tests, all passing. Coverage:
+62 tests, all passing. Coverage:
 
 - Ownership label round trip; malformed schema label; registry persistence and
   locking; config rejection of `allow_unowned`.
@@ -239,7 +241,8 @@ python3 -m unittest discover -s tests -v
 - Stopped container of a retired task is removable; running container is kept by
   default and stop-removed only with explicit opt-in.
 - Recreated same-name volumes are not removed.
-- Incomplete Docker listings disable all Docker actions.
+- Incomplete Docker listings and malformed/incomplete inspect responses disable
+  all Docker actions.
 - Unknown or unclassifiable volumes use data-volume retention and opt-in.
 - Container identity and ownership are revalidated after a stop and before
   removal.

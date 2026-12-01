@@ -90,6 +90,25 @@ def _parse_json(text: str) -> Any:
         return None
 
 
+def _inspect_matches(requested: str, resource: dict[str, Any]) -> bool:
+    """Match a requested Docker ID/name against an inspect response.
+
+    `docker network ls -q` returns a short ID while inspect returns the full ID,
+    so allow a prefix match once the requested value is ID-length.
+    """
+    for field in ("Id", "Name"):
+        candidate = resource.get(field)
+        if not isinstance(candidate, str) or not candidate:
+            continue
+        if candidate == requested:
+            return True
+        if len(requested) >= 12 and candidate.startswith(requested):
+            return True
+        if len(candidate) >= 12 and requested.startswith(candidate):
+            return True
+    return False
+
+
 def dir_size(path: Path) -> int:
     if not path.exists():
         return 0
@@ -147,10 +166,37 @@ class DockerClient:
             return []
         result = self.runner.run(["docker", kind, "inspect", *ids])
         if not result.ok:
-            self.warnings.append(f"docker {kind} inspect failed: {result.stderr.strip()}")
+            self.warnings.append(
+                f"docker {kind} inspect failed: "
+                f"{result.stderr.strip() or result.stdout.strip()}"
+            )
             return []
         value = _parse_json(result.stdout)
-        return value if isinstance(value, list) else []
+        if not isinstance(value, list) or any(
+            not isinstance(item, dict) for item in value
+        ):
+            self.warnings.append(
+                f"docker {kind} inspect returned malformed JSON; inventory is incomplete"
+            )
+            return []
+        if len(value) != len(ids):
+            self.warnings.append(
+                f"docker {kind} inspect returned {len(value)} of {len(ids)} "
+                "requested resources; inventory is incomplete"
+            )
+        missing = [
+            requested
+            for requested in ids
+            if not any(_inspect_matches(requested, item) for item in value)
+        ]
+        if missing:
+            preview = ", ".join(missing[:5])
+            suffix = "" if len(missing) <= 5 else f" (+{len(missing) - 5} more)"
+            self.warnings.append(
+                f"docker {kind} inspect could not verify {len(missing)} requested "
+                f"resource(s): {preview}{suffix}"
+            )
+        return value
 
     def inventory(self, measure_volumes: bool = True) -> DockerInventory:
         inv = DockerInventory()
