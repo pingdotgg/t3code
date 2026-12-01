@@ -1421,6 +1421,7 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("first_block" as const)),
   ),
   kinSessionCarry: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  // Host-local: only the host's own settings file sets these; no client patch carries them.
   kinSessionFork: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   kinForkShortCache: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   kinSessionUpkeep: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
@@ -1922,8 +1923,6 @@ export const ServerSettingsPatch = Schema.Struct({
   kinClearUpdatesAfterReply: Schema.optionalKey(Schema.Boolean),
   kinInstructionPlacement: Schema.optionalKey(Schema.Literals(["first_block", "system"])),
   kinSessionCarry: Schema.optionalKey(Schema.Boolean),
-  kinSessionFork: Schema.optionalKey(Schema.Boolean),
-  kinForkShortCache: Schema.optionalKey(Schema.Boolean),
   kinSessionUpkeep: Schema.optionalKey(Schema.Boolean),
   kinSessionCompactAtTokens: Schema.optionalKey(KinSessionCompactAtTokens),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),

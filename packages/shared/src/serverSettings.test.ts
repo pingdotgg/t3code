@@ -1,4 +1,5 @@
 import {
+  ClientServerSettingsPatch,
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
   ProviderDriverKind,
@@ -97,6 +98,27 @@ describe("serverSettings helpers", () => {
       const patch = decodeServerSettingsPatch({ kinSessionUpkeep: !on, kinSessionCarry: false });
       expect(applyServerSettingsPatch(current, patch)).toMatchObject({
         kinSessionUpkeep: on,
+        kinSessionCarry: false,
+      });
+    }
+  });
+
+  it("keeps the host's copy switches out of every settings patch a client can send", () => {
+    const sent = { kinSessionFork: false, kinForkShortCache: true, kinSessionCarry: false };
+    for (const decode of [
+      decodeServerSettingsPatch,
+      Schema.decodeUnknownSync(ClientServerSettingsPatch),
+    ]) {
+      const patch = decode(sent);
+      expect(Object.keys(patch)).toEqual(["kinSessionCarry"]);
+      const current = {
+        ...DEFAULT_SERVER_SETTINGS,
+        kinSessionFork: true,
+        kinForkShortCache: false,
+      };
+      expect(applyServerSettingsPatch(current, patch)).toMatchObject({
+        kinSessionFork: true,
+        kinForkShortCache: false,
         kinSessionCarry: false,
       });
     }
