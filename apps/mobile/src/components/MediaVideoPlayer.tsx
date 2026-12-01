@@ -1,9 +1,10 @@
 import { useEvent } from "expo";
+import { fetch } from "expo/fetch";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { useIsFocused } from "@react-navigation/native";
 import { T, useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 
 import { AppActivityIndicator } from "./ui/AppActivityIndicator";
 import { AppText } from "./ui/AppText";
@@ -16,9 +17,13 @@ import { type MediaActionsSource } from "../lib/mediaActionsSource";
 import { useMediaVideoPlayback } from "../lib/useMediaVideoPlayback";
 import { MediaActionsMenu } from "./MediaActionsMenu";
 import { createAudioPlaybackSession } from "../lib/audioSession";
+import { isMatroskaVideo } from "../lib/videoFormat";
+import { tryOpenWebLink } from "../lib/openExternalUrl";
 
 function LoadedMediaVideo(props: {
   readonly uri: string;
+  readonly name: string;
+  readonly openUrl?: string | undefined;
   readonly resolvePlaybackUri?: () => Promise<string | null>;
   readonly playRequested: boolean;
   readonly paused: boolean;
@@ -69,10 +74,33 @@ function LoadedMediaVideo(props: {
     };
   }, [active, fullscreen, player, playback]);
   const { status } = useEvent(player, "statusChange", { status: player.status });
+  const playbackUri = useRef<string | null>(null);
+  const failed = loadState === "error" || (loadState === "complete" && status === "error");
+  const [formatCheck, setFormatCheck] = useState<{ attempt: number; unsupported: boolean } | null>(
+    null,
+  );
+  const checkingFormat = failed && Platform.OS === "ios" && formatCheck?.attempt !== attempt;
+  const unsupportedFormat = failed && formatCheck?.attempt === attempt && formatCheck.unsupported;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- probes the failed source over the network, since AVPlayer reports no reason a Retry could act on
+  useEffect(() => {
+    if (!checkingFormat) return;
+    const controller = new AbortController();
+    const uri = playbackUri.current;
+    const checked =
+      uri === null
+        ? Promise.resolve(false)
+        : isMatroskaVideo({ uri, name: props.name }, fetch, controller.signal);
+    void checked.then((unsupported) => {
+      if (!controller.signal.aborted) setFormatCheck({ attempt, unsupported });
+    });
+    return () => controller.abort();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- One probe per failed attempt.
+  }, [checkingFormat, attempt]);
   const loadSource = useEffectEvent(async (signal: AbortSignal) => {
     const playIfUninterrupted = createPlayRequest();
     const uri = props.resolvePlaybackUri ? await props.resolvePlaybackUri() : props.uri;
     if (signal.aborted) return;
+    playbackUri.current = uri;
     if (uri === null) throw new Error("Video unavailable");
     playback.pause();
     previousPlaybackRequested.current = false;
@@ -111,7 +139,24 @@ function LoadedMediaVideo(props: {
         onFullscreenExit={onFullscreenExit}
         allowsPictureInPicture={false}
       />
-      {loadState === "error" || (loadState === "complete" && status === "error") ? (
+      {unsupportedFormat ? (
+        <View className="absolute inset-0 items-center justify-center gap-2 bg-black px-4">
+          <AppText className="text-center text-sm text-white/80">
+            <T>This video format can't be played on this device.</T>
+          </AppText>
+          {props.openUrl ? (
+            <Pressable
+              accessibilityRole="link"
+              onPress={() => void tryOpenWebLink(props.openUrl!, "pull-request")}
+              className="min-h-11 justify-center px-4"
+            >
+              <AppText className="text-sm text-white">
+                <T>Open in Safari</T>
+              </AppText>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : failed && !checkingFormat ? (
         <View className="absolute inset-0 items-center justify-center gap-2 bg-black px-4">
           <AppText className="text-center text-sm text-white/80">
             <T>Video unavailable</T>
@@ -127,7 +172,7 @@ function LoadedMediaVideo(props: {
             </AppText>
           </Pressable>
         </View>
-      ) : loadState === "pending" || status === "loading" ? (
+      ) : loadState === "pending" || status === "loading" || checkingFormat ? (
         <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
           <AppActivityIndicator color="#ffffff" accessibilityLabel={gt("Loading video")} />
         </View>
@@ -140,6 +185,8 @@ interface MediaVideoPlayerProps {
   readonly uri: string | null;
   readonly resolvePlaybackUri?: () => Promise<string | null>;
   readonly name: string;
+  /** A web page that can still show the video when this device cannot decode it. */
+  readonly openUrl?: string;
   readonly thumbnailKey: string;
   readonly thumbnailVisible?: boolean;
   readonly visible?: boolean;
@@ -202,6 +249,8 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
       {playbackUri ? (
         <LoadedMediaVideo
           uri={props.uri ?? playbackUri}
+          name={props.name}
+          openUrl={props.openUrl}
           resolvePlaybackUri={props.resolvePlaybackUri}
           playRequested={!props.expanded || props.autoPlay === true}
           paused={(props.paused ?? false) || mediaActions.sharing}

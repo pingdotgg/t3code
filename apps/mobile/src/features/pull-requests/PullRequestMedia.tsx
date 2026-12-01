@@ -143,6 +143,7 @@ export function PullRequestMedia(props: {
           uri={media.uri}
           unavailable={media.unavailable}
           name={name}
+          openUrl={props.url}
           thumbnailKey={props.url}
           thumbnailVisible={visible}
           visible={visible}
