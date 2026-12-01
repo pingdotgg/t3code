@@ -120,7 +120,9 @@ const randomSpelling = (...digits: number[]) => {
 };
 
 type NotesApi = IssueTrackerApi &
-  Required<Pick<IssueTrackerApi, "create" | "update" | "setState" | "listAttachments">>;
+  Required<
+    Pick<IssueTrackerApi, "create" | "update" | "setState" | "listAttachments" | "attachmentPath">
+  >;
 
 function setup(
   input: {
@@ -160,6 +162,10 @@ const createInput = { ...target, body: "", labels: [], assignees: [] };
 const KEY_A = "2026-11-30-00000000";
 const KEY_B = "2026-11-30-11111111";
 const KEY_C = "2026-11-30-22222222";
+const pngBytes = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC",
+  "base64",
+);
 
 /** Once armed, holds the next file write until `release` completes, after completing `held`. */
 const holdNextWrite = () => {
@@ -1035,6 +1041,86 @@ describe("NotesIssueTracker", () => {
       const next = yield* api.listIssues({ ...listInput, cursor: "2", limit: 2 });
       expect(next.items.map((item) => [item.key, item.attachmentCount])).toEqual([[KEY_A, 0]]);
       expect(next.nextCursor).toBeNull();
+    }),
+  );
+
+  it.effect("resolves regular note attachments by their plain file names", () =>
+    Effect.gen(function* () {
+      const { root, notes, tracker } = setup();
+      const api = yield* tracker;
+      const name = "diagram.png";
+      const upload = NodePath.join(root, name);
+      NodeFS.writeFileSync(upload, pngBytes);
+      const { key } = yield* api.create({
+        ...createInput,
+        title: "With an image",
+        attachments: [{ name, mimeType: "image/png", path: upload }],
+      });
+      const folder = NodePath.join(notes, "attachments", key);
+      expect(yield* api.attachmentPath({ ...target, key, name })).toBe(NodePath.join(folder, name));
+
+      NodeFS.mkdirSync(NodePath.join(folder, "directory.png"));
+      NodeFS.writeFileSync(NodePath.join(folder, "diagram..png"), "image bytes");
+      NodeFS.writeFileSync(NodePath.join(folder, ".DS_Store"), "system metadata");
+      NodeFS.writeFileSync(NodePath.join(notes, "attachments", name), "another file");
+      for (const rejected of [
+        "diagram..png",
+        `../${name}`,
+        "directory.png",
+        ".DS_Store",
+        "missing.png",
+      ]) {
+        const error = yield* api
+          .attachmentPath({ ...target, key, name: rejected })
+          .pipe(Effect.flip);
+        expect(error, rejected).toMatchObject({
+          _tag: "IssueTrackerError",
+          operation: "attachmentPath",
+          reason: "failed",
+        });
+      }
+    }),
+  );
+
+  it.effect("refuses attachment paths through file and folder symlinks", () =>
+    Effect.gen(function* () {
+      const { root, notes, tracker } = setup();
+      const api = yield* tracker;
+      const name = "diagram.png";
+      const upload = NodePath.join(root, name);
+      NodeFS.writeFileSync(upload, pngBytes);
+      const { key } = yield* api.create({
+        ...createInput,
+        title: "With an image",
+        attachments: [{ name, mimeType: "image/png", path: upload }],
+      });
+      const attachments = NodePath.join(notes, "attachments");
+      const folder = NodePath.join(attachments, key);
+      NodeFS.symlinkSync(upload, NodePath.join(folder, "link.png"));
+      expect(
+        yield* api.attachmentPath({ ...target, key, name: "link.png" }).pipe(Effect.flip),
+      ).toMatchObject({
+        operation: "attachmentPath",
+        reason: "failed",
+      });
+
+      const movedFolder = NodePath.join(root, "moved-note-attachments");
+      NodeFS.renameSync(folder, movedFolder);
+      NodeFS.symlinkSync(movedFolder, folder);
+      expect(yield* api.attachmentPath({ ...target, key, name }).pipe(Effect.flip)).toMatchObject({
+        operation: "attachmentPath",
+        reason: "failed",
+      });
+
+      NodeFS.unlinkSync(folder);
+      NodeFS.renameSync(movedFolder, folder);
+      const movedAttachments = NodePath.join(root, "moved-attachments");
+      NodeFS.renameSync(attachments, movedAttachments);
+      NodeFS.symlinkSync(movedAttachments, attachments);
+      expect(yield* api.attachmentPath({ ...target, key, name }).pipe(Effect.flip)).toMatchObject({
+        operation: "attachmentPath",
+        reason: "failed",
+      });
     }),
   );
 

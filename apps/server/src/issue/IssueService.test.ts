@@ -1099,6 +1099,72 @@ const textBytes = new TextEncoder().encode("hello");
 const pngBytes = new Uint8Array([137, 80, 78, 71]);
 
 describe("IssueService notes", () => {
+  it.effect("resolves a note's image to its verified absolute path", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { fs, path, notesDir, service, stageUpload } = yield* notesFixture;
+        const name = "diagram.png";
+        const imageId = yield* stageUpload({
+          id: createPendingAttachmentId(),
+          extension: ".png",
+          contents: pngBytes,
+        });
+        const { key } = yield* service.create({
+          ...notesScope("p"),
+          ...newNote,
+          attachmentIds: [imageId],
+          attachmentNames: [name],
+        });
+        const ref = { ...notesScope("p"), key };
+        const verifiedPath = yield* service.attachmentFile(ref, name);
+        expect(verifiedPath).toBe(path.join(notesDir, "attachments", key, name));
+        expect(new Uint8Array(yield* fs.readFile(verifiedPath))).toEqual(pngBytes);
+
+        yield* fs.remove(path.join(notesDir, `${key}.md`));
+        expect(yield* service.attachmentFile(ref, name).pipe(Effect.flip)).toMatchObject({
+          _tag: "IssueOperationError",
+          operation: "attachmentFile",
+          reason: "not-found",
+        });
+      }),
+    ),
+  );
+
+  it.effect("requires both attachment capability and path resolution from the tracker", () =>
+    Effect.gen(function* () {
+      const ref = {
+        projectId: "web" as ProjectId,
+        tracker: GITHUB,
+        scope: "acme/web",
+        key: "1",
+      };
+      const attachmentPath = () => Effect.die("Attachment lookup must not run");
+      for (const tracker of [
+        fakeTracker({ attachmentPath }),
+        fakeTracker({ capabilities: { ...fakeTracker().capabilities, attachments: true } }),
+      ]) {
+        const service = yield* makeService({
+          projects: [project({ id: "web", repository: "acme/web" })],
+          trackers: [tracker],
+        });
+        expect(yield* service.attachmentFile(ref, "diagram.png").pipe(Effect.flip)).toMatchObject({
+          _tag: "IssueOperationError",
+          operation: "attachmentFile",
+          detail: "This tracker does not support attachment reads.",
+        });
+      }
+
+      const service = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" })],
+        trackers: [],
+      });
+      expect(yield* service.attachmentFile(ref, "diagram.png").pipe(Effect.flip)).toMatchObject({
+        _tag: "IssueUnavailableError",
+        reason: "tracker-unsupported",
+      });
+    }),
+  );
+
   it.effect("adds both uploaded images to an existing note and keeps its existing file", () =>
     Effect.scoped(
       Effect.gen(function* () {
