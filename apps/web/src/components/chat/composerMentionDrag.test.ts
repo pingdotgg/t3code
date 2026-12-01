@@ -123,7 +123,10 @@ describe("makeComposerMentionDragHandlers", () => {
   it("tells the user when the composer refuses a dragged note", () => {
     const { host, log } = makeNoteHost(false);
     const handlers = makeComposerMentionDragHandlers(host);
-    const { event } = makeDragEvent({ format: NOTE_DRAG_MIME, mention: JSON.stringify(draggedNote) });
+    const { event } = makeDragEvent({
+      format: NOTE_DRAG_MIME,
+      mention: JSON.stringify(draggedNote),
+    });
     handlers.onDrop(event);
     expect(log).toEqual(["active:false", "rejected"]);
   });

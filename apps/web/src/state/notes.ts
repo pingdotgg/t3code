@@ -17,6 +17,8 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { issueEnvironment } from "./issues";
 import { threadEnvironment } from "./threads";
 
+export { NOTE_TEXT_MAX_CHARS } from "../lib/noteContext";
+
 /**
  * Read when the message is sent, never earlier: the server copies each of the note's files to a
  * fresh pending attachment, so the message owns copies a later edit of the note cannot change.

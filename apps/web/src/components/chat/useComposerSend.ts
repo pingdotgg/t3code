@@ -469,6 +469,7 @@ export function useComposerSend(input: ComposerSendInput) {
   };
   const reportNoteSendFailure = (
     preparation: Exclude<NoteSendPreparation, { readonly status: "ready" }>,
+    retry: () => void,
   ) => {
     const copy = noteSendFailureCopy(preparation);
     const note = "note" in preparation ? preparation.note : null;
@@ -484,9 +485,7 @@ export function useComposerSend(input: ComposerSendInput) {
                 children: m(msg("Retry")),
                 onClick: () => {
                   toastManager.close(toastId);
-                  if (currentRouteThreadKeyRef.current === routeThreadKey) {
-                    void onSendWithRouting();
-                  }
+                  if (currentRouteThreadKeyRef.current === routeThreadKey) retry();
                 },
               },
             }
@@ -523,7 +522,9 @@ export function useComposerSend(input: ComposerSendInput) {
     );
   };
 
-  const onSend = async (
+  // Named so a note's Retry can send again without reaching back through `onSendWithRouting`,
+  // which wraps this and would make the callback capture itself.
+  const onSend = async function sendComposerMessage(
     e?: { preventDefault: () => void },
     dispatchMode: ComposerDispatchMode = "auto",
     submissionIntent: ComposerSubmissionIntent = "foreground",
@@ -535,7 +536,7 @@ export function useComposerSend(input: ComposerSendInput) {
       readonly prompt: string;
       readonly sendContext: ReturnType<NonNullable<ComposerHandleRef["current"]>["getSendContext"]>;
     },
-  ) => {
+  ): Promise<void> {
     e?.preventDefault();
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
@@ -1296,7 +1297,10 @@ export function useComposerSend(input: ComposerSendInput) {
         if (showsWait && isCurrentRouteThread()) resetLocalDispatch();
       });
       if (preparation.status !== "ready") {
-        reportNoteSendFailure(preparation);
+        // The live draft is read again on retry, so a stale detached prompt is not replayed.
+        reportNoteSendFailure(preparation, () => {
+          void sendComposerMessage(undefined, dispatchMode, submissionIntent, directAnnotation);
+        });
         return;
       }
       if (

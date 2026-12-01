@@ -485,7 +485,13 @@ describe("note chips at send", () => {
       deadline: neverExpires(),
     });
     expect(preparation.status === "ready" && preparation.attachments).toEqual([
-      { type: "image", id: "pending-image", name: "shot.png", mimeType: "image/png", sizeBytes: 12 },
+      {
+        type: "image",
+        id: "pending-image",
+        name: "shot.png",
+        mimeType: "image/png",
+        sizeBytes: 12,
+      },
     ]);
   });
 

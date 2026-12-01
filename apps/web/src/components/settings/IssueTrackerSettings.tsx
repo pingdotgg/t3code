@@ -138,7 +138,7 @@ function NotesFolderInput({
   const [failure, setFailure] = useState<string | null>(null);
   const [clearFailed, setClearFailed] = useState(false);
   const trimmed = draft.trim();
-  const unchanged = trimmed === (saved ?? "") && failure === null;
+  const unchanged = trimmed === (saved ?? "");
 
   const persist = async (notesDirectory: string | null) => {
     setSaving(true);

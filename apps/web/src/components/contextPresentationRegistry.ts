@@ -81,7 +81,10 @@ function buildDefinitionRegistry(
     }
     registry.set(definition.kind, definition);
   }
-  const kinds: ReadonlyArray<ContextPresentationKind> = [...COMPOSER_CONTEXT_KINDS, NOTE_CONTEXT_KIND];
+  const kinds: ReadonlyArray<ContextPresentationKind> = [
+    ...COMPOSER_CONTEXT_KINDS,
+    NOTE_CONTEXT_KIND,
+  ];
   for (const kind of kinds) {
     if (!registry.has(kind)) {
       throw new Error(`Missing context presentation definition: ${kind}`);

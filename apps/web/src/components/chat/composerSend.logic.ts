@@ -116,15 +116,13 @@ export async function prepareNoteSend(input: {
     notes.push({ ref, snapshot: answer, records: noteSnapshotRecords(ref, answer) });
   }
   const attachments = notes.flatMap(({ records }) =>
-    records.files.map(
-      (file): ChatImageAttachment | ChatFileAttachment => ({
-        type: file.kind,
-        id: file.attachmentId,
-        name: file.name,
-        mimeType: file.mimeType,
-        sizeBytes: file.sizeBytes,
-      }),
-    ),
+    records.files.map((file): ChatImageAttachment | ChatFileAttachment => ({
+      type: file.kind,
+      id: file.attachmentId,
+      name: file.name,
+      mimeType: file.mimeType,
+      sizeBytes: file.sizeBytes,
+    })),
   );
   const count = input.draftAttachmentCount + attachments.length;
   if (count > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
@@ -143,25 +141,21 @@ export function noteSendFailureCopy(
         title: resolve(msg("Message not sent")),
         description: resolve(
           msg(
-            "The note \"{title}\" is on another machine. Remove it, or switch back to its machine to send.",
+            'The note "{title}" is on another machine. Remove it, or switch back to its machine to send.',
             { title: preparation.note.title },
           ),
         ),
       };
     case "failed":
       return {
-        title: resolve(
-          msg("Couldn't read the note \"{title}\"", { title: preparation.note.title }),
-        ),
+        title: resolve(msg('Couldn\'t read the note "{title}"', { title: preparation.note.title })),
         description:
           thrownErrorMessage(preparation.error, resolve) ??
           resolve(msg("It may have been deleted. Retry, or remove it and send again.")),
       };
     case "timed-out":
       return {
-        title: resolve(
-          msg("Couldn't read the note \"{title}\"", { title: preparation.note.title }),
-        ),
+        title: resolve(msg('Couldn\'t read the note "{title}"', { title: preparation.note.title })),
         description: resolve(
           msg("The machine didn't answer in time. Retry, or remove it and send again."),
         ),

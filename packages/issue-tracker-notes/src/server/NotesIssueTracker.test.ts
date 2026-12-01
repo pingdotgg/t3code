@@ -160,6 +160,9 @@ describe("NotesIssueTracker", () => {
       expect(created).toEqual({ key: KEY_A, displayKey: KEY_A, url });
       expect(NodeFs.readdirSync(notes).toSorted()).toEqual([`${KEY_A}.md`, "attachments"]);
       expect(NodeFs.readdirSync(NodePath.join(notes, "attachments"))).toEqual([KEY_A]);
+      expect(NodeFs.readFileSync(NodePath.join(notes, `${KEY_A}.md`), "utf8")).toMatch(
+        new RegExp(`^---\\nid: ${KEY_A}\\n`, "u"),
+      );
 
       const page = yield* api.listIssues(listInput);
       expect(page).toEqual({
@@ -268,6 +271,62 @@ describe("NotesIssueTracker", () => {
     }),
   );
 
+  it.effect("shortens a long non-ASCII attachment name to fit a file name in bytes", () =>
+    Effect.gen(function* () {
+      const { root, tracker } = setup();
+      const api = yield* tracker;
+      const upload = NodePath.join(root, "upload");
+      NodeFs.writeFileSync(upload, "x");
+      yield* api.create({
+        ...createInput,
+        title: "Long",
+        attachments: [{ name: `${"画".repeat(150)}.png`, mimeType: "image/png", path: upload }],
+      });
+      const [file] = yield* api.listAttachments({ ...target, key: KEY_A });
+      expect(file?.mimeType).toBe("image/png");
+      expect(file?.name.startsWith("画画画")).toBe(true);
+      expect(file?.name.endsWith(".png")).toBe(true);
+      expect(Buffer.byteLength(file?.name ?? "")).toBeLessThanOrEqual(255);
+      expect(NodeFs.readFileSync(file?.path ?? "", "utf8")).toBe("x");
+    }),
+  );
+
+  it.effect("writes no note and leaves no files when an attachment cannot be copied", () =>
+    Effect.gen(function* () {
+      const { root, notes, tracker } = setup();
+      const api = yield* tracker;
+      const upload = NodePath.join(root, "upload");
+      NodeFs.writeFileSync(upload, "x");
+      const refused = yield* api
+        .create({
+          ...createInput,
+          title: "Half",
+          attachments: [
+            { name: "ok.png", mimeType: "image/png", path: upload },
+            { name: "gone.png", mimeType: "image/png", path: NodePath.join(root, "missing") },
+          ],
+        })
+        .pipe(Effect.flip);
+      expect(refused.reason).toBe("failed");
+      expect(NodeFs.existsSync(NodePath.join(notes, `${KEY_A}.md`))).toBe(false);
+      expect(NodeFs.existsSync(NodePath.join(notes, "attachments", KEY_A))).toBe(false);
+      expect(yield* api.listIssues(listInput)).toEqual({ items: [], nextCursor: null });
+    }),
+  );
+
+  it.effect("fails rather than overwrite when every key it tries is taken", () =>
+    Effect.gen(function* () {
+      const { notes, tracker } = setup();
+      writeNote(notes, `${KEY_A}.md`, "# Already here\n");
+      const api = yield* tracker;
+      const refused = yield* api.create({ ...createInput, title: "Clash" }).pipe(Effect.flip);
+      expect(refused.reason).toBe("failed");
+      expect(NodeFs.readFileSync(NodePath.join(notes, `${KEY_A}.md`), "utf8")).toBe(
+        "# Already here\n",
+      );
+    }),
+  );
+
   it.effect("picks another key when the first one names an existing note", () =>
     Effect.gen(function* () {
       const { notes, tracker } = setup({ random: randomSpelling(0, 1) });
@@ -348,10 +407,13 @@ describe("NotesIssueTracker", () => {
       expect((yield* api.listIssues(listInput)).items[0]?.title).toBe("Before");
 
       const file = NodePath.join(notes, `${KEY_A}.md`);
+      const { mtime } = NodeFs.statSync(file);
       NodeFs.writeFileSync(
         file,
         NodeFs.readFileSync(file, "utf8").replace("title: Before", "title: After, longer"),
       );
+      // Same modification time as the cached read, so only the changed size can reveal it.
+      NodeFs.utimesSync(file, mtime, mtime);
       expect((yield* api.listIssues(listInput)).items[0]?.title).toBe("After, longer");
 
       // Same size as the last write, so only the changed modification time can reveal it.
@@ -450,6 +512,7 @@ describe("NotesIssueTracker", () => {
       writeNote(notes, ".hidden.md", "# Hidden\n");
       writeNote(notes, "Good.sync-conflict-20261130-120000-ABC.md", "# Conflict\n");
       writeNote(notes, "readme.txt", "# Not a note\n");
+      writeNote(notes, "padded .md", "# Padded\n");
       writeNote(notes, "broken.md", "---\ntitle: [unclosed\n---\nBody\n");
       NodeFs.symlinkSync(NodePath.join(notes, "missing-target.md"), NodePath.join(notes, "gone.md"));
       NodeFs.mkdirSync(NodePath.join(notes, "folder.md"));

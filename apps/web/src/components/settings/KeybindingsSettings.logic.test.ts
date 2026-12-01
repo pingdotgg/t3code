@@ -1,6 +1,7 @@
 import { assert, describe, expect, it } from "vite-plus/test";
 import { STATIC_KEYBINDING_COMMANDS, type ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import {
+  DEFAULT_RESOLVED_KEYBINDINGS,
   compileResolvedKeybindingsConfig,
   mergeWithDefaultKeybindings,
   parseKeybindingShortcut,
@@ -135,6 +136,15 @@ describe("KeybindingsSettings.logic", () => {
         (command) => commandLabel(command, translated) !== "translated",
       ),
     ).toEqual([]);
+  });
+
+  it("binds note capture to mod+alt+k outside the terminal, and no other command to that key", () => {
+    const rows = buildKeybindingRows(DEFAULT_RESOLVED_KEYBINDINGS).filter(
+      (row) => row.key === "mod+alt+k",
+    );
+    expect(rows.map(({ command, key, when }) => ({ command, key, when }))).toEqual([
+      { command: "notes.capture", key: "mod+alt+k", when: "!terminalFocus" },
+    ]);
   });
 
   it("shares a stable editor for resolved duplicates but separates commands, shortcuts, and conditions", () => {

@@ -95,12 +95,7 @@ import {
   environmentContextReference,
   slackContextReference,
 } from "./lib/composerContextRecords";
-import {
-  isNoteChipRef,
-  NoteChipRef,
-  noteContextId,
-  noteContextReference,
-} from "./lib/noteContext";
+import { isNoteChipRef, NoteChipRef, noteContextId, noteContextReference } from "./lib/noteContext";
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import { useShallow } from "zustand/react/shallow";
@@ -4576,7 +4571,10 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                           existing.prompt,
                           accepted.map(noteContextReference),
                         ),
-                  noteContexts: [...existing.noteContexts, ...accepted.map((note) => ({ ...note }))],
+                  noteContexts: [
+                    ...existing.noteContexts,
+                    ...accepted.map((note) => ({ ...note })),
+                  ],
                 },
               },
             };
@@ -4595,10 +4593,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               if (retainedIds.has(id)) continue;
               prompt = removeInlineContextReference(prompt, id).prompt;
             }
-            prompt = ensureInlineContextReferences(
-              prompt,
-              noteContexts.map(noteContextReference),
-            );
+            prompt = ensureInlineContextReferences(prompt, noteContexts.map(noteContextReference));
             const nextDraft = { ...existing, prompt, noteContexts };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) delete nextDraftsByThreadKey[threadKey];

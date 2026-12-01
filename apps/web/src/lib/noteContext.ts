@@ -15,7 +15,10 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import * as Schema from "effect/Schema";
 
-import { type ComposerContextReference, formatInlineContextReference } from "./composerContextReferences";
+import {
+  type ComposerContextReference,
+  formatInlineContextReference,
+} from "./composerContextReferences";
 
 export const NOTE_CONTEXT_KIND = "note";
 export const NOTE_DRAG_MIME = "application/x-t3code-composer-note";
@@ -127,9 +130,7 @@ export function noteChipFromRecord(record: {
   readonly kind: string;
   readonly payload?: unknown;
 }): NoteChipRef | null {
-  return record.kind === NOTE_CONTEXT_KIND && isNoteChipRef(record.payload)
-    ? record.payload
-    : null;
+  return record.kind === NOTE_CONTEXT_KIND && isNoteChipRef(record.payload) ? record.payload : null;
 }
 
 export function noteChecklistDraft(notes: ReadonlyArray<NoteChipRef>): {

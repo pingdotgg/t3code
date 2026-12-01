@@ -72,8 +72,22 @@ const NOTE_STATES: ReadonlyArray<{ readonly value: NoteStateValue; readonly stat
 
 const ATTACHMENTS_FOLDER = "attachments";
 const MAX_KEY_ATTEMPTS = 8;
-/** Leaves room under the 255-byte file name limit for a de-duplicating suffix. */
-const MAX_ATTACHMENT_NAME = 200;
+/** In UTF-8 bytes: leaves room under the 255-byte file name limit for a de-duplicating suffix. */
+const MAX_ATTACHMENT_NAME_BYTES = 200;
+
+const utf8 = new TextEncoder();
+const byteLength = (text: string) => utf8.encode(text).length;
+
+function truncateToBytes(text: string, max: number): string {
+  let kept = "";
+  let bytes = 0;
+  for (const char of text) {
+    bytes += byteLength(char);
+    if (bytes > max) break;
+    kept += char;
+  }
+  return kept;
+}
 
 const MIME_TYPES: Readonly<Record<string, string>> = {
   png: "image/png",
@@ -128,9 +142,13 @@ const failedOn =
   <A, R>(effect: Effect.Effect<A, PlatformError.PlatformError, R>) =>
     Effect.mapError(effect, (cause) => fail(operation, "failed", cause.message, cause));
 
-/** A key names exactly one note file directly inside the folder, never a path out of it. */
+/**
+ * A key names exactly one note file directly inside the folder, never a path out of it. Edge
+ * whitespace is refused because the wire trims keys, so such a note could be listed but not opened.
+ */
 const isNoteKey = (key: string) =>
   key.length > 0 &&
+  key.trim() === key &&
   key !== "." &&
   key !== ".." &&
   !/[/\\\0]/u.test(key) &&
@@ -143,10 +161,11 @@ function attachmentFileName(raw: string): string {
     .join("")
     .trim();
   const name = segment === "" || segment === "." || segment === ".." ? "attachment" : segment;
-  if (name.length <= MAX_ATTACHMENT_NAME) return name;
+  if (byteLength(name) <= MAX_ATTACHMENT_NAME_BYTES) return name;
   const dot = name.lastIndexOf(".");
   const extension = dot > 0 && name.length - dot <= 16 ? name.slice(dot) : "";
-  return name.slice(0, MAX_ATTACHMENT_NAME - extension.length) + extension;
+  const stem = extension === "" ? name : name.slice(0, dot);
+  return truncateToBytes(stem, MAX_ATTACHMENT_NAME_BYTES - byteLength(extension)) + extension;
 }
 
 function uniqueName(name: string, taken: ReadonlySet<string>): string {
@@ -275,7 +294,9 @@ export const make = (
         Effect.catchIf(isNotFound, () => Effect.succeed<ReadonlyArray<string>>([])),
         failedOn(operation),
       );
-      const noteNames = names.filter(isNoteFileName);
+      const noteNames = names.filter(
+        (name) => name.endsWith(".md") && isNoteKey(name.slice(0, -".md".length)),
+      );
       const present = new Set(noteNames.map((name) => path.join(folder, name)));
       for (const file of parsed.keys()) {
         if (path.dirname(file) === folder && !present.has(file)) parsed.delete(file);
