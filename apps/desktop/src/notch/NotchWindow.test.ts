@@ -10,9 +10,11 @@ const native = vi.hoisted(() => {
   const screenListeners = new Map<string, () => void>();
   const windows: Array<{
     visible: boolean;
+    destroyed: boolean;
     bounds: { x: number; y: number; width: number; height: number } | null;
     finishLoad: () => void;
   }> = [];
+  const page = { failLoad: false };
   const builtIn = {
     internal: true,
     bounds: { x: 0, y: 0, width: 1512, height: 982 },
@@ -21,6 +23,7 @@ const native = vi.hoisted(() => {
   class FakeWindow {
     readonly record = {
       visible: false,
+      destroyed: false,
       bounds: null as { x: number; y: number; width: number; height: number } | null,
       finishLoad: () => {},
     };
@@ -38,10 +41,10 @@ const native = vi.hoisted(() => {
     setVisibleOnAllWorkspaces() {}
     once() {}
     loadURL() {
-      return Promise.resolve();
+      return page.failLoad ? Promise.reject(new Error("load failed")) : Promise.resolve();
     }
     isDestroyed() {
-      return false;
+      return this.record.destroyed;
     }
     isVisible() {
       return this.record.visible;
@@ -55,9 +58,11 @@ const native = vi.hoisted(() => {
     setBounds(bounds: { x: number; y: number; width: number; height: number }) {
       this.record.bounds = bounds;
     }
-    destroy() {}
+    destroy() {
+      this.record.destroyed = true;
+    }
   }
-  return { ipcListeners, screenListeners, windows, builtIn, FakeWindow };
+  return { ipcListeners, screenListeners, windows, page, builtIn, FakeWindow };
 });
 
 vi.mock("electron", () => ({
@@ -126,6 +131,23 @@ describe("makeNotchWindow", () => {
     native.screenListeners.get("display-metrics-changed")!();
     expect(window.bounds).toEqual({ x: 2446, y: 0, width: 460, height: 37 });
     native.builtIn.bounds = { ...native.builtIn.bounds, x: 0 };
+    notch.destroy();
+  });
+
+  it("replaces a window whose page failed to load", async () => {
+    native.page.failLoad = true;
+    const notch = makeNotchWindow({
+      preloadPath: "notch-preload.cjs",
+      createWindow: () => new native.FakeWindow() as unknown as BrowserWindow,
+      onAction: () => {},
+    });
+    notch.setState(state);
+    const failed = native.windows.at(-1)!;
+    native.page.failLoad = false;
+    await vi.waitFor(() => expect(failed.destroyed).toBe(true));
+
+    notch.setState(state);
+    expect(native.windows.at(-1)).not.toBe(failed);
     notch.destroy();
   });
 });
