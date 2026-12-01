@@ -7,6 +7,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ListRow } from "../../components/ui/ListRow";
+import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ListSection } from "../../components/ui/ListSection";
 import { KinInboxPage } from "./components/KinScreenState";
 import { KIN_WAITING_TITLE, selectKinInboxView } from "@t3tools/client-runtime/kin/kinInboxModel";
@@ -14,6 +15,7 @@ import {
   formatKinTime,
   KIN_WAITS_FOR_COPY,
   kinDirectory,
+  kinMeIn,
   kinWaitingRowView,
   kinWaitsForDetail,
 } from "@t3tools/client-runtime/kin/kinScreenState";
@@ -121,14 +123,27 @@ export function KinWaitingScreen() {
             ))}
             {asks.map(({ item, row, ask }) => (
               <ListSection key={item.waitingId}>
-                <ListRow
-                  icon="questionmark.bubble"
-                  label={`${row.label} · ${row.chatTitle}`}
-                  description={row.text ?? KIN_CHAT_COPY.openChatWith(row.chatTitle)}
-                  detail={formatKinTime(new Date(row.createdAt))}
-                  meta={<KinWaitingExcerpt text={row.excerpt} />}
-                  onPress={() => openChat(item)}
-                />
+                {row.opensChat ? (
+                  <ListRow
+                    icon="questionmark.bubble"
+                    label={`${row.label} · ${row.chatTitle}`}
+                    description={row.text ?? KIN_CHAT_COPY.openChatWith(row.chatTitle)}
+                    detail={formatKinTime(new Date(row.createdAt))}
+                    meta={<KinWaitingExcerpt text={row.excerpt} />}
+                    onPress={() => openChat(item)}
+                  />
+                ) : (
+                  // A co-owner's owner-level ask lives in the owner's chat: answered here, not opened.
+                  <View className="bg-grouped-card">
+                    <ListRowLayout
+                      icon="questionmark.bubble"
+                      label={`${row.label} · ${row.chatTitle}`}
+                      description={row.text ?? undefined}
+                      detail={formatKinTime(new Date(row.createdAt))}
+                      meta={<KinWaitingExcerpt text={row.excerpt} />}
+                    />
+                  </View>
+                )}
                 {row.asking !== null ? (
                   <Text textRole="footnote" className="px-4 pb-3 text-foreground-muted">
                     {row.asking}
@@ -137,6 +152,7 @@ export function KinWaitingScreen() {
                   <KinWaitingAsk
                     ask={ask}
                     item={item}
+                    viewerPersonId={kinMeIn(host, item.orgId)}
                     environmentId={ready.environmentId}
                     onReread={reread}
                   />

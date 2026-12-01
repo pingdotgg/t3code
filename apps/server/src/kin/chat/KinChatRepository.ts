@@ -1104,12 +1104,16 @@ const make = Effect.gen(function* () {
   /**
    * The one rule for seeing what waits on someone else: a co-owner, not removed, sees the owner's
    * open asks in chats he is still in, to look at only. A mention is between people, and a card
-   * already waiting on her shows once, as hers. Nobody else gets a row.
+   * already waiting on her shows once, as hers. Nobody else gets a row. An ask addressed to the
+   * owner level is hers to answer too, so it comes without `waitsFor`.
    */
   const ownersWaiting = (input: Scope & { readonly personId: KinPersonId }) =>
     sql`SELECT ${sql.literal(waitingColumns)},
         (SELECT p.display_name FROM kin_people p WHERE p.org_id = kin_waiting.org_id
-          AND p.person_id = kin_waiting.person_id) AS "waitsForName"
+          AND p.person_id = kin_waiting.person_id
+          AND NOT EXISTS (SELECT 1 FROM kin_asks a WHERE a.org_id = kin_waiting.org_id
+            AND a.widget_id = kin_waiting.widget_id AND a.recipient = 'owner_level'))
+          AS "waitsForName"
       FROM kin_waiting
       WHERE org_id = ${input.orgId} AND resolved_at IS NULL AND reason <> 'mention'
         AND person_id <> ${input.personId} AND ${coOwnerViewer(input)}

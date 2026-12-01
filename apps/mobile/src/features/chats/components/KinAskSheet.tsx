@@ -19,6 +19,8 @@ import { KinLoadFailed } from "./KinLoadFailed";
  */
 export function KinAskSheet(props: {
   readonly askId: KinAskId;
+  /** How the asking chat's line says the ask ended; a change reads the card again. */
+  readonly ended?: string | null;
   readonly environmentId: EnvironmentId;
   readonly viewerPersonId: KinPersonId | null;
   readonly onOpenLink: (url: string) => void;
@@ -28,7 +30,8 @@ export function KinAskSheet(props: {
 }) {
   const read = kinClient.askCard({
     environmentId: props.environmentId,
-    input: { askId: props.askId },
+    input:
+      props.ended == null ? { askId: props.askId } : { askId: props.askId, ended: props.ended },
   });
   const result = useAtomValue(read);
   const card = Option.getOrNull(AsyncResult.value(result));

@@ -3861,7 +3861,7 @@ const make = Effect.gen(function* () {
               // What of someone else's this stream showed: it leaves once it may no longer show.
               const shown = new Map(
                 initial.waiting.flatMap((item) =>
-                  item.orgId === viewer.orgId && item.waitsFor !== undefined
+                  item.orgId === viewer.orgId && item.personId !== viewer.personId
                     ? [[item.waitingId, item] as const]
                     : [],
                 ),

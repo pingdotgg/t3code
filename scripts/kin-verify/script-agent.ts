@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalFetch:off globalDate:off globalTimers:off - an ACP agent process, spoken over stdio.
 /**
- * A Kin lead with no model: `[kv:<id>]` runs the calls in `<verify dir>/turns/<id>.json` (plus
- * local `shell` and `sleep`) on the session's Kin MCP endpoint and replies with its `reply`.
- * T3's finished-task notice runs `turns/notice.json`, with "$task" for the task it names. A
- * question whose day came unanswered runs `turns/due.json`.
+ * A Kin lead with no model: `[kv:<id>]` runs `<verify dir>/turns/<id>.json`'s calls (plus `shell`
+ * and `sleep`) on the session's Kin MCP endpoint and replies with its `reply`. A T3 task notice
+ * runs `turns/notice.json` ("$task" names it), an unanswered ask's day `turns/due.json`, and the
+ * next check-in `turns/checkin.json`, once.
  */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -312,7 +312,6 @@ async function runTurn(
   // The prompt may quote earlier messages; the newest marker is this turn's.
   const marked = due ? undefined : [...prompt.matchAll(MARKER)].at(-1)?.[1];
   const notice = marked === undefined && !due ? NOTICE.exec(prompt) : null;
-  const id = due ? "due" : (marked ?? (notice === null ? undefined : "notice"));
   // A check-in (Run now) answers with `<verify dir>/checkin-reply.md` once, to show a brief.
   const brief = NodePath.join(verifyDir, "checkin-reply.md");
   const pulse = pulseOf(prompt);
@@ -321,20 +320,29 @@ async function runTurn(
     NodeFS.rmSync(brief);
     return { reply };
   }
+  const checkIn =
+    pulse === "checkIn" && NodeFS.existsSync(NodePath.join(verifyDir, "turns", "checkin.json"));
   // A pulse quotes the chat, so a marker in it is someone's message, not this turn's script.
-  if (pulse !== undefined) return { reply: "Noted." };
+  if (pulse !== undefined && !checkIn) return { reply: "Noted." };
+  const id = checkIn
+    ? "checkin"
+    : due
+      ? "due"
+      : (marked ?? (notice === null ? undefined : "notice"));
   if (id === undefined) return { reply: "Noted." };
   const task = notice?.[1] ?? notice?.[2];
   const scriptPath = NodePath.join(verifyDir, "turns", `${id}.json`);
   const resultPath = NodePath.join(verifyDir, "turns", `${id}.result.json`);
   // A turn re-run after a restart must not repeat its tool calls; every notice and due turn is its own.
-  if (notice === null && !due && NodeFS.existsSync(resultPath)) return { reply: "Done." };
+  if (notice === null && !due && !checkIn && NodeFS.existsSync(resultPath))
+    return { reply: "Done." };
   let script: TurnScript;
   try {
     script = JSON.parse(NodeFS.readFileSync(scriptPath, "utf8")) as TurnScript;
   } catch {
     return { reply: `No script for ${id}.` };
   }
+  if (checkIn) NodeFS.rmSync(scriptPath);
   NodeFS.writeFileSync(NodePath.join(verifyDir, "turns", `${id}.prompt.txt`), prompt);
   // A real agent copies the event it answers and the chat it replies to from its prompt;
   // "$event" and "$chat" ask for those.

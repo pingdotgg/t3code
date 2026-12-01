@@ -17,7 +17,11 @@ const harness = vi.hoisted(() => ({
   /** What `kin.asks.get` gives this reader, by ask id; any other id reads as a line. */
   asks: new Map<string, KinWidget>(),
   askReads: [] as Array<string>,
+  /** Each read's whole input, as the card's key. */
+  askInputs: [] as Array<object>,
   posted: [] as Array<KinWidgetsActInput>,
+  /** How each tap is answered, in order: a refusal in the host's words, or none for done. */
+  refusals: [] as Array<string>,
 }));
 
 vi.mock("react-native", () => {
@@ -99,6 +103,7 @@ vi.mock("../state/kinClient", () => {
       people: () => harness.atoms.people,
       askCard: ({ input }: { readonly input: { readonly askId: string } }) => {
         harness.askReads.push(input.askId);
+        harness.askInputs.push(input);
         return { askId: input.askId };
       },
     },
@@ -109,7 +114,13 @@ vi.mock("../../../state/use-atom-command", async () => {
   return {
     useAtomCommand: () => async (args: { readonly input: KinWidgetsActInput }) => {
       harness.posted.push(args.input);
-      return AsyncResult.success({});
+      const refused = harness.refusals.shift();
+      if (refused === undefined) return AsyncResult.success({});
+      const { Cause } = await import("effect");
+      const { KinChatError } = await import("@t3tools/contracts");
+      return AsyncResult.failure(
+        Cause.fail(new KinChatError({ reason: "widget_changed", message: refused })),
+      );
     },
   };
 });
@@ -240,6 +251,8 @@ vi.mock("../components/KinMessagePage", () => ({
   useKinOpenTarget: () => () => {},
 }));
 
+import { KIN_CARD_REREAD_COPY } from "@t3tools/client-runtime/kin/kinChoicePresentation";
+
 import { KinMessageBubble } from "../components/KinMessageBubble";
 import { KinWidgetView } from "./KinWidgetView";
 
@@ -307,7 +320,9 @@ function setup() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   harness.asks.clear();
   harness.askReads.length = 0;
+  harness.askInputs.length = 0;
   harness.posted.length = 0;
+  harness.refusals.length = 0;
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -411,59 +426,143 @@ it("a fill ask's amount field opens the number pad and submits the typed value",
   ]);
 });
 
-it("Zoya's tap on the line in the group opens the ask in a sheet; Arjun's line has no tap target", async () => {
-  const line = (viewer: string) => (
-    <KinMessageBubble
-      row={
-        {
-          type: "message",
-          own: false,
-          continues: false,
-          showAuthor: true,
-          authorLabel: "Dispatch",
-          authorKind: "agent",
-          footerInFeed: true,
-          message: {
-            orgId: "org-1",
-            chatId: "dispatch-group",
-            messageId: "line-1",
-            author: { _tag: "agent", agentId: "dispatch" },
-            body: "Asked Zoya a private question.",
-            status: "posted",
-            createdAt: "2026-11-30T08:00:00.000Z",
-            editedAt: null,
-            widgetId: null,
-            askRef: { askId: "ask-z", personId: "zoya" },
-          },
-        } as never
-      }
-      markdownStyle={{} as never}
-      ownMarkdownStyle={{} as never}
-      updateMarkdownStyle={{} as never}
-      onLinkPress={() => {}}
-      widget={undefined}
-      environmentId={ENV}
-      viewerPersonId={viewer as KinPersonId}
-      reactions={[]}
-      onReact={null}
-      onOpenActions={null}
-      direct={false}
-      onPressPreview={() => {}}
-      onOpenReceipt={() => {}}
-    />
+const groupLine = (viewer: string, ended?: { readonly ending: string; readonly at: string }) => (
+  <KinMessageBubble
+    row={
+      {
+        type: "message",
+        own: false,
+        continues: false,
+        showAuthor: true,
+        authorLabel: "Dispatch",
+        authorKind: "agent",
+        footerInFeed: true,
+        message: {
+          orgId: "org-1",
+          chatId: "dispatch-group",
+          messageId: "line-1",
+          author: { _tag: "agent", agentId: "dispatch" },
+          body: "Asked Zoya a private question.",
+          status: "posted",
+          createdAt: "2026-11-30T08:00:00.000Z",
+          editedAt: null,
+          widgetId: null,
+          askRef: { askId: "ask-z", personId: "zoya", ...(ended === undefined ? {} : { ended }) },
+        },
+      } as never
+    }
+    markdownStyle={{} as never}
+    ownMarkdownStyle={{} as never}
+    updateMarkdownStyle={{} as never}
+    onLinkPress={() => {}}
+    widget={undefined}
+    environmentId={ENV}
+    viewerPersonId={viewer as KinPersonId}
+    reactions={[]}
+    onReact={null}
+    onOpenActions={null}
+    direct={false}
+    onPressPreview={() => {}}
+    onOpenReceipt={() => {}}
+  />
+);
+const withdrawnAsk = (widget: KinWidget): KinWidget =>
+  ({
+    ...widget,
+    revision: widget.revision + 1,
+    closedAt: "2026-11-30T09:00:00.000Z",
+    state: {
+      ...(widget.state as object),
+      outcome: { title: "Withdrawn", text: "Withdrawn by Dispatch." },
+    },
+  }) as never;
+
+it("a withdrawn ask's open sheet reads it again as the line updates, and drops its buttons", async () => {
+  using screen = setup();
+  const zoyasAsk = oneAsk(paymentBlocks, { addressedTo: { kind: "person", personId: "zoya" } });
+  harness.asks.set("ask-z", zoyasAsk);
+  screen.render(groupLine("zoya"));
+  await act(async () => screen.container.querySelector<HTMLElement>('[role="button"]')!.click());
+  expect(screen.button("Record correction")).not.toBeNull();
+  harness.asks.set("ask-z", withdrawnAsk(zoyasAsk));
+  screen.render(groupLine("zoya", { ending: "withdrawn", at: "2026-11-30T09:00:00.000Z" }));
+  expect(harness.askInputs).toContainEqual({ askId: "ask-z", ended: "withdrawn" });
+  expect(screen.text("Withdrawn by Dispatch.")).not.toBeNull();
+  expect(
+    screen.buttons().some((one) => one.getAttribute("aria-label") === "Record correction"),
+  ).toBe(false);
+  expect(screen.text("Withdrawn")).not.toBeNull();
+});
+
+it("a stale tap that still reaches Kin says so on the card once it closes", async () => {
+  using screen = setup();
+  const zoyasAsk = oneAsk(paymentBlocks, { addressedTo: { kind: "person", personId: "zoya" } });
+  screen.render(card(zoyasAsk, "zoya"));
+  harness.refusals.push("This card changed or was answered. Look at it again.");
+  await act(async () => screen.button("Leave it as recorded").click());
+  screen.render(card(withdrawnAsk(zoyasAsk), "zoya"));
+  expect(screen.text(KIN_CARD_REREAD_COPY.settled)).not.toBeNull();
+  expect(screen.text("Withdrawn by Dispatch.")).not.toBeNull();
+});
+
+it("an ended ask keeps what was asked and says who chose it; words keep the person's own", () => {
+  using screen = setup();
+  const ended = (change: Record<string, unknown>) =>
+    ({
+      ...oneAsk(paymentBlocks, change),
+      revision: 2,
+      closedAt: "2026-11-30T09:00:00.000Z",
+    }) as KinWidget;
+  screen.render(
+    card(
+      ended({
+        answer: {
+          optionId: "record",
+          personId: "meera",
+          via: "tap",
+          emoji: null,
+          answeredAt: "2026-11-30T09:00:00.000Z",
+        },
+        decidedBy: { personId: "meera", name: "Meera Shah" },
+        outcome: { title: "Payment corrected", text: "Recorded ₹1,16,820 with the fee." },
+        toldTo: "Dispatch",
+      }),
+    ),
   );
+  expect(screen.text("Correct the Juniper Cold Chain payment?")).not.toBeNull();
+  expect(
+    screen.text("Meera Shah chose “Record correction”. Recorded ₹1,16,820 with the fee."),
+  ).not.toBeNull();
+  expect(screen.text("Dispatch is told Meera Shah answered.")).not.toBeNull();
+  expect(screen.buttons()).toEqual([]);
+
+  screen.render(
+    card(
+      ended({
+        decidedBy: { personId: "rhea", name: "Rhea Kapoor" },
+        answerWords: "Leave it, the fee is theirs to cover.",
+        outcome: { title: "Answered", text: "Replied in words" },
+      }),
+    ),
+  );
+  expect(screen.text("Correct the Juniper Cold Chain payment?")).not.toBeNull();
+  expect(screen.text("You replied: “Leave it, the fee is theirs to cover.”")).not.toBeNull();
+  expect(screen.text("Replied in words")).toBeNull();
+});
+
+it("Zoya's tap on the line in the group opens the ask in a sheet; Arjun's line has no tap target", async () => {
   const zoyasAsk = oneAsk(paymentBlocks, { addressedTo: { kind: "person", personId: "zoya" } });
   {
     using screen = setup();
     harness.asks.set("ask-z", zoyasAsk);
-    screen.render(line("arjun"));
+    screen.render(groupLine("arjun"));
     expect(screen.text("Asked Zoya a private question.")).not.toBeNull();
     expect(screen.container.querySelector('[role="button"]')).toBeNull();
     expect(harness.askReads).toEqual([]);
   }
   using screen = setup();
   harness.asks.set("ask-z", zoyasAsk);
-  screen.render(line("zoya"));
+  screen.render(groupLine("zoya"));
   // Nothing is read until the line is tapped.
   expect(harness.askReads).toEqual([]);
   expect(screen.container.querySelector('[role="dialog"]')).toBeNull();

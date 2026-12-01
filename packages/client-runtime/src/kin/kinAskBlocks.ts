@@ -1,5 +1,6 @@
 import {
   decodeKinAskBlocks,
+  formatKinWhen,
   KIN_ASK_BLOCKS_VERSION,
   KIN_ASK_SUBMIT_ACTION,
   kinOwnerLevel,
@@ -90,6 +91,8 @@ interface KinAskWho {
   readonly mayTap: boolean;
   /** Who answered, by name then; null while open or from a host that doesn't say. */
   readonly answeredBy: { readonly personId: KinPersonId; readonly name: string | null } | null;
+  /** "Dispatch is told you answered.": who hears of an answer given outside the asking chat. */
+  readonly told: string | null;
 }
 
 export type KinAskView =
@@ -101,6 +104,10 @@ export type KinAskView =
       readonly buttons: ReadonlyArray<KinAskButtonView>;
       /** The host's one status line, such as "Owner or co-owner". */
       readonly status: string | null;
+      /** What was asked, kept for the card once it ends. */
+      readonly question: string;
+      /** An answer in words: the person's own, as the host took them. */
+      readonly answerWords: string | null;
     })
   /** Draw the card's question, detail and options as before (`kinChoiceCardView`). */
   | (KinAskWho & { readonly kind: "legacy" });
@@ -162,6 +169,17 @@ const inputView = (block: KinAskBlock): KinAskInputView => {
 const doesOf = (button: KinAskButton): KinAskButtonView["does"] =>
   typeof button.does === "string" ? button.does : "action";
 
+/** Who hears of an answer, and how an ask's line in the asking chat ended: never the answer. */
+const KIN_ASK_TOLD_COPY = {
+  told: (to: string, name: string | null) =>
+    `${to} is told ${name === null ? "you" : name} answered.`,
+  answered: "Answered",
+  withdrawn: "Withdrawn",
+  replaced: "Replaced by a newer question",
+  expired: (day: string) => `No answer by ${day}`,
+  moot: "No longer needed",
+} as const;
+
 function who(state: KinChoiceCardState, viewer: KinAskViewer, card: KinAskCard): KinAskWho {
   const open =
     !card.closed &&
@@ -178,7 +196,23 @@ function who(state: KinChoiceCardState, viewer: KinAskViewer, card: KinAskCard):
       : state.answer === null
         ? null
         : { personId: state.answer.personId, name: null };
-  return { addressedTo: card.addressedTo, mayTap: open && addressed, answeredBy };
+  const told =
+    state.toldTo === undefined || answeredBy === null
+      ? null
+      : KIN_ASK_TOLD_COPY.told(
+          state.toldTo,
+          answeredBy.personId === viewer.personId ? null : answeredBy.name,
+        );
+  return { addressedTo: card.addressedTo, mayTap: open && addressed, answeredBy, told };
+}
+
+/** How a private ask ended, on its line in the asking chat; null while it is open. */
+export function kinAskRefStatus(message: Pick<KinMessage, "askRef">): string | null {
+  const ended = message.askRef?.ended;
+  if (ended === undefined) return null;
+  if (ended.ending === "expired")
+    return KIN_ASK_TOLD_COPY.expired(formatKinWhen(Date.parse(ended.at), "day", { zone: "UTC" }));
+  return KIN_ASK_TOLD_COPY[ended.ending];
 }
 
 /** Whom an ask card asks, at its top, in the same words on web and phone. */
@@ -220,7 +254,49 @@ export function kinAskView(
     ask: blocks.ask.map(inputView),
     buttons: [...buttons.filter((button) => button.main), ...buttons.filter((b) => !b.main)],
     status: blocks.status?.text ?? null,
+    question: oneLine(state.question),
+    answerWords: state.answerWords?.trim() || null,
   };
+}
+
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+
+/** An ended ask, in two lines: what was asked, and what came of it. */
+export interface KinAskEndedView {
+  readonly question: string;
+  readonly outcome: string;
+}
+
+/**
+ * The ended card's two lines. `settled` is what the choice card already knows: the chosen label
+ * and whose it was, the host's outcome, and its closed line ("Withdrawn by Finance.").
+ */
+export function kinAskEnded(
+  view: Extract<KinAskView, { kind: "blocks" }>,
+  viewerPersonId: KinPersonId | null,
+  settled: {
+    readonly answer: { readonly label: string; readonly personId: KinPersonId } | null;
+    readonly outcome: { readonly text: string; readonly refused: boolean } | null;
+    readonly closedLine: string;
+  },
+): KinAskEndedView {
+  const by =
+    view.answeredBy ?? (settled.answer === null ? null : { ...settled.answer, name: null });
+  const who = by === null ? null : by.personId === viewerPersonId ? "You" : (by.name ?? "Someone");
+  const outcome =
+    view.answerWords !== null && who !== null
+      ? `${who} replied: “${view.answerWords}”`
+      : settled.outcome?.refused === true
+        ? settled.outcome.text
+        : settled.answer !== null && who !== null
+          ? [
+              `${who} chose “${oneLine(settled.answer.label)}”.`,
+              ...(settled.outcome === null || settled.outcome.text.trim() === settled.answer.label
+                ? []
+                : [settled.outcome.text.trim()]),
+            ].join(" ")
+          : settled.closedLine;
+  return { question: view.question, outcome };
 }
 
 /** `kinAskView` for a card as it arrives; null for anything but a choice card. */

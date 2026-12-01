@@ -1027,6 +1027,68 @@ describe("an ask card", () => {
   });
 });
 
+describe("an ended ask card", () => {
+  const closed = (change: Record<string, unknown>) => ({
+    ...oneAsk(paymentBlocks, change),
+    revision: 2,
+    closedAt: "2026-11-19T09:30:00.000Z",
+  });
+
+  it("keeps what was asked and says who chose it, and who is told, in two quiet lines", async () => {
+    setup();
+    await using screen = await render(
+      view(
+        closed({
+          answer: {
+            optionId: "record",
+            personId: "meera",
+            via: "tap",
+            emoji: null,
+            answeredAt: "2026-11-19T09:30:00.000Z",
+          },
+          decidedBy: { personId: "meera", name: "Meera Shah" },
+          outcome: { title: "Payment corrected", text: "Recorded ₹1,16,820 with the fee." },
+          toldTo: "Dispatch",
+        }),
+      ),
+    );
+    const question = page.getByRole("button", { name: "Correct the Juniper Cold Chain payment?" });
+    await expect.element(question).toHaveAttribute("aria-expanded", "false");
+    await expect
+      .element(
+        screen.getByText("Meera Shah chose “Record correction”. Recorded ₹1,16,820 with the fee."),
+      )
+      .toBeVisible();
+    await expect.element(screen.getByText("Dispatch is told Meera Shah answered.")).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Leave it as recorded" }))
+      .not.toBeInTheDocument();
+    await expect.element(screen.getByText("₹1,18,000.00")).not.toBeInTheDocument();
+    await userEvent.click(question);
+    await expect.element(question).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("an answer in words keeps the person's own words", async () => {
+    setup();
+    await using screen = await render(
+      view(
+        closed({
+          decidedBy: { personId: "rhea", name: "Rhea Kapoor" },
+          answerWords: "Leave it, the fee is theirs to cover.",
+          outcome: { title: "Answered", text: "Replied in words" },
+        }),
+      ),
+    );
+    await expect
+      .element(screen.getByRole("button", { name: "Correct the Juniper Cold Chain payment?" }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByText("You replied: “Leave it, the fee is theirs to cover.”"))
+      .toBeVisible();
+    await expect.element(screen.getByText("Replied in words")).not.toBeInTheDocument();
+  });
+});
+
 describe("an ask in Waiting on you", () => {
   it("Waiting on you shows the ask's status, its main button and Open", async () => {
     setup();
@@ -1063,6 +1125,7 @@ describe("an ask in Waiting on you", () => {
         <KinWaitingAsk
           ask={ask}
           item={item}
+          viewerPersonId={item.personId}
           environmentId={EnvironmentId.make("env-1")}
           onReread={() => {}}
         />

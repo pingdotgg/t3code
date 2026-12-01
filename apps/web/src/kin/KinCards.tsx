@@ -70,6 +70,7 @@ import {
   type KinSendEditing,
 } from "@t3tools/client-runtime/kin/kinChoicePresentation";
 import {
+  kinAskEnded,
   kinAskTapInput,
   kinAskWidgetView,
   type KinAskButtonView,
@@ -896,6 +897,68 @@ function KinChoiceCard(props: {
     { pending, status },
   );
 
+  const undoBlock = (
+    <>
+      {undoOffer === null ? null : (
+        <div className="flex flex-col items-start gap-0.5 pt-1">
+          <Button
+            variant="outline"
+            size="sm"
+            aria-describedby={undoLineId}
+            aria-busy={undoOffer.busy}
+            disabled={undoOffer.disabled}
+            onClick={() => void undo()}
+          >
+            {undoOffer.label}
+          </Button>
+          <p id={undoLineId} className="px-1 text-xs text-muted-foreground">
+            {undoOffer.line}
+          </p>
+          <CardNotice notice={undoOffer.notice} />
+        </div>
+      )}
+      {undone === null ? null : <p className="text-xs text-muted-foreground">{undone}</p>}
+    </>
+  );
+  // An ended ask is two quiet lines: what was asked, and what came of it.
+  const ended =
+    blocks !== null && phase !== "dismissed" && (answered !== null || phase === "expired")
+      ? kinAskEnded(blocks, props.viewerPersonId, {
+          answer:
+            choice.answer !== null
+              ? { label: choice.answer.label, personId: choice.answer.personId }
+              : sentLabel !== null && props.viewerPersonId !== null
+                ? { label: sentLabel, personId: props.viewerPersonId }
+                : null,
+          outcome:
+            choice.outcome === null
+              ? null
+              : { text: choice.outcome.text, refused: choice.outcome.refused },
+          closedLine: kinChoiceClosedLine(choice, props.viewerPersonId, new Date(nowMs)),
+        })
+      : null;
+  if (ended !== null)
+    return (
+      <CardFrame label={kinSentences([ended.question, ended.outcome])}>
+        <KinAskEndedQuestion text={ended.question} />
+        <CardNotice notice={status?.notice} />
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="min-w-0 text-xs text-muted-foreground">{ended.outcome}</p>
+          {choice.outcome?.open == null ? null : (
+            <KinChoiceOpenLink
+              open={choice.outcome.open}
+              environmentId={environmentId}
+              orgId={choice.orgId}
+            />
+          )}
+        </div>
+        {props.ask?.told == null ? null : (
+          <p className="text-xs text-muted-foreground">{props.ask.told}</p>
+        )}
+        {undoBlock}
+      </CardFrame>
+    );
+
   if (phase === "dismissed" && dismissed !== null)
     return (
       <section aria-label={kinSentences([dismissed.text, choice.question])} className="px-1">
@@ -999,6 +1062,7 @@ function KinChoiceCard(props: {
           onChange={tick}
         />
       )}
+      {answered !== null && pending === null ? <CardNotice notice={status?.notice} /> : null}
       {answered !== null ? (
         answered.text === null ? null : (
           <div className="flex flex-wrap items-center gap-2">
@@ -1013,9 +1077,12 @@ function KinChoiceCard(props: {
           </div>
         )
       ) : phase === "expired" ? (
-        <p className="text-xs text-muted-foreground">
-          {kinChoiceClosedLine(choice, props.viewerPersonId, new Date(nowMs))}
-        </p>
+        <>
+          <CardNotice notice={status?.notice} />
+          <p className="text-xs text-muted-foreground">
+            {kinChoiceClosedLine(choice, props.viewerPersonId, new Date(nowMs))}
+          </p>
+        </>
       ) : !canAct ? (
         <p className="text-xs text-muted-foreground">{CANT_ACT_TEXT}</p>
       ) : shownEdit !== null ? null : held !== null ? (
@@ -1140,29 +1207,32 @@ function KinChoiceCard(props: {
         </>
       )}
       {decided === null ? null : <p className="text-xs text-muted-foreground">{decided}</p>}
+      {props.ask?.told == null ? null : (
+        <p className="text-xs text-muted-foreground">{props.ask.told}</p>
+      )}
       {blocks?.status == null || openAsk ? null : (
         <p className="text-xs text-muted-foreground">{blocks.status}</p>
       )}
-      {undoOffer === null ? null : (
-        <div className="flex flex-col items-start gap-0.5 pt-1">
-          <Button
-            variant="outline"
-            size="sm"
-            aria-describedby={undoLineId}
-            aria-busy={undoOffer.busy}
-            disabled={undoOffer.disabled}
-            onClick={() => void undo()}
-          >
-            {undoOffer.label}
-          </Button>
-          <p id={undoLineId} className="px-1 text-xs text-muted-foreground">
-            {undoOffer.line}
-          </p>
-          <CardNotice notice={undoOffer.notice} />
-        </div>
-      )}
-      {undone === null ? null : <p className="text-xs text-muted-foreground">{undone}</p>}
+      {undoBlock}
     </CardFrame>
+  );
+}
+
+/** An ended ask's question on one line; a press shows the whole of it. */
+function KinAskEndedQuestion(props: { readonly text: string }) {
+  const [whole, setWhole] = useState(false);
+  return (
+    <button
+      type="button"
+      aria-expanded={whole}
+      onClick={() => setWhole((current) => !current)}
+      className={cn(
+        "min-w-0 rounded-sm text-start font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        whole ? "whitespace-normal" : "truncate",
+      )}
+    >
+      {props.text}
+    </button>
   );
 }
 

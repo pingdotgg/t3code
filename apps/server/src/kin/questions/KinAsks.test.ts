@@ -345,6 +345,18 @@ it.effect(
       yield* stampEvent(orgId, `ask-source:${result.askId}`, stamp);
       yield* stampEvent(orgId, `ask-private:${result.askId}`, zoya.personId);
       const first = yield* chat.act([zoya], answer);
+      // Zoya's card says who hears of it and keeps her words; the group's line says only that.
+      const settled = decode((yield* chat.readAsk([zoya], result.askId)).widget.state);
+      assert.strictEqual(settled.toldTo, "Team chat");
+      assert.strictEqual(settled.answerWords, "Keep the west bay free.");
+      const ended = { ending: "answered" as const, at };
+      const changed = yield* Queue.take(live);
+      assert.deepStrictEqual(changed._tag === "message" && changed.message.askRef, {
+        askId: result.askId,
+        personId: zoya.personId,
+        ended,
+      });
+      assert.strictEqual(changed._tag === "message" && changed.message.body, line?.body);
       const outcome = yield* askTurnText({
         orgId,
         agentId,
@@ -396,19 +408,20 @@ it.effect(
         yield* inheritAskPrivacy(turn, [event]);
         assert.strictEqual(yield* privateTo(turn), zoya.personId);
       }
+      const after = yield* chat.read(
+        {
+          _tag: "agent",
+          orgId,
+          agentId,
+          threadId,
+          ownerPersonId: rhea.personId,
+          hostPosted: true,
+        },
+        { chatId: groupId },
+      );
       assert.deepStrictEqual(
-        yield* chat.read(
-          {
-            _tag: "agent",
-            orgId,
-            agentId,
-            threadId,
-            ownerPersonId: rhea.personId,
-            hostPosted: true,
-          },
-          { chatId: groupId },
-        ),
-        groupRead,
+        after.map((msg) => [msg.body, msg.askRef]),
+        groupRead.map((msg) => [msg.body, msg.askRef && { ...msg.askRef, ended }]),
       );
     }).pipe(Effect.provide(layer)),
 );
@@ -913,10 +926,32 @@ it.effect(
       });
       const { widget } = yield* asks.read(asked.askId, [meera]);
       assert.strictEqual(widget.chatId, direct.chatId);
+      // Hers to answer, so it sits in her own Waiting on you, and leaves it once answered.
+      const list = yield* Stream.toQueue(
+        chat
+          .subscribeChats([meera], { orgId, acceptWaitsFor: true })
+          .pipe(
+            Stream.filter(
+              (event) =>
+                event._tag === "snapshot" ||
+                (event._tag === "waiting" && event.item.widgetId === widget.widgetId),
+            ),
+          ),
+        { capacity: "unbounded" },
+      );
+      const first = yield* Queue.take(list);
+      const row =
+        first._tag === "snapshot"
+          ? first.waiting.find((item) => item.widgetId === widget.widgetId)
+          : undefined;
+      assert.strictEqual(row?.askId, asked.askId);
+      assert.isUndefined(row?.waitsFor);
       yield* chat.attachChoiceAnswers(() =>
         Effect.succeed({ title: "Payment recorded", text: "Recorded." }),
       );
       yield* chat.act([meera], tap(widget));
+      const left = yield* Queue.take(list);
+      assert.isTrue(left._tag === "waiting" && left.item.resolvedAt !== null);
       yield* sql`UPDATE kin_wakeups SET status = 'completed' WHERE wakeup_id = ${wakeupId}`;
       const [ready] = yield* queue.readyLeads(orgId);
       yield* TestClock.setTime(ready!.readyAt);
@@ -927,7 +962,7 @@ it.effect(
         [direct.chatId],
       );
       assert.strictEqual(yield* turnAudience(turn), "owner_only");
-    }).pipe(Effect.provide(layer)),
+    }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
 const taskTurn = Effect.fn("test.taskTurn")(function* (id: string) {

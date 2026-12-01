@@ -1,4 +1,5 @@
 import { buildKinFeedRows } from "@t3tools/client-runtime/kin/kinChatFeed";
+import { KIN_CARD_REREAD_COPY } from "@t3tools/client-runtime/kin/kinChoicePresentation";
 import { makeKinFixtureMessages } from "@t3tools/client-runtime/kin/kinChatFixtures";
 import {
   EnvironmentId,
@@ -22,6 +23,8 @@ const state = vi.hoisted(() => ({
   asks: new Map<string, unknown>(),
   reads: [] as Array<string>,
   acted: [] as Array<KinWidgetsActInput>,
+  /** How each tap is answered, in order: a refusal in the host's words, or none for done. */
+  refusals: [] as Array<string>,
 }));
 
 vi.mock(import("~/state/use-atom-command"), async () => {
@@ -29,7 +32,13 @@ vi.mock(import("~/state/use-atom-command"), async () => {
   return {
     useAtomCommand: (() => async (value: { readonly input: KinWidgetsActInput }) => {
       state.acted.push(value.input);
-      return AsyncResult.success({});
+      const refused = state.refusals.shift();
+      if (refused === undefined) return AsyncResult.success({});
+      const { Cause } = await import("effect");
+      const { KinChatError } = await import("@t3tools/contracts");
+      return AsyncResult.failure(
+        Cause.fail(new KinChatError({ reason: "widget_changed", message: refused })),
+      );
     }) as never,
   };
 });
@@ -49,8 +58,9 @@ vi.mock(import("./kinClient"), async (importOriginal) => {
       people: () => people,
       askCard: (target: { readonly input: { readonly askId: string } }) => {
         const id = target.input.askId;
+        const key = JSON.stringify(target.input);
         const card =
-          cards.get(id) ??
+          cards.get(key) ??
           Atom.make(() => {
             state.reads.push(id);
             const ask = state.asks.get(id);
@@ -58,7 +68,7 @@ vi.mock(import("./kinClient"), async (importOriginal) => {
               ask === undefined ? { kind: "line" } : { kind: "card", ask },
             );
           });
-        cards.set(id, card);
+        cards.set(key, card);
         return card;
       },
     },
@@ -192,10 +202,12 @@ describe("a private ask's line in a group chat", () => {
     closedAt: null,
     updatedAt: "2026-11-30T08:00:00.000Z",
   } as unknown as KinWidget;
-  const rowFor = (personId: KinPersonId) => {
-    const [row] = buildKinFeedRows([line], { personId, agentNames: new Map() }, new Set()).filter(
-      (one) => one.type === "message",
-    );
+  const rowFor = (personId: KinPersonId, message: KinMessage = line) => {
+    const [row] = buildKinFeedRows(
+      [message],
+      { personId, agentNames: new Map() },
+      new Set(),
+    ).filter((one) => one.type === "message");
     if (row?.type !== "message") throw new Error("no message row");
     return (
       <AppAtomRegistryProvider>
@@ -239,5 +251,78 @@ describe("a private ask's line in a group chat", () => {
       { widgetId: "choice:ask-9", revision: 4, actionId: "choose", value: "take" },
     ]);
     expect(state.reads[0]).toBe("ask-9");
+  });
+
+  const withdrawn = {
+    ...card,
+    revision: 5,
+    closedAt: "2026-11-30T09:00:00.000Z",
+    awaiting: [],
+    state: {
+      ...(card.state as object),
+      outcome: { title: "Withdrawn", text: "Withdrawn by Dispatch." },
+    },
+  } as unknown as KinWidget;
+  const ended = (ending: string) =>
+    ({
+      ...line,
+      askRef: {
+        askId: "ask-9",
+        personId: zoyaId,
+        ended: { ending, at: "2026-11-30T09:00:00.000Z" },
+      },
+    }) as KinMessage;
+
+  it("when Dispatch withdraws it, Zoya's inline card drops its buttons as the line updates", async () => {
+    state.asks.clear();
+    state.reads.length = 0;
+    state.asks.set("ask-9", { askId: "ask-9", chatId: "dispatch-zoya", widget: card });
+    await using screen = await render(rowFor(zoyaId));
+    await expect.element(page.getByRole("button", { name: "I'll take it" })).toBeVisible();
+    state.asks.set("ask-9", { askId: "ask-9", chatId: "dispatch-zoya", widget: withdrawn });
+    await screen.rerender(rowFor(zoyaId, ended("withdrawn")));
+    await expect.element(screen.getByText("Withdrawn by Dispatch.")).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "I'll take it" }))
+      .not.toBeInTheDocument();
+    await expect.element(screen.getByText("Withdrawn", { exact: true })).toBeVisible();
+  });
+
+  it("a stale tap that still reaches Kin shows its refusal on the card", async () => {
+    state.asks.clear();
+    state.reads.length = 0;
+    state.acted.length = 0;
+    state.refusals.length = 0;
+    state.asks.set("ask-9", { askId: "ask-9", chatId: "dispatch-zoya", widget: card });
+    await using screen = await render(rowFor(zoyaId));
+    await expect.element(page.getByRole("button", { name: "I'll take it" })).toBeVisible();
+    // Withdrawn before this screen heard of it.
+    state.asks.set("ask-9", { askId: "ask-9", chatId: "dispatch-zoya", widget: withdrawn });
+    state.refusals.push("This card changed or was answered. Look at it again.");
+    await userEvent.click(page.getByRole("button", { name: "I'll take it" }));
+    // The host refused it as behind; the card says it is settled, then shows how.
+    await expect.element(screen.getByText(KIN_CARD_REREAD_COPY.settled)).toBeVisible();
+    await expect.element(screen.getByText("Withdrawn by Dispatch.")).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "I'll take it" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("once answered, Arjun's line says so and nothing of the answer", async () => {
+    state.asks.clear();
+    state.reads.length = 0;
+    const answered = {
+      ...line,
+      askRef: {
+        askId: "ask-9",
+        personId: zoyaId,
+        ended: { ending: "answered", at: "2026-11-30T09:00:00.000Z" },
+      },
+    } as KinMessage;
+    await using screen = await render(rowFor(arjunId, answered));
+    await expect.element(screen.getByText(LINE)).toBeVisible();
+    await expect.element(screen.getByText("Answered", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("I'll take it")).not.toBeInTheDocument();
+    expect(state.reads).toEqual([]);
   });
 });

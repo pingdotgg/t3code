@@ -17,7 +17,7 @@ import {
   type KinReplyButton,
 } from "@t3tools/client-runtime/kin/kinReplyButtons";
 import { kinCardDraws, KIN_CARD_COPY } from "@t3tools/client-runtime/kin/kinCardPresentation";
-import { kinAskInPlace } from "@t3tools/client-runtime/kin/kinAskBlocks";
+import { kinAskInPlace, kinAskRefStatus } from "@t3tools/client-runtime/kin/kinAskBlocks";
 import {
   kinDraftMarkdown,
   kinMessageLayout,
@@ -232,6 +232,7 @@ export function KinMessageRow(props: {
     kinCardDraws(props.widget, props.environmentId, hasBody);
   // A private ask's line: the asked person reads the card here, by id; everyone else the line.
   const inPlace = kinAskInPlace(message, { personId: props.viewerPersonId });
+  const askStatus = deleted ? null : kinAskRefStatus(message);
   const attachments = deleted ? [] : (message.attachments ?? []);
   const refs = deleted ? [] : (message.refs ?? []);
   // Files alone need no bubble; a deleted or edited message still says so in one.
@@ -349,6 +350,9 @@ export function KinMessageRow(props: {
                 {suggested ? KIN_CHAT_COPY.suggestion : changed}
               </p>
             ) : null}
+            {askStatus === null ? null : (
+              <p className="pt-0.5 text-xs font-medium text-muted-foreground">{askStatus}</p>
+            )}
           </div>
         ) : null}
         {canReact && (hasBubble || !hasCard) ? (
@@ -359,6 +363,7 @@ export function KinMessageRow(props: {
         <div className="min-w-0 w-full max-w-[85%]">
           <KinAskInPlaceCard
             askId={inPlace.askId}
+            ended={message.askRef?.ended?.ending ?? null}
             environmentId={props.environmentId}
             orgId={props.orgId}
             viewerPersonId={props.viewerPersonId}
@@ -407,13 +412,16 @@ export function KinMessageRow(props: {
 /** A private ask drawn where its group line is, read once from the host for the asked person. */
 function KinAskInPlaceCard(props: {
   readonly askId: string;
+  /** How the line says the ask ended; a change reads the card again, so it drops its buttons. */
+  readonly ended: string | null;
   readonly environmentId: EnvironmentId;
   readonly orgId: string;
   readonly viewerPersonId: KinPersonId | null;
 }) {
   const read = kinClient.askCard({
     environmentId: props.environmentId,
-    input: { askId: props.askId },
+    input:
+      props.ended === null ? { askId: props.askId } : { askId: props.askId, ended: props.ended },
   });
   const card = Option.getOrNull(AsyncResult.value(useAtomValue(read)));
   if (card?.kind !== "card") return null;
