@@ -110,6 +110,7 @@ import type { PreviewPanelInlineSize } from "~/hooks/usePreviewPanelInlineSize";
 import {
   newestPullRequestSummary,
   pullRequestEnvironment,
+  threadPullRequestLinkToSummary,
   useSharedPullRequestSummary,
 } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
@@ -882,10 +883,11 @@ function PullRequestSurfaceIcon({
     resolvedEnvironmentId === null
       ? undefined
       : configs.get(resolvedEnvironmentId)?.environment.capabilities;
-  const linkedSnapshot =
+  const linkedPullRequest =
     capabilities !== undefined
-      ? (resolvePullRequestTabLink(threads, resolvedEnvironmentId, host, surface)?.snapshot ?? null)
-      : null;
+      ? resolvePullRequestTabLink(threads, resolvedEnvironmentId, host, surface)
+      : undefined;
+  const linkedSnapshot = linkedPullRequest?.snapshot ?? null;
   const detail = useEnvironmentQuery(
     resolvedEnvironmentId === null || capabilities === undefined || linkedSnapshot !== null
       ? null
@@ -908,7 +910,15 @@ function PullRequestSurfaceIcon({
     number: surface.number,
   };
   const sharedSummary = useSharedPullRequestSummary(resolvedEnvironmentId, reference);
-  const status = linkedSnapshot ?? newestPullRequestSummary(detail, sharedSummary) ?? seed ?? null;
+  const linkedSummary =
+    linkedPullRequest === undefined
+      ? null
+      : threadPullRequestLinkToSummary(linkedPullRequest, reference.projectId);
+  const status =
+    newestPullRequestSummary(linkedSummary, newestPullRequestSummary(detail, sharedSummary)) ??
+    linkedSnapshot ??
+    seed ??
+    null;
   if (status === null) {
     return <PullRequestGlyph.pullRequest className="size-3 shrink-0 text-muted-foreground" />;
   }
