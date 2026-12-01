@@ -1,0 +1,138 @@
+name: Sync Upstream
+
+on:
+  schedule:
+    # Weekly on Mondays at 13:00 UTC
+    - cron: "0 13 * * 1"
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: "Upstream branch or ref on pingdotgg/t3code to merge"
+        required: false
+        default: "main"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Merge pingdotgg/t3code into draft PR
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          ref: main
+
+      - name: Fetch upstream and check for updates
+        id: fetch
+        shell: bash
+        env:
+          UPSTREAM_REF: ${{ inputs.upstream_ref || 'main' }}
+        run: |
+          set -euo pipefail
+          git remote add upstream https://github.com/pingdotgg/t3code.git 2>/dev/null || \
+            git remote set-url upstream https://github.com/pingdotgg/t3code.git
+          git fetch upstream "${UPSTREAM_REF}"
+
+          behind_count="$(git rev-list --count "HEAD..upstream/${UPSTREAM_REF}")"
+          echo "behind_count=${behind_count}" >> "$GITHUB_OUTPUT"
+          echo "upstream_sha=$(git rev-parse "upstream/${UPSTREAM_REF}")" >> "$GITHUB_OUTPUT"
+
+          if [[ "${behind_count}" -eq 0 ]]; then
+            echo "Already up to date with upstream/${UPSTREAM_REF}."
+          else
+            echo "Found ${behind_count} new upstream commit(s)."
+          fi
+
+      - name: Prepare merge branch
+        id: merge
+        if: steps.fetch.outputs.behind_count != '0'
+        shell: bash
+        env:
+          UPSTREAM_REF: ${{ inputs.upstream_ref || 'main' }}
+        run: |
+          set -euo pipefail
+          branch="chore/sync-upstream-$(date -u +%Y-%m-%d)"
+          echo "branch=${branch}" >> "$GITHUB_OUTPUT"
+
+          git config user.name "riparian-sync-bot[bot]"
+          git config user.email "riparian-sync-bot[bot]@users.noreply.github.com"
+
+          git checkout -B "${branch}" main
+          if git merge --no-edit "upstream/${UPSTREAM_REF}"; then
+            echo "clean_merge=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "clean_merge=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "conflicts<<EOF"
+              git diff --name-only --diff-filter=U
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+            git merge --abort
+            exit 1
+          fi
+
+      - name: Setup Vite+ and install workspace dependencies
+        if: steps.fetch.outputs.behind_count != '0' && steps.merge.outputs.clean_merge == 'true'
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: |
+            args:
+              - --ignore-scripts
+              - --filter=@t3tools/shared...
+              - --filter=@t3tools/web...
+              - --filter=@t3tools/scripts...
+
+      - name: Run Riparian seam verification checks
+        id: checks
+        if: steps.fetch.outputs.behind_count != '0' && steps.merge.outputs.clean_merge == 'true'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          vp run --filter @t3tools/shared test
+          vp run --filter @t3tools/shared typecheck
+          vp run --filter @t3tools/web typecheck
+          VITE_HOSTED_APP_CHANNEL=latest T3CODE_WEB_SOURCEMAP=false vp run --filter @t3tools/web build
+
+      - name: Push sync branch and open draft PR
+        if: steps.fetch.outputs.behind_count != '0' && steps.merge.outputs.clean_merge == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ steps.merge.outputs.branch }}
+          UPSTREAM_REF: ${{ inputs.upstream_ref || 'main' }}
+          UPSTREAM_SHA: ${{ steps.fetch.outputs.upstream_sha }}
+          BEHIND_COUNT: ${{ steps.fetch.outputs.behind_count }}
+          CHECKS_OUTCOME: ${{ steps.checks.outcome }}
+        run: |
+          set -euo pipefail
+          git push --force-with-lease origin "${BRANCH}"
+
+          pr_title="chore: sync upstream pingdotgg/t3code (${UPSTREAM_REF} @ ${UPSTREAM_SHA:0:8})"
+          pr_body="$(cat <<EOF
+          Automated weekly merge of \`pingdotgg/t3code:${UPSTREAM_REF}\` (\`${UPSTREAM_SHA:0:12}\`, ${BEHIND_COUNT} commit(s)).
+
+          - Merge status: clean
+          - Riparian seam checks (\`shared\` tests/typecheck + \`web\` typecheck/build): **${CHECKS_OUTCOME}**
+
+          Review Riparian adapter seams before marking ready for merge.
+          EOF
+          )"
+
+          existing_pr="$(gh pr list --head "${BRANCH}" --base main --state open --json number --jq '.[0].number // empty')"
+          if [[ -n "${existing_pr}" ]]; then
+            gh pr edit "${existing_pr}" --title "${pr_title}" --body "${pr_body}"
+          else
+            gh pr create --draft --base main --head "${BRANCH}" --title "${pr_title}" --body "${pr_body}"
+          fi

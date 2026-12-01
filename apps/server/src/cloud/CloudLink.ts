@@ -98,7 +98,11 @@ import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { relayUrlConfig } from "./publicConfig.ts";
+import {
+  connectEndpointUrlRawConfig,
+  normalizeConnectEndpointUrl,
+  relayUrlConfig,
+} from "./publicConfig.ts";
 import {
   filterRelayResponse,
   relayRequestError,
@@ -598,12 +602,35 @@ const make = Effect.gen(function* () {
     return origin;
   });
 
+  const resolveDirectManualEndpoint = Effect.gen(function* () {
+    const configured = yield* connectEndpointUrlRawConfig.pipe(Effect.orElseSucceed(() => ""));
+    const raw = configured.trim();
+    if (!raw) return null;
+    const normalized = normalizeConnectEndpointUrl(raw);
+    if (normalized === null) {
+      return yield* new CloudLinkOriginInvalidError({ origin: "endpoint" });
+    }
+    return yield* Effect.try({
+      try: () => parseManagedEndpointLocalOrigin(normalized),
+      catch: () => new CloudLinkOriginInvalidError({ origin: "endpoint" }),
+    });
+  });
+
   const makeCloudLinkProof = Effect.fn("environment.cloud.makeLinkProof")(function* (
     request: RelayLinkProofRequest,
   ) {
     if (!isSupportedLinkProviderKind(request)) {
       return yield* new CloudLinkOriginInvalidError({ origin: "endpoint" });
     }
+    const directManualEndpoint =
+      request.endpoint.providerKind === "manual" ? yield* resolveDirectManualEndpoint : null;
+    const advertisedEndpoint = directManualEndpoint
+      ? {
+          httpBaseUrl: directManualEndpoint.httpBaseUrl,
+          wsBaseUrl: directManualEndpoint.wsBaseUrl,
+          providerKind: "manual" as const,
+        }
+      : request.endpoint;
     const origin = yield* serverLoopbackOrigin;
     const now = yield* DateTime.now;
     const nowSeconds = Math.floor(now.epochMilliseconds / 1_000);
@@ -626,7 +653,7 @@ const make = Effect.gen(function* () {
       descriptor,
       environmentId: descriptor.environmentId,
       environmentPublicKey: normalizePemForSignedPayload(signingKey.publicKey),
-      endpoint: request.endpoint,
+      endpoint: advertisedEndpoint,
       origin,
       scopes: linkProofScopes(request),
     } satisfies RelayEnvironmentLinkProofPayload;
@@ -879,7 +906,8 @@ const make = Effect.gen(function* () {
         ),
       );
       const mode = yield* readCliDesiredLinkMode.pipe(withSecrets);
-      const managedTunnelsEnabled = mode !== "publish_only";
+      const directManualEndpoint = yield* resolveDirectManualEndpoint;
+      const managedTunnelsEnabled = directManualEndpoint === null && mode !== "publish_only";
       const relayUrl = yield* requireRelayUrl;
       const challenge = yield* relayClientRequest({
         url: `${relayUrl}/v1/client/environment-link-challenges`,
@@ -894,11 +922,17 @@ const make = Effect.gen(function* () {
       const proof = yield* makeCloudLinkProof({
         challenge: challenge.challenge,
         relayIssuer: relayUrl,
-        endpoint: {
-          httpBaseUrl: parsedOrigin.httpBaseUrl,
-          wsBaseUrl: parsedOrigin.wsBaseUrl,
-          providerKind: managedTunnelsEnabled ? "cloudflare_tunnel" : "manual",
-        },
+        endpoint: directManualEndpoint
+          ? {
+              httpBaseUrl: directManualEndpoint.httpBaseUrl,
+              wsBaseUrl: directManualEndpoint.wsBaseUrl,
+              providerKind: "manual",
+            }
+          : {
+              httpBaseUrl: parsedOrigin.httpBaseUrl,
+              wsBaseUrl: parsedOrigin.wsBaseUrl,
+              providerKind: managedTunnelsEnabled ? "cloudflare_tunnel" : "manual",
+            },
         origin: parsedOrigin.origin,
       });
       const link = yield* relayClientRequest({

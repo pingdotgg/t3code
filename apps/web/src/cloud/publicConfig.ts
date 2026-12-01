@@ -6,6 +6,7 @@ import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Schema from "effect/Schema";
 
 import { isHostedStaticApp } from "../hostedPairing";
+import { isRiparianOnPremMode, resolveRiparianConfig } from "../riparian/riparianConfig";
 
 export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPublicConfigMissingError>()(
   "CloudPublicConfigMissingError",
@@ -43,13 +44,19 @@ function normalizeSecureUrl(value: string): string | null {
 }
 
 export function resolveCloudPublicConfig(): CloudPublicConfig {
+  const riparianOnPrem = isRiparianOnPremMode();
+  const riparianConfig = riparianOnPrem ? resolveRiparianConfig() : null;
   return {
-    clerkPublishableKey: trimNonEmpty(
-      import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined,
-    ),
-    clerkJwtTemplate: trimNonEmpty(import.meta.env.VITE_CLERK_JWT_TEMPLATE as string | undefined),
+    clerkPublishableKey: riparianOnPrem
+      ? null
+      : trimNonEmpty(import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined),
+    clerkJwtTemplate: riparianOnPrem
+      ? "riparian"
+      : trimNonEmpty(import.meta.env.VITE_CLERK_JWT_TEMPLATE as string | undefined),
     relayUrl: normalizeSecureRelayUrl(
-      (import.meta.env.VITE_T3CODE_RELAY_URL as string | undefined) ?? "",
+      riparianConfig
+        ? riparianConfig.relayUrl
+        : ((import.meta.env.VITE_T3CODE_RELAY_URL as string | undefined) ?? ""),
     ),
     relayTracing: {
       tracesUrl: normalizeSecureUrl(
@@ -96,6 +103,9 @@ export function resolveRelayTracingConfig() {
 
 export function hasCloudPublicConfig(): boolean {
   const config = resolveCloudPublicConfig();
+  if (isRiparianOnPremMode()) {
+    return Boolean(config.relayUrl);
+  }
   if (!config.clerkPublishableKey || !config.clerkJwtTemplate || !config.relayUrl) {
     return false;
   }

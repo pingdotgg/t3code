@@ -1,3 +1,6 @@
+import * as NodeModule from "node:module";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Vite config resolves build-time aliases before Effect runs.
+import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
 import react from "@vitejs/plugin-react";
@@ -287,6 +290,15 @@ const configuredAllowedHosts = (process.env.T3CODE_DEV_ALLOWED_HOSTS ?? "")
   .filter((entry) => entry.length > 0);
 const allowedHosts = [".ts.net", ...configuredAllowedHosts];
 
+const requireFromWeb = NodeModule.createRequire(import.meta.url);
+const clerkReactUpstreamTarget = (() => {
+  try {
+    return NodePath.dirname(requireFromWeb.resolve("@clerk/react/package.json"));
+  } catch {
+    return requireFromWeb.resolve("@clerk/react");
+  }
+})();
+
 export default defineConfig(({ command }) => {
   // `vp dev` and `--built` dev pair this client with a server run from source, which reports the
   // manifest version. Only a production build is paired with a packed server.
@@ -367,6 +379,16 @@ export default defineConfig(({ command }) => {
     resolve: {
       tsconfigPaths: true,
       dedupe: ["react", "react-dom"],
+      alias: [
+        {
+          find: /^@clerk\/react$/,
+          replacement: NodePath.resolve(import.meta.dirname, "src/riparian/clerkCompat.tsx"),
+        },
+        {
+          find: /^@clerk\/react-upstream$/,
+          replacement: clerkReactUpstreamTarget,
+        },
+      ],
     },
     experimental: {
       bundledDev,
