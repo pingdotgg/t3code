@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import {
   type ComposerFileAttachment,
+  type ComposerImageAttachment,
   type ComposerThreadDraftState,
   type PersistedComposerFileAttachment,
   type PersistedComposerImageAttachment,
@@ -440,10 +441,26 @@ export function useComposerStash(input: {
         attachmentDraft.images.length + attachmentDraft.files.length + restoredFileCount,
         pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0,
       );
-      const pending = hydrateImagesFromPersisted(entry.attachments).filter(
-        (image) =>
-          !existingIds.has(image.id) && !existingDedupKeys.has(composerImageDedupKey(image)),
-      );
+      const pending: ComposerImageAttachment[] = [];
+      let chipFreePrompt = promptRef.current;
+      for (const image of hydrateImagesFromPersisted(entry.attachments)) {
+        if (existingIds.has(image.id)) continue;
+        if (existingDedupKeys.has(composerImageDedupKey(image))) {
+          // The draft already holds this image under another id, so its stashed chip would not resolve.
+          chipFreePrompt = removeInlineContextReference(
+            chipFreePrompt,
+            toKindScopedComposerContextId("image", image.id),
+          ).prompt;
+          continue;
+        }
+        pending.push(image);
+      }
+      if (chipFreePrompt !== promptRef.current) {
+        promptRef.current = chipFreePrompt;
+        setComposerDraftPrompt(composerDraftTarget, chipFreePrompt);
+        setComposerCursor(collapseExpandedComposerCursor(chipFreePrompt, chipFreePrompt.length));
+        promptChanged = true;
+      }
       unrestoredImageNames = pending.slice(capacity).map((image) => image.name);
       const restoredImages = pending.slice(0, capacity);
       if (restoredImages.length > 0) {
