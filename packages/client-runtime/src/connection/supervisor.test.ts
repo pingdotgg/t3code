@@ -747,6 +747,52 @@ describe("EnvironmentSupervisor", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect("retries within seconds for two minutes after losing a session, then backs off", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        prepare: (attempt) =>
+          attempt === 1 ? Effect.succeed(PREPARED_CONNECTION) : Effect.fail(transient()),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(
+        // The longest wait each step allows.
+        Effect.provideService(Random.Random, {
+          nextDoubleUnsafe: () => 1 - Number.EPSILON,
+          nextIntUnsafe: () => 0,
+        }),
+        Effect.provide(harness.dependencies),
+      );
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* TestClock.adjust("1 minute");
+      yield* harness.closeLatestSession();
+      const lostAt = yield* Clock.currentTimeMillis;
+
+      const delays: number[] = [];
+      const failedAfter: number[] = [];
+      for (let attempt = 1; attempt <= 20; attempt++) {
+        const waiting = yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "backoff" && state.attempt === attempt,
+        );
+        const now = yield* Clock.currentTimeMillis;
+        const delay = (waiting.retryAt ?? 0) - now;
+        failedAfter.push(now - lostAt);
+        delays.push(delay);
+        yield* TestClock.adjust(delay);
+      }
+
+      expect(delays.slice(0, 2)).toEqual([250, 4_000]);
+      // Held at the 4-8 s step until two minutes have passed since the loss.
+      expect(delays.slice(2, 17)).toEqual(Array.from({ length: 15 }, () => 8_000));
+      expect(failedAfter[16]).toBeLessThan(120_000);
+      expect(failedAfter[17]).toBeGreaterThanOrEqual(120_000);
+      // The ladder climbs on from the held step, not from the number of attempts made.
+      expect(delays.slice(17)).toEqual([16_000, 32_000, 64_000]);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect(
     "does not reuse a live session's generation when its attempt defects after going live",
     () =>

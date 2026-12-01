@@ -49,6 +49,11 @@ const RETRY_BASE_DELAY_MS = 1_000;
 const LEARNED_ROUTE_SAVE_RETRY_DELAY_MS = 1_000;
 const RETRY_MAX_DELAY_MS = 300_000;
 const SESSION_LOSS_RETRY_DELAY_MS = 250;
+// A host that restarts is back within a couple of minutes. Until then the
+// ladder stays on the step that waits 4-8 s, so the client is not sitting out
+// a long delay when the host returns. Later failures climb on from that step.
+const SESSION_LOSS_FAST_RETRY_WINDOW_MS = 120_000;
+const SESSION_LOSS_FAST_RETRY_MAX_BACKOFF_FAILURES = 3;
 // Someone is approving this device on the host; check back soon rather than climbing the ladder.
 const APPROVAL_PENDING_RETRY_DELAY_MS = 4_000;
 // A request lives 10 minutes; past that nobody is approving, so a forgotten device backs off.
@@ -1253,6 +1258,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     // Approval waits count as attempts but not toward backoff, so a later outage starts low.
     let backoffFailures = 0;
     let approvalWaits = 0;
+    let sessionLostAtMs = Number.NEGATIVE_INFINITY;
     let latestFailure: ConnectionAttemptError | null = null;
     let pendingRetry = Option.none<PendingRetryTrace>();
     const resetRetryLadder = () => {
@@ -1366,11 +1372,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       // The first loss of a live session retries almost at once; the ladder
       // still counts it, so a host that keeps dropping sessions backs off.
       const firstLoss = outcome.established && failureCount === 0;
+      const failedAtMs = yield* Clock.currentTimeMillis;
+      if (firstLoss) sessionLostAtMs = failedAtMs;
       failureCount += 1;
       if (error.reason === "approval-pending") approvalWaits += 1;
       const awaitingApproval =
         error.reason === "approval-pending" && approvalWaits <= APPROVAL_PENDING_FAST_RETRIES;
-      if (!awaitingApproval) backoffFailures += 1;
+      const holdsFastRetryStep =
+        failedAtMs - sessionLostAtMs < SESSION_LOSS_FAST_RETRY_WINDOW_MS &&
+        backoffFailures >= SESSION_LOSS_FAST_RETRY_MAX_BACKOFF_FAILURES;
+      if (!awaitingApproval && !holdsFastRetryStep) backoffFailures += 1;
       const delayMs = awaitingApproval
         ? APPROVAL_PENDING_RETRY_DELAY_MS
         : firstLoss

@@ -206,6 +206,7 @@ import * as CloudManagedEndpointRuntime from "./cloud/ManagedEndpointRuntime.ts"
 import * as RelayClientLedger from "./cloud/RelayClientLedger.ts";
 import {
   MANAGED_TUNNEL_FIRST_REGISTRATION_JITTER,
+  jittersManagedTunnelRegistration,
   makeManagedTunnelRecovery,
   managedTunnelStartupAction,
   retryDesiredLinkReconcile,
@@ -1358,8 +1359,20 @@ const layerMakeServer = Layer.unwrap(
                     }).pipe(Effect.as({ status: "unavailable" as const })),
               ),
             );
+            const tunnelStored =
+              startedConfirmed ||
+              (yield* cloudLink.linkState().pipe(
+                Effect.map((state) => state.managedTunnelActive !== false),
+                Effect.orElseSucceed(() => true),
+              ));
             // Jitter registrations so update waves do not hit the relay simultaneously.
-            if (!startedConfirmed && desiredCliLinkMode !== "publish_only") {
+            if (
+              jittersManagedTunnelRegistration({
+                startedConfirmed,
+                tunnelStored,
+                publishOnly: desiredCliLinkMode === "publish_only",
+              })
+            ) {
               const jitter = yield* Random.nextIntBetween(
                 0,
                 Duration.toMillis(MANAGED_TUNNEL_FIRST_REGISTRATION_JITTER),

@@ -49,7 +49,10 @@ import * as CloudLink from "./CloudLink.ts";
 import * as ConnectReachability from "./ConnectReachability.ts";
 import { consumeCloudReplayGuards } from "./CloudLink.ts";
 import { pendingServiceUpdateExists } from "./updateHandoff.ts";
-import { managedTunnelStartupAction } from "./managedTunnelStartup.ts";
+import {
+  jittersManagedTunnelRegistration,
+  managedTunnelStartupAction,
+} from "./managedTunnelStartup.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -376,6 +379,16 @@ describe("releaseManagedTunnelOnShutdown", () => {
       expect(request.headers.authorization).toBe("Bearer cli-access-token");
       expect(values.has(CLOUD_ENDPOINT_RUNTIME_CONFIG)).toBe(false);
       expect(values.has(CLOUD_ENDPOINT_CONFIRMED_ORIGIN)).toBe(false);
+      // The next start has nothing to register, so it relinks without the registration jitter.
+      const startedConfirmed =
+        yield* link.startManagedTunnelIfOriginConfirmed("http://127.0.0.1:3773");
+      expect(
+        jittersManagedTunnelRegistration({
+          startedConfirmed,
+          tunnelStored: (yield* link.linkState()).managedTunnelActive !== false,
+          publishOnly: false,
+        }),
+      ).toBe(false);
     }).pipe(provideReleaseHarness({ store, applyConfigCalls, requests }));
   });
 
