@@ -24,6 +24,7 @@ import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import {
   AuthOrchestrationOperateScope,
+  type ComposerContextRecord,
   DEFAULT_MODEL,
   type EnvironmentId,
   type ModelSelection,
@@ -100,6 +101,7 @@ import {
 import {
   asKnownContextRecord,
   buildMessageContext,
+  copyableAttachmentContextRecord,
   previewAnnotationContextReference,
   responseContextReference,
 } from "../../lib/composerContextRecords";
@@ -1768,23 +1770,48 @@ export function useComposerSend(input: ComposerSendInput) {
         )
       ) {
         // A draft typed meanwhile keeps the composer, so the failed text stays reachable here.
-        const failedText = sendSnapshot.draftText;
-        const hasText = failedText.trim().length > 0;
-        // Its chips copy as context records, so pasting the message brings its attachments back.
-        const failedContextIds = new Set(collectInlineContextIds(failedText));
+        const hasText = sendSnapshot.draftText.trim().length > 0;
+        // Its attachments copy as context records, so pasting the message brings them back.
+        const inlineContextIds = new Set(collectInlineContextIds(sendSnapshot.draftText));
+        const failedRecords: ComposerContextRecord[] = [];
+        const screenshotContextIds = new Set<string>();
         for (const candidate of outgoingMessageContext?.records ?? []) {
           const record = asKnownContextRecord(candidate);
-          if (
-            record?.kind === "preview-annotation" &&
-            record.screenshotContextId &&
-            failedContextIds.has(record.contextId)
-          ) {
-            failedContextIds.add(record.screenshotContextId);
+          if (record?.kind === "image" || record?.kind === "file") continue;
+          if (!inlineContextIds.has(candidate.contextId)) continue;
+          failedRecords.push(candidate);
+          if (record?.kind === "preview-annotation" && record.screenshotContextId) {
+            screenshotContextIds.add(record.screenshotContextId);
           }
         }
-        const failedRecords = (outgoingMessageContext?.records ?? []).filter((record) =>
-          failedContextIds.has(record.contextId),
-        );
+        const failedFiles = new Map<string, File>();
+        const standaloneReferences: string[] = [];
+        for (const attachment of composerAttachmentsSnapshot) {
+          const record = copyableAttachmentContextRecord(
+            attachment,
+            readAttachmentUpload(attachment.id),
+          );
+          if (!record) continue;
+          failedRecords.push(record);
+          if (attachment.file) failedFiles.set(record.attachmentId, attachment.file);
+          if (
+            !inlineContextIds.has(record.contextId) &&
+            !screenshotContextIds.has(record.contextId)
+          ) {
+            standaloneReferences.push(
+              formatInlineContextReference({
+                kind: record.kind,
+                contextId: record.contextId,
+                label: record.label,
+              }),
+            );
+          }
+        }
+        // Attachments sent beside the text get a chip, so the copy carries every one of them.
+        const failedText =
+          standaloneReferences.length === 0
+            ? sendSnapshot.draftText
+            : `${sendSnapshot.draftText}\n${standaloneReferences.join(" ")}`;
         const failedFragment =
           failedRecords.length === 0
             ? null
@@ -1793,11 +1820,6 @@ export function useComposerSend(input: ComposerSendInput) {
                 source: { environmentId, threadId: threadIdForSend },
                 records: failedRecords,
               });
-        const failedFiles = new Map(
-          composerAttachmentsSnapshot.flatMap((attachment) =>
-            attachment.file ? [[attachment.id, attachment.file] as const] : [],
-          ),
-        );
         // An image-only message has nothing to copy, but its failure still needs a notice.
         toastManager.add(
           stackedThreadToast({
@@ -1819,6 +1841,7 @@ export function useComposerSend(input: ComposerSendInput) {
                       if (failedFragment) {
                         rememberCopiedComposerAttachments(environmentId, failedFiles);
                       }
+                      // Text alone would paste chips with no attachment behind them.
                       void writeTextToClipboard(
                         failedText,
                         {
@@ -1831,7 +1854,15 @@ export function useComposerSend(input: ComposerSendInput) {
                         failedFragment
                           ? { [COMPOSER_CONTEXT_CLIPBOARD_MIME]: failedFragment }
                           : undefined,
-                      ).catch(() => undefined);
+                        { requireHtml: failedFragment !== null },
+                      ).catch(() => {
+                        toastManager.add(
+                          stackedThreadToast({
+                            type: "error",
+                            title: m(msg("Failed to copy failed message to the clipboard.")),
+                          }),
+                        );
+                      });
                     },
                   },
                 }
