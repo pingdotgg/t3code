@@ -835,6 +835,18 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
               env: [{ name: "SUPABASE_ACCESS_TOKEN", value: "token", sensitive: true }],
             },
           },
+          {
+            name: "gmail",
+            transport: {
+              type: "http",
+              url: "https://gmailmcp.googleapis.com/mcp/v1",
+              headers: [],
+              oauth: {
+                clientId: "client-id",
+                clientSecret: { value: "client-secret", sensitive: true },
+              },
+            },
+          },
         ],
         disabledSkills: ["grill-me"],
         fingerprint: "a",
@@ -851,6 +863,14 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       mcpSession,
       readOnlySandbox: false,
     });
+    // A client the user registered with Google, which offers no self-registration. The SDK's
+    // config type has no `oauth` yet, so the expected server is not checked against it.
+    const gmail = {
+      type: "http" as const,
+      url: "https://gmailmcp.googleapis.com/mcp/v1",
+      headers: {},
+      oauth: { clientId: "client-id", clientSecret: "client-secret" },
+    };
     assert.deepEqual(overrides, {
       // Its tools go through the session's approval like any other tool.
       allowedTools: [ClaudeAdapterV2.CLAUDE_T3_MCP_TOOL_WILDCARD],
@@ -861,6 +881,7 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
           args: ["-y", "@supabase/mcp-server-supabase"],
           env: { SUPABASE_ACCESS_TOKEN: "token" },
         },
+        gmail,
         ...T3_MCP_SERVERS,
       },
       sdkSettings: { skillOverrides: { "grill-me": "off" } },
@@ -12032,6 +12053,72 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  it.effect("suppresses a suggestion that repeats the text sent with a screenshot", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({ promptSuggestions: true });
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const screenshot = ChatImageAttachment.make({
+        type: "image",
+        id: ChatAttachmentId.make("suggested-prompt-screenshot"),
+        name: "screenshot.png",
+        mimeType: "image/png",
+        sizeBytes: 4,
+      });
+      yield* fs.writeFile(
+        path.join(harness.attachmentsDir, attachmentRelativePath(screenshot)!),
+        Uint8Array.from([1, 2, 3, 4]),
+      );
+      const input = makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("attempt-screenshot-suggestion"),
+        text: "Explain this",
+        attachments: [screenshot],
+      });
+      yield* harness.runtime.startTurn(input);
+      yield* harness.offerAndWait(
+        makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000692", result: "Done." }),
+      );
+      yield* Queue.take(harness.terminalReceipts);
+      const followUp = "How do I fix the installer warning?";
+      for (const [uuid, suggestion] of [
+        ["00000000-0000-4000-8000-000000000693", " explain this "],
+        ["00000000-0000-4000-8000-000000000694", followUp],
+      ] as const) {
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "prompt_suggestion",
+            suggestion,
+            uuid,
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+      }
+      yield* harness.until(() =>
+        harness.events.some(
+          (event) => event.type === "prompt_suggestion.updated" && event.text === followUp,
+        ),
+      );
+      assert.deepEqual(
+        harness.events.flatMap((event) =>
+          event.type === "prompt_suggestion.updated" ? [event.text] : [],
+        ),
+        [followUp],
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("merges cumulative stream usage into the message_start counts", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarnessWithOptions({
@@ -14854,6 +14941,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ["fractional_timer", "sleep .5m; date", true],
           ["single_quoted_fractional_timer", "sleep '.5m'; date", true],
           ["quoted_note_timer", 'sleep 60 && echo "Timer finished; check build"', true],
+          ["multi_duration_timer", "sleep 1m 30s && printf done", true],
+          ["multi_duration_server", "sleep 1m 30s && npm run dev", false],
           ["endless_sleep", "sleep infinity", false],
           ["delayed_server", "sleep 5 && npm run dev", false],
           ["substituted_server", 'sleep 60; echo "$(npm run dev)"', false],

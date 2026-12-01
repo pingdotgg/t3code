@@ -30,10 +30,10 @@ function isAgentAuthor(text: string): boolean {
 export function removeAgentCredits(message: string): string {
   let fence: string | undefined;
   let removed = false;
-  const newline = message.includes("\r\n") ? "\r\n" : "\n";
-  const lines = message.split(/\r?\n/).filter((line) => {
+  const lines = message.split(/(?<=\n)/).filter((rawLine) => {
+    const line = rawLine.replace(/\r?\n$/, "");
     if (/^(?: {4}|\t)/.test(line)) return true;
-    const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    const delimiter = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/.exec(line);
     const marker = delimiter?.[1];
     const remainder = delimiter?.[2] ?? "";
     if (marker !== undefined) {
@@ -61,8 +61,8 @@ export function removeAgentCredits(message: string): string {
     return false;
   });
   if (!removed) return message;
-  while (lines.length > 1 && /^[ \t]*$/.test(lines.at(-1)!)) {
+  while (lines.length > 1 && /^[ \t]*\r?\n?$/.test(lines.at(-1)!)) {
     lines.pop();
   }
-  return lines.join(newline);
+  return lines.join("").replace(/\r?\n$/, "");
 }

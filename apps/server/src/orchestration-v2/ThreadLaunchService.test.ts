@@ -3054,6 +3054,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
           ),
         checkWorktreeBase: launches.checkWorktreeBase,
         isNonGitProject: launches.isNonGitProject,
+        childWorktreeRepositories: launches.childWorktreeRepositories,
         resolveClientWorkspaceStrategy: launches.resolveClientWorkspaceStrategy,
         retryPreparation: launches.retryPreparation,
         prepareRun: launches.prepareRun,
@@ -4375,6 +4376,64 @@ it.effect("runs a person's worktree request in a plain folder with nothing to ch
       );
     }).pipe(Effect.provide(harness.layer));
   }),
+);
+
+it.effect(
+  "gives a worktree child the repositories of its parent's task folder, or refuses none",
+  () =>
+    Effect.gen(function* () {
+      const plans: Array<ReadonlyArray<{ readonly path: string }> | undefined> = [];
+      const planOf = (repositories: ReadonlyArray<string>) => ({
+        projectId,
+        projectRoot: project.workspaceRoot,
+        projectIsRepository: false,
+        anchor: project.workspaceRoot,
+        repositories: repositories.map((path) => ({ name: path, path })),
+        trackedRepositories: Array.from({ length: 9 }, (_, index) => `/repo/r${index}`),
+        laysOutFolder: false,
+      });
+      const harness = makeHarness({
+        taskFolders: Layer.mock(TaskFolders.TaskFolders)({
+          find: (target) =>
+            Effect.succeed(
+              target === "/task/repo"
+                ? {
+                    root: "/task",
+                    projectId,
+                    projectRoot: project.workspaceRoot,
+                    anchor: "/",
+                    projectPath: "/task/repo",
+                    projectIsWorktree: false,
+                    repositories: [
+                      { repositoryPath: "/repo/r1", worktreePath: "/task/repo/r1", name: "r1" },
+                    ],
+                  }
+                : null,
+            ),
+          plan: (input) =>
+            Effect.sync(() => {
+              plans.push(input.repositories);
+              return planOf((input.repositories ?? []).map((repository) => repository.path));
+            }),
+        }),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        assert.deepEqual(
+          yield* launches.childWorktreeRepositories({
+            projectId,
+            parentWorktreePath: "/task/repo",
+          }),
+          [{ path: "/repo/r1" }],
+        );
+        // Nine repositories are more than the default takes, so a parent outside a task folder gets an error.
+        const refused = yield* launches
+          .childWorktreeRepositories({ projectId, parentWorktreePath: null })
+          .pipe(Effect.flip);
+        assert.include(refused.detail, "9 repositories");
+        assert.deepEqual(plans, [[{ path: "/repo/r1" }], undefined]);
+      }).pipe(Effect.provide(harness.layer));
+    }),
 );
 
 it.effect("leaves uncertain Git detection failures to workspace preparation", () =>

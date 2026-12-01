@@ -190,6 +190,23 @@ it("reads GitLab file and line anchors, letting a removed old line win", () => {
   expect(parsePullRequestAnchor(`${gitlab}?file=${digest}`)).toBeNull();
 });
 
+it("reads a SHA-like heading on a non-GitLab PR as a summary anchor", () => {
+  const heading = "0123456789abcdef0123456789abcdef01234567";
+  expect(parsePullRequestAnchor(`${url}#${heading}`)).toEqual({ kind: "summary", anchor: heading });
+  expect(parsePullRequestAnchor(`${url}#line_${heading.slice(0, 9)}_12`)).toEqual({
+    kind: "summary",
+    anchor: `line_${heading.slice(0, 9)}_12`,
+  });
+  expect(parsePullRequestAnchor(`${gitlab}/diffs#${heading}`)).toEqual({
+    kind: "diff",
+    digest: heading,
+    range: null,
+  });
+  expect(
+    parsePullRequestAnchor(`https://git.example.com/a/b/-/merge_requests/3#${heading}`),
+  ).toMatchObject({ kind: "diff" });
+});
+
 it.each([
   [`${url}/files`, "code"],
   [`${url}/files/`, "code"],

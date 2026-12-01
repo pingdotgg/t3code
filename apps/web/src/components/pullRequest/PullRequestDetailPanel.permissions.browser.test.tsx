@@ -1,26 +1,34 @@
+import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   EnvironmentId,
   ProjectId,
   SourceControlProviderKind,
+  ThreadId,
   type PullRequestDetailView,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import appCss from "~/index.css?inline";
 import { BackgroundThreadContext } from "~/components/chat/backgroundThread";
+import { ToastProvider } from "~/components/ui/toast";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { isMacPlatform } from "~/lib/utils";
 import { act, fakeTimers, render } from "../../../test/render";
 
-const { command, permissions, reads, shown } = vi.hoisted(() => ({
+const { command, newThread, permissions, prepareThread, reads, shown } = vi.hoisted(() => ({
   command: vi.fn(),
+  newThread: vi.fn(),
   permissions: { checkout: true, operate: true },
+  prepareThread: vi.fn(),
   reads: { diff: [] as unknown[] },
   shown: { detail: null as PullRequestDetailView | null },
 }));
 
+vi.mock(import("~/hooks/useHandleNewThread"), () => ({
+  useNewThreadHandler: (() => newThread) as never,
+}));
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: (_environmentId: unknown, scope: unknown) =>
@@ -32,7 +40,7 @@ vi.mock(import("~/state/sourceControlActions"), async (original) => ({
   ...(await original()),
   usePreparePullRequestThreadAction: (() => ({
     isAllowed: permissions.checkout,
-    run: vi.fn(),
+    run: prepareThread,
     error: null,
   })) as never,
 }));
@@ -77,6 +85,8 @@ vi.mock(import("~/state/use-atom-command"), async (original) => ({
 }));
 
 import { createWorkspaceFocusController, workspaceAreaProps } from "~/lib/workspaceFocus";
+import { CommandDialog, CommandDialogPopup } from "../ui/command";
+import { useGuideRunStore } from "./guide/guideRunStore";
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel";
 
 const detail: PullRequestDetailView = {
@@ -133,11 +143,12 @@ const detail: PullRequestDetailView = {
 
 const environmentId = EnvironmentId.make("environment");
 const draftId = DraftId.make("conflicts-draft");
-const panel = (attach = false, reference = detail, shortcutsEnabled = false) => (
+const panel = (attach = false, reference = detail, shortcutsEnabled = false, tabOnPage = false) => (
   <PullRequestDetailPanel
     environmentId={environmentId}
     reference={reference}
     context="page"
+    tabOnPage={tabOnPage}
     shortcutsEnabled={shortcutsEnabled}
     getShortcutContext={() => ({
       terminalFocus: false,
@@ -157,7 +168,10 @@ function setup() {
   reads.diff = [];
   shown.detail = detail;
   command.mockReset();
+  newThread.mockReset();
+  prepareThread.mockReset();
   useComposerDraftStore.setState({ draftsByThreadKey: {} });
+  useGuideRunStore.setState(useGuideRunStore.getInitialState());
 }
 
 it.each([AuthSourceControlWriteScope, AuthOrchestrationOperateScope])(
@@ -341,4 +355,132 @@ it("leaves the copy-number shortcut alone in background threads and keybinding c
   await userEvent.keyboard(shortcut);
   expect(write).not.toHaveBeenCalled();
   expect(received).toEqual([false, false]);
+});
+
+it("keeps each pull request's selected detail tab when switching pull requests on the page", async () => {
+  setup();
+  const pr1: PullRequestDetailView = { ...detail, number: 101 };
+  const pr2: PullRequestDetailView = { ...detail, number: 102 };
+  const show = (pr: PullRequestDetailView) => {
+    shown.detail = pr;
+    return <div key={pr.number}>{panel(false, pr, false, true)}</div>;
+  };
+
+  await using screen = await render(show(pr1));
+  const tabButton = (name: "Summary" | "Timeline" | "Code") =>
+    screen.getByRole("button", { name, exact: true });
+  await expect.element(tabButton("Summary")).toHaveAttribute("aria-pressed", "true");
+  await tabButton("Code").click();
+  await expect.element(tabButton("Code")).toHaveAttribute("aria-pressed", "true");
+
+  await screen.rerender(show(pr2));
+  await expect.element(tabButton("Summary")).toHaveAttribute("aria-pressed", "true");
+  await tabButton("Timeline").click();
+  await expect.element(tabButton("Timeline")).toHaveAttribute("aria-pressed", "true");
+
+  await screen.rerender(show(pr1));
+  await expect.element(tabButton("Code")).toHaveAttribute("aria-pressed", "true");
+
+  await screen.rerender(show(pr2));
+  await expect.element(tabButton("Timeline")).toHaveAttribute("aria-pressed", "true");
+});
+
+it("closes the pull request composer when a command dialog opens and keeps the draft", async () => {
+  setup();
+  shown.detail = {
+    ...detail,
+    capabilities: { ...detail.capabilities, comment: true },
+    viewerPermissions: { ...detail.viewerPermissions, comment: true },
+  };
+  const view = (dialogOpen: boolean) => (
+    <>
+      {panel()}
+      <CommandDialog open={dialogOpen}>
+        <CommandDialogPopup aria-label="Command palette" />
+      </CommandDialog>
+    </>
+  );
+  await using screen = await render(view(false));
+
+  const trigger = page.getByRole("button", { name: "Comment on pull request" });
+  await userEvent.click(trigger);
+  const commentField = page.getByLabelText("Comment on this pull request");
+  await expect.element(commentField).toBeVisible();
+  await userEvent.type(commentField, "Draft comment check");
+  await expect.element(commentField).toHaveValue("Draft comment check");
+
+  await screen.rerender(view(true));
+  await vi.waitFor(() => {
+    const composer = document.querySelector('[aria-label="Pull request composer"]');
+    expect(composer).not.toBeNull();
+    expect(composer).not.toHaveAttribute("data-open");
+  });
+
+  await screen.rerender(view(false));
+  await vi.waitFor(() => {
+    expect(document.querySelector('[data-slot="command-dialog-popup"]')).toBeNull();
+  });
+  await userEvent.click(trigger);
+  await expect.element(commentField).toBeVisible();
+  await expect.element(commentField).toHaveValue("Draft comment check");
+});
+
+it("stops a detail-panel checkout handoff when its loading toast is dismissed", async () => {
+  setup();
+  const checkoutDraftId = DraftId.make("detail-dismiss-draft");
+  const checkoutThreadId = ThreadId.make("detail-dismiss-thread");
+  const prepared = Promise.withResolvers<{
+    _tag: "Success";
+    value: {
+      branch: string;
+      worktreePath: string;
+      isOnPullRequestHead: boolean;
+      pullRequest: { url: string };
+    };
+  }>();
+  newThread.mockImplementation(async (projectRef) => {
+    useComposerDraftStore
+      .getState()
+      .setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), projectRef, checkoutDraftId, {
+        threadId: checkoutThreadId,
+      });
+    return { draftId: checkoutDraftId, threadId: checkoutThreadId };
+  });
+  prepareThread.mockReturnValueOnce(prepared.promise);
+
+  await using screen = await render(<ToastProvider>{panel()}</ToastProvider>);
+  const resolve = screen.getByRole("button", { name: "Resolve conflicts" });
+  await userEvent.click(resolve);
+  const toast = page.getByRole("dialog", { name: "Preparing the pull request checkout..." });
+  await expect.element(toast).toBeVisible();
+  await vi.waitFor(() => {
+    expect(prepareThread).toHaveBeenCalledTimes(1);
+  });
+  await userEvent.click(toast.getByText("Preparing the pull request checkout..."));
+  await expect.element(toast).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(toast).not.toBeInTheDocument();
+
+  await act(async () => {
+    prepared.resolve({
+      _tag: "Success",
+      value: {
+        branch: "feature",
+        worktreePath: "/workspace-worktrees/feature",
+        isOnPullRequestHead: true,
+        pullRequest: { url: detail.url },
+      },
+    });
+    await prepared.promise;
+  });
+
+  await expect.element(resolve).toBeEnabled();
+  await vi.waitFor(() => {
+    expect(
+      useComposerDraftStore.getState().getDraftSession(checkoutDraftId)?.branch ?? null,
+    ).toBeNull();
+    expect(useComposerDraftStore.getState().getComposerDraft(checkoutDraftId)?.prompt ?? "").toBe(
+      "",
+    );
+  });
 });
