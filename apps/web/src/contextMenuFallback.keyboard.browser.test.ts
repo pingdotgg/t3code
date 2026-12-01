@@ -1,5 +1,8 @@
+import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
+import { createElement } from "react";
 import { expect, it } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
+import { render } from "../test/render";
 import {
   dismissContextMenu,
   isContextMenuOpen,
@@ -162,4 +165,48 @@ it("keeps focus on the parent menu when leaving a submenu onto a non-action area
   press("Escape");
   expect(document.activeElement).toBe(fixture.origin);
   await expect(result).resolves.toBeNull();
+});
+
+it("closes an open menu and submenu on Escape before a Base UI dialog beneath it", async () => {
+  await using _screen = await render(
+    createElement(
+      DialogPrimitive.Root,
+      { defaultOpen: true },
+      createElement(
+        DialogPrimitive.Portal,
+        null,
+        createElement(
+          DialogPrimitive.Popup,
+          null,
+          createElement("button", { type: "button" }, "Dialog action"),
+        ),
+      ),
+    ),
+  );
+  using _menuCleanup = { [Symbol.dispose]: () => dismissContextMenu() };
+
+  const dialog = page.getByRole("dialog");
+  await expect.element(dialog).toBeVisible();
+  const opener = page.getByRole("button", { name: "Dialog action" }).element() as HTMLButtonElement;
+  opener.focus();
+
+  const result = showContextMenuFallback(items, undefined, "keyboard");
+  press("End");
+  const parent = document.activeElement;
+  press("ArrowRight");
+  expect(label()).toBe("Path");
+
+  await userEvent.keyboard("{Escape}");
+  expect(document.activeElement).toBe(parent);
+  expect(isContextMenuOpen()).toBe(true);
+  await expect.element(dialog).toBeVisible();
+
+  await userEvent.keyboard("{Escape}");
+  await expect(result).resolves.toBeNull();
+  expect(isContextMenuOpen()).toBe(false);
+  expect(document.activeElement).toBe(opener);
+  await expect.element(dialog).toBeVisible();
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
 });

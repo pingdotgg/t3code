@@ -294,7 +294,7 @@ export function WorkflowRunsView({
         {/* Below md there is room for one of the two: the list, or the run picked from it. */}
         <div
           className={cn(
-            "min-h-0 w-full shrink-0 flex-col md:w-72 md:border-e",
+            "min-h-0 w-full shrink-0 flex-col md:w-72 md:border-e 2xl:w-[clamp(24rem,20vw,32rem)]",
             selectedRunId === null ? "flex" : "hidden",
             paneOpen ? "xl:flex" : "md:flex",
           )}
@@ -379,9 +379,20 @@ export function WorkflowRunsView({
               </Select>
             )}
             {kinds.length === 0 || kind !== EVERY_KIND ? null : (
-              <p className="px-1 text-xs text-muted-foreground">
-                {kinds.map((candidate) => `${kindLabel(candidate)} ${candidate.count}`).join(" · ")}
-              </p>
+              <ul aria-label={gt("Questions by kind")} className="text-xs text-muted-foreground">
+                {kinds.map((candidate) => (
+                  <li key={candidate.kind}>
+                    <button
+                      type="button"
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-1 py-0.5 text-start hover:bg-accent hover:text-foreground"
+                      onClick={() => pickKind(candidate.kind)}
+                    >
+                      <span className="min-w-0 flex-1 truncate">{kindLabel(candidate)}</span>
+                      <span className="tabular-nums">{candidate.count}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
             )}
             {section === null ? null : (
               <p className="px-1 text-xs text-muted-foreground">

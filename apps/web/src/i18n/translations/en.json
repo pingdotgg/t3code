@@ -12768,6 +12768,7 @@
   "8eeb9cb07d7c59e1": "Kind of question",
   "e4d1316c85ed7066": "No questions of this kind wait on you.",
   "e2131cbec8accfe3": "All kinds",
+  "38705c4188d2be27": "Questions by kind",
   "46d614fa7b4bf1e5": "Workflow runs",
   "1c635faa2fb45b8b": "Has not run yet.",
   "156ff7b625287a1e": "Hide skipped",
@@ -13289,5 +13290,6 @@
   "bd9130b2a7ca2500": "{count, plural, =1 {Tried to search pull requests} other {Tried to search pull requests {count} times}}",
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}",
   "0ab16faca23d31b4": "Attach to chat",
-  "5fa1bf9356566f49": "Open the chat this capture came from and try again."
+  "5fa1bf9356566f49": "Open the chat this capture came from and try again.",
+  "fe58cbefbe807434": "Retry or remove failed file uploads before stashing this prompt"
 }
