@@ -5168,6 +5168,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
                 AND json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
                 AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+                -- Existing scheduler arms use limit-arm IDs. Honor explicit recovery choices.
+                AND (
+                  json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1
+                  OR json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE 'limit-arm:%'
+                )
                 AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
                 AND (
                   json_extract(t.payload_json, '$.snoozedUntil') IS NULL
@@ -5183,6 +5188,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ${booleanInt(options.autoResume)}
                   OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
                 )
+                -- A failed workflow step is resumed by the workflow, whose wait tracks its original turn.
+                AND json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1
                 -- A subagent of a settled, archived or deleted parent is abandoned work.
                 AND NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_threads parent
@@ -5250,6 +5257,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             FROM orchestration_v2_projection_threads
             WHERE deleted_at IS NULL
               AND json_extract(payload_json, '$.limitRecovery.autoResume') = 1
+              AND (
+                json_extract(payload_json, '$.lineage.workflowStep') IS NOT 1
+                OR json_extract(payload_json, '$.limitRecovery.requestId') NOT LIKE 'limit-arm:%'
+              )
           )
         `;
         const wakes = [rows[0]?.reset_ms, rows[0]?.snooze_ms].filter(
