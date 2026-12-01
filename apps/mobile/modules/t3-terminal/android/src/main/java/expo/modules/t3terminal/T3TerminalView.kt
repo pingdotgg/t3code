@@ -391,9 +391,16 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
   @Suppress("ComplexCondition")
   private fun createTerminal() {
     if (terminalHandle != 0L || cols <= 0 || rows <= 0 || isCleanedUp) return
+    // Streamed history was written at the PTY's grid. Replay it there and then resize, as a
+    // live terminal would, so Ghostty clears the marked prompt the shell redraws at this size.
+    val replay = sharedGrid.takeIf {
+      streamedOutput != null && it.size == 2 && it[0] > 0 && it[1] > 0
+    }
+    val replayCols = replay?.get(0) ?: cols
+    val replayRows = replay?.get(1) ?: rows
     terminalHandle = GhosttyBridge.nativeCreate(
-      cols,
-      rows,
+      replayCols,
+      replayRows,
       cellSize.first,
       cellSize.second,
       foregroundColorValue,
@@ -403,6 +410,11 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
     )
     fedBuffer = ""
     streamedOutput?.let { output -> feedOutput(output.data) }
+    if (replayCols != cols || replayRows != rows) {
+      emitResponse(
+        GhosttyBridge.nativeResize(terminalHandle, cols, rows, cellSize.first, cellSize.second),
+      )
+    }
   }
 
   private fun recreateTerminal() {
