@@ -118,6 +118,25 @@ describe("mobile connection storage", () => {
     });
   });
 
+  it("persists the dictation language and canonicalizes or drops malformed tags", async () => {
+    await savePreferencesPatch({ speechLanguage: "pt-BR" });
+    await savePreferencesPatch({ baseFontSize: 18 });
+    await expect(loadPreferences()).resolves.toEqual({
+      speechLanguage: "pt-BR",
+      baseFontSize: 18,
+    });
+    mocks.setPreferencesJson(JSON.stringify({ speechLanguage: "en_US", baseFontSize: 18 }), 100);
+    await expect(loadPreferences()).resolves.toEqual({
+      speechLanguage: "en-US",
+      baseFontSize: 18,
+    });
+    mocks.setPreferencesJson(
+      JSON.stringify({ speechLanguage: "not a tag", baseFontSize: 18 }),
+      101,
+    );
+    await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 18 });
+  });
+
   it("ignores invalid tab-order entries without dropping other saved preferences", async () => {
     mocks.setPreferencesJson(
       JSON.stringify({

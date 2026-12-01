@@ -122,12 +122,22 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
 export type VoiceModels = ReturnType<typeof useVoiceModels>;
 
 const languageNames = new Map<string, Intl.DisplayNames>();
-function languageLabel(code: string, locale: string) {
+export function languageLabel(code: string, locale: string): string {
   if (typeof Intl.DisplayNames !== "function") return code.toUpperCase();
   let names = languageNames.get(locale);
-  if (!names)
-    languageNames.set(locale, (names = new Intl.DisplayNames([locale], { type: "language" })));
-  return names.of(code) ?? code.toUpperCase();
+  if (!names) {
+    try {
+      names = new Intl.DisplayNames([locale], { type: "language" });
+    } catch {
+      return code.toUpperCase();
+    }
+    languageNames.set(locale, names);
+  }
+  try {
+    return names.of(code) ?? code.toUpperCase();
+  } catch {
+    return code.toUpperCase();
+  }
 }
 
 function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly language: string }) {
