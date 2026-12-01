@@ -70,8 +70,8 @@ function literalUnderscoreRuns(text: string): Set<number> {
 
 // Pieces keep source offsets, so callers can map parsed text back onto the
 // characters it came from; parsing only drops delimiters.
-function parseInlineMarkdownPieces(text: string): SourcePiece[] {
-  const literalRuns = literalUnderscoreRuns(text);
+function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiece[] {
+  const literalRuns = underscores ? literalUnderscoreRuns(text) : new Set<number>();
   const root: SourcePiece[] = [];
   const stack: { delimiter: string; mark: RichTextMark; start: number; pieces: SourcePiece[] }[] =
     [];
@@ -107,7 +107,7 @@ function parseInlineMarkdownPieces(text: string): SourcePiece[] {
       }
       continue;
     }
-    if (char !== "*" && char !== "_" && char !== "~") {
+    if (char !== "*" && (char !== "_" || !underscores) && char !== "~") {
       push(index, index + 1);
       index += 1;
       continue;
@@ -168,9 +168,10 @@ function parseInlineMarkdownPieces(text: string): SourcePiece[] {
   return root;
 }
 
-export function parseInlineMarkdown(text: string): RichTextSpan[] {
+/** With `underscores` off, `_` stays text, as in drafts the composer wrote with `*` emphasis. */
+export function parseInlineMarkdown(text: string, underscores = true): RichTextSpan[] {
   const spans: RichTextSpan[] = [];
-  for (const { start, end, marks } of parseInlineMarkdownPieces(text)) {
+  for (const { start, end, marks } of parseInlineMarkdownPieces(text, underscores)) {
     const last = spans.at(-1);
     if (last && sameMarks(last.marks, marks)) {
       last.text += text.slice(start, end);

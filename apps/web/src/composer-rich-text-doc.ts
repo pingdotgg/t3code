@@ -929,6 +929,7 @@ export function buildTiptapContent(
     literalText?: boolean;
     literalLength?: number;
     isKnownModel?: IsKnownModel;
+    underscoreEmphasis?: boolean;
   },
 ): Record<string, unknown>[] {
   const chips = { skill: skillLabelFor, model: options?.isKnownModel ?? NO_MODELS };
@@ -979,7 +980,9 @@ export function buildTiptapContent(
     .join("");
   let atomIndex = 0;
   const buildInline = (content: string): InlineJson[] => {
-    const spans = styling ? parseInlineMarkdown(content) : [{ text: content, marks: [] }];
+    const spans = styling
+      ? parseInlineMarkdown(content, options?.underscoreEmphasis ?? true)
+      : [{ text: content, marks: [] }];
     const inline: InlineJson[] = [];
     for (const span of spans) {
       span.text.split(sentinel).forEach((piece, index) => {
@@ -1189,7 +1192,11 @@ export function buildDocJson(
   skillLabelFor: (name: string) => SkillMeta | null,
   options?: { styling?: boolean; literalText?: boolean; isKnownModel?: IsKnownModel },
 ) {
-  const content = buildTiptapContent(value, skillLabelFor, options);
+  // The composer writes emphasis with `*`, so an underscore in its draft was typed as text.
+  const content = buildTiptapContent(value, skillLabelFor, {
+    ...options,
+    underscoreEmphasis: false,
+  });
   if (content.at(-1)?.type === "horizontalRule") content.push({ type: "paragraph" });
   return { type: "doc", content };
 }
@@ -1303,7 +1310,7 @@ function pushBlankLineRun(acc: RichAccumulator, pmPos: number): void {
 }
 
 // Moves an offset into a parsed `value` past the blank lines its serialization inserted,
-// treating other differences (`__` written as `**`) as same-length rewrites. When the two
+// treating other differences as same-length rewrites. When the two
 // strings do not align that way end to end, the offset is returned unmapped.
 export function serializedMarkdownOffset(
   value: string,
