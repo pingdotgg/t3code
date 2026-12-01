@@ -163,6 +163,17 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["详见 https://example.com/docs。", "https://example.com/docs", 3],
+    ["（https://example.com/docs）", "https://example.com/docs", 1],
+    ["见 /tmp/a.txt:12，然后", "/tmp/a.txt:12", 2],
+    ["https://example.com/文档。", "https://example.com/文档。", 0],
+  ])("ends %s at CJK punctuation that follows ASCII", (line, text, start) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: isTerminalUrl(text) ? "url" : "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it.each([
     "src/żółć.ts:12:7",
     "żółć/main.ts:12",
     String.raw`żółć\main.ts:12`,
