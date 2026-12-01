@@ -2456,6 +2456,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
       state: ThreadState,
       terminal: TurnTerminal,
       threadDisposition: "reusable" | "broken" = "reusable",
+      // When OpenCode ended the execution, if that was before this finish.
+      endedAt?: DateTime.Utc,
     ) {
       const turn = state.active;
       if (turn === undefined) return;
@@ -2471,7 +2473,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           yield* settleRequest(entry, "cancelled");
         }
       }
-      const completedAt = yield* DateTime.now;
+      const completedAt = endedAt ?? (yield* DateTime.now);
       for (const open of turn.texts.values()) {
         yield* emitText(state, turn, open.block, open.kind, (text) => text, true);
       }
@@ -3161,6 +3163,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           // is a network call, so the turn ends after it, off the lock all threads share.
           const read = {};
           turn.limitRead = read;
+          // The lookup is not provider work, so the turn completes when its execution failed.
+          const failedAt = yield* DateTime.now;
           const endAfterRead = (resetAt: string | null) =>
             lock.withPermit(
               Effect.suspend(() => {
@@ -3168,13 +3172,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                 turn.limitRead = undefined;
                 // A Stop sent during the read wins, so the stopped thread does not resume at the reset.
                 const end = turn.interrupted ? { status: "interrupted" as const } : failed(resetAt);
-                return endExecution(state, turn, end).pipe(
+                return endExecution(state, turn, end, failedAt).pipe(
                   Effect.andThen(syncRosterAncestors(state)),
                 );
               }),
             );
           yield* Effect.forkIn(
-            readUsageLimits(directoryOf(turn.input.runtimePolicy.cwd)).pipe(
+            // The session's registered directory: a resumed session keeps OpenCode's location.
+            readUsageLimits(state.directory).pipe(
               Effect.timeout(USAGE_READ_TIMEOUT),
               Effect.exit,
               Effect.flatMap((exit) =>
@@ -3448,6 +3453,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
       state: ThreadState,
       turn: ActiveTurn,
       end: TurnTerminal,
+      endedAt?: DateTime.Utc,
     ) {
       if (end.status === "completed" && (turn.steers.size > 0 || goalHoldsTurn(state))) {
         turn.heldEnd = end;
@@ -3456,7 +3462,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
         if (goalHoldsTurn(state) && !state.goalRefreshing) yield* refreshGoal(state);
         return;
       }
-      yield* finishTurn(state, end);
+      yield* finishTurn(state, end, "reusable", endedAt);
     });
 
     const endIfSettled = (state: ThreadState, turn: ActiveTurn) =>
@@ -5612,7 +5618,34 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
             state.active === turn &&
             (turn.unsent || turn.limitRead !== undefined)
           ) {
-            return yield* lock.withPermit(finishTurn(state, { status: "interrupted" }));
+            const started = yield* lock.withPermit(
+              Effect.gen(function* () {
+                if (state.active !== turn) return false;
+                // An execution can start while Stop waits for the lock; it is running, not ended.
+                if (!turn.unsent && turn.limitRead === undefined) return true;
+                yield* finishTurn(state, { status: "interrupted" });
+                return false;
+              }),
+            );
+            if (!started) return;
+            // Stop still applies to that execution; its end reports the turn interrupted.
+            const again = yield* client.session
+              .interrupt({ sessionID: Session.ID.make(sessionId) })
+              .pipe(
+                Effect.timeoutOption(INTERRUPT_TIMEOUT),
+                Effect.tapError(() =>
+                  Effect.sync(() => {
+                    turn.interrupted = false;
+                  }),
+                ),
+              );
+            if (again._tag === "Some" || state.active !== turn) return;
+            return yield* new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
+              driver: OPENCODE_PROVIDER,
+              providerThreadId: interruptInput.providerThread.id,
+              providerTurnId: interruptInput.providerTurnId,
+              timeoutMs: INTERRUPT_TIMEOUT,
+            });
           }
           if (!reply.value.interrupted && state.active === turn) {
             turn.interrupted = false;

@@ -428,7 +428,9 @@ export const OpenCodeDriver: ProviderDriver<
         const limits = yield* openCode2Server.withConnection((connection) =>
           connection.usageLimits(directory ?? machineDirectory(connection), options),
         );
-        if (limits === undefined) unsupportedUsageVersion = runtime.version;
+        // Only the instance's own read marks the endpoint missing; a thread's directory could 404 alone.
+        if (limits === undefined && directory === undefined)
+          unsupportedUsageVersion = runtime.version;
         if (limits !== undefined && limits.unavailable?.reason !== "unsupported") return limits;
         // Without a Console workspace the server reports nothing, but a local Go key still has usage.
         const legacy = yield* legacyUsageLimits;

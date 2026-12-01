@@ -347,6 +347,7 @@ const resumed = (
     readonly fileSystem?: FileSystem.FileSystem;
     readonly onPrompt?: (input: unknown) => void;
     readonly readUsageLimits?: Effect.Effect<ServerProviderUsageLimits>;
+    readonly usageDirectories?: Array<string>;
   },
 ) =>
   Effect.gen(function* () {
@@ -399,6 +400,9 @@ const resumed = (
         ...(options?.readUsageLimits === undefined
           ? {}
           : { readUsageLimits: options.readUsageLimits }),
+        ...(options?.usageDirectories === undefined
+          ? {}
+          : { usageDirectories: options.usageDirectories }),
       },
     );
     const thread = yield* runtime.resumeThread({
@@ -910,6 +914,45 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         retryable: null,
         resetAt: "2026-11-06T04:12:00.000Z",
       });
+    }).pipe(Effect.scoped),
+  );
+
+  // regression: the reset read used the host cwd, and the read's duration counted as provider work
+  it.effect("reads Go usage in the session's directory and ends the turn when it failed", () =>
+    Effect.gen(function* () {
+      const directories: Array<string> = [];
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          failWith({ type: "provider.go-limit", message: goLimitMessage, status: 429 }),
+        ],
+        {
+          usageDirectories: directories,
+          readUsageLimits: TestClock.adjust("8 seconds").pipe(Effect.as(goUsage(100))),
+        },
+      );
+      const completed = yield* runtime.events.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "provider_turn.updated" && event.providerTurn.completedAt !== null,
+        ),
+        Stream.runHead,
+        Effect.map(Option.getOrUndefined),
+        Effect.forkScoped,
+      );
+      const failedAt = yield* DateTime.now;
+      const input = turnInput(thread);
+      // A turn without its own cwd runs in the session's registered directory, not the host's.
+      yield* runtime.startTurn({ ...input, runtimePolicy: { ...input.runtimePolicy, cwd: null } });
+      const ended = yield* Fiber.join(completed);
+      assert.deepEqual(directories, [WORK]);
+      const completedAt =
+        ended?.type === "provider_turn.updated" ? ended.providerTurn.completedAt : null;
+      assert.equal(
+        completedAt === null ? null : DateTime.toEpochMillis(completedAt),
+        DateTime.toEpochMillis(failedAt),
+      );
     }).pipe(Effect.scoped),
   );
 

@@ -286,6 +286,8 @@ const makeReplayAdapter = (
     readonly replayGate?: ProviderReplayGate;
     readonly borrowers?: { current: number };
     readonly readUsageLimits?: Effect.Effect<ServerProviderUsageLimits>;
+    /** Collects the directory of each usage read. */
+    readonly usageDirectories?: Array<string>;
   },
 ) =>
   Effect.gen(function* () {
@@ -293,7 +295,15 @@ const makeReplayAdapter = (
     const readUsageLimits = options?.readUsageLimits;
     return yield* OpenCode2Adapter.make(
       ProviderInstanceId.make("opencode"),
-      readUsageLimits === undefined ? undefined : { readUsageLimits: () => readUsageLimits },
+      readUsageLimits === undefined
+        ? undefined
+        : {
+            readUsageLimits: (directory) =>
+              Effect.suspend(() => {
+                options?.usageDirectories?.push(directory);
+                return readUsageLimits;
+              }),
+          },
     ).pipe(Effect.provideService(OpenCode2Server.OpenCode2Server, server));
   });
 
@@ -348,6 +358,7 @@ export const openCode2ReplayRuntime = (
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;
     readonly fileSystem?: FileSystem.FileSystem;
     readonly readUsageLimits?: Effect.Effect<ServerProviderUsageLimits>;
+    readonly usageDirectories?: Array<string>;
   },
 ) =>
   Effect.gen(function* () {
