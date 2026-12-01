@@ -208,6 +208,7 @@ const privateStampKey = (key: string) => "ask-private:" + key;
 /** Crockford's base32: no I, L, O or U to misread; 32 divides 256, so each byte maps evenly. */
 const ID_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const ID_LENGTH = 5;
+const CLOSE_TEXT_MAX = 200;
 /** The action catalogue imports much of Kin, so it is read at the call: at load it is a cycle. */
 const catalogue = Effect.promise(() => import("../widgets/actionCatalogue.ts"));
 type EntryFor = Effect.Success<typeof catalogue>["entryFor"];
@@ -447,6 +448,7 @@ const make = Effect.gen(function* () {
         readonly clientActionId: string | null;
       };
       readonly replacedBy?: KinWidgetId;
+      /** Ends it with no agent told: a retired agent's, or the host's own close. */
       readonly retiring?: true;
     },
   ) {
@@ -933,6 +935,32 @@ const make = Effect.gen(function* () {
     return { askId: row.askId, revision: updated.revision };
   }, transaction);
 
+  /**
+   * The host ends one of its own open asks by id, in its own short line. No agent is told, not even
+   * one it asked for; an agent's own ask is never the host's to end.
+   */
+  const close = Effect.fn("KinAsks.close")(function* (input: {
+    readonly orgId: KinOrgId;
+    readonly askId: KinAskId;
+    readonly text: string;
+  }) {
+    const text = input.text.trim();
+    if (text === "" || text.length > CLOSE_TEXT_MAX)
+      return yield* invalid(`Say why in one line of up to ${CLOSE_TEXT_MAX} characters.`);
+    const [row] = yield* byId(input.orgId, input.askId);
+    if (row === undefined) return yield* notFound;
+    if (row.source === "agent") return yield* notAllowed;
+    yield* end(
+      row,
+      "withdrawn",
+      yield* Clock.currentTimeMillis,
+      { title: "Closed", text },
+      {
+        retiring: true,
+      },
+    );
+  }, transaction);
+
   const read = Effect.fn("KinAsks.read")(function* (
     askId: KinAskId,
     caller: ReadonlyArray<PersonIdentity>,
@@ -1242,6 +1270,7 @@ const make = Effect.gen(function* () {
   return {
     open,
     revise,
+    close,
     retry,
     findOwn,
     read,

@@ -1931,3 +1931,58 @@ it.effect(
       assert.strictEqual((yield* asks.read("ASK-1", [zoya])).askId, "ASK-1");
     }).pipe(Effect.provide(layer)),
 );
+
+it.effect(
+  "the host ends its own ask by id in its own words, waking no agent; an agent's ask it cannot end",
+  () =>
+    Effect.gen(function* () {
+      const { asks, open, direct, sql } = yield* seed();
+      const told = sql<{ key: string }>`SELECT dedupe_key AS key FROM kin_events
+        WHERE org_id = ${orgId} AND dedupe_key LIKE 'ask:%' ORDER BY rowid`;
+      const kin = yield* kinCard(asks, { clientId: "kin-close" });
+      // A host card an agent asked for: even its asker isn't woken by the host's close.
+      const forAgent = yield* asks.open({
+        source: "host",
+        orgId,
+        agentId,
+        askerChatId: direct.chatId,
+        to: zoya.personId,
+        about: [],
+        clientId: "host-close",
+        render: () => ({
+          question: "Does the Juniper truck still leave Monday?",
+          options: [{ label: "Yes" }, { label: "No" }],
+        }),
+      });
+      for (const { askId } of [kin, forAgent]) {
+        yield* asks.close({ orgId, askId, text: "Juniper rebooked by phone." });
+        const card = decode((yield* asks.read(askId, [zoya])).widget.state);
+        assert.deepStrictEqual(card.outcome, {
+          title: "Closed",
+          text: "Juniper rebooked by phone.",
+        });
+        assert.propertyVal(
+          yield* Effect.flip(asks.close({ orgId, askId, text: "Again." })),
+          "reason",
+          "widget_changed",
+        );
+      }
+      assert.deepStrictEqual(yield* told, []);
+      // An agent's ask is not the host's to end.
+      const agents = yield* open({ clientId: "agents-own" });
+      assert.propertyVal(
+        yield* Effect.flip(asks.close({ orgId, askId: agents.askId, text: "Closed." })),
+        "reason",
+        "not_allowed",
+      );
+      assert.isNull((yield* asks.read(agents.askId, [zoya])).widget.closedAt);
+      // Its line is short and the host's own.
+      const another = yield* kinCard(asks, { clientId: "kin-long", about: ["P-30"] });
+      for (const text of ["", "x".repeat(201)])
+        assert.propertyVal(
+          yield* Effect.flip(asks.close({ orgId, askId: another.askId, text })),
+          "reason",
+          "invalid_state",
+        );
+    }).pipe(Effect.provide(layer)),
+);
