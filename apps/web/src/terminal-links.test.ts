@@ -156,6 +156,9 @@ describe("extractTerminalLinks", () => {
     ["./src/index.ts:12.)", "./src/index.ts:12"],
     ["/(60)", "/(60)"],
     ["/tmp/:[60]", "/tmp/:[60]"],
+    ["https://example.com/docs。", "https://example.com/docs"],
+    ["/tmp/a.txt:12，然后", "/tmp/a.txt:12"],
+    ["https://example.com/文档。", "https://example.com/文档。"],
   ])("trims only unbalanced closing delimiters from %s", (raw, text) => {
     expect(extractTerminalLinks(`see ${raw}`)).toEqual([
       { kind: isTerminalUrl(text) ? "url" : "path", text, start: 4, end: 4 + text.length },
@@ -322,6 +325,20 @@ describe("extractTerminalLinks", () => {
       },
     ]);
   });
+
+  it.each([
+    ["**https://example.com/docs**", "https://example.com/docs", 2],
+    ["see **https://example.com/docs**.", "https://example.com/docs", 6],
+    ["https://example.com/search?q=*", "https://example.com/search?q=*", 0],
+    ["**https://example.com/files/***", "https://example.com/files/*", 2],
+  ])(
+    "ends a URL before the Markdown emphasis marks around it, and only those, in %s",
+    (line, text, start) => {
+      expect(extractTerminalLinks(line)).toEqual([
+        { kind: "url", text, start, end: start + text.length },
+      ]);
+    },
+  );
 
   it("keeps a trailing colon on URLs", () => {
     expect(extractTerminalLinks("GET https://example.test/items/foo:")).toEqual([

@@ -48,8 +48,9 @@ const sameWorkflowPaneTab = (left: WorkflowPaneTab, right: WorkflowPaneTab) =>
 
 /** The pane an address names, without what it cannot read or holds twice. */
 export function readWorkflowPane(rawPane: unknown, rawTab: unknown): WorkflowPaneState {
+  const entries: ReadonlyArray<unknown> = Array.isArray(rawPane) ? rawPane : [];
   const tabs: Array<WorkflowPaneTab> = [];
-  for (const raw of Array.isArray(rawPane) ? rawPane : []) {
+  for (const raw of entries) {
     const tab = readTab(raw);
     if (tab === null || tabs.some((open) => sameWorkflowPaneTab(open, tab))) continue;
     tabs.push(tab);
@@ -63,9 +64,11 @@ export function readWorkflowPane(rawPane: unknown, rawTab: unknown): WorkflowPan
       : typeof rawTab === "string" && rawTab.trim() !== ""
         ? Number(rawTab)
         : Number.NaN;
+  const selected = readTab(entries[tab]);
+  const at = selected === null ? -1 : tabs.findIndex((open) => sameWorkflowPaneTab(open, selected));
   return {
     pane: tabs,
-    tab: Number.isInteger(tab) && tab >= 0 && tab < tabs.length - 1 ? tab : undefined,
+    tab: at >= 0 && at < tabs.length - 1 ? at : undefined,
   };
 }
 
