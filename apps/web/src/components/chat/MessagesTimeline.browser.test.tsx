@@ -2763,6 +2763,61 @@ describe("MessagesTimeline thread find", () => {
   }
   const released = { source: "command", releasesFollow: true };
 
+  it("shows every gap at its history boundary when message times go backwards", async () => {
+    setup();
+    const entries = [
+      { id: "before-gap", ordinal: 1, date: "2026-09-27T12:00:00Z", text: "Earlier in history" },
+      { id: "after-gap", ordinal: 9, date: "2026-09-27T11:00:00Z", text: "Later in history" },
+    ].map(({ id, ordinal, date, text }) =>
+      v2Item("user_message", {
+        id,
+        messageId: MessageId.make(id),
+        ordinal,
+        text,
+        startedAt: DateTime.makeUnsafe(date),
+        updatedAt: DateTime.makeUnsafe(date),
+        createdBy: "user",
+        inputIntent: "turn_start",
+      }),
+    );
+    const onLoadGap = vi.fn(async () => {});
+    await using screen = await renderElement(
+      <MessagesTimeline
+        {...baseProps()}
+        timelineEntries={deriveTimelineEntriesFromVisibleTurnItems({
+          visibleTurnItems: entries,
+          optimisticMessages: [],
+        })}
+        historyControls={{
+          hasMoreHistory: false,
+          loading: false,
+          error: null,
+          onLoadEarlier: () => {},
+          gaps: [
+            { seamItemId: "hidden-row", ordinal: 8 },
+            { seamItemId: "after-gap", ordinal: 9 },
+          ],
+          onLoadGap,
+        }}
+      />,
+    );
+    const buttons = await vi.waitFor(() => {
+      const controls = screen.buttons("Load skipped turns");
+      expect(controls).toHaveLength(2);
+      return controls;
+    });
+    const before = screen.getByText("Earlier in history", { exact: true }).element();
+    const after = screen.getByText("Later in history", { exact: true }).element();
+    for (const button of buttons) {
+      expect(
+        before.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(button.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      await click(button);
+    }
+    expect(onLoadGap.mock.calls).toEqual([["hidden-row"], ["after-gap"]]);
+  });
+
   it("reveals the previous match in a table without scrolling a sibling table", async () => {
     setup();
     const columns = Array.from({ length: 12 }, (_, index) => `DiagnosticsColumn${index}`);
