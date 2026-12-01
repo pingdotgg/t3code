@@ -288,7 +288,7 @@ export function useComposerContextImport(input: {
         .getState()
         .appendPersistedAttachments(attachmentDraftTarget, [image], serialized);
     } else {
-      const accepted = addComposerFilesToDraft([
+      addComposerFilesToDraft([
         {
           type: "file",
           id: localId,
@@ -298,7 +298,12 @@ export function useComposerContextImport(input: {
           file,
         },
       ]);
-      if (!accepted.includes(localId))
+      // A file that restores a needs-reattach marker takes the marker's slot instead of appending.
+      if (
+        !getComposerDraft(attachmentDraftTarget)?.files.some(
+          (candidate) => candidate.id === localId,
+        )
+      )
         fail(m(msg("The draft rejected this attachment (duplicate or attachment limit reached).")));
     }
   };
