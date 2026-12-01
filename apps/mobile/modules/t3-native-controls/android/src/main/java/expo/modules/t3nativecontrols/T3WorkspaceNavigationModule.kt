@@ -143,6 +143,7 @@ class T3WorkspaceNavigationView(
   var expandedTabTitles by mutableStateOf(emptyMap<String, String>())
   var newThreadTitle by mutableStateOf("New thread")
   var selectedTab by mutableStateOf("threads")
+
   /** Titles for tabs this bar doesn't name itself, such as a company list shown as a section. */
   var titles by mutableStateOf(mapOf<String, String>())
   var rail by mutableStateOf(false)
@@ -447,17 +448,21 @@ class T3WorkspaceNavigationView(
 
   @Composable
   private fun tabIconPainter(tab: String) = painterResource(
-    if (tab.startsWith("list:")) R.drawable.t3_list else when (tab) {
-      "threads" -> R.drawable.t3_chats
-      "pullRequests" -> R.drawable.t3_pull_requests
-      "issues" -> R.drawable.t3_issues
-      "workflows" -> R.drawable.t3_workflows
-      "usage" -> R.drawable.t3_usage
-      "tasks" -> R.drawable.t3_tasks
-      "money" -> R.drawable.t3_money
-      "clients" -> R.drawable.t3_clients
-      "docs" -> R.drawable.t3_docs
-      else -> R.drawable.t3_settings
+    if (tab.startsWith("list:")) {
+      R.drawable.t3_list
+    } else {
+      when (tab) {
+        "threads" -> R.drawable.t3_chats
+        "pullRequests" -> R.drawable.t3_pull_requests
+        "issues" -> R.drawable.t3_issues
+        "workflows" -> R.drawable.t3_workflows
+        "usage" -> R.drawable.t3_usage
+        "tasks" -> R.drawable.t3_tasks
+        "money" -> R.drawable.t3_money
+        "clients" -> R.drawable.t3_clients
+        "docs" -> R.drawable.t3_docs
+        else -> R.drawable.t3_settings
+      }
     }
   )
 

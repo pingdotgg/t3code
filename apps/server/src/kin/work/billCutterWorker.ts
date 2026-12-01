@@ -1,9 +1,10 @@
 // @effect-diagnostics nodeBuiltinImport:off -- the isolated cutter runs outside the server runtime.
 import * as NodeBuffer from "node:buffer";
+import * as NodeModule from "node:module";
 import * as NodeV8 from "node:v8";
 
 import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts";
-import { createCanvas, loadImage, type Canvas, type Image } from "@napi-rs/canvas";
+import type { Canvas, Image } from "@napi-rs/canvas";
 import {
   BILL_PHOTO_MAX_PIXELS,
   IMAGE_ATTACHMENT_MAX_EDGE,
@@ -26,6 +27,10 @@ import {
   type BillPageOutcome,
 } from "./billCutterProtocol.ts";
 import { inflatedTooFar } from "./statements/pdfStreamLimits.ts";
+
+const { createCanvas, loadImage } = NodeModule.createRequire(import.meta.url)(
+  "@napi-rs/canvas",
+) as typeof import("@napi-rs/canvas");
 
 const PDF_PIXELS = 12_000_000;
 const PDF_SCALE = 300 / 72;
