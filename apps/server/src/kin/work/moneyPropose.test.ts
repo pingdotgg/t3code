@@ -2,10 +2,13 @@ import { assert, it } from "@effect/vitest";
 import { decodeKinAskBlocks, KinChoiceCardState, type KinWidget } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { DAY_MS } from "../durations.ts";
 import { KinEventQueue } from "../lead/KinEventQueue.ts";
 import { markOutside } from "../lead/OutsideContent.ts";
+import { closeSubject } from "../open/closeSubject.ts";
+import { openAskLines } from "../questions/KinAsks.ts";
 import {
   askTurn,
   layer,
@@ -808,6 +811,80 @@ it.effect("a stale bill ask ends as stale, not answered", () =>
         events: events.map((one) => one.key),
       },
       { refused: true, decidedBy: undefined, events: [`ask:${opened.askId}:stale`] },
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+// Voiding the invoice a payment ask would pay closes its card with the invoice: its ask ends too.
+it.effect("a card closed with its record ends its ask too, waking no agent", () =>
+  Effect.gen(function* () {
+    const { direct, chat, records, sql } = yield* seed();
+    const writer = {
+      actor: { _tag: "person", personId: rhea.personId },
+      askedBy: rhea.personId,
+      via: "owner",
+    } as const;
+    const owner = { _tag: "person", personId: rhea.personId } as const;
+    const { row: client } = yield* records.create(orgId, writer, {
+      list: "clients",
+      title: "Juniper Cold Chain",
+      owner,
+      originKey: "client",
+    });
+    yield* defineList(orgId, yield* proposalFor(orgId, { template: "invoices" }), started);
+    const { row: invoice } = yield* records.create(orgId, writer, {
+      list: "invoices",
+      title: "Shipment audit",
+      owner,
+      partyId: client.recordId,
+      amount: { minor: 400_00, currency: "INR" },
+      originKey: "invoice",
+    });
+    yield* sql`UPDATE kin_records SET state = 'waiting', date_at = ${started - 10 * DAY_MS},
+      fields_json = json_set(fields_json, '$.number', 'TID-1')
+      WHERE org_id = ${orgId} AND record_id = ${invoice.recordId}`;
+    const bankList = yield* ensureBankList(orgId, started);
+    const { row: credit } = yield* records.create(
+      orgId,
+      { actor: { _tag: "system" }, via: "owner" },
+      {
+        list: bankList.id,
+        title: "CR JUNIPER COLD CHAIN TID-1",
+        owner,
+        amount: { minor: 400_00, currency: "INR" },
+        dateAt: started - DAY_MS,
+        fields: { direction: "credit", reference: "INVENTED-00001", account: "Invented Bank 0001" },
+        originKey: "credit",
+      },
+    );
+    // The server's own close hooks (`layer.ts`); the testkit stubs `subject`.
+    yield* records.attachClosing({
+      subject: (subject) =>
+        closeSubject(subject, chat).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+      savedFacts: () => Effect.void,
+      mootAsks: ({ key, state }) =>
+        chat.mootAsks({ orgId, reason: { kind: "record", key, state } }).pipe(Effect.asVoid),
+    });
+    const lead = yield* askTurn("bank-check", direct.chatId);
+    const opened = yield* proposeMoney(lead, { kind: "record_payment", target: credit.key });
+    yield* records.update(orgId, writer, invoice.key, { state: "dropped" });
+    const { widget } = yield* chat.readAsk([rhea], opened.askId);
+    const [row] = yield* sql<{ ending: string | null }>`SELECT ending FROM kin_asks
+      WHERE org_id = ${orgId} AND ask_id = ${opened.askId}`;
+    const lines = yield* openAskLines({ orgId, agentId: lead.agentId, chatId: direct.chatId });
+    assert.deepStrictEqual(
+      {
+        cardClosed: widget.closedAt !== null,
+        askEnding: row?.ending ?? null,
+        agentStillSeesItWaiting: lines.some((line) => line.startsWith(opened.askId)),
+      },
+      { cardClosed: true, askEnding: "moot", agentStillSeesItWaiting: false },
+    );
+    // Ended with its record, as the host's own ending is: no agent is woken by it.
+    assert.deepStrictEqual(
+      yield* sql`SELECT dedupe_key FROM kin_events WHERE org_id = ${orgId}
+        AND dedupe_key LIKE ${`ask:${opened.askId}:%`}`,
+      [],
     );
   }).pipe(Effect.provide(layer)),
 );

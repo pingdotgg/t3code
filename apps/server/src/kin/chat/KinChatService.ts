@@ -4428,6 +4428,16 @@ const make = Effect.gen(function* () {
         Effect.mapError(() => invalidState),
       );
       if (card.answer !== null || existing.value.closedAt !== null) return;
+      // An ask's card closes with its ask, which ends quietly with it.
+      if (card.askId !== undefined)
+        return yield* asks
+          .endWithCard({
+            orgId: input.orgId,
+            askId: card.askId,
+            ...(input.outcome === undefined ? {} : { outcome: input.outcome }),
+            ...(input.by === undefined ? {} : { replacedBy: input.by }),
+          })
+          .pipe(Effect.mapError(askError));
       const at = yield* now;
       const widget = yield* repo.updateWidget({
         ...existing.value,
@@ -4459,7 +4469,13 @@ const make = Effect.gen(function* () {
       const card = yield* decodeChoiceCard(existing.value.state).pipe(
         Effect.mapError(() => invalidState),
       );
-      if (card.answer !== null || existing.value.closedAt === null || card.outcome === undefined)
+      // An ended ask stays ended: its card is not opened again.
+      if (
+        card.askId !== undefined ||
+        card.answer !== null ||
+        existing.value.closedAt === null ||
+        card.outcome === undefined
+      )
         return false;
       const { outcome: _outcome, ...asked } = card;
       yield* reopenChoice(existing.value, asked, input.awaiting);

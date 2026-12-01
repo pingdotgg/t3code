@@ -1010,6 +1010,30 @@ const make = Effect.gen(function* () {
     );
   }, transaction);
 
+  /**
+   * An ask's card closed from outside the ask (its record closed, or a newer card replaced it):
+   * the ask ends with it, quietly, as the host's own close does. No agent is told.
+   */
+  const endWithCard = Effect.fn("KinAsks.endWithCard")(function* (input: {
+    readonly orgId: KinOrgId;
+    readonly askId: KinAskId;
+    readonly outcome?: KinChoiceOutcome;
+    readonly replacedBy?: KinWidgetId;
+  }) {
+    const [row] = yield* byId(input.orgId, input.askId);
+    if (row === undefined || row.ending !== null) return;
+    yield* end(
+      row,
+      input.outcome === undefined ? "replaced" : "moot",
+      yield* Clock.currentTimeMillis,
+      input.outcome ?? { title: "Replaced", text: "Replaced by a newer question." },
+      {
+        retiring: true,
+        ...(input.replacedBy === undefined ? {} : { replacedBy: input.replacedBy }),
+      },
+    );
+  }, transaction);
+
   const read = Effect.fn("KinAsks.read")(function* (
     askId: KinAskId,
     caller: ReadonlyArray<PersonIdentity>,
@@ -1330,6 +1354,7 @@ const make = Effect.gen(function* () {
     open,
     revise,
     close,
+    endWithCard,
     retry,
     findOwn,
     read,
