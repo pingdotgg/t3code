@@ -37,6 +37,7 @@ import { KinMemoryChanges } from "../memory/MemoryChanges.ts";
 import * as KinPersistence from "../persistence/KinPersistence.ts";
 import * as KinShell from "../shell/KinShell.ts";
 import { keyHidden } from "./codingAgent.ts";
+import { KinDocMirror } from "../files/docMirror.ts";
 import { KinDocsToolkit } from "./mcp/docTools.ts";
 import { sectionsOf } from "./docBody.ts";
 import * as Docs from "./docs.ts";
@@ -213,6 +214,33 @@ const newDoc = Effect.fn("KinDocsTest.newDoc")(function* (
   );
 });
 const reasonOf = (error: object) => ("reason" in error ? error.reason : undefined);
+
+it.effect("tells Files of each new version and each move, so a doc's file follows it", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const told: Array<string> = [];
+    const mirror = {
+      written: (_: KinOrgId, recordId: string) => Effect.sync(() => void told.push(recordId)),
+    };
+    const created = yield* newDoc().pipe(Effect.provideService(KinDocMirror, mirror));
+    const edited = yield* Docs.rewrite(
+      orgId,
+      agentWriter(lead),
+      {},
+      { key: created.row.key },
+      { baseVersion: 1, body: `${plan}\nMore.`, summary: "More", originKey: "test:more" },
+    ).pipe(Effect.provideService(KinDocMirror, mirror));
+    yield* Docs.move(orgId, agentWriter(lead), { key: created.row.key }, { archived: true }).pipe(
+      Effect.provideService(KinDocMirror, mirror),
+    );
+    assert.strictEqual(edited.version.version, 2);
+    assert.deepStrictEqual(told, [
+      created.row.recordId,
+      created.row.recordId,
+      created.row.recordId,
+    ]);
+  }).pipe(Effect.provide(layer)),
+);
 const section = (body: string, id: string) => sectionsOf(body).find((part) => part.id === id)!;
 
 it.effect(
