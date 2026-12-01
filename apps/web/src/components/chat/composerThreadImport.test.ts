@@ -48,7 +48,7 @@ describe("importComposerThreadAttachment", () => {
             sizeBytes: file.size,
             file,
           },
-        ]).addedIds.length > 0,
+        ]).committedIds.length > 0,
       onLimitReached,
     };
 
