@@ -1359,6 +1359,48 @@ describe("MessagesTimeline messages", () => {
     });
   });
 
+  it("wraps long history errors inside the chat lane without horizontal timeline overflow", async () => {
+    setup();
+    const props = baseProps();
+    const longCursor =
+      "eyJ2IjoxLCJzZXEiOjEwMDAyMDEwLCJzdCI6IjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMSIsInNpIjoidHVybi1pdGVtOnByb3ZpZGVyOmV4YW1wbGU6bmF0aXZlLWl0ZW06cHJvdmlkZXItaW5zdGFuY2UlM0FleGFtcGxlJTNBMTIzNDU2NzgtMTIzNC0xMjM0LTEyMzQtMTIzNDU2Nzg5MDEyJTNBdHVybiUzQTg0JTNBam9iJTNBMTcyIiwicCI6Mn0";
+    const error = `Remote environment endpoint http://127.0.0.1:3783/api/orchestration/threads/00000000-0000-4000-8000-000000000001/history?cursor=${longCursor}&deferWork=1&compactIds=1 timed out after 6000ms.`;
+    await using screen = await renderElement(
+      <div
+        data-chat-canvas
+        style={{ display: "flex", flexDirection: "column", height: 420, width: 920 }}
+        className="[--chat-lane-inset-end:240px]"
+      >
+        <MessagesTimeline
+          {...props}
+          timelineEntries={[message("Latest turn")]}
+          historyControls={{
+            hasMoreHistory: true,
+            loading: false,
+            error,
+            onLoadEarlier: () => {},
+          }}
+        />
+      </div>,
+    );
+
+    const status = await vi.waitFor(() => {
+      const node = screen.container.querySelector<HTMLElement>(
+        '.chat-content-lane > p[role="status"]',
+      );
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    const lane = status.closest<HTMLElement>(".chat-content-lane")!;
+    const viewport = props.listRef.current!.getScrollableNode()!;
+
+    await vi.waitFor(() => {
+      expect(getComputedStyle(viewport).overflowX).toBe("hidden");
+      expect(viewport.scrollWidth).toBeLessThanOrEqual(viewport.clientWidth);
+      expect(status.scrollWidth).toBeLessThanOrEqual(lane.clientWidth);
+    });
+  });
+
   it("enables the minimap's next turn button on a thread restored above its bottom", async () => {
     setup();
     const base = baseProps();
@@ -1578,6 +1620,48 @@ describe("MessagesTimeline messages", () => {
     } finally {
       await session.send("Emulation.setEmulatedMedia", { features: [] });
     }
+  });
+
+  it("dismisses the minimap preview card on Escape while keeping focus on the jump button", async () => {
+    await using screen = await renderTimeline(
+      [0, 1, 2].flatMap((i) => [
+        message(`Question ${i}`, {}, `user-${i}`),
+        message(`Answer ${i}`, { role: "assistant" }, `assistant-${i}`),
+      ]),
+    );
+    const minimap = screen.getByTestId("timeline-minimap");
+    const jumpButton = minimap.getByRole("button", { name: /^Jump to message:/ });
+    await expect.element(jumpButton).toBeVisible();
+
+    const escapes: Array<{ target: "pane" | "window"; defaultPrevented: boolean }> = [];
+    const listeners = new AbortController();
+    using _cleanup = { [Symbol.dispose]: () => listeners.abort() };
+    const onEscape = (target: "pane" | "window") => (e: KeyboardEvent) => {
+      if (e.key === "Escape") escapes.push({ target, defaultPrevented: e.defaultPrevented });
+    };
+    const opts = { signal: listeners.signal };
+    minimap.element().parentElement!.addEventListener("keydown", onEscape("pane"), opts);
+    window.addEventListener("keydown", onEscape("window"), opts);
+
+    await act(() => {
+      (jumpButton.element() as HTMLElement).focus();
+    });
+    await expect.element(jumpButton).toHaveFocus();
+    const previewCard = jumpButton.getByText(/^Question \d$/);
+    await expect.element(previewCard).toBeVisible();
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(previewCard).not.toBeInTheDocument();
+    await expect.element(jumpButton).toHaveFocus();
+    await vi.waitFor(() => expect(escapes).toEqual([]));
+
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() =>
+      expect(escapes).toEqual([
+        { target: "pane", defaultPrevented: false },
+        { target: "window", defaultPrevented: false },
+      ]),
+    );
   });
 
   it("preserves XML-like tags and comparisons in user messages as text", async () => {
@@ -2343,6 +2427,27 @@ describe("MessagesTimeline agent messages", () => {
 });
 
 describe("MessagesTimeline attachments", () => {
+  it("shows an attached image whose file name starts with preview-annotation-", async () => {
+    const name = "preview-annotation-1.png";
+    const src =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    await using screen = await renderTimeline([
+      message("", {
+        attachments: [
+          {
+            type: "image",
+            id: "shot",
+            name,
+            mimeType: "image/png",
+            sizeBytes: 70,
+            previewUrl: src,
+          },
+        ],
+      }),
+    ]);
+    await expect.element(screen.getByRole("img", { name })).toBeVisible();
+  });
+
   it.each(["image", "file"] as const)(
     "copies only matching context records for a wordless %s attachment",
     async (kind) => {

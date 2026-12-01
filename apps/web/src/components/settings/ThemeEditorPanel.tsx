@@ -115,7 +115,12 @@ const THEME_EDITOR_ROLE_GROUPS: ReadonlyArray<{
         role: "border",
         roles: ["border", "toolbarBorder", "sidebarBorder"],
       },
-      { id: "input", label: msg("Input"), role: "input", roles: ["input"] },
+      {
+        id: "input",
+        label: msg("Input", { $context: "theme color for text fields" }),
+        role: "input",
+        roles: ["input"],
+      },
     ],
   },
   {
