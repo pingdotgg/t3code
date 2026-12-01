@@ -3,6 +3,9 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import { AssetCreateUrlResult, AttachmentCreateUploadUrlResult } from "./assets.ts";
+import { AuthSourceControlWriteScope } from "./auth.ts";
+import { clientRpcRequiredScopes } from "./clientRpcPermissions.ts";
+import { IssueSnapshotInput, IssueSnapshotResult } from "./issue.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import {
   PluginBoardMoveInput,
@@ -123,5 +126,34 @@ describe("WebSocket RPC contracts", () => {
 
     expect(Exit.isSuccess(decode({ ...request, path: null }))).toBe(true);
     expect(Exit.isFailure(decode({ ...request, path: "/repo/.git/hooks" }))).toBe(true);
+  });
+  describe("issues.snapshot", () => {
+    it("is registered as issues.snapshot with the snapshot wire schemas", () => {
+      expect(WS_METHODS.issuesSnapshot).toBe("issues.snapshot");
+      const rpc = WsRpcGroup.requests.get("issues.snapshot");
+      if (rpc === undefined) throw new Error("issues.snapshot is not registered");
+      expect(rpc.payloadSchema).toBe(IssueSnapshotInput);
+      expect(rpc.successSchema).toBe(IssueSnapshotResult);
+    });
+
+    it("fails with the same error schema as issues.create", () => {
+      const snapshot = WsRpcGroup.requests.get(WS_METHODS.issuesSnapshot);
+      const create = WsRpcGroup.requests.get(WS_METHODS.issuesCreate);
+      if (snapshot === undefined || create === undefined) throw new Error("not registered");
+      expect(snapshot.errorSchema).toBe(create.errorSchema);
+    });
+
+    it("requires the source control write scope, as issues.create does", () => {
+      expect(clientRpcRequiredScopes(WS_METHODS.issuesSnapshot, undefined)).toStrictEqual([
+        AuthSourceControlWriteScope,
+      ]);
+      expect(clientRpcRequiredScopes(WS_METHODS.issuesSnapshot, undefined)).toStrictEqual(
+        clientRpcRequiredScopes(WS_METHODS.issuesCreate, undefined),
+      );
+    });
+
+    it("leaves a read-only issue method unguarded, so the guard above is not a default", () => {
+      expect(clientRpcRequiredScopes(WS_METHODS.issuesDetail, undefined)).toStrictEqual([]);
+    });
   });
 });

@@ -9,7 +9,10 @@ import {
   issueTrackerScopeOptions,
   issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, XIcon } from "lucide-react";
 import { useState, type ElementType } from "react";
@@ -23,6 +26,7 @@ import type {
 import { useEnvironmentQuery } from "../../state/query";
 import { issueTrackerEnvironment } from "../../state/issueTrackers";
 import { useProjects, useServerConfigs } from "../../state/entities";
+import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { JiraIcon, LinearIcon } from "../Icons";
 import { cn } from "~/lib/utils";
@@ -87,9 +91,9 @@ export function IssueTrackerSettings({ environmentId }: { readonly environmentId
       </SettingsSection>
     );
   }
-  if (trackers.length === 0) return null;
   return (
     <SettingsSection id={searchableSetting("issue-trackers").id} title={title}>
+      <NotesFolderRow environmentId={environmentId} />
       {trackers.flatMap((tracker) => {
         const added = accounts.filter((account) => account.tracker === tracker.tracker);
         // Another account is added from the first one's row, which stays while any is connected.
@@ -108,6 +112,109 @@ export function IssueTrackerSettings({ environmentId }: { readonly environmentId
         ));
       })}
     </SettingsSection>
+  );
+}
+
+/** Keyed by the saved folder, so a saved change replaces the draft and a failed save keeps it. */
+function NotesFolderRow({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const saved = useServerConfigs().get(environmentId)?.settings.notesDirectory ?? null;
+  return <NotesFolderInput key={saved ?? ""} environmentId={environmentId} saved={saved} />;
+}
+
+function NotesFolderInput({
+  environmentId,
+  saved,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly saved: string | null;
+}) {
+  const gt = useGT();
+  const canEdit = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
+  const save = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "save notes folder",
+  });
+  const [draft, setDraft] = useState(saved ?? "");
+  const [saving, setSaving] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [clearFailed, setClearFailed] = useState(false);
+  const trimmed = draft.trim();
+  const unchanged = trimmed === (saved ?? "");
+
+  const persist = async (notesDirectory: string | null) => {
+    setSaving(true);
+    setFailure(null);
+    setClearFailed(false);
+    const result = await save({
+      environmentId,
+      input: { patch: { notesDirectory } },
+    });
+    setSaving(false);
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    const error = squashAtomCommandFailure(result);
+    setClearFailed(notesDirectory === null);
+    setFailure(
+      gt("Could not save the notes folder: {reason}", {
+        reason: error instanceof Error && error.message ? error.message : gt("The request failed."),
+      }),
+    );
+  };
+  const submit = () => {
+    if (saving || trimmed === "" || unchanged) return Promise.resolve();
+    return persist(trimmed);
+  };
+
+  return (
+    <SettingsRow
+      title={gt("Notes")}
+      description={
+        <>
+          <T>Where notes and their attachments are saved. Default: RuCode home/notes.</T>
+          {failure ? <span className="block text-destructive">{failure}</span> : null}
+        </>
+      }
+      control={
+        <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-56">
+          <Input
+            size="sm"
+            className="min-w-0 flex-1"
+            aria-label={gt("Notes folder")}
+            autoCapitalize="none"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={gt("RuCode home/notes")}
+            value={draft}
+            disabled={!canEdit || saving}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              setFailure(null);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) void submit();
+            }}
+          />
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={!canEdit || saving || trimmed === "" || unchanged}
+            onClick={() => void submit()}
+          >
+            {saving ? <T>Saving…</T> : failure && !clearFailed ? <T>Retry</T> : <T>Save</T>}
+          </Button>
+          {saved !== null ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={!canEdit || saving}
+              onClick={() => void persist(null)}
+            >
+              {clearFailed ? <T>Retry</T> : <T>Use default</T>}
+            </Button>
+          ) : null}
+        </div>
+      }
+    />
   );
 }
 

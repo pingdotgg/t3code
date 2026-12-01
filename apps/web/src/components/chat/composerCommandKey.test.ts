@@ -1,10 +1,17 @@
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+
 import { DraftId } from "../../composerDraftStore";
+import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 
-function setup(prompt: string, composerRichTextEnabled: boolean) {
+function setup(
+  prompt: string,
+  composerRichTextEnabled: boolean,
+  overrides: Partial<Parameters<typeof composerCommandKeyHandler>[0]> = {},
+) {
   const applyPromptReplacement = vi.fn(() => true);
   const submitComposer = vi.fn();
   const input: Parameters<typeof composerCommandKeyHandler>[0] = {
@@ -71,6 +78,7 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
     submitComposer,
     promptSuggestion: null,
     dismissPromptSuggestion: vi.fn(),
+    ...overrides,
   };
   return {
     onKey: composerCommandKeyHandler(input),
@@ -93,5 +101,55 @@ describe.each([false, true])("composer list keys (rich text: %s)", (richText) =>
     onKey(key, keyEvent(key, shift));
     expect(applyPromptReplacement).toHaveBeenCalledTimes(richText ? 1 : 0);
     expect(submitComposer).not.toHaveBeenCalled();
+  });
+});
+
+describe("composer menu keys on a note", () => {
+  const note: ComposerCommandItem = {
+    id: "note:environment-1:notes:notes:a",
+    type: "note",
+    note: {
+      environmentId: EnvironmentId.make("environment-1"),
+      projectId: ProjectId.make("project-1"),
+      tracker: "notes",
+      host: "notes",
+      scope: "notes",
+      key: "a",
+      title: "Fix login",
+    },
+    label: "Fix login",
+    description: "Open",
+  };
+  const other: ComposerCommandItem = { ...note, id: "note:environment-1:notes:notes:b" };
+
+  it.each(["Enter", "Tab"])("selects the highlighted note on %s instead of sending", (key) => {
+    const onSelectComposerItem = vi.fn();
+    const { onKey, submitComposer } = setup("@log", false, {
+      resolveActiveComposerTrigger: () => ({
+        trigger: { kind: "path", query: "log", rangeStart: 0, rangeEnd: 4 },
+      }),
+      composerMenuItemsRef: { current: [other, note] },
+      activeComposerMenuItemRef: { current: note },
+      onSelectComposerItem,
+    });
+
+    expect(onKey(key, keyEvent(key, false))).toBe(true);
+    expect(onSelectComposerItem).toHaveBeenCalledExactlyOnceWith(note);
+    expect(submitComposer).not.toHaveBeenCalled();
+  });
+
+  it("selects the first listed note when none is highlighted", () => {
+    const onSelectComposerItem = vi.fn();
+    const { onKey } = setup("@log", false, {
+      resolveActiveComposerTrigger: () => ({
+        trigger: { kind: "path", query: "log", rangeStart: 0, rangeEnd: 4 },
+      }),
+      composerMenuItemsRef: { current: [note, other] },
+      onSelectComposerItem,
+    });
+
+    onKey("Enter", keyEvent("Enter", false));
+
+    expect(onSelectComposerItem).toHaveBeenCalledExactlyOnceWith(note);
   });
 });

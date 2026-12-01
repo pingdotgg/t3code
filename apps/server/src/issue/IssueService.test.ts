@@ -1,7 +1,10 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
   IssueTrackerAccountId,
@@ -19,10 +22,19 @@ import {
 } from "@t3tools/source-control-core/server/IssueTracker";
 import { IssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
 
+import * as NotesDriver from "@t3tools/issue-tracker-notes/server/driver";
+
+import {
+  createAttachmentId,
+  createPendingAttachmentId,
+  resolveAttachmentPathById,
+} from "../attachmentStore.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { PersistenceSqlError } from "../persistence/Errors.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 
+import * as ServerConfig from "../config.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as IssueService from "./IssueService.ts";
@@ -159,6 +171,8 @@ function makeService(input: {
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
   readonly trackers: ReadonlyArray<IssueTrackerApi>;
   readonly bindings?: Record<string, IssueTrackerProjectBinding>;
+  /** Where the server keeps its state; a fresh temporary folder when absent. */
+  readonly baseDir?: string;
   readonly readBindings?: ReturnType<
     IssueTrackerBindings.IssueTrackerBindingsRepository["Service"]["list"]
   >;
@@ -168,6 +182,10 @@ function makeService(input: {
       IssueService.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
+            ServerConfig.layerTest(
+              process.cwd(),
+              input.baseDir ?? { prefix: "t3-issue-service-" },
+            ).pipe(Layer.provideMerge(NodeServices.layer)),
             Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
               list: () =>
                 input.readBindings ??
@@ -1030,3 +1048,371 @@ describe("IssueService with a standalone tracker", () => {
     }),
   );
 });
+
+const NOTES = IssueTrackerKind.make("notes");
+const notesScope = (projectId: string) => ({
+  projectId: projectId as ProjectId,
+  tracker: NOTES,
+  host: "notes",
+  scope: "notes",
+});
+const newNote = {
+  title: "Buy milk",
+  body: "Two litres",
+  labels: [] as ReadonlyArray<string>,
+  assignees: [] as ReadonlyArray<string>,
+};
+
+/** A notes folder on disk beside the server's state, and the real notes tracker over it. */
+const notesFixture = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const baseDir = yield* fs.realPath(
+    yield* fs.makeTempDirectoryScoped({ prefix: "t3-notes-service-" }),
+  );
+  const notesDir = path.join(baseDir, "notes");
+  const { attachmentsDir } = yield* ServerConfig.deriveServerPaths(baseDir, undefined);
+  const notes = yield* NotesDriver.make({ directory: Effect.succeed(notesDir) });
+  const service = yield* makeService({
+    baseDir,
+    projects: [project({ id: "p" })],
+    trackers: [notes],
+  });
+  const stageUpload = (input: {
+    readonly id: string;
+    readonly extension: string;
+    readonly contents: Uint8Array;
+  }) =>
+    fs
+      .makeDirectory(attachmentsDir, { recursive: true })
+      .pipe(
+        Effect.andThen(
+          fs.writeFile(path.join(attachmentsDir, `${input.id}${input.extension}`), input.contents),
+        ),
+        Effect.as(input.id),
+      );
+  return { fs, path, notesDir, attachmentsDir, notes, service, stageUpload };
+}).pipe(Effect.provide(NodeServices.layer));
+
+const textBytes = new TextEncoder().encode("hello");
+const pngBytes = new Uint8Array([137, 80, 78, 71]);
+
+describe("IssueService notes", () => {
+  it.effect("lists notes for a project with no tracker connection or credential", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { notes, service } = yield* notesFixture;
+        yield* notes.create!({
+          cwd: "/w/p",
+          host: "notes",
+          scope: "notes",
+          ...newNote,
+        });
+
+        const result = yield* service.list({ state: "open" });
+
+        expect(result.entries.map((entry) => [entry.title, entry.host, entry.scope])).toEqual([
+          ["Buy milk", "notes", "notes"],
+        ]);
+        expect(result.trackers).toEqual([
+          expect.objectContaining({ tracker: "notes", host: "notes", configured: true }),
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("reads the notes folder once however many projects there are", () =>
+    Effect.gen(function* () {
+      let reads = 0;
+      const service = yield* makeService({
+        projects: [project({ id: "one" }), project({ id: "two" })],
+        trackers: [
+          fakeTracker({
+            kind: NOTES,
+            listIssues: () =>
+              Effect.sync(() => {
+                reads += 1;
+                return { items: [issue("note-1")], nextCursor: null };
+              }),
+          }),
+        ],
+      });
+
+      const result = yield* service.list({ state: "open" });
+
+      expect(reads).toBe(1);
+      expect(result.entries.map((entry) => entry.key)).toEqual(["note-1"]);
+      expect(result.scopes).toEqual([
+        { projectId: "one", tracker: "notes", host: "notes", scope: "notes" },
+      ]);
+      expect(result.trackers).toEqual([
+        expect.objectContaining({ host: "notes", projectCount: 2 }),
+      ]);
+    }),
+  );
+
+  it.effect("files an unscoped issue in the project's own tracker, not in notes", () =>
+    Effect.gen(function* () {
+      const filedIn: string[] = [];
+      const record = (tracker: string) =>
+        fakeTracker({
+          kind: IssueTrackerKind.make(tracker),
+          create: (input) =>
+            Effect.sync(() => {
+              filedIn.push(`${tracker}:${input.scope}`);
+              return { key: "9", displayKey: "#9", url: "https://example.test/9" };
+            }),
+        });
+      const service = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" }), project({ id: "bare" })],
+        trackers: [record("github"), record("notes")],
+      });
+
+      const unscoped = yield* service.projectScope("web" as ProjectId);
+      yield* service.create({ ...unscoped, ...newNote });
+      const named = yield* service.projectScope("web" as ProjectId, { scope: "notes" });
+      yield* service.create({ ...named, ...newNote });
+
+      expect(unscoped).toMatchObject({ tracker: "github", scope: "acme/web" });
+      expect(named).toMatchObject({ tracker: "notes", host: "notes", scope: "notes" });
+      expect(filedIn).toEqual(["github:acme/web", "notes:notes"]);
+      // With nothing else to file in, notes is the project's tracker.
+      expect(yield* service.projectScope("bare" as ProjectId)).toMatchObject({ tracker: "notes" });
+    }),
+  );
+
+  it.effect("copies a create's pending uploads into the note", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { fs, path, notesDir, notes, service, stageUpload } = yield* notesFixture;
+        const fileId = yield* stageUpload({
+          id: createPendingAttachmentId(".txt"),
+          extension: ".txt",
+          contents: textBytes,
+        });
+        const imageId = yield* stageUpload({
+          id: createPendingAttachmentId(),
+          extension: ".png",
+          contents: pngBytes,
+        });
+
+        const created = yield* service.create({
+          ...notesScope("p"),
+          ...newNote,
+          attachmentIds: [fileId, imageId],
+        });
+
+        const folder = path.join(notesDir, "attachments", created.key);
+        const stored = yield* fs.readDirectory(folder);
+        expect(stored.sort()).toEqual([`${imageId}.png`, `${fileId}.txt`].sort());
+        expect(Array.from(yield* fs.readFile(path.join(folder, `${fileId}.txt`)))).toEqual(
+          Array.from(textBytes),
+        );
+        expect(Array.from(yield* fs.readFile(path.join(folder, `${imageId}.png`)))).toEqual(
+          Array.from(pngBytes),
+        );
+        expect(
+          (yield* notes.listAttachments!({
+            cwd: "/w/p",
+            host: "notes",
+            scope: "notes",
+            key: created.key,
+          }))
+            .map((file) => [file.name, file.mimeType, file.sizeBytes])
+            .sort(),
+        ).toEqual(
+          [
+            [`${fileId}.txt`, "text/plain", 5],
+            [`${imageId}.png`, "image/png", 4],
+          ].sort(),
+        );
+      }),
+    ),
+  );
+
+  it.effect(
+    "refuses a create that names an id that is not a pending upload, and writes no note",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { fs, notesDir, service, stageUpload } = yield* notesFixture;
+          const pending = yield* stageUpload({
+            id: createPendingAttachmentId(".txt"),
+            extension: ".txt",
+            contents: textBytes,
+          });
+          const claimed = yield* stageUpload({
+            id: createAttachmentId("thread-1", ".txt")!,
+            extension: ".txt",
+            contents: textBytes,
+          });
+          const missing = createPendingAttachmentId(".txt");
+
+          for (const bad of [claimed, missing, "../etc/passwd", "pending"]) {
+            const refused = yield* service
+              .create({ ...notesScope("p"), ...newNote, attachmentIds: [pending, bad] })
+              .pipe(Effect.result);
+            expect(refused).toMatchObject({
+              _tag: "Failure",
+              failure: { _tag: "IssueOperationError", operation: "create" },
+            });
+          }
+
+          // Nothing was written, not even the folder: the valid id beside a bad one is refused too.
+          expect(yield* fs.exists(notesDir)).toBe(false);
+          expect((yield* service.list({ state: "open" })).entries).toEqual([]);
+        }),
+      ),
+  );
+
+  it.effect("snapshots a note as it is now, with fresh pending ids for its files", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { fs, notes, service, attachmentsDir, stageUpload } = yield* notesFixture;
+        const fileId = yield* stageUpload({
+          id: createPendingAttachmentId(".txt"),
+          extension: ".txt",
+          contents: textBytes,
+        });
+        const imageId = yield* stageUpload({
+          id: createPendingAttachmentId(),
+          extension: ".png",
+          contents: pngBytes,
+        });
+        const created = yield* service.create({
+          ...notesScope("p"),
+          ...newNote,
+          repository: "acme/web",
+          attachmentIds: [fileId, imageId],
+        });
+        const ref = { ...notesScope("p"), key: created.key };
+        // Read through the detail cache first; the snapshot must still see the later edit.
+        yield* service.detail(ref);
+        yield* notes.update!({
+          cwd: "/w/p",
+          host: "notes",
+          scope: "notes",
+          key: created.key,
+          body: "Edited elsewhere",
+        });
+
+        const first = yield* service.snapshot(ref);
+        const second = yield* service.snapshot(ref);
+
+        expect(first).toMatchObject({
+          title: "Buy milk",
+          state: { category: "open", name: "Open" },
+          repository: "acme/web",
+          body: "Edited elsewhere",
+        });
+        expect(
+          first.attachments.map((file) => [file.kind, file.mimeType, file.sizeBytes]).sort(),
+        ).toEqual([
+          ["file", "text/plain", 5],
+          ["image", "image/png", 4],
+        ]);
+        const ids = [...first.attachments, ...second.attachments].map((file) => file.attachmentId);
+        expect(new Set(ids).size).toBe(4);
+        for (const id of ids) {
+          expect(id.startsWith("pending-")).toBe(true);
+          expect([fileId, imageId]).not.toContain(id);
+        }
+        for (const file of first.attachments) {
+          const stored = resolveAttachmentPathById({
+            attachmentsDir,
+            attachmentId: file.attachmentId,
+          });
+          expect(stored).not.toBeNull();
+          expect(Array.from(yield* fs.readFile(stored!))).toEqual(
+            Array.from(file.kind === "image" ? pngBytes : textBytes),
+          );
+        }
+      }),
+    ),
+  );
+
+  it.effect("snapshots a note with no files as just its text", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { service } = yield* notesFixture;
+        const created = yield* service.create({ ...notesScope("p"), ...newNote });
+
+        const result = yield* service.snapshot({ ...notesScope("p"), key: created.key });
+
+        expect(result).toMatchObject({ title: "Buy milk", body: "Two litres", repository: null });
+        expect(result.attachments).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect("refuses attachment ids and snapshots on a tracker without the capability", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "t3-notes-capability-" }),
+        );
+        const { attachmentsDir } = yield* ServerConfig.deriveServerPaths(baseDir, undefined);
+        const id = createPendingAttachmentId(".txt");
+        yield* fs.makeDirectory(attachmentsDir, { recursive: true });
+        yield* fs.writeFile(path.join(attachmentsDir, `${id}.txt`), textBytes);
+        let created = 0;
+        const service = yield* makeService({
+          baseDir,
+          projects: [project({ id: "web", repository: "acme/web" })],
+          trackers: [
+            fakeTracker({
+              create: () =>
+                Effect.sync(() => {
+                  created += 1;
+                  return { key: "1", displayKey: "#1", url: "https://example.test/1" };
+                }),
+            }),
+          ],
+        });
+        const github = { projectId: "web" as ProjectId, tracker: GITHUB, scope: "acme/web" };
+
+        const refusedCreate = yield* service
+          .create({ ...github, ...newNote, attachmentIds: [id] })
+          .pipe(Effect.result);
+        const refusedSnapshot = yield* service
+          .snapshot({ ...github, key: "1" })
+          .pipe(Effect.result);
+        yield* service.create({ ...github, ...newNote, attachmentIds: [] });
+
+        expect(refusedCreate).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "IssueOperationError", operation: "create" },
+        });
+        expect(refusedSnapshot).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "IssueOperationError", operation: "snapshot" },
+        });
+        // An empty list is not an attachment request, and the refused create never reached the tracker.
+        expect(created).toBe(1);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("uses the notesDirectory setting as it is now, on every call", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const folder = notesDirectoryOf(settings, path);
+
+      expect(yield* folder).toBe("/state/notes");
+      yield* settings.updateSettings({ notesDirectory: "/elsewhere/notes" });
+      expect(yield* folder).toBe("/elsewhere/notes");
+      yield* settings.updateSettings({ notesDirectory: "/other" });
+      expect(yield* folder).toBe("/other");
+      yield* settings.updateSettings({ notesDirectory: null });
+      expect(yield* folder).toBe("/state/notes");
+    }).pipe(Effect.provide(Layer.merge(ServerSettings.layerTest(), NodeServices.layer))),
+  );
+});
+
+const notesDirectoryOf = (
+  settings: ServerSettings.ServerSettingsService["Service"],
+  path: Path.Path,
+) => IssueTrackerRegistry.notesDirectory(settings, "/state", path);

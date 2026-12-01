@@ -110,6 +110,9 @@ export const IssueCandidatesInput = Schema.Struct({
 });
 export type IssueCandidatesInput = typeof IssueCandidatesInput.Type;
 
+/** The repository an issue is about, for a tracker whose issues belong to none: `owner/name`. */
+const IssueRepository = TrimmedNonEmptyString.check(Schema.isMaxLength(512));
+
 /** One row of a listing. Carries everything a list needs and nothing a detail needs. */
 export const IssueSummary = Schema.Struct({
   tracker: IssueTrackerKind,
@@ -128,6 +131,7 @@ export const IssueSummary = Schema.Struct({
   assignees: Schema.Array(IssueActor),
   labels: Schema.Array(IssueLabel),
   commentCount: NonNegativeInt,
+  repository: Schema.optional(IssueRepository),
 });
 export type IssueSummary = typeof IssueSummary.Type;
 
@@ -229,6 +233,8 @@ export const IssueCapabilities = Schema.Struct({
   search: Schema.Boolean,
   /** Some issues keep internal notes apart from customer replies; see `commentAudiences`. */
   internalComments: Schema.optional(Schema.Boolean),
+  /** Files can be attached on create and listed on the issue; see `IssueSnapshotResult`. */
+  attachments: Schema.optional(Schema.Boolean),
 });
 export type IssueCapabilities = typeof IssueCapabilities.Type;
 
@@ -369,6 +375,8 @@ export const IssueListResult = Schema.Struct({
 });
 export type IssueListResult = typeof IssueListResult.Type;
 
+export const ISSUE_CREATE_MAX_ATTACHMENTS = 20;
+
 const IssueTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(1024));
 // Not trimmed: a body is markdown, where leading spaces open a code block. The bound keeps
 // oversized payloads off the wire; the service rejects a comment that is only whitespace.
@@ -382,6 +390,13 @@ export const IssueCreateInput = Schema.Struct({
   body: IssueBody,
   labels: Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50)),
   assignees: Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25)),
+  repository: Schema.optional(IssueRepository),
+  /** Pending uploads from `attachments.createUploadUrl`; only a tracker with `attachments` takes them. */
+  attachmentIds: Schema.optional(
+    Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(128))).check(
+      Schema.isMaxLength(ISSUE_CREATE_MAX_ATTACHMENTS),
+    ),
+  ),
 });
 export type IssueCreateInput = typeof IssueCreateInput.Type;
 
@@ -411,8 +426,35 @@ export const IssueUpdateInput = Schema.Struct({
   body: Schema.optional(IssueBody),
   labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
   assignees: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25))),
+  /** Null clears it. */
+  repository: Schema.optional(Schema.NullOr(IssueRepository)),
 });
 export type IssueUpdateInput = typeof IssueUpdateInput.Type;
+
+/**
+ * An issue as one message's context should carry it, read when the message is sent: its text and
+ * a fresh pending attachment id for each file, so the message owns copies the issue cannot change.
+ */
+export const IssueSnapshotInput = IssueRef;
+export type IssueSnapshotInput = typeof IssueSnapshotInput.Type;
+
+export const IssueSnapshotAttachment = Schema.Struct({
+  attachmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
+  mimeType: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
+  sizeBytes: NonNegativeInt,
+  kind: Schema.Literals(["image", "file"]),
+});
+export type IssueSnapshotAttachment = typeof IssueSnapshotAttachment.Type;
+
+export const IssueSnapshotResult = Schema.Struct({
+  title: TrimmedNonEmptyString,
+  state: IssueState,
+  repository: Schema.NullOr(IssueRepository),
+  body: Schema.String,
+  attachments: Schema.Array(IssueSnapshotAttachment),
+});
+export type IssueSnapshotResult = typeof IssueSnapshotResult.Type;
 
 /** Moves the issue to one of the states the tracker declared in `capabilities.states`. */
 export const IssueSetStateInput = Schema.Struct({

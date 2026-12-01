@@ -11,6 +11,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import type {
   EnvironmentId,
+  IssueListEntry,
+  IssueListInput,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -33,9 +35,11 @@ import {
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
 } from "@t3tools/client-runtime/providerSkills";
+import { NOTES_TRACKER } from "../issue/noteCapture.logic";
 import { searchProviderSkills } from "../../providerSkillSearch";
-import { useVisibleThreadShells } from "~/state/entities";
+import { useServerConfigs, useVisibleThreadShells } from "~/state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
+import { useIssueList, type IssueListTarget } from "~/state/issues";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
 import {
   pullRequestEnvironment,
@@ -61,6 +65,49 @@ const COMPOSER_PULL_REQUEST_LIST_LIMIT = 99;
 const COMPOSER_PULL_REQUEST_RESULT_LIMIT = 12;
 const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>> =
   [];
+const COMPOSER_NOTE_RESULT_LIMIT = 5;
+// The server's per-scope row cap; notes live in one scope, so this reads the whole folder.
+const COMPOSER_NOTE_LIST_LIMIT = 200;
+const EMPTY_NOTE_LIST_TARGETS: ReadonlyArray<IssueListTarget> = [];
+
+/** Notes whose title holds every word typed, open and in-progress first, newest edit first. */
+export function matchComposerNoteItems(input: {
+  readonly entries: ReadonlyArray<IssueListEntry>;
+  readonly environmentId: EnvironmentId;
+  readonly query: string;
+}): ComposerCommandItem[] {
+  const words = input.query.trim().toLowerCase().split(/\s+/u).filter(Boolean);
+  if (words.length === 0) return [];
+  return input.entries
+    .filter((entry) => {
+      const title = entry.title.toLowerCase();
+      return entry.tracker === NOTES_TRACKER && words.every((word) => title.includes(word));
+    })
+    .toSorted(
+      (left, right) =>
+        Number(right.state.category === "open") - Number(left.state.category === "open") ||
+        Date.parse(right.updatedAt) - Date.parse(left.updatedAt),
+    )
+    .slice(0, COMPOSER_NOTE_RESULT_LIMIT)
+    .map((entry) => ({
+      id: `note:${input.environmentId}:${entry.host}:${entry.scope}:${entry.key}`,
+      type: "note" as const,
+      note: {
+        environmentId: input.environmentId,
+        projectId: entry.projectId,
+        tracker: "notes" as const,
+        host: entry.host,
+        scope: entry.scope,
+        key: entry.key,
+        title: entry.title,
+      },
+      label: entry.title,
+      description:
+        entry.repository === undefined
+          ? entry.state.name
+          : `${entry.state.name} · ${entry.repository}`,
+    }));
+}
 
 /** Builds the @, /, $ and # suggestion lists, running the searches each trigger needs. */
 export function useComposerMenuItems({
@@ -141,6 +188,25 @@ export function useComposerMenuItems({
     ...identity,
     machine: environmentMachines.get(identity.environmentId) ?? ("server" as const),
   }));
+  const serverConfigs = useServerConfigs();
+  const noteQuery = isPathTrigger ? pathTriggerQuery.trim() : "";
+  const noteListTargets =
+    serverConfigs.get(environmentId)?.environment.capabilities.issues === true &&
+    pullRequestProjectId !== null &&
+    noteQuery.length > 0
+      ? [
+          {
+            environmentId,
+            input: {
+              state: "all",
+              projectId: pullRequestProjectId,
+              host: NOTES_TRACKER,
+              limit: COMPOSER_NOTE_LIST_LIMIT,
+            } satisfies IssueListInput,
+          },
+        ]
+      : EMPTY_NOTE_LIST_TARGETS;
+  const noteList = useIssueList(noteListTargets);
   const workspaceEntries = useComposerPathSearch(
     {
       environmentId,
@@ -235,6 +301,11 @@ export function useComposerMenuItems({
               messages,
             )
           : []),
+        ...matchComposerNoteItems({
+          entries: noteList.answers.flatMap(([, result]) => result.entries),
+          environmentId,
+          query: noteQuery,
+        }),
         ...matchComposerModelItems({
           instanceEntries: modelMentions.instanceEntries,
           modelOptionsByInstance: modelMentions.modelOptionsByInstance,
@@ -417,6 +488,7 @@ export function useComposerMenuItems({
   })();
   const isLoading =
     (composerTriggerKind === "path" && workspaceEntries.isPending) ||
+    (noteListTargets.length > 0 && noteList.isPending && noteList.answers.length === 0) ||
     ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&
       workspaceSkillsScanning) ||
     (composerTriggerKind === "pull-request" &&
