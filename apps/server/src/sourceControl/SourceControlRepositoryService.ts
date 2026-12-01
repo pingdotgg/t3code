@@ -34,6 +34,7 @@ import {
 } from "../project/gitCloneProgress.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
+import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { cloneUrlForProtocol, cloneUrlProtocol } from "@t3tools/shared/cloneUrl";
@@ -185,6 +186,19 @@ function httpsFallbackUrl(
 const isSshRejection = (error: SourceControlRepositoryError) =>
   isGitCommandError(error.cause) &&
   (error.cause.reason === "authentication_failed" || error.cause.reason === "host_key_unverified");
+
+function cloneFailureDetail(
+  cloneUrl: string,
+  stderrDetail: string | undefined,
+  cause: GitCommandError,
+): string {
+  const base = stderrDetail ?? "The repository could not be cloned.";
+  if (cause.reason !== "authentication_failed" || !/^https:\/\//i.test(cloneUrl)) return base;
+  const recognized = sourceControlDefinitions.recognizeRemote(cloneUrl);
+  const host = recognized ? URL.parse(recognized.baseUrl)?.hostname : undefined;
+  const hint = host && sourceControlDefinitions.find(recognized!.kind)?.httpsCloneAuthHint?.(host);
+  return hint ? `${base.endsWith(".") ? base : `${base}.`} ${hint}` : base;
+}
 
 function selectRemoteUrl(
   urls: SourceControlRepositoryCloneUrls,
@@ -408,10 +422,11 @@ export const make = Effect.gen(function* () {
             new SourceControlRepositoryError({
               operation: "cloneRepository",
               provider,
-              detail:
-                stderrTail.length > 0
-                  ? stderrTail.join(" ")
-                  : "The repository could not be cloned.",
+              detail: cloneFailureDetail(
+                normalizedCloneUrl,
+                stderrTail.join(" ") || undefined,
+                cause,
+              ),
               cause,
             }),
         ),

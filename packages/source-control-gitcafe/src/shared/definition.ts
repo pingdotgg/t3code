@@ -112,6 +112,8 @@ export const definition = defineSourceControl({
     GITCAFE_HOSTS.has(hostname)
       ? { kind: KIND, name: "GitCafe", baseUrl: `https://${hostname}` }
       : null,
+  httpsCloneAuthHint: (host) =>
+    `Configure Git's HTTPS credential helper for ${host} with "cafe auth http setup --host https://${host}/api --git-host ${host}", then retry.`,
   isChangeRequestInRepository: (identity, link) =>
     isChangeRequestInProjectRepository(projectChangeRequestHost(identity, KIND), identity, link),
   canReadChangeRequestOnHost: (identity, link) =>

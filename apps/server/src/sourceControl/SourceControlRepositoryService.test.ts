@@ -577,6 +577,118 @@ it.effect("reports both failures when the HTTPS retry fails too", () =>
 );
 
 it.effect.each([
+  ["git.cafe", "https://git.cafe/owner/repo.git"],
+  ["staging.git.cafe", "https://staging.git.cafe/owner/repo.git"],
+  ["git.cafe", "HTTPS://user:s3cret@GIT.CAFE/owner/repo.git"],
+] as const)(
+  "explains how to configure GitCafe HTTPS auth when cloning %s (%s) fails authentication",
+  ([host, remoteUrl]) =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        cloneInTemporaryDirectory(
+          {
+            execute: (input) =>
+              Effect.gen(function* () {
+                yield* (
+                  input.progress?.onStderrLine?.(
+                    `fatal: could not read Username for 'https://user:s3cret@${host}': terminal prompts disabled`,
+                  ) ?? Effect.void
+                );
+                return yield* new GitCommandError({
+                  operation: input.operation,
+                  command: "git",
+                  cwd: input.cwd,
+                  reason: "authentication_failed",
+                  detail: "Git command exited with a non-zero status.",
+                });
+              }),
+          },
+          { remoteUrl },
+        ),
+      );
+
+      assert.strictEqual(
+        error.detail,
+        `fatal: could not read Username for 'https://${host}': terminal prompts disabled. Configure Git's HTTPS credential helper for ${host} with "cafe auth http setup --host https://${host}/api --git-host ${host}", then retry.`,
+      );
+      assert.notInclude(error.detail, "s3cret");
+    }),
+);
+
+it.effect.each([
+  ["git.cafe", "git@git.cafe:owner/repo.git", "https://git.cafe/owner/repo.git"],
+  [
+    "staging.git.cafe",
+    "git@staging.git.cafe:owner/repo.git",
+    "https://staging.git.cafe/owner/repo.git",
+  ],
+] as const)(
+  "includes the GitCafe HTTPS auth hint when SSH fallback over HTTPS fails for %s",
+  ([host, sshUrl, httpsUrl]) =>
+    Effect.gen(function* () {
+      const urls: Array<string> = [];
+      const error = yield* Effect.flip(
+        cloneInTemporaryDirectory(rejectingSsh(urls, true), {
+          remoteUrl: sshUrl,
+        }),
+      );
+
+      assert.deepStrictEqual(urls, [sshUrl, httpsUrl]);
+      assert.include(
+        error.detail,
+        `cafe auth http setup --host https://${host}/api --git-host ${host}`,
+      );
+    }),
+);
+
+it.effect.each([
+  [
+    "explicit SSH auth failure on GitCafe",
+    "git@git.cafe:owner/repo.git",
+    "ssh",
+    "authentication_failed",
+  ],
+  [
+    "non-auth failure on GitCafe HTTPS",
+    "https://git.cafe/owner/repo.git",
+    undefined,
+    "remote_unreachable",
+  ],
+  [
+    "spoofed lookalike host",
+    "https://git.cafe.evil.test/owner/repo.git",
+    undefined,
+    "authentication_failed",
+  ],
+] as const)("omits the GitCafe HTTPS auth hint for %s", ([, remoteUrl, protocol, reason]) =>
+  Effect.gen(function* () {
+    const error = yield* Effect.flip(
+      cloneInTemporaryDirectory(
+        {
+          execute: (input) =>
+            Effect.gen(function* () {
+              yield* (
+                input.progress?.onStderrLine?.("fatal: authentication or remote error") ??
+                Effect.void
+              );
+              return yield* new GitCommandError({
+                operation: input.operation,
+                command: "git",
+                cwd: input.cwd,
+                reason,
+                detail: "Git command exited with a non-zero status.",
+              });
+            }),
+        },
+        { remoteUrl, ...(protocol === undefined ? {} : { protocol }) },
+      ),
+    );
+
+    assert.notInclude(error.detail, "cafe auth http setup");
+  }),
+);
+
+it.effect.each([
   "git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo",
   "ssh://user:pa@rt@ssh.dev.azure.com/v3/Fabrikam/Project1/fab_repo",
   "ssh://us%40er:pa%40ss@ssh.dev.azure.com/v3/Fabrikam/Project1/fab_repo",
