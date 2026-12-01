@@ -967,8 +967,9 @@ const make = Effect.gen(function* () {
   }, transaction);
 
   /**
-   * The host ends one of its own open asks by id, in its own short line. No agent is told, not even
-   * one it asked for; an agent's own ask is never the host's to end.
+   * The host ends one of its own open asks by id, in its own short line: Kin's own card, which no
+   * agent asked, so no agent is told. An ask an agent asked, by its tool or through the host for it
+   * (it is in that agent's lines and wakes it), is that agent's, never the host's to end.
    */
   const close = Effect.fn("KinAsks.close")(function* (input: {
     readonly orgId: KinOrgId;
@@ -980,7 +981,7 @@ const make = Effect.gen(function* () {
       return yield* invalid(`Say why in one line of up to ${CLOSE_TEXT_MAX} characters.`);
     const [row] = yield* byId(input.orgId, input.askId);
     if (row === undefined) return yield* notFound;
-    if (row.source === "agent") return yield* notAllowed;
+    if (row.source !== "kin" && row.source !== "kin-told") return yield* notAllowed;
     yield* end(
       row,
       "withdrawn",

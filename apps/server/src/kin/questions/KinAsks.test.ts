@@ -1940,7 +1940,20 @@ it.effect(
       const told = sql<{ key: string }>`SELECT dedupe_key AS key FROM kin_events
         WHERE org_id = ${orgId} AND dedupe_key LIKE 'ask:%' ORDER BY rowid`;
       const kin = yield* kinCard(asks, { clientId: "kin-close" });
-      // A host card an agent asked for: even its asker isn't woken by the host's close.
+      const telling = yield* asks.open({
+        source: "host",
+        orgId,
+        agentId,
+        to: zoya.personId,
+        about: ["P-31"],
+        clientId: "kin-told-close",
+        tellOnAnswer: agentId,
+        render: () => ({
+          question: "Is P-31 still on track?",
+          options: [{ label: "Yes" }, { label: "No" }],
+        }),
+      });
+      // A host card an agent asked for is that agent's ask: its lines list it, so the host can't end it.
       const forAgent = yield* asks.open({
         source: "host",
         orgId,
@@ -1954,7 +1967,18 @@ it.effect(
           options: [{ label: "Yes" }, { label: "No" }],
         }),
       });
-      for (const { askId } of [kin, forAgent]) {
+      assert.isTrue(
+        (yield* openAskLines({ orgId, agentId, chatId: direct.chatId })).some((line) =>
+          line.startsWith(`${forAgent.askId}:`),
+        ),
+      );
+      assert.propertyVal(
+        yield* Effect.flip(asks.close({ orgId, askId: forAgent.askId, text: "Settled." })),
+        "reason",
+        "not_allowed",
+      );
+      assert.isNull((yield* asks.read(forAgent.askId, [zoya])).widget.closedAt);
+      for (const { askId } of [kin, telling]) {
         yield* asks.close({ orgId, askId, text: "Juniper rebooked by phone." });
         const card = decode((yield* asks.read(askId, [zoya])).widget.state);
         assert.deepStrictEqual(card.outcome, {
