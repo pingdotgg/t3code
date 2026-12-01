@@ -226,4 +226,18 @@ it("drops a waiting send when the answer changes, an attachment is added or a re
     draftImagesStore.setState({ ids: ["first", "second", "third"] });
   });
   expect(submit).not.toHaveBeenCalled();
+  draftImagesStore.setState({ ids: [] });
+
+  await act(() => addPreparingComposerImages(target, [preparingImage("a"), preparingImage("b")]));
+  expect(queueSubmit?.(submit)).toBe(true);
+  await act(() => {
+    removePreparingComposerImages(target, new Set(["a"]));
+    draftImagesStore.setState({ ids: ["a"] });
+  });
+  await act(() => draftImagesStore.setState({ ids: [] }));
+  await act(() => {
+    removePreparingComposerImages(target, new Set(["b"]));
+    draftImagesStore.setState({ ids: ["b"] });
+  });
+  expect(submit).not.toHaveBeenCalled();
 });

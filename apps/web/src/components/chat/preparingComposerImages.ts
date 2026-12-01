@@ -286,7 +286,7 @@ export function useSubmitAfterPreparingImages(
     readonly targetKey: string;
     readonly cancelGeneration: number;
     readonly revision: string;
-    readonly readyAttachmentIds: ReadonlySet<string>;
+    readonly readyAttachmentIds: Set<string>;
     readonly attachmentIds: ReadonlySet<string>;
     readonly submit: () => void;
   } | null>(null);
@@ -305,6 +305,8 @@ export function useSubmitAfterPreparingImages(
       pendingRef.current = null;
       return;
     }
+    // An image that joins the draft while the send waits counts as ready, so removing it drops it.
+    for (const id of attachmentIds) pending.readyAttachmentIds.add(id);
     if (preparing.length > 0 || blocked) return;
     pendingRef.current = null;
     // After the composer's later effects have synced its draft refs to this render.
