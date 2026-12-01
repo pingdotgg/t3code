@@ -637,6 +637,49 @@ it.effect("keeps an unsafe workflow approval scope visible as unknown", () =>
   ),
 );
 
+it.effect("does not report an unavailable workflow approval lookup as awaiting action", () =>
+  Effect.gen(function* () {
+    const provider = yield* make;
+    const detail = yield* provider.getChangeRequest({
+      cwd: "/w",
+      repository: "acme/web",
+      host: "github.com",
+      number: 7,
+    });
+
+    const placeholder = detail.checks.find((check) => check.placeholder === true);
+    expect(placeholder).toBeDefined();
+    expect(placeholder?.status).not.toBe("action-required");
+  }).pipe(
+    Effect.provide(
+      Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+        revalidateChecks: (_input, read) => read,
+        getPullRequestDetail: () => Effect.succeed(openDetail),
+        listUnfinishedWorkflowRuns: () => Effect.succeed([]),
+        listWorkflowRunsRequiringApproval: () =>
+          Effect.fail(
+            new GitHubPullRequestApi.GitHubWorkflowApprovalRefusedError({
+              cwd: "/w",
+              number: 7,
+              reason: "head-not-unique",
+              observedCount: 2,
+              limit: 1_000,
+            }),
+          ),
+        getViewerAccess: () =>
+          Effect.succeed({
+            canWrite: true,
+            canTriage: true,
+            canUpdate: true,
+            didAuthor: false,
+            mergeCapabilities: { merge: true, squash: true, rebase: true },
+            autoMergeAllowed: true,
+          }),
+      }),
+    ),
+  ),
+);
+
 describe("getViewerPermissions", () => {
   const access = {
     canWrite: true,
