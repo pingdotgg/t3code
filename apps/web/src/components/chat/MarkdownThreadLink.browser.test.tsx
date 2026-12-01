@@ -12,7 +12,7 @@ import {
   serializeTableElementToCsv,
   serializeTableElementToHtml,
   serializeTableElementToMarkdown,
-} from "../../markdown-clipboard";
+} from "@t3tools/shared/markdownClipboard";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { MarkdownThreadLink } from "./MarkdownThreadLink";
 

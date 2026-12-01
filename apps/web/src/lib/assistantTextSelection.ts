@@ -1,6 +1,6 @@
 import { type AssistantCitation } from "@t3tools/contracts";
 
-import { mathWrapperOf } from "../markdown-clipboard";
+import { mathWrapperOf } from "@t3tools/shared/markdownClipboard";
 
 export {
   createAssistantTextSelector,

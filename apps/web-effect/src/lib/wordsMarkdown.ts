@@ -7,6 +7,10 @@ import {
   type SourceControlIcon,
 } from "@t3tools/client-runtime/source-control-clients";
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
+import {
+  chatMarkdownClipboardPayload,
+  serializeCodeBlockToMarkdown,
+} from "@t3tools/shared/markdownClipboard";
 import type { DiffsHighlighter, SupportedLanguages } from "@pierre/diffs";
 import { init as initWords, renderToHtml as wordsRenderToHtml } from "@pierre/words/core";
 import DOMPurify from "dompurify";
@@ -329,7 +333,7 @@ function codeBlockFrame(highlightedPre: HTMLPreElement, input: CodeFrameInput): 
   frame.dataset.wrap = "true";
 
   const header = document.createElement("div");
-  header.className = "t3-chat-codeblock-header";
+  header.className = "t3-chat-codeblock-header select-none";
   header.setAttribute("data-thread-find-ignore", "");
   const language = document.createElement("span");
   language.className = "t3-chat-codeblock-language";
@@ -418,6 +422,7 @@ function mermaidView(
   const diagram = document.createElement("div");
   diagram.className = "t3-chat-mermaid flex w-full justify-center overflow-x-auto p-3";
   diagram.dataset.markdownMermaid = "";
+  diagram.dataset.markdownCopy = serializeCodeBlockToMarkdown(input.code, "mermaid");
   diagram.setAttribute("role", "img");
   diagram.setAttribute("aria-label", resolve(msg("Mermaid diagram")));
   const error = document.createElement("p");
@@ -1124,6 +1129,19 @@ function listenForImagePreview(node: HTMLElement, locale: () => string | undefin
   node.addEventListener("keydown", open);
 }
 
+/** apps/web ChatMarkdown's copy: a selection copies as the Markdown it renders, beside its HTML. */
+function listenForMarkdownCopy(node: HTMLElement) {
+  node.addEventListener("copy", (event) => {
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || !event.clipboardData) return;
+    const payload = chatMarkdownClipboardPayload(selection);
+    if (!payload) return;
+    event.preventDefault();
+    event.clipboardData.setData("text/plain", payload.text);
+    event.clipboardData.setData("text/html", payload.html);
+  });
+}
+
 /**
  * Markdown drawn into its element. A table's copy button copies its Markdown; `ChatMarkdown`
  * offers apps/web's Markdown/CSV/HTML menu, file chip actions and host images instead.
@@ -1136,6 +1154,7 @@ export const MountWordsMarkdown = Mount.make(
     let locale = initial.locale;
     if (typeof window !== "undefined" && "addEventListener" in node) {
       listenForImagePreview(node, () => locale);
+      listenForMarkdownCopy(node);
     }
     let latest = initial;
     return Stream.runForEach(withCodeRedraws(node, changes), (next) => {
@@ -1201,6 +1220,7 @@ const DrawChatMarkdown = Mount.makeStream(
       };
       if (typeof window !== "undefined" && "addEventListener" in node) {
         listenForImagePreview(node, () => locale);
+        listenForMarkdownCopy(node);
         // A keyboard-opened menu has no pointer, so it opens below the chip, as apps/web's.
         const pointOf = (event: MouseEvent) => {
           if (event.clientX !== 0 || event.clientY !== 0) {

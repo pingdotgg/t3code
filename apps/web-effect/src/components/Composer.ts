@@ -10,6 +10,7 @@ import {
   pastedTextDisposition,
 } from "@t3tools/client-runtime/text-paste";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { restorePastedMarkdownLinks } from "@t3tools/shared/markdownClipboard";
 import { getSpeechModelDownloadOutcome } from "@t3tools/client-runtime/voice-input";
 import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
@@ -898,13 +899,26 @@ const TrackPrompt = Mount.makeStream(
               Queue.offerUnsafe(queue, ComposerMessage.ChoseFiles({ files }));
               return;
             }
-            const text = event.clipboardData?.getData("text/plain") ?? "";
             const asText = Date.now() <= pasteAsTextUntil;
             pasteAsTextUntil = 0;
-            if (!asText && pastedTextDisposition({ text, canAttach: true }) === "attachment") {
+            if (asText || !event.clipboardData) return;
+            const plain = event.clipboardData
+              .getData("text/plain")
+              .replace(/^\uFEFF/, "")
+              .replace(/\r\n?/g, "\n");
+            const text = restorePastedMarkdownLinks(
+              plain,
+              event.clipboardData.getData("text/html"),
+            );
+            if (pastedTextDisposition({ text, canAttach: true }) === "attachment") {
               event.preventDefault();
               Queue.offerUnsafe(queue, ComposerMessage.PastedLongText({ text }));
+              return;
             }
+            if (text === plain) return;
+            // Inserted as typing would be, so native undo and the composer's input handling keep it.
+            event.preventDefault();
+            document.execCommand("insertText", false, text);
           };
           // Paste as text keeps a long paste inline. Electron's menu action can precede the
           // paste and browsers deliver the shortcut's keydown first, so either arms it briefly.
