@@ -167,6 +167,8 @@ describe("embeddedScripts", () => {
     [`osascript -l JavaScript -l AppleScript -e 'beep'`, "applescript", "beep"],
     [`env FOO=1 sudo -u bob python3 -c 'print(1)'`, "python", "print(1)"],
     [`env -- FOO=1 python3 -c 'print(1)'`, "python", "print(1)"],
+    [`env -iu UNUSED python3 -c 'print(42)'`, "python", "print(42)"],
+    [`env -iuUNUSED python3 -c 'print(42)'`, "python", "print(42)"],
     [`timeout 30 python3 -c 'print(1)'`, "python", "print(1)"],
     [`gtimeout 30 python3 -c 'print(1)'`, "python", "print(1)"],
     [`timeout -k 5 30s node -e 'console.log(1)'`, "javascript", "console.log(1)"],

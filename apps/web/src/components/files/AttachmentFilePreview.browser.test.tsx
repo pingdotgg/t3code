@@ -1388,6 +1388,33 @@ describe("large text preview recovery", () => {
     await screen.rerender(view(2));
     await vi.waitFor(() => expect(load).toHaveBeenCalledWith(0));
   });
+
+  it("scrolls one screen per Space and Shift+Space press on a scaled track", async () => {
+    await using screen = await render(
+      <div style={{ display: "flex", height: 580, width: 600 }}>
+        <VirtualTablePreview
+          name="big.txt"
+          count={1_000_000}
+          columns={1}
+          source
+          getRows={(page) => Array.from({ length: 32 }, (_, i) => [`line-${page * 32 + i + 1}`])}
+        />
+      </div>,
+    );
+    const viewport = () => screen.container.querySelector<HTMLElement>('[tabindex="0"]')!;
+    const firstVisibleRow = () =>
+      [...screen.container.querySelectorAll<HTMLElement>("[data-preview-row]")].find(
+        (row) => row.getBoundingClientRect().bottom > viewport().getBoundingClientRect().top + 1,
+      );
+    await vi.waitFor(() => expect(firstVisibleRow()?.dataset.previewRow).toBe("0"));
+    viewport().focus();
+    await userEvent.keyboard(" ");
+    await vi.waitFor(() => expect(firstVisibleRow()?.dataset.previewRow).toBe("20"));
+    await userEvent.keyboard(" ");
+    await vi.waitFor(() => expect(firstVisibleRow()?.dataset.previewRow).toBe("40"));
+    await userEvent.keyboard("{Shift>} {/Shift}");
+    await vi.waitFor(() => expect(firstVisibleRow()?.dataset.previewRow).toBe("20"));
+  });
 });
 describe("standalone Mermaid previews", () => {
   it.each([
@@ -3092,4 +3119,18 @@ it("selects only rendered Markdown attachment content on Cmd/Ctrl+A", async () =
   expect(selection).toContain("Rendered attachment body.");
   expect(selection).not.toContain("Surrounding chat thread.");
   expect(selection).not.toContain("notes.md");
+});
+
+it("offers to save audio the browser cannot decode instead of a player that always fails", async () => {
+  const aiff = new Blob([new Uint8Array(12)], { type: "audio/aiff" });
+  await using screen = await render(
+    <AttachmentFilePreview
+      name="speech.aiff"
+      mimeType="audio/aiff"
+      sizeBytes={aiff.size}
+      file={aiff}
+    />,
+  );
+  await expect.element(screen.getByText("No preview for this file")).toBeVisible();
+  expect(screen.container.querySelector("audio")).toBeNull();
 });

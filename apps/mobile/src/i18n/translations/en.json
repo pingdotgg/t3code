@@ -1951,8 +1951,8 @@
   "c2f0e285ba21bf0f": "Close floating preview",
   "2f38f2e60ed18790": "{count, plural, =1 {View browser} other {View {count} browser tabs}}",
   "50abaf3c0482c1fb": "Watch and control browser tabs open in this thread",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
+  "be8cbe3b104ce8c6": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -1970,7 +1970,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "4d1f68ef069c7a0b": "New tab",
@@ -2180,8 +2180,8 @@
   "2301668017451371": "Connecting to device...",
   "763b01de7b957db6": "{count, plural, =1 {View device} other {View {count} devices}}",
   "1fce83f5af71f632": "Watch and control devices open in this thread",
-  "459a156e0efc23f2": {
-    "t": "Plural",
+  "bf40ed08f61a3624": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -2199,7 +2199,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "9ecbf9cadd5bbf7f": "Startup crashes",
@@ -2528,6 +2528,7 @@
   "0cfebee8b40cdf6e": "Archived thread",
   "ab8222ce9132da09": "Description",
   "051acc34eaf9d1df": "Activity",
+  "a315f1af55e1949b": "Comments could not be loaded.",
   "9d82ebf35bfb4043": "Nothing has happened here yet.",
   "6a717189b43e9f0e": "Open",
   "f8700aef3eb2cf71": "Closed",
@@ -4836,7 +4837,17 @@
   "62180f6d3648fd2f": "No messages waiting in this queue.",
   "d506b798402041ab": "Send now",
   "9a62f694ba5c35c5": "Opening thread…",
-  "bb24a2960c689a20": "This thread is not available in the current mobile snapshot.",
+  "8b07116d3502d01d": "Environment not added",
+  "01b15b01b63e66c4": "Add it to open this thread.",
+  "8a9fd44539c96376": "{environment} is switched off",
+  "cc4f72bc59354e2e": "Thread not found",
+  "ef9ea9003dc0a8db": "Turn it on to open this thread.",
+  "7016fc23e61e3575": "It may be deleted or not on {environment}.",
+  "1acc1aa4f6d58bd2": "Turn on",
+  "64f95b70a04aef95": "Connecting to {environment}",
+  "d1c609a7014144ce": "Can't reach {environment}",
+  "e23ad820b25becae": "The thread opens once it connects.",
+  "c8d660336f72b272": "Retrying…",
   "41ca8f475c481866": "Subagent of {title}",
   "f3e00e6c416eab38": "From {origin}",
   "bdfb9e7660ab25d3": "Could not resume thread",
@@ -5270,7 +5281,7 @@
   "ea4beda46b22b8b0": "Processed tokens",
   "212d974007cacf3f": "* if billed at full API rate",
   "45340a7dc1f89d51": "{count, plural, one {Across {sessions} session} other {Across {sessions} sessions}}",
-  "2a57181a9d128463": "{share} of cost · {tokens} tokens",
+  "1f72a25fddc7ab59": "{share} of cost · {tokens} {n, plural, one {token} other {tokens}}",
   "d8a6a99fbdda0d3e": "{share} of tokens · {cost}",
   "19a3f4f2ba09e787": "Totals",
   "fcc03ac164ca00af": "{tokens} per active hour",
@@ -5299,7 +5310,7 @@
   "acdde9c11660b3e7": "{cost} premium",
   "52eb4ae22e3de46b": "By model",
   "0f806caee7d50d39": "{share} of tokens · no known rates",
-  "fa8c94215417c702": "no known rates · {tokens} tokens",
+  "dcd7939cdfa2b1d1": "no known rates · {tokens} {n, plural, one {token} other {tokens}}",
   "77798cfa0f392e89": "Unpriced",
   "ab4208cfa3aa2c7c": [
     "Counted once across environments sharing a transcript directory:",
