@@ -43,13 +43,20 @@ const NativeSymbolIcon = registerView("SymbolIconView", () => new SymbolIconView
 type SymbolImage = ReturnType<typeof ImageFactory.loadFromSymbol>;
 
 const symbols = new Map<string, SymbolImage>();
-const layoutBySize = new Map<number, { readonly width: number; readonly height: number }>();
+const layoutByKey = new Map<
+  string,
+  { readonly width: number; readonly height: number; readonly marginLeft?: number }
+>();
 
-function iconLayout(size: number) {
-  let layout = layoutBySize.get(size);
+function iconLayout(size: number, marginLeft?: number) {
+  const key = marginLeft === undefined || marginLeft === 0 ? `${size}` : `${size}:${marginLeft}`;
+  let layout = layoutByKey.get(key);
   if (layout === undefined) {
-    layout = { width: size, height: size };
-    layoutBySize.set(size, layout);
+    layout =
+      marginLeft === undefined || marginLeft === 0
+        ? { width: size, height: size }
+        : { width: size, height: size, marginLeft };
+    layoutByKey.set(key, layout);
   }
   return layout;
 }
@@ -95,10 +102,11 @@ function IconView(props: {
   /** An SF Symbol name, an app glyph name, a `fileIconName` or a `sourcecontrol.` mark. */
   readonly name: string;
   readonly size?: number;
+  readonly marginLeft?: number;
   readonly color: ColorValue;
 }) {
   const size = props.size ?? 18;
-  const layout = iconLayout(size);
+  const layout = iconLayout(size, props.marginLeft);
   if (props.name.startsWith(FILE_ICON_PREFIX)) {
     const file = fileIcons[props.name.slice(FILE_ICON_PREFIX.length)] ?? fileIcons.default!;
     return <Image image={file} resizeMode="contain" layout={layout} />;

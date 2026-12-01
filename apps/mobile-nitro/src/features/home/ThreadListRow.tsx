@@ -92,12 +92,14 @@ const STATUS_CLUSTER_LAYOUT = {
   gap: 6,
   minHeight: TITLE_LINE_HEIGHT,
 };
-const ROW_CENTER_GAP4_LAYOUT = {
+const ROW_CENTER_LAYOUT = { flexDirection: "row" as const, alignItems: "center" as const };
+const PROVIDER_CLUSTER_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
-  gap: 4,
+  marginLeft: 8,
 };
-const ROW_CENTER_LAYOUT = { flexDirection: "row" as const, alignItems: "center" as const };
+const MARGIN_LEFT_4_LAYOUT = { marginLeft: 4 } as const;
+const COLLAPSED_LAYOUT = { width: 0, height: 0 } as const;
 const ENV_ROW_LAYOUT = {
   flex: 1,
   flexDirection: "row" as const,
@@ -109,21 +111,22 @@ const PR_PRESSABLE_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
   gap: 4,
-  margin: -10,
+  marginTop: -10,
+  marginBottom: -10,
+  marginRight: -10,
+  marginLeft: -2,
   padding: 10,
 };
 const SUB_ROW_INSET_LAYOUT = {
   marginTop: 4,
   flexDirection: "row" as const,
   alignItems: "center" as const,
-  gap: 8,
   paddingLeft: TITLE_INSET,
 };
 const SUB_ROW_FLUSH_LAYOUT = {
   marginTop: 4,
   flexDirection: "row" as const,
   alignItems: "center" as const,
-  gap: 8,
   paddingLeft: 0,
 };
 const SEARCH_INSET_LAYOUT = { marginTop: 4, paddingLeft: TITLE_INSET } as const;
@@ -629,25 +632,50 @@ function ThreadListRowView(props: ThreadRowData) {
                 <Icon name="tray.and.arrow.up" size={12} color={theme.muted} />
               ) : null}
               {item.item.pinned ? <Icon name="pin" size={11} color={theme.muted} /> : null}
-              {showsWoke ? (
-                <Pressable
-                  onPress={() => Actions.acknowledgeWoke(thread, item.item.wokeAt ?? "")}
-                  layout={ROW_CENTER_GAP4_LAYOUT}
-                >
-                  <Icon name="bell.badge" size={13} color={theme.warningForeground} />
-                  <Text fontSize={13} fontWeight="bold" color={theme.warningForeground}>
-                    {m(msg("Woke", { $context: "thread came back from snooze" }))}
+              <Pressable
+                isUserInteractionEnabled={showsWoke}
+                onPress={() => {
+                  if (showsWoke) Actions.acknowledgeWoke(thread, item.item.wokeAt ?? "");
+                }}
+                layout={ROW_CENTER_LAYOUT}
+              >
+                <Icon
+                  name={
+                    showsWoke ? "bell.badge" : statusEntry === undefined ? "" : statusEntry.icon
+                  }
+                  size={showsWoke || statusEntry !== undefined ? 13 : 0}
+                  color={
+                    showsWoke
+                      ? theme.warningForeground
+                      : statusEntry === undefined
+                        ? theme.tertiary
+                        : statusEntry.color(theme)
+                  }
+                />
+                {showsWoke || statusEntry === undefined || statusEntry.label !== null ? (
+                  <Text
+                    fontSize={13}
+                    fontWeight={showsWoke || statusEntry !== undefined ? "bold" : "regular"}
+                    color={
+                      showsWoke
+                        ? theme.warningForeground
+                        : statusEntry === undefined
+                          ? theme.tertiary
+                          : statusEntry.color(theme)
+                    }
+                    layout={
+                      showsWoke || statusEntry !== undefined ? MARGIN_LEFT_4_LAYOUT : undefined
+                    }
+                  >
+                    {showsWoke
+                      ? m(msg("Woke", { $context: "thread came back from snooze" }))
+                      : statusEntry === undefined
+                        ? item.timeLabel
+                        : m(statusEntry.label!)}
                   </Text>
-                </Pressable>
-              ) : statusEntry !== undefined ? (
-                <View layout={ROW_CENTER_GAP4_LAYOUT}>
-                  <Icon name={statusEntry.icon} size={13} color={statusEntry.color(theme)} />
-                  {statusEntry.label === null ? null : (
-                    <Text fontSize={13} fontWeight="bold" color={statusEntry.color(theme)}>
-                      {m(statusEntry.label)}
-                    </Text>
-                  )}
-                  {status === "working" || status === "waiting" ? (
+                ) : null}
+                {!showsWoke && (status === "working" || status === "waiting") ? (
+                  <View layout={MARGIN_LEFT_4_LAYOUT}>
                     <Duration
                       environmentId={thread.environmentId}
                       startedAt={
@@ -655,15 +683,11 @@ function ThreadListRowView(props: ThreadRowData) {
                           ? resolveThreadWorkingStartedAt(thread)
                           : (thread.latestRun?.completedAt ?? null)
                       }
-                      color={statusEntry.color(theme)}
+                      color={statusEntry!.color(theme)}
                     />
-                  ) : null}
-                </View>
-              ) : (
-                <Text fontSize={13} color={theme.tertiary}>
-                  {item.timeLabel}
-                </Text>
-              )}
+                  </View>
+                ) : null}
+              </Pressable>
             </View>
           </View>
           {context.searchMatch === undefined ? null : (
@@ -706,40 +730,46 @@ function ThreadListRowView(props: ThreadRowData) {
             ) : (
               <View layout={FLEX_ONE_LAYOUT} />
             )}
-            {pr === null ? null : (
-              <Pressable
-                onPress={() =>
-                  pr.opensList
-                    ? navigation.push("ThreadPullRequests", {
-                        environmentId: thread.environmentId,
-                        threadId: thread.id,
-                      })
-                    : navigation.push("PullRequest", {
-                        environmentId: thread.environmentId,
-                        projectId: thread.projectId,
-                        host: pr.host,
-                        repository: pr.repository,
-                        number: pr.number,
-                        title: pr.title,
-                      })
+            <Pressable
+              isUserInteractionEnabled={pr !== null}
+              onPress={() => {
+                if (pr === null) return;
+                if (pr.opensList) {
+                  navigation.push("ThreadPullRequests", {
+                    environmentId: thread.environmentId,
+                    threadId: thread.id,
+                  });
+                } else {
+                  navigation.push("PullRequest", {
+                    environmentId: thread.environmentId,
+                    projectId: thread.projectId,
+                    host: pr.host,
+                    repository: pr.repository,
+                    number: pr.number,
+                    title: pr.title,
+                  });
                 }
-                layout={PR_PRESSABLE_LAYOUT}
-              >
-                <Icon name={pr.icon} size={12} color={prColor(theme, pr)} />
-                <Text fontSize={13} color={prColor(theme, pr)}>
-                  {pr.label}
-                </Text>
-              </Pressable>
-            )}
+              }}
+              layout={pr === null ? COLLAPSED_LAYOUT : PR_PRESSABLE_LAYOUT}
+            >
+              <Icon
+                name={pr === null ? "" : pr.icon}
+                size={pr === null ? 0 : 12}
+                color={pr === null ? theme.muted : prColor(theme, pr)}
+              />
+              <Text fontSize={13} color={pr === null ? theme.muted : prColor(theme, pr)}>
+                {pr === null ? "" : pr.label}
+              </Text>
+            </Pressable>
             {providerInstance === null ? null : (
-              <View layout={ROW_CENTER_LAYOUT}>
+              <View layout={PROVIDER_CLUSTER_LAYOUT}>
                 {resolveThreadListV2ProviderDrivers(thread, context.providers)
                   .slice(0, -1)
                   .map((driver, index) => (
                     <View
-                      // Provider history can repeat a driver; these icons hold no state.
+                      // Provider history can repeat a driver; recycle slots in place by position.
                       // oxlint-disable-next-line react/no-array-index-key
-                      key={`${driver}:${index}`}
+                      key={index}
                       layout={HISTORY_ICON_LAYOUT}
                     >
                       <ProviderIcon driver={driver} size={12} opacity={0.3} />

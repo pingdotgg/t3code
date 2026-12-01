@@ -196,7 +196,14 @@ export function useNowAfter(deadlineMs: number | null): number {
   const passed = useDeadlinePassed(deadlineMs);
   const readNow = () => ({ deadlineMs, passed, nowMs: Date.now() });
   const [snapshot, setSnapshot] = useState(readNow);
-  if (snapshot.deadlineMs !== deadlineMs || snapshot.passed !== passed) setSnapshot(readNow);
+  // Recycled cells switch between already-passed deadlines; only re-read when a deadline activates or passes.
+  if (
+    snapshot.passed !== passed ||
+    (deadlineMs !== null &&
+      (passed ? snapshot.nowMs < deadlineMs : snapshot.deadlineMs !== deadlineMs))
+  ) {
+    setSnapshot(readNow);
+  }
   return snapshot.nowMs;
 }
 

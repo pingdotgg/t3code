@@ -1,3 +1,417 @@
+diff --git a/Sources/ReactNitroRenderer/Components/HybridLabel.swift b/Sources/ReactNitroRenderer/Components/HybridLabel.swift
+index 017556ae92a..9b7163ed75d 100644
+--- a/Sources/ReactNitroRenderer/Components/HybridLabel.swift
++++ b/Sources/ReactNitroRenderer/Components/HybridLabel.swift
+@@ -2,6 +2,116 @@ internal import NitroModules
+ internal import UIKit
+ internal import NitroLayout
+ 
++private struct LabelStyleKey: Hashable {
++  var fontSize: Double = 17
++  var fontWeight: CGFloat = UIFont.Weight.regular.rawValue
++  var font: String? = nil
++  var lineHeight: Double? = nil
++  var lines: Int = 0
++  var ellipsizeTail: Bool = true
++}
++
++private struct GlobalMeasureKey: Hashable {
++  let text: String
++  let style: LabelStyleKey
++  let width: Float
++  let height: Float
++}
++
++private final class LabelMeasureCache {
++  nonisolated(unsafe) private static var sharedCache: [GlobalMeasureKey: CGSize] = [:]
++
++  var content: String = ""
++  var styleKey = LabelStyleKey()
++  var singleLineFontAttrs: [NSAttributedString.Key: Any]? = nil
++  var hasNewline: Bool = false
++
++  private var has0 = false
++  private var key0 = CGSize.zero
++  private var val0 = CGSize.zero
++  private var has1 = false
++  private var key1 = CGSize.zero
++  private var val1 = CGSize.zero
++
++  @inline(__always)
++  func measure(
++    label: LabelView,
++    width: Float,
++    widthMode: NLConstraintMode,
++    height: Float,
++    heightMode: NLConstraintMode
++  ) -> CGSize {
++    let availableWidth = widthMode == NLMeasureUndefined
++      ? CGFloat.greatestFiniteMagnitude
++      : CGFloat(width)
++    let availableHeight = heightMode == NLMeasureUndefined
++      ? CGFloat.greatestFiniteMagnitude
++      : CGFloat(height)
++    let availableSize = CGSize(width: availableWidth, height: availableHeight)
++
++    if has0 && key0 == availableSize { return val0 }
++    if has1 && key1 == availableSize { return val1 }
++
++    if content.isEmpty && styleKey.lineHeight == nil {
++      setLocal(availableSize, .zero)
++      return .zero
++    }
++
++    let wKey: Float = widthMode == NLMeasureUndefined ? -1 : width
++    let hKey: Float = heightMode == NLMeasureUndefined ? -1 : height
++    let globalKey = GlobalMeasureKey(text: content, style: styleKey, width: wKey, height: hKey)
++    if let cached = Self.sharedCache[globalKey] {
++      setLocal(availableSize, cached)
++      return cached
++    }
++
++    let measured: CGSize
++    if let attrs = singleLineFontAttrs, !content.isEmpty, !hasNewline {
++      let raw = (content as NSString).size(withAttributes: attrs)
++      let scale = max(label.traitCollection.displayScale, 1)
++      let snappedW = ceil(raw.width * scale) / scale
++      if styleKey.lines == 1 || snappedW <= availableWidth {
++        let snappedH = ceil(raw.height * scale) / scale
++        measured = CGSize(
++          width: min(snappedW, availableWidth),
++          height: min(snappedH, availableHeight)
++        )
++      } else {
++        measured = label.sizeThatFits(availableSize)
++      }
++    } else {
++      measured = label.sizeThatFits(availableSize)
++    }
++
++    if Self.sharedCache.count >= 2048 {
++      Self.sharedCache.removeAll(keepingCapacity: true)
++    }
++    Self.sharedCache[globalKey] = measured
++    setLocal(availableSize, measured)
++    return measured
++  }
++
++  @inline(__always)
++  private func setLocal(_ key: CGSize, _ val: CGSize) {
++    if has0 && key0 == key {
++      val0 = val
++      return
++    }
++    key1 = key0
++    val1 = val0
++    has1 = has0
++    key0 = key
++    val0 = val
++    has0 = true
++  }
++
++  @inline(__always)
++  func invalidate() {
++    has0 = false
++    has1 = false
++  }
++}
++
+ final class HybridLabel: HybridLabelSpec {
+   typealias AllowedChildrenType = Never
+ 
+@@ -9,20 +119,21 @@ final class HybridLabel: HybridLabelSpec {
+   let layoutNode: LayoutNode
+   var parentReference: (any HybridViewSpec)?
+   var gestureRecognizers: [any HybridGestureRecognizerSpec] = []
++  private let measureCache = LabelMeasureCache()
+ 
+   override init() throws {
+     let label = LabelView()
++    let cache = measureCache
+     view = label
+     
+     layoutNode = LayoutNode(measure: { width, widthMode, height, heightMode in
+-      let availableWidth = widthMode == NLMeasureUndefined
+-        ? CGFloat.greatestFiniteMagnitude
+-        : CGFloat(width)
+-      let availableHeight = heightMode == NLMeasureUndefined
+-        ? CGFloat.greatestFiniteMagnitude
+-        : CGFloat(height)
+-      let availableSize = CGSize(width: availableWidth, height: availableHeight)
+-      let measuredSize = label.sizeThatFits(availableSize)
++      let measuredSize = cache.measure(
++        label: label,
++        width: width,
++        widthMode: widthMode,
++        height: height,
++        heightMode: heightMode
++      )
+       var measuredWidth = Float(measuredSize.width)
+       var measuredHeight = Float(measuredSize.height)
+ 
+@@ -46,82 +157,170 @@ final class HybridLabel: HybridLabelSpec {
+   func setFrame(frame: Frame) throws {
+     // setFrame gets called when we are done calculating the layout
+     // For the text content we have to consider any insets, which we are applying here
+-    view.contentInsets = layoutNode.contentInsets
+-    view.bounds.size = CGSize(width: frame.width, height: frame.height)
+-    view.center = CGPoint(x: frame.x + frame.width / 2,
+-                          y: frame.y + frame.height / 2)
++    let insets = layoutNode.contentInsets
++    if view.contentInsets != insets {
++      view.contentInsets = insets
++    }
++    let size = CGSize(width: frame.width, height: frame.height)
++    if view.bounds.size != size {
++      view.bounds.size = size
++    }
++    let center = CGPoint(x: frame.x + frame.width / 2, y: frame.y + frame.height / 2)
++    if view.center != center {
++      view.center = center
++    }
+   }
+ 
++  private var _text: String?
+   private var needsTextUpdate = true
++  private var needsStyleUpdate = true
++  private var appliedAttributed = false
++  private var cachedAttributes: [NSAttributedString.Key: Any]?
+ 
+   var text: String? {
+-    get { view.text }
++    get { _text }
+     set {
+-      guard view.text != newValue else { return }
+-      view.text = newValue
++      guard _text != newValue else { return }
++      _text = newValue
++      needsTextUpdate = true
++    }
++  }
++  var color: Double = 0x000000ff {
++    didSet {
++      guard color != oldValue else { return }
++      needsStyleUpdate = true
++      needsTextUpdate = true
++    }
++  }
++  var fontSize: Double = 17 {
++    didSet {
++      guard fontSize != oldValue else { return }
++      needsStyleUpdate = true
++      needsTextUpdate = true
++    }
++  }
++  var fontWeight: FontWeight = .regular {
++    didSet {
++      guard fontWeight != oldValue else { return }
++      needsStyleUpdate = true
++      needsTextUpdate = true
++    }
++  }
++  var font: String? {
++    didSet {
++      guard font != oldValue else { return }
++      needsStyleUpdate = true
++      needsTextUpdate = true
++    }
++  }
++  var lineHeight: Double? {
++    didSet {
++      guard lineHeight != oldValue else { return }
++      needsStyleUpdate = true
+       needsTextUpdate = true
+-      NLMarkDirty(layoutNode.ref)
+     }
+   }
+-  var color: Double = 0x000000ff { didSet { needsTextUpdate = true } }
+-  var fontSize: Double = 17 { didSet { needsTextUpdate = true } }
+-  var fontWeight: FontWeight = .regular { didSet { needsTextUpdate = true } }
+-  var font: String? { didSet { needsTextUpdate = true } }
+-  var lineHeight: Double? { didSet { needsTextUpdate = true } }
+   var textAlign: TextAlignment? {
+     get { view.paragraphAlignment }
+     set {
++      guard view.paragraphAlignment != newValue else { return }
+       view.paragraphAlignment = newValue
++      needsStyleUpdate = true
+       needsTextUpdate = true
+     }
+   }
+-  var numberOfLines: Double = 0 { didSet { needsTextUpdate = true } }
+-  var ellipsizeMode: EllipsizeMode = .tail { didSet { needsTextUpdate = true } }
+-
+-  func afterUpdate() throws {
+-    guard needsTextUpdate else { return }
+-    guard fontSize.isFinite && fontSize > 0 else {
+-      throw RuntimeError("fontSize must be a positive, finite number.")
+-    }
+-    guard let lines = Int(exactly: numberOfLines), lines >= 0 else {
+-      throw RuntimeError("numberOfLines must be a nonnegative integer.")
++  var numberOfLines: Double = 0 {
++    didSet {
++      guard numberOfLines != oldValue else { return }
++      needsStyleUpdate = true
++      needsTextUpdate = true
+     }
+-    guard let rgba = UInt32(exactly: color) else {
+-      throw RuntimeError("Text color must be an integer in 0xRRGGBBAA format.")
++  }
++  var ellipsizeMode: EllipsizeMode = .tail {
++    didSet {
++      guard ellipsizeMode != oldValue else { return }
++      needsStyleUpdate = true
++      needsTextUpdate = true
+     }
+-    if let lineHeight {
+-      guard lineHeight.isFinite && lineHeight > 0 else {
+-        throw RuntimeError("lineHeight must be a positive, finite number.")
++  }
++
++  func afterUpdate() throws {
++    guard needsTextUpdate || needsStyleUpdate else { return }
++    if needsStyleUpdate {
++      guard fontSize.isFinite && fontSize > 0 else {
++        throw RuntimeError("fontSize must be a positive, finite number.")
++      }
++      guard let lines = Int(exactly: numberOfLines), lines >= 0 else {
++        throw RuntimeError("numberOfLines must be a nonnegative integer.")
++      }
++      guard let rgba = UInt32(exactly: color) else {
++        throw RuntimeError("Text color must be an integer in 0xRRGGBBAA format.")
++      }
++      if let lineHeight {
++        guard lineHeight.isFinite && lineHeight > 0 else {
++          throw RuntimeError("lineHeight must be a positive, finite number.")
++        }
+       }
++
++      let resolvedFont: UIFont
++      if let font {
++        resolvedFont = try AssetFonts.load(name: font, size: fontSize)
++      } else {
++        let weight = fontWeight.toUIFontWeight()
++        resolvedFont = UIFont.systemFont(ofSize: fontSize, weight: weight)
++      }
++      let textColor = UIColor(rgba: rgba)
++      let alignment = view.resolvedParagraphAlignment
++      let lineBreakMode: NSLineBreakMode = ellipsizeMode == .tail ? .byTruncatingTail : .byClipping
++
++      if view.font != resolvedFont { view.font = resolvedFont }
++      if view.textColor != textColor { view.textColor = textColor }
++      if view.numberOfLines != lines { view.numberOfLines = lines }
++      if view.lineBreakMode != lineBreakMode { view.lineBreakMode = lineBreakMode }
++      if view.textAlignment != alignment { view.textAlignment = alignment }
++
++      measureCache.styleKey = LabelStyleKey(
++        fontSize: fontSize,
++        fontWeight: fontWeight.toUIFontWeight().rawValue,
++        font: font,
++        lineHeight: lineHeight,
++        lines: lines,
++        ellipsizeTail: ellipsizeMode == .tail
++      )
++
++      if let lineHeight {
++        let paragraph = NSMutableParagraphStyle()
++        paragraph.alignment = alignment
++        paragraph.lineBreakMode = lineBreakMode
++        paragraph.minimumLineHeight = lineHeight
++        paragraph.maximumLineHeight = lineHeight
++        cachedAttributes = [
++          .font: resolvedFont,
++          .foregroundColor: textColor,
++          .paragraphStyle: paragraph,
++        ]
++        measureCache.singleLineFontAttrs = nil
++        appliedAttributed = true
++      } else {
++        cachedAttributes = nil
++        measureCache.singleLineFontAttrs = [.font: resolvedFont]
++        if appliedAttributed {
++          view.attributedText = nil
++          appliedAttributed = false
++        }
++      }
++      needsStyleUpdate = false
+     }
+ 
+-    let resolvedFont: UIFont
+-    if let font {
+-      resolvedFont = try AssetFonts.load(name: font, size: fontSize)
++    let content = _text ?? ""
++    measureCache.content = content
++    measureCache.hasNewline = content.utf8.contains(UInt8(ascii: "\n"))
++    if let cachedAttributes {
++      view.attributedText = NSAttributedString(string: content, attributes: cachedAttributes)
+     } else {
+-      let weight = fontWeight.toUIFontWeight()
+-      resolvedFont = UIFont.systemFont(ofSize: fontSize, weight: weight)
+-    }
+-    let textColor = UIColor(rgba: rgba)
+-    let paragraph = NSMutableParagraphStyle()
+-    paragraph.alignment = view.resolvedParagraphAlignment
+-    paragraph.lineBreakMode = ellipsizeMode == .tail ? .byTruncatingTail : .byClipping
+-    if let lineHeight {
+-      paragraph.minimumLineHeight = lineHeight
+-      paragraph.maximumLineHeight = lineHeight
+-    }
+-    let attributes: [NSAttributedString.Key: Any] = [
+-      .font: resolvedFont,
+-      .foregroundColor: textColor,
+-      .paragraphStyle: paragraph,
+-    ]
+-    let content = text ?? ""
+-    let attributedText = NSAttributedString(string: content, attributes: attributes)
+-    view.font = resolvedFont
+-    view.textColor = textColor
+-    view.numberOfLines = lines
+-    view.lineBreakMode = paragraph.lineBreakMode
+-    view.attributedText = attributedText
++      view.text = content
++    }
++    measureCache.invalidate()
+     NLMarkDirty(layoutNode.ref)
+     needsTextUpdate = false
+   }
+diff --git a/Sources/ReactNitroRenderer/Components/List/NativeListCell.swift b/Sources/ReactNitroRenderer/Components/List/NativeListCell.swift
+index a7f41407330..7f27eb29375 100644
+--- a/Sources/ReactNitroRenderer/Components/List/NativeListCell.swift
++++ b/Sources/ReactNitroRenderer/Components/List/NativeListCell.swift
+@@ -6,6 +6,9 @@ final class NativeListCell: UICollectionViewCell {
+   var cellId: Double?
+   var itemId: String?
+   weak var collectionView: NativeListCollectionView?
++  private var constrainedWidth: Double?
++  private var constrainedHeight: Double?
++  private var hasAppliedConstraints = false
+ 
+   override init(frame: CGRect) {
+     let contentHost = NativeListContentView()
+@@ -20,6 +23,12 @@ final class NativeListCell: UICollectionViewCell {
+   }
+ 
+   func setLayoutConstraints(width: Double?, height: Double?) {
++    if hasAppliedConstraints && constrainedWidth == width && constrainedHeight == height {
++      return
++    }
++    hasAppliedConstraints = true
++    constrainedWidth = width
++    constrainedHeight = height
+     let node = container.layoutNode.ref
+     var size = container.view.bounds.size
+     if let width {
+@@ -37,7 +46,9 @@ final class NativeListCell: UICollectionViewCell {
+       NLSetHeight(node, .nan)
+     }
+     let frame = CGRect(origin: .zero, size: size)
+-    container.view.frame = frame
++    if container.view.frame != frame {
++      container.view.frame = frame
++    }
+   }
+ 
+   override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
 diff --git a/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift b/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift
 index 037ae357e39..069d7eb2fa7 100644
 --- a/Sources/ReactNitroRenderer/Components/List/NativeListCollectionView.swift
@@ -324,8 +738,176 @@ index 037ae357e39..069d7eb2fa7 100644
 +    if entries.count > 64 { entries.removeFirst(entries.count - 64) }
    }
  }
+diff --git a/Sources/ReactNitroRenderer/Components/View.swift b/Sources/ReactNitroRenderer/Components/View.swift
+index 3395e865c36..2814fda4090 100644
+--- a/Sources/ReactNitroRenderer/Components/View.swift
++++ b/Sources/ReactNitroRenderer/Components/View.swift
+@@ -206,9 +206,14 @@ public extension View {
+   }
+ 
+   func setFrame(frame: Frame) throws {
+-    view.bounds.size = CGSize(width: frame.width, height: frame.height)
+-    view.center = CGPoint(x: frame.x + frame.width / 2,
+-                          y: frame.y + frame.height / 2)
++    let size = CGSize(width: frame.width, height: frame.height)
++    if view.bounds.size != size {
++      view.bounds.size = size
++    }
++    let center = CGPoint(x: frame.x + frame.width / 2, y: frame.y + frame.height / 2)
++    if view.center != center {
++      view.center = center
++    }
+   }
+ 
+   func afterUpdate() {}
+diff --git a/src/NitroRendererHostConfig.ts b/src/NitroRendererHostConfig.ts
+index af2fa86dd17..c9124b03de3 100644
+--- a/src/NitroRendererHostConfig.ts
++++ b/src/NitroRendererHostConfig.ts
+@@ -39,7 +39,8 @@ export function createNitroRenderer(rootView: View) {
+   const mountedViews = new Map<NLNodeRef, View>();
+   const layoutRootNode = getViewLayoutNode(rootView);
+   mountedViews.set(layoutRootNode, rootView);
+-  const portalRoots = new Set<ReactRoot>();
++  const portalRoots = new Map<ReactRoot, NLNodeRef>();
++  let activePortalFlush: ReactRoot | null = null;
+ 
+   const HostConfig: ReactNitroReconcilerHostConfig = {
+     // As react is running on the UI thread, we can use mutation mode directly!
+@@ -95,7 +96,10 @@ export function createNitroRenderer(rootView: View) {
+     appendChildToContainer(container, child) {
+       appendChild(container.rootView, child);
+       if (container.rootView !== rootView) {
+-        portalRoots.add(container);
++        portalRoots.set(container, getViewLayoutNode(container.rootView));
++      }
++      if (activePortalFlush !== null && container !== activePortalFlush) {
++        activePortalFlush = null;
+       }
+     },
+ 
+@@ -104,7 +108,10 @@ export function createNitroRenderer(rootView: View) {
+     insertInContainerBefore(container, child, beforeChild) {
+       insertBefore(container.rootView, child, beforeChild);
+       if (container.rootView !== rootView) {
+-        portalRoots.add(container);
++        portalRoots.set(container, getViewLayoutNode(container.rootView));
++      }
++      if (activePortalFlush !== null && container !== activePortalFlush) {
++        activePortalFlush = null;
+       }
+     },
+ 
+@@ -178,9 +185,18 @@ export function createNitroRenderer(rootView: View) {
+       return null;
+     },
+     resetAfterCommit() {
++      const scoped = activePortalFlush;
++      activePortalFlush = null;
++      if (scoped !== null) {
++        const node = portalRoots.get(scoped);
++        if (node !== undefined) {
++          performPortalNodeLayout(node);
++          return;
++        }
++      }
+       performLayout();
+-      for (const container of portalRoots) {
+-        performPortalLayout(container);
++      for (const node of portalRoots.values()) {
++        performPortalNodeLayout(node);
+       }
+     },
+     commitUpdate(instance, type, prevProps, nextProps) {
+@@ -291,30 +307,28 @@ export function createNitroRenderer(rootView: View) {
+     queueMicrotask(() => {
+       if (isLayoutPending) {
+         performLayout();
+-        for (const container of portalRoots) {
+-          performPortalLayout(container);
++        for (const node of portalRoots.values()) {
++          performPortalNodeLayout(node);
+         }
+       }
+     });
+   }
+ 
+-  function performPortalLayout(container: ReactRoot) {
+-    const node = getViewLayoutNode(container.rootView);
++  function performPortalNodeLayout(node: NLNodeRef) {
+     nitroLayout.NLSolve(node, Number.NaN, Number.NaN);
+     nitroLayout.NLApplyLayout(node);
+   }
+ 
++  function performPortalLayout(container: ReactRoot) {
++    const node = portalRoots.get(container) ?? getViewLayoutNode(container.rootView);
++    performPortalNodeLayout(node);
++  }
++
+   function performLayout() {
+     isLayoutPending = false;
+-    const node = getViewLayoutNode(rootView);
+     const { width, height } = rootView.getFrame();
+-    const start = performance.now();
+-    nitroLayout.NLSolve(node, width, height);
+-    const end = performance.now();
+-    console.log(`Layout calculation took ${end - start} ms`);
+-    nitroLayout.NLApplyLayout(node);
+-    const applicationEnd = performance.now();
+-    console.log(`Layout application took ${applicationEnd - end} ms`);
++    nitroLayout.NLSolve(layoutRootNode, width, height);
++    nitroLayout.NLApplyLayout(layoutRootNode);
+   }
+ 
+   const reconciler = createReconciler(HostConfig);
+@@ -326,11 +340,16 @@ export function createNitroRenderer(rootView: View) {
+     return reconciler.createPortal(children, container, null, key);
+   }
+ 
+-  function flushSync(update: () => void) {
++  function flushSync(update: () => void, scopedPortal?: ReactRoot) {
+     if (reconciler.isAlreadyRendering()) {
+       throw new Error("Cannot flush React updates during a render or commit.");
+     }
+-    reconciler.flushSyncFromReconciler(update);
++    activePortalFlush = scopedPortal ?? null;
++    try {
++      reconciler.flushSyncFromReconciler(update);
++    } finally {
++      activePortalFlush = null;
++    }
+   }
+ 
+   function requestPortalLayout(container: ReactRoot) {
+@@ -379,6 +398,7 @@ const updatePropsOnView = ((
+   prevProps?: ReconcilerProps,
+ ) => {
+   const propSetters = reconcilerViewRegistry.propSetters[type]
++  let didUpdate = prevProps == null
+ 
+   // Check if a prop has been removed
+   if (prevProps != null) {
+@@ -393,6 +413,7 @@ const updatePropsOnView = ((
+       const propSetter = propSetters?.[key]
+       if (propSetter != null) {
+         propSetter(view, undefined, prevProps[key])
++        didUpdate = true
+       }
+     }
+   }
+@@ -418,6 +439,9 @@ const updatePropsOnView = ((
+       }
+     }
+     propSetter(view, propValue, previousPropValue)
++    didUpdate = true
++  }
++  if (didUpdate) {
++    view.afterUpdate();
+   }
+-  view.afterUpdate();
+ });
 diff --git a/src/components/List/List.tsx b/src/components/List/List.tsx
-index 1f1c5427aac..060725c4e32 100644
+index 1f1c5427aac..8c1a14a7f76 100644
 --- a/src/components/List/List.tsx
 +++ b/src/components/List/List.tsx
 @@ -1,4 +1,4 @@
@@ -403,7 +985,7 @@ index 1f1c5427aac..060725c4e32 100644
  /** A recycling native list driven by stable, typed data-source snapshots. */
  export function List<Types>(props: ListProps<Types>) {
    const estimate = props.estimatedItemSize
-@@ -140,23 +172,20 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -140,24 +172,21 @@ function ListInstance<Types>(props: ListProps<Types>) {
          if (entry === undefined) {
            throw new Error(`Native List requested an item outside its snapshot: ${itemId}`)
          }
@@ -412,10 +994,11 @@ index 1f1c5427aac..060725c4e32 100644
 +        if (previous?.entry === entry && previous.index === index) {
 +          return
 +        }
++        const targetContainer: ReactRoot = existing?.container ?? { rootView: content }
          renderer.flushSync(() => {
 -          const existing = slots.get(cellId)
            if (existing === undefined) {
-             const container: ReactRoot = { rootView: content }
+-            const container: ReactRoot = { rootView: content }
 -            const slot: CellSlot<Types> = {
 -              id: cellId,
 -              entry: entry,
@@ -423,7 +1006,7 @@ index 1f1c5427aac..060725c4e32 100644
 -              container: container,
 -              requestLayout: () => renderer.requestPortalLayout(container),
 -            }
-+            const slot = new CellSlot(cellId, container, () => renderer.requestPortalLayout(container), { entry, index })
++            const slot = new CellSlot(cellId, targetContainer, () => renderer.requestPortalLayout(targetContainer), { entry, index })
              slots.set(cellId, slot)
 +            setRevision((revision) => revision + 1)
            } else {
@@ -432,9 +1015,11 @@ index 1f1c5427aac..060725c4e32 100644
 +            existing.bind({ entry, index })
            }
 -          setRevision((revision) => revision + 1)
-         })
+-        })
++        }, targetContainer)
        }, () => {
          if (connected === false) {
+           return
 @@ -172,12 +201,16 @@ function ListInstance<Types>(props: ListProps<Types>) {
              entries.delete(id)
            }

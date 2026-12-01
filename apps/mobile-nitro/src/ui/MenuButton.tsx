@@ -1,9 +1,11 @@
 import { MenuButton, type NavigationFilter } from "app-t3uikit";
-import { useLayoutEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "react-nitro-renderer";
 
+const OVERLAY_LAYOUT = { position: "absolute" as const, top: 0, left: 0, right: 0, bottom: 0 };
+
 interface NativeProps extends SharedViewProps {
-  items?: NavigationFilter[];
+  items?: ReadonlyArray<NavigationFilter>;
   accessibilityTitle?: string;
   opensOnLongPress?: boolean;
 }
@@ -17,7 +19,7 @@ declare module "react-nitro-renderer" {
 const NativeMenuButton = registerView("MenuButton", () => new MenuButton(), {
   ...viewPropsSetters,
   items: (view, value) => {
-    view.items = value ?? [];
+    view.items = value ? [...value] : [];
   },
   accessibilityTitle: (view, value) => {
     view.accessibilityTitle = value ?? "";
@@ -43,21 +45,22 @@ export function MenuOverlay(props: {
   useLayoutEffect(() => {
     handlers.current = { onSelect: props.onSelect, onPress: props.onPress };
   });
+  const ref = useCallback((view: MenuButton | null) => {
+    if (view === null) return;
+    view.setOnSelect((id) => handlers.current.onSelect(id));
+    view.setOnPress(() => handlers.current.onPress?.());
+    return () => {
+      view.setOnSelect(undefined);
+      view.setOnPress(undefined);
+    };
+  }, []);
   return (
     <NativeMenuButton
-      items={[...props.items]}
+      items={props.items}
       accessibilityTitle={props.accessibilityTitle ?? ""}
       opensOnLongPress={props.onPress !== undefined}
-      layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
-      ref={(view) => {
-        if (view === null) return;
-        view.setOnSelect((id) => handlers.current.onSelect(id));
-        view.setOnPress(() => handlers.current.onPress?.());
-        return () => {
-          view.setOnSelect(undefined);
-          view.setOnPress(undefined);
-        };
-      }}
+      layout={OVERLAY_LAYOUT}
+      ref={ref}
     />
   );
 }

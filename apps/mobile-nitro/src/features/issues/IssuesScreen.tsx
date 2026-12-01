@@ -105,7 +105,15 @@ function IssueRow(props: Rows["issue"]) {
       labels={entry.labels}
       trailing={
         entry.commentCount > 0 ? (
-          <View layout={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
+          <View
+            layout={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 4,
+              flexShrink: 0,
+              marginLeft: 6,
+            }}
+          >
             <Icon name="bubble.left" size={12} color={theme.iconMuted} />
             <Text fontSize={11} color={theme.secondary}>
               {String(entry.commentCount)}

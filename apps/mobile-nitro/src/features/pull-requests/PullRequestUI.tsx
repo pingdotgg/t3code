@@ -1,5 +1,5 @@
 import type { PullRequestActor } from "@t3tools/contracts";
-import { Children, Fragment, isValidElement, type ReactNode } from "react";
+import { Children, Fragment, isValidElement, memo, type ReactNode } from "react";
 import { type ColorValue, Text, View } from "react-nitro-renderer";
 
 import { Icon } from "../../ui/Icon.tsx";
@@ -195,19 +195,28 @@ export function SkeletonBar(props: {
   );
 }
 
-export function DiffStats(props: { readonly additions: number; readonly deletions: number }) {
+const DIFF_STATS_LAYOUT = { flexDirection: "row" as const, gap: 4 };
+const countFormatter = new Intl.NumberFormat();
+function formatCount(value: number): string {
+  return value < 1000 && value > -1000 ? String(value) : countFormatter.format(value);
+}
+
+export const DiffStats = memo(function DiffStats(props: {
+  readonly additions: number;
+  readonly deletions: number;
+}) {
   const theme = useTheme();
   return (
-    <View layout={{ flexDirection: "row", gap: 4 }}>
+    <View layout={DIFF_STATS_LAYOUT}>
       <Text fontSize={12} fontWeight="medium" color={theme.done}>
-        {`+${props.additions.toLocaleString()}`}
+        {`+${formatCount(props.additions)}`}
       </Text>
       <Text fontSize={12} fontWeight="medium" color={theme.danger}>
-        {`−${props.deletions.toLocaleString()}`}
+        {`−${formatCount(props.deletions)}`}
       </Text>
     </View>
   );
-}
+});
 
 /** Error text in the danger color. */
 export function ErrorText(props: { readonly message: string | null }) {

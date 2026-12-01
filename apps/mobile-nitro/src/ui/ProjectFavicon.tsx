@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { isProjectFaviconFallbackUrl } from "@t3tools/shared/projectFavicon";
@@ -11,11 +10,12 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { memo } from "react";
+import { memo, useSyncExternalStore } from "react";
 import { Image, Text, View } from "react-nitro-renderer";
 import { ImageLoader } from "react-nitro-renderer/hybrids";
 
 import { projectFaviconUrlAtom } from "../state/assets.ts";
+import { appAtomRegistry } from "../state/registry.ts";
 import { projectChipColors, useTheme } from "./theme.ts";
 import { rasterizeSvg } from "./uikit.ts";
 
@@ -70,7 +70,44 @@ const projectFaviconImage = Atom.family(({ scheme, ...target }: FaviconTarget) =
   }).pipe(Atom.setIdleTTL(IDLE_TTL_MS), Atom.withLabel("project-favicon-image"));
 });
 
-const NO_FAVICON = Atom.make<ImageLoader | null>(null);
+interface FaviconStore {
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly getSnapshot: () => ImageLoader | null;
+}
+
+const NO_FAVICON_STORE: FaviconStore = {
+  subscribe: () => () => {},
+  getSnapshot: () => null,
+};
+
+// Keep one registry subscription per project+scheme so cell recycling never churns Atom.family
+// lookups or schedules idle-TTL timers mid-scroll.
+const faviconStores = new Map<string, FaviconStore>();
+
+function faviconStoreFor(target: FaviconTarget): FaviconStore {
+  const key = `${target.environmentId}\0${target.cwd}\0${target.faviconPath ?? ""}\0${target.scheme}`;
+  const existing = faviconStores.get(key);
+  if (existing !== undefined) return existing;
+  const atom = projectFaviconImage(target);
+  let value = appAtomRegistry.get(atom);
+  const listeners = new Set<() => void>();
+  appAtomRegistry.subscribe(atom, (next) => {
+    if (next === value) return;
+    value = next;
+    for (const listener of listeners) listener();
+  });
+  const store: FaviconStore = {
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getSnapshot: () => value,
+  };
+  faviconStores.set(key, store);
+  return store;
+}
 
 const imageLayoutBySize = new Map<number, { readonly width: number; readonly height: number }>();
 const imageStyleBySize = new Map<number, { readonly cornerRadius: number }>();
@@ -117,16 +154,16 @@ function ProjectFaviconView(props: {
 }) {
   const scheme = useTheme().appearance;
   const icon = props.projectIcon ?? null;
-  const loader = useAtomValue(
+  const store =
     icon !== null || !props.workspaceRoot
-      ? NO_FAVICON
-      : projectFaviconImage({
+      ? NO_FAVICON_STORE
+      : faviconStoreFor({
           environmentId: props.environmentId,
           cwd: props.workspaceRoot,
           faviconPath: props.faviconPath || null,
           scheme,
-        }),
-  );
+        });
+  const loader = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const { imageLayout, imageStyle, glyphLayout } = sizeMetrics(props.size);
   if (loader === null) {
     return (

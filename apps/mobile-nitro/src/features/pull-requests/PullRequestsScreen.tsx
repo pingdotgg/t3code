@@ -14,18 +14,35 @@ import {
   pullRequestMenuFilters,
 } from "@t3tools/client-runtime/pull-request-query";
 import { msg } from "gt-i18n";
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
+import {
+  createContext,
+  memo,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { type StackNavigationProp, useNavigation } from "react-nitro-navigation";
-import { createListDataSource, List, type ListRenderers, View } from "react-nitro-renderer";
+import {
+  createListDataSource,
+  List,
+  type ListDataSourceConfig,
+  type ListItem,
+  type ListRenderers,
+  View,
+} from "react-nitro-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { forgeEnvironmentsAtom } from "../../state/forge.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import {
   FORGE_LIST_SKELETON_ROWS,
   ForgeListMoreRow,
@@ -65,14 +82,19 @@ function FiltersRow() {
   return <>{useContext(FiltersBarContext)}</>;
 }
 
-function PullRequestRow(props: Rows["pullRequest"]) {
+const PullRequestRow = memo(function PullRequestRow(props: Rows["pullRequest"]) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { entry } = props;
-  const writable = useAtomValue(pullRequestRowsWritableAtom(entry.environmentId));
   const m = useMessages();
+  const menuItems = () =>
+    pullRequestRowMenu(
+      entry,
+      appAtomRegistry.get(pullRequestRowsWritableAtom(entry.environmentId)),
+      m,
+    );
   return (
     <ContextMenu
-      items={pullRequestRowMenu(entry, writable, m)}
+      items={menuItems}
       onSelect={(id) => selectPullRequestRowAction(navigation, entry, id)}
     >
       <PullRequestListRow
@@ -81,6 +103,34 @@ function PullRequestRow(props: Rows["pullRequest"]) {
         onPress={() => selectPullRequestRowAction(navigation, entry, "open")}
       />
     </ContextMenu>
+  );
+});
+
+const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
+  filters: () => true,
+  pullRequest: (left, right) =>
+    pullRequestListRowsAreEqual(left.data.entry, right.data.entry) &&
+    Math.floor(left.data.nowMs / 60_000) === Math.floor(right.data.nowMs / 60_000),
+  notice: (left, right) => left.data.message === right.data.message,
+  message: (left, right) =>
+    left.data.icon === right.data.icon &&
+    left.data.title === right.data.title &&
+    left.data.detail === right.data.detail,
+  skeleton: (left, right) => left.data.index === right.data.index,
+  more: (left, right) =>
+    left.data.loading === right.data.loading && left.data.error === right.data.error,
+};
+
+function sameListItem<Key extends keyof Rows & string>(
+  previous: ListItem<Rows, Key>,
+  next: ListItem<Rows, Key>,
+): boolean {
+  return (
+    previous.type === next.type &&
+    previous.key === next.key &&
+    previous.width === next.width &&
+    previous.height === next.height &&
+    rowContent[next.type]?.(previous, next) === true
   );
 }
 
@@ -291,29 +341,12 @@ export function PullRequestsScreen() {
     [list.failures, list.loadMoreError, listing],
   );
 
-  const [rows] = useState(() =>
-    createListDataSource<Rows>({
-      isContentEqualByType: {
-        filters: () => true,
-        pullRequest: (left, right) =>
-          pullRequestListRowsAreEqual(left.data.entry, right.data.entry) &&
-          Math.floor(left.data.nowMs / 60_000) === Math.floor(right.data.nowMs / 60_000),
-        notice: (left, right) => left.data.message === right.data.message,
-        message: (left, right) =>
-          left.data.icon === right.data.icon &&
-          left.data.title === right.data.title &&
-          left.data.detail === right.data.detail,
-        skeleton: (left, right) => left.data.index === right.data.index,
-        more: (left, right) =>
-          left.data.loading === right.data.loading && left.data.error === right.data.error,
-      },
-    }),
-  );
+  const [rows] = useState(() => createListDataSource<Rows>({ isContentEqualByType: rowContent }));
 
-  // The native List owns its rows outside React; keep deps explicit so renders don't churn cells.
+  // The native List owns its rows outside React; skip no-op snapshots and defer while scrolling.
   useEffect(() => {
     const nowMinuteMs = Math.floor(Date.now() / 60_000) * 60_000;
-    rows.replaceData([
+    const next: Array<ListItem<Rows>> = [
       { type: "filters" as const, key: "filters", data: {} },
       ...notices.map((message) => ({
         type: "notice" as const,
@@ -339,16 +372,48 @@ export function PullRequestsScreen() {
             },
           ]
         : []),
-    ]);
+    ];
+    const changed =
+      rows.itemCount !== next.length ||
+      next.some((item, index) => !sameListItem(rows.getItem(index), item));
+    if (!changed) return;
+    if (rows.itemCount > 0 && isListScrolling()) {
+      let cancelled = false;
+      void waitForScrollIdle().then(() => {
+        if (!cancelled) rows.replaceData(next);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+    rows.replaceData(next);
   }, [emptyMessage, entries, list.hasMore, list.loadMoreError, list.loadingMore, notices, rows]);
 
-  const { loadMore } = list;
+  const { loadMore, onRefresh, refreshing } = list;
   const loadMoreContext = useMemo(
     () => ({
       loadMore: () => loadMore(false),
       retry: () => loadMore(true),
     }),
     [loadMore],
+  );
+  const pullRequestsList = useMemo(
+    () => (
+      <List
+        dataSource={rows}
+        renderers={renderers}
+        estimatedItemSize={86}
+        contentPadding={{
+          left: insets.left,
+          right: insets.right,
+          top: 0,
+          bottom: 24,
+        }}
+        refreshControl={{ refreshing, onRefresh }}
+        layout={{ flex: 1 }}
+      />
+    ),
+    [insets.left, insets.right, onRefresh, refreshing, rows],
   );
 
   const forgeTitle = useForgeListTitle("pulls");
@@ -366,19 +431,7 @@ export function PullRequestsScreen() {
               },
             }}
           />
-          <List
-            dataSource={rows}
-            renderers={renderers}
-            estimatedItemSize={86}
-            contentPadding={{
-              left: insets.left,
-              right: insets.right,
-              top: 0,
-              bottom: 24,
-            }}
-            refreshControl={{ refreshing: list.refreshing, onRefresh: list.onRefresh }}
-            layout={{ flex: 1 }}
-          />
+          {pullRequestsList}
         </View>
       </LoadMoreContext.Provider>
     </FiltersBarContext.Provider>

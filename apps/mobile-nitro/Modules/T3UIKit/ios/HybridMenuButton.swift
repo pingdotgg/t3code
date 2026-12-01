@@ -32,14 +32,18 @@ final class HybridMenuButton: HybridMenuButtonSpec {
 }
 
 final class MenuButtonView: UIButton {
-  var items: [NavigationFilter] = [] { didSet { menu = makeMenu() } }
+  var items: [NavigationFilter] = []
   var onSelect: (any Callback<(String), Void>)?
   var onPress: (any Callback<(), Void>)?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
     showsMenuAsPrimaryAction = true
-    menu = makeMenu()
+    menu = UIMenu(children: [
+      UIDeferredMenuElement.uncached { [weak self] completion in
+        completion(self?.makeMenuSections() ?? [])
+      }
+    ])
     addAction(UIAction { [weak self] _ in self?.onPress?.callAndForget() }, for: .primaryActionTriggered)
   }
 
@@ -47,10 +51,10 @@ final class MenuButtonView: UIButton {
     fatalError("init(coder:) has not been implemented")
   }
 
-  private func makeMenu() -> UIMenu {
+  private func makeMenuSections() -> [UIMenuElement] {
     var groups: [String] = []
     for item in items where !groups.contains(item.group) { groups.append(item.group) }
-    let sections = groups.map { group in
+    return groups.map { group in
       UIMenu(
         title: groups.count > 1 ? group : "", options: .displayInline,
         children: items.filter { $0.group == group }.map { item in
@@ -66,6 +70,5 @@ final class MenuButtonView: UIButton {
           return action
         })
     }
-    return UIMenu(children: sections)
   }
 }

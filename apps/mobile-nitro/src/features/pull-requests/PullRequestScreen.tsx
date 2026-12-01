@@ -26,9 +26,11 @@ import type {
 import { AsyncResult, Atom } from "effect/reactivity";
 import {
   createContext,
+  memo,
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -37,6 +39,7 @@ import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-n
 import {
   createListDataSource,
   List,
+  type ListDataSourceConfig,
   type ListItem,
   type ListRenderers,
   Text,
@@ -58,8 +61,14 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { useTheme } from "../../ui/theme.ts";
-import { copyText, shareUrl, showAlert } from "../../ui/uikit.ts";
+import { type Theme, useTheme } from "../../ui/theme.ts";
+import {
+  copyText,
+  isListScrolling,
+  shareUrl,
+  showAlert,
+  waitForScrollIdle,
+} from "../../ui/uikit.ts";
 import { ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import type { ReviewRenderableFile } from "../review/reviewModel.ts";
 import {
@@ -172,6 +181,7 @@ type ScreenActions = {
 };
 
 const ActionsContext = createContext<ScreenActions | null>(null);
+const OpenFileContext = createContext<(path: string) => void>(() => {});
 
 function useScreenActions(): ScreenActions {
   const value = useContext(ActionsContext);
@@ -179,33 +189,43 @@ function useScreenActions(): ScreenActions {
   return value;
 }
 
-function fileDirectory(path: string) {
-  const separator = path.lastIndexOf("/");
-  return separator < 0 ? "" : path.slice(0, separator);
+const FILE_ROW_PRESSABLE_LAYOUT = { paddingLeft: 16, paddingRight: 16 } as const;
+const FILE_ROW_INNER_LAYOUT = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 12,
+  minHeight: 56,
+  paddingTop: 12,
+  paddingBottom: 12,
+};
+const FILE_ROW_TEXT_COL_LAYOUT = { flex: 1, gap: 2 } as const;
+const SEPARATOR_HEIGHT_LAYOUT = { height: 1 } as const;
+
+const separatorStyleCache = new WeakMap<Theme, { readonly background: string }>();
+function separatorStyle(theme: Theme) {
+  let style = separatorStyleCache.get(theme);
+  if (style === undefined) {
+    style = { background: theme.separator };
+    separatorStyleCache.set(theme, style);
+  }
+  return style;
 }
 
-function FileRow(props: Rows["file"]) {
+const FileRow = memo(function FileRow(props: Rows["file"]) {
   const theme = useTheme();
   const m = useMessages();
-  const { openFile } = useScreenActions();
+  const openFile = useContext(OpenFileContext);
   const { file } = props;
-  const directory = fileDirectory(file.path);
+  const separator = file.path.lastIndexOf("/");
+  const directory = separator < 0 ? "" : file.path.slice(0, separator);
+  const fileName = separator < 0 ? file.path : file.path.slice(separator + 1);
   return (
-    <Pressable onPress={() => openFile(file.path)} layout={{ paddingLeft: 16, paddingRight: 16 }}>
-      <View
-        layout={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 12,
-          minHeight: 56,
-          paddingTop: 12,
-          paddingBottom: 12,
-        }}
-      >
+    <Pressable onPress={() => openFile(file.path)} layout={FILE_ROW_PRESSABLE_LAYOUT}>
+      <View layout={FILE_ROW_INNER_LAYOUT}>
         <Icon name={fileIconName(file.path)} size={20} color={theme.iconMuted} />
-        <View layout={{ flex: 1, gap: 2 }}>
+        <View layout={FILE_ROW_TEXT_COL_LAYOUT}>
           <Text fontSize={13} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
-            {file.path.split("/").at(-1) ?? file.path}
+            {fileName}
           </Text>
           {directory === "" ? null : (
             <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
@@ -222,10 +242,10 @@ function FileRow(props: Rows["file"]) {
         {props.viewed ? <Icon name="checkmark.circle.fill" size={18} color={theme.done} /> : null}
         <Icon name="chevron.right" size={12} color={theme.iconMuted} />
       </View>
-      <View layout={{ height: 1 }} style={{ background: theme.separator }} />
+      <View layout={SEPARATOR_HEIGHT_LAYOUT} style={separatorStyle(theme)} />
     </Pressable>
   );
-}
+});
 
 function FilesHeading(props: Rows["filesHeading"]) {
   const theme = useTheme();
@@ -336,6 +356,66 @@ function GuideStart(props: Rows["guideStart"]) {
       onStart={() => openGuideStop(0)}
       onRewrite={rewriteGuide}
     />
+  );
+}
+
+const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
+  loading: (left, right) => left.data.summary === right.data.summary,
+  message: (left, right) =>
+    left.data.icon === right.data.icon &&
+    left.data.title === right.data.title &&
+    left.data.detail === right.data.detail,
+  header: (left, right) =>
+    left.data.pr === right.data.pr &&
+    left.data.section === right.data.section &&
+    left.data.nowMs === right.data.nowMs,
+  status: (left, right) =>
+    left.data.pr === right.data.pr && left.data.activity === right.data.activity,
+  labels: (left, right) => left.data.pr === right.data.pr,
+  agent: (left, right) => left.data.pr === right.data.pr,
+  stack: (left, right) =>
+    left.data.number === right.data.number &&
+    left.data.stack === right.data.stack &&
+    left.data.fresh === right.data.fresh,
+  description: (left, right) => left.data.pr === right.data.pr,
+  workflowRuns: (left, right) => left.data.pr === right.data.pr,
+  filesHeading: (left, right) => left.data.summary === right.data.summary,
+  file: (left, right) =>
+    left.data.file === right.data.file && left.data.viewed === right.data.viewed,
+  filesMore: (left, right) => left.data.busy === right.data.busy,
+  filters: (left, right) =>
+    left.data.filter === right.data.filter && left.data.hiddenCount === right.data.hiddenCount,
+  event: (left, right) =>
+    left.data.event.key === right.data.event.key &&
+    left.data.pr === right.data.pr &&
+    left.data.nowMs === right.data.nowMs,
+  note: (left, right) => left.data.message === right.data.message,
+  guideNotice: (left, right) =>
+    left.data.notice.kind === right.data.notice.kind &&
+    left.data.compact === right.data.compact &&
+    left.data.canWrite === right.data.canWrite &&
+    left.data.startedAt === right.data.startedAt,
+  guideOutline: (left, right) =>
+    left.data.stopCount === right.data.stopCount &&
+    left.data.fileCount === right.data.fileCount &&
+    left.data.summary === right.data.summary,
+  guideStop: (left, right) =>
+    left.data.stop === right.data.stop &&
+    left.data.position === right.data.position &&
+    left.data.last === right.data.last,
+  guideStart: (left, right) => left.data.canRewrite === right.data.canRewrite,
+};
+
+function sameListItem<Key extends keyof Rows & string>(
+  previous: ListItem<Rows, Key>,
+  next: ListItem<Rows, Key>,
+): boolean {
+  return (
+    previous.type === next.type &&
+    previous.key === next.key &&
+    previous.width === next.width &&
+    previous.height === next.height &&
+    rowContent[next.type]?.(previous, next) === true
   );
 }
 
@@ -572,61 +652,27 @@ export function PullRequestScreen() {
     [guideData, canWriteGuide, guideRunning, guideStartError, guideError, m],
   );
 
-  const [rows] = useState(() =>
-    createListDataSource<Rows>({
-      isContentEqualByType: {
-        loading: (left, right) => left.data.summary === right.data.summary,
-        message: (left, right) =>
-          left.data.icon === right.data.icon &&
-          left.data.title === right.data.title &&
-          left.data.detail === right.data.detail,
-        header: (left, right) =>
-          left.data.pr === right.data.pr &&
-          left.data.section === right.data.section &&
-          left.data.nowMs === right.data.nowMs,
-        status: (left, right) =>
-          left.data.pr === right.data.pr && left.data.activity === right.data.activity,
-        labels: (left, right) => left.data.pr === right.data.pr,
-        agent: (left, right) => left.data.pr === right.data.pr,
-        stack: (left, right) =>
-          left.data.number === right.data.number &&
-          left.data.stack === right.data.stack &&
-          left.data.fresh === right.data.fresh,
-        description: (left, right) => left.data.pr === right.data.pr,
-        workflowRuns: (left, right) => left.data.pr === right.data.pr,
-        filesHeading: (left, right) => left.data.summary === right.data.summary,
-        file: (left, right) =>
-          left.data.file === right.data.file && left.data.viewed === right.data.viewed,
-        filesMore: (left, right) => left.data.busy === right.data.busy,
-        filters: (left, right) =>
-          left.data.filter === right.data.filter &&
-          left.data.hiddenCount === right.data.hiddenCount,
-        event: (left, right) =>
-          left.data.event.key === right.data.event.key &&
-          left.data.pr === right.data.pr &&
-          left.data.nowMs === right.data.nowMs,
-        note: (left, right) => left.data.message === right.data.message,
-        guideNotice: (left, right) =>
-          left.data.notice.kind === right.data.notice.kind &&
-          left.data.compact === right.data.compact &&
-          left.data.canWrite === right.data.canWrite &&
-          left.data.startedAt === right.data.startedAt,
-        guideOutline: (left, right) =>
-          left.data.stopCount === right.data.stopCount &&
-          left.data.fileCount === right.data.fileCount &&
-          left.data.summary === right.data.summary,
-        guideStop: (left, right) =>
-          left.data.stop === right.data.stop &&
-          left.data.position === right.data.position &&
-          left.data.last === right.data.last,
-        guideStart: (left, right) => left.data.canRewrite === right.data.canRewrite,
-      },
-    }),
-  );
+  const [rows] = useState(() => createListDataSource<Rows>({ isContentEqualByType: rowContent }));
 
-  // The native List owns its rows outside React.
+  // The native List owns its rows outside React; skip no-op snapshots and defer while scrolling.
   useEffect(() => {
     const nowMinuteMs = Math.floor(Date.now() / 60_000) * 60_000;
+    const submit = (next: Array<ListItem<Rows>>) => {
+      const changed =
+        rows.itemCount !== next.length ||
+        next.some((item, index) => !sameListItem(rows.getItem(index), item));
+      if (!changed) return;
+      if (rows.itemCount > 0 && isListScrolling()) {
+        let cancelled = false;
+        void waitForScrollIdle().then(() => {
+          if (!cancelled) rows.replaceData(next);
+        });
+        return () => {
+          cancelled = true;
+        };
+      }
+      rows.replaceData(next);
+    };
     const appendChangedFiles = (
       items: Array<ListItem<Rows>>,
       changedFilesCount: number | undefined,
@@ -687,7 +733,7 @@ export function PullRequestScreen() {
 
     if (pr === null) {
       if (identity === null) {
-        rows.replaceData([
+        return submit([
           detailError
             ? {
                 type: "message",
@@ -705,7 +751,6 @@ export function PullRequestScreen() {
               }
             : { type: "loading", key: "loading", data: { summary: null } },
         ]);
-        return;
       }
       const items: Array<ListItem<Rows>> = [
         { type: "header", key: "header", data: { pr: identity, section, nowMs: nowMinuteMs } },
@@ -737,8 +782,7 @@ export function PullRequestScreen() {
           data: { message: activityError ?? m(msg("Loading activity…")) },
         });
       }
-      rows.replaceData(items);
-      return;
+      return submit(items);
     }
 
     const items: Array<ListItem<Rows>> = [
@@ -794,7 +838,7 @@ export function PullRequestScreen() {
           data: { message: m(msg("More activity is available on the provider.")) },
         });
     }
-    rows.replaceData(items);
+    return submit(items);
   }, [
     activity,
     activityError,
@@ -995,6 +1039,10 @@ export function PullRequestScreen() {
       toggleExpanded,
     ],
   );
+  const openFile = useCallback(
+    (path: string) => navigation.push("PullRequestDiff", { ...params, path }),
+    [navigation, params],
+  );
   const actions: ScreenActions = useMemo(
     () => ({
       setFilter: (next) => {
@@ -1002,7 +1050,7 @@ export function PullRequestScreen() {
           appAtomRegistry.set(activityVisibility, { bots: next.bots, resolved: next.resolved });
         setView({ kind: next.kind, newestFirst: next.newestFirst });
       },
-      openFile: (path) => navigation.push("PullRequestDiff", { ...params, path }),
+      openFile,
       loadMoreFiles: diff.loadMore,
       guideNoticeAction: () => {
         if (guideNoticeState(guide, m).kind === "unavailable") guide.refresh();
@@ -1020,39 +1068,52 @@ export function PullRequestScreen() {
       },
       rewriteGuide: () => void guide.write(),
     }),
-    [diff.loadMore, filter.bots, filter.resolved, guide, m, navigation, params],
+    [diff.loadMore, filter.bots, filter.resolved, guide, m, navigation, openFile, params],
+  );
+  const refreshRef = useRef(refresh);
+  useLayoutEffect(() => {
+    refreshRef.current = refresh;
+  });
+  const onRefresh = useCallback(() => refreshRef.current(), []);
+  const detailList = useMemo(
+    () => (
+      <List
+        dataSource={rows}
+        renderers={renderers}
+        estimatedItemSize={120}
+        contentPadding={{ left: insets.left, right: insets.right, bottom: 24 }}
+        refreshControl={{ refreshing, onRefresh }}
+        layout={{ flex: 1 }}
+      />
+    ),
+    [insets.left, insets.right, onRefresh, refreshing, rows],
   );
 
   return (
     <OverviewContext.Provider value={overview}>
       <ActionsContext.Provider value={actions}>
-        <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-          <NavigationBar
-            title={{
-              text: `#${params.number}`,
-              subtitle: connected
-                ? params.repository
-                : m(msg("{repository} · Offline", { repository: params.repository })),
-            }}
-            menu={{
-              title: m(
-                msg(
-                  "{term, select, mr {Merge request} cr {Change request} other {Pull request}} actions",
-                  { term: changeRequestTermKind(term) },
+        <OpenFileContext.Provider value={openFile}>
+          <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+            <NavigationBar
+              title={{
+                text: `#${params.number}`,
+                subtitle: connected
+                  ? params.repository
+                  : m(msg("{repository} · Offline", { repository: params.repository })),
+              }}
+              menu={{
+                title: m(
+                  msg(
+                    "{term, select, mr {Merge request} cr {Change request} other {Pull request}} actions",
+                    { term: changeRequestTermKind(term) },
+                  ),
                 ),
-              ),
-              items: menuItems,
-            }}
-          />
-          <List
-            dataSource={rows}
-            renderers={renderers}
-            estimatedItemSize={120}
-            contentPadding={{ left: insets.left, right: insets.right, bottom: 24 }}
-            refreshControl={{ refreshing, onRefresh: refresh }}
-            layout={{ flex: 1 }}
-          />
-        </View>
+                items: menuItems,
+              }}
+            />
+            {detailList}
+          </View>
+        </OpenFileContext.Provider>
       </ActionsContext.Provider>
     </OverviewContext.Provider>
   );
