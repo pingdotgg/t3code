@@ -91,8 +91,8 @@ export function ModelCatalogToolbar<Sort extends string>(props: {
         <MenuPopup align="end">
           <MenuSearchInput
             autoFocus
-            aria-label={gt("Search languages")}
-            placeholder={gt("Search languages")}
+            aria-label={gt("Search languages", { $context: "spoken languages" })}
+            placeholder={gt("Search languages", { $context: "spoken languages" })}
             value={languageSearch}
             onChange={(e) => setLanguageSearch(e.target.value)}
           />

@@ -24,6 +24,8 @@ import WorkflowRunTagsMigration from "../persistence/Migrations/115_WorkflowRunT
 import WorkflowMailSenderMigration from "../persistence/Migrations/117_WorkflowMailSender.ts";
 import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.ts";
 import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
+import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
+import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import { type AgentResult, WorkflowAgentError, WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
@@ -47,7 +49,10 @@ workflow("greet", { version: 1, payload: Schema.Struct({}), returns: Schema.Stri
  * stands in for the real one, which needs the clock to run for as long as it is up.
  */
 const setup = Effect.fn("setup")(function* (
-  wrap: (fileSystem: FileSystem.FileSystem) => FileSystem.FileSystem = (fileSystem) => fileSystem,
+  wrap: (
+    fileSystem: FileSystem.FileSystem,
+    folder: { readonly path: string; readonly info: FileSystem.File.Info },
+  ) => FileSystem.FileSystem = (fileSystem) => fileSystem,
   engine?: (definitions: ReadonlyArray<WorkflowDefinition>) => Layer.Layer<Workflows.Workflows>,
   agents?: WorkflowAgents["Service"],
   store?: typeof WorkflowStore.layer,
@@ -66,9 +71,12 @@ const setup = Effect.fn("setup")(function* (
       Effect.andThen(WorkflowMailSenderMigration),
       Effect.andThen(WorkflowPoolsMigration),
       Effect.andThen(WorkflowRunSubjectMigration),
+      Effect.andThen(WorkflowOpenedRunReceiptsMigration),
+      Effect.andThen(WorkflowRunTagIndexMigration),
     ),
     database,
   );
+  const folder = { path: directory, info: yield* fileSystem.stat(directory) };
   const made = WorkflowRuntime.make(
     Effect.succeed(
       (definitions: ReadonlyArray<WorkflowDefinition>) =>
@@ -85,7 +93,7 @@ const setup = Effect.fn("setup")(function* (
     ),
     directory,
     Effect.succeed(true),
-  ).pipe(Effect.provideService(FileSystem.FileSystem, wrap(fileSystem)));
+  ).pipe(Effect.provideService(FileSystem.FileSystem, wrap(fileSystem, folder)));
   return { fileSystem, at, directory, made, runtime: Layer.effectContext(made) };
 });
 
@@ -447,8 +455,22 @@ it.effect("loads a workflow edited on disk after the folder watch recovers", () 
     const lost = yield* Deferred.make<void>();
     let attempts = 0;
     const { fileSystem, at, runtime } = yield* setup(
-      (real) => ({
+      (real, folder) => ({
         ...real,
+        // The once-a-second probe that reopens the watch must not wait on real I/O: the test
+        // clock moves on without it, and the probe's next tick would never come.
+        stat: (entry) => (entry === folder.path ? Effect.succeed(folder.info) : real.stat(entry)),
+        readLink: (entry) =>
+          entry === folder.path
+            ? Effect.fail(
+                PlatformError.systemError({
+                  _tag: "InvalidData",
+                  module: "FileSystem",
+                  method: "readLink",
+                  pathOrDescriptor: entry,
+                }),
+              )
+            : real.readLink(entry),
         watch: (directory, options) =>
           Stream.unwrap(
             Effect.suspend(() => {

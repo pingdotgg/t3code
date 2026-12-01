@@ -89,6 +89,7 @@ vi.mock("expo-audio", () => ({
   setIsAudioActiveAsync: audio.setActive,
 }));
 vi.mock("@react-navigation/native", () => ({
+  createNavigationContainerRef: () => ({ isReady: () => false }),
   useIsFocused: () => true,
   useNavigation: () => ({ navigate: audio.navigate }),
   useRoute: () => ({ name: "Thread", params: {} }),
