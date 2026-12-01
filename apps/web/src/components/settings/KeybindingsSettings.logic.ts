@@ -472,6 +472,10 @@ export function buildKeybindingCommandOptions(
 }
 
 const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
+  "composer.toggleModel": msg("Composer: Toggle Sol / Opus"),
+  "thread.scrollToEnd": msg("Thread: Scroll to End"),
+  "thread.markUnread": msg("Thread: Mark Unread"),
+  "thread.rename": msg("Thread: Rename"),
   "workspace.focusNext": msg("Focus Next Workspace Area"),
   "workspace.focusPrevious": msg("Focus Previous Workspace Area"),
   "composer.sendAlternate": msg("Composer: Opposite Queue or Steer Action"),

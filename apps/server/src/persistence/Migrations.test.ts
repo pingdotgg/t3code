@@ -131,6 +131,35 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
+  it.effect(
+    "upgrades the fork's custom-title migration without skipping upstream migration 80",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: 79 });
+        yield* sql`ALTER TABLE projection_projects ADD COLUMN has_custom_title INTEGER NOT NULL DEFAULT 0`;
+        yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (80, 'ProjectionProjectsCustomTitle')`;
+        yield* sql`INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at, has_custom_title)
+        VALUES ('custom', 'My title', '/work/custom', '[]', '2026-01-01', '2026-01-01', 1)`;
+
+        assert.deepStrictEqual(
+          yield* runMigrations(),
+          migrationManifest.filter(([id]) => id >= 80),
+        );
+        assert.deepStrictEqual(yield* history, migrationManifest);
+        const columns = yield* sql<{ readonly name: string }>`PRAGMA table_info(scheduled_tasks)`;
+        assert.include(
+          columns.map((column) => column.name),
+          "thread_mode",
+        );
+        assert.deepStrictEqual(
+          yield* sql`SELECT title, has_custom_title FROM projection_projects WHERE project_id = 'custom'`,
+          [{ title: "My title", has_custom_title: 1 }],
+        );
+        assert.deepStrictEqual(yield* runMigrations(), []);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("drops the unused correlation index and keeps correlation values", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

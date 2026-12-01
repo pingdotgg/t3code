@@ -29,6 +29,7 @@ import {
 import { claudeSkillInvocation } from "@t3tools/shared/toolActivity";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useTraceDisclosure } from "./useTraceDisclosure";
 import {
   workEntryDisplayIndicatesToolFailure,
   workEntrySignalsSevereFailure,
@@ -366,8 +367,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       ? notificationChildThreadId(workEntry.projectedItem.item.source)
       : undefined;
   const groupView = use(WorkGroupViewCtx);
-  const [expanded, setExpanded] = useState(
-    () => groupView?.state.expandedEntries.has(workEntry.id) ?? false,
+  const { expanded, setExpanded } = useTraceDisclosure(
+    workEntry.id,
+    ctx.workGroupViewState.entryExpansionOverrides,
+    ctx.traceExpanded || ctx.workGroupViewState.expandedEntries.has(workEntry.id),
   );
   const syncLayout = useSyncLayout();
   const toggleExpanded = () => {

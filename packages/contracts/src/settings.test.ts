@@ -55,6 +55,18 @@ it("drops theme defaults from a client's settings patch", () => {
   ).toEqual({ newWorktreesStartFromOrigin: false });
 });
 
+describe("chat trace detail", () => {
+  it("preserves compact defaults in stored settings and round-trips the expanded preference", () => {
+    expect(decodeClientSettings({}).chatTraceDetail).toBe("compact");
+    const patch = decodeClientSettingsPatch({ chatTraceDetail: "expanded" });
+    const stored = encodeClientSettings(decodeClientSettings(patch));
+    expect(decodeClientSettings(stored).chatTraceDetail).toBe("expanded");
+    expect(decodeClientSettingsPatch({ chatTraceDetail: "compact" })).toEqual({
+      chatTraceDetail: "compact",
+    });
+  });
+});
+
 describe("storage cleanup settings", () => {
   it("keeps cleanup disabled for existing installations", () => {
     expect(decodeServerSettings({}).worktreeCleanup).toBeNull();

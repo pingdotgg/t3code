@@ -13281,7 +13281,19 @@
   "47d674b1232b75b5": "{count, plural, =1 {Pull requests buscados} other {Pull requests buscados {count} vezes}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tentou buscar pull requests} other {Tentou buscar pull requests {count} vezes}}",
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Pull requests buscados} failed {Falha ao buscar pull requests} declined {Busca de pull requests recusada} stopped {Busca de pull requests interrompida} other {Buscando pull requests}}",
-  "d0736cbb08e4e627": "GitHub Issues",
+  "42a86d395c069e61": "Model switch unavailable",
+  "094e107d11689664": "The other model is unavailable in this environment or thread.",
+  "4b612db892fe378e": "Expand activity groups and available details automatically. Manual open and closed choices are kept while you browse threads.",
+  "703587a57bd0309e": "Chat trace detail",
+  "0bde867dbbca0798": "Compact",
+  "055be24685cd6eff": "Compact (default)",
+  "2af9b5ae17465f64": "Composer: Toggle Sol / Opus",
+  "deb9699e8473ce36": "Thread: Scroll to End",
+  "3ec78f37cc6ec0d3": "Thread: Mark Unread",
+  "62534005d8b4e892": "Thread: Rename",
+  "0f026a6fd0a46a63": "activity tools commands groups expand collapse verbose trace reasoning worked compact output",
   "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected.",
-  "dda7b09e2c8adbf7": "github linear jira issues tracker team api key connect bind project disable fetch"
+  "dda7b09e2c8adbf7": "github linear jira issues tracker team api key connect bind project disable fetch",
+  "d0736cbb08e4e627": "GitHub Issues",
+  "d89c0f8c9cc60ea7": "Redefinir detalhes do rastreamento do chat"
 }

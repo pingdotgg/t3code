@@ -290,7 +290,7 @@ export function skippedV2Migrations(
 }
 
 // Migrators skip ids up to the highest recorded; reject collisions that would skip V2 schema.
-const assertV2MigrationsCanRun = Effect.fn("assertV2MigrationsCanRun")(function* (
+const prepareV2MigrationHistory = Effect.fn("prepareV2MigrationHistory")(function* (
   throughId?: number,
 ) {
   const sql = yield* SqlClient.SqlClient;
@@ -308,6 +308,15 @@ const assertV2MigrationsCanRun = Effect.fn("assertV2MigrationsCanRun")(function*
   );
   const latestRecordedId = Math.max(0, ...recorded.map((row) => row.migration_id));
   if (skipped.length === 0) return;
+  // The fork shipped custom titles as 80; upstream's idempotent migration 87 keeps that column.
+  if (
+    latestRecordedId === 80 &&
+    skipped.length === 1 &&
+    recorded.some((row) => row.migration_id === 80 && row.name === "ProjectionProjectsCustomTitle")
+  ) {
+    yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id = 80 AND name = 'ProjectionProjectsCustomTitle'`;
+    return;
+  }
   return yield* new Migrator.MigrationError({
     kind: "BadState",
     message: `This database's migration history would skip required schema migrations: ${skipped.join(", ")}. The migrator skips every id up to the highest recorded id (${latestRecordedId}), regardless of name. It was probably written by a different build. Start the build that wrote it, or report this migration history so an upgrade path can be added.`,
@@ -351,7 +360,7 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   // The reconcile takes the write lock; CLI startup must not contend with the server for a no-op.
   const previewMigrations = includesV2 && hasPending ? yield* reconcileV2PreviewMigration() : [];
   if (includesV2) {
-    yield* assertV2MigrationsCanRun(toMigrationInclusive);
+    yield* prepareV2MigrationHistory(toMigrationInclusive);
   }
   const sql = yield* SqlClient.SqlClient;
   const ledger = yield* sql`

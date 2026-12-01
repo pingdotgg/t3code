@@ -220,6 +220,7 @@ export function buildSidebarProjectSnapshots(
 export function buildSidebarProjectPickerEntries(input: {
   groups: ReadonlyArray<SidebarProjectSnapshot>;
   preferredProjectRef: ScopedProjectRef | null;
+  order?: "sidebar" | "name";
 }) {
   const preferredProjectRef = input.preferredProjectRef;
   const entries = input.groups.flatMap((group): SidebarProjectPickerEntry[] => {
@@ -251,6 +252,15 @@ export function buildSidebarProjectPickerEntries(input: {
 
     return [{ group, targetProject, isPreferred }];
   });
+  if (input.order === "name") {
+    return entries.toSorted(
+      (left, right) =>
+        left.group.displayName.localeCompare(right.group.displayName, undefined, {
+          sensitivity: "base",
+          numeric: true,
+        }) || left.group.projectKey.localeCompare(right.group.projectKey),
+    );
+  }
   // The current project leads, even ahead of pinned projects.
   const preferred = entries.find((entry) => entry.isPreferred);
   if (!preferred) return entries;

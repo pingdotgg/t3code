@@ -380,6 +380,16 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "chat-trace-detail",
+    title: msg("Chat trace detail"),
+    to: "/settings/appearance",
+    searchTerms: [
+      msg(
+        "activity tools commands groups expand collapse verbose trace reasoning worked compact output",
+      ),
+    ],
+  },
+  {
     id: "chat-width",
     title: msg("Chat width"),
     to: "/settings/appearance",

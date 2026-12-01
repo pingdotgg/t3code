@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 import { useState } from "react";
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import {
   DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
   DEFAULT_UNIFIED_SETTINGS,
@@ -339,6 +339,51 @@ export function AppearanceSettingsPanel() {
                   <SelectItem value="chat">{gt("Match chat (default)")}</SelectItem>
                   <SelectItem value="wide">{m(HTML_PREVIEW_WIDTH_LABELS.wide)}</SelectItem>
                   <SelectItem value="full">{m(HTML_PREVIEW_WIDTH_LABELS.full)}</SelectItem>
+                </SelectPopup>
+              </Select>
+            </div>
+          }
+        />
+        <SettingsRow
+          {...searchableSetting("chat-trace-detail")}
+          description={gt(
+            "Expand activity groups and available details automatically. Manual open and closed choices are kept while you browse threads.",
+          )}
+          resetAction={
+            settings.chatTraceDetail !== DEFAULT_UNIFIED_SETTINGS.chatTraceDetail ? (
+              <SettingResetButton
+                ariaLabel={gt("Reset chat trace detail")}
+                onClick={() =>
+                  updateSettings({ chatTraceDetail: DEFAULT_UNIFIED_SETTINGS.chatTraceDetail })
+                }
+              />
+            ) : null
+          }
+          control={
+            <div className="w-full sm:w-40">
+              <Select
+                value={settings.chatTraceDetail}
+                onValueChange={(value) => {
+                  if (value === "compact" || value === "expanded")
+                    updateSettings({ chatTraceDetail: value });
+                }}
+              >
+                <SelectTrigger
+                  size="sm"
+                  className="w-full min-w-0"
+                  aria-label={gt("Chat trace detail")}
+                >
+                  <SelectValue>
+                    {settings.chatTraceDetail === "expanded" ? gt("Expanded") : gt("Compact")}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  <SelectItem value="compact">
+                    <T>Compact (default)</T>
+                  </SelectItem>
+                  <SelectItem value="expanded">
+                    <T>Expanded</T>
+                  </SelectItem>
                 </SelectPopup>
               </Select>
             </div>

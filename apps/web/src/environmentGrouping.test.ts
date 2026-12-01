@@ -340,5 +340,15 @@ describe("environment grouping", () => {
       preferredProjectRef: { environmentId: current.environmentId, projectId: current.id },
     });
     expect(entries.map((entry) => entry.group.displayName)).toEqual(["current", "pinned", "other"]);
+    const alphabetical = buildSidebarProjectPickerEntries({
+      groups: pickableProjectGroups(groups),
+      preferredProjectRef: { environmentId: current.environmentId, projectId: current.id },
+      order: "name",
+    });
+    expect(alphabetical.map((entry) => entry.group.displayName)).toEqual([
+      "current",
+      "other",
+      "pinned",
+    ]);
   });
 });
