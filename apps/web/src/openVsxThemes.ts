@@ -352,8 +352,44 @@ function sanitizeThemeObject(value: Record<string, unknown>): Record<string, unk
     colors,
     ...(Array.isArray(value.tokenColors)
       ? { tokenColors: value.tokenColors.slice(0, MAX_TOKEN_COLOR_RULES) }
-      : {}),
+      : typeof value.tokenColors === "string"
+        ? { tokenColors: value.tokenColors }
+        : {}),
   };
+}
+
+function plistValue(element: Element): unknown {
+  const children = [...element.children];
+  switch (element.tagName) {
+    case "dict": {
+      const entries: Record<string, unknown> = {};
+      for (let index = 0; index + 1 < children.length; index += 2) {
+        const key = children[index]!;
+        if (key.tagName === "key") entries[key.textContent ?? ""] = plistValue(children[index + 1]!);
+      }
+      return entries;
+    }
+    case "array":
+      return children.map(plistValue);
+    case "string":
+      return element.textContent ?? "";
+    default:
+      return undefined;
+  }
+}
+
+function parseTextMateTokenColors(source: string): unknown[] {
+  const document = new DOMParser().parseFromString(source, "application/xml");
+  const root = document.querySelector("parsererror")
+    ? null
+    : document.documentElement.tagName === "plist"
+      ? document.documentElement.firstElementChild
+      : null;
+  const theme = root ? plistValue(root) : null;
+  if (!isRecord(theme) || !Array.isArray(theme.settings)) {
+    throw new Error("not a TextMate theme");
+  }
+  return theme.settings.slice(0, MAX_TOKEN_COLOR_RULES);
 }
 
 function normalizePackagePath(path: string, relativeTo = "extension/"): string {
@@ -576,6 +612,29 @@ async function loadThemeObject(
   const value = sanitizeThemeObject(
     parseJsoncObject(await readZipText(zip, path, path, signal), path),
   );
+  if (typeof value.tokenColors === "string") {
+    const tokenColorsPath = normalizePackagePath(value.tokenColors, path);
+    if (/\.jsonc?$/i.test(tokenColorsPath)) {
+      const nextAncestors = new Set(ancestors).add(path);
+      const tokenTheme = await loadThemeObject(
+        zip,
+        tokenColorsPath,
+        cache,
+        budget,
+        nextAncestors,
+        signal,
+      );
+      value.tokenColors = tokenTheme.tokenColors;
+    } else {
+      budget.files += 1;
+      if (budget.files > MAX_RESOLVED_THEME_FILES) {
+        throw new Error(m(msg("That extension references too many theme files.")));
+      }
+      value.tokenColors = parseTextMateTokenColors(
+        await readZipText(zip, tokenColorsPath, tokenColorsPath, signal),
+      );
+    }
+  }
   if (typeof value.include !== "string") {
     cache.set(path, value);
     return value;
