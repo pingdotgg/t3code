@@ -139,6 +139,7 @@ export function ProjectFaviconPickerDialog(props: {
             }
             inputProps={{ placeholder: gt("Search image files…") }}
             mode="none"
+            items={items.map((item) => item.value)}
             onItemHighlighted={(value) => {
               setHighlightedItemValue(typeof value === "string" ? value : null);
             }}

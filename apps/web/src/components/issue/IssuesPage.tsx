@@ -52,6 +52,10 @@ import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { IssueDetailPanel } from "~/components/issue/IssueDetailPanel";
 import { IssueRow, type IssueRowTarget } from "~/components/issue/IssueRow";
 import {
+  issuePanelReference,
+  useIssueIntentPrefetch,
+} from "~/components/issue/useIssueIntentPrefetch";
+import {
   issueListPreferences,
   writeIssueListPreferences,
   type IssueListPreferences,
@@ -94,6 +98,7 @@ import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
+import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanelShortcuts";
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { usePanelAnimationSettings, usePanelPresence } from "~/panelAnimations";
@@ -448,6 +453,15 @@ export function IssuesPage() {
         : clearedSelection,
     );
 
+  const prefetchEntry = useIssueIntentPrefetch((target) =>
+    groups.some((group) =>
+      group.rows.some(
+        (row) =>
+          row.environmentId === target.environmentId &&
+          issueEntryKey(row) === issueEntryKey(target),
+      ),
+    ),
+  );
   const selectEntry = (entry: Omit<IssueRowTarget, "host"> & { readonly host?: string }) => {
     if (rightPanelRef === null) return;
     useRightPanelStore.getState().openIssue(rightPanelRef, entry);
@@ -522,6 +536,7 @@ export function IssuesPage() {
     });
     if (command === "rightPanel.close" && !rightPanelState.isOpen) return;
     if (command !== "rightPanel.toggle" && command !== "rightPanel.close") return;
+    if (isRightPanelShortcutBlockedByContextMenu(command)) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) return;
@@ -652,6 +667,7 @@ export function IssuesPage() {
                     ? { environmentLabel: environmentLabels.get(row.environmentId) }
                     : {})}
                   onSelect={selectEntry}
+                  onIntent={prefetchEntry}
                 />
               );
             })}
@@ -882,13 +898,13 @@ export function IssuesPage() {
                   key={`${panelEnvironmentId}:${renderedSurface.id}`}
                   environmentId={panelEnvironmentId}
                   listEntry={panelListEntry}
-                  reference={{
+                  reference={issuePanelReference({
                     projectId: renderedSurface.projectId as ProjectId,
                     tracker: renderedSurface.tracker as IssueTrackerKind,
-                    ...(renderedSurface.host ? { host: renderedSurface.host } : {}),
+                    host: renderedSurface.host,
                     scope: renderedSurface.scope,
                     key: renderedSurface.key,
-                  }}
+                  })}
                   onSelectPullRequest={(reference) => {
                     useRightPanelStore.getState().openPullRequest(rightPanelRef, {
                       projectId: reference.projectId,

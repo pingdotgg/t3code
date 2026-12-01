@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import {
   OrchestratorMcpDelegateTaskInput,
   OrchestratorMcpDelegateTaskResult,
+  OrchestratorMcpThreadImportInput,
   OrchestratorMcpThreadWaitResult,
 } from "./orchestratorMcp.ts";
 
@@ -12,6 +13,20 @@ const decodeDelegateTaskResult = Schema.decodeUnknownSync(OrchestratorMcpDelegat
 const decodeThreadWaitResult = Schema.decodeUnknownSync(OrchestratorMcpThreadWaitResult);
 
 describe("orchestrator MCP contracts", () => {
+  it("preserves Unicode whitespace in a thread import bundle's branch name", () => {
+    const schema = Schema.Struct({ bundle: OrchestratorMcpThreadImportInput.fields.bundle });
+    const request = {
+      bundle: {
+        attachmentId: "bundle",
+        branch: "\u00a0topic\u00a0",
+        tip: "a".repeat(40),
+        snapshot: "b".repeat(40),
+      },
+    };
+    expect(Schema.encodeSync(schema)(request)).toEqual(request);
+    expect(Schema.decodeSync(schema)(request)).toEqual(request);
+  });
+
   it("decodes cross-provider delegated task requests and durable results", () => {
     const request = decodeDelegateTaskInput({
       task: "Inspect the workspace and report the result.",

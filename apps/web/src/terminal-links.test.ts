@@ -149,11 +149,16 @@ describe("extractTerminalLinks", () => {
     ["https://example.com/wiki/Dune_(2021)", "https://example.com/wiki/Dune_(2021)"],
     ["https://example.com/docs)}])", "https://example.com/docs"],
     ["https://example.com/docs):", "https://example.com/docs):"],
+    ["https://example.com/docs.)", "https://example.com/docs"],
     ["/tmp/a[b]c]", "/tmp/a[b]c"],
     ["/tmp/docs)}])", "/tmp/docs"],
     ["/tmp/docs):", "/tmp/docs"],
+    ["./src/index.ts:12.)", "./src/index.ts:12"],
     ["/(60)", "/(60)"],
     ["/tmp/:[60]", "/tmp/:[60]"],
+    ["https://example.com/docs。", "https://example.com/docs"],
+    ["/tmp/a.txt:12，然后", "/tmp/a.txt:12"],
+    ["https://example.com/文档。", "https://example.com/文档。"],
   ])("trims only unbalanced closing delimiters from %s", (raw, text) => {
     expect(extractTerminalLinks(`see ${raw}`)).toEqual([
       { kind: isTerminalUrl(text) ? "url" : "path", text, start: 4, end: 4 + text.length },
@@ -279,6 +284,22 @@ describe("extractTerminalLinks", () => {
       ]);
     },
   );
+
+  it.each([
+    ['  File "/home/dev/app/x.py", line 12, in f', "/home/dev/app/x.py"],
+    [String.raw`  File "C:\app\x.py", line 12, in <module>`, String.raw`C:\app\x.py`],
+  ])("opens the quoted path at the line that follows it in %s", (line, path) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:12`, start, end: start + path.length },
+    ]);
+  });
+
+  it("keeps the position a quoted traceback path already carries", () => {
+    expect(extractTerminalLinks('  File "/home/dev/app/x.py:5", line 12')).toEqual([
+      { kind: "path", text: "/home/dev/app/x.py:5", start: 8, end: 28 },
+    ]);
+  });
 
   it.each([
     ["see /home/dev/app/notes:line for details", "/home/dev/app/notes:line"],
