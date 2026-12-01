@@ -630,6 +630,14 @@ features:
       - packages/client-runtime/src/kin/kinMoney.test.ts
       - .agents/skills/verify-kin/scripts/member-no-money.sh
 
+  - id: money-pages
+    name: The pages behind Money's home rows, In the bank, a partner's entries and More
+    tab: money
+    phone: [tab:money, KinMoneyPage]
+    roles: { owner: phone, co_owner: phone, lead: none, member: none }
+    note: Web shows the same figures on its Money page; the phone opens each home row as a page.
+    proof: [packages/client-runtime/src/kin/kinMoneyHome.test.ts]
+
   - id: list-entries
     name: A list's entries, invoices, expenses, quotes and custom lists
     tab: money
@@ -638,6 +646,7 @@ features:
     roles: { owner: both, co_owner: both, lead: both, member: none }
     proof:
       - packages/client-runtime/src/kin/kinLists.test.ts
+      - packages/client-runtime/src/kin/kinMoneyLists.test.ts
       - apps/server/src/kin/work/KinRecords.test.ts
 
   - id: entry-edit
