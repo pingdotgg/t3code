@@ -363,3 +363,24 @@ it("opens a gzip file made of several members, as `cat a.gz b.gz > c.gz` writes 
     vi.unstubAllGlobals();
   }
 });
+
+it("opens a single gzip member whose data holds a gzip header byte run", async () => {
+  const text = Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0x0a]);
+  const bytes = NodeZlib.gzipSync(text, { level: 0 });
+  try {
+    const request = await startWorker();
+    expect(
+      await request({
+        type: "open",
+        kind: "archive",
+        name: "run.gz",
+        bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+      }),
+    ).toEqual({
+      type: "archive",
+      entries: [{ path: "run", size: 5, directory: false, modified: null }],
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

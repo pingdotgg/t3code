@@ -12,7 +12,7 @@ import {
   type BinaryWorkerRequest,
   type BinaryWorkerResult,
 } from "./binaryPreviewProtocol";
-import { PreviewError } from "./previewFailure";
+import { isPreviewError, PreviewError } from "./previewFailure";
 
 let database: Database | null = null;
 let tables: string[] = [];
@@ -21,7 +21,7 @@ let files = new Map<string, Uint8Array<ArrayBuffer> | number>();
 const reply = (result: BinaryWorkerResult) => self.postMessage(result, { transfer: [] });
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
-async function gunzip(bytes: ArrayBuffer) {
+async function gunzipMember(bytes: Uint8Array<ArrayBuffer>, limit: number) {
   const reader = new Blob([bytes])
     .stream()
     .pipeThrough(new DecompressionStream("gzip"))
@@ -33,14 +33,40 @@ async function gunzip(bytes: ArrayBuffer) {
       const { value, done } = await reader.read();
       if (done) break;
       length += value.length;
-      if (length > BINARY_PREVIEW_MAX_BYTES || length > bytes.byteLength * ARCHIVE_MAX_RATIO)
-        throw new PreviewError({ code: "archive-expanded-too-large" });
+      if (length > limit) throw new PreviewError({ code: "archive-expanded-too-large" });
       chunks.push(value);
     }
   } finally {
     await reader.cancel();
   }
   return new Uint8Array(await new Blob(chunks).arrayBuffer());
+}
+
+// `cat a.gz b.gz` is valid gzip, but DecompressionStream rejects the second member as junk. Cut at
+// each gzip header and decode that slice; a header-like run inside compressed data only makes the
+// slice end early, so it fails as truncated and the slice grows to the next header.
+async function gunzip(bytes: ArrayBuffer) {
+  const data = new Uint8Array(bytes);
+  const limit = Math.min(BINARY_PREVIEW_MAX_BYTES, data.length * ARCHIVE_MAX_RATIO);
+  const members: Uint8Array<ArrayBuffer>[] = [];
+  let length = 0;
+  for (let start = 0, end = 0; ;) {
+    do end++;
+    while (
+      end < data.length &&
+      !(data[end] === 0x1f && data[end + 1] === 0x8b && data[end + 2] === 8)
+    );
+    try {
+      const member = await gunzipMember(data.subarray(start, end), limit - length);
+      members.push(member);
+      length += member.length;
+      start = end;
+      if (start >= data.length) break;
+    } catch (cause) {
+      if (end >= data.length || isPreviewError(cause)) throw cause;
+    }
+  }
+  return new Uint8Array(await new Blob(members).arrayBuffer());
 }
 
 function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
