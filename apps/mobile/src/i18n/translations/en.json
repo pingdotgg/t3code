@@ -2066,6 +2066,7 @@
   "53c162d8868a1d0e": "Add environment",
   "403dd9b445331000": "Connecting",
   "44bbcfd33b751bd6": "Address",
+  "e7cb0a88c7bbf549": "Invalid pairing link.",
   "42fd195574793f9e": "Code",
   "51b31345c7bed6f0": "Pairing code",
   "e1cb1c8599e84e26": "Create a pairing code on {environment}, in its Settings → Sharing & access or with `t3 auth pairing create`, and enter it here.",

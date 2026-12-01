@@ -2066,6 +2066,7 @@
   "53c162d8868a1d0e": "Umgebung hinzufügen",
   "403dd9b445331000": "Wird verbunden",
   "44bbcfd33b751bd6": "Adresse",
+  "e7cb0a88c7bbf549": "Ungültiger Kopplungslink.",
   "42fd195574793f9e": "Code",
   "51b31345c7bed6f0": "Kopplungscode",
   "e1cb1c8599e84e26": "Erstelle auf {environment} einen Kopplungscode, in dessen Einstellungen → Freigabe & Zugriff oder mit `t3 auth pairing create`, und gib ihn hier ein.",

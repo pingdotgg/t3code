@@ -2066,6 +2066,7 @@
   "53c162d8868a1d0e": "Adicionar ambiente",
   "403dd9b445331000": "Conectando",
   "44bbcfd33b751bd6": "Endereço",
+  "e7cb0a88c7bbf549": "Link de pareamento inválido.",
   "42fd195574793f9e": "Código",
   "51b31345c7bed6f0": "Código de pareamento",
   "e1cb1c8599e84e26": "Crie um código de pareamento em {environment}, em Configurações → Compartilhamento e acesso ou com `t3 auth pairing create`, e insira-o aqui.",

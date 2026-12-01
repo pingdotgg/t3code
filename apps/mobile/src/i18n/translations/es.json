@@ -2066,6 +2066,7 @@
   "53c162d8868a1d0e": "Añadir entorno",
   "403dd9b445331000": "Conectando",
   "44bbcfd33b751bd6": "Dirección",
+  "e7cb0a88c7bbf549": "El enlace de emparejamiento no es válido.",
   "42fd195574793f9e": "Código",
   "51b31345c7bed6f0": "Código de emparejamiento",
   "e1cb1c8599e84e26": "Crea un código de emparejamiento en {environment}, en sus Ajustes → Compartir y acceso o con `t3 auth pairing create`, e introdúcelo aquí.",

@@ -2066,6 +2066,7 @@
   "53c162d8868a1d0e": "Ajouter un environnement",
   "403dd9b445331000": "Connexion",
   "44bbcfd33b751bd6": "Adresse",
+  "e7cb0a88c7bbf549": "Lien d’association non valide.",
   "42fd195574793f9e": "Code",
   "51b31345c7bed6f0": "Code d’appairage",
   "e1cb1c8599e84e26": "Créez un code d’appairage sur {environment}, dans ses Paramètres → Partage et accès ou avec `t3 auth pairing create`, puis saisissez-le ici.",

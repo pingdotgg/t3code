@@ -57,6 +57,7 @@ import { environmentThreadShells, threadEnvironment } from "./state/threads";
 import { environmentShell, shellCachesReadAtom } from "./state/shell";
 import { OverlayPortalHost } from "./components/ui/OverlayPortal";
 import { appLinkPrefixes, shouldHandleAppLink, restoreDraftLinkState } from "./lib/appLinking";
+import { pairingAppLinkState } from "./features/connection/pairingAppLink";
 import { hasCloudPublicConfig } from "./features/cloud/publicConfig";
 import { takeScheduledTaskNewLink } from "./features/settings/scheduled-task-editor-state";
 import {
@@ -126,6 +127,8 @@ const linkingConfig = {
 } as const;
 
 function getAppStateFromPath(path: string, options: Parameters<typeof getStateFromPath>[1]) {
+  const pairingState = pairingAppLinkState(path, (route) => getStateFromPath(route, options));
+  if (pairingState !== undefined) return pairingState;
   return pipe(
     getStateFromPath(path, options),
     (state) => restoreDraftLinkState(state, path),

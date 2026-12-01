@@ -9,6 +9,7 @@ const { Children, harness } = vi.hoisted(() => ({
     // The app-wide error slot other features (composer sends, branch refreshes) write to.
     pendingConnectionError: null as string | null,
     connectPress: vi.fn(),
+    changePairingUrl: vi.fn(),
     scan: null as ((event: { data: string }) => void) | null,
     submit: null as (() => void) | null,
     cameraAllowed: false,
@@ -112,14 +113,48 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
     connectionPairingUrl: "",
     connectedEnvironments: [],
     pairingConnectionError: harness.pendingConnectionError,
-    onChangeConnectionPairingUrl: vi.fn(),
+    onChangeConnectionPairingUrl: harness.changePairingUrl,
     onConnectPress: harness.connectPress,
     onSetEnvironmentEnabled: vi.fn(),
     onRemoveEnvironmentPress: vi.fn(),
   }),
 }));
 
-import { ConnectionsNewRouteScreen } from "./ConnectionsNewRouteScreen";
+import { ConnectionsNewRouteScreen, PairingAppLinkRouteScreen } from "./ConnectionsNewRouteScreen";
+
+it("reviews the linked destination without starting or saving a pairing until confirmed", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("__DEV__", false);
+  harness.connectPress.mockClear();
+  harness.changePairingUrl.mockClear();
+  harness.connectPress.mockResolvedValueOnce({ ok: true, error: null });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    act(() => root.render(<PairingAppLinkRouteScreen route={{ params: undefined }} />));
+    expect(container.textContent).toContain("Invalid pairing link.");
+    await act(async () => harness.submit?.());
+    expect(harness.connectPress).not.toHaveBeenCalled();
+
+    const target = {
+      host: "https://connect.example.com:8443",
+      pairingUrl: "https://connect.example.com:8443/#token=fixture-only",
+    };
+    act(() => root.render(<PairingAppLinkRouteScreen route={{ params: target }} />));
+    expect(container.textContent).toContain(target.host);
+    expect(container.textContent).not.toContain("fixture-only");
+    expect(harness.connectPress).not.toHaveBeenCalled();
+    expect(harness.changePairingUrl).not.toHaveBeenCalled();
+
+    await act(async () => harness.submit?.());
+    expect(harness.connectPress).toHaveBeenCalledExactlyOnceWith(target.pairingUrl, undefined);
+    expect(harness.changePairingUrl).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    harness.submit = null;
+    vi.unstubAllGlobals();
+  }
+});
 
 it("does not show another feature's error as a pairing failure", () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
