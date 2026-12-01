@@ -311,6 +311,7 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     // The project explains its own words; one field explains the rest.
     const lakebed = thread("Weekly notes", {
       projectTitle: "lakebed",
+      environmentLabel: "BeeBox",
       pullRequests: [{ number: 243, title: "perf: faster cold starts" }],
     });
     expect(scoreThreadSearch("lakebed perf", lakebed, NOW)?.explain?.()).toEqual({
@@ -319,6 +320,17 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
       text: "#243 perf: faster cold starts",
       ranges: [{ start: 5, end: 9 }],
     });
+    for (const query of ["lakebed beebox", "beebox lakebed", "lakebed on beebox"]) {
+      expect(scoreThreadSearch(query, lakebed, NOW)?.explain?.(), query).toEqual({
+        field: "project",
+        label: "Project",
+        text: "lakebed",
+        ranges: [{ start: 0, end: 7 }],
+      });
+    }
+    expect(scoreThreadSearch("lakebed beebox perf", lakebed, NOW)?.explain?.()?.field).toBe(
+      "pull-request",
+    );
   });
 
   it("says which field matched when the title does not", () => {
@@ -381,6 +393,11 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(rankTitles('"sidebar lag"', [thread("Fix sidebar lag")])).toEqual(["Fix sidebar lag"]);
     // A pasted query with a separate accent mark matches the composed title.
     expect(rankTitles("cafe\u0301", [thread("Café menu")])).toEqual(["Café menu"]);
+    // Letters with a stroke have no accent mark to strip, but still have a plain look-alike.
+    expect(rankTitles("lodz", [thread("Łódź trip")])).toEqual(["Łódź trip"]);
+    expect(rankTitles("kobenhavn", [thread("København plan")])).toEqual(["København plan"]);
+    expect(rankTitles("da nang", [thread("Đà Nẵng notes")])).toEqual(["Đà Nẵng notes"]);
+    expect(rankTitles("agri", [thread("Ağrı map")])).toEqual(["Ağrı map"]);
     // Three letters of the last word are enough, as it is typed.
     expect(rankTitles("gomod", [thread("Migrate to Go modules")])).toEqual([
       "Migrate to Go modules",

@@ -119,6 +119,7 @@ function layerExecutorFor(input: {
         heldThreadIds: Effect.succeed(new Set()),
         adopt: () => Effect.die("unused"),
         startAdopted: () => Effect.void,
+        checkCompatible: () => Effect.void,
         open: () => Effect.die("unused open"),
         get: () => Effect.succeedNone,
         isLive: () => Effect.succeed(false),

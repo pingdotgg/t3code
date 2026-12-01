@@ -74,6 +74,7 @@ export function ChatCanvas({
   const elementRef = useRef<HTMLDivElement | null>(null);
   const widthProbeRef = useRef<HTMLDivElement | null>(null);
   const htmlPreviewWidthProbeRef = useRef<HTMLDivElement | null>(null);
+  const detailsCardWidthProbeRef = useRef<HTMLDivElement | null>(null);
   const [timelineElement, registerTimeline] = useState<HTMLElement | null>(null);
   const measurements = useStore(store, (state) => selectCanvasMeasurements(state, rightPanelOpen));
   const chatWidth = useClientSettings((settings) => settings.chatWidth);
@@ -98,7 +99,8 @@ export function ChatCanvas({
     const element = elementRef.current;
     const probe = widthProbeRef.current;
     const htmlPreviewProbe = htmlPreviewWidthProbeRef.current;
-    if (!element || !probe || !htmlPreviewProbe) return;
+    const detailsCardProbe = detailsCardWidthProbeRef.current;
+    if (!element || !probe || !htmlPreviewProbe || !detailsCardProbe) return;
     const findBar =
       detailsCardTopInset > 0 ? element.querySelector<HTMLElement>("[data-thread-find-bar]") : null;
     let disposed = false;
@@ -149,6 +151,7 @@ export function ChatCanvas({
           maxChatWidth: Number.parseFloat(styles.width),
           maxHtmlPreviewWidth: Number.parseFloat(getComputedStyle(htmlPreviewProbe).width),
           minChatWidth: Number.parseFloat(styles.minWidth),
+          detailsCardWidth: Number.parseFloat(getComputedStyle(detailsCardProbe).width),
           composerHeight: composerOverlayElement?.getBoundingClientRect().height ?? 0,
           timelineGutter: timelineElement
             ? (timelineElement.offsetWidth - timelineElement.clientWidth) / 2
@@ -158,7 +161,7 @@ export function ChatCanvas({
       );
     };
     measure();
-    const observed: Element[] = [element, probe, htmlPreviewProbe];
+    const observed: Element[] = [element, probe, htmlPreviewProbe, detailsCardProbe];
     if (findBar) observed.push(findBar);
     if (composerOverlayElement) observed.push(composerOverlayElement);
     if (timelineElement) observed.push(timelineElement);
@@ -227,6 +230,11 @@ export function ChatCanvas({
           ref={htmlPreviewWidthProbeRef}
           aria-hidden
           className="pointer-events-none invisible absolute h-0 w-(--html-preview-max-width)"
+        />
+        <div
+          ref={detailsCardWidthProbeRef}
+          aria-hidden
+          className="pointer-events-none invisible absolute h-0 w-(--thread-details-panel-width)"
         />
         {children}
         <Tooltip>
