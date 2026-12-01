@@ -18,7 +18,7 @@ import { Paragraph } from "@tiptap/extension-paragraph";
 import StarterKit from "@tiptap/starter-kit";
 import { useGT } from "gt-react";
 import { newlineInCode, splitBlockKeepMarks } from "@tiptap/pm/commands";
-import { isHistoryTransaction } from "@tiptap/pm/history";
+import { closeHistory, isHistoryTransaction } from "@tiptap/pm/history";
 import {
   EditorState,
   NodeSelection,
@@ -477,6 +477,30 @@ const ComposerCitationExtension = Node.create({
   },
   addNodeView() {
     return ReactNodeViewRenderer(ComposerCitationNodeView);
+  },
+  addKeyboardShortcuts() {
+    return {
+      Backspace: () => {
+        const { editor } = this;
+        const { doc, selection } = editor.state;
+        const { $from } = selection;
+        if (
+          !editor.isEditable ||
+          !(selection instanceof TextSelection) ||
+          !selection.empty ||
+          $from.pos !== $from.end() ||
+          $from.nodeBefore?.text !== " "
+        ) {
+          return false;
+        }
+        const separatorStart = $from.pos - 1;
+        const citation = doc.resolve(separatorStart).nodeBefore;
+        if (citation?.type.name !== this.name) return false;
+        const tr = editor.state.tr.delete(separatorStart - citation.nodeSize, $from.pos);
+        editor.view.dispatch(closeHistory(tr));
+        return true;
+      },
+    };
   },
   addProseMirrorPlugins() {
     return [

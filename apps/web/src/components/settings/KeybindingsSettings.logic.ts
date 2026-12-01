@@ -185,18 +185,24 @@ function defaultBindingForBinding(
 ): ResolvedKeybindingRule | undefined {
   const bindingKey = shortcutToKeybindingInput(binding.shortcut);
   const bindingWhen = whenAstToExpression(binding.whenAst);
-  const isBound = (entry: ResolvedKeybindingRule) =>
-    keybindings.some(
+  const hasBinding = (entry: ResolvedKeybindingRule, when: string) => {
+    const key = shortcutToKeybindingInput(entry.shortcut);
+    return keybindings.some(
       (other) =>
         other.command === entry.command &&
-        shortcutToKeybindingInput(other.shortcut) === shortcutToKeybindingInput(entry.shortcut) &&
-        [whenAstToExpression(entry.whenAst), "false"].includes(whenAstToExpression(other.whenAst)),
+        shortcutToKeybindingInput(other.shortcut) === key &&
+        whenAstToExpression(other.whenAst) === when,
     );
-  // An edited row does not record which default it replaced; a default the command still has,
-  // or that is unassigned, cannot be it.
-  const findDefault = (matches: (entry: ResolvedKeybindingRule) => boolean) =>
-    DEFAULT_RESOLVED_KEYBINDINGS.find((entry) => matches(entry) && !isBound(entry)) ??
-    DEFAULT_RESOLVED_KEYBINDINGS.find(matches);
+  };
+  // An edited row does not record which default it replaced; a default still bound or unassigned cannot be it.
+  const findDefault = (matches: (entry: ResolvedKeybindingRule) => boolean) => {
+    const defaults = DEFAULT_RESOLVED_KEYBINDINGS.filter(matches);
+    const eligibleDefaults = defaults.filter((entry) => !hasBinding(entry, "false"));
+    return (
+      eligibleDefaults.find((entry) => !hasBinding(entry, whenAstToExpression(entry.whenAst))) ??
+      eligibleDefaults[0]
+    );
+  };
 
   return (
     DEFAULT_RESOLVED_KEYBINDINGS.find(
