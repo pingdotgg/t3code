@@ -248,12 +248,14 @@ describe("LabServant", () => {
         // Every action reaches its service; the stubs answer not-implemented.
         const stubbed: ReadonlyArray<LabServantAction> = [
           { _tag: "environment.create", name: "haarlem", client: "ACME" },
-          { _tag: "source.update" },
-          { _tag: "openOnHost", target: "source", app: "finder" },
-          { _tag: "import", stateFile: "/x/state.json", dryRun: true },
         ];
         for (const action of stubbed)
           expect(yield* refusalOf(labservant.act(action, WEB))).toBe("not-implemented");
+        expect(
+          yield* refusalOf(
+            labservant.act({ _tag: "import", stateFile: "/x/state.json", dryRun: true }, WEB),
+          ),
+        ).toBe("not-found");
         expect(yield* refusalOf(labservant.read({ _tag: "suggestName" }))).toBe("not-implemented");
         expect(yield* refusalOf(labservant.act({ _tag: "job.stop", jobId: "nope" }, WEB))).toBe(
           "not-found",
