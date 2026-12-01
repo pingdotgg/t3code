@@ -666,6 +666,11 @@ export interface AcpAdapterV2Flavor {
     initializeResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["initializeResult"],
   ) => boolean;
   /**
+   * `_meta` that marks a `steersWithPrompt` prompt as a steer while the turn's prompt is open.
+   * An agent that refuses it with -32600 (its turn ended first) gets the steer as a plain prompt.
+   */
+  readonly steerPromptMeta?: NonNullable<EffectAcpSchema.PromptRequest["_meta"]>;
+  /**
    * Native fork from an earlier turn. `nativeTurnId` reads the agent's id for a running
    * turn's prompt, which the turn keeps as its native ref; forking from that turn sends
    * `forkMeta(id)` as the `session/fork` `_meta`.
@@ -11366,16 +11371,36 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     }
                   }
                   const releasedForSteer = context.foregroundIdle;
+                  // Once the open prompt has settled, the steer goes out as a plain prompt.
+                  const steerMeta = previousPromptSettled ? undefined : flavor.steerPromptMeta;
                   yield* followPrompt(
                     context,
                     (superseded) =>
                       sendPromptWhenIdle(
                         context,
                         () =>
-                          runtime.prompt(
-                            { prompt: steerPrompt },
-                            { dispatched, released: releasedForSteer },
-                          ),
+                          runtime
+                            .prompt(
+                              {
+                                prompt: steerPrompt,
+                                ...(steerMeta === undefined ? {} : { _meta: steerMeta }),
+                              },
+                              { dispatched, released: releasedForSteer },
+                            )
+                            .pipe(
+                              // The turn ended before it took the steer, so it starts the next prompt.
+                              Effect.catchIf(
+                                (error) =>
+                                  steerMeta !== undefined &&
+                                  error._tag === "AcpRequestError" &&
+                                  error.code === -32600,
+                                () =>
+                                  runtime.prompt(
+                                    { prompt: steerPrompt },
+                                    { dispatched, released: releasedForSteer },
+                                  ),
+                              ),
+                            ),
                         superseded,
                       ),
                     {
