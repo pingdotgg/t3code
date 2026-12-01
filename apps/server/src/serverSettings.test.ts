@@ -1177,6 +1177,29 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("does not keep a top-level instance binaryPath on disk while ignoring it", () =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        '{"providerInstances":{"codex":{"driver":"codex","enabled":true,"binaryPath":"/opt/codex/bin/codex"}}}',
+      );
+
+      const settings = yield* serverSettings.getSettings;
+      const codex = settings.providerInstances[ProviderInstanceId.make("codex")];
+      const honored =
+        (codex?.config as { readonly binaryPath?: unknown } | undefined)?.binaryPath ===
+        "/opt/codex/bin/codex";
+      const persisted = JSON.parse(yield* fileSystem.readFileString(serverConfig.settingsPath));
+      const keptOnDisk = persisted.providerInstances?.codex?.binaryPath !== undefined;
+
+      assert.isTrue(honored || !keptOnDisk);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("reads settings secrets once per settings change", () => {
     let reads = 0;
     const layerSecret = Layer.effect(
