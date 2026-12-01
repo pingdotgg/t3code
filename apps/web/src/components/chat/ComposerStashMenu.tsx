@@ -146,7 +146,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       if (!highlightedEntry) return;
       event.preventDefault();
       event.stopPropagation();
-      onDelete(highlightedEntry);
+      if (!event.repeat) onDelete(highlightedEntry);
     }
   });
 
