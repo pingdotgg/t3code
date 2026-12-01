@@ -838,7 +838,9 @@ function splitMarkdownBlocks(
           const listCloser =
             fenceIndent &&
             (FENCE_OPEN.test(fenceContent) ||
-              SPANNING_BLOCKS.some(([open]) => open.test(fenceContent)))
+              SPANNING_BLOCKS.some(
+                ([open]) => open !== DISPLAY_MATH_OPEN && open.test(fenceContent),
+              ))
               ? blockCloser(fenceContent)
               : null;
           const indentedListCode: boolean =
