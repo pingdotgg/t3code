@@ -835,11 +835,7 @@ it("hides the usage meter from thread details and restores it from Settings", as
   );
   const trigger = usageTrigger();
   await expect.element(trigger).toBeVisible();
-  trigger
-    .element()
-    .dispatchEvent(
-      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 900, clientY: 20 }),
-    );
+  await userEvent.click(trigger, { button: "right" });
   const item = page.getByRole("menuitemcheckbox", { name: "Usage meter" });
   await item.click();
   await expect.element(trigger).not.toBeInTheDocument();

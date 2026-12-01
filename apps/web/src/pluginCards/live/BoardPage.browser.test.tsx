@@ -25,7 +25,7 @@ import { ToastProvider } from "~/components/ui/toast";
 import * as pluginCardsRpc from "~/rpc/pluginCards";
 import * as environments from "~/state/environments";
 
-import { act, fakeTimers, render } from "../../../test/render";
+import { act, clickWithFakeTimers, fakeTimers, render } from "../../../test/render";
 import { BoardPage } from "./BoardPage";
 import { InitiativeDetailsSection } from "./InitiativeDetailsSection";
 import { InitiativeBoard } from "./board/InitiativeBoard";
@@ -1230,7 +1230,7 @@ it("sends only after the six-second window and keeps the decision hidden through
   using _timers = fakeTimers();
   const group = screen.getByRole("region", { name: "Needs you" });
 
-  await screen.getByRole("button", { name: "Skip checkout" }).click();
+  await clickWithFakeTimers(screen.getByRole("button", { name: "Skip checkout" }));
   await act(() => vi.advanceTimersByTime(5999));
   expect(env.answer).not.toHaveBeenCalled();
   await act(() => vi.advanceTimersByTime(1));
