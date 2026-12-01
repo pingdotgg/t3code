@@ -347,6 +347,9 @@ describe("server browser element refs", () => {
       'The click may have happened and removed its target or navigated; check the page before retrying. No element matches ".definitely-no-such-t3-target" after the timeout; take a fresh snapshot and use its locator.',
     );
     expect(absent.cause).toMatchObject({ name: "TimeoutError" });
+    const longEmoji = await failure(`text=x${"🎉".repeat(150)}`);
+    expect(longEmoji.message).toContain(`${"🎉".repeat(96)}...`);
+    expect(longEmoji.message.isWellFormed()).toBe(true);
     const hidden = await failure("button");
     expect(hidden.tag).toBe("PreviewAutomationTimeoutError");
     expect(hidden.message).toBe(

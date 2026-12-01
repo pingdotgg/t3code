@@ -223,7 +223,7 @@ export function SideChatComposer(props: {
     countReservedAttachments: () => draft.images.length + countPreparingComposerImages(sideChatKey),
     addComposerImage,
     addComposerImagesToDraft,
-    addComposerFilesToDraft: () => [],
+    addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
     removeComposerImageFromDraft,
     insertAttachmentReferences: () => false,
   });

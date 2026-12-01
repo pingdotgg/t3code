@@ -33,9 +33,13 @@ import { type ReviewCommentContext } from "../../reviewCommentContext";
 import { collapseExpandedComposerCursor } from "../../composer-logic";
 import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
 import { compressImageForStash } from "../../lib/imageCompression";
-import { formatInlineContextReference } from "~/lib/composerContextReferences";
+import {
+  formatInlineContextReference,
+  removeInlineContextReference,
+} from "~/lib/composerContextReferences";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { eventPathContainsSelector, SIDE_CHAT_PANEL_SELECTOR } from "./composerFocusRedirect";
+import { isContextMenuOpen } from "../../contextMenuFallback";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { countPreparingComposerImages } from "./preparingComposerImages";
 import {
@@ -53,7 +57,10 @@ import {
 } from "../../lib/attachmentUploadQueue";
 import { remainingComposerAttachmentSlots } from "./composerThreadImport";
 import { composerImageDedupKey } from "./composerAttachmentFiles";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  replaceComposerContextReferences,
+  toKindScopedComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
 import { resizeSnapShotSource } from "../../lib/snapShotSource";
 import { registerCommands } from "../../shortcuts/dispatcher";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../../terminalUiStateStore";
@@ -71,6 +78,10 @@ import {
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 import { isInSideChatPane } from "../../lib/sideChatPane";
 import { useStableCallback } from "../../hooks/useStableCallback";
+
+const OPEN_MODAL_DIALOG_SELECTOR =
+  ':is([data-slot="dialog-popup"], [data-slot="alert-dialog-popup"], [data-slot="command-dialog-popup"], [data-slot="sidebar"][data-mobile="true"]):is([data-open],[data-ending-style])';
+const OPEN_SHEET_SELECTOR = '[data-slot="sheet-popup"]:is([data-open],[data-ending-style])';
 
 /**
  * The prompt stash: saving the draft aside, restoring or deleting an entry, the badge pulse,
@@ -176,20 +187,24 @@ export function useComposerStash(input: {
   };
 
   // Stable, so the check after the verify await sees a question that opened during it.
-  const refuseMachinesInAnswer = useStableCallback((menuEntry: PromptStashEntry) => {
-    // An answer to an agent's question carries no machines, so restoring here would drop them.
-    if (
-      pendingUserInputs.length > 0 &&
-      menuEntry.records?.some((record) => record.kind === "environment")
-    ) {
+  const refuseRestoreDuringQuestion = useStableCallback((menuEntry: PromptStashEntry) => {
+    if (pendingUserInputs.length === 0 && activePendingProgress === null) return false;
+    const restoreAfterQuestion = m(
+      msg("Restore this prompt after the agent's question is answered."),
+    );
+    if (menuEntry.records?.some((record) => record.kind === "environment")) {
       toastManager.add({
         type: "error",
         title: m(msg("Stashed machines can't go in an answer")),
-        description: m(msg("Restore this prompt after the agent's question is answered.")),
+        description: restoreAfterQuestion,
       });
-      return true;
+    } else {
+      toastManager.add({
+        type: "error",
+        title: restoreAfterQuestion,
+      });
     }
-    return false;
+    return true;
   });
 
   const restoreStashEntry = async (menuEntry: PromptStashEntry) => {
@@ -202,7 +217,7 @@ export function useComposerStash(input: {
       });
       return;
     }
-    if (refuseMachinesInAnswer(menuEntry)) return;
+    if (refuseRestoreDuringQuestion(menuEntry)) return;
     setIsStashMenuOpen(false);
 
     // An expired upload restores as a needs-reattach row instead of a reference
@@ -226,7 +241,7 @@ export function useComposerStash(input: {
     if (
       isRevertingCheckpoint() ||
       !isComposerDraftTargetOpen(composerTargetKey(composerDraftTarget)) ||
-      refuseMachinesInAnswer(menuEntry)
+      refuseRestoreDuringQuestion(menuEntry)
     ) {
       return;
     }
@@ -303,6 +318,7 @@ export function useComposerStash(input: {
       const duplicateFiles: PersistedComposerFileAttachment[] = [];
       const markerReplacements: ComposerFileAttachment[] = [];
       const appendedFiles: ComposerFileAttachment[] = [];
+      const unrestoredFileIds: string[] = [];
       for (const file of stashedFiles) {
         const expired = expiredAttachmentIds.has(file.attachmentId);
         const key = composerFileDedupKey(file);
@@ -344,6 +360,7 @@ export function useComposerStash(input: {
           if (!expired && !retainedUploadIds.has(file.attachmentId)) {
             duplicateFiles.push(file);
           }
+          unrestoredFileIds.push(file.id);
           continue;
         }
         existingFileIds.add(file.id);
@@ -362,6 +379,20 @@ export function useComposerStash(input: {
       const filesToAppend = appendedFiles.slice(0, capacity);
       const skippedFiles = appendedFiles.slice(capacity);
       unrestoredFileNames = skippedFiles.map((file) => file.name);
+      // A chip for a file that did not come back would stay in the prompt as an unresolved chip.
+      let chipFreePrompt = promptRef.current;
+      for (const id of [...unrestoredFileIds, ...skippedFiles.map((file) => file.id)]) {
+        chipFreePrompt = removeInlineContextReference(
+          chipFreePrompt,
+          toKindScopedComposerContextId("file", id),
+        ).prompt;
+      }
+      if (chipFreePrompt !== promptRef.current) {
+        promptRef.current = chipFreePrompt;
+        setComposerDraftPrompt(composerDraftTarget, chipFreePrompt);
+        setComposerCursor(collapseExpandedComposerCursor(chipFreePrompt, chipFreePrompt.length));
+        promptChanged = true;
+      }
       // A non-durable take can resurrect the stash entry after a reload;
       // deleting these uploads would leave it pointing at nothing.
       if (durable) {
@@ -525,7 +556,8 @@ export function useComposerStash(input: {
       return;
     }
     const replyTo = getComposerDraft(composerDraftTarget)?.replyTo;
-    const trimmedPrompt = promptRef.current.trim();
+    // Leading whitespace can be code indentation, so only trailing whitespace is dropped.
+    const trimmedPrompt = promptRef.current.trimEnd();
     // A trailing chip only parses with whitespace after it, so keep one space to restore it.
     const endsWithChip =
       collectComposerPromptInlineTokens(promptRef.current).at(-1)?.end ===
@@ -565,6 +597,18 @@ export function useComposerStash(input: {
         type: "info",
         title: m(msg("Still compressing a pasted image.")),
         description: m(msg("Stash again once it finishes compressing.")),
+      });
+      return;
+    }
+    if (
+      files.some((file) => {
+        const upload = readAttachmentUpload(file.id);
+        return upload?.status === "failed" && upload.environmentId === environmentId;
+      })
+    ) {
+      toastManager.add({
+        type: "error",
+        title: m(msg("Retry or remove failed file uploads before stashing this prompt")),
       });
       return;
     }
@@ -771,6 +815,7 @@ export function useComposerStash(input: {
     if (stashMenuClosesOn.prompt !== prompt || composerMenuOpen) setIsStashMenuOpen(false);
   }
 
+  const embedded = use(BackgroundThreadContext);
   // Read at event time, so the scope registers once per mounted composer instead of
   // re-registering (and reshuffling capture-scope priority) whenever a guard flips.
   const handleStashShortcut = useStableCallback((event: KeyboardEvent) => {
@@ -780,7 +825,10 @@ export function useComposerStash(input: {
     event.stopPropagation();
     // A stash chord pressed in the side-chat panel is not about the lesson's prompt.
     if (eventPathContainsSelector(event, SIDE_CHAT_PANEL_SELECTOR)) return;
+    if (event.repeat) return;
     if (isCommandPaletteOpen() || isRevertingCheckpoint()) return;
+    if (isContextMenuOpen() || document.querySelector(OPEN_MODAL_DIALOG_SELECTOR) !== null) return;
+    if (!embedded && document.querySelector(OPEN_SHEET_SELECTOR) !== null) return;
     if (pendingUserInputs.length > 0) {
       setIsStashMenuOpen((open) => !open);
       return;
@@ -791,7 +839,6 @@ export function useComposerStash(input: {
   });
   // Capture phase while the composer is mounted, so Mod+S never reaches the browser's save
   // dialog even when a focused widget (the model picker search) stops the key.
-  const embedded = use(BackgroundThreadContext);
   const hiddenThread = use(HiddenThreadContext);
   const readShortcutContext = useStableCallback(() => ({
     terminalOpen: Boolean(

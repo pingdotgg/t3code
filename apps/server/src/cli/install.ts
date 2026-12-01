@@ -20,7 +20,12 @@ import {
   recordPinnedRuntimeLauncher,
   writePosixLauncher,
 } from "../cloud/pinnedRuntime.ts";
-import { detectCliRunner, resolveCliCommand, resolveEntryPath } from "./invocation.ts";
+import {
+  detectCliRunner,
+  hostShellWord,
+  resolveCliCommand,
+  resolveEntryPath,
+} from "./invocation.ts";
 
 export class CliInstallError extends Schema.TaggedError<CliInstallError>()("CliInstallError", {
   reason: Schema.String,
@@ -204,8 +209,12 @@ const reportInstalled = Effect.fn("cli.install.report")(function* (
 ) {
   yield* Console.log(`Installed ${T3_LEARN_COMMAND} ${packageJson.version} at ${installed.link}.`);
   if (installed.shadowedBy !== undefined) {
+    const platform = yield* HostProcess.Platform;
+    // Command Prompt and PowerShell share no quoted form, so Windows keeps the bare path.
+    const launcher =
+      platform === "win32" ? installed.link : hostShellWord(platform, installed.link);
     return yield* Console.log(
-      `Another ${T3_LEARN_COMMAND} at ${installed.shadowedBy} runs first, so run ${installed.link} to use this one.`,
+      `Another ${T3_LEARN_COMMAND} at ${installed.shadowedBy} runs first, so run ${launcher} to use this one.`,
     );
   }
   if (installed.onPath) return yield* Console.log(`Run \`${T3_LEARN_COMMAND}\` to get started.`);

@@ -170,6 +170,8 @@ export async function reopenClosedView(
         threadId: surface.threadId,
       });
       break;
+    case "workflow-run":
+      return false;
     default:
       panels.open(ref, surface.kind);
   }
