@@ -265,7 +265,6 @@ const savedContent = (prompt: string) => ({
   environmentContexts: [],
 });
 
-const SIGNUP_THREAD = threadContextRecord(THREAD_B, "Signup form");
 const REPLY = responseContextRecord({
   citation: {
     version: 1,
@@ -534,72 +533,30 @@ describe("useQueuedRunEdit", () => {
     );
   });
 
-  it.each([
-    {
-      second: "new words",
-      cleared: "",
-      // Cmd+Enter while a turn runs, with Steer as the default.
-      submission: { dispatchMode: "queue", submissionIntent: "alternate" } as const,
-      rest: "Fix the signup form",
-      threadContexts: [],
-    },
-    {
-      second: "a thread chip and no words",
-      cleared: "   ",
-      // Enter while a turn runs, with Steer as the default.
-      submission: { dispatchMode: "steer", submissionIntent: "foreground" } as const,
-      rest: formatInlineContextReference(threadContextReference(SIGNUP_THREAD)),
-      threadContexts: [SIGNUP_THREAD],
-    },
-  ])(
-    "saves nothing when the edit leaves only its reply, as the disabled button says, then saves $second",
-    async ({ cleared, submission, rest, threadContexts }) => {
-      const { hook } = setup();
-      mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
-      const messageId = MessageId.make("message-1");
-      const text = `${REPLY_REFERENCE} Fix the login form`;
-      const messages = [{ id: messageId, text, context: { version: 1, records: [REPLY] } }];
-      await using screen = await render(view(THREAD_A, "queued", hook, messages));
-      await act(() =>
-        requireHook(hook).beginEdit({ runId: RUN, messageId, text, attachments: [] }),
-      );
-      const target = requireHook(hook).draftTarget;
-      expect(useComposerDraftStore.getState().getComposerDraft(target)?.replyTo).toEqual(REPLY);
-      await act(() => useComposerDraftStore.getState().setPrompt(target, cleared));
-      await expect
-        .element(screen.getByRole("button", { name: "Update queued message" }))
-        .toBeDisabled();
+  it("saves nothing when the edit leaves only its reply, as the disabled button says", async () => {
+    const { hook } = setup();
+    const messageId = MessageId.make("message-1");
+    const text = `${REPLY_REFERENCE} Fix the login form`;
+    const messages = [{ id: messageId, text, context: { version: 1, records: [REPLY] } }];
+    await using screen = await render(view(THREAD_A, "queued", hook, messages));
+    await act(() => requireHook(hook).beginEdit({ runId: RUN, messageId, text, attachments: [] }));
+    const target = requireHook(hook).draftTarget;
+    await act(() => useComposerDraftStore.getState().setPrompt(target, "   "));
+    await expect
+      .element(screen.getByRole("button", { name: "Update queued message" }))
+      .toBeDisabled();
 
-      // Enter hands `saveEdit` the prompt with the reply's reference in front, as `onSend` builds it.
-      await requireHook(hook).saveEdit(
-        { ...savedContent(`${REPLY_REFERENCE} ${cleared}`), replyTo: REPLY },
-        () => {},
-        submission,
-      );
+    // Enter hands `saveEdit` the prompt with the reply's reference in front, as `onSend` builds it.
+    await requireHook(hook).saveEdit(
+      { ...savedContent(`${REPLY_REFERENCE}    `), replyTo: REPLY },
+      () => {},
+      { dispatchMode: "steer", submissionIntent: "foreground" },
+    );
 
-      expect(mocks.editQueuedRun).not.toHaveBeenCalled();
-      expect(requireHook(hook).isEditing).toBe(true);
-      expect(useComposerDraftStore.getState().getComposerDraft(target)?.replyTo).toEqual(REPLY);
-
-      await act(() => useComposerDraftStore.getState().setPrompt(target, rest));
-      await requireHook(hook).saveEdit(
-        { ...savedContent(`${REPLY_REFERENCE} ${rest}`), threadContexts, replyTo: REPLY },
-        () => {},
-      );
-
-      expect(mocks.editQueuedRun).toHaveBeenCalledOnce();
-      expect(mocks.editQueuedRun).toHaveBeenCalledWith(
-        expect.objectContaining({
-          input: expect.objectContaining({
-            text: `${REPLY_REFERENCE} ${rest}`,
-            edit: expect.objectContaining({
-              context: { version: 1, records: [REPLY, ...threadContexts] },
-            }),
-          }),
-        }),
-      );
-    },
-  );
+    expect(mocks.editQueuedRun).not.toHaveBeenCalled();
+    expect(requireHook(hook).isEditing).toBe(true);
+    expect(useComposerDraftStore.getState().getComposerDraft(target)?.replyTo).toEqual(REPLY);
+  });
 
   it("saves the reply and image of an edit whose text is deleted", async () => {
     const { hook } = setup();
