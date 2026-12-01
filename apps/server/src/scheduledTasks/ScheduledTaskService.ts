@@ -1032,7 +1032,7 @@ export const layer = Layer.effect(
           running ||
           (lastActivityAtMs !== null &&
             DateTime.toEpochMillis(now) - lastActivityAtMs < PREVIOUS_RUN_QUIET_MS);
-        return Option.some({ threadId, environmentId, holdsNextFire });
+        return Option.some({ threadId, environmentId, holdsNextFire, running });
       },
       (effect, task) =>
         effect.pipe(
@@ -1273,6 +1273,18 @@ export const layer = Layer.effect(
                     ? "The task was paused before this delivery ran."
                     : null;
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
+          // A delivery cannot wait like a timed fire, so it is skipped while the previous chat
+          // still works. A chat that only finished recently does not hold it.
+          if (scheduledTaskThreadMode(active) === "new_thread") {
+            const previous = yield* previousFire(active, startedAt);
+            if (Option.isSome(previous) && previous.value.running) {
+              const where =
+                previous.value.environmentId === null ? "" : ` on ${previous.value.environmentId}`;
+              return yield* new WebhookDeliverySkipped({
+                reason: `The previous run is still working (chat ${previous.value.threadId}${where}), so this delivery did not start another.`,
+              });
+            }
+          }
         }
 
         if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
