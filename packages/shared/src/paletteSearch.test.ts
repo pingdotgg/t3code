@@ -98,6 +98,8 @@ describe("scoreThreadSearch", () => {
     ]);
     // Short tokens never match mid-word.
     expect(scoreThreadSearch("ci", thread("Decision log"), NOW)).toBeNull();
+    // A vowel sign belongs to its letter, so "ताब" is inside "किताब", not a word of its own.
+    expect(scoreThreadSearch(foldSearchQuery("ताब"), thread("किताब सूची"), NOW)).toBeNull();
   });
 
   it("lets recent activity and frequent opens decide between equal matches", () => {
@@ -289,6 +291,10 @@ describe("queries that fold to empty words", () => {
     expect(rankTitles("´´´", [thread("Fix sidebar lag")])).toEqual([]);
     expect(scoreSearchTerms("# fix", ["Fix sidebar"])).toBeNull();
     expect(findSearchTokenRanges("Fix sidebar", "´´´")).toEqual([]);
+    expect(findSearchTokenRanges("run ´´´ now", "run ´´´ now")).toEqual([
+      { start: 0, end: 3 },
+      { start: 8, end: 11 },
+    ]);
     expect(scoreMessageMatch("Fix sidebar", "´´´")).toBeNull();
   });
 });
@@ -305,6 +311,7 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     // The project explains its own words; one field explains the rest.
     const lakebed = thread("Weekly notes", {
       projectTitle: "lakebed",
+      environmentLabel: "BeeBox",
       pullRequests: [{ number: 243, title: "perf: faster cold starts" }],
     });
     expect(scoreThreadSearch("lakebed perf", lakebed, NOW)?.explain?.()).toEqual({
@@ -313,6 +320,17 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
       text: "#243 perf: faster cold starts",
       ranges: [{ start: 5, end: 9 }],
     });
+    for (const query of ["lakebed beebox", "beebox lakebed", "lakebed on beebox"]) {
+      expect(scoreThreadSearch(query, lakebed, NOW)?.explain?.(), query).toEqual({
+        field: "project",
+        label: "Project",
+        text: "lakebed",
+        ranges: [{ start: 0, end: 7 }],
+      });
+    }
+    expect(scoreThreadSearch("lakebed beebox perf", lakebed, NOW)?.explain?.()?.field).toBe(
+      "pull-request",
+    );
   });
 
   it("says which field matched when the title does not", () => {
@@ -375,6 +393,11 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(rankTitles('"sidebar lag"', [thread("Fix sidebar lag")])).toEqual(["Fix sidebar lag"]);
     // A pasted query with a separate accent mark matches the composed title.
     expect(rankTitles("cafe\u0301", [thread("Café menu")])).toEqual(["Café menu"]);
+    // Letters with a stroke have no accent mark to strip, but still have a plain look-alike.
+    expect(rankTitles("lodz", [thread("Łódź trip")])).toEqual(["Łódź trip"]);
+    expect(rankTitles("kobenhavn", [thread("København plan")])).toEqual(["København plan"]);
+    expect(rankTitles("da nang", [thread("Đà Nẵng notes")])).toEqual(["Đà Nẵng notes"]);
+    expect(rankTitles("agri", [thread("Ağrı map")])).toEqual(["Ağrı map"]);
     // Three letters of the last word are enough, as it is typed.
     expect(rankTitles("gomod", [thread("Migrate to Go modules")])).toEqual([
       "Migrate to Go modules",
@@ -752,6 +775,20 @@ describe("findSearchTokenRanges", () => {
     expect(findSearchTokenRanges("models and the model", '"model"')).toEqual([
       { start: 15, end: 20 },
     ]);
+    expect(findSearchTokenRanges("日本日本", '"日本"')).toEqual([
+      { start: 0, end: 2 },
+      { start: 2, end: 4 },
+    ]);
+  });
+
+  it("keeps the quotes of a quoted word inside a longer query", () => {
+    expect(findSearchTokenRanges("npm is not the command: run 'npm' now", "run 'npm' now")).toEqual(
+      [
+        { start: 24, end: 27 },
+        { start: 28, end: 33 },
+        { start: 34, end: 37 },
+      ],
+    );
   });
 
   it("highlights a dotted capital I as the message matches it", () => {
@@ -790,6 +827,12 @@ describe("scoreMessageMatch", () => {
     expect(fts?.quality).toBe(1);
     expect(text.slice(fts?.offset)).toMatch(/^FTS and/);
     expect(scoreMessageMatch("saved two drafts", "fts")).toBeNull();
+    expect(scoreMessageMatch("मुझे किताब चाहिए", "ताब")).toBeNull();
+    expect(scoreMessageMatch("⚠️Fix login", "fix")).toEqual({ quality: 1, offset: 2 });
+    expect(scoreMessageMatch("कि⚠️Fix", '"⚠️Fix"')).toEqual({ quality: 1, offset: 2 });
+    expect(scoreMessageMatch("ฉันมีงาน", "งาน")).toEqual({ quality: 1, offset: 5 });
+    expect(scoreMessageMatch("আমি বাংলাদেশে থাকি", "বাংলা")).toEqual({ quality: 0.8, offset: 4 });
+    expect(scoreMessageMatch("ช่วยค้นหาไฟล์นี้", "ค้นหา")?.offset).toBe(4);
     expect(scoreMessageMatch("We trust the build", "rust")).toEqual({ quality: 0.3, offset: 4 });
     expect(scoreMessageMatch("Rust and trust", "rust")).toEqual({ quality: 1, offset: 0 });
     expect(scoreMessageMatch("Use the sidebar", '"sidebar"')).toEqual({ quality: 1, offset: 8 });

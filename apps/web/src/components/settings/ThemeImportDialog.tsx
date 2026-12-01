@@ -8,16 +8,20 @@ import { cn } from "../../lib/utils";
 import {
   getCustomThemes,
   installCustomTheme,
+  isReservedThemeId,
   removeCustomTheme,
   renameTheme,
+  themeIdFromName,
   updateCustomTheme,
   type ThemeDefinition,
 } from "../../themePalette";
 import {
   humanizeThemeName,
+  numberedThemeName,
   pairVsCodeThemes,
   parseThemeImport,
   resolveThemeLabelCollisions,
+  truncateThemeName,
 } from "../../vscodeThemeImport";
 import { Alert } from "../ui/alert";
 import { Button } from "../ui/button";
@@ -233,6 +237,7 @@ function ThemeImportBody({
   const [isReading, setIsReading] = useState(false);
   const [isDropTarget, setIsDropTarget] = useState(false);
   const [conflicts, setConflicts] = useState<ReadonlyArray<ThemeDefinition> | null>(null);
+  const [conflictFileName, setConflictFileName] = useState<string | null>(null);
   // A new file selection supersedes a pending import even if the selection is rejected.
   const importRequestRef = useRef(0);
   const isCurrentRequest = (requestId: number) =>
@@ -310,6 +315,7 @@ function ThemeImportBody({
     if (installed.length > 0) onImportedMany(installed, { updated: false });
     setError(failures.length > 0 ? failures.join("; ") : null);
     if (conflicting.length > 0) {
+      setConflictFileName(null);
       setConflicts(conflicting);
     } else if (installed.length > 0 && failures.length === 0) {
       onClose();
@@ -357,15 +363,19 @@ function ThemeImportBody({
     preferredName?: string | null,
   ): ThemeDefinition => {
     // renameTheme leaves the collection behind: updating a collection replaces every theme in it.
-    if (preferredName && preferredName.toLowerCase() !== theme.label.toLowerCase()) {
-      const candidate = renameTheme(theme, preferredName.slice(0, 48));
-      if (!isThemeIdTaken(candidate.id)) return candidate;
+    if (preferredName) {
+      const name = truncateThemeName(preferredName).trimEnd();
+      if (
+        name &&
+        name.toLowerCase() !== theme.label.toLowerCase() &&
+        !isReservedThemeId(themeIdFromName(name))
+      ) {
+        const candidate = renameTheme(theme, name);
+        if (!isThemeIdTaken(candidate.id)) return candidate;
+      }
     }
     for (let copy = 1; copy < 100; copy += 1) {
-      const candidate = renameTheme(
-        theme,
-        `${theme.label.slice(0, 48 - ` (${copy})`.length)} (${copy})`,
-      );
+      const candidate = renameTheme(theme, numberedThemeName(theme.label, ` (${copy})`));
       if (!isThemeIdTaken(candidate.id)) return candidate;
     }
     throw new Error(m(msg('Too many copies of "{label}".', { label: theme.label })));
@@ -376,8 +386,8 @@ function ThemeImportBody({
     const resolved: ThemeDefinition[] = [];
     const failures: string[] = [];
     const preferredName =
-      conflicts.length === 1 && fileName
-        ? humanizeThemeName(fileName.replace(/\.[^.]+$/, ""))
+      conflicts.length === 1 && conflictFileName
+        ? humanizeThemeName(conflictFileName.replace(/\.[^.]+$/, ""))
         : null;
     for (const theme of conflicts) {
       try {
@@ -405,8 +415,13 @@ function ThemeImportBody({
     else if (!error) onClose();
   };
 
+  const handleJsonChange = (nextJson: string) => {
+    setJson(nextJson);
+    setError(null);
+  };
+
   const handleSubmit = () => {
-    const oversized = describeOversizedThemeFile(json.length);
+    const oversized = describeOversizedThemeFile(new TextEncoder().encode(json).byteLength);
     if (oversized) {
       setError(oversized);
       return;
@@ -415,6 +430,7 @@ function ThemeImportBody({
       const theme = parseThemeImport(json);
       if (isThemeIdTaken(theme.id)) {
         setError(null);
+        setConflictFileName(fileName);
         setConflicts([theme]);
         return;
       }
@@ -493,7 +509,7 @@ function ThemeImportBody({
                 <T>Theme JSON</T>
               </label>
             </div>
-            <ThemeJsonEditor id="theme-json-editor" onChange={setJson} value={json} />
+            <ThemeJsonEditor id="theme-json-editor" onChange={handleJsonChange} value={json} />
           </div>
         );
         if (conflicts) {

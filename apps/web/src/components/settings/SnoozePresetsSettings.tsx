@@ -30,6 +30,7 @@ import {
   NumberFieldInput,
 } from "../ui/number-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import {
@@ -464,16 +465,7 @@ function DurationFields(props: { minutes: number; onChange: (minutes: number) =>
       >
         <NumberFieldGroup>
           <NumberFieldDecrement aria-label={gt("Decrease")} />
-          <NumberFieldInput
-            aria-label={gt("Amount")}
-            // Base UI commits on blur but not on Enter; refocus so keyboard users stay put.
-            onKeyDown={(event) => {
-              if (event.key !== "Enter") return;
-              const input = event.currentTarget;
-              input.blur();
-              input.focus();
-            }}
-          />
+          <NumberFieldInput aria-label={gt("Amount")} onKeyDown={commitNumberFieldOnEnter} />
           <NumberFieldIncrement aria-label={gt("Increase")} />
         </NumberFieldGroup>
       </NumberField>

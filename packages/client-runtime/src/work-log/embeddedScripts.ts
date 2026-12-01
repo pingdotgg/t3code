@@ -34,8 +34,11 @@ interface MappedText {
 interface Interpreter {
   readonly language: string;
   readonly inline: (flag: string) => boolean;
+  readonly shortFlags?: RegExp;
   readonly valueOptions?: ReadonlySet<string>;
   readonly scriptFileOptions?: ReadonlySet<string>;
+  /** A script file named `-` is read from stdin. */
+  readonly stdinScriptFile?: boolean;
   readonly stdin: "always" | "without-script-file" | "never";
   readonly positionalScript?: number;
   readonly repeatable?: boolean;
@@ -60,8 +63,10 @@ const SHELL: Interpreter = {
 
 const PYTHON: Interpreter = {
   language: "python",
+  // Bundles like -uc and -IBc; -W and -X take a value, so a c after them is that value.
   inline: flagIn("-c"),
-  valueOptions: new Set(["-W", "-X"]),
+  shortFlags: /^-(?!-)[bBdEiIOPqRsStuvx]*/u,
+  valueOptions: new Set(["-W", "-X", "--check-hash-based-pycs"]),
   scriptFileOptions: new Set(["-m"]),
   stdin: "without-script-file",
 };
@@ -92,11 +97,30 @@ const INTERPRETERS: Record<string, Interpreter> = {
   dash: SHELL,
   ash: SHELL,
   ksh: SHELL,
-  fish: { language: "fish", inline: flagIn("-c", "--command"), stdin: "without-script-file" },
+  fish: {
+    language: "fish",
+    inline: flagIn("-c", "--command"),
+    // Bundles like -lc and -ic; a c after -C, -d, -o or -p is that option's value.
+    shortFlags: /^-(?!-)[hilnNPv]*/u,
+    stdin: "without-script-file",
+  },
   node: {
     language: "javascript",
-    inline: flagIn("-e", "--eval", "-p", "--print"),
-    valueOptions: new Set(["-r", "--require", "--import", "--loader", "-C", "--conditions"]),
+    inline: flagIn("-e", "--eval", "-p", "--print", "-pe"),
+    valueOptions: new Set([
+      "-r",
+      "--require",
+      "--import",
+      "--loader",
+      "-C",
+      "--conditions",
+      "--input-type",
+      "--env-file",
+      "--env-file-if-exists",
+      "--experimental-loader",
+      "--title",
+      "--inspect-port",
+    ]),
     stdin: "without-script-file",
   },
   bun: { language: "typescript", inline: flagIn("-e", "--eval", "-p", "--print"), stdin: "never" },
@@ -110,17 +134,22 @@ const INTERPRETERS: Record<string, Interpreter> = {
   },
   ruby: {
     language: "ruby",
+    // Bundles like -ne and -lane; -i, -I, -r and -C take a value, so an e after them is that value.
     inline: flagIn("-e"),
+    shortFlags: /^-(?!-)(?:[acdlnpsSUvwy]|0[0-7]{0,3}|W[0-7]?|K[\x20-\x7e]?)*/u,
     valueOptions: new Set(["-r", "-I", "-C"]),
     stdin: "without-script-file",
+    repeatable: true,
   },
   perl: {
     language: "perl",
     // Bundles like -pe and -0777ne; in -pie or -Me the e is the value of -i or -M.
-    inline: (flag) => /^-[0-7acdfglnpsStTuUwWX]*[eE]$/u.test(flag),
+    inline: flagIn("-e", "-E"),
+    shortFlags: /^-(?!-)(?:[acdfgnpsStTuUwWX]|0[0-7]{0,3}|l0?[0-7]{0,3})*/u,
     // -M and -m take their module only attached (`-Mstrict`).
     valueOptions: new Set(["-I"]),
     stdin: "without-script-file",
+    repeatable: true,
   },
   osascript: {
     language: "applescript",
@@ -139,9 +168,17 @@ const INTERPRETERS: Record<string, Interpreter> = {
   psql: {
     ...SQL_SHELL,
     inline: flagIn("-c", "--command"),
+    // Bundles like -Atc and -Xtf; a c or f after -d, -h, -U and the like is that option's value.
+    shortFlags: /^-(?!-)[aAbeEHlnqsStwWxXz01]*/u,
     scriptFileOptions: new Set(["-f", "--file"]),
+    stdinScriptFile: true,
   },
-  mysql: { ...SQL_SHELL, inline: flagIn("-e", "--execute") },
+  mysql: {
+    ...SQL_SHELL,
+    inline: flagIn("-e", "--execute"),
+    // Bundles like -Ne and -sNe; an e after -D, -h, -u and the like is that option's value.
+    shortFlags: /^-(?!-)[AbBcCEfGHinNoqrstUvVwWX]*/u,
+  },
   sqlite3: { ...SQL_SHELL, inline: flagIn("-cmd"), positionalScript: 1 },
   duckdb: {
     ...SQL_SHELL,
@@ -153,15 +190,53 @@ const INTERPRETERS: Record<string, Interpreter> = {
 INTERPRETERS.powershell = INTERPRETERS.pwsh!;
 INTERPRETERS.mariadb = INTERPRETERS.mysql!;
 
+const JXA: Interpreter = { ...INTERPRETERS.osascript!, language: "javascript" };
+
+/** `osascript -l JavaScript` runs JXA; the last `-l` option wins, and the name is case-sensitive. */
+function isJxa(args: ReadonlyArray<Word>): boolean {
+  let language = "AppleScript";
+  for (let index = 0; index < args.length; index += 1) {
+    const value = args[index]!.value;
+    if (value === "-l") language = args[++index]?.value ?? language;
+    else if (value.startsWith("-l")) language = value.slice(2);
+    else if (value === "-e" || value === "-s") index += 1;
+    else if (!value.startsWith("-") || value === "-" || value === "--") break;
+  }
+  return language === "JavaScript";
+}
+
 const PROGRAM_WRAPPERS: Record<string, ReadonlySet<string>> = {
   env: new Set(["-u", "--unset", "-C", "--chdir"]),
-  sudo: new Set(["-u", "--user", "-g", "--group", "-C", "-D", "--chdir"]),
+  sudo: new Set([
+    "-u",
+    "--user",
+    "-g",
+    "--group",
+    "-C",
+    "--close-from",
+    "-D",
+    "--chdir",
+    "-p",
+    "--prompt",
+    "-h",
+    "--host",
+    "-r",
+    "--role",
+    "-t",
+    "--type",
+    "-T",
+    "--command-timeout",
+    "-R",
+    "--chroot",
+  ]),
   nice: new Set(["-n", "--adjustment"]),
   nohup: new Set(),
   exec: new Set(["-a"]),
   command: new Set(),
   builtin: new Set(),
+  timeout: new Set(["-k", "--kill-after", "-s", "--signal"]),
 };
+PROGRAM_WRAPPERS.gtimeout = PROGRAM_WRAPPERS.timeout!;
 
 const DELIMITER_LANGUAGES: Record<string, string> = {
   py: "python",
@@ -272,6 +347,7 @@ function programIndex(words: ReadonlyArray<Word>): number {
     const name = programName(words[index]!);
     if (!Object.hasOwn(PROGRAM_WRAPPERS, name)) return index;
     const valueOptions = PROGRAM_WRAPPERS[name]!;
+    const isTimeout = name === "timeout" || name === "gtimeout";
     index += 1;
     let optionsEnded = false;
     while (index < words.length) {
@@ -280,11 +356,18 @@ function programIndex(words: ReadonlyArray<Word>): number {
       if (isOption && value === "--") optionsEnded = true;
       // `env -- FOO=1 cmd` still takes assignments after the options end.
       if (isOption || /^[A-Za-z_]\w*=/u.test(value)) {
-        index += isOption && valueOptions.has(value) ? 2 : 1;
+        const takesValue =
+          isOption &&
+          (valueOptions.has(value) ||
+            (isTimeout && /^-[fpv]*[ks]$/u.test(value)) ||
+            (name === "env" && /^-[i0v]+[uC]$/u.test(value)) ||
+            (name === "sudo" && /^-[ABEHKNPSVbiklnsv]+[ugCDprtTR]$/u.test(value)));
+        index += takesValue ? 2 : 1;
       } else {
         break;
       }
     }
+    if (isTimeout) index += 1;
   }
   return index;
 }
@@ -299,21 +382,21 @@ function commandScripts(
   const program = words[index];
   if (!program) return [];
   const name = programName(program);
-  const interpreter = interpreterFor(name);
   const args = words.slice(index + 1);
+  const interpreter = name === "osascript" && isJxa(args) ? JXA : interpreterFor(name);
   const scripts: Array<{ language: string; mapped: MappedText }> = [];
 
   let readsStdinScript = false;
   if (interpreter) {
-    const found = interpreterArgs(interpreter, args);
+    const found = interpreterArgs(interpreter, args, name);
     for (const script of found.scripts) {
       const mapped = wordText(script.word, source);
       if (!mapped) continue;
-      const start = script.inValue ? mapped.text.indexOf("=") + 1 : 0;
-      scripts.push({ language: interpreter.language, mapped: sliceMapped(mapped, start) });
+      scripts.push({ language: interpreter.language, mapped: sliceMapped(mapped, script.start) });
     }
     readsStdinScript =
-      interpreter.stdin !== "never" && found.scripts.length === 0 && !found.scriptFromFile;
+      interpreter.stdin !== "never" &&
+      (found.useStdin || (found.scripts.length === 0 && !found.scriptFromFile));
   }
 
   const stdinLanguage = readsStdinScript ? interpreter?.language : undefined;
@@ -341,51 +424,77 @@ function isDescriptor(descriptor: HereDoc["descriptor"], fd: number): boolean {
 
 interface ScriptArgument {
   readonly word: Word;
-  readonly inValue: boolean;
+  readonly start: number;
 }
 
 function interpreterArgs(
   interpreter: Interpreter,
   args: ReadonlyArray<Word>,
-): { scripts: ScriptArgument[]; scriptFromFile: boolean } {
+  program: string,
+): { scripts: ScriptArgument[]; scriptFromFile: boolean; useStdin?: boolean } {
   const positionals: Word[] = [];
   const scripts: ScriptArgument[] = [];
-  const whole = (word: Word): ScriptArgument => ({ word, inValue: false });
+  const whole = (word: Word): ScriptArgument => ({ word, start: 0 });
   let optionsEnded = false;
   let scriptFromFile = false;
+  let shellInline = false;
+  let useStdin = false;
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!;
     const flag = interpreter.ignoreCase ? arg.value.toLowerCase() : arg.value;
-    if (!optionsEnded && flag === "--") {
+    if (!optionsEnded && (flag === "--" || (shellInline && flag === "-"))) {
       optionsEnded = true;
       continue;
     }
-    if (!optionsEnded && flag.startsWith("-") && flag !== "-") {
-      const [name = flag, value] = flag.startsWith("--") ? flag.split(/=(.*)/su) : [flag];
+    if (
+      !optionsEnded &&
+      (flag.startsWith("-") || (interpreter === SHELL && flag.startsWith("+"))) &&
+      flag !== "-"
+    ) {
+      let [name = flag, value] = flag.startsWith("--") ? flag.split(/=(.*)/su) : [flag];
+      const at = interpreter.shortFlags?.exec(flag)?.[0].length;
+      if (at && at < flag.length) [name, value] = [`-${flag[at]}`, flag.slice(at + 1) || undefined];
       if (interpreter.scriptFileOptions?.has(name)) {
         if (!interpreter.repeatable) return { scripts, scriptFromFile: true };
+        const file = value ?? args[index + 1]?.value;
+        if (file === undefined) return { scripts, scriptFromFile: true };
+        if (interpreter.stdinScriptFile && file === "-") useStdin = true;
         // SQL shells run `-f` files and `-c` statements alike, in order.
         scriptFromFile = true;
         if (value === undefined) index += 1;
         continue;
       }
+      if (interpreter === SHELL) {
+        // bash, dash, and sh accept `--long` options only before `-c` or `-s`.
+        if ((shellInline || useStdin) && name.startsWith("--") && LONG_OPTIONS_FIRST.has(program)) {
+          return { scripts, scriptFromFile: true };
+        }
+        // zsh and ksh attach `-o` names (`-oshwordsplit`).
+        const opts = program === "zsh" || program === "ksh" ? flag.split("o", 1)[0]! : flag;
+        // `-c` makes the first operand the script, so more options may follow it.
+        if (interpreter.inline(opts)) shellInline = true;
+        // `-s` reads the script from stdin even with operands.
+        if (/^[+-][a-zA-Z]*s[a-zA-Z]*$/u.test(opts)) useStdin = opts[0] === "-";
+        if (value === undefined) index += shellOptionValues(program, flag);
+        continue;
+      }
       if (interpreter.inline(name)) {
-        // Only POSIX shells skip a `--` after `-c`, and they never read a missing `-c` script from stdin.
-        const next =
-          args[index + (interpreter === SHELL && args[index + 1]?.value === "--" ? 2 : 1)];
-        if (value !== undefined) scripts.push({ word: arg, inValue: true });
+        const next = args[index + 1];
+        if (value !== undefined) scripts.push({ word: arg, start: flag.length - value.length });
         else if (next) scripts.push(whole(next));
-        else if (interpreter === SHELL) scriptFromFile = true;
+        else return { scripts, scriptFromFile: true };
         if (!interpreter.repeatable) return { scripts, scriptFromFile };
         if (value === undefined) index += 1;
         continue;
       }
-      if (value === undefined && interpreter.valueOptions?.has(flag)) index += 1;
+      if (value === undefined && interpreter.valueOptions?.has(name)) index += 1;
       continue;
     }
+    if (shellInline) return { scripts: [whole(arg)], scriptFromFile: false };
     positionals.push(arg);
     if (interpreter.stdin === "without-script-file" && !interpreter.subcommand) break;
   }
+  if (shellInline) return { scripts, scriptFromFile: true };
 
   if (interpreter.subcommand) {
     if (positionals[0]?.value !== interpreter.subcommand) return { scripts, scriptFromFile: true };
@@ -395,9 +504,23 @@ function interpreterArgs(
     scripts.push(...positionals.slice(interpreter.positionalScript).map(whole));
   }
   // SQL shells take databases as positional arguments, not script files.
-  if (interpreter.stdin === "always") return { scripts, scriptFromFile };
+  if (interpreter.stdin === "always" || useStdin) return { scripts, scriptFromFile, useStdin };
   const first = positionals[0];
   return { scripts, scriptFromFile: first !== undefined && first.value !== "-" };
+}
+
+const LONG_OPTIONS_FIRST = new Set(["bash", "dash", "sh"]);
+
+/** How many following words a shell option consumes as values. */
+function shellOptionValues(program: string, flag: string): number {
+  if (flag.startsWith("--")) {
+    return (program === "bash" || program === "sh") && SHELL.valueOptions?.has(flag) ? 1 : 0;
+  }
+  // zsh and ksh take an `-o` value attached (`-oextendedglob`); other shells read one word per o or O in a bundle (`-oe pipefail`).
+  if (program === "zsh" || program === "ksh") {
+    return /^[-+][a-zA-Z]+$/u.test(flag) && flag.indexOf("o") === flag.length - 1 ? 1 : 0;
+  }
+  return /^[-+][a-zA-Z]+$/u.test(flag) ? (flag.match(/[oO]/gu)?.length ?? 0) : 0;
 }
 
 function sliceMapped(mapped: MappedText, start: number): MappedText {
