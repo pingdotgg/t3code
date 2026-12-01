@@ -311,11 +311,16 @@ const resolveCanonicalFile = Effect.fn("AssetAccess.resolveCanonicalFile")(funct
   filePath: string,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
-  const nativeCanonicalFile = yield* ProjectFaviconResolver.optionOnNotFound(
-    fileSystem.realPath(filePath),
+  const nativeCanonicalFile = yield* fileSystem.realPath(filePath).pipe(
+    Effect.asSome,
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound" || error.reason._tag === "Unknown",
+      () => Effect.succeedNone,
+    ),
   );
   // Windows' native realpath returns ENOENT on drives without a mount-manager name
-  // (some USB and RAM-disk drivers) although the file is readable.
+  // (some USB and RAM-disk drivers), and UNKNOWN on some FUSE drives (rclone over
+  // WinFsp), although the file is readable.
   const canonicalFile = Option.isSome(nativeCanonicalFile)
     ? nativeCanonicalFile.value
     : yield* realPathWithoutNativeResolver(filePath);
