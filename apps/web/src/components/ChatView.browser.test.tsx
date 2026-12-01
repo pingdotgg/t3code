@@ -1299,6 +1299,46 @@ it("opening Settings without a page event closes the composer model picker and p
   await expect.element(permissions).not.toBeInTheDocument();
 });
 
+it("opening Settings with the slash menu open closes the menu and its tooltip", async () => {
+  using _environment = installFakeEnvironment([]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draftId = DraftId.make("draft-46584");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("thread-46584"),
+    });
+
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  // The shell snapshot has arrived once the sidebar lists the project, so the provider context is up.
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await insertText("/");
+  await expect.element(page.getByRole("option", { name: /^\/model/ })).toBeVisible();
+
+  // The menu's tooltip portal is a sibling of the composer, so hiding the composer alone
+  // leaves the tooltip painted over Settings.
+  await act(() => router.navigate({ to: "/settings" }));
+  await expect.element(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: /^\/model/ })).not.toBeInTheDocument();
+  expect(document.querySelector('[data-slot="tooltip-popup"]:not([data-ending-style])')).toBeNull();
+
+  await act(() => router.navigate({ to: "/draft/$draftId", params: { draftId } }));
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  // The draft still holds "/", so the menu reopens on the thread once it is unhidden.
+  await expect.element(page.getByRole("option", { name: /^\/model/ })).toBeVisible();
+});
+
 it("a new thread on a branch with changes opens them from thread details", async () => {
   using _environment = installFakeEnvironment([]);
   using _status = answerRpc(WS_METHODS.subscribeVcsStatus, () =>

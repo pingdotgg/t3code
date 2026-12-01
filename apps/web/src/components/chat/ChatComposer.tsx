@@ -4036,7 +4036,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   : ""}
               </div>
               <DeferredComposerCommandMenuLayer
-                open={composerSuggestionsVisible}
+                open={composerSuggestionsVisible && !composerMenusClosed}
                 anchor={composerMenuAnchor}
               >
                 <ComposerCommandMenu
