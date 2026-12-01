@@ -1,26 +1,34 @@
+import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   EnvironmentId,
   ProjectId,
   SourceControlProviderKind,
+  ThreadId,
   type PullRequestDetailView,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import appCss from "~/index.css?inline";
 import { BackgroundThreadContext } from "~/components/chat/backgroundThread";
+import { ToastProvider } from "~/components/ui/toast";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { isMacPlatform } from "~/lib/utils";
 import { act, fakeTimers, render } from "../../../test/render";
 
-const { command, permissions, reads, shown } = vi.hoisted(() => ({
+const { command, newThread, permissions, prepareThread, reads, shown } = vi.hoisted(() => ({
   command: vi.fn(),
+  newThread: vi.fn(),
   permissions: { checkout: true, operate: true },
+  prepareThread: vi.fn(),
   reads: { diff: [] as unknown[] },
   shown: { detail: null as PullRequestDetailView | null },
 }));
 
+vi.mock(import("~/hooks/useHandleNewThread"), () => ({
+  useNewThreadHandler: (() => newThread) as never,
+}));
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: (_environmentId: unknown, scope: unknown) =>
@@ -32,7 +40,7 @@ vi.mock(import("~/state/sourceControlActions"), async (original) => ({
   ...(await original()),
   usePreparePullRequestThreadAction: (() => ({
     isAllowed: permissions.checkout,
-    run: vi.fn(),
+    run: prepareThread,
     error: null,
   })) as never,
 }));
@@ -160,6 +168,8 @@ function setup() {
   reads.diff = [];
   shown.detail = detail;
   command.mockReset();
+  newThread.mockReset();
+  prepareThread.mockReset();
   useComposerDraftStore.setState({ draftsByThreadKey: {} });
   useGuideRunStore.setState(useGuideRunStore.getInitialState());
 }
@@ -413,4 +423,64 @@ it("closes the pull request composer when a command dialog opens and keeps the d
   await userEvent.click(trigger);
   await expect.element(commentField).toBeVisible();
   await expect.element(commentField).toHaveValue("Draft comment check");
+});
+
+it("stops a detail-panel checkout handoff when its loading toast is dismissed", async () => {
+  setup();
+  const checkoutDraftId = DraftId.make("detail-dismiss-draft");
+  const checkoutThreadId = ThreadId.make("detail-dismiss-thread");
+  const prepared = Promise.withResolvers<{
+    _tag: "Success";
+    value: {
+      branch: string;
+      worktreePath: string;
+      isOnPullRequestHead: boolean;
+      pullRequest: { url: string };
+    };
+  }>();
+  newThread.mockImplementation(async (projectRef) => {
+    useComposerDraftStore
+      .getState()
+      .setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), projectRef, checkoutDraftId, {
+        threadId: checkoutThreadId,
+      });
+    return { draftId: checkoutDraftId, threadId: checkoutThreadId };
+  });
+  prepareThread.mockReturnValueOnce(prepared.promise);
+
+  await using screen = await render(<ToastProvider>{panel()}</ToastProvider>);
+  const resolve = screen.getByRole("button", { name: "Resolve conflicts" });
+  await userEvent.click(resolve);
+  const toast = page.getByRole("dialog", { name: "Preparing the pull request checkout..." });
+  await expect.element(toast).toBeVisible();
+  await vi.waitFor(() => {
+    expect(prepareThread).toHaveBeenCalledTimes(1);
+  });
+  await userEvent.click(toast.getByText("Preparing the pull request checkout..."));
+  await expect.element(toast).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(toast).not.toBeInTheDocument();
+
+  await act(async () => {
+    prepared.resolve({
+      _tag: "Success",
+      value: {
+        branch: "feature",
+        worktreePath: "/workspace-worktrees/feature",
+        isOnPullRequestHead: true,
+        pullRequest: { url: detail.url },
+      },
+    });
+    await prepared.promise;
+  });
+
+  await expect.element(resolve).toBeEnabled();
+  await vi.waitFor(() => {
+    expect(
+      useComposerDraftStore.getState().getDraftSession(checkoutDraftId)?.branch ?? null,
+    ).toBeNull();
+    expect(useComposerDraftStore.getState().getComposerDraft(checkoutDraftId)?.prompt ?? "").toBe(
+      "",
+    );
+  });
 });
