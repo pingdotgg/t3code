@@ -109,6 +109,31 @@ describe("createBotFeedDeriver", () => {
     );
     expect(rows.map((row) => row.id)).toEqual(["ask", "reply", "sent"]);
     expect(rows.at(-1)).toMatchObject({ message: { role: "assistant", text: "PR merged." } });
+
+    // A worker's or another Bot's message, and the Bot's answer to it, stay out of the chat too.
+    const agentRun = RunId.make("turn-3");
+    const fromWorker = message("from-worker", "user", 5, "Done, PR is green.", agentRun) as Extract<
+      ThreadFeedEntry,
+      { type: "message" }
+    >;
+    const agent = createBotFeedDeriver()(
+      [
+        message("setup", "user", 0),
+        message("ask", "user", 0),
+        message("reply", "assistant", 1),
+        {
+          ...fromWorker,
+          message: {
+            ...fromWorker.message,
+            createdBy: "agent",
+            senderThreadId: ThreadId.make("worker"),
+          },
+        },
+        message("agent-reply", "assistant", 6, "Thanks, noted.", agentRun),
+      ],
+      settled,
+    );
+    expect(agent.rows.map((row) => row.id)).toEqual(["ask", "reply"]);
   });
 
   it("hands a turn the user wrote into back to them, without a steer badge", () => {
