@@ -7,6 +7,7 @@ AGENTS.md is upstream's (pingdotgg/t3code) and stays untouched. Where it conflic
 ## Project facts
 
 - Lead: Gerrit (git profile `gerrit`). Main only: the fork runs on our hosts and phones.
+- **Mobile first:** Gerrit and Nils drive T3 mostly from their phones (Android app), so mobile is the primary surface, not desktop. Design and check every user-facing change on mobile first (`apps/mobile`), then web/desktop; a change that only lands on web is not done (Gerrit, 2026-12-01).
 - Production: one hosted part, the Worker `gils-voice` (https://gils-voice.gils.workers.dev, `tools/voice-server/cloud`), shared Gils Cloudflare account, deployed by hand from `main` with `pnpm run deploy`.
 
 ## Notes
