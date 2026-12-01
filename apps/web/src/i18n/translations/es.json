@@ -6055,6 +6055,7 @@
   "fd93f4720ff70aaf": "Ninguna",
   "b6a29fff7c7c0808": "Nadie",
   "54420465784bb1bd": "Cargar comentarios anteriores",
+  "a315f1af55e1949b": "No se pudieron cargar los comentarios.",
   "9d82ebf35bfb4043": "Aquí no ha pasado nada todavía.",
   "b5ddadeb0810688c": "Estado",
   "93c1fc19d9bf1db0": "Participación",
@@ -6556,7 +6557,6 @@
   "849af2fa824fea55": "No se puede iniciar la grabación",
   "a271b4b0bc0bba8e": "Captura de pantalla guardada",
   "796eb1e3dbd2359e": "No se puede copiar la ruta de la captura de pantalla",
-  "ae32c462968b0f93": "No se puede copiar la captura de pantalla",
   "d96a16d699f1a6df": "No se puede capturar la pantalla",
   "b18dda39d9585f3e": "No se pudo capturar el elemento seleccionado",
   "cd312dae87fc794f": "La anotación se conservó sin la captura de pantalla.",
@@ -9624,7 +9624,7 @@
   "0e6c155d1fa85649": "Reducir el intervalo de comprobación de estado de proveedores",
   "aca42a9ff5f0242d": "Intervalo de comprobación de estado de proveedores en segundos",
   "6d23b21d23259063": "Aumentar el intervalo de comprobación de estado de proveedores",
-  "8188ba79577edefb": "Cuenta de Cursor",
+  "83913345842665dd": "Cuenta de Grok Build",
   "bf587581b2a3d24d": "Usando CURSOR_API_KEY. Quítala del entorno de este proveedor para iniciar sesión en el navegador.",
   "b0481e41f335f1d2": "Restablecer los ajustes del proveedor {provider} al valor predeterminado",
   "1a0c999db1e9896a": "Añadir proveedor",
@@ -12214,7 +12214,6 @@
   "5c3e33c17a1c7cf2": "Reactivar",
   "f8fec76a8dea38d4": "Borrador sin enviar",
   "b0b811c800c8af57": "Desfijar hilo",
-  "461acc49f173eb0b": "Fijar hilo",
   "4fca00950ff1db87": "Regenerando título",
   "6bf3499c98fc67f2": "Reactivado",
   "4851fe12e61ec84b": "Descartar notificación de reactivación",
@@ -13147,10 +13146,9 @@
   "c23c1f8ee3808edb": "Permitir",
   "53d6f3510e1d2505": "Trae tus proyectos",
   "f38cfff76578bff1": "Buscar mis proyectos",
-  "845c5d64893a2cd1": "Lee su historial de sesiones y su inicio de sesión para consultar a xAI tus créditos.",
   "693a46777fff9c2c": "Lee su base de datos de uso y su clave de Go para consultar a OpenCode tus límites de Go.",
   "53e3445f40979e50": "Lee su historial de conversaciones.",
-  "a7990527035b13c7": "Consulta a Cursor el uso de tu cuenta con la clave de API que diste a T3 Code.",
+  "c28218a21b0c1bc4": "Consulta a Grok Build el uso de tu cuenta con la clave de API que diste a T3 Code.",
   "dd05e52097323d6a": "Lee su historial de sesiones.",
   "1c90379ba4454864": "Mostrar también mis estadísticas de uso de estos agentes, lo que puede leer su inicio de sesión para consultar límites",
   "16d657e5243b12c1": [
@@ -13276,5 +13274,7 @@
   "38785e57e9d383b9": "Añadir proyecto y mover",
   "47d674b1232b75b5": "{count, plural, =1 {Se buscaron pull requests} other {Se buscaron pull requests {count} veces}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Se intentó buscar pull requests} other {Se intentó buscar pull requests {count} veces}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}",
+  "0ab16faca23d31b4": "Adjuntar al chat",
+  "5fa1bf9356566f49": "Abre el chat del que procede esta captura e inténtalo de nuevo."
 }

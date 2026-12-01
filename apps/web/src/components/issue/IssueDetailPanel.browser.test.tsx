@@ -1,4 +1,5 @@
-import type { IssueDetail } from "@t3tools/contracts";
+import { EnvironmentId, type IssueDetail } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -55,7 +56,9 @@ const detail = vi.hoisted(() => ({
 
 const state = vi.hoisted(() => ({
   openLink: vi.fn(async () => {}),
-  comment: vi.fn(async (_value: unknown) => ({ _tag: "Success" })),
+  comment: vi.fn(async (_value: unknown): Promise<AsyncResult.AsyncResult<void, string>> =>
+    AsyncResult.success(undefined),
+  ),
 }));
 
 vi.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => state.openLink }));
@@ -74,18 +77,25 @@ vi.mock(import("~/state/issues"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const actual = await original();
   const detailAtom = Atom.make(AsyncResult.success(detail));
-  const serviceDeskAtom = Atom.make(
+  const serviceDeskDetail = {
+    ...detail,
+    tracker: "jira",
+    host: "example.atlassian.net",
+    scope: "SUP",
+    key: "SUP-12",
+    displayKey: "SUP-12",
+    url: "https://example.atlassian.net/browse/SUP-12",
+    capabilities: { ...detail.capabilities, comment: true },
+    viewerPermissions: { ...detail.viewerPermissions, comment: true },
+    commentAudiences: true,
+  };
+  const serviceDeskAtom = Atom.make(AsyncResult.success(serviceDeskDetail));
+  const otherIssueAtom = Atom.make(
     AsyncResult.success({
-      ...detail,
-      tracker: "jira",
-      host: "example.atlassian.net",
-      scope: "SUP",
-      key: "SUP-12",
-      displayKey: "SUP-12",
-      url: "https://example.atlassian.net/browse/SUP-12",
-      capabilities: { ...detail.capabilities, comment: true },
-      viewerPermissions: { ...detail.viewerPermissions, comment: true },
-      commentAudiences: true,
+      ...serviceDeskDetail,
+      key: "SUP-13",
+      displayKey: "SUP-13",
+      url: "https://example.atlassian.net/browse/SUP-13",
     }),
   );
   const candidatesAtom = Atom.make(
@@ -107,7 +117,11 @@ vi.mock(import("~/state/issues"), async (original) => {
     issueEnvironment: {
       ...actual.issueEnvironment,
       detail: (({ input }: { input: { key: string } }) =>
-        input.key === "SUP-12" ? serviceDeskAtom : detailAtom) as never,
+        input.key === "SUP-12"
+          ? serviceDeskAtom
+          : input.key === "SUP-13"
+            ? otherIssueAtom
+            : detailAtom) as never,
       candidates: (() => candidatesAtom) as never,
       comment: { ...actual.issueEnvironment.comment, permissionAtom: () => allowed },
     },
@@ -250,6 +264,46 @@ describe("IssueDetailPanel", () => {
           ([value]) => (value as { input: { audience?: string } }).input.audience,
         ),
       ).toEqual(["public", "internal"]),
+    );
+  });
+
+  it("keeps an unsent draft and its audience across issues until it posts", async () => {
+    state.comment.mockClear();
+    state.comment.mockResolvedValueOnce(AsyncResult.failure(Cause.fail("Try again")));
+    const panel = (key: string) => (
+      <IssueDetailPanel
+        key={key}
+        environmentId={EnvironmentId.make("draft-env")}
+        reference={{ ...reference, tracker: "jira" as never, scope: "SUP", key }}
+      />
+    );
+    const body = "The billing portal is available again.";
+    await using screen = await render(panel("SUP-12"));
+    const field = screen.getByRole("textbox", { name: "Add a comment" });
+    const send = screen.getByRole("button", { name: "Comment", exact: true });
+    const internal = screen.getByRole("button", { name: "Internal note" });
+    const reply = screen.getByRole("button", { name: "Reply to customer" });
+
+    await userEvent.fill(field, body);
+    await internal.click();
+    await page.getByRole("menuitemradio", { name: "Reply to customer" }).click();
+
+    await screen.rerender(panel("SUP-13"));
+    await expect.element(field).toHaveValue("");
+    await expect.element(internal).toBeInTheDocument();
+
+    await screen.rerender(panel("SUP-12"));
+    await expect.element(field).toHaveValue(body);
+    await expect.element(reply).toBeInTheDocument();
+    await send.click();
+    await expect.element(send).toBeEnabled();
+    await expect.element(field).toHaveValue(body);
+
+    await send.click();
+    await expect.element(field).toHaveValue("");
+    await expect.element(internal).toBeInTheDocument();
+    expect(state.comment).toHaveBeenLastCalledWith(
+      expect.objectContaining({ input: expect.objectContaining({ body, audience: "public" }) }),
     );
   });
 });
