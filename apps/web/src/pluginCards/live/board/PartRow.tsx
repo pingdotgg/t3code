@@ -6,8 +6,15 @@ import { Badge } from "~/components/ui/badge";
 import { cn } from "~/lib/utils";
 import { formatElapsedDurationLabel } from "~/timestampFormat";
 
-import { failedCheckCount, formatCost, mergeRequestLabel, phaseSummary } from "./board.logic";
-import { PART_STATUS_LOOK, PHASE_SEGMENT_CLASS } from "./boardLook";
+import {
+  failedCheckCount,
+  failedPhase,
+  formatCost,
+  mergeRequestLabel,
+  phaseNameWithoutNumber,
+  phaseSummary,
+} from "./board.logic";
+import { PART_STATUS_LOOK, PHASE_SEGMENT_CLASS, PHASE_STATE_LOOK } from "./boardLook";
 
 export function usePartStatusText(): (part: PluginInitiativePart) => string {
   const gt = useGT();
@@ -27,13 +34,17 @@ export function usePartStatusText(): (part: PluginInitiativePart) => string {
         return gt("Up next");
       case "running": {
         const { current, total } = phaseSummary(part.phases);
-        return current === null
-          ? gt("Running")
-          : gt("Phase {index} of {total} · {name}", {
-              index: current.index,
-              total,
-              name: current.phase.name,
-            });
+        if (current === null) return gt("Running");
+        const name = phaseNameWithoutNumber(current.phase.name, current.index);
+        const where =
+          name === ""
+            ? gt("Phase {index} of {total}", { index: current.index, total })
+            : gt("Phase {index} of {total} · {name}", { index: current.index, total, name });
+        const failed = failedPhase(part.phases);
+        if (failed === null) return where;
+        return failed.index === current.index
+          ? gt("{where} failed", { where })
+          : gt("{where} · phase {failed} failed", { where, failed: failed.index });
       }
       case "gating":
         return gt("Running the gate");
@@ -105,11 +116,14 @@ export function PartRow({
   const animate = statusChanged || part.status !== mountedStatus;
   if (animate && !statusChanged) setStatusChanged(true);
 
-  const { icon: StatusIcon, className: iconColor } = PART_STATUS_LOOK[part.status];
   const title = part.title || part.id;
   const { done, total } = phaseSummary(part.phases);
-  const failing =
-    part.status === "gate-fail" || part.phases.some(({ state }) => state === "failed");
+  const phaseFailed = failedPhase(part.phases) !== null;
+  const failing = part.status === "gate-fail" || phaseFailed;
+  const { icon: StatusIcon, className: iconColor } =
+    part.status === "running" && phaseFailed
+      ? PHASE_STATE_LOOK.failed
+      : PART_STATUS_LOOK[part.status];
   const cost = formatCost(part.cost);
   const age =
     part.lastEventAt === null ? "" : formatElapsedDurationLabel(part.lastEventAt, Date.parse(now));
@@ -134,14 +148,19 @@ export function PartRow({
       <button
         type="button"
         aria-label={gt("{title}, {status}. Open details", { title, status })}
-        className="truncate text-start text-sm text-foreground/90 outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
+        className="flex min-w-0 items-center gap-1.5 text-start text-sm text-foreground/90 outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
         onClick={(event) => {
           // Safari does not focus buttons on click, so the sheet needs an explicit return target.
           event.currentTarget.focus({ preventScroll: true });
           onOpen(part.id);
         }}
       >
-        {title}
+        <span className="truncate">{title}</span>
+        {failing ? (
+          <span className="shrink-0 text-xs text-destructive-foreground sm:hidden">
+            {gt("Failed")}
+          </span>
+        ) : null}
       </button>
       {failing ? (
         <Badge

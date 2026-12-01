@@ -6,7 +6,7 @@ import { useState } from "react";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSwitchRow } from "../settings/components/SettingsSwitchRow";
-import { setConnectionTracesEnabled } from "./diagnosticsSetting";
+import { isConnectionTracesPreferenceOn, setConnectionTracesEnabled } from "./diagnosticsSetting";
 import { resolveTracingConfig } from "./tracing";
 
 /** False in builds without relay tracing configured, where there is nothing to turn off. */
@@ -40,9 +40,9 @@ export function ConnectionTracesSwitch() {
   const [saving, setSaving] = useState(false);
   const gt = useGT();
   const ready = AsyncResult.isSuccess(preferences) && !preferences.waiting;
-  const enabled = AsyncResult.isSuccess(preferences)
-    ? preferences.value.connectionTracesEnabled !== false
-    : true;
+  const enabled =
+    AsyncResult.isSuccess(preferences) &&
+    isConnectionTracesPreferenceOn(preferences.value.connectionTracesEnabled);
 
   const change = (value: boolean) => {
     setSaving(true);

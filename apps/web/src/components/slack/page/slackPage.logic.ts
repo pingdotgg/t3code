@@ -139,19 +139,36 @@ export function slackRateLimit(
 }
 
 /**
- * `undefined` is an older server that does not report the capability; it never beats a `true`,
- * and it still resolves to the existing not-connected state when nothing reports one.
+ * An environment seen with a gateway keeps the choice while it is disconnected, so its URL state
+ * and account are not handed to another environment. `undefined` is an older server, or one not
+ * connected yet in this session: it never beats a `true` and resolves to the connected fallback.
  */
 export function slackEnvironmentChoice(
   primary: EnvironmentId | null,
-  connected: ReadonlyArray<{
+  known: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
+    readonly connected: boolean;
     readonly slackGateway: boolean | undefined;
   }>,
-): EnvironmentId | null {
-  const hasGateway = connected.filter((entry) => entry.slackGateway === true);
-  if (primary !== null && hasGateway.some((entry) => entry.environmentId === primary)) {
-    return primary;
-  }
-  return hasGateway[0]?.environmentId ?? primary ?? connected[0]?.environmentId ?? null;
+): { readonly environmentId: EnvironmentId | null; readonly unavailable: boolean } {
+  const hasGateway = known.filter((entry) => entry.slackGateway === true);
+  const chosen =
+    primary !== null && hasGateway.some((entry) => entry.environmentId === primary)
+      ? primary
+      : (hasGateway[0]?.environmentId ??
+        primary ??
+        known.find((entry) => entry.connected)?.environmentId ??
+        null);
+  return {
+    environmentId: chosen,
+    unavailable: hasGateway.some((entry) => entry.environmentId === chosen && !entry.connected),
+  };
+}
+
+export function slackSettingsLink(environmentId: EnvironmentId) {
+  return {
+    to: "/settings/source-control" as const,
+    hash: "slack",
+    search: { machine: environmentId },
+  };
 }

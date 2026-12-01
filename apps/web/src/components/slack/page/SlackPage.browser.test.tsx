@@ -38,6 +38,7 @@ type Result<A> = AsyncResult.AsyncResult<A, unknown>;
 
 const state = vi.hoisted(() => ({
   environmentId: "environment" as string | null,
+  unavailable: false,
   activity: null as unknown,
   lists: {} as Record<string, unknown>,
   searches: {} as Record<string, unknown>,
@@ -105,6 +106,10 @@ vi.mock(import("~/state/use-atom-command"), async (original) => ({
 }));
 vi.mock(import("./useSlackPageEnvironmentId"), () => ({
   useSlackPageEnvironmentId: () => state.environmentId as EnvironmentId | null,
+  useSlackPageEnvironment: () => ({
+    environmentId: state.environmentId as EnvironmentId | null,
+    unavailable: state.unavailable,
+  }),
 }));
 vi.mock(import("../SlackConversationReader"), async () => {
   const { slackConversationKey: key } = await import("@t3tools/contracts");
@@ -232,6 +237,7 @@ const dropped = () =>
 
 function setup(initial: Result<SlackActivityState> = activity(activityRows)) {
   state.environmentId = environmentId;
+  state.unavailable = false;
   state.activity = initial;
   state.lists = { dms: list("dms", dmRows), threads: list("threads", threadRows) };
   state.searches = {};
@@ -274,8 +280,14 @@ async function renderPage(
     validateSearch: slackPageSearchFromUrl,
     component: SlackPage,
   });
+  const sourceControlSettings = createRoute({
+    getParentRoute: () => chat,
+    path: "settings/source-control",
+    validateSearch: (raw: Record<string, unknown>) => raw,
+    component: () => <div data-testid="source-control-settings" />,
+  });
   const router = createRouter({
-    routeTree: root.addChildren([chat.addChildren([slack])]),
+    routeTree: root.addChildren([chat.addChildren([slack, sourceControlSettings])]),
     history: createMemoryHistory({ initialEntries: [path] }),
   });
   await router.load();
@@ -460,6 +472,55 @@ it("shows Slack isn't available when the subscription fails, and Try again shows
   state.activity = activity(activityRows);
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
   await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
+});
+
+it("keeps the chosen environment's unavailable state while it is down, then restores its open conversation and query", async () => {
+  const { registry, setActivity } = setup();
+  await using screen = await renderPage(registry, { path: "/slack?channel=D0000000002&q=marcus" });
+  await expect.element(screen.getByTestId("slack-reader")).toBeVisible();
+
+  state.unavailable = true;
+  await setActivity(activity(activityRows));
+  await expect.element(screen.getByText("Slack isn't available here right now.")).toBeVisible();
+  expect(screen.container.querySelector("[data-testid=slack-reader]")).toBeNull();
+  expect(screen.container.querySelector("[data-slot=toggle-group]")).toBeNull();
+  expect(screen.router.state.location.search).toMatchObject({
+    channel: "D0000000002",
+    q: "marcus",
+  });
+
+  state.unavailable = false;
+  await setActivity(activity(activityRows));
+  await expect.element(screen.getByTestId("slack-reader")).toHaveTextContent("page D0000000002");
+  expect(screen.router.state.location.search).toMatchObject({
+    channel: "D0000000002",
+    q: "marcus",
+  });
+});
+
+it("opens source control settings scoped to the page's environment from Slack settings", async () => {
+  const { registry } = setup();
+  await using screen = await renderPage(registry);
+  await userEvent.click(screen.getByRole("button", { name: "Slack options" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Slack settings" }));
+  await expect.element(screen.getByTestId("source-control-settings")).toBeInTheDocument();
+  const { pathname, search, hash } = screen.router.state.location;
+  expect(pathname).toBe("/settings/source-control");
+  expect(search).toMatchObject({ machine: "environment" });
+  expect(hash).toBe("slack");
+});
+
+it("opens source control settings scoped to the page's environment from Connect Slack", async () => {
+  const { registry } = setup(
+    activity([], { _tag: "not-connected", reason: "unauthenticated", command: "mcp-gateway" }),
+  );
+  await using screen = await renderPage(registry);
+  await userEvent.click(screen.getByRole("button", { name: "Connect Slack" }));
+  await expect.element(screen.getByTestId("source-control-settings")).toBeInTheDocument();
+  const { pathname, search, hash } = screen.router.state.location;
+  expect(pathname).toBe("/settings/source-control");
+  expect(search).toMatchObject({ machine: "environment" });
+  expect(hash).toBe("slack");
 });
 
 it("shows skeleton rows while a list is pending, then its empty state", async () => {

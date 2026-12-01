@@ -5020,6 +5020,8 @@
   "df880341ff5855a4": "Nicht verfügbar · tippe auf Abspielen, um es erneut zu versuchen",
   "c789ca71fee32889": "Markdown-Bild",
   "b544b6d03b40aa09": "Bild nicht verfügbar. {detail}",
+  "402dbc52161d1b40": "Bild von {host} laden",
+  "fdbb4a26ea0a842d": "Tippe, um das Bild von {host} zu laden",
   "280c97ea2a4db41e": "Bild wird geladen…",
   "dafcea6833ff1b2f": "{appName}, Threads",
   "9e665ecb41862e2b": "Threads werden geladen…",

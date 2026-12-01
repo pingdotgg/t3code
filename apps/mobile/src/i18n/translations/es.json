@@ -5013,6 +5013,8 @@
   "df880341ff5855a4": "No disponible · toca reproducir para reintentar",
   "c789ca71fee32889": "Imagen de Markdown",
   "b544b6d03b40aa09": "Imagen no disponible. {detail}",
+  "402dbc52161d1b40": "Cargar imagen de {host}",
+  "fdbb4a26ea0a842d": "Toca para cargar la imagen de {host}",
   "280c97ea2a4db41e": "Cargando la imagen…",
   "dafcea6833ff1b2f": "{appName}, Hilos",
   "9e665ecb41862e2b": "Cargando hilos…",

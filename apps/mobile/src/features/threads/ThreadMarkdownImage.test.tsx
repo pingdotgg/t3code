@@ -103,6 +103,7 @@ import type { FilePreviewSource } from "../../components/ui/FilePreviewModal.typ
 import { useAssetUrlState } from "../../state/assets";
 import {
   MarkdownImageAvailableWidthContext,
+  ThreadDirectMarkdownImage,
   ThreadMarkdownImage,
   ThreadMarkdownImageView,
 } from "./ThreadMarkdownImage";
@@ -446,5 +447,111 @@ it("zooms the inline image around the pinch and keeps it until the source or fra
     }
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+const directImage = (uri: string, approvedRemoteUris: Set<string>) => (
+  <ThreadDirectMarkdownImage
+    uri={uri}
+    sourceKey={uri}
+    unavailable={false}
+    alt={null}
+    approvedRemoteUris={approvedRemoteUris}
+    onPressPreview={() => {}}
+  />
+);
+
+async function renderDirectImage(uri: string, approvedRemoteUris = new Set<string>()) {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await act(async () => root.render(directImage(uri, approvedRemoteUris)));
+  return {
+    container,
+    root,
+    rerender: (next: string, approved: Set<string>) =>
+      act(async () => root.render(directImage(next, approved))),
+    unmount: () => act(async () => root.unmount()),
+  };
+}
+
+it("holds a remote image behind a tap and names the host it would contact", async () => {
+  const view = await renderDirectImage("https://images.example.test/a.png");
+  try {
+    expect(view.container.querySelector("img")).toBeNull();
+    expect(view.container.textContent).toContain("images.example.test");
+    expect(view.container.textContent).not.toContain("Image unavailable");
+
+    await act(async () => harness.pressable.onPress?.({ nativeEvent: {} }));
+    expect(view.container.querySelector("img")).not.toBeNull();
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("shows the unavailable state when a tapped remote image fails", async () => {
+  const view = await renderDirectImage("https://images.example.test/a.png");
+  try {
+    await act(async () => harness.pressable.onPress?.({ nativeEvent: {} }));
+    await act(async () => harness.failImage());
+    expect(view.container.textContent).toContain("Image unavailable");
+  } finally {
+    await view.unmount();
+  }
+});
+
+it.each(["", "https://", "//"])("makes no request for the unparseable source %j", async (uri) => {
+  const view = await renderDirectImage(uri);
+  try {
+    expect(view.container.querySelector("img")).toBeNull();
+    expect(view.container.textContent).toContain("Image unavailable");
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("loads a data URI without a tap", async () => {
+  const view = await renderDirectImage("data:image/png;base64,iVBORw0KGgo=");
+  try {
+    expect(view.container.querySelector("img")).not.toBeNull();
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("keeps a tapped image loaded when its row remounts but asks again for a new approval set", async () => {
+  const uri = "https://images.example.test/a.png";
+  const approved = new Set<string>();
+  const first = await renderDirectImage(uri, approved);
+  await act(async () => harness.pressable.onPress?.({ nativeEvent: {} }));
+  await first.unmount();
+
+  const scrolledBack = await renderDirectImage(uri, approved);
+  try {
+    expect(scrolledBack.container.querySelector("img")).not.toBeNull();
+  } finally {
+    await scrolledBack.unmount();
+  }
+
+  const reopened = await renderDirectImage(uri, new Set());
+  try {
+    expect(reopened.container.querySelector("img")).toBeNull();
+    expect(reopened.container.textContent).toContain("images.example.test");
+  } finally {
+    await reopened.unmount();
+  }
+});
+
+it("asks again when the same row switches to a different remote source", async () => {
+  const approved = new Set<string>();
+  const view = await renderDirectImage("https://images.example.test/a.png", approved);
+  try {
+    await act(async () => harness.pressable.onPress?.({ nativeEvent: {} }));
+    expect(view.container.querySelector("img")).not.toBeNull();
+
+    await view.rerender("https://images.example.test/b.png", approved);
+    expect(view.container.querySelector("img")).toBeNull();
+  } finally {
+    await view.unmount();
   }
 });

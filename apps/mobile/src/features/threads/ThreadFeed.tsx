@@ -341,6 +341,7 @@ import { useOpenThreadLink } from "./useOpenThreadLink";
 import {
   MarkdownImageAvailableWidthContext,
   ThreadMarkdownImage,
+  ThreadDirectMarkdownImage,
   ThreadMarkdownImageUnavailable,
   ThreadMarkdownImageView,
 } from "./ThreadMarkdownImage";
@@ -3211,6 +3212,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     previewTunnelOff ? null : loopbackUrlForDevice(href);
   // Recycling a row disposes its native audio player, so a started clip's row stays rendered.
   const [retainedMediaRowId, setRetainedMediaRowId] = useState<string | null>(null);
+  const [approvedRemoteImageUris] = useState(() => new Set<string>());
   const focused = useIsFocused();
   if (!focused && retainedMediaRowId !== null) setRetainedMediaRowId(null);
   const { themeAppearance } = useAppearancePreferences();
@@ -3747,8 +3749,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const imageSource = classifyMarkdownImageSource(image.href, props.workspaceRoot ?? null);
     if (imageSource._tag === "Direct") {
       return (
-        <ThreadMarkdownImageView
+        <ThreadDirectMarkdownImage
           uri={normalizeNativeMarkdownUrl(imageSource.uri)}
+          approvedRemoteUris={approvedRemoteImageUris}
           sourceKey={imageSource.uri}
           format={
             /\.svg(?:[?#]|$)/i.test(imageSource.uri) ||

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "@effect/vitest";
 import {
   isGeneratedNoteKey,
   isNoteFileName,
+  isStrayFileName,
   newNoteKey,
   parseNoteFile,
   rewriteNote,
@@ -338,6 +339,28 @@ describe("isNoteFileName", () => {
     "~a.md",
   ])("rejects %s", (name) => {
     expect(isNoteFileName(name)).toBe(false);
+  });
+});
+
+describe("isStrayFileName", () => {
+  it.each(["x~1.png", "a~b~c.txt", "layout.tmpl", "my.tmplate.md", "report.docx"])(
+    "keeps %s",
+    (name) => {
+      expect(isStrayFileName(name)).toBe(false);
+    },
+  );
+
+  it.each([
+    "~$x.docx",
+    "~WRL0001.tmp",
+    "x.md~",
+    "~",
+    ".a.md.k3.tmp",
+    "x.tmp",
+    "a.tmp.md",
+    "a.md.tmp-1",
+  ])("hides %s", (name) => {
+    expect(isStrayFileName(name)).toBe(true);
   });
 });
 

@@ -5022,6 +5022,8 @@
   "df880341ff5855a4": "Unavailable · tap play to retry",
   "c789ca71fee32889": "Markdown image",
   "b544b6d03b40aa09": "Image unavailable. {detail}",
+  "402dbc52161d1b40": "Load image from {host}",
+  "fdbb4a26ea0a842d": "Tap to load image from {host}",
   "280c97ea2a4db41e": "Loading image…",
   "dafcea6833ff1b2f": "{appName}, Threads",
   "9e665ecb41862e2b": "Loading threads…",

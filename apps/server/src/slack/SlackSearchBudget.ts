@@ -41,15 +41,16 @@ export const make: Effect.Effect<SlackSearchBudget["Service"]> = Effect.gen(func
       const dailyUses = current.utcDay === utcDay ? current.dailyUses : 0;
       const recentUses = current.recentUses.filter((at) => at > now - MINUTE_MS);
       const oldestUse = recentUses[0];
-      const retryAt = Math.min(
+      // Search stays blocked until every limit has cleared, so the countdown follows the last one.
+      const retryAt = Math.max(
         recentUses.length >= SLACK_SEARCH_PER_MINUTE && oldestUse !== undefined
           ? oldestUse + MINUTE_MS
-          : Infinity,
-        dailyUses >= SLACK_SEARCH_PER_DAY ? (utcDay + 1) * DAY_MS : Infinity,
-        current.pauseUntil > now ? current.pauseUntil : Infinity,
+          : -Infinity,
+        dailyUses >= SLACK_SEARCH_PER_DAY ? (utcDay + 1) * DAY_MS : -Infinity,
+        current.pauseUntil > now ? current.pauseUntil : -Infinity,
       );
 
-      if (retryAt !== Infinity) {
+      if (retryAt !== -Infinity) {
         const seconds = Math.ceil((retryAt - now) / MILLISECONDS_PER_SECOND);
         return [Math.max(1, Math.min(seconds, Number.MAX_SAFE_INTEGER)), current];
       }

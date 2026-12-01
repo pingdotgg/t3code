@@ -258,10 +258,16 @@ const headlineOf = (
   if (running !== undefined) {
     const total = running.phases.length;
     const done = running.phases.filter((phase) => phase.state === "done").length;
+    const runningAt = running.phases.findIndex((phase) => phase.state === "running");
+    const currentAt =
+      runningAt === -1 ? running.phases.findIndex((phase) => phase.state === "failed") : runningAt;
     return {
       kind: "running",
       part: running.id,
-      phase: total === 0 ? null : { index: Math.min(done + 1, total), total },
+      phase:
+        total === 0
+          ? null
+          : { index: currentAt === -1 ? Math.min(done + 1, total) : currentAt + 1, total },
       nextPart: parts.find((part) => part.status === "queued")?.id ?? null,
     };
   }

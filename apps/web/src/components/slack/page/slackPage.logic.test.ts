@@ -9,6 +9,9 @@ import {
 import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
 import { describe, expect, it } from "vite-plus/test";
 
+import { resolveSettingsScope } from "../../settings/settingsScope";
+import { validateSettingsRouteSearch } from "../../settings/settingsScopeNavigation";
+
 import {
   SLACK_SEARCH_QUERY_MAX_CHARS,
   groupSlackActivityRows,
@@ -22,6 +25,7 @@ import {
   slackPageSearchFromUrl,
   slackRateLimit,
   slackSearchQuery,
+  slackSettingsLink,
   slackUnreadRowCount,
 } from "./slackPage.logic";
 
@@ -403,10 +407,11 @@ describe("slackEnvironmentChoice", () => {
   const primary = EnvironmentId.make("primary");
   const secondary = EnvironmentId.make("secondary");
   const tertiary = EnvironmentId.make("tertiary");
-  const entry = (environmentId: EnvironmentId, slackGateway: boolean | undefined) => ({
-    environmentId,
-    slackGateway,
-  });
+  const entry = (
+    environmentId: EnvironmentId,
+    slackGateway: boolean | undefined,
+    connected = true,
+  ) => ({ environmentId, slackGateway, connected });
 
   it.each([
     ["primary has the gateway", primary, [entry(secondary, true), entry(primary, true)], primary],
@@ -453,20 +458,93 @@ describe("slackEnvironmentChoice", () => {
       tertiary,
     ],
     [
-      "a primary that is not connected is not chosen over a capable one",
+      "a primary that is not listed is not chosen over a capable one",
       primary,
       [entry(secondary, true)],
       secondary,
     ],
     [
-      "a primary that is not connected stays when none has it",
+      "a primary that is not listed stays when none has it",
       primary,
       [entry(secondary, false)],
       primary,
     ],
     ["no environments", null, [], null],
-    ["a primary and nothing connected", primary, [], primary],
-  ] as const)("%s", (_name, primaryId, connected, expected) => {
-    expect(slackEnvironmentChoice(primaryId, connected)).toBe(expected);
+    ["a primary and nothing listed", primary, [], primary],
+  ] as const)("%s", (_name, primaryId, known, expected) => {
+    expect(slackEnvironmentChoice(primaryId, known).environmentId).toBe(expected);
+  });
+
+  it.each([
+    [
+      "a primary that had the gateway and dropped stays chosen over a connected one",
+      primary,
+      [entry(secondary, true), entry(primary, true, false)],
+      { environmentId: primary, unavailable: true },
+    ],
+    [
+      "a secondary that had the gateway and dropped stays chosen when it comes first",
+      null,
+      [entry(secondary, true, false), entry(tertiary, true)],
+      { environmentId: secondary, unavailable: true },
+    ],
+    [
+      "the same environment is chosen again, connected, once it reconnects",
+      primary,
+      [entry(secondary, true), entry(primary, true)],
+      { environmentId: primary, unavailable: false },
+    ],
+    [
+      "a dropped environment never seen with a gateway does not hold the choice",
+      primary,
+      [entry(primary, undefined, false), entry(secondary, true)],
+      { environmentId: secondary, unavailable: false },
+    ],
+    [
+      "a dropped environment known to lack the gateway does not hold the choice",
+      primary,
+      [entry(primary, false, false), entry(secondary, true)],
+      { environmentId: secondary, unavailable: false },
+    ],
+    [
+      "no gateway anywhere keeps the first connected one rather than a dropped one",
+      null,
+      [entry(secondary, undefined, false), entry(tertiary, false)],
+      { environmentId: tertiary, unavailable: false },
+    ],
+    [
+      "no gateway anywhere and a dropped primary keeps the primary, resolving as before",
+      primary,
+      [entry(primary, undefined, false), entry(secondary, false)],
+      { environmentId: primary, unavailable: false },
+    ],
+    ["nothing known has no choice", null, [], { environmentId: null, unavailable: false }],
+  ] as const)("%s", (_name, primaryId, known, expected) => {
+    expect(slackEnvironmentChoice(primaryId, known)).toEqual(expected);
+  });
+});
+
+describe("slackSettingsLink", () => {
+  const work = EnvironmentId.make("work");
+
+  it("opens the Slack section of source control settings", () => {
+    const link = slackSettingsLink(work);
+    expect(link.to).toBe("/settings/source-control");
+    expect(link.hash).toBe("slack");
+  });
+
+  it("carries the Slack environment as the settings scope, so a save writes only that server", () => {
+    const personal = EnvironmentId.make("personal");
+    const environments = [
+      { environmentId: personal, label: "Personal" },
+      { environmentId: work, label: "Work" },
+    ];
+    const scope = resolveSettingsScope(
+      validateSettingsRouteSearch({ ...slackSettingsLink(work).search }),
+      [],
+      environments,
+    );
+    expect(scope.kind).toBe("environment");
+    expect(scope.environmentIds).toEqual([work]);
   });
 });

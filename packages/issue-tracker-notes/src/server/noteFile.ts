@@ -158,6 +158,7 @@ export function rewriteNote(
 
 const PARTIAL_DOWNLOAD = /\.(?:part|partial|crdownload|download)$/iu;
 const SYSTEM_FILES = new Set(["thumbs.db", "desktop.ini"]);
+const TEMP_EXTENSION = /\.tmp(?:[.-]|$)/u;
 
 /**
  * Files no person put in the folder on purpose: hidden and system files, editor temps and Office
@@ -166,8 +167,9 @@ const SYSTEM_FILES = new Set(["thumbs.db", "desktop.ini"]);
 export function isStrayFileName(name: string): boolean {
   return (
     name.startsWith(".") ||
-    name.includes(".tmp") ||
-    name.includes("~") ||
+    TEMP_EXTENSION.test(name) ||
+    name.startsWith("~") ||
+    name.endsWith("~") ||
     name.includes(".sync-conflict-") ||
     name.includes(" (conflicted copy") ||
     PARTIAL_DOWNLOAD.test(name) ||

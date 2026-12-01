@@ -6,6 +6,7 @@ import {
   type SlackConnectionStatus,
   type SlackConversationRef,
   type SlackError,
+  type SlackErrorReason,
   type SlackListTab,
   type SlackMarkSeenInput,
   type SlackRow,
@@ -29,6 +30,7 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -158,6 +160,14 @@ const ROW_LIMIT = 200;
 const ROW_MAX_AGE_MS = 7 * 24 * 3_600_000;
 const SETTLE_WAIT = "10 seconds";
 const READ_CONCURRENCY = 2;
+/** The live cursor moves past a trigger once it is delivered, so a failed read is not retried by replay. */
+const TRIGGER_READ_RETRIES = 3;
+const TRIGGER_READ_RETRY_BASE = "1 second";
+const TRANSIENT_READ_REASONS: ReadonlySet<SlackErrorReason> = new Set([
+  "unavailable",
+  "rate-limited",
+  "failed",
+]);
 const CATCH_UP_LIMIT = 20;
 const EVENT_BACKLOG = 256;
 const ALL_TABS: ReadonlyArray<SlackListTab> = ["dms", "threads", "channels"];
@@ -463,7 +473,14 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
             limit: 1,
             resolve_names: true,
           })
-    ).pipe(Effect.result);
+    ).pipe(
+      Effect.retry({
+        schedule: Schedule.exponential(TRIGGER_READ_RETRY_BASE),
+        times: TRIGGER_READ_RETRIES,
+        while: (error) => TRANSIENT_READ_REASONS.has(error.reason),
+      }),
+      Effect.result,
+    );
 
     if (Result.isFailure(response)) {
       const error = response.failure;
@@ -789,7 +806,9 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
     };
 
     const cursor = yield* store.streamCursor;
-    yield* SlackLiveEvents.run(cursor).pipe(
+    yield* SlackLiveEvents.run(cursor, {
+      catchUpOnFirstConnect: (yield* Ref.get(rows)).size === 0,
+    }).pipe(
       Stream.provideService(SlackGateway, gateway),
       Stream.provideService(SlackEventSource, source),
       Stream.runForEach((signal) =>

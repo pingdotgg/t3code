@@ -79,6 +79,7 @@ const errorOf = (cause: Cause.Cause<SlackError>) =>
 
 export const run = (
   initialCursor: SlackStreamCursor | undefined,
+  options: { readonly catchUpOnFirstConnect?: boolean } = {},
 ): Stream.Stream<SlackLiveSignal, never, SlackGateway | SlackEventSource> =>
   Stream.unwrap(
     Effect.gen(function* () {
@@ -89,12 +90,16 @@ export const run = (
       let failures = 0;
       let lastCursorAt: number | undefined;
       let pendingCatchUpSince: number | undefined;
+      let catchUpOnConnect = options.catchUpOnFirstConnect === true;
       let lastWarned: string | undefined;
       const seenEventIds = new Set<string>();
 
       const connect = Effect.fn("SlackLiveEvents.connect")(function* () {
         const now = yield* Clock.currentTimeMillis;
-        const catchUp = cursor === undefined || now - cursor.lastFrameAt > SLACK_CATCH_UP_GAP_MS;
+        const catchUp =
+          catchUpOnConnect ||
+          cursor === undefined ||
+          now - cursor.lastFrameAt > SLACK_CATCH_UP_GAP_MS;
         const response = yield* gateway.call("slack_stream_ticket", {}).pipe(
           Effect.result,
           Effect.catchDefect((defect) => Effect.succeed(Result.fail(unexpected(defect)))),
@@ -113,6 +118,7 @@ export const run = (
           return attempt;
         }
         const ticket = Redacted.make(response.success.ticket);
+        catchUpOnConnect = false;
         if (catchUp && cursor !== undefined) cursor = { ...cursor, lastEventId: undefined };
         if (catchUp && pendingCatchUpSince === undefined) {
           pendingCatchUpSince = Math.max(

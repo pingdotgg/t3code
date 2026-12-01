@@ -4,7 +4,7 @@ import { CSS } from "@dnd-kit/utilities";
 import type { PluginBoardColumn, PluginBoardState } from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { CloudOffIcon, EllipsisIcon, HandIcon } from "lucide-react";
+import { CircleAlertIcon, CloudOffIcon, EllipsisIcon, HandIcon } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 
 import { Badge } from "~/components/ui/badge";
@@ -149,6 +149,19 @@ export function BoardInitiativeRow({
       meta.push({ key: "note", node: <span className="min-w-0 truncate">{closed.note}</span> });
     }
   } else {
+    if (card.partsFailing > 0) {
+      meta.push({
+        key: "failing",
+        node: (
+          <span className="flex items-center gap-1 text-destructive-foreground">
+            <CircleAlertIcon aria-hidden className="size-4 shrink-0" />
+            {gt("{count, plural, one {# part failing} other {# parts failing}}", {
+              count: card.partsFailing,
+            })}
+          </span>
+        ),
+      });
+    }
     if (wave !== null && wave.total > 0) {
       meta.push({
         key: "wave",

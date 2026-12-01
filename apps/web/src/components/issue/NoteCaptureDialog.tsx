@@ -115,7 +115,7 @@ function NoteCaptureDialog() {
         project.environmentId === currentEnvironmentId && project.id === currentProjectId,
     );
     return {
-      target: resolveNoteCaptureTarget({
+      resolution: resolveNoteCaptureTarget({
         current: currentProject
           ? { environmentId: currentProject.environmentId, projectId: currentProject.id }
           : null,
@@ -136,14 +136,24 @@ function NoteCaptureDialog() {
     };
   });
 
-  return setup.target === null ? (
-    <NoteCaptureUnavailable />
-  ) : (
-    <NoteCaptureForm target={setup.target} initialRepository={setup.repository} />
+  if (setup.resolution.status === "ready") {
+    return (
+      <NoteCaptureForm target={setup.resolution.target} initialRepository={setup.repository} />
+    );
+  }
+  const unavailableId = setup.resolution.environmentId;
+  return (
+    <NoteCaptureUnavailable
+      environmentLabel={
+        environments.find((environment) => environment.environmentId === unavailableId)?.label ??
+        null
+      }
+    />
   );
 }
 
-function NoteCaptureUnavailable() {
+function NoteCaptureUnavailable({ environmentLabel }: { environmentLabel: string | null }) {
+  const gt = useGT();
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : closeNoteCapture())}>
       <DialogPopup className="max-w-md">
@@ -152,9 +162,19 @@ function NoteCaptureUnavailable() {
             <T>New note</T>
           </DialogTitle>
           <DialogDescription>
-            <T>
-              Notes need a connected environment that supports issues. Connect one, then try again.
-            </T>
+            {environmentLabel === null ? (
+              <T>
+                Notes need a connected environment that supports issues. Connect one, then try
+                again.
+              </T>
+            ) : (
+              gt(
+                "Notes cannot be saved to {environment} right now. Reconnect it, then try again.",
+                {
+                  environment: environmentLabel,
+                },
+              )
+            )}
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
@@ -191,6 +211,7 @@ function NoteCaptureForm({
   const uploads = useAttachmentUploadStore((state) => state.uploadsByImageId);
   const serverConfig = useServerConfigs().get(environmentId);
   const createNote = useAtomCommand(issueEnvironment.create, { reportFailure: false });
+  const updateNote = useAtomCommand(issueEnvironment.update, { reportFailure: false });
   const listNotes = useAtomCommand(issueEnvironment.listPage, { reportFailure: false });
 
   const summary = summarizeNoteUploads(files, uploads, environmentId);
@@ -292,6 +313,20 @@ function NoteCaptureForm({
         const result = await createNote({ environmentId, input });
         if (result._tag === "Failure") throw squashAtomCommandFailure(result);
         return result.value;
+      },
+      updateNote: async (key, nextBody) => {
+        const result = await updateNote({
+          environmentId,
+          input: {
+            projectId,
+            tracker: IssueTrackerKind.make(NOTES_TRACKER),
+            host: NOTES_TRACKER,
+            scope: NOTES_TRACKER,
+            key,
+            body: nextBody,
+          },
+        });
+        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
       },
     });
     if (outcome.kind === "failed") {

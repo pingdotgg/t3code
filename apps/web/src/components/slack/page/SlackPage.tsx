@@ -27,14 +27,14 @@ import { SlackConversationReader } from "../SlackConversationReader";
 import { useSlackActivity } from "../useSlackActivity";
 import { SlackPageListColumn, SlackPageRowsSkeleton } from "./SlackPageListColumn";
 import { SlackPageSearchResults } from "./SlackPageSearchResults";
-import { slackPageConversation, type SlackPageSearch } from "./slackPage.logic";
-import { useSlackPageEnvironmentId } from "./useSlackPageEnvironmentId";
+import { slackPageConversation, slackSettingsLink, type SlackPageSearch } from "./slackPage.logic";
+import { useSlackPageEnvironment } from "./useSlackPageEnvironmentId";
 
 export function SlackPage() {
   const gt = useGT();
   const navigate = useNavigate({ from: "/slack" });
   const search = useSearch({ from: "/_chat/slack" });
-  const environmentId = useSlackPageEnvironmentId();
+  const { environmentId, unavailable } = useSlackPageEnvironment();
   const environmentLabel = useEnvironment(environmentId)?.label;
   const { state, failed, retry } = useSlackActivity(environmentId);
   const [openedRow, setOpenedRow] = useState<SlackRow | null>(null);
@@ -50,6 +50,7 @@ export function SlackPage() {
   const status = state?.status;
   const live =
     environmentId !== null &&
+    !unavailable &&
     !failed &&
     (status?._tag === "connected" ||
       (status?._tag === "reconnecting" && status.userId !== undefined));
@@ -94,7 +95,7 @@ export function SlackPage() {
   }, [selectedKey]);
 
   let centred: ReactNode = null;
-  if (environmentId === null || failed) {
+  if (environmentId === null || unavailable || failed) {
     centred = <SlackUnavailableState onRetry={retry} />;
   } else if (status?._tag === "not-connected") {
     centred = <SlackNotConnectedState status={status} environmentId={environmentId} />;
@@ -154,9 +155,7 @@ export function SlackPage() {
                 {gt("Open Slack")}
               </MenuItem>
             )}
-            <MenuItem
-              onClick={() => void navigate({ to: "/settings/source-control", hash: "slack" })}
-            >
+            <MenuItem onClick={() => void navigate(slackSettingsLink(environmentId))}>
               <SettingsIcon aria-hidden />
               {gt("Slack settings")}
             </MenuItem>

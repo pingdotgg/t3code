@@ -370,16 +370,42 @@ it.layer(NodeServices.layer)("initiative board", (it) => {
   it.effect.each([
     { name: "the slug is invalid", slug: "../alpha" },
     { name: "the initiative has no ledger", slug: "beta" },
-    { name: "dp cannot read the initiative", slug: "alpha", dpFails: true },
-  ])("ends the subscription with source-failed when $name", ({ slug, dpFails }) =>
+  ])("ends the subscription with source-failed when $name", ({ slug }) =>
     withBoard((fixture, board) =>
       Effect.gen(function* () {
-        if (dpFails === true) fixture.shows.delete("alpha");
         fixture.shows.set("beta", initiativeShow(fixture));
         const error = yield* Effect.flip(Stream.runCollect(board.subscribe(slug)));
         assert.strictEqual(error.reason, "source-failed");
       }),
     ),
+  );
+
+  it.effect(
+    "keeps the subscription open and emits the board once a failed first read recovers",
+    () =>
+      withBoard((fixture, board) =>
+        Effect.gen(function* () {
+          fixture.shows.delete("alpha");
+          const boards = yield* collectBoards(board);
+          yield* awaitCall(fixture, "show alpha");
+
+          yield* recheck;
+          yield* awaitCall(fixture, "show alpha");
+          assert.deepStrictEqual(yield* Queue.clear(boards), []);
+          assert.isAbove(fixture.warnings.length, 0);
+
+          fixture.shows.set("alpha", initiativeShow(fixture));
+          yield* recheck;
+          const first = yield* Queue.take(boards);
+
+          assert.strictEqual(first.slug, "alpha");
+          assert.strictEqual(first.title, "Alpha rollout");
+          assert.deepStrictEqual(
+            partsOf(first).map((part) => part.id),
+            ["part-a", "part-b", "part-c", "part-d"],
+          );
+        }),
+      ),
   );
 
   it.effect("re-reads only a changed worktree and stays quiet when nothing changed", () =>

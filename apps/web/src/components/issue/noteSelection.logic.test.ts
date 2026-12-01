@@ -224,6 +224,53 @@ describe("startThreadWithNotes", () => {
     expect(newThread).not.toHaveBeenCalled();
   });
 
+  it("opens the draft on the notes' own environment when the default project is on another", async () => {
+    const work = EnvironmentId.make("work");
+    const onWork = { ...a, environmentId: work, projectId: ProjectId.make("work-project") };
+    const newThread = vi.fn(async (_ref: ScopedProjectRef, _options: { prompt: string }) => ({
+      draftId,
+    }));
+
+    const outcome = await startThreadWithNotes({
+      notes: [onWork, { ...b, environmentId: work, projectId: ProjectId.make("work-project") }],
+      projectRef,
+      newThread,
+      addNotes: vi.fn(),
+    });
+
+    expect(outcome).toEqual({ status: "started" });
+    expect(newThread.mock.calls[0]![0]).toEqual({
+      environmentId: work,
+      projectId: ProjectId.make("work-project"),
+    });
+  });
+
+  it("keeps the given project when it is on the notes' environment", async () => {
+    const newThread = vi.fn(async (_ref: ScopedProjectRef, _options: { prompt: string }) => ({
+      draftId,
+    }));
+
+    await startThreadWithNotes({ notes: [a], projectRef, newThread, addNotes: vi.fn() });
+
+    expect(newThread.mock.calls[0]![0]).toEqual(projectRef);
+  });
+
+  it("refuses notes from more than one environment before opening a draft", async () => {
+    const newThread = vi.fn();
+    const addNotes = vi.fn();
+
+    const outcome = await startThreadWithNotes({
+      notes: [a, { ...b, environmentId: EnvironmentId.make("work") }],
+      projectRef,
+      newThread,
+      addNotes,
+    });
+
+    expect(outcome).toEqual({ status: "mixed-environments" });
+    expect(newThread).not.toHaveBeenCalled();
+    expect(addNotes).not.toHaveBeenCalled();
+  });
+
   it("does not start with no notes, opening nothing", async () => {
     const newThread = vi.fn();
 

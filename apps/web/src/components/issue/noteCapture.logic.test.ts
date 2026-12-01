@@ -72,26 +72,48 @@ describe("resolveNoteCaptureTarget", () => {
 
   it("keeps the current thread's project when its environment supports issues", () => {
     const current = { environmentId: vps, projectId: api };
-    expect(resolveNoteCaptureTarget({ current, environments, projects })).toEqual(current);
+    expect(resolveNoteCaptureTarget({ current, environments, projects })).toEqual({
+      status: "ready",
+      target: current,
+    });
   });
 
-  it("moves to the first project of a supporting environment when the current one cannot hold notes", () => {
+  it("is unavailable for the current thread's environment while it cannot hold notes, not moved to another", () => {
     const current = { environmentId: laptop, projectId: web };
     expect(resolveNoteCaptureTarget({ current, environments, projects })).toEqual({
-      environmentId: vps,
-      projectId: api,
+      status: "unavailable",
+      environmentId: laptop,
+    });
+  });
+
+  it("targets the current thread's project again once its environment can hold notes", () => {
+    const current = { environmentId: laptop, projectId: web };
+    expect(
+      resolveNoteCaptureTarget({
+        current,
+        environments: environments.map((env) => ({ ...env, supportsIssues: true })),
+        projects,
+      }),
+    ).toEqual({ status: "ready", target: current });
+  });
+
+  it("moves to a supporting environment when the current thread's environment is not known", () => {
+    const current = { environmentId: EnvironmentId.make("gone"), projectId: web };
+    expect(resolveNoteCaptureTarget({ current, environments, projects })).toEqual({
+      status: "ready",
+      target: { environmentId: vps, projectId: api },
     });
   });
 
   it("uses a supporting environment when there is no current thread", () => {
     expect(resolveNoteCaptureTarget({ current: null, environments, projects })).toEqual({
-      environmentId: vps,
-      projectId: api,
+      status: "ready",
+      target: { environmentId: vps, projectId: api },
     });
   });
 
   it("skips a supporting environment that has no project", () => {
-    const target = resolveNoteCaptureTarget({
+    const resolution = resolveNoteCaptureTarget({
       current: null,
       environments: [
         { environmentId: laptop, supportsIssues: true },
@@ -99,19 +121,22 @@ describe("resolveNoteCaptureTarget", () => {
       ],
       projects: [{ environmentId: vps, projectId: api }],
     });
-    expect(target).toEqual({ environmentId: vps, projectId: api });
+    expect(resolution).toEqual({
+      status: "ready",
+      target: { environmentId: vps, projectId: api },
+    });
   });
 
-  it("offers nothing when no environment supports issues", () => {
+  it("names no environment when there is no current thread and none supports issues", () => {
     const none = environments.map((env) => ({ ...env, supportsIssues: false }));
-    expect(
-      resolveNoteCaptureTarget({
-        current: { environmentId: laptop, projectId: web },
-        environments: none,
-        projects,
-      }),
-    ).toBeNull();
-    expect(resolveNoteCaptureTarget({ current: null, environments: [], projects: [] })).toBeNull();
+    expect(resolveNoteCaptureTarget({ current: null, environments: none, projects })).toEqual({
+      status: "unavailable",
+      environmentId: null,
+    });
+    expect(resolveNoteCaptureTarget({ current: null, environments: [], projects: [] })).toEqual({
+      status: "unavailable",
+      environmentId: null,
+    });
   });
 });
 
@@ -303,6 +328,7 @@ describe("runNoteSave", () => {
     attachmentIds: [],
     attachmentNames: [],
   });
+  const noUpdate = async () => {};
   const existing: ListedNote = { key: "2026-01-01-aaaaaaaa", title: "Older", repository: "" };
   const mine: ListedNote = {
     key: "2026-12-01-bbbbbbbb",
@@ -320,7 +346,13 @@ describe("runNoteSave", () => {
       order.push("create");
       return { key: mine.key };
     });
-    const outcome = await runNoteSave({ create, attempt: null, listNotes, createNote });
+    const outcome = await runNoteSave({
+      create,
+      attempt: null,
+      listNotes,
+      createNote,
+      updateNote: noUpdate,
+    });
     expect(outcome).toEqual({ kind: "created", key: mine.key });
     expect(order).toEqual(["list", "create"]);
     expect(createNote).toHaveBeenCalledWith(create);
@@ -334,6 +366,7 @@ describe("runNoteSave", () => {
       listNotes: async () => {
         throw new Error("offline");
       },
+      updateNote: noUpdate,
       createNote,
     });
     expect(outcome).toMatchObject({ kind: "failed", attempt: null });
@@ -346,6 +379,7 @@ describe("runNoteSave", () => {
       create,
       attempt: null,
       listNotes: async () => [existing],
+      updateNote: noUpdate,
       createNote: async () => {
         throw error;
       },
@@ -360,8 +394,9 @@ describe("runNoteSave", () => {
     const createNote = vi.fn(async () => ({ key: "duplicate" }));
     const outcome = await runNoteSave({
       create,
-      attempt: { knownKeys: new Set([existing.key]) },
+      attempt: { knownKeys: new Set([existing.key]), sentBody: "" },
       listNotes: async () => [mine, existing],
+      updateNote: noUpdate,
       createNote,
     });
     expect(outcome).toEqual({ kind: "created", key: mine.key });
@@ -372,8 +407,9 @@ describe("runNoteSave", () => {
     const createNote = vi.fn(async () => ({ key: "fresh" }));
     const outcome = await runNoteSave({
       create,
-      attempt: { knownKeys: new Set([existing.key, mine.key]) },
+      attempt: { knownKeys: new Set([existing.key, mine.key]), sentBody: "" },
       listNotes: async () => [mine, existing],
+      updateNote: noUpdate,
       createNote,
     });
     expect(outcome).toEqual({ kind: "created", key: "fresh" });
@@ -389,8 +425,9 @@ describe("runNoteSave", () => {
       const createNote = vi.fn(async () => ({ key: "fresh" }));
       const outcome = await runNoteSave({
         create,
-        attempt: { knownKeys: new Set([existing.key]) },
+        attempt: { knownKeys: new Set([existing.key]), sentBody: "" },
         listNotes: async () => [lookalike, existing],
+        updateNote: noUpdate,
         createNote,
       });
       expect(outcome).toEqual({ kind: "created", key: "fresh" });
@@ -411,8 +448,9 @@ describe("runNoteSave", () => {
     const createNote = vi.fn(async () => ({ key: "duplicate" }));
     const outcome = await runNoteSave({
       create: bare,
-      attempt: { knownKeys: new Set() },
+      attempt: { knownKeys: new Set(), sentBody: "" },
       listNotes: async () => [{ key: "n1", title: "Fix login" }],
+      updateNote: noUpdate,
       createNote,
     });
     expect(outcome).toEqual({ kind: "created", key: "n1" });
@@ -420,7 +458,7 @@ describe("runNoteSave", () => {
   });
 
   it("keeps the earlier baseline when the retry's listing fails", async () => {
-    const attempt = { knownKeys: new Set([existing.key]) };
+    const attempt = { knownKeys: new Set([existing.key]), sentBody: "" };
     const createNote = vi.fn(async () => ({ key: "x" }));
     const outcome = await runNoteSave({
       create,
@@ -428,6 +466,7 @@ describe("runNoteSave", () => {
       listNotes: async () => {
         throw new Error("offline");
       },
+      updateNote: noUpdate,
       createNote,
     });
     expect(outcome).toMatchObject({ kind: "failed", attempt });
@@ -441,6 +480,7 @@ describe("runNoteSave", () => {
       create,
       attempt: null,
       listNotes: async () => [existing],
+      updateNote: noUpdate,
       createNote: lateCreate,
       signal: controller.signal,
     });
@@ -456,10 +496,72 @@ describe("runNoteSave", () => {
       create,
       attempt: failedOutcome.attempt,
       listNotes: async () => [mine, existing],
+      updateNote: noUpdate,
       createNote: retryCreate,
     });
     expect(retried).toEqual({ kind: "created", key: mine.key });
     expect(retryCreate).not.toHaveBeenCalled();
+  });
+
+  it("records the body the first try sent, so a failed create can be told apart from an edit", async () => {
+    const withBody = { ...create, body: "first draft" };
+    const outcome = await runNoteSave({
+      create: withBody,
+      attempt: null,
+      listNotes: async () => [existing],
+      createNote: async () => {
+        throw new Error("reply lost");
+      },
+      updateNote: noUpdate,
+    });
+    expect(outcome.kind).toBe("failed");
+    if (outcome.kind !== "failed") return;
+    expect(outcome.attempt?.sentBody).toBe("first draft");
+  });
+
+  it("saves the edit onto the note an earlier try created when the body has changed since", async () => {
+    const updateNote = vi.fn(async (_key: string, _body: string) => {});
+    const createNote = vi.fn(async () => ({ key: "duplicate" }));
+    const outcome = await runNoteSave({
+      create: { ...create, body: "second draft" },
+      attempt: { knownKeys: new Set([existing.key]), sentBody: "first draft" },
+      listNotes: async () => [mine, existing],
+      createNote,
+      updateNote,
+    });
+    expect(outcome).toEqual({ kind: "created", key: mine.key });
+    expect(updateNote).toHaveBeenCalledExactlyOnceWith(mine.key, "second draft");
+    expect(createNote).not.toHaveBeenCalled();
+  });
+
+  it("leaves the note alone when the body is the one the earlier try sent", async () => {
+    const updateNote = vi.fn(async (_key: string, _body: string) => {});
+    const outcome = await runNoteSave({
+      create: { ...create, body: "first draft" },
+      attempt: { knownKeys: new Set([existing.key]), sentBody: "first draft" },
+      listNotes: async () => [mine, existing],
+      createNote: async () => ({ key: "duplicate" }),
+      updateNote,
+    });
+    expect(outcome).toEqual({ kind: "created", key: mine.key });
+    expect(updateNote).not.toHaveBeenCalled();
+  });
+
+  it("keeps the draft open and still owes the edit when saving it fails", async () => {
+    const error = new Error("offline");
+    const createNote = vi.fn(async () => ({ key: "duplicate" }));
+    const attempt = { knownKeys: new Set([existing.key]), sentBody: "first draft" };
+    const outcome = await runNoteSave({
+      create: { ...create, body: "second draft" },
+      attempt,
+      listNotes: async () => [mine, existing],
+      createNote,
+      updateNote: async () => {
+        throw error;
+      },
+    });
+    expect(outcome).toEqual({ kind: "failed", error, attempt });
+    expect(createNote).not.toHaveBeenCalled();
   });
 
   it("fails immediately when the signal is already aborted", async () => {
@@ -470,6 +572,7 @@ describe("runNoteSave", () => {
       create,
       attempt: null,
       listNotes,
+      updateNote: noUpdate,
       createNote: async () => ({ key: "x" }),
       signal: controller.signal,
     });

@@ -74,7 +74,8 @@ export interface PhaseSummary {
 export function phaseSummary(phases: ReadonlyArray<PluginInitiativePhase>): PhaseSummary {
   let done = 0;
   let lastDoneIndex = -1;
-  let current: PhaseSummary["current"] = null;
+  let running: PhaseSummary["current"] = null;
+  let failed: PhaseSummary["current"] = null;
   let attempt: number | null = null;
 
   for (const [index, phase] of phases.entries()) {
@@ -82,19 +83,34 @@ export function phaseSummary(phases: ReadonlyArray<PluginInitiativePhase>): Phas
       done += 1;
       lastDoneIndex = index;
     }
-    if (current === null && (phase.state === "running" || phase.state === "failed")) {
-      current = { index: index + 1, phase };
-    }
+    if (running === null && phase.state === "running") running = { index: index + 1, phase };
+    if (failed === null && phase.state === "failed") failed = { index: index + 1, phase };
     if (phase.attempt !== null && (attempt === null || phase.attempt > attempt)) {
       attempt = phase.attempt;
     }
   }
 
+  const current = running ?? failed;
   const nextStart = current?.index ?? lastDoneIndex + 1;
   const next = phases.find(
     ({ state }, index) => index >= nextStart && (state === "pending" || state === "stale"),
   );
   return { done, total: phases.length, current, next: next ?? null, attempt };
+}
+
+/** The first failed phase, which stays reported when a later phase is the current one. */
+export function failedPhase(phases: ReadonlyArray<PluginInitiativePhase>): PhaseSummary["current"] {
+  const index = phases.findIndex(({ state }) => state === "failed");
+  const phase = phases[index];
+  return phase === undefined ? null : { index: index + 1, phase };
+}
+
+/** Drops a leading "Phase N" the name repeats, so the number reads once beside "Phase N of M". */
+export function phaseNameWithoutNumber(name: string, index: number): string {
+  return name.replace(
+    new RegExp(`^phase\\s+${index}(?!\\d)[\\s\\-\\u2013\\u2014:.\\u00b7]*`, "i"),
+    "",
+  );
 }
 
 export function failedCheckCount(gate: PluginInitiativeGate | null): number {
@@ -182,11 +198,11 @@ export function headlineWithoutDecisions(board: PluginInitiativeBoard): PluginIn
   if (gating) return { kind: "gating", part: gating.id };
   const running = parts.find(({ status }) => status === "running");
   if (running) {
-    const { done, total } = phaseSummary(running.phases);
+    const { done, total, current } = phaseSummary(running.phases);
     return {
       kind: "running",
       part: running.id,
-      phase: total === 0 ? null : { index: Math.min(done + 1, total), total },
+      phase: total === 0 ? null : { index: current?.index ?? Math.min(done + 1, total), total },
       nextPart: parts.find(({ status }) => status === "queued")?.id ?? null,
     };
   }

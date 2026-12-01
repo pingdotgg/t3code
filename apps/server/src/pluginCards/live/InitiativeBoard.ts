@@ -309,27 +309,29 @@ export const makeInitiativeBoard = Effect.fn("InitiativeBoard.make")(function* (
         asOf: DateTime.formatIso(now),
       }));
 
-    const firstBoard = yield* readBoard;
-    if (firstBoard === null) {
-      yield* Effect.logWarning("dp initiative show is unavailable for this initiative", { slug });
-      return yield* sourceFailed;
-    }
-    let lastBoard = firstBoard;
-    const first = yield* stamp(firstBoard);
+    let lastBoard: BoardContent | null = null;
 
     const refresh = Effect.gen(function* () {
       const board = yield* readBoard;
       if (board === null) {
         yield* Effect.logWarning(
-          "dp initiative show is unavailable; keeping the last initiative board",
+          lastBoard === null
+            ? "dp initiative show is unavailable; retrying until it answers"
+            : "dp initiative show is unavailable; keeping the last initiative board",
           { slug },
         );
         return Option.none<PluginInitiativeBoard>();
       }
-      if (Equal.equals(lastBoard, board)) return Option.none<PluginInitiativeBoard>();
+      if (lastBoard !== null && Equal.equals(lastBoard, board)) {
+        return Option.none<PluginInitiativeBoard>();
+      }
       lastBoard = board;
       return Option.some(yield* stamp(board));
     }).pipe(Effect.withSpan("InitiativeBoard.refresh"));
+
+    const first = yield* refresh;
+    // Only a successful read arms the recheck timer, so a failed first read arms it here.
+    if (Option.isNone(first)) yield* SubscriptionRef.set(active, true);
 
     const checkoutWatches = SubscriptionRef.changes(watched).pipe(
       Stream.changesWith(sameWatched),
@@ -368,7 +370,7 @@ export const makeInitiativeBoard = Effect.fn("InitiativeBoard.make")(function* (
       Stream.filter(Option.isSome),
       Stream.map((board) => board.value),
     );
-    return Stream.concat(Stream.succeed(first), later);
+    return Stream.concat(Option.isSome(first) ? Stream.succeed(first.value) : Stream.empty, later);
   });
 
   return {

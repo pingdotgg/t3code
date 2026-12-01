@@ -1,3 +1,4 @@
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentId,
   IssueListState,
@@ -109,13 +110,16 @@ export async function settleWithin<A>(
 export type StartNoteThreadOutcome =
   | { readonly status: "started" }
   | { readonly status: "no-notes" }
+  | { readonly status: "mixed-environments" }
   | { readonly status: "no-project" }
   | { readonly status: "failed"; readonly error: unknown }
   | { readonly status: "timed-out" };
 
 /**
  * Opens a new-thread draft whose text is one checklist line per note, in the order given, then
- * attaches each note's chip to it. The chips are what the send reads and links.
+ * attaches each note's chip to it. The chips are what the send reads and links. The send refuses
+ * a note from another environment, so the draft opens on the notes' environment (in `projectRef`
+ * when it is there, else in the first note's project) and notes from several open nothing.
  */
 export async function startThreadWithNotes(input: {
   readonly notes: ReadonlyArray<NoteChipRef>;
@@ -127,9 +131,16 @@ export async function startThreadWithNotes(input: {
   readonly addNotes: (draftId: DraftId, notes: ReadonlyArray<NoteChipRef>) => void;
   readonly deadlineMs?: number;
 }): Promise<StartNoteThreadOutcome> {
-  const { projectRef } = input;
-  if (!canStartNoteThread(input.notes)) return { status: "no-notes" };
-  if (projectRef === null) return { status: "no-project" };
+  const [first] = input.notes;
+  if (first === undefined) return { status: "no-notes" };
+  if (input.notes.some((note) => note.environmentId !== first.environmentId)) {
+    return { status: "mixed-environments" };
+  }
+  if (input.projectRef === null) return { status: "no-project" };
+  const projectRef =
+    input.projectRef.environmentId === first.environmentId
+      ? input.projectRef
+      : scopeProjectRef(first.environmentId, first.projectId);
   const draft = noteChecklistDraft(input.notes);
   const settled = await settleWithin(async () => {
     const started = await input.newThread(projectRef, { prompt: draft.text });

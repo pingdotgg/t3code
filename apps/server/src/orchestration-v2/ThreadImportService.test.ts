@@ -14,14 +14,18 @@ import {
   ThreadId,
   threadMoveMessageId,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 
 import * as ServerConfig from "../config.ts";
 import * as HandoffImport from "../peer/handoff/HandoffImport.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ImportedHistory from "./importedHistory.ts";
@@ -88,6 +92,10 @@ const layerFor = (
     readonly departure?: Effect.Success<
       ReturnType<HandoffImport.HandoffImport["Service"]["departure"]>
     >;
+    /** The provider instances this server has; a message naming another is refused, as the orchestrator does. */
+    readonly configuredInstances?: ReadonlyArray<ProviderInstanceId>;
+    /** Threads with a run in the given status. */
+    readonly runStatuses?: ReadonlyMap<ThreadId, string>;
   } = {},
 ) =>
   ThreadImportService.layer.pipe(
@@ -106,7 +114,12 @@ const layerFor = (
                     : Effect.succeed(0),
                 ),
                 Effect.andThen((rejectingMessage) =>
-                  options.rejectContinuation === true || rejectingMessage > 0
+                  options.rejectContinuation === true ||
+                  rejectingMessage > 0 ||
+                  (command.type === "message.dispatch" &&
+                    options.configuredInstances !== undefined &&
+                    command.modelSelection !== undefined &&
+                    !options.configuredInstances.includes(command.modelSelection.instanceId))
                     ? Effect.fail(
                         new OrchestratorDispatchError({
                           commandId: command.commandId,
@@ -118,41 +131,65 @@ const layerFor = (
                 ),
               ),
             getThreadRecords: (threadId, fields, filter) =>
-              fields.includes("runs" as never)
-                ? Ref.get(dispatched).pipe(
-                    Effect.map(
-                      (commands) =>
-                        ({
-                          runs: [
-                            {
-                              id: RunId.make("run:continued"),
-                              userMessageId: threadMoveMessageId(threadId),
-                            },
-                            { id: RunId.make("run:later"), userMessageId: "message:later" },
-                            ...commands.flatMap((command) =>
-                              command.type === "message.dispatch" &&
-                              command.threadId === threadId &&
-                              command.messageId !== threadMoveMessageId(threadId)
-                                ? [
-                                    {
-                                      id: RunId.make("run:returned"),
-                                      userMessageId: command.messageId,
-                                    },
-                                  ]
-                                : [],
-                            ),
-                          ],
-                        }) as never,
-                    ),
-                  )
-                : projections.getThreadRecords(threadId, fields, filter).pipe(Effect.orDie),
+              options.runStatuses?.has(threadId) === true
+                ? Effect.succeed({
+                    runs: [
+                      {
+                        id: RunId.make(`run:${threadId}`),
+                        userMessageId: "message:elsewhere",
+                        status: options.runStatuses.get(threadId),
+                      },
+                    ],
+                  } as never)
+                : fields.includes("runs" as never)
+                  ? Ref.get(dispatched).pipe(
+                      Effect.map(
+                        (commands) =>
+                          ({
+                            runs: [
+                              {
+                                id: RunId.make("run:continued"),
+                                userMessageId: threadMoveMessageId(threadId),
+                              },
+                              { id: RunId.make("run:later"), userMessageId: "message:later" },
+                              ...commands.flatMap((command) =>
+                                command.type === "message.dispatch" &&
+                                command.threadId === threadId &&
+                                command.messageId !== threadMoveMessageId(threadId)
+                                  ? [
+                                      {
+                                        id: RunId.make("run:returned"),
+                                        userMessageId: command.messageId,
+                                      },
+                                    ]
+                                  : [],
+                              ),
+                            ],
+                          }) as never,
+                      ),
+                    )
+                  : projections.getThreadRecords(threadId, fields, filter).pipe(Effect.orDie),
           });
         }),
       ),
     ),
     Layer.provideMerge(layerDeparture(options.departure)),
+    Layer.provideMerge(
+      options.configuredInstances === undefined
+        ? Layer.empty
+        : Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed(
+              options.configuredInstances.map((instanceId) => ({ instanceId }) as never),
+            ),
+          }),
+    ),
     Layer.provideMerge(EventSink.layer),
     Layer.provideMerge(stores),
+    Layer.provide(
+      Layer.succeed(HostProcess.Environment, {
+        DISPATCH_INITIATIVES_ROOT: "/nonexistent/t3-thread-import-initiatives",
+      }),
+    ),
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-thread-import-" })),
     Layer.provide(Layer.mergeAll(NodeCrypto.layer, NodeServices.layer)),
   );
@@ -272,6 +309,10 @@ const writeDepartedThread = (
     readonly id?: ThreadId;
     readonly departedTo?: ThreadId;
     readonly messages?: ReadonlyArray<ImportedHistory.ImportedHistoryMessage>;
+    /** A thread that never left, so it has no handoff. */
+    readonly stayed?: boolean;
+    readonly title?: string;
+    readonly worktreePath?: string | null;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -283,23 +324,27 @@ const writeDepartedThread = (
       creationSource: "web",
       id,
       projectId: laptopProject,
-      title: "Flaky login test",
+      title: input.title ?? "Flaky login test",
       providerInstanceId: modelSelection.instanceId,
       modelSelection,
       runtimeMode: "full-access",
       interactionMode: "default",
       branch: "fix/login",
-      worktreePath: originalCheckout,
+      worktreePath: input.worktreePath === undefined ? originalCheckout : input.worktreePath,
       linkedPullRequest: null,
       branchPullRequest: null,
       activeProviderThreadId: null,
-      handoff: {
-        state: "departed",
-        handoffId: "departure-1",
-        environmentId: box,
-        label: "Box",
-        threadId: input.departedTo ?? boxThreadId,
-      },
+      ...(input.stayed === true
+        ? {}
+        : {
+            handoff: {
+              state: "departed" as const,
+              handoffId: "departure-1",
+              environmentId: box,
+              label: "Box",
+              threadId: input.departedTo ?? boxThreadId,
+            },
+          }),
       lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
       forkedFrom: null,
       createdAt: now,
@@ -701,5 +746,202 @@ it.effect("a return over a link below full access leaves the thread it left alon
       assert.deepEqual(arrived.thread.linkOrigin, limited);
       assert.include(arrived.messages.at(-1)?.text ?? "", "RuCode · Elsewhere");
     }).pipe(Effect.provide(layerFor(dispatched, { departure: leftAsItWas })));
+  }),
+);
+
+const busyId = ThreadId.make("thread:laptop-busy");
+
+/** Returns the departed thread while `setup` holds its checkout, and reports where it landed. */
+const returnWhile = (input: {
+  readonly departure: typeof leftAsItWas;
+  readonly runStatuses?: ReadonlyMap<ThreadId, string>;
+  readonly setup: ReturnType<typeof writeDepartedThread> | Effect.Effect<void>;
+  readonly originalWorktreePath?: string | null;
+}) =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<Command>>([]);
+    const seen = yield* Ref.make<ReadonlyArray<Returning>>([]);
+    return yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      yield* writeDepartedThread(
+        input.originalWorktreePath === undefined
+          ? {}
+          : { worktreePath: input.originalWorktreePath },
+      );
+      yield* input.setup;
+      const landed = yield* imports.importThread({
+        ...returnRequest,
+        bundle,
+        workspace: recordingWorkspace(seen),
+      });
+      const original = yield* projections.getThreadShell(originalId);
+      const reason =
+        landed.threadId === originalId
+          ? ""
+          : ((yield* projections.getThreadProjection(landed.threadId)).messages.at(-1)?.text ?? "");
+      return {
+        landed,
+        reason,
+        asked: (yield* Ref.get(seen)).map((returning) => returning?._tag),
+        originalState: original?.handoff?.state ?? null,
+        returnMessages: returnMessages(yield* Ref.get(dispatched), originalId).length,
+      };
+    }).pipe(
+      Effect.provide(
+        layerFor(dispatched, {
+          departure: input.departure,
+          ...(input.runStatuses === undefined ? {} : { runStatuses: input.runStatuses }),
+        }),
+      ),
+    );
+  });
+
+it.effect.each(["running", "starting", "waiting", "queued", "preparing"])(
+  "a return while another thread's run is %s in its checkout lands in a new worktree",
+  (status) =>
+    Effect.gen(function* () {
+      const result = yield* returnWhile({
+        departure: leftAsItWas,
+        runStatuses: new Map([[busyId, status]]),
+        setup: writeDepartedThread({ id: busyId, stayed: true, title: "Busy neighbour" }),
+      });
+      assert.notEqual(result.landed.threadId, originalId);
+      assert.isTrue(result.landed.created);
+      // The checkout was never asked to change in place.
+      assert.deepEqual(result.asked, ["FreshBranch"]);
+      assert.equal(result.originalState, "departed");
+      assert.equal(result.returnMessages, 0);
+      assert.include(result.reason, originalCheckout);
+      assert.include(result.reason, "Busy neighbour");
+      assert.include(result.reason, "fix/login-abcdef01");
+    }),
+);
+
+it.effect("a return while another thread runs in the project root it shares lands elsewhere", () =>
+  Effect.gen(function* () {
+    const result = yield* returnWhile({
+      departure: leftAsItWas,
+      originalWorktreePath: null,
+      runStatuses: new Map([[busyId, "running"]]),
+      setup: writeDepartedThread({ id: busyId, stayed: true, worktreePath: null }),
+    });
+    assert.notEqual(result.landed.threadId, originalId);
+    assert.deepEqual(result.asked, ["FreshBranch"]);
+    assert.equal(result.originalState, "departed");
+  }),
+);
+
+it.effect.each([
+  {
+    case: "another thread's run in its checkout has finished",
+    status: "completed",
+    worktreePath: originalCheckout,
+  },
+  {
+    case: "another thread runs in another checkout",
+    status: "running",
+    worktreePath: "/worktrees/app/elsewhere",
+  },
+])("a return when $case comes back in place", ({ status, worktreePath }) =>
+  Effect.gen(function* () {
+    const result = yield* returnWhile({
+      departure: leftAsItWas,
+      runStatuses: new Map([[busyId, status]]),
+      setup: writeDepartedThread({ id: busyId, stayed: true, worktreePath }),
+    });
+    assert.equal(result.landed.threadId, originalId);
+    assert.deepEqual(result.asked, ["InPlace"]);
+    assert.equal(result.returnMessages, 1);
+  }),
+);
+
+/** A checkout holding a dispatch wave's alive marker for `pid`. */
+const checkoutWithWave = (pid: number) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const checkout = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-import-wave-" });
+    const work = path.join(checkout, ".claude", "work");
+    yield* fs.makeDirectory(work, { recursive: true });
+    yield* fs.writeFileString(path.join(work, "wave-run-2.json.alive"), JSON.stringify({ pid }));
+    return checkout;
+  });
+
+it.effect("a return while a dispatch wave runs in its checkout lands in a new worktree", () =>
+  Effect.gen(function* () {
+    const checkout = yield* checkoutWithWave(process.pid);
+    const result = yield* returnWhile({
+      departure: { ...leftAsItWas, checkout },
+      originalWorktreePath: checkout,
+      setup: Effect.void,
+    });
+    assert.notEqual(result.landed.threadId, originalId);
+    assert.deepEqual(result.asked, ["FreshBranch"]);
+    assert.equal(result.originalState, "departed");
+    assert.equal(result.returnMessages, 0);
+    assert.include(result.reason, checkout);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a return whose checkout holds only a finished wave's marker comes back in place", () =>
+  Effect.gen(function* () {
+    // Above the largest pid Linux hands out, so no process has it.
+    const checkout = yield* checkoutWithWave(4_194_304 + 1);
+    const result = yield* returnWhile({
+      departure: { ...leftAsItWas, checkout },
+      originalWorktreePath: checkout,
+      setup: Effect.void,
+    });
+    assert.equal(result.landed.threadId, originalId);
+    assert.deepEqual(result.asked, ["InPlace"]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each([
+  {
+    case: "a provider instance this server lacks starts with the thread's own model",
+    incoming: { instanceId: ProviderInstanceId.make("claude-on-box"), model: "claude-x" },
+    expected: modelSelection,
+  },
+  {
+    case: "a provider instance this server has starts with the model it came back with",
+    incoming: { instanceId: modelSelection.instanceId, model: "gpt-5.5" },
+    expected: { instanceId: modelSelection.instanceId, model: "gpt-5.5" },
+  },
+])("a return naming $case, and is confirmed", ({ incoming, expected }) =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<Command>>([]);
+    const seen = yield* Ref.make<ReadonlyArray<Returning>>([]);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      yield* writeDepartedThread();
+      const workspace = recordingWorkspace(seen);
+      const returning = { ...returnRequest, modelSelection: incoming, bundle, workspace };
+
+      const returned = yield* imports.importThread(returning);
+      assert.deepEqual(returned, {
+        threadId: originalId,
+        projectId: laptopProject,
+        created: true,
+        runId: RunId.make("run:returned"),
+      });
+      const [message] = returnMessages(yield* Ref.get(dispatched), originalId);
+      assert.deepEqual(message?.modelSelection, expected);
+
+      // Asking again confirms the same thread, so the sender stops.
+      const retried = yield* imports.importThread(returning);
+      assert.deepEqual(retried, { ...returned, created: false });
+      const sent = returnMessages(yield* Ref.get(dispatched), originalId);
+      assert.equal(sent[1]?.commandId, sent[0]?.commandId);
+      assert.deepEqual(sent[1]?.modelSelection, expected);
+    }).pipe(
+      Effect.provide(
+        layerFor(dispatched, {
+          departure: leftAsItWas,
+          configuredInstances: [modelSelection.instanceId],
+        }),
+      ),
+    );
   }),
 );

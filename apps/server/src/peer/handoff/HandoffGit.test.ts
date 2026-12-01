@@ -987,6 +987,27 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
       ),
   );
 
+  it.effect("refuses a return over staged content the working tree no longer shows", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { laptop, box, root, outDir, left } = yield* leave();
+        const back = yield* workAway({ box, root, outDir, left, commit: true });
+
+        yield* writeAt(laptop, "app.ts", "export const version = 5;\n");
+        yield* sh(laptop, ["add", "app.ts"]);
+        yield* writeAt(laptop, "app.ts", "export const version = 3;\n");
+        assert.equal(yield* sh(laptop, ["diff", "--cached", "--name-only"]), "app.ts");
+
+        const before = yield* fingerprint(laptop);
+        const refused = yield* Effect.flip(inPlace(laptop, back));
+
+        assert.equal(refused._tag, "HandoffCheckoutChangedError");
+        assert.equal(yield* fingerprint(laptop), before);
+        assert.equal(yield* sh(laptop, ["show", ":app.ts"]), "export const version = 5;");
+      }),
+    ),
+  );
+
   it.effect("refuses a return when the checkout changes while the base is fetched", () =>
     Effect.scoped(
       Effect.gen(function* () {
