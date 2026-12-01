@@ -14,7 +14,7 @@ export const NOTES_TRACKER = "notes";
 
 export const NOTE_TITLE_MAX = 1024;
 export const NOTE_BODY_MAX = 65_536;
-export const NOTE_LABELS_MAX = 50;
+const NOTE_LABELS_MAX = 50;
 export const NOTE_MAX_FILES = ISSUE_CREATE_MAX_ATTACHMENTS;
 
 export function defaultNoteRepository(
