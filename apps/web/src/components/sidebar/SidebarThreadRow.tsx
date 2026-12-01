@@ -54,7 +54,9 @@ import {
   PinIcon,
   PinOffIcon,
   ShieldQuestionIcon,
+  SignpostIcon,
   SquarePenIcon,
+  SquareTerminalIcon,
   TerminalIcon,
   Undo2Icon,
   UnplugIcon,
@@ -105,6 +107,7 @@ import {
   resolveSidebarRowStatus,
   resolveThreadLastVisitedAt,
   shouldRecedeSidebarThread,
+  sidebarStatusCountsAsWaiting,
   resolveWorkingStartedAt,
   useRetainedValue,
   withoutRemovedCheckout,
@@ -135,6 +138,7 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
+import { useThreadCliSession } from "../../pluginCards/live/liveAtoms";
 import { InlineButton } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
@@ -636,6 +640,7 @@ const TOP_STATUS_ICONS = {
   input: MessageCircleQuestionIcon,
   request: UserRoundIcon,
   approval: ShieldQuestionIcon,
+  decision: SignpostIcon,
   failed: CircleAlertIcon,
   done: CircleCheckIcon,
   woke: AlarmClockIcon,
@@ -664,6 +669,8 @@ type SidebarThreadRowProps = {
   sweepAction: SidebarSweepAction | null;
   snoozeWakeLabelText: string | null;
   wokeAt: string | null;
+  // Also true when the decision waits on a child the list does not show.
+  hasDispatchDecision?: boolean | undefined;
   isActive: boolean;
   // Set on the active row only; scrolls it into view when a reveal is owed.
   revealRef?: ((row: HTMLElement, threadKey: string) => (() => void) | undefined) | undefined;
@@ -873,7 +880,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     : null;
 
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
-  const status = resolveSidebarRowStatus({ ...thread, lastVisitedAt });
+  const status = resolveSidebarRowStatus({
+    ...thread,
+    lastVisitedAt,
+    hasDispatchDecision: props.hasDispatchDecision === true,
+  });
+  const cliSession = useThreadCliSession(thread.environmentId, thread.id);
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const wokeAtDate = props.wokeAt === null ? null : parseTimestampDate(props.wokeAt);
   const isWoke =
@@ -917,37 +929,43 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 icon: "input" as const,
                 className: "text-indigo-600 dark:text-indigo-300",
               }
-            : status === "request"
+            : status === "decision"
               ? {
-                  label: gt("Request", { $context: "thread status: guest request" }),
-                  icon: "request" as const,
-                  className: "text-guest-foreground",
+                  label: gt("Decision", { $context: "thread status: dispatch decision waiting" }),
+                  icon: "decision" as const,
+                  className: "text-warning-foreground",
                 }
-              : status === "limited"
+              : status === "request"
                 ? {
-                    label: gt("Limited", { $context: "thread status: usage limited" }),
-                    icon: "failed" as const,
-                    className: "text-warning-foreground",
+                    label: gt("Request", { $context: "thread status: guest request" }),
+                    icon: "request" as const,
+                    className: "text-guest-foreground",
                   }
-                : status === "failed"
+                : status === "limited"
                   ? {
-                      label: gt("Failed", { $context: "thread status" }),
+                      label: gt("Limited", { $context: "thread status: usage limited" }),
                       icon: "failed" as const,
-                      className: "text-error-foreground",
+                      className: "text-warning-foreground",
                     }
-                  : isWoke
+                  : status === "failed"
                     ? {
-                        label: gt("Woke", { $context: "thread status: woke from snooze" }),
-                        icon: "woke" as const,
-                        className: "text-warning-foreground",
+                        label: gt("Failed", { $context: "thread status" }),
+                        icon: "failed" as const,
+                        className: "text-error-foreground",
                       }
-                    : isUnread
+                    : isWoke
                       ? {
-                          label: gt("Done", { $context: "thread status" }),
-                          icon: "done" as const,
-                          className: "text-success-foreground",
+                          label: gt("Woke", { $context: "thread status: woke from snooze" }),
+                          icon: "woke" as const,
+                          className: "text-warning-foreground",
                         }
-                      : null;
+                      : isUnread
+                        ? {
+                            label: gt("Done", { $context: "thread status" }),
+                            icon: "done" as const,
+                            className: "text-success-foreground",
+                          }
+                        : null;
   const topStatus =
     status === "connecting" || status === "reconnecting" || status === "offline"
       ? {
@@ -1186,9 +1204,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       </span>
     ) : null;
 
+  const inTerminalLabel = gt("In terminal");
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
-    statusLabel: pendingSync ? gt("Pending") : (topStatus?.label ?? null),
+    statusLabel: pendingSync
+      ? gt("Pending")
+      : [topStatus?.label, cliSession === null ? null : inTerminalLabel]
+          .filter(Boolean)
+          .join(", ") || null,
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
   });
@@ -1491,6 +1514,38 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {runningSubagents}
       </SharedTooltipTrigger>
     ) : null;
+  const cliSessionActivity =
+    cliSession?.status === "busy"
+      ? gt("working")
+      : cliSession?.status === "shell"
+        ? gt("running a command")
+        : null;
+  // Sits beside the status word and never replaces it, so a finished terminal run still reads Done.
+  const inTerminalTag =
+    cliSession === null ? null : (
+      <SharedTooltipTrigger
+        render={
+          <span
+            role="img"
+            aria-label={inTerminalLabel}
+            className="mr-1 inline-flex shrink-0 items-center align-middle"
+          />
+        }
+        side="top"
+        label={
+          cliSessionActivity === null ? (
+            inTerminalLabel
+          ) : (
+            <span className="flex flex-col gap-0.5">
+              <span>{inTerminalLabel}</span>
+              <span className="text-muted-foreground">{cliSessionActivity}</span>
+            </span>
+          )
+        }
+      >
+        <SquareTerminalIcon aria-hidden className="size-3 shrink-0 text-icon-muted" />
+      </SharedTooltipTrigger>
+    );
   // The status takes the time's place, wherever the layout puts the time.
   const statusNode = pendingSync ? (
     <PendingSyncLabel />
@@ -1608,6 +1663,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         return (
           // Inline, the status shrinks last rather than spilling, and its icon matches the line's text.
           <span className="min-w-0 shrink-[0.01] truncate text-secondary-label text-xs tabular-nums [&_svg]:size-3.5">
+            {inTerminalTag}
             {statusNode ?? activityTime}
           </span>
         );
@@ -1811,6 +1867,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     !isWoke && "group-any-hover/sidebar-row:opacity-0",
                   )}
                 >
+                  {inTerminalTag}
                   {pendingSync ? (
                     <span className="text-xs">
                       <PendingSyncLabel />
@@ -1843,8 +1900,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         </>
                       }
                     />
-                  ) : inFolder && topStatus ? (
-                    // Folder rows have no status line, so the status takes the time slot.
+                  ) : topStatus && (inFolder || sidebarStatusCountsAsWaiting(status)) ? (
+                    // Folder rows have no status line, so the status takes the time slot. Shelf rows
+                    // show their age instead, unless the thread waits on the user.
                     <span
                       className={cn(
                         "inline-flex items-center gap-1 text-xs font-medium",
@@ -2030,6 +2088,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     snoozeMenuOpen && "pointer-events-none absolute right-0 opacity-0",
                   )}
                 >
+                  {statusInSlot ? inTerminalTag : null}
                   {statusInSlot && statusNode !== null ? (
                     statusNode
                   ) : timeInStatusSlot ? (

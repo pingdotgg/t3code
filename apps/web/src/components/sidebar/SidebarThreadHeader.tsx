@@ -12,6 +12,8 @@ import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Toggle } from "../ui/toggle";
+import { SidebarProjectGroupingMenu } from "./SidebarProjectGroupingMenu";
 
 export interface SidebarThreadHeaderProps {
   hasProjects: boolean;
@@ -29,6 +31,9 @@ export interface SidebarThreadHeaderProps {
   searchResultCount: number;
   activeSearchResultIndex: number;
   onClearSearch: () => void;
+  waitingCount: number;
+  waitingFilterOn: boolean;
+  onWaitingFilterChange: (on: boolean) => void;
 }
 
 export function SidebarThreadHeader({
@@ -47,6 +52,9 @@ export function SidebarThreadHeader({
   searchResultCount,
   activeSearchResultIndex,
   onClearSearch,
+  waitingCount,
+  waitingFilterOn,
+  onWaitingFilterChange,
 }: SidebarThreadHeaderProps) {
   const gt = useGT();
   const resultsVisible = isSearching && searchResultCount > 0;
@@ -97,7 +105,14 @@ export function SidebarThreadHeader({
         ) : null}
       </div>
       <div className="flex shrink-0 items-center">
+        {/* Stays while the filter is on, even at zero, so it can always be turned off. */}
+        {waitingCount > 0 || waitingFilterOn ? (
+          <Toggle size="compact" pressed={waitingFilterOn} onPressedChange={onWaitingFilterChange}>
+            {gt("{count, plural, one {# waiting} other {# waiting}}", { count: waitingCount })}
+          </Toggle>
+        ) : null}
         {hasProjects ? projectScope : null}
+        <SidebarProjectGroupingMenu />
         <SidebarHeaderIconButton
           label={gt("New thread")}
           tooltip={

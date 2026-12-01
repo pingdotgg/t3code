@@ -303,6 +303,12 @@ export function readThreadCliSession(
   return appAtomRegistry.get(threadCliSessionAtom(environmentId)(threadId));
 }
 
+export function readDispatchDecisionThreadKeys(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+): ReadonlySet<string> {
+  return appAtomRegistry.get(dispatchDecisionThreadKeysAtom(environmentIdsKey(environmentIds)));
+}
+
 /** @public */
 export function useThreadRun(
   environmentId: EnvironmentId | null,

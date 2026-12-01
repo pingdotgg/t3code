@@ -148,6 +148,7 @@ import {
   useEnvironmentMachines,
   usePrimaryEnvironmentId,
 } from "../state/environments";
+import { useDispatchDecisionThreadKeys } from "../pluginCards/live/liveAtoms";
 import {
   readThreadShell,
   useAllEnvironmentProjectSnapshotsReady,
@@ -203,13 +204,18 @@ import {
   planSidebarThreadDrop,
   reduceSidebarProjectScopeMenuState,
   resolveAdjacentThreadId,
+  resolveSidebarDecisionRowKeys,
+  resolveSidebarRowStatus,
   resolveSidebarSweepKeys,
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
   resolveSidebarThreadSection,
   resolveSidebarReorderableThreadKeys,
+  filterSidebarSectionsToWaiting,
+  resolveThreadLastVisitedAt,
   searchSidebarThreads,
   shouldCreateNewThreadInCurrentProject,
+  sidebarStatusCountsAsWaiting,
   resolveScopedNewThreadProjectRef,
   shouldNavigateAfterThreadPark,
   sidebarListItemId,
@@ -452,6 +458,8 @@ function useSidebarThreads(input: {
   readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
   // Keeps folders with no active threads, so a project the user filtered to or pinned can start one.
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
+  readonly decisionThreadKeys: ReadonlySet<string>;
+  readonly waitingFilterOn: boolean;
 }) {
   const {
     projectScopeKey,
@@ -464,8 +472,12 @@ function useSidebarThreads(input: {
     routeRowThreadKey,
     departingThreadKey,
     folderGroups,
-    keepEmptyFolders: keepEmpty,
+    keepEmptyFolders,
+    decisionThreadKeys,
+    waitingFilterOn,
   } = input;
+  const keepEmpty = waitingFilterOn ? () => false : keepEmptyFolders;
+  const threadLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
   // Folders already separate the work, so boring mode has no Working shelf.
   const workingShelfEnabled =
@@ -518,19 +530,64 @@ function useSidebarThreads(input: {
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
-  const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
-    partition;
+  const visibleThreadKeys = new Set(partition.visibleThreads.map(threadShellKey));
+  const decisionRowKeys = resolveSidebarDecisionRowKeys({
+    threads: threads.map((thread) => ({
+      key: threadShellKey(thread),
+      parentKey:
+        thread.lineage.parentThreadId === null
+          ? null
+          : scopedThreadKey(scopeThreadRef(thread.environmentId, thread.lineage.parentThreadId)),
+    })),
+    decisionThreadKeys,
+    isListed: (key) => visibleThreadKeys.has(key),
+  });
+  // The same inputs each row resolves its status word from, so the count matches the words.
+  const waitingThreadKeys = new Set(
+    partition.visibleThreads.flatMap((thread) => {
+      const key = threadShellKey(thread);
+      const status = resolveSidebarRowStatus({
+        ...thread,
+        lastVisitedAt: resolveThreadLastVisitedAt(
+          thread.lastVisitedAt,
+          threadLastVisitedAtById[key],
+        ),
+        hasDispatchDecision: decisionRowKeys.has(key),
+      });
+      return sidebarStatusCountsAsWaiting(status) ? [key] : [];
+    }),
+  );
+  const waitingSections = waitingFilterOn
+    ? filterSidebarSectionsToWaiting(
+        {
+          pinned: partition.pinnedThreads,
+          active: partition.activeThreads,
+          working: partition.workingThreads,
+          snoozed: partition.snoozedThreads,
+          settled: partition.settledThreads,
+        },
+        (thread) => waitingThreadKeys.has(threadShellKey(thread)),
+      )
+    : null;
+  const pinnedThreads = waitingSections?.pinned ?? partition.pinnedThreads;
+  const activeThreads = waitingSections?.active ?? partition.activeThreads;
+  const workingThreads = waitingSections?.working ?? partition.workingThreads;
+  const snoozedThreads = waitingSections?.snoozed ?? partition.snoozedThreads;
+  const settledThreads = waitingSections?.settled ?? partition.settledThreads;
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: olderSettledScopes([...serverConfigs.keys()], scopedProjectKeys),
     expanded: settledShelfExpanded,
     visibleCount: settledVisibleCount,
   });
-  const listedSettledThreads = settledThreads.filter(olderSettledShelf.isListed);
+  const listedSettledThreads = partition.settledThreads.filter(olderSettledShelf.isListed);
   useOlderSettledShelfGrowth(olderSettledShelf, listedSettledThreads);
-  const settledCount =
-    settledThreads.length + olderSettledShelf.unloadedCount(partition.visibleThreads);
+  // The filter lists every waiting settled thread it has, with no paging and no collapse.
+  const settledCount = waitingFilterOn
+    ? settledThreads.length
+    : settledThreads.length + olderSettledShelf.unloadedCount(partition.visibleThreads);
   const visibleSettledThreads = (() => {
+    if (waitingFilterOn) return settledThreads;
     const visible = listedSettledThreads.slice(0, settledVisibleCount);
     if (
       shelfRouteThreadKey !== null &&
@@ -543,24 +600,27 @@ function useSidebarThreads(input: {
     }
     return visible.length === settledThreads.length ? settledThreads : visible;
   })();
-  const renderedSettledThreads = settledShelfExpanded
-    ? visibleSettledThreads
-    : routeThreadOnly(visibleSettledThreads, shelfRouteThreadKey);
-  const visibleSnoozedThreads = snoozedShelfExpanded
-    ? snoozedThreads
-    : routeThreadOnly(snoozedThreads, shelfRouteThreadKey);
-  const visibleWorkingThreads = workingShelfExpanded
-    ? workingThreads
-    : routeThreadOnly(workingThreads, routeRowThreadKey);
+  const renderedSettledThreads =
+    settledShelfExpanded || waitingFilterOn
+      ? visibleSettledThreads
+      : routeThreadOnly(visibleSettledThreads, shelfRouteThreadKey);
+  const visibleSnoozedThreads =
+    snoozedShelfExpanded || waitingFilterOn
+      ? snoozedThreads
+      : routeThreadOnly(snoozedThreads, shelfRouteThreadKey);
+  const visibleWorkingThreads =
+    workingShelfExpanded || waitingFilterOn
+      ? workingThreads
+      : routeThreadOnly(workingThreads, routeRowThreadKey);
   const projectFolders =
     folderGroups === null
       ? null
       : groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty).map((folder) => {
-          const collapsed = !resolveProjectExpanded(
-            projectExpandedById,
-            sidebarFolderExpansionKeys(folder.group),
-          );
-          const showAll = !collapsed && showAllFolderKeys.has(folder.group.projectKey);
+          const collapsed =
+            !waitingFilterOn &&
+            !resolveProjectExpanded(projectExpandedById, sidebarFolderExpansionKeys(folder.group));
+          const showAll =
+            waitingFilterOn || (!collapsed && showAllFolderKeys.has(folder.group.projectKey));
           // A closed folder previews nothing; either way the open thread stays listed.
           const previewCount = collapsed ? 0 : FOLDER_PREVIEW_COUNT;
           const tail = folder.threads.slice(previewCount);
@@ -576,7 +636,7 @@ function useSidebarThreads(input: {
                   ...routeThreadOnly(tail, routeRowThreadKey),
                 ],
             hiddenThreads: listsAll ? EMPTY_THREADS : hidden,
-            canShowLess: showAll && hidden.length > 0,
+            canShowLess: !waitingFilterOn && showAll && hidden.length > 0,
           };
         });
   const orderedThreads = [
@@ -600,6 +660,13 @@ function useSidebarThreads(input: {
   }
   return {
     ...partition,
+    pinnedThreads,
+    activeThreads,
+    workingThreads,
+    snoozedThreads,
+    settledThreads,
+    decisionRowKeys,
+    waitingThreadKeys,
     threads,
     workingShelfEnabled,
     searchableThreads: [
@@ -1070,6 +1137,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const [threadSearchQuery, setThreadSearchQuery] = useState("");
   const [searchHighlightKey, setSearchHighlightKey] = useState<string | null>(null);
   const connectedEnvironmentIds = useConnectedEnvironmentIds();
+  const environmentIdentities = useEnvironmentIdentities();
+  // Every known environment, as the Board reads them, so a disconnected one keeps its last decisions.
+  const decisionThreadKeys = useDispatchDecisionThreadKeys([
+    ...new Set([
+      ...environmentIdentities.map(({ environmentId }) => environmentId),
+      ...connectedEnvironmentIds,
+    ]),
+  ]);
+  const [waitingFilterOn, setWaitingFilterOn] = useState(false);
   const queuePendingFileDrop = useSidebarPendingFileDropStore((s) => s.queuePendingFileDrop);
   const clearPendingFileDrop = useSidebarPendingFileDropStore((s) => s.clearPendingFileDrop);
   const [renamingThreadRef, setRenamingThreadRef] = useState<ScopedThreadRef | null>(null);
@@ -1397,6 +1473,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     activeKeys,
     pinnedKeysById,
     activeKeysById,
+    decisionRowKeys,
+    waitingThreadKeys,
   } = useSidebarThreads({
     projectScopeKey,
     scopedProjectKeys,
@@ -1415,6 +1493,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : null,
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
+    decisionThreadKeys,
+    waitingFilterOn,
   });
 
   // Ranked across environments as the palette ranks them, so one
@@ -1458,6 +1538,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const { titleMatches: threadTitleResults, contentMatches: threadContentResults } =
     searchSidebarThreads(searchableThreads, threadSearchQuery, new Set(messageOrder.keys));
   const threadSearchResults = [...threadTitleResults, ...threadContentResults];
+  const waitingCount = isSearchingThreads
+    ? threadSearchResults.filter((thread) => waitingThreadKeys.has(threadShellKey(thread))).length
+    : waitingThreadKeys.size;
   // Only rows listed for their messages show one, and open find on it.
   const threadSearchMatchByKey = new Map(
     threadContentResults.flatMap((thread) => {
@@ -1502,8 +1585,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     draftTerminalLabels,
   );
   // Draft rows sit above the threads, so jumps and traversal reach them first.
-  // Search hides them, so they drop out while it is open.
-  const listedDraftIds = isSearchingThreads ? EMPTY_DRAFT_IDS : draftIds;
+  // Search and the waiting filter hide them, so they drop out while either is on.
+  const listedDraftIds = isSearchingThreads || waitingFilterOn ? EMPTY_DRAFT_IDS : draftIds;
   const draftIdByRowKey = new Map<string, DraftId>(listedDraftIds.map((id) => [`draft:${id}`, id]));
   const orderedRowKeys = [...draftIdByRowKey.keys(), ...orderedThreadKeys];
   const routeDraftRowKey = `draft:${routeDraftIdForRows}`;
@@ -2057,6 +2140,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       items.push({ kind: "marker", marker: "snoozed-header" });
       items.push(...rowsOf(visibleSnoozedThreads, "snoozed"));
     }
+    if (waitingFilterOn && settledThreads.length === 0) return items;
     items.push({ kind: "marker", marker: "settled-header" });
     const settledRows = rowsOf(renderedSettledThreads, "settled");
     items.push({ kind: "marker", marker: "settled-placeholder" });
@@ -3066,7 +3150,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         navigateToRowKey(
           resolveAdjacentThreadId({
             threadIds: orderedRowKeys,
-            currentThreadId: routeRowKey,
+            // The filter can hide the open thread; traversal then starts from the list's end.
+            currentThreadId:
+              waitingFilterOn && routeRowKey !== null && !orderedRowKeys.includes(routeRowKey)
+                ? null
+                : routeRowKey,
             direction: traversalDirection,
           }),
         );
@@ -3086,6 +3174,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeRowKey,
     routeThreadRef,
     threadByKey,
+    waitingFilterOn,
   ]);
 
   const showJumpHints = useThreadJumpHintsVisible(keybindings, routeThreadRef);
@@ -3412,6 +3501,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchResultCount={threadSearchResults.length}
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
+              waitingCount={waitingCount}
+              waitingFilterOn={waitingFilterOn}
+              onWaitingFilterChange={setWaitingFilterOn}
             />
           </SidebarGroup>
         }
@@ -3494,7 +3586,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             )
           ) : null}
           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
+          {!isSearchingThreads && waitingFilterOn && sidebarListItems.length === 0 ? (
+            <p
+              role="status"
+              className="px-2 py-6 text-center text-xs text-sidebar-muted-foreground"
+            >
+              {gt("Nothing needs you")}
+            </p>
+          ) : null}
           {!isSearchingThreads &&
+          !waitingFilterOn &&
           !hasProjectFolders &&
           visibleDraftSessionCount === 0 &&
           pinnedThreads.length +
@@ -3640,6 +3741,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               : null
                           }
                           wokeAt={threadWokeAt(thread, { now: snoozeNow })}
+                          hasDispatchDecision={decisionRowKeys.has(threadKey)}
                           isActive={routeRowThreadKey === threadKey}
                           revealRef={routeRowThreadKey === threadKey ? revealActiveRow : undefined}
                           isRouteThread={routeThreadKey === threadKey}
@@ -3687,7 +3789,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     const items: ReactNode[] = [
                       <SidebarDraftBlock
                         key="draft-sessions"
-                        draftIds={draftIds}
+                        draftIds={listedDraftIds}
                         routeDraftComposer={routeDraftComposer}
                         terminalLabels={draftTerminalLabels}
                         jumpLabelByDraftId={draftJumpLabelById}

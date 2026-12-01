@@ -3,27 +3,24 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  WAITING_SOURCES,
-  type WaitingSource,
   isThreadWaiting,
   nextWaitingThread,
   orderJumpCandidates,
   threadShellKey,
 } from "./waitingThreads";
 
-const openDecisionChats = vi.hoisted(() => new Set<string>());
+const liveDecisionKeys = vi.hoisted(() => new Set<string>());
+const readDecisionKeys = vi.hoisted(() => vi.fn());
 
 vi.mock(import("../pluginCards/live/liveAtoms"), () => ({
-  readThreadHasOpenDecision: (environmentId: string, threadId: string) =>
-    openDecisionChats.has(`${environmentId}:${threadId}`),
+  readDispatchDecisionThreadKeys: readDecisionKeys,
 }));
 
-function setOpenDecisionChats(keys: ReadonlyArray<string>): void {
-  openDecisionChats.clear();
-  for (const key of keys) openDecisionChats.add(key);
-}
-
-beforeEach(() => setOpenDecisionChats([]));
+beforeEach(() => {
+  liveDecisionKeys.clear();
+  readDecisionKeys.mockReset();
+  readDecisionKeys.mockImplementation(() => liveDecisionKeys);
+});
 
 const COMPLETED_AT = "2026-03-01T12:00:00.000Z";
 const BEFORE_COMPLETION = "2026-03-01T11:00:00.000Z";
@@ -61,114 +58,189 @@ function finishedRun(status: "completed" | "interrupted" | "cancelled" | "failed
   };
 }
 
-const NO_LOCAL = { localLastVisitedAt: undefined };
+const NO_LOCAL = { localLastVisitedAt: undefined, decisionThreadKeys: new Set<string>() };
+
+function runtime(status: string, lastErrorClass?: string): EnvironmentThreadShell["runtime"] {
+  return { status, lastErrorClass } as unknown as EnvironmentThreadShell["runtime"];
+}
+
+interface WaitingCase {
+  readonly name: string;
+  readonly thread: Partial<EnvironmentThreadShell>;
+  readonly local?: string;
+  readonly decisionsOn?: ReadonlyArray<string>;
+}
 
 describe("isThreadWaiting", () => {
-  it.each([
+  const waiting: ReadonlyArray<WaitingCase> = [
     { name: "a pending approval", thread: { hasPendingApprovals: true } },
     { name: "a pending subagent approval", thread: { pendingSubagentRequest: "approval" } },
     { name: "a pending question", thread: { hasPendingUserInput: true } },
     { name: "a pending subagent question", thread: { pendingSubagentRequest: "user_input" } },
+    { name: "a guest request", thread: { pendingGuestMessageCount: 1 } },
+    { name: "a dispatch decision on this chat", thread: {}, decisionsOn: ["env:t"] },
     {
-      name: "a finished turn newer than the server visit",
-      thread: { latestRun: finishedRun("completed"), lastVisitedAt: BEFORE_COMPLETION },
-    },
-    {
-      name: "a failed turn newer than the server visit",
-      thread: { latestRun: finishedRun("failed"), lastVisitedAt: BEFORE_COMPLETION },
-    },
-    {
-      name: "an open dispatch decision on this chat",
-      thread: {},
-      decisionsOn: ["env:t"],
-    },
-    {
-      name: "an open dispatch decision on this chat in another environment",
+      name: "a dispatch decision on this chat in another environment",
       thread: { environmentId: EnvironmentId.make("env-b") },
       decisionsOn: ["env-b:t"],
     },
-  ] as const)("is waiting on $name", ({ thread, decisionsOn = [] }) => {
-    setOpenDecisionChats(decisionsOn);
-    expect(isThreadWaiting(shell({ id: "t", ...thread }), NO_LOCAL)).toBe(true);
-  });
-
-  it.each([
-    { name: "nothing pending and no run", thread: {}, local: undefined },
     {
-      name: "a finished turn older than the server visit",
-      thread: { latestRun: finishedRun("completed"), lastVisitedAt: AFTER_COMPLETION },
-      local: undefined,
+      name: "a dispatch decision on a usage limited chat",
+      thread: { runtime: runtime("failed", "usage_limit") },
+      decisionsOn: ["env:t"],
     },
     {
-      name: "a finished turn visited at the same instant",
-      thread: { latestRun: finishedRun("completed"), lastVisitedAt: COMPLETED_AT },
-      local: undefined,
+      name: "a failure newer than the server visit",
+      thread: {
+        runtime: runtime("failed"),
+        latestRun: finishedRun("failed"),
+        lastVisitedAt: BEFORE_COMPLETION,
+      },
     },
     {
-      name: "an interrupted run",
-      thread: { latestRun: finishedRun("interrupted"), lastVisitedAt: BEFORE_COMPLETION },
-      local: undefined,
+      name: "a failure in a thread never visited",
+      thread: { runtime: runtime("failed"), latestRun: finishedRun("failed") },
     },
     {
-      name: "a cancelled run",
-      thread: { latestRun: finishedRun("cancelled"), lastVisitedAt: BEFORE_COMPLETION },
-      local: undefined,
+      name: "a failed runtime with no failed run to date it",
+      thread: { runtime: runtime("failed") },
     },
     {
-      name: "a completion in a thread never visited",
-      thread: { latestRun: finishedRun("completed") },
-      local: undefined,
-    },
-    {
-      name: "a local visit newer than the completion when the server field is absent",
-      thread: { latestRun: finishedRun("completed") },
-      local: AFTER_COMPLETION,
-    },
-    {
-      name: "a server visit of null, which wins over an older local visit",
-      thread: { latestRun: finishedRun("completed"), lastVisitedAt: null },
+      name: "a failure newer than an older local visit when the server field is absent",
+      thread: { runtime: runtime("failed"), latestRun: finishedRun("failed") },
       local: BEFORE_COMPLETION,
     },
     {
-      name: "an open dispatch decision on another chat",
+      name: "a failure whose server visit is null, which wins over a newer local visit",
+      thread: {
+        runtime: runtime("failed"),
+        latestRun: finishedRun("failed"),
+        lastVisitedAt: null,
+      },
+      local: AFTER_COMPLETION,
+    },
+  ];
+
+  const notWaiting: ReadonlyArray<WaitingCase> = [
+    { name: "nothing pending and no run", thread: {} },
+    {
+      name: "a usage limit",
+      thread: {
+        runtime: runtime("failed", "usage_limit"),
+        latestRun: finishedRun("failed"),
+        lastVisitedAt: BEFORE_COMPLETION,
+      },
+    },
+    {
+      name: "an unseen finished turn",
+      thread: { latestRun: finishedRun("completed"), lastVisitedAt: BEFORE_COMPLETION },
+    },
+    {
+      name: "an unseen finished turn with no local visit",
+      thread: { latestRun: finishedRun("completed") },
+    },
+    {
+      name: "a failure older than the server visit",
+      thread: {
+        runtime: runtime("failed"),
+        latestRun: finishedRun("failed"),
+        lastVisitedAt: AFTER_COMPLETION,
+      },
+    },
+    {
+      name: "a failure visited at the same instant",
+      thread: {
+        runtime: runtime("failed"),
+        latestRun: finishedRun("failed"),
+        lastVisitedAt: COMPLETED_AT,
+      },
+    },
+    {
+      name: "a failure older than a local visit when the server field is absent",
+      thread: { runtime: runtime("failed"), latestRun: finishedRun("failed") },
+      local: AFTER_COMPLETION,
+    },
+    { name: "an idle runtime", thread: { runtime: runtime("idle") } },
+    { name: "a running turn", thread: { runtime: runtime("running") } },
+    {
+      name: "a dispatch decision on another chat",
       thread: {},
-      local: undefined,
       decisionsOn: ["env:other"],
     },
     {
-      name: "an open dispatch decision on a chat with this id in another environment",
+      name: "a dispatch decision on a chat with this id in another environment",
       thread: {},
-      local: undefined,
       decisionsOn: ["env-b:t"],
     },
-  ] as const)("is not waiting on $name", ({ thread, local, decisionsOn = [] }) => {
-    setOpenDecisionChats(decisionsOn);
-    expect(isThreadWaiting(shell({ id: "t", ...thread }), { localLastVisitedAt: local })).toBe(
-      false,
-    );
+  ];
+
+  const contextFor = ({ local, decisionsOn = [] }: WaitingCase) => ({
+    localLastVisitedAt: local,
+    decisionThreadKeys: new Set(decisionsOn),
   });
 
-  it("uses an older local visit when the server field is absent", () => {
-    const thread = shell({ id: "t", latestRun: finishedRun("completed") });
-    expect(isThreadWaiting(thread, { localLastVisitedAt: BEFORE_COMPLETION })).toBe(true);
-  });
-
-  it("counts a thread matched by a source added to the list", () => {
-    const idle = shell({ id: "t" });
-    const seen: Array<{ id: string; local: string | undefined }> = [];
-    const extra: WaitingSource = (thread, context) => {
-      seen.push({ id: thread.id, local: context.localLastVisitedAt });
-      return thread.id === "t";
-    };
-
-    expect(isThreadWaiting(idle, NO_LOCAL)).toBe(false);
-    expect(isThreadWaiting(idle, { localLastVisitedAt: "x" }, [...WAITING_SOURCES, extra])).toBe(
+  it.each(waiting)("is waiting on $name", (testCase) => {
+    expect(isThreadWaiting(shell({ id: "t", ...testCase.thread }), contextFor(testCase))).toBe(
       true,
     );
-    expect(seen).toEqual([{ id: "t", local: "x" }]);
-    expect(isThreadWaiting(shell({ id: "other" }), NO_LOCAL, [...WAITING_SOURCES, extra])).toBe(
+  });
+
+  it.each(notWaiting)("is not waiting on $name", (testCase) => {
+    expect(isThreadWaiting(shell({ id: "t", ...testCase.thread }), contextFor(testCase))).toBe(
       false,
     );
+  });
+
+  it("counts a shell with only a pending approval set and none with nothing set", () => {
+    expect(isThreadWaiting(shell({ id: "t", hasPendingApprovals: true }), NO_LOCAL)).toBe(true);
+    expect(isThreadWaiting(shell({ id: "t" }), NO_LOCAL)).toBe(false);
+  });
+
+  it("counts a thread whose runtime field is missing, as partial shells have it", () => {
+    const partial = { ...shell({ id: "t", hasPendingUserInput: true }) } as Record<string, unknown>;
+    delete partial.runtime;
+    expect(isThreadWaiting(partial as unknown as EnvironmentThreadShell, NO_LOCAL)).toBe(true);
+    delete partial.hasPendingUserInput;
+    expect(isThreadWaiting(partial as unknown as EnvironmentThreadShell, NO_LOCAL)).toBe(false);
+  });
+
+  describe("without decisions in the context", () => {
+    const bare = { localLastVisitedAt: undefined };
+
+    it("reads the live decisions of the thread's own environment", () => {
+      liveDecisionKeys.add("env-b:t");
+      const thread = shell({ id: "t", environmentId: EnvironmentId.make("env-b") });
+
+      expect(isThreadWaiting(thread, bare)).toBe(true);
+      expect(readDecisionKeys).toHaveBeenCalledExactlyOnceWith(["env-b"]);
+    });
+
+    it("is not waiting on a decision the live set holds for another environment", () => {
+      liveDecisionKeys.add("env-b:t");
+
+      expect(isThreadWaiting(shell({ id: "t" }), bare)).toBe(false);
+    });
+
+    it("still waits on approval, input, a guest request and an unseen failure while no decision is known", () => {
+      const failure = {
+        runtime: runtime("failed"),
+        latestRun: finishedRun("failed"),
+        lastVisitedAt: BEFORE_COMPLETION,
+      };
+
+      expect(isThreadWaiting(shell({ id: "a", hasPendingApprovals: true }), bare)).toBe(true);
+      expect(isThreadWaiting(shell({ id: "b", hasPendingUserInput: true }), bare)).toBe(true);
+      expect(isThreadWaiting(shell({ id: "c", pendingGuestMessageCount: 2 }), bare)).toBe(true);
+      expect(isThreadWaiting(shell({ id: "d", ...failure }), bare)).toBe(true);
+    });
+
+    it("prefers decisions given in the context over the live read", () => {
+      liveDecisionKeys.add("env:t");
+
+      const given = { localLastVisitedAt: undefined, decisionThreadKeys: new Set<string>() };
+      expect(isThreadWaiting(shell({ id: "t" }), given)).toBe(false);
+      expect(readDecisionKeys).not.toHaveBeenCalled();
+    });
   });
 });
 
@@ -196,9 +268,12 @@ describe("orderJumpCandidates", () => {
   });
 
   it("leaves out an archived chat even when it has an open dispatch decision", () => {
-    setOpenDecisionChats(["env:gone"]);
     const archived = shell({ id: "gone", archivedAt: "2026-03-02" });
-    expect(isThreadWaiting(archived, NO_LOCAL)).toBe(true);
+    const withDecision = {
+      localLastVisitedAt: undefined,
+      decisionThreadKeys: new Set(["env:gone"]),
+    };
+    expect(isThreadWaiting(archived, withDecision)).toBe(true);
 
     const ordered = orderJumpCandidates([archived, shell({ id: "live" })]);
     expect(ordered.map((thread) => thread.id)).toEqual(["live"]);
@@ -261,5 +336,22 @@ describe("nextWaitingThread", () => {
 
   it("returns the lone other thread when two threads exist and the other waits", () => {
     expect(nextWaitingThread([a, b], waitingIds("a", "b"), threadShellKey(b))).toBe(a);
+  });
+
+  it("skips a decision that names a thread outside the candidates", () => {
+    const decisionThreadKeys = new Set(["env:not-listed"]);
+    const isWaiting = (thread: EnvironmentThreadShell) =>
+      isThreadWaiting(thread, { localLastVisitedAt: undefined, decisionThreadKeys });
+
+    expect(nextWaitingThread(ordered, isWaiting, threadShellKey(a))).toBeNull();
+  });
+
+  it("jumps to the thread a decision names and wraps back to it", () => {
+    const decisionThreadKeys = new Set([threadShellKey(c)]);
+    const isWaiting = (thread: EnvironmentThreadShell) =>
+      isThreadWaiting(thread, { localLastVisitedAt: undefined, decisionThreadKeys });
+
+    expect(nextWaitingThread(ordered, isWaiting, threadShellKey(a))).toBe(c);
+    expect(nextWaitingThread(ordered, isWaiting, threadShellKey(d))).toBe(c);
   });
 });
