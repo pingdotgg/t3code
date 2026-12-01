@@ -45,6 +45,7 @@ describe("resolveProjectPathForDispatch", () => {
     );
     expect(resolveProjectPathForDispatch("C:\\Users\\me\\app\\..", null)).toBe("C:\\Users\\me");
     expect(resolveProjectPathForDispatch("//server/share/app/..", null)).toBe("//server/share");
+    expect(inferProjectTitleFromPath("//server/share")).toBe("share");
     expect(resolveProjectPathForDispatch("///home/me/../other", null)).toBe("/home/other");
   });
 });
