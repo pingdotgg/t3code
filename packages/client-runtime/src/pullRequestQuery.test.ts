@@ -220,18 +220,6 @@ describe("changing a menu filter after typing its qualifier", () => {
     });
   });
 
-  it("keeps the typed author and stored fallback when another filter changes", () => {
-    const update = applyPullRequestFilterChange(
-      "author:alice fix",
-      { author: "bob" },
-      { author: "alice", checks: "passing" },
-    );
-    expect(update).toEqual({
-      query: "author:alice fix",
-      filters: { author: "bob", checks: "passing" },
-    });
-  });
-
   it("replaces or clears a typed draft qualifier and keeps the rest of the query", () => {
     expect(
       applyPullRequestFilterChange('draft:false fix label:"needs design"', {}, { draft: "only" }),

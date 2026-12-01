@@ -16,7 +16,7 @@ import {
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useGT } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { Platform } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -110,26 +110,15 @@ export function PullRequestFilterSearchScreen({
     setSeenColors((previous) => ({ ...previous, ...hostedColors }));
   }
   const colors = { ...seenColors, ...labelColors };
-  const savingAuthorRef = useRef(false);
   const isSelected = (value: string) =>
     selected.some((held) => held.toLowerCase() === value.toLowerCase());
-  const choose = async (value: string) => {
+  const choose = (value: string) => {
     if (kind === "authors") {
-      if (savingAuthorRef.current || !navigation.isFocused()) return;
       const update = applyPullRequestFilterChange(typedQuery, controls.filters, {
         ...menuFilters,
         author: isSelected(value) ? undefined : value,
       });
-      savingAuthorRef.current = true;
-      const result = await listControls
-        .setControls(environmentId, {
-          ...controls,
-          filters: update.filters,
-        })
-        .finally(() => {
-          savingAuthorRef.current = false;
-        });
-      if (result._tag === "Failure" || !navigation.isFocused()) return;
+      listControls.setControls(environmentId, { ...controls, filters: update.filters });
       if (update.query !== typedQuery)
         workspace?.dispatch({ type: "query", tab: "pullRequests", query: update.query });
       navigation.goBack();
