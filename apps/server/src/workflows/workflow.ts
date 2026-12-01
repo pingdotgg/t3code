@@ -39,6 +39,7 @@ import {
 } from "./WorkflowForge.ts";
 import { subjectSet } from "./runReferences.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
+import { END_STEP } from "./WorkflowStore.ts";
 import { withoutRoutineSpans } from "@t3tools/shared/observability";
 
 /** A step that could not be completed. Its run is paused until someone resumes it. */
@@ -69,7 +70,7 @@ export class RunContext extends Context.Service<
     readonly runId: string;
     readonly workflow: string;
     readonly store: WorkflowStore.WorkflowStore["Service"];
-    /** Names used so far in this pass over the body: two steps with one name would share a result. */
+    /** Names used so far in this pass: two steps with one name would share a result. */
     readonly names: Set<string>;
     /** What the code of the step `name` may use. */
     readonly forStep: (name: string) => Context.Context<InStep>;
@@ -91,6 +92,11 @@ export type InRun =
   | WorkflowAgents
   | WorkflowEngine.WorkflowEngine
   | WorkflowEngine.WorkflowInstance;
+
+/** The stage the code running here is in: the innermost `stage` around it. */
+const CurrentStage = Context.Reference<string | null>("t3/workflows/workflow/CurrentStage", {
+  defaultValue: () => null,
+});
 
 /** Takes `name` for one step of the run. Step results and the step list are both kept by name. */
 export const claim = (name: string, internal = false) =>
@@ -121,6 +127,15 @@ export const claim = (name: string, internal = false) =>
     run.names.add(name);
     return Effect.succeed(run);
   });
+
+export const stepStarted = (
+  run: RunContext["Service"],
+  name: string,
+  kind: Parameters<RunContext["Service"]["store"]["stepStarted"]>[2],
+) =>
+  name === END_STEP
+    ? run.store.stepStarted(run.runId, name, kind, undefined)
+    : Effect.flatMap(CurrentStage, (stage) => run.store.stepStarted(run.runId, name, kind, stage));
 
 /** An error as one line for a person, with what caused it when the error only wraps something. */
 export const text = (error: unknown): string => {
@@ -330,7 +345,7 @@ const stepAs = <A, I, X, E>(
     const encodeResult = Schema.encodeEffect(resultCodec);
     // Made per try, so a retry numbers its signals from the start again and counts as an attempt.
     const execute = Effect.andThen(
-      run.store.stepStarted(run.runId, name, "step"),
+      stepStarted(run, name, "step"),
       Effect.suspend(() => Effect.provideContext(code, run.forStep(name))),
     );
     return journaled(
@@ -377,9 +392,9 @@ export const sleep = Effect.fn("workflow.sleep")(function* (
     name: `sleep/${name}/open`,
     execute: Effect.gen(function* () {
       const wakes = DateTime.addDuration(yield* DateTime.now, length);
-      yield* run.store.stepStarted(run.runId, name, "sleep");
+      yield* stepStarted(run, name, "sleep");
       yield* run.store.stepDetail(run.runId, name, DateTime.formatIso(wakes));
-      yield* run.store.runStatus(run.runId, "waiting", `sleep ${name}`);
+      yield* run.store.runWaiting(run.runId, name, `sleep ${name}`);
     }),
   });
   // Effect keeps a short sleep in memory, where a restart would start it over.
@@ -599,7 +614,7 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
           : DateTime.formatIso(
               DateTime.addDuration(yield* DateTime.now, Duration.fromInputUnsafe(options.timeout)),
             );
-      yield* run.store.stepStarted(run.runId, name, kind);
+      yield* stepStarted(run, name, kind);
       yield* run.store.waitOpened({
         runId: run.runId,
         name,
@@ -615,9 +630,9 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
         yield* run.store.stepDetail(run.runId, name, options.pool.name);
         yield* run.placeAsked(name, options.pool.name, options.pool.size);
       }
-      yield* run.store.runStatus(
+      yield* run.store.runWaiting(
         run.runId,
-        "waiting",
+        name,
         options.pool === undefined ? name : `queue ${options.pool.name}`,
       );
       // Only the pool lets a queued step in, so no signal kept for its name is delivered.
@@ -763,6 +778,20 @@ export const within = <A, E, R>(
     while (current.names.has(named(n))) n++;
     return holding(named(n), pool, options.limit, body);
   });
+};
+
+/**
+ * Every step `body` starts records the stage `name`, the innermost one winning. Step and journal
+ * names are untouched, so a workflow adopts stages without a new version.
+ */
+export const stage = <A, E, R>(
+  name: string,
+  body: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> => {
+  if (typeof name !== "string" || name.trim() === "") {
+    throw new Error('stage takes the stage\'s name first, as in stage("Fix 1", …).');
+  }
+  return Effect.provideService(body, CurrentStage, name);
 };
 
 /** End the run by the workflow's own decision. It ends as `stopped`, which is not a failure. */
@@ -972,8 +1001,6 @@ const invokeAs = Effect.fn("workflow.invoke")(function* <P, A>(
 
 /** Starts the name of every step that waits for a place in a pool, and of no step of a body. */
 const PLACE_PREFIX = "@pool:";
-/** The step `onEnd` runs as. */
-export const END_STEP = "onEnd";
 const END_RETRY: StepRetry = { times: 3, schedule: Schedule.exponential("2 seconds") };
 
 const DEFAULT_RESUME_AFTER: ReadonlyArray<Duration.Input> = [

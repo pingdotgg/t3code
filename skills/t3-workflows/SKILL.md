@@ -60,7 +60,7 @@ property of `T3`: take what you use at the top of the file, as the quick start d
 (`const { workflow, step, daily } = T3;`), or write `T3.step(…)` in full. A bare `daily(…)` or
 `step(…)` without that line is a `ReferenceError`.
 
-- **Definitions & body**: `workflow`, `step`, `agent`, `ask`, `wait`, `sleep`, `title`, `stop`, `skip`, `invoke`, `within`
+- **Definitions & body**: `workflow`, `step`, `agent`, `ask`, `wait`, `sleep`, `title`, `stop`, `skip`, `invoke`, `within`, `stage`
 - **Inside `step` / `onEnd` only**: `store`, `signal`, `signalAll`, `start`, `runs`, `cancel`
 - **Trackers & hosts**: `issues`, `pullRequests` (triggers, step calls, and `pullRequests.wait` in the body)
 - **Triggers**: `every`, `daily`, `webhook`
@@ -252,6 +252,25 @@ workflow(
 (`deploy` is your own Effect helper.)
 
 A paused or cancelled run gives its place back at once, so anything of it still finishing, such as the other calls of an `Effect.all` inside the `within`, can overlap with the next holder.
+
+## Stages
+
+`stage(name, body)` records the stage on every step, agent, question, wait, sleep, `invoke` and pool queue started inside `body`, including parallel branches (`Effect.all`) and `within`. It returns what `body` returns. Use a non-empty name such as `"Fix 1"`. Nested stages use the innermost name. An active run reports the stage of its selected wait while waiting and otherwise tracks its latest body step. The `onEnd` cleanup is ungrouped and leaves the run's stage intact. Step names stay unique across the whole run, and you can wrap existing steps in `stage` at the same `version`.
+
+```ts
+for (let round = 1; round <= 3; round++) {
+  yield *
+    stage(
+      `Fix ${round}`,
+      Effect.gen(function* () {
+        yield* agent(`fix-${round}`, { project: "/home/me/app", brief: `Fix round ${round}.` });
+        yield* step(`check-${round}`, { returns: Schema.Boolean }, runChecks);
+      }),
+    );
+}
+```
+
+(`runChecks` is your own Effect helper.)
 
 ## Store and signals
 

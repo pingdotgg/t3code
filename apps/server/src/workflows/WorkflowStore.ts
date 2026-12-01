@@ -24,6 +24,9 @@ import { openedRunKeyPrefixes } from "./triggers.ts";
 
 export { WorkflowRun, WorkflowRunStatus, WorkflowStep };
 
+/** The reserved step name for a workflow's cleanup. */
+export const END_STEP = "onEnd";
+
 /** Where a signal goes: one wait of one run, or whichever run of a workflow waits on a channel. */
 export type SignalAddress =
   | { readonly runId: string; readonly wait: string }
@@ -57,6 +60,8 @@ export interface RunSummaryRow {
   readonly tags_json: string;
   /** What the run is about, as a `WorkflowRunSubject` in JSON; null when it declared nothing. */
   readonly subject_json: string | null;
+  /** The stage of the selected wait or latest body step. */
+  readonly stage: string | null;
   readonly status: WorkflowRunStatus;
   readonly detail: string | null;
   readonly result_json: string | null;
@@ -93,6 +98,8 @@ export interface StepRow {
   readonly environment_id: string | null;
   readonly result_json: string | null;
   readonly said: string | null;
+  /** The `stage` it was started in; null for a step in none. */
+  readonly stage: string | null;
   readonly started_at: string;
   readonly ended_at: string | null;
   /** For a step queued for a place, how many asked for one in its pool before it. */
@@ -230,11 +237,7 @@ export class WorkflowStore extends Context.Service<
       readonly input: Schema.Json;
       readonly parent?: RunParent | undefined;
     }) => Effect.Effect<void>;
-    readonly runStatus: (
-      runId: string,
-      status: "running" | "waiting",
-      detail: string | null,
-    ) => Effect.Effect<void>;
+    readonly runWaiting: (runId: string, name: string, detail: string) => Effect.Effect<void>;
     /**
      * A wait or an agent of the run is over. The run is running again, unless another it started
      * side by side is still out, which it then waits on.
@@ -243,8 +246,8 @@ export class WorkflowStore extends Context.Service<
     /** `held` unsaid keeps what the run had: a run put back to paused is still held. */
     readonly runPaused: (runId: string, detail: string, held?: boolean) => Effect.Effect<void>;
     /**
-     * A paused run is running again. With `current`, only while that is still the pause: the
-     * sweep's deadline was worked out from it. False when the run was not changed.
+     * A paused run resumes with its remaining wait if it has stage data. With `current`, only
+     * while that is still the pause that the sweep's deadline was worked out from.
      */
     readonly runUnpaused: (
       runId: string,
@@ -263,11 +266,15 @@ export class WorkflowStore extends Context.Service<
     readonly runTags: (runId: string, tags: ReadonlyArray<string>) => Effect.Effect<void>;
     /** What the run is about from now on, in place of anything it said before. */
     readonly runSubject: (runId: string, subject: ReferenceInput) => Effect.Effect<void>;
-    /** Marks the step running and returns how many times it has now been started. */
+    /**
+     * Marks the step running in `stage` and returns its attempts. Waiting and paused runs keep their visible stage.
+     * `undefined` (the cleanup step) leaves the run's stage as it was.
+     */
     readonly stepStarted: (
       runId: string,
       name: string,
       kind: WorkflowStep["kind"],
+      stage: string | null | undefined,
     ) => Effect.Effect<number>;
     readonly stepEnded: (
       runId: string,
@@ -513,7 +520,58 @@ export const make = Effect.gen(function* () {
   const write = <A, E>(runId: string, effect: Effect.Effect<A, E>) =>
     effect.pipe(Effect.orDie, Effect.andThen(PubSub.publish(changes, runId)), Effect.asVoid);
   const waitColumns = sql`run_id, name, token, schema_json, request_json, watch_json, deadline, opened_at, woke_json`;
-  const summaryColumns = sql`run_id, workflow, idempotency_key, version, engine_tag, title, status, detail, result_json, parent_run_id, parent_wait, pauses, held, tags_json, subject_json, started_at, updated_at, ended_at`;
+  const summaryColumns = sql`run_id, workflow, idempotency_key, version, engine_tag, title, status, detail, result_json, parent_run_id, parent_wait, pauses, held, tags_json, subject_json, stage, started_at, updated_at, ended_at`;
+  const poolWait = (runId: string) => sql`
+    SELECT 'queue ' || p.pool AS detail, s.stage
+    FROM workflow_pool_places p
+    LEFT JOIN workflow_steps s ON s.run_id = p.run_id AND s.name = p.name
+    WHERE p.run_id = ${runId} AND p.state IN ('away', 'returning')
+    ORDER BY p.seq LIMIT 1
+  `;
+  const selectedWait = (runId: string, requireStage = false) => sql`
+    WITH pool_wait AS (${poolWait(runId)}), waits AS (
+      SELECT detail, stage FROM pool_wait
+      UNION ALL
+      SELECT detail, stage FROM (
+        SELECT CASE
+            WHEN kind IN ('agent', 'sleep') THEN kind || ' ' || name
+            WHEN kind = 'queue' THEN 'queue ' || COALESCE(detail, name)
+            ELSE name
+          END AS detail, stage
+        FROM workflow_steps
+        WHERE run_id = ${runId} AND status = 'running'
+          AND kind IN ('wait', 'ask', 'agent', 'sleep', 'queue')
+          AND NOT EXISTS (SELECT 1 FROM pool_wait)
+        ORDER BY started_at, rowid LIMIT 1
+      )
+    ), out AS (
+      SELECT detail, stage FROM waits
+      ${
+        requireStage
+          ? sql`WHERE EXISTS (
+              SELECT 1 FROM workflow_steps WHERE run_id = ${runId} AND stage IS NOT NULL
+            )`
+          : sql``
+      }
+    )
+  `;
+  const resumedFields = (at: string) => sql`
+    status = CASE WHEN EXISTS (SELECT 1 FROM out) THEN 'waiting' ELSE 'running' END,
+    detail = (SELECT detail FROM out), updated_at = ${at},
+    stage = CASE WHEN EXISTS (SELECT 1 FROM out) THEN (SELECT stage FROM out) ELSE body_stage END
+  `;
+  const refreshWait = (runId: string, at: string) => sql`
+    ${selectedWait(runId)}
+    UPDATE workflow_runs SET ${resumedFields(at)}
+    WHERE run_id = ${runId} AND ended_at IS NULL AND status != 'paused'
+  `;
+  const setWaiting = (runId: string, name: string, detail: string, at: string) => sql`
+    UPDATE workflow_runs
+    SET status = 'waiting', detail = ${detail}, updated_at = ${at},
+        stage = (SELECT stage FROM workflow_steps WHERE run_id = ${runId} AND name = ${name})
+    WHERE run_id = ${runId} AND ended_at IS NULL AND status != 'paused'
+      AND NOT EXISTS (${poolWait(runId)})
+  `;
 
   /**
    * A run's subject is also among what it touched: when a touch learns that thing's title or web
@@ -728,18 +786,13 @@ export const make = Effect.gen(function* () {
       const back = yield* sql
         .withTransaction(
           Effect.gen(function* () {
-            const rows = yield* sql<{ readonly pool: string }>`
+            const rows = yield* sql`
               UPDATE workflow_pool_places SET state = 'returning'
               WHERE run_id = ${runId} AND state = 'away'
-              RETURNING pool
+              RETURNING seq
             `;
-            const first = rows[0];
-            if (first === undefined) return false;
-            yield* sql`
-              UPDATE workflow_runs
-              SET status = 'waiting', detail = ${`queue ${first.pool}`}, updated_at = ${at}
-              WHERE run_id = ${runId} AND ended_at IS NULL AND status != 'paused'
-            `;
+            if (rows.length === 0) return false;
+            yield* refreshWait(runId, at);
             return true;
           }),
         )
@@ -785,40 +838,12 @@ export const make = Effect.gen(function* () {
       yield* PubSub.publish(changes, run.runId);
       yield* tell(run.runId, run.runId, at, { type: "workflow.run_started" });
     }),
-    runStatus: Effect.fn("WorkflowStore.runStatus")(function* (runId, status, detail) {
-      const at = yield* now;
-      yield* write(
-        runId,
-        sql`
-          UPDATE workflow_runs
-          SET status = ${status}, detail = ${detail}, updated_at = ${at}
-          WHERE run_id = ${runId} AND ended_at IS NULL AND status != 'paused'
-        `,
-      );
+    runWaiting: Effect.fn("WorkflowStore.runWaiting")(function* (runId, name, detail) {
+      yield* write(runId, setWaiting(runId, name, detail, yield* now));
     }),
     runResumed: Effect.fn("WorkflowStore.runResumed")(function* (runId) {
-      const at = yield* now;
       // One statement, so two of them ending at once cannot leave the run on one that has ended.
-      yield* write(
-        runId,
-        sql`
-          WITH out AS (
-            SELECT CASE
-                WHEN kind IN ('agent', 'sleep') THEN kind || ' ' || name
-                WHEN kind = 'queue' THEN 'queue ' || COALESCE(detail, name)
-                ELSE name
-              END AS detail
-            FROM workflow_steps
-            WHERE run_id = ${runId} AND status = 'running'
-              AND kind IN ('wait', 'ask', 'agent', 'sleep', 'queue')
-            ORDER BY started_at, rowid LIMIT 1
-          )
-          UPDATE workflow_runs
-          SET status = CASE WHEN EXISTS (SELECT 1 FROM out) THEN 'waiting' ELSE 'running' END,
-              detail = (SELECT detail FROM out), updated_at = ${at}
-          WHERE run_id = ${runId} AND ended_at IS NULL AND status != 'paused'
-        `,
-      );
+      yield* write(runId, refreshWait(runId, yield* now));
     }),
     runPaused: Effect.fn("WorkflowStore.runPaused")(function* (runId, detail, held) {
       const at = yield* now;
@@ -829,7 +854,8 @@ export const make = Effect.gen(function* () {
             const rows = yield* sql`
               UPDATE workflow_runs
               SET status = 'paused', detail = ${reason}, pauses = pauses + 1,
-                held = ${held === undefined ? sql`held` : held ? 1 : 0}, updated_at = ${at}
+                held = ${held === undefined ? sql`held` : held ? 1 : 0}, updated_at = ${at},
+                stage = body_stage
               WHERE run_id = ${runId} AND ended_at IS NULL AND status != 'paused'
               RETURNING run_id
             `;
@@ -851,8 +877,10 @@ export const make = Effect.gen(function* () {
     }),
     runUnpaused: Effect.fn("WorkflowStore.runUnpaused")(function* (runId, current) {
       const at = yield* now;
+      // An unstaged run resumes as running until another activity updates it.
       const rows = yield* sql`
-        UPDATE workflow_runs SET status = 'running', detail = NULL, updated_at = ${at}
+        ${selectedWait(runId, true)}
+        UPDATE workflow_runs SET ${resumedFields(at)}
         WHERE run_id = ${runId} AND ended_at IS NULL AND status = 'paused'
           AND (${current === undefined ? 1 : 0} = 1
             OR (pauses = ${current?.pauses ?? 0} AND updated_at = ${current?.updatedAt ?? ""}))
@@ -946,16 +974,30 @@ export const make = Effect.gen(function* () {
         `,
       );
     }),
-    stepStarted: Effect.fn("WorkflowStore.stepStarted")(function* (runId, name, kind) {
+    stepStarted: Effect.fn("WorkflowStore.stepStarted")(function* (runId, name, kind, stage) {
       const at = yield* now;
-      const rows = yield* sql<{ attempts: number | bigint }>`
-        INSERT INTO workflow_steps (run_id, name, kind, status, attempts, started_at)
-        VALUES (${runId}, ${name}, ${kind}, 'running', 1, ${at})
-        ON CONFLICT (run_id, name) DO UPDATE
-        SET status = 'running', attempts = attempts + 1, detail = NULL, ended_at = NULL,
-            started_at = excluded.started_at
-        RETURNING attempts
-      `.pipe(Effect.orDie);
+      const rows = yield* sql
+        .withTransaction(
+          Effect.tap(
+            sql<{ attempts: number | bigint }>`
+              INSERT INTO workflow_steps (run_id, name, kind, status, attempts, started_at, stage)
+              VALUES (${runId}, ${name}, ${kind}, 'running', 1, ${at}, ${stage ?? null})
+              ON CONFLICT (run_id, name) DO UPDATE
+              SET status = 'running', attempts = attempts + 1, detail = NULL, ended_at = NULL,
+                  started_at = excluded.started_at, stage = excluded.stage
+              RETURNING attempts
+            `,
+            () =>
+              stage === undefined
+                ? Effect.void
+                : sql`
+                    UPDATE workflow_runs SET body_stage = ${stage},
+                        stage = CASE WHEN status = 'running' THEN ${stage} ELSE stage END
+                    WHERE run_id = ${runId} AND ended_at IS NULL
+                  `,
+          ),
+        )
+        .pipe(Effect.orDie);
       yield* PubSub.publish(changes, runId);
       return Number(rows[0]?.attempts ?? 1);
     }),
@@ -1646,7 +1688,7 @@ export const make = Effect.gen(function* () {
         SELECT s.name, s.kind,
                CASE WHEN back.seq IS NULL THEN s.status ELSE 'running' END AS status,
                s.attempts, s.detail, s.thread_id, s.environment_id, s.result_json, s.said,
-               s.started_at, CASE WHEN back.seq IS NULL THEN s.ended_at END AS ended_at,
+               s.stage, s.started_at, CASE WHEN back.seq IS NULL THEN s.ended_at END AS ended_at,
                CASE WHEN s.kind = 'queue' AND (s.status = 'running' OR back.seq IS NOT NULL) THEN (
                  SELECT COUNT(*) FROM workflow_pool_places me
                  JOIN workflow_pool_places other

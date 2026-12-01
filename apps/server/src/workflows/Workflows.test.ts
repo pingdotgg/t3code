@@ -29,6 +29,7 @@ import {
   invoke,
   skip,
   sleep,
+  stage,
   step,
   stop,
   subject,
@@ -49,6 +50,7 @@ import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.
 import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
+import WorkflowStagesMigration from "../persistence/Migrations/125_WorkflowStages.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import {
   Issue,
@@ -1027,6 +1029,7 @@ const harness = Effect.fnUntraced(function* (
       Effect.andThen(WorkflowRunSubjectMigration),
       Effect.andThen(WorkflowOpenedRunReceiptsMigration),
       Effect.andThen(WorkflowRunTagIndexMigration),
+      Effect.andThen(WorkflowStagesMigration),
     ),
     database,
   );
@@ -4151,12 +4154,12 @@ it.effect.each(["finds the queue just opened", "was kept as the queue opened"] a
         Effect.map(WorkflowStore.make, (real) =>
           WorkflowStore.WorkflowStore.of({
             ...real,
-            stepStarted: (runId, name, kind) =>
+            stepStarted: (runId, name, kind, stage) =>
               Effect.andThen(
                 kind === "queue" && armed
                   ? Effect.andThen(Deferred.succeed(atQueue, undefined), Deferred.await(open))
                   : Effect.void,
-                real.stepStarted(runId, name, kind),
+                real.stepStarted(runId, name, kind, stage),
               ),
             signalSeen: (id) =>
               Effect.andThen(
@@ -4372,3 +4375,290 @@ it.effect("one run moving sends a watcher an update about that run, not the whol
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+/** Every kind of step, staged: in a row, in parallel branches, nested, and across a restart. */
+const staged = workflow("staged", { version: 1, payload: Schema.Struct({}) }, () =>
+  Effect.gen(function* () {
+    yield* step("plain", { returns: Schema.Number, ...once }, Effect.succeed(1));
+    yield* stage(
+      "Build",
+      Effect.gen(function* () {
+        yield* step("prepare", { returns: Schema.Number, ...once }, Effect.succeed(2));
+        yield* sleep("rest", "1 second");
+        yield* Effect.all(
+          [
+            agent("write", { brief: "Write it" }),
+            within(
+              "stage-pool",
+              { limit: 1 },
+              step("build", { returns: Schema.Number }, Effect.succeed(3)),
+            ),
+            stage("Lint", step("lint", { returns: Schema.Number }, Effect.succeed(4))),
+          ],
+          { concurrency: 3 },
+        );
+        yield* invoke("child", kid, { mode: "finish" });
+        yield* stage("Review", ask("approve", { title: "Ship?", choices: ["Yes"] }));
+        yield* wait("go", { returns: Schema.Null });
+        yield* step("ship", { returns: Schema.Number, ...once }, Effect.succeed(5));
+      }),
+    );
+    yield* step("report", { returns: Schema.Number, ...once }, Effect.succeed(6));
+  }),
+);
+
+const stagesOf = (
+  steps: ReadonlyArray<{ readonly name: string; readonly stage?: string | undefined }>,
+) => Object.fromEntries(steps.map((one) => [one.name, one.stage ?? null]));
+
+it.effect("a workflow's stages are kept on each step it starts and on the run", () =>
+  Effect.gen(function* () {
+    const { boot, agents } = yield* harness();
+    const waitingOn = (detail: string) => (run: WorkflowRun) =>
+      run.status === "waiting" && run.detail === detail;
+    const runId = yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("staged", {}, { idempotencyKey: "s" });
+        yield* agents.started(runId, "write/0");
+        yield* agents.end(runId, "write/0", { reply: "written" });
+        // The run's stage is the stage of the step that started last: the inner one here.
+        assert.equal((yield* workflows.waitFor(runId, waitingOn("approve"))).stage, "Review");
+        yield* workflows.answer(runId, "approve", { choice: "Yes" });
+        assert.equal((yield* workflows.waitFor(runId, waitingOn("go"))).stage, "Build");
+        return runId;
+      }),
+      [staged, kid],
+    );
+    // Replayed after a restart, the body records the same stages for the steps it starts now.
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* workflows.signal({ runId, wait: "go" }, null, { id: "go" });
+        const done = yield* workflows.waitFor(runId, status("completed"));
+        // The last step was in no stage, so the run is in none.
+        assert.isFalse("stage" in done);
+        const { steps } = yield* workflows.get(runId);
+        assert.deepStrictEqual(stagesOf(steps), {
+          plain: null,
+          prepare: "Build",
+          rest: "Build",
+          write: "Build",
+          "@pool:stage-pool": "Build",
+          build: "Build",
+          lint: "Lint",
+          "child/start": "Build",
+          child: "Build",
+          approve: "Review",
+          go: "Build",
+          ship: "Build",
+          report: null,
+        });
+        // A step in no stage carries none, as before stages.
+        assert.isFalse("stage" in steps.find((one) => one.name === "plain")!);
+      }),
+      [staged, kid],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("resuming a staged build keeps its parallel approval visible after the retry", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    const startBuild = yield* Deferred.make<void>();
+    const attempts = yield* Ref.make(0);
+    const definition = workflow(
+      "build-and-approve",
+      { version: 1, payload: Schema.Struct({}) },
+      () =>
+        Effect.all(
+          [
+            stage("Review", ask("approve", { title: "Ship?", choices: ["Yes"] })),
+            stage(
+              "Build",
+              Effect.andThen(
+                Deferred.await(startBuild),
+                step(
+                  "build",
+                  { returns: Schema.Void, ...once },
+                  Effect.gen(function* () {
+                    if ((yield* Ref.getAndUpdate(attempts, (count) => count + 1)) === 0) {
+                      return yield* Effect.fail("build failed");
+                    }
+                  }),
+                ),
+              ),
+            ),
+          ],
+          { concurrency: 2, discard: true },
+        ),
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start(
+          "build-and-approve",
+          {},
+          { idempotencyKey: "build" },
+        );
+        yield* workflows.waitFor(runId, (run) => run.detail === "approve");
+        yield* Deferred.succeed(startBuild, undefined);
+        assert.equal((yield* workflows.waitFor(runId, status("paused"))).stage, "Build");
+        yield* workflows.resume(runId);
+        const resumed = yield* workflows.waitFor(runId, (run) => run.pauses === 0);
+        assert.include(resumed, { status: "waiting", detail: "approve", stage: "Review" });
+        const { steps } = yield* workflows.get(runId);
+        assert.include(
+          steps.find((one) => one.name === "build"),
+          { status: "completed", attempts: 2 },
+        );
+        yield* workflows.answer(runId, "approve", { choice: "Yes" });
+        assert.equal((yield* workflows.waitFor(runId, status("completed"))).stage, "Build");
+      }),
+      [definition],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("an unstaged run resumes as running while its parallel sleep is still pending", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    const startBuild = yield* Deferred.make<void>();
+    const retryStarted = yield* Deferred.make<void>();
+    const finishRetry = yield* Deferred.make<void>();
+    const attempted = yield* Ref.make(false);
+    const definition = workflow("build-and-sleep", { version: 1, payload: Schema.Struct({}) }, () =>
+      Effect.all(
+        [
+          sleep("rest", "1 minute"),
+          Effect.andThen(
+            Deferred.await(startBuild),
+            step(
+              "build",
+              { returns: Schema.Void, ...once },
+              Effect.gen(function* () {
+                if (!(yield* Ref.getAndSet(attempted, true)))
+                  return yield* Effect.fail("build failed");
+                yield* Deferred.succeed(retryStarted, undefined);
+                yield* Deferred.await(finishRetry);
+              }),
+            ),
+          ),
+        ],
+        { concurrency: 2, discard: true },
+      ),
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start(
+          "build-and-sleep",
+          {},
+          { idempotencyKey: "build" },
+        );
+        yield* workflows.waitFor(runId, (run) => run.detail === "sleep rest");
+        yield* Deferred.succeed(startBuild, undefined);
+        yield* workflows.waitFor(runId, status("paused"));
+        yield* workflows.resume(runId);
+        yield* Deferred.await(retryStarted);
+        const { run, steps } = yield* workflows.get(runId);
+        assert.include(run, { status: "running", detail: null });
+        assert.isFalse("stage" in run);
+        assert.include(
+          steps.find((one) => one.name === "rest"),
+          { status: "running" },
+        );
+        yield* Deferred.succeed(finishRetry, undefined);
+        yield* TestClock.adjust("1 minute");
+        yield* workflows.waitFor(runId, status("completed"));
+      }),
+      [definition],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+/** One workflow at one version, as it was before stages and after it adopted them. */
+const adopting = (staging: boolean) =>
+  workflow("adopting", { version: 1, payload: Schema.Struct({}) }, () => {
+    const body = Effect.gen(function* () {
+      yield* step("before", { returns: Schema.Number, ...once }, Effect.succeed(1));
+      yield* wait("go", { returns: Schema.Null });
+      yield* step("after", { returns: Schema.Number, ...once }, Effect.succeed(2));
+    });
+    return staging ? stage("Late", body) : body;
+  });
+
+it.effect("a running workflow can adopt stages without a new version", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    const runId = yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("adopting", {}, { idempotencyKey: "a" });
+        const waiting = yield* workflows.waitFor(runId, (run) => run.detail === "go");
+        assert.isFalse("stage" in waiting);
+        return runId;
+      }),
+      [adopting(false)],
+    );
+    // The server comes back with the same version wrapped in a stage: its run replays and goes on.
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* workflows.signal({ runId, wait: "go" }, null, { id: "go" });
+        const done = yield* workflows.waitFor(runId, status("completed"));
+        assert.equal(done.stage, "Late");
+        const { steps } = yield* workflows.get(runId);
+        assert.deepStrictEqual(stagesOf(steps), { before: null, go: null, after: "Late" });
+      }),
+      [adopting(true)],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+/** Stops or waits inside a stage, and cleans up after itself in none. */
+const cleaned = (stopping: boolean) =>
+  workflow(
+    stopping ? "cleanedStop" : "cleanedHold",
+    { version: 1, payload: Schema.Struct({}), onEnd: () => Effect.void },
+    () =>
+      stage(
+        "Fix 1",
+        Effect.gen(function* () {
+          yield* step("try", { returns: Schema.Number, ...once }, Effect.succeed(1));
+          if (stopping) return yield* stop("enough");
+          yield* wait("go", { returns: Schema.Null });
+        }),
+      ),
+  );
+
+it.effect("a run that stops or is cancelled in a stage stays in it through its cleanup", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const stopped = yield* workflows.start("cleanedStop", {}, { idempotencyKey: "s" });
+        yield* workflows.waitFor(stopped.runId, status("stopped"));
+        const held = yield* workflows.start("cleanedHold", {}, { idempotencyKey: "h" });
+        yield* workflows.waitFor(held.runId, status("waiting"));
+        yield* workflows.cancel(held.runId, "not needed");
+        for (const runId of [stopped.runId, held.runId]) {
+          const { run, steps } = yield* workflows.get(runId);
+          assert.equal(run.stage, "Fix 1");
+          const cleanup = steps.find((one) => one.name === "onEnd");
+          assert.deepStrictEqual([cleanup?.status, cleanup?.stage], ["completed", undefined]);
+        }
+      }),
+      [cleaned(true), cleaned(false)],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it("a stage needs a name", () => {
+  const refused = /^stage takes the stage's name first, as in stage\("Fix 1", …\)\.$/;
+  assert.throws(() => stage("", Effect.void), refused);
+  assert.throws(() => stage("  ", Effect.void), refused);
+  assert.throws(() => stage(undefined as never, Effect.void), refused);
+  assert.throws(() => stage(1 as never, Effect.void), refused);
+});

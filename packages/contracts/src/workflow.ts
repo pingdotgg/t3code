@@ -52,6 +52,8 @@ export const WorkflowRun = Schema.Struct({
   tags: Schema.optional(Schema.Array(Schema.String)),
   /** What the run is about. Absent for a run that declared nothing. */
   subject: Schema.optional(WorkflowRunSubject),
+  /** The stage of the selected wait or latest body step. Absent when that step is ungrouped. */
+  stage: Schema.optional(Schema.String),
   startedAt: Schema.String,
   updatedAt: Schema.String,
   endedAt: Schema.NullOr(Schema.String),
@@ -75,6 +77,8 @@ export const WorkflowStep = Schema.Struct({
   said: Schema.NullOr(Schema.String),
   /** For a `queue` step still waiting, how many asked for a place in its pool before it. */
   ahead: Schema.optional(Schema.Number),
+  /** The workflow's `stage` the step was started in. Absent for a step in none. */
+  stage: Schema.optional(Schema.String),
   startedAt: Schema.String,
   endedAt: Schema.NullOr(Schema.String),
 });

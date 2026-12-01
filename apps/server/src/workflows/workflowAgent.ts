@@ -16,6 +16,7 @@ import {
   journaled,
   jsonSchemaOf,
   type StepFailed,
+  stepStarted,
   text,
   waitAs,
   wakeOf,
@@ -312,7 +313,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         at,
         Opened,
         Effect.gen(function* () {
-          yield* run.store.runStatus(run.runId, "waiting", `agent ${name}`);
+          yield* run.store.runWaiting(run.runId, name, `agent ${name}`);
           yield* run.store.waitOpened({
             runId: run.runId,
             name: at,
@@ -369,7 +370,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       `agent/${name}/${round}/start`,
       AgentTurn,
       Effect.andThen(
-        run.store.stepStarted(run.runId, name, "agent"),
+        stepStarted(run, name, "agent"),
         start(`${round}`, options.brief, options.thread),
       ),
     );
