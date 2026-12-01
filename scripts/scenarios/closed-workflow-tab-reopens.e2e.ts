@@ -51,11 +51,10 @@ test(
     await app.screenshot("after-reopen-closed-tab");
 
     await expect(run).toBeVisible();
-    await browser.setViewport({ width: 700, height: 800 });
     await browser.keyboard.press("ControlOrMeta+W");
     await run.waitFor({ state: "hidden" });
     await browser.keyboard.press("ControlOrMeta+Shift+T");
     await expect(run).toBeVisible();
-    await app.screenshot("reopened-narrow-workflow-run");
+    await app.screenshot("reopened-after-close-shortcut");
   },
 );

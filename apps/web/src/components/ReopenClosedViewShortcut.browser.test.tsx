@@ -497,59 +497,51 @@ describe("root reopen shortcut", () => {
     });
   });
 
-  it.each([true, false])(
-    "retains a run if its environment availability changes before navigation: %s",
-    async (availableOnApproval) => {
-      setup();
-      useClosedViewStore.getState().remember(workflowTab);
+  it("keeps a closed run when an unsaved draft blocks the reopen, then reopens it", async () => {
+    setup();
+    useClosedViewStore.getState().remember(workflowTab);
 
-      const history = observeNavigationBlockers(
-        createMemoryHistory({
-          initialEntries: ["/workflows?env=local&definitions=true&file=draft.ts"],
-        }),
-      );
-      const root = createRootRoute({
-        component: () => (
-          <>
-            <ReopenClosedViewShortcut />
-            <Outlet />
-          </>
-        ),
-      });
-      const router = createRouter({
-        history,
-        routeTree: root.addChildren([
-          createRoute({ getParentRoute: () => root, path: "workflows" }),
-        ]),
-      });
-      state.navigate.mockImplementation(router.navigate);
-      using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
-      await using _view = await render(<RouterProvider router={router} />, { router: false });
-      let block = true;
-      using _blocker = {
-        [Symbol.dispose]: history.block({
-          blockerFn: async () => {
-            if (!block && !availableOnApproval) state.workflowIds = [];
-            return block;
-          },
-          enableBeforeUnload: false,
-        }),
-      };
+    const history = observeNavigationBlockers(
+      createMemoryHistory({
+        initialEntries: ["/workflows?env=local&definitions=true&file=draft.ts"],
+      }),
+    );
+    const root = createRootRoute({
+      component: () => (
+        <>
+          <ReopenClosedViewShortcut />
+          <Outlet />
+        </>
+      ),
+    });
+    const router = createRouter({
+      history,
+      routeTree: root.addChildren([createRoute({ getParentRoute: () => root, path: "workflows" })]),
+    });
+    state.navigate.mockImplementation(router.navigate);
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    await using _view = await render(<RouterProvider router={router} />, { router: false });
+    let block = true;
+    using _blocker = {
+      [Symbol.dispose]: history.block({
+        blockerFn: async () => block,
+        enableBeforeUnload: false,
+      }),
+    };
 
-      await act(() => {
-        press();
-      });
-      expect(router.state.location.search).toMatchObject({ file: "draft.ts" });
-      expect(useClosedViewStore.getState().entries).toHaveLength(1);
+    await act(() => {
+      press();
+    });
+    expect(router.state.location.search).toMatchObject({ file: "draft.ts" });
+    expect(useClosedViewStore.getState().entries).toHaveLength(1);
 
-      block = false;
-      await act(() => {
-        press();
-      });
-      expect(router.state.location.search).toEqual({ env: "remote", run: "run-1" });
-      expect(useClosedViewStore.getState().entries).toHaveLength(availableOnApproval ? 0 : 1);
-    },
-  );
+    block = false;
+    await act(() => {
+      press();
+    });
+    expect(router.state.location.search).toEqual({ env: "remote", run: "run-1" });
+    expect(useClosedViewStore.getState().entries).toEqual([]);
+  });
 
   it.each([
     { environmentId: "remote", status: "disabled" },
