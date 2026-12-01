@@ -42,12 +42,13 @@ const ROW =
 
 export const T3ConnectSidebarFooter = Html.component({
   name: "T3ConnectSidebarFooter",
+  props: Schema.Struct({ initialAuth: Schema.NullOr(CloudAuth.CloudAuthState) }),
   model: Schema.Struct({ auth: Schema.NullOr(CloudAuth.CloudAuthState) }),
   message: T3ConnectSidebarFooterMessage,
   reads: { i18n: I18n },
 })
   .make({
-    init: () => ({ auth: null }),
+    init: ($) => ({ auth: $.props.initialAuth }),
     subscriptions: () => [
       cloudAuthSubscription("t3-connect-auth", (auth) =>
         T3ConnectSidebarFooterMessage.ReceivedCloudAuth({ auth }),

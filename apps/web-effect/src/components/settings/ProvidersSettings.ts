@@ -79,6 +79,10 @@ import {
   UsageSourcesSettings,
 } from "./AgentsProviderSections.ts";
 import {
+  CheckTextGenerator,
+  GetAcpSessions,
+  GetTextGeneratorModels,
+  RunAcpSessionAction,
   GetAgentsProviderSettings,
   PrepareAcpAgent,
   RunProviderAuthStep,
@@ -1711,5 +1715,9 @@ export const ProvidersSettings = ProvidersSettingsDefinition.make({
     SaveServerSettings.layer,
     PrepareAcpAgent.layer,
     UninstallAcpManagedBinary.layer,
+    GetTextGeneratorModels.layer,
+    CheckTextGenerator.layer,
+    GetAcpSessions.layer,
+    RunAcpSessionAction.layer,
   ]),
 );

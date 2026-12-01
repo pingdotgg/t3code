@@ -275,3 +275,14 @@ it.effect("a server setting saves on the machine the scope picker chose", () => 
     ),
   );
 });
+
+it.effect("moving between pages of different scopes paints each page whole", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, props("providers"));
+    const before = play.root.frames().length;
+    play.root.setProps(props("general"));
+    yield* play.expect(HtmlLocator.label("Project grouping")).toExist();
+    const switched = play.root.frames().slice(before);
+    assert.isFalse(switched.some((frame) => frame.includes("Loading settings…")));
+  }).pipe(Effect.provide(testLayer)),
+);

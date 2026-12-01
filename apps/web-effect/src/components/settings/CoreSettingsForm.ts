@@ -53,8 +53,28 @@ import { Alert, Settings } from "../../ui/index.ts";
  * One component shape for every core settings page: it follows the device client settings, the
  * device-local preferences and (when asked) the server's settings, and writes patches back.
  */
+/**
+ * The settings a section shows, as the dialog last received them. A section starts from them, so
+ * it paints whole on its first frame instead of "Loading settings…" until its own reads arrive.
+ */
+export const SettingsSnapshot = Schema.Struct({
+  client: Schema.NullOr(ClientSettingsSchema),
+  device: Schema.NullOr(CoreDevicePreferences),
+  theme: Schema.NullOr(CoreThemeState),
+  systemDark: Schema.Boolean,
+});
+export type SettingsSnapshot = typeof SettingsSnapshot.Type;
+
+export const EMPTY_SETTINGS_SNAPSHOT: SettingsSnapshot = {
+  client: null,
+  device: null,
+  theme: null,
+  systemDark: false,
+};
+
 export const CoreFormProps = Schema.Struct({
   ...SettingsSectionProps.fields,
+  initialSettings: Schema.optionalKey(SettingsSnapshot),
   theme: Schema.optionalKey(Schema.Literals(["dark", "light"])),
   palette: Schema.optionalKey(ThemePaletteId),
   inAppNotifications: Schema.optionalKey(Schema.Boolean),
@@ -522,17 +542,18 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
   })
     .make({
       init: ($) => {
+        const seed = $.props.initialSettings ?? EMPTY_SETTINGS_SNAPSHOT;
         const step = $.set({
-          client: null,
-          device: null,
+          client: seed.client,
+          device: seed.device,
           server: null,
           serverError: null,
           open: {},
           drafts: {},
           savingServer: false,
           microphones: [],
-          theme: null,
-          systemDark: false,
+          theme: seed.theme,
+          systemDark: seed.systemDark,
           fontErrors: {},
           themeDialog: null,
           removeThemeId: null,

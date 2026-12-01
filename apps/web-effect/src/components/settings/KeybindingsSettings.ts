@@ -1330,14 +1330,10 @@ export const KeybindingsSettings = Html.component({
             ),
           ],
         }),
-        model.server === null
+        model.server === null && model.serverError
           ? h.p
               .class("text-xs text-muted-foreground")
-              .children(
-                model.serverError
-                  ? m(msg("Connect an environment to change keybindings."))
-                  : m(msg("Loading keybindings…")),
-              )
+              .children(m(msg("Connect an environment to change keybindings.")))
           : null,
         model.server && model.server.keybindingIssues.length > 0
           ? Alert(h, { variant: "error" }).children(model.server.keybindingIssues.join(" "))

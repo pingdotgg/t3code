@@ -16,6 +16,8 @@ import * as Stream from "effect/Stream";
 import type { MFunctionType } from "gt-i18n/types";
 
 import { hasCloudPublicConfig } from "../cloud/publicConfig.ts";
+import * as CloudAuth from "../services/CloudAuth.ts";
+import { cloudAuthSubscription } from "./cloud/t3ConnectCommands.ts";
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import { ThemePaletteId } from "../lib/theme.ts";
@@ -36,7 +38,9 @@ import { AboutSettings, WELCOME_SECTION } from "./settings/AboutSettings.ts";
 import { AppearanceSettings } from "./settings/AppearanceSettings.ts";
 import { ChatSettings } from "./settings/ChatSettings.ts";
 import {
+  EMPTY_SETTINGS_SNAPSHOT,
   resolveCopy,
+  SettingsSnapshot,
   type CoreFormEvents,
   type CoreFormProps,
 } from "./settings/CoreSettingsForm.ts";
@@ -80,6 +84,10 @@ export const SettingsProps = Schema.Struct({
   inAppNotifications: Schema.Boolean,
   /** A setting to bring into view, from the command palette's settings search. */
   jump: Schema.optional(Schema.Struct({ targetId: Schema.String, request: Schema.Number })),
+  /** The dialog's settings, which a section mounted later starts from. */
+  initialSettings: Schema.optionalKey(SettingsSnapshot),
+  /** The dialog's T3 Connect sign-in state, so a remounted sidebar footer starts from it. */
+  initialCloudAuth: Schema.optionalKey(CloudAuth.CloudAuthState),
   serverSummary: Schema.NullOr(ServerSummary),
   projects: Schema.Array(ProjectItem),
   /** The environment the server's pages read and write; null is all of them. */
@@ -172,8 +180,6 @@ const SettingsAvailabilityModel = Schema.Struct({
 });
 
 export const SettingsModel = Schema.Struct({
-  /** The dialog plays its exit before App leaves the route. */
-  closing: Schema.Boolean,
   /** The open scope menu in the "Applying settings for" sentence. */
   scopeMenu: Schema.NullOr(Schema.Literals(["project", "environment", "checkout"])),
   /** The filter typed into a long scope menu. */
@@ -226,21 +232,25 @@ export const SettingsMessage = UiSchema.TaggedEnum({
   SelectedPalette: { palette: ThemePaletteId },
   ToggledInAppNotifications: {},
   PressedBack: {},
-  RequestedCloseDialog: {},
-  SettledClosedDialog: {},
   FailedAction: { message: Schema.String },
 });
 export type SettingsMessage = typeof SettingsMessage.Type;
 
-export const SettingsEvents = UiSchema.TaggedEnum({
+const settingsEventFields = {
   SelectedSection: { section: Schema.String },
   SelectedTheme: { theme: Schema.Literals(["dark", "light"]) },
   SelectedPalette: { palette: ThemePaletteId },
   ToggledInAppNotifications: {},
   RequestedBack: {},
   SelectedEnvironment: { environmentId: Schema.NullOr(EnvironmentId) },
-});
+};
+
+export const SettingsEvents = UiSchema.TaggedEnum(settingsEventFields);
 export type SettingsEvents = typeof SettingsEvents.Type;
+
+/** What the content tells its dialog: the settings events, and a press of the back button. */
+const SettingsContentEvents = UiSchema.TaggedEnum({ ...settingsEventFields, RequestedClose: {} });
+type SettingsContentEvents = typeof SettingsContentEvents.Type;
 
 // Clerk's surfaces load with T3 Connect only; the footer is its own chunk.
 const T3ConnectSidebarFooter = Component.lazy("T3ConnectSidebarFooter", () =>
@@ -359,11 +369,11 @@ function coreFormEventMessage(event: CoreFormEvents): SettingsMessage {
 }
 
 const SettingsDef = Html.component({
-  name: "SettingsView",
+  name: "SettingsContent",
   props: SettingsProps,
   model: SettingsModel,
   message: SettingsMessage,
-  events: SettingsEvents,
+  events: SettingsContentEvents,
   // Optional so a page renders English when mounted without App, as in its tests.
   reads: { i18n: { owner: I18n, optional: true } },
 });
@@ -384,7 +394,6 @@ const jumpToSearchResult = (picked: CoreSettingsSearchEntry) =>
 const SettingsViewBase = SettingsDef.make({
   init: ($) => {
     const step = $.set({
-      closing: false,
       scopeMenu: null,
       scopeQuery: "",
       checkoutScope: null,
@@ -394,9 +403,9 @@ const SettingsViewBase = SettingsDef.make({
       searchFocusRequest: 0,
       scrollTarget: "",
       scrollRequest: 0,
-      clientSettings: null,
+      clientSettings: $.props.initialSettings?.client ?? null,
       serverSettings: null,
-      themeState: null,
+      themeState: $.props.initialSettings?.theme ?? null,
       machine: null,
       favicons: {},
       restoreConfirmOpen: false,
@@ -502,9 +511,7 @@ const SettingsViewBase = SettingsDef.make({
     SelectedTheme: ($, { theme }) => $.emit(SettingsEvents.SelectedTheme({ theme })),
     SelectedPalette: ($, { palette }) => $.emit(SettingsEvents.SelectedPalette({ palette })),
     ToggledInAppNotifications: ($) => $.emit(SettingsEvents.ToggledInAppNotifications()),
-    PressedBack: ($) => $.evolve({ closing: true }),
-    RequestedCloseDialog: ($) => $.evolve({ closing: true }),
-    SettledClosedDialog: ($) => $.emit(SettingsEvents.RequestedBack()),
+    PressedBack: ($) => $.emit(SettingsContentEvents.RequestedClose()),
     FailedAction: ($, { message }) => $.evolve({ error: message }),
   },
   subscriptions: ($) => [
@@ -670,6 +677,7 @@ const SettingsViewBase = SettingsDef.make({
       theme: model.themeState,
     });
     const formProps: CoreFormProps = {
+      ...(h.props.initialSettings ? { initialSettings: h.props.initialSettings } : {}),
       serverSummary: summary,
       projects: h.props.projects,
       environmentId: scopedEnvironmentOf(h.props),
@@ -889,7 +897,9 @@ const SettingsViewBase = SettingsDef.make({
                   ),
             ),
           hasCloudPublicConfig()
-            ? T3ConnectSidebarFooter(h, {})
+            ? T3ConnectSidebarFooter(h, {
+                props: { initialAuth: h.props.initialCloudAuth ?? null },
+              })
             : h.div.attr("aria-hidden", "true").class("h-3 shrink-0 max-md:hidden"),
         ),
 
@@ -1050,16 +1060,94 @@ const SettingsViewBase = SettingsDef.make({
           ),
       ),
     );
-    // apps/web's AppRouteModal: a full-window dialog that a backdrop press, Escape or the close
-    // button dismisses, closing with the popup's fade before the route changes.
+    return body;
+  },
+}).pipe(Component.provide(RestoreDeviceDefaults.layer));
+
+/**
+ * The server's settings pages read and write the chosen environment. Sections that act on one
+ * environment and those that span all of them have different scopes, so only this content
+ * remounts when moving between them; the dialog around it stays.
+ */
+const SettingsContent = Component.provide(SettingsViewBase, {
+  key: scopeKeyOf,
+  layer: scopeLayer,
+});
+
+const SettingsDialogMessage = UiSchema.TaggedEnum({
+  RequestedCloseDialog: {},
+  SettledClosedDialog: {},
+  ReportedContentEvent: { event: SettingsEvents },
+  ReceivedSettingsSnapshot: { settings: SettingsSnapshot },
+  ReceivedCloudAuth: { auth: CloudAuth.CloudAuthState },
+});
+type SettingsDialogMessage = typeof SettingsDialogMessage.Type;
+
+const contentMessage = (event: SettingsContentEvents): SettingsDialogMessage =>
+  event._tag === "RequestedClose"
+    ? SettingsDialogMessage.RequestedCloseDialog()
+    : SettingsDialogMessage.ReportedContentEvent({ event });
+
+// apps/web's AppRouteModal: a full-window dialog that a backdrop press, Escape or the close
+// button dismisses, closing with the popup's fade before the route changes.
+export const SettingsView = Html.component({
+  name: "SettingsView",
+  props: SettingsProps,
+  model: Schema.Struct({
+    /** The dialog plays its exit before App leaves the route. */
+    closing: Schema.Boolean,
+    /** Read here, where navigation never remounts, so each section starts with them. */
+    settings: SettingsSnapshot,
+    cloudAuth: Schema.NullOr(CloudAuth.CloudAuthState),
+  }),
+  message: SettingsDialogMessage,
+  events: SettingsEvents,
+  reads: { i18n: { owner: I18n, optional: true } },
+}).make({
+  init: () => ({ closing: false, settings: EMPTY_SETTINGS_SNAPSHOT, cloudAuth: null }),
+  update: {
+    ReceivedSettingsSnapshot: ($, { settings }) => $.evolve({ settings }),
+    ReceivedCloudAuth: ($, { auth }) => $.evolve({ cloudAuth: auth }),
+    RequestedCloseDialog: ($) => $.evolve({ closing: true }),
+    SettledClosedDialog: ($) => $.emit(SettingsEvents.RequestedBack()),
+    ReportedContentEvent: ($, { event }) => $.emit(event),
+  },
+  subscriptions: () => [
+    Subscription.make(
+      "settings-snapshot",
+      Stream.unwrap(
+        Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
+          Stream.zipLatestAll(
+            api.clientSettings,
+            api.devicePreferences,
+            api.themeState,
+            api.systemDark,
+          ).pipe(
+            Stream.map(([client, device, theme, systemDark]) =>
+              SettingsDialogMessage.ReceivedSettingsSnapshot({
+                settings: { client, device, theme, systemDark },
+              }),
+            ),
+          ),
+        ),
+      ),
+    ),
+    hasCloudPublicConfig()
+      ? cloudAuthSubscription("settings-cloud-auth", (auth) =>
+          SettingsDialogMessage.ReceivedCloudAuth({ auth }),
+        )
+      : null,
+  ],
+  view: (h, model) => {
+    const m = messagesFor(h.reads.i18n?.locale);
     return Dialog.Root(h, {
       key: "settings",
       props: { open: !model.closing },
       onEmit: (event) =>
         event._tag === "RequestedClose"
-          ? SettingsMessage.RequestedCloseDialog()
+          ? SettingsDialogMessage.RequestedCloseDialog()
           : event._tag === "Settled" && !event.open
-            ? SettingsMessage.SettledClosedDialog()
+            ? SettingsDialogMessage.SettledClosedDialog()
             : undefined,
       view: (dialog) =>
         h.div.class("contents").children(
@@ -1088,16 +1176,19 @@ const SettingsViewBase = SettingsDef.make({
                         ),
                     ),
                   )
-                  .children(body),
+                  .children(
+                    SettingsContent(h, {
+                      props: {
+                        ...h.props,
+                        initialSettings: model.settings,
+                        ...(model.cloudAuth ? { initialCloudAuth: model.cloudAuth } : {}),
+                      },
+                      onEmit: contentMessage,
+                    }),
+                  ),
               ),
           ) ?? null,
         ),
     });
   },
-}).pipe(Component.provide(RestoreDeviceDefaults.layer));
-
-/** The server's settings pages read and write the chosen environment. */
-export const SettingsView = Component.provide(SettingsViewBase, {
-  key: scopeKeyOf,
-  layer: scopeLayer,
 });
