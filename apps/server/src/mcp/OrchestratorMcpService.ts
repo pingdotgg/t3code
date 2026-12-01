@@ -3449,18 +3449,19 @@ const make = Effect.gen(function* () {
           ? null
           : new Set(input.statuses);
       const titleContains = input.titleContains?.toLocaleLowerCase();
+      const listShellIndex = threadManagement
+        .listActiveShellIndex()
+        .pipe(Effect.mapError(listFailure));
       // A live status needs a source the index's mayBeLive covers, so a live-only filter
       // skips building shells for every thread that cannot match.
-      const mayBeLiveIds =
+      const liveFilterIndex =
         statuses !== null && [...statuses].every(isUnfinishedRunStatus)
-          ? new Set(
-              (yield* threadManagement
-                .listActiveShellIndex()
-                .pipe(Effect.mapError(listFailure))).flatMap((entry) =>
-                entry.mayBeLive ? [entry.id] : [],
-              ),
-            )
+          ? yield* listShellIndex
           : null;
+      const mayBeLiveIds =
+        liveFilterIndex === null
+          ? null
+          : new Set(liveFilterIndex.flatMap((entry) => (entry.mayBeLive ? [entry.id] : [])));
       const candidates = projectThreads
         .filter((thread) => mayBeLiveIds === null || mayBeLiveIds.has(thread.id))
         .filter(
@@ -3507,17 +3508,16 @@ const make = Effect.gen(function* () {
         total = filtered.length;
         page = filtered.slice(cursor, cursor + limit);
       }
-      const descendants =
-        page.length === 0
-          ? []
-          : threadRequestDescendants(
-              yield* threadManagement.listActiveShellIndex().pipe(Effect.mapError(listFailure)),
-              page,
-            );
-      const descendantRequests = pendingSubagentRequestsByThread([
-        ...page,
-        ...(yield* shellsOf(descendants)),
-      ]);
+      const shellIndex = page.length === 0 ? [] : (liveFilterIndex ?? (yield* listShellIndex));
+      // A request needs a live source, so descendants the index rules out skip their shells.
+      const liveDescendants = yield* shellsOf(
+        threadRequestDescendants(shellIndex, page).filter((entry) => entry.mayBeLive),
+      );
+      const descendantRequests = pendingSubagentRequestsByThread(
+        [...page, ...liveDescendants],
+        [],
+        shellIndex,
+      );
       const nextCursor = cursor + limit < total ? cursor + limit : null;
       return {
         projectId,

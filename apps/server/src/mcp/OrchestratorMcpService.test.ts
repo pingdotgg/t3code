@@ -5396,7 +5396,35 @@ describe("OrchestratorMcpService thread list", () => {
     id: ThreadId.make("thread:approval-sibling"),
     lineage: { ...approvalSibling.lineage, parentThreadId: ThreadId.make("thread:parent-command") },
   });
+  // A parent whose past delegations finished, with one approval behind a finished intermediate.
+  const historyParent = shell("thread:history-parent", "project:history", false);
+  const historySubagent = (id: string, parentThreadId: ThreadId) => ({
+    ...shell(id, "project:history", false),
+    lineage: {
+      ...historyParent.lineage,
+      parentThreadId,
+      relationshipToParent: "subagent" as const,
+    },
+  });
+  const historyMiddle = historySubagent("thread:history-middle", historyParent.id);
+  shells.push(
+    historyParent,
+    ...Array.from({ length: 1000 }, (_, index) =>
+      historySubagent(`thread:history-done-${index}`, historyParent.id),
+    ),
+    historyMiddle,
+    {
+      ...historySubagent("thread:history-grandchild", historyMiddle.id),
+      activityRunStatus: "running" as const,
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("history-request"),
+        kind: "command" as const,
+        createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
+      },
+    },
+  );
   const shellRequests: Array<ReadonlyArray<ThreadId>> = [];
+  let indexReads = 0;
   const service = layerOrchestratorService.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -5413,13 +5441,14 @@ describe("OrchestratorMcpService thread list", () => {
               ),
             ),
           listActiveShellIndex: () =>
-            Effect.succeed(
-              shells.map((thread) => ({
+            Effect.sync(() => {
+              indexReads++;
+              return shells.map((thread) => ({
                 ...thread,
                 mayBeLive: isLiveSubagentShell(thread),
                 hasRemoteTasks: false,
-              })),
-            ),
+              }));
+            }),
           getShellSnapshot: (options) => {
             const threadIds = options?.threadIds ?? shells.map((thread) => thread.id);
             shellRequests.push(threadIds);
@@ -5616,6 +5645,7 @@ describe("OrchestratorMcpService thread list", () => {
     Effect.gen(function* () {
       const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
       shellRequests.length = 0;
+      indexReads = 0;
       const listed = yield* mcp.listThreads(client, {
         projectId: ProjectId.make("project:c"),
         statuses: ["preparing", "queued", "starting", "running", "waiting"],
@@ -5625,6 +5655,8 @@ describe("OrchestratorMcpService thread list", () => {
         ["thread:c-awaiting-command"],
       );
       assert.notInclude(shellRequests.flat(), ThreadId.make("thread:c-settled"));
+      // The live filter's index also serves the descendant walk.
+      assert.equal(indexReads, 1);
     }).pipe(Effect.provide(service)),
   );
 
@@ -5641,6 +5673,26 @@ describe("OrchestratorMcpService thread list", () => {
         [["thread:a-snoozed"], 3, 1],
       );
       assert.deepStrictEqual(shellRequests, [[ThreadId.make("thread:a-snoozed")]]);
+
+      // Past delegations that cannot be live cost no shell, even under the page's parent.
+      shellRequests.length = 0;
+      const history = yield* mcp.listThreads(client, {
+        projectId: ProjectId.make("project:history"),
+        includeSubagents: false,
+        limit: 1,
+      });
+      assert.deepStrictEqual(
+        history.threads.map((thread) => [thread.threadId, thread.pendingRequestKind]),
+        [["thread:history-parent", "approval"]],
+      );
+      assert.deepStrictEqual(
+        shellRequests.map((threadIds) => threadIds.length),
+        [1, 1],
+      );
+      assert.deepStrictEqual(shellRequests, [
+        [ThreadId.make("thread:history-parent")],
+        [ThreadId.make("thread:history-grandchild")],
+      ]);
     }).pipe(Effect.provide(service)),
   );
 

@@ -279,10 +279,9 @@ export function sideChatRequest(
 }
 
 /**
- * The threads to flag for a subagent's live approval, up its
- * subagent chain and through a side chat to its parent. `delegated` are tasks this
- * environment's threads delegated to linked environments, with what each one, or its
- * own subagents, asks.
+ * The threads to flag for a subagent's live approval, up its subagent chain and through a side
+ * chat to its parent. `delegated` are tasks delegated to linked environments, with what each one,
+ * or its own subagents, asks. `ancestry` lends lineage to intermediates absent from `threads`.
  */
 export function pendingSubagentRequestsByThread(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
@@ -290,13 +289,14 @@ export function pendingSubagentRequestsByThread(
     readonly parentThreadId: ThreadId;
     readonly request: RolledUpRequest;
   }> = [],
+  ancestry: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id" | "lineage">> = [],
 ): ReadonlyMap<ThreadId, RolledUpRequest> {
   const requests = new Map<ThreadId, RolledUpRequest>();
-  let byId: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell> | undefined;
+  let byId: ReadonlyMap<ThreadId, Pick<OrchestrationV2ThreadShell, "lineage">> | undefined;
   const flag = (firstParentId: ThreadId | null, request: RolledUpRequest, seen: Set<ThreadId>) => {
     // The coordinator answers child questions; approvals and user-only cards need the user.
     if (request === "user_input") return;
-    byId ??= new Map(threads.map((thread) => [thread.id, thread] as const));
+    byId ??= new Map([...ancestry, ...threads].map((thread) => [thread.id, thread] as const));
     let parentId = firstParentId;
     while (parentId !== null && !seen.has(parentId)) {
       seen.add(parentId);
