@@ -477,6 +477,113 @@ describe("VoiceOutbox", () => {
     });
   });
 
+  describe("several dictations sent as one message", () => {
+    const held = {
+      environmentId: "env",
+      threadId: "thread",
+      messageId: "message",
+      draftKey: "owner",
+      sendsAlone: true,
+    };
+    const dictate = async (h: ReturnType<typeof harness>, uri: string) => {
+      h.handoff.recordingStarted(uri);
+      h.handoff.recordingFinished(uri, "draft");
+      await h.outbox.poll();
+    };
+
+    it("sends the words in the order spoken, whichever arrives first", async () => {
+      const h = harness();
+      await dictate(h, "file:///cache/a.aac");
+      await dictate(h, "file:///cache/b.aac");
+      expect(h.outbox.pendingDraftItemIds("owner")).toEqual(["voice-1", "voice-2"]);
+      await expect(
+        h.outbox.holdThreadMessage("voice-2", held, "owner", "typed", async () => {}, ["voice-1"]),
+      ).resolves.toBe(true);
+      expect(h.outbox.pendingDraftItemIds("owner")).toEqual([]);
+      expect(h.stored.get("voice-1")?.joinedTo).toBe("voice-2");
+
+      h.jobs.set("voice-2", h.done("zweitens"));
+      await h.outbox.poll();
+      expect(h.heldMessages.release).not.toHaveBeenCalled();
+      const asked = () => h.client.fetchJob.mock.calls.filter(([id]) => id === "voice-2").length;
+      const before = asked();
+      await h.outbox.poll();
+      // The waiting message asks its host nothing more.
+      expect(asked()).toBe(before);
+
+      h.jobs.set("voice-1", h.done("erstens"));
+      await h.outbox.poll();
+      expect(h.heldMessages.release).toHaveBeenCalledExactlyOnceWith(
+        held,
+        "[Voice message]\n\ntyped\n\nerstens\n\nzweitens",
+      );
+      expect(h.appendDraft).not.toHaveBeenCalled();
+      expect(h.stored.size).toBe(0);
+    });
+
+    it("sends once the last earlier dictation is in, and skips one without speech", async () => {
+      const h = harness();
+      await dictate(h, "file:///cache/a.aac");
+      await dictate(h, "file:///cache/b.aac");
+      await dictate(h, "file:///cache/c.aac");
+      await h.outbox.holdThreadMessage("voice-3", held, "owner", "", async () => {}, [
+        "voice-1",
+        "voice-2",
+      ]);
+      h.jobs.set("voice-1", h.done("eins"));
+      h.jobs.set("voice-2", h.done(""));
+      await h.outbox.poll();
+      expect(h.heldMessages.release).not.toHaveBeenCalled();
+      h.jobs.set("voice-3", h.done("drei"));
+      await h.outbox.poll();
+      expect(h.heldMessages.release).toHaveBeenCalledExactlyOnceWith(
+        held,
+        "[Voice message]\n\neins\n\ndrei",
+      );
+    });
+
+    it("refuses when an earlier dictation already reached the draft", async () => {
+      const h = harness();
+      await dictate(h, "file:///cache/a.aac");
+      await dictate(h, "file:///cache/b.aac");
+      h.jobs.set("voice-1", h.done("erstens"));
+      await h.outbox.poll();
+      await expect(
+        h.outbox.holdThreadMessage("voice-2", held, "owner", "", async () => {}, ["voice-1"]),
+      ).resolves.toBe(false);
+      expect(h.stored.get("voice-2")?.heldMessage).toBeUndefined();
+    });
+
+    it("takes the words of a dismissed earlier dictation into the message", async () => {
+      const h = harness();
+      await dictate(h, "file:///cache/a.aac");
+      await dictate(h, "file:///cache/b.aac");
+      await h.outbox.holdThreadMessage("voice-2", held, "owner", "", async () => {}, ["voice-1"]);
+      h.jobs.set("voice-1", { ...h.done(null as never), status: "failed", lastError: "boom" });
+      h.jobs.set("voice-2", h.done("zweitens"));
+      await h.outbox.poll();
+      expect(h.stored.get("voice-1")?.phase).toBe("failed");
+      await h.outbox.dismiss("voice-1");
+      expect(h.heldMessages.release).toHaveBeenCalledExactlyOnceWith(
+        held,
+        "[Voice message]\n\nzweitens",
+      );
+      expect(h.appendDraft).not.toHaveBeenCalled();
+    });
+
+    it("a recording sent while an earlier dictation is on its way waits for the composer", async () => {
+      const h = harness();
+      await dictate(h, "file:///cache/a.aac");
+      h.handoff.recordingStarted("file:///cache/b.aac");
+      h.handoff.recordingFinished("file:///cache/b.aac", "send");
+      await h.outbox.poll();
+      expect(h.stored.get("voice-2")).toMatchObject({ mode: "draft", submitDraft: false });
+      expect(h.readDraftText()).toBe("typed");
+      expect(h.submitDraft).toHaveBeenCalledExactlyOnceWith("owner");
+      expect(h.outbox.pendingDraftItemIds("owner")).toEqual(["voice-1", "voice-2"]);
+    });
+  });
+
   describe("a message sent while its dictation is transcribing", () => {
     const held = {
       environmentId: "env",
@@ -489,9 +596,9 @@ describe("VoiceOutbox", () => {
     it("finds the recording and waits for its words", async () => {
       const h = harness();
       await h.finish("draft");
-      expect(h.outbox.pendingDraftItemId("owner")).toBe("voice-1");
+      expect(h.outbox.pendingDraftItemIds("owner")).toEqual(["voice-1"]);
       await h.outbox.holdThreadMessage("voice-1", held, "owner", "typed", async () => {});
-      expect(h.outbox.pendingDraftItemId("owner")).toBe(null);
+      expect(h.outbox.pendingDraftItemIds("owner")).toEqual([]);
       h.jobs.set("voice-1", h.done("hallo"));
       await h.outbox.poll();
       expect(h.heldMessages.release).toHaveBeenCalledWith(
@@ -518,7 +625,7 @@ describe("VoiceOutbox", () => {
         prefixText: "typed",
         steer: true,
       });
-      expect(h.outbox.pendingDraftItemId("owner")).toBe(null);
+      expect(h.outbox.pendingDraftItemIds("owner")).toEqual([]);
       expect(needsPhone(h.stored.get("voice-1")!)).toBe(false);
       h.jobs.set("voice-1", h.done("hallo", { mode: "send", steer: true }));
       await h.outbox.poll();
@@ -544,7 +651,7 @@ describe("VoiceOutbox", () => {
       await h.finish("draft");
       h.jobs.set("voice-1", h.done("hallo"));
       await h.outbox.poll();
-      expect(h.outbox.pendingDraftItemId("owner")).toBe(null);
+      expect(h.outbox.pendingDraftItemIds("owner")).toEqual([]);
     });
 
     it("sends a recording with attachments through the draft, not the service", async () => {
