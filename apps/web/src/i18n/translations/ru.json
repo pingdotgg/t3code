@@ -12085,7 +12085,6 @@
   "12abd0fe135419bc": "авто pull ветка по умолчанию текущий checkout fast forward upstream",
   "a22700a2aa679898": "Способ слияния по умолчанию",
   "c4548ce84893201b": "пул-реквест слияние squash rebase последний выбранный",
-  "f6c5ffe0b40ce8e2": "linear jira issue трекер задачи команда api ключ подключить привязать проект",
   "a4380762611c94e4": "Контроль версий",
   "2f251b69a6c324f3": "Интервал git fetch",
   "deed4a583dfa2c44": "автоматическое обновление удалённых веток фон учётные данные ключи безопасности секунды выкл",
@@ -13280,5 +13279,8 @@
   "38785e57e9d383b9": "Добавить проект и перенести",
   "47d674b1232b75b5": "{count, plural, =1 {Выполнен поиск пул-реквестов} few {Поиск пул-реквестов выполнен {count} раза} other {Поиск пул-реквестов выполнен {count} раз}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Была попытка поиска пул-реквестов} other {Попыток поиска пул-реквестов: {count}}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Поиск пул-реквестов} completed {Выполнен поиск пул-реквестов} failed {Не удалось выполнить поиск пул-реквестов} declined {Поиск пул-реквестов отклонён} stopped {Поиск пул-реквестов остановлен} other {Поиск пул-реквестов}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Поиск пул-реквестов} completed {Выполнен поиск пул-реквестов} failed {Не удалось выполнить поиск пул-реквестов} declined {Поиск пул-реквестов отклонён} stopped {Поиск пул-реквестов остановлен} other {Поиск пул-реквестов}}",
+  "d0736cbb08e4e627": "GitHub Issues",
+  "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected.",
+  "dda7b09e2c8adbf7": "github linear jira issues tracker team api key connect bind project disable fetch"
 }

@@ -12056,7 +12056,6 @@
   "12abd0fe135419bc": "automatyczny pull domyślna gałąź bieżący checkout fast forward upstream",
   "a22700a2aa679898": "Domyślna metoda scalania",
   "c4548ce84893201b": "pull request scalenie squash rebase ostatnio wybrane",
-  "f6c5ffe0b40ce8e2": "linear jira zgłoszenia tracker zespół klucz api połącz powiąż projekt",
   "a4380762611c94e4": "Kontrola wersji",
   "2f251b69a6c324f3": "Interwał git fetch",
   "deed4a583dfa2c44": "automatyczne zdalne gałąź odświeżanie w tle poświadczenia bezpieczeństwo klucze sekundy wyłączone",
@@ -13289,5 +13288,8 @@
   "38785e57e9d383b9": "Dodaj projekt i przenieś",
   "47d674b1232b75b5": "{count, plural, =1 {Wyszukano pull requesty} other {Wyszukano pull requesty {count} razy}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Podjęto próbę wyszukania pull requestów} few {Podjęto {count} próby wyszukania pull requestów} other {Podjęto {count} prób wyszukania pull requestów}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}",
+  "d0736cbb08e4e627": "GitHub Issues",
+  "055fba1124598c01": "Fetch GitHub issues in the Issues list. Pull requests and directly opened issue links are unaffected.",
+  "dda7b09e2c8adbf7": "github linear jira issues tracker team api key connect bind project disable fetch"
 }

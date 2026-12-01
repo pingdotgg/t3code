@@ -372,7 +372,7 @@ describe("createMergedIssueListAtoms", () => {
 });
 
 describe("createIssueEnvironmentAtoms", () => {
-  it.effect("reuses a fresh listing for the same labels selected in a different order", () =>
+  it.effect("reuses equivalent listings and refreshes when GitHub issue settings change", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const environmentId = EnvironmentId.make("env");
@@ -421,7 +421,10 @@ describe("createIssueEnvironmentAtoms", () => {
           "run" | "followStream"
         > as EnvironmentRegistry["Service"]);
         const runtime = Atom.runtime(Layer.succeed(EnvironmentRegistry, environment));
-        const { list } = createIssueEnvironmentAtoms(runtime);
+        const settings = Atom.make({ githubIssuesEnabled: true });
+        const { list } = createIssueEnvironmentAtoms(runtime, {
+          settingsValueAtom: () => settings,
+        });
         const registry = AtomRegistry.make();
         yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
         for (const labels of [
@@ -438,6 +441,19 @@ describe("createIssueEnvironmentAtoms", () => {
           );
         }
         expect(reads, "issue searches for the same selected labels").toBe(1);
+        const atom = list({ environmentId, input: { state: "open", labels: ["bug", "p1"] } });
+        yield* Effect.acquireRelease(
+          Effect.sync(() => registry.mount(atom)),
+          (unmount) => Effect.sync(unmount),
+        );
+        for (const [githubIssuesEnabled, expectedReads] of [
+          [false, 2],
+          [true, 3],
+        ] as const) {
+          registry.set(settings, { githubIssuesEnabled });
+          yield* AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true });
+          expect(reads, "a mounted listing reflects changed issue sources").toBe(expectedReads);
+        }
       }),
     ),
   );

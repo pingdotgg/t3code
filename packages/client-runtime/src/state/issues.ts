@@ -12,6 +12,7 @@ import {
   type IssueListResult,
   type IssueRef,
   type IssueScopeRef,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -164,6 +165,11 @@ type IssueListRefreshMode = "manual" | "background";
  */
 export function createIssueEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+  options: {
+    readonly settingsValueAtom?: (
+      environmentId: EnvironmentId,
+    ) => Atom.Atom<Pick<ServerSettings, "githubIssuesEnabled"> | null>;
+  } = {},
 ) {
   const commandScheduler = createAtomCommandScheduler();
   const serialPerEnvironment = {
@@ -233,10 +239,18 @@ export function createIssueEnvironmentAtoms<R, E>(
     label: "environment-data:issues:linked-thread-refreshes",
     tag: WS_METHODS.pullRequestsSubscribeLinkedThreadRefreshes,
   });
+  const issueSourceSettings = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      options.settingsValueAtom === undefined
+        ? true
+        : (get(options.settingsValueAtom(environmentId))?.githubIssuesEnabled ?? true),
+    ),
+  );
   type ListRequest = ReturnType<typeof request<typeof WS_METHODS.issuesList>>;
   const listQuery = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:list",
     staleTimeMs: 30_000,
+    refreshTrigger: ({ environmentId }: IssueListTarget) => issueSourceSettings(environmentId),
     execute: Effect.fnUntraced(function* (
       input: IssueListInput,
     ): Effect.fn.Return<
