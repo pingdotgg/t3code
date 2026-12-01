@@ -1,9 +1,15 @@
-import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
 import {
   DraftId,
+  composerTargetKey,
   hydrateImagesFromPersisted,
   useComposerDraftStore,
 } from "../../composerDraftStore";
@@ -685,52 +691,84 @@ it("restores a stashed prompt without a chip for a file the composer already hol
   expect(chipIds.filter((id) => !fileIds.has(id))).toEqual([]);
 });
 
-it("restores a stashed prompt without a broken chip when the draft already holds the same image", async () => {
-  const target = DraftId.make("stash-restore-duplicate-image");
-  const store = useComposerDraftStore.getState();
-  using _draft = {
-    [Symbol.dispose]: () => store.clearComposerContent(target),
-  };
-  using _stash = {
-    [Symbol.dispose]: () => {
-      writePromptStashStorageForTest("");
-      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
-    },
-  };
-  const image = {
-    id: "stashed-screenshot",
-    name: "screenshot.png",
-    mimeType: "image/png",
-    sizeBytes: 68,
-    dataUrl:
-      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
-  };
-  store.addImages(target, hydrateImagesFromPersisted([{ ...image, id: "held-screenshot" }]));
-  usePromptStashStore.getState().stashEntry({
-    id: "stash-with-duplicate-image",
-    createdAt: "2026-01-01T00:00:00.000Z",
-    prompt: `Review ${formatInlineContextReference({
-      kind: "image",
-      contextId: `image_${image.id}`,
-      label: image.name,
-    })} please`,
-    attachments: [image],
-    droppedImageNames: [],
-  });
-  const input: StashInput = {
-    ...queuedEditInput(target, { current: "" }),
-    readAttachmentDraft: () => store.getComposerDraft(target)!,
-  };
-  await using screen = await render(<RestoreHarness input={input} />);
-  await act(() => {
-    screen.container.querySelector("button")!.click();
-  });
-  await vi.waitFor(() => {
-    expect(usePromptStashStore.getState().entries).toEqual([]);
-  });
-  const draft = store.getComposerDraft(target)!;
-  const imageIds = new Set(draft.images.map((image) => `image_${image.id}`));
-  expect(collectInlineContextIds(draft.prompt).filter((id) => !imageIds.has(id))).toEqual([]);
-  expect(draft.prompt).toBe("Review please");
-  expect(draft.images.map((held) => held.id)).toEqual(["held-screenshot"]);
+const stashedImage = (id: string, name = "screenshot.png") => ({
+  id,
+  name,
+  mimeType: "image/png",
+  sizeBytes: 68,
+  dataUrl:
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
 });
+const imageChip = (id: string, label: string) =>
+  formatInlineContextReference({ kind: "image", contextId: `image_${id}`, label });
+
+it.each([
+  {
+    name: "the draft already holds the same image",
+    held: [stashedImage("held-screenshot")],
+    stashed: [stashedImage("stashed-screenshot")],
+    pendingImports: 0,
+    restoredPrompt: "Review please",
+    imageIds: ["held-screenshot"],
+  },
+  {
+    name: "the stash holds the same image twice",
+    held: [],
+    stashed: [
+      stashedImage("stashed-screenshot"),
+      stashedImage("stashed-copy"),
+      stashedImage("stashed-diagram", "diagram.png"),
+    ],
+    pendingImports: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 2,
+    restoredPrompt: `Review ${imageChip("stashed-screenshot", "screenshot.png")} ${imageChip("stashed-diagram", "diagram.png")} please`,
+    imageIds: ["stashed-screenshot", "stashed-diagram"],
+  },
+  {
+    name: "the composer is at its attachment limit",
+    held: [],
+    stashed: [stashedImage("stashed-screenshot")],
+    pendingImports: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+    restoredPrompt: "Review please",
+    imageIds: [],
+  },
+])(
+  "restores a stashed prompt without chips for images it skips when $name",
+  async ({ held, stashed, pendingImports, restoredPrompt, imageIds }) => {
+    const target = DraftId.make("stash-restore-skipped-images");
+    const store = useComposerDraftStore.getState();
+    using _draft = {
+      [Symbol.dispose]: () => store.clearComposerContent(target),
+    };
+    using _stash = {
+      [Symbol.dispose]: () => {
+        writePromptStashStorageForTest("");
+        removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+      },
+    };
+    if (held.length > 0) store.addImages(target, hydrateImagesFromPersisted(held));
+    usePromptStashStore.getState().stashEntry({
+      id: "stash-with-skipped-images",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      prompt: `Review ${stashed.map((image) => imageChip(image.id, image.name)).join(" ")} please`,
+      attachments: stashed,
+      droppedImageNames: [],
+    });
+    const input: StashInput = {
+      ...queuedEditInput(target, { current: "" }),
+      readAttachmentDraft: () => store.getComposerDraft(target) ?? { images: [], files: [] },
+      pendingThreadImportsRef: {
+        current: new Map([[composerTargetKey(target), pendingImports]]),
+      },
+    };
+    await using screen = await render(<RestoreHarness input={input} />);
+    await act(() => {
+      screen.container.querySelector("button")!.click();
+    });
+    await vi.waitFor(() => {
+      expect(usePromptStashStore.getState().entries).toEqual([]);
+    });
+    const draft = store.getComposerDraft(target);
+    expect(draft?.prompt).toBe(restoredPrompt);
+    expect(draft?.images.map((image) => image.id) ?? []).toEqual(imageIds);
+  },
+);
