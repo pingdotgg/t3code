@@ -9,6 +9,8 @@ const { Children, harness } = vi.hoisted(() => ({
     // The app-wide error slot other features (composer sends, branch refreshes) write to.
     pendingConnectionError: null as string | null,
     connectPress: vi.fn(),
+    changePairingUrl: vi.fn(),
+    leavePage: vi.fn(),
     scan: null as ((event: { data: string }) => void) | null,
     submit: null as (() => void) | null,
     cameraAllowed: false,
@@ -32,7 +34,12 @@ vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ b
 vi.mock("@react-navigation/native", () => ({
   StackActions: { replace: vi.fn() },
   useIsFocused: () => true,
-  useNavigation: () => ({ canGoBack: () => true, goBack: vi.fn(), dispatch: vi.fn() }),
+  useNavigation: () => ({
+    isFocused: () => true,
+    canGoBack: () => true,
+    goBack: vi.fn(),
+    dispatch: vi.fn(),
+  }),
   useRoute: () => ({ name: "ConnectionsNew" }),
 }));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => null }));
@@ -88,7 +95,7 @@ vi.mock("../settings/components/SettingsScreen", () => ({
   },
 }));
 vi.mock("../settings/settings-navigation", () => ({
-  leaveSettingsPage: vi.fn(),
+  leaveSettingsPage: harness.leavePage,
   openSettings: vi.fn(),
 }));
 vi.mock("../layout/workspace/workspace-selection-store", () => ({
@@ -112,14 +119,161 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
     connectionPairingUrl: "",
     connectedEnvironments: [],
     pairingConnectionError: harness.pendingConnectionError,
-    onChangeConnectionPairingUrl: vi.fn(),
+    onChangeConnectionPairingUrl: harness.changePairingUrl,
     onConnectPress: harness.connectPress,
     onSetEnvironmentEnabled: vi.fn(),
     onRemoveEnvironmentPress: vi.fn(),
   }),
 }));
 
-import { ConnectionsNewRouteScreen } from "./ConnectionsNewRouteScreen";
+import { ConnectionsNewRouteScreen, PairingAppLinkRouteScreen } from "./ConnectionsNewRouteScreen";
+import {
+  PAIRING_APP_LINK_ROUTE,
+  parsePairingAppLinkNavigation,
+  trackPairingAppLinkNavigation,
+} from "./pairingAppLink";
+import type { NavigationState } from "@react-navigation/native";
+
+function routeForInvite(code: string) {
+  const query = new URLSearchParams({
+    pairingUrl: `https://connect.example.com:8443/pair#token=${code}`,
+  });
+  const { state } = parsePairingAppLinkNavigation(`pair?${query}`, () => ({
+    routes: [{ name: PAIRING_APP_LINK_ROUTE }],
+  }));
+  return {
+    params: state?.routes[0]?.params as { readonly invitationId: number } | undefined,
+  };
+}
+
+function trackRoute(name: string, params?: object) {
+  const state: NavigationState = {
+    stale: false,
+    key: "root",
+    index: 0,
+    routeNames: ["Home", PAIRING_APP_LINK_ROUTE],
+    routes: [{ name, key: name, params }],
+    type: "stack",
+  };
+  trackPairingAppLinkNavigation(state);
+}
+
+it("reviews the linked destination without starting or saving a pairing until confirmed", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("__DEV__", false);
+  harness.connectPress.mockClear();
+  harness.changePairingUrl.mockClear();
+  harness.connectPress.mockResolvedValueOnce({ ok: true, error: null });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    act(() => root.render(<PairingAppLinkRouteScreen route={{ params: undefined }} />));
+    expect(container.textContent).toContain("Invalid pairing link.");
+    await act(async () => harness.submit?.());
+    expect(harness.connectPress).not.toHaveBeenCalled();
+
+    const forged = {
+      invitationId: 0,
+      host: "https://ignored.invalid",
+      pairingUrl: "https://another.invalid/#token=fixture-only",
+    };
+    act(() => root.render(<PairingAppLinkRouteScreen route={{ params: forged }} />));
+    expect(container.textContent).toContain("Invalid pairing link.");
+    expect(container.textContent).not.toContain(forged.host);
+    await act(async () => harness.submit?.());
+    expect(harness.connectPress).not.toHaveBeenCalled();
+
+    const route = routeForInvite("fixture-only");
+    act(() => root.render(<PairingAppLinkRouteScreen route={route} />));
+    expect(container.textContent).toContain("https://connect.example.com:8443");
+    expect(container.textContent).not.toContain("fixture-only");
+    expect(harness.connectPress).not.toHaveBeenCalled();
+    expect(harness.changePairingUrl).not.toHaveBeenCalled();
+
+    await act(async () => harness.submit?.());
+    expect(harness.connectPress).toHaveBeenCalledExactlyOnceWith(
+      "https://connect.example.com:8443/#token=fixture-only",
+      undefined,
+    );
+    expect(harness.changePairingUrl).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    harness.submit = null;
+    vi.unstubAllGlobals();
+  }
+});
+
+it("discards an unconfirmed invitation when the user backs out", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  harness.connectPress.mockClear();
+  harness.changePairingUrl.mockClear();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    const route = routeForInvite("cancelled");
+    trackRoute(PAIRING_APP_LINK_ROUTE, route.params);
+    act(() => root.render(<PairingAppLinkRouteScreen route={route} />));
+    const abandonedSubmit = harness.submit;
+
+    trackRoute("Home");
+    await act(async () => abandonedSubmit?.());
+    expect(harness.connectPress).not.toHaveBeenCalled();
+    expect(harness.changePairingUrl).not.toHaveBeenCalled();
+
+    act(() => root.render(<PairingAppLinkRouteScreen route={{ params: undefined }} />));
+    act(() => root.render(<PairingAppLinkRouteScreen route={route} />));
+    expect(container.textContent).toContain("Invalid pairing link.");
+  } finally {
+    act(() => root.unmount());
+    harness.submit = null;
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  { ok: true, error: null },
+  { ok: false, error: "Earlier confirmation failed." },
+])(
+  "does not apply an older result to a new invitation on the same host (success=$ok)",
+  async (olderResult) => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    harness.connectPress.mockClear();
+    harness.leavePage.mockClear();
+    const oldPairing = Promise.withResolvers<{ ok: boolean; error: string | null }>();
+    const newPairing = Promise.withResolvers<{ ok: boolean; error: string | null }>();
+    harness.connectPress
+      .mockReturnValueOnce(oldPairing.promise)
+      .mockReturnValueOnce(newPairing.promise);
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    try {
+      const old = routeForInvite("older-fixture");
+      act(() => root.render(<PairingAppLinkRouteScreen route={old} />));
+      act(() => harness.submit?.());
+      expect(harness.connectPress).toHaveBeenCalledTimes(1);
+
+      const latest = routeForInvite("newer-fixture");
+      act(() => root.render(<PairingAppLinkRouteScreen route={latest} />));
+      act(() => harness.submit?.());
+      expect(harness.connectPress).toHaveBeenNthCalledWith(
+        2,
+        "https://connect.example.com:8443/#token=newer-fixture",
+        undefined,
+      );
+
+      await act(async () => oldPairing.resolve(olderResult));
+      expect(harness.leavePage).not.toHaveBeenCalled();
+      expect(container.textContent).not.toContain("Earlier confirmation failed.");
+
+      await act(async () => newPairing.resolve({ ok: true, error: null }));
+      expect(harness.leavePage).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => root.unmount());
+      harness.submit = null;
+      vi.unstubAllGlobals();
+    }
+  },
+);
 
 it("does not show another feature's error as a pairing failure", () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

@@ -57,6 +57,10 @@ import { environmentThreadShells, threadEnvironment } from "./state/threads";
 import { environmentShell, shellCachesReadAtom } from "./state/shell";
 import { OverlayPortalHost } from "./components/ui/OverlayPortal";
 import { appLinkPrefixes, shouldHandleAppLink, restoreDraftLinkState } from "./lib/appLinking";
+import {
+  parsePairingAppLinkNavigation,
+  trackPairingAppLinkNavigation,
+} from "./features/connection/pairingAppLink";
 import { hasCloudPublicConfig } from "./features/cloud/publicConfig";
 import { takeScheduledTaskNewLink } from "./features/settings/scheduled-task-editor-state";
 import {
@@ -126,8 +130,12 @@ const linkingConfig = {
 } as const;
 
 function getAppStateFromPath(path: string, options: Parameters<typeof getStateFromPath>[1]) {
+  const { state, pairing } = parsePairingAppLinkNavigation(path, (route) =>
+    getStateFromPath(route, options),
+  );
+  if (pairing) return state;
   return pipe(
-    getStateFromPath(path, options),
+    state,
     (state) => restoreDraftLinkState(state, path),
     (state) => restoreSettingsLinkState(state, settingsLinkPage()),
     takeThreadPromptLink,
@@ -172,6 +180,7 @@ function linkToAppPath(href: string): void {
 const Navigation = createStaticNavigation(RootStack);
 
 function handleNavigationStateChange(state: NavigationState | undefined): void {
+  trackPairingAppLinkNavigation(state);
   recordWorkspaceSelections(state);
   presentPendingIncomingShare();
   resolvePendingNewTaskPromptLink(state);

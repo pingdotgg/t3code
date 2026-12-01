@@ -80,7 +80,14 @@ import {
 } from "./features/threads/ThreadRouteScreen";
 import { McpAppFullscreenScreen } from "./features/threads/McpAppFullscreenScreen";
 import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
-import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
+import {
+  ConnectionsNewRouteScreen,
+  PairingAppLinkRouteScreen,
+} from "./features/connection/ConnectionsNewRouteScreen";
+import {
+  PAIRING_APP_LINK_PATH,
+  PAIRING_APP_LINK_ROUTE,
+} from "./features/connection/pairingAppLink";
 import { AddProjectDestinationRoute } from "./features/projects/AddProjectDestinationRoute";
 import { AddProjectLocalRoute } from "./features/projects/AddProjectLocalRoute";
 import { AddProjectNewRoute } from "./features/projects/AddProjectNewRoute";
@@ -868,6 +875,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: ConnectionsNewRouteScreen,
       linking: "connections/new",
       options: sheetRoute({ detent: 0.55, maxDetent: 0.7 }),
+    }),
+    [PAIRING_APP_LINK_ROUTE]: createNativeStackScreen({
+      screen: PairingAppLinkRouteScreen,
+      linking: PAIRING_APP_LINK_PATH,
+      options: sheetRoute({ detent: 0.55, maxDetent: 0.7, android: "card" }),
     }),
     NotFound: createNativeStackScreen({
       screen: NotFoundScreen,

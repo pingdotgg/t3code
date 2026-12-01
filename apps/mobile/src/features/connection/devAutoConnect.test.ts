@@ -69,6 +69,7 @@ import {
   devAutoConnectAttemptAtom,
   pairingFormLinkAction,
   startDevAutoConnect,
+  withoutPairingTarget,
 } from "./devAutoConnect";
 
 const PAIRING_URL = "http://192.168.1.10:3773/pair#token=abc";
@@ -81,6 +82,17 @@ function settingsLink(params: object): PartialState<NavigationState> {
     ],
   };
 }
+
+it("never trusts link parameters that target a saved environment", () => {
+  const state = withoutPairingTarget(
+    settingsLink({
+      pairingUrl: PAIRING_URL,
+      routeFor: "saved-environment",
+      linked: "saved-environment",
+    }),
+  );
+  expect(state?.routes[1]?.state?.routes[0]?.params).toEqual({ pairingUrl: PAIRING_URL });
+});
 
 it("pairs from a nested settings link once, reports failure, and closes the form on success", async () => {
   vi.stubGlobal("__DEV__", true);

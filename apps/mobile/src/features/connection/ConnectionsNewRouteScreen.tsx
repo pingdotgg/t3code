@@ -35,6 +35,10 @@ import {
   pairingLinksAllowed,
 } from "./devAutoConnect";
 import { linkedEnvironmentPrefillAtom } from "./linkedEnvironmentPrefill";
+import {
+  isCurrentPairingAppLinkInvitation,
+  resolvePairingAppLinkInvitation,
+} from "./pairingAppLink";
 import { splitEnvironmentSections } from "./environmentSections";
 import { leaveSettingsPage } from "../settings/settings-navigation";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
@@ -68,14 +72,32 @@ export function ConnectionsNewRouteScreen({
   );
 }
 
+export function PairingAppLinkRouteScreen({
+  route,
+}: StaticScreenProps<{ readonly invitationId: number | null } | undefined>) {
+  const focused = useIsFocused();
+  const target = focused ? resolvePairingAppLinkInvitation(route.params?.invitationId) : null;
+  return (
+    <PairingForm
+      key={target?.id ?? "invalid"}
+      routePairingUrl=""
+      routeFor={undefined}
+      linked={null}
+      confirmation={target}
+    />
+  );
+}
+
 function PairingForm({
   routePairingUrl,
   routeFor,
   linked,
+  confirmation,
 }: {
   readonly routePairingUrl: string;
   readonly routeFor: EnvironmentId | undefined;
   readonly linked: { readonly label: string; readonly host: string | null } | null;
+  readonly confirmation?: ReturnType<typeof resolvePairingAppLinkInvitation>;
 }) {
   const gt = useGT();
   const { connectionPairingUrl, onChangeConnectionPairingUrl, onConnectPress } =
@@ -104,7 +126,8 @@ function PairingForm({
 
   const headerIconColor = useUniwindTheme()["--color-icon"];
 
-  const connectDisabled = connecting || hostInput.trim().length === 0;
+  const connectDisabled =
+    connecting || (confirmation === undefined ? hostInput.trim().length === 0 : !confirmation);
 
   const clearError = () => {
     setSubmitError(null);
@@ -173,13 +196,21 @@ function PairingForm({
     }
   };
 
+  const isCurrentConfirmation = () =>
+    confirmation === undefined ||
+    (confirmation !== null &&
+      navigation.isFocused() &&
+      isCurrentPairingAppLinkInvitation(confirmation.id));
+
   const handleSubmit = async () => {
-    const pairingUrl = buildPairingUrl(hostInput, codeInput);
+    if (connectDisabled || !isCurrentConfirmation()) return;
+    const pairingUrl = confirmation?.pairingUrl ?? buildPairingUrl(hostInput, codeInput);
     setOwnAttempt(true);
     setSubmitError(null);
     setIsSubmitting(true);
-    onChangeConnectionPairingUrl(pairingUrl);
+    if (confirmation === undefined) onChangeConnectionPairingUrl(pairingUrl);
     const outcome = await onConnectPress(pairingUrl, routeFor);
+    if (!isCurrentConfirmation()) return;
     setIsSubmitting(false);
     setSubmitError(outcome.error);
     void Haptics.notificationAsync(
@@ -232,66 +263,86 @@ function PairingForm({
           paddingBottom: Math.max(insets.bottom, 18) + 18,
         }}
       >
-        <View collapsable={false} className="gap-6.5">
-          <PairingScanCard
-            cameraActive={cameraPermission?.granted === true && screenFocused && !scanComplete}
-            onScan={handleQrScan}
-            onScanPress={() => {
-              void handleScanPress();
-            }}
-          />
-
-          <View collapsable={false} className="gap-2">
-            <Text className="px-4 text-sm font-t3-medium text-foreground-muted">
-              <T>Or enter it</T>
-            </Text>
-            <View
-              collapsable={false}
-              className={cn(
-                "overflow-hidden rounded-[26px] border-continuous border bg-grouped-card",
-                pairingConnectionError ? "border-danger-foreground" : "border-transparent",
-              )}
-            >
-              <PairingInputRow
-                label={gt("Address")}
-                keyboardType="url"
-                placeholder="192.168.1.100:3773"
-                value={hostInput}
-                onChangeText={handleHostChange}
-              />
-              <View className="ml-4 border-t border-border-subtle" />
-              <PairingInputRow
-                label={gt("Code", { $context: "pairing code field" })}
-                placeholder={gt("Pairing code")}
-                returnKeyType="go"
-                value={codeInput}
-                onChangeText={handleCodeChange}
-                onSubmitEditing={() => {
-                  if (!connectDisabled) void handleSubmit();
-                }}
-              />
-            </View>
-            <Text
-              accessibilityLiveRegion="polite"
-              className={cn(
-                "px-4 text-sm leading-normal",
-                pairingConnectionError ? "text-danger-foreground" : "text-foreground-muted",
-              )}
-            >
-              {pairingConnectionError ??
-                (linked
-                  ? gt(
-                      "Create a pairing code on {environment}, in its Settings → Sharing & access or with `t3 auth pairing create`, and enter it here.",
-                      { environment: linked.label },
-                    )
-                  : gt(
-                      "Connect over your local network, tailnet, or a Y3 Connect gateway. The machine keeps its own provider credentials.",
-                    ))}
-            </Text>
+        {confirmation !== undefined ? (
+          <View className="gap-2 rounded-[26px] bg-grouped-card p-4">
+            {confirmation && (
+              <>
+                <Text className="text-sm font-t3-medium text-foreground-muted">
+                  {gt("Address")}
+                </Text>
+                <Text selectable className="text-base text-foreground">
+                  {confirmation.host}
+                </Text>
+              </>
+            )}
+            {(!confirmation || pairingConnectionError) && (
+              <Text accessibilityLiveRegion="polite" className="text-sm text-danger-foreground">
+                {pairingConnectionError ?? gt("Invalid pairing link.")}
+              </Text>
+            )}
           </View>
+        ) : (
+          <View collapsable={false} className="gap-6.5">
+            <PairingScanCard
+              cameraActive={cameraPermission?.granted === true && screenFocused && !scanComplete}
+              onScan={handleQrScan}
+              onScanPress={() => {
+                void handleScanPress();
+              }}
+            />
 
-          {hasCloudPublicConfig() ? <T3ConnectSection /> : null}
-        </View>
+            <View collapsable={false} className="gap-2">
+              <Text className="px-4 text-sm font-t3-medium text-foreground-muted">
+                <T>Or enter it</T>
+              </Text>
+              <View
+                collapsable={false}
+                className={cn(
+                  "overflow-hidden rounded-[26px] border-continuous border bg-grouped-card",
+                  pairingConnectionError ? "border-danger-foreground" : "border-transparent",
+                )}
+              >
+                <PairingInputRow
+                  label={gt("Address")}
+                  keyboardType="url"
+                  placeholder="192.168.1.100:3773"
+                  value={hostInput}
+                  onChangeText={handleHostChange}
+                />
+                <View className="ml-4 border-t border-border-subtle" />
+                <PairingInputRow
+                  label={gt("Code", { $context: "pairing code field" })}
+                  placeholder={gt("Pairing code")}
+                  returnKeyType="go"
+                  value={codeInput}
+                  onChangeText={handleCodeChange}
+                  onSubmitEditing={() => {
+                    if (!connectDisabled) void handleSubmit();
+                  }}
+                />
+              </View>
+              <Text
+                accessibilityLiveRegion="polite"
+                className={cn(
+                  "px-4 text-sm leading-normal",
+                  pairingConnectionError ? "text-danger-foreground" : "text-foreground-muted",
+                )}
+              >
+                {pairingConnectionError ??
+                  (linked
+                    ? gt(
+                        "Create a pairing code on {environment}, in its Settings → Sharing & access or with `t3 auth pairing create`, and enter it here.",
+                        { environment: linked.label },
+                      )
+                    : gt(
+                        "Connect over your local network, tailnet, or a Y3 Connect gateway. The machine keeps its own provider credentials.",
+                      ))}
+              </Text>
+            </View>
+
+            {hasCloudPublicConfig() ? <T3ConnectSection /> : null}
+          </View>
+        )}
       </ScrollView>
     </SettingsScreen>
   );
