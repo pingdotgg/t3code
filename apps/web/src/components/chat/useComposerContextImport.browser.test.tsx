@@ -453,7 +453,7 @@ it("points a pasted terminal excerpt at the draft's own chip when the same rows 
         composerContextRecords: new Map(),
         composerImages: [],
         pendingThreadImportsRef: { current: new Map() },
-        addComposerFilesToDraft: () => [],
+        addComposerFilesToDraft: () => ({ committedIds: [] }),
       }}
       ready={(value) => {
         importer = value;
