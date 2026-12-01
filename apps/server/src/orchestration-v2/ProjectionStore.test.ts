@@ -9495,21 +9495,30 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json = json_set(payload_json, '$.lineage.workflowStep', json('true'))
         WHERE thread_id = ${threadId}`;
-      assert.strictEqual(yield* store.getLimitRecoveryWakeAt(now), DateTime.toEpochMillis(reset));
-      assert.isDefined(
-        (yield* store.getLimitRecoveryCandidates({ ...recoveryOptions, now: reset })).find(
-          (row) => row.id === threadId,
-        ),
-      );
-      yield* sql`UPDATE orchestration_v2_projection_threads
-        SET payload_json = json_set(payload_json, '$.limitRecovery.requestId', 'limit-arm:legacy')
-        WHERE thread_id = ${threadId}`;
-      assert.isNull(yield* store.getLimitRecoveryWakeAt(now));
-      assert.isUndefined(
-        (yield* store.getLimitRecoveryCandidates({ ...recoveryOptions, now: reset })).find(
-          (row) => row.id === threadId,
-        ),
-      );
+      const oldRecovery = { runId: recovery.runId, resetAt: recovery.resetAt, autoResume: true };
+      const rekeyedId = CommandId.make("command:runtime-reconcile:startup:fixture");
+      for (const [record, shouldResume] of [
+        [recovery, true],
+        [oldRecovery, true],
+        [{ ...recovery, requestId: CommandId.make("limit-arm:legacy") }, false],
+        [{ ...recovery, requestId: rekeyedId }, false],
+        [{ ...recovery, requestId: rekeyedId, requestedBy: "scheduler" }, false],
+        [{ ...recovery, requestId: rekeyedId, requestedBy: "explicit" }, true],
+      ] as const) {
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.limitRecovery', json(${encodeUnknownJsonString(record)}))
+          WHERE thread_id = ${threadId}`;
+        assert.strictEqual(
+          yield* store.getLimitRecoveryWakeAt(now),
+          shouldResume ? DateTime.toEpochMillis(reset) : null,
+        );
+        assert.strictEqual(
+          (yield* store.getLimitRecoveryCandidates({ ...recoveryOptions, now: reset })).some(
+            (row) => row.id === threadId,
+          ),
+          shouldResume,
+        );
+      }
       yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json = json_remove(payload_json, '$.limitRecovery')
         WHERE thread_id = ${threadId}`;

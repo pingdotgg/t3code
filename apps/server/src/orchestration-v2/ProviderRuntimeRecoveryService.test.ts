@@ -1,5 +1,6 @@
 import { assert, it, vi } from "@effect/vitest";
 import {
+  CommandId,
   MessageId,
   NodeId,
   ProviderDriverKind,
@@ -569,12 +570,21 @@ it.effect.each([
   "running-delegated-snoozed",
   "running-delegated-stopped",
   "running-resume",
+  "running-resume-workflow-automatic",
+  "running-resume-workflow-explicit",
 ] as const)("recovers $0 work after restart", (scenario) => {
   const status = scenario.startsWith("starting")
     ? "starting"
     : scenario.startsWith("running")
       ? "running"
       : scenario;
+  const usageLimitResume = scenario.startsWith("running-resume");
+  const workflowRecovery =
+    scenario === "running-resume-workflow-automatic"
+      ? "scheduler"
+      : scenario === "running-resume-workflow-explicit"
+        ? "explicit"
+        : undefined;
   const resent = scenario === "starting-scheduled" || scenario === "running-delegated";
   const terminalized =
     status === "preparing" ||
@@ -583,7 +593,7 @@ it.effect.each([
     scenario === "running-delegated-capped" ||
     scenario === "running-delegated-snoozed" ||
     scenario === "running-delegated-stopped" ||
-    scenario === "running-resume";
+    usageLimitResume;
   const startedAt =
     status === "running" || scenario === "starting-steered"
       ? DateTime.makeUnsafe("2026-11-01T19:34:40.403Z")
@@ -609,14 +619,26 @@ it.effect.each([
         scenario === "running-delegated-snoozed"
           ? DateTime.makeUnsafe("2099-07-25T09:00:00.000Z")
           : null,
-      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: threadId,
+        ...(workflowRecovery === undefined ? {} : { workflowStep: true }),
+      },
       forkedFrom: null,
-      ...(scenario === "running-resume"
+      ...(usageLimitResume
         ? {
             limitRecovery: {
               runId: RunId.make("run_queued_restart_limited"),
               resetAt: "2026-11-01T19:34:00.000Z",
               autoResume: true,
+              ...(workflowRecovery === undefined
+                ? {}
+                : {
+                    requestId: CommandId.make(
+                      workflowRecovery === "scheduler" ? "limit-arm:fixture" : "explicit:fixture",
+                    ),
+                  }),
             },
           }
         : {}),
@@ -654,7 +676,7 @@ it.effect.each([
         userMessageId: MessageId.make("message_queued_restart"),
         queuePosition: 1,
         providerInstanceId: ProviderInstanceId.make("codex"),
-        ...(scenario === "running-resume"
+        ...(usageLimitResume
           ? { usageLimitContinuationOfRunId: RunId.make("run_queued_restart_limited") }
           : {}),
         ...(status === "preparing"
@@ -705,7 +727,7 @@ it.effect.each([
               id: MessageId.make("message_queued_restart"),
               ...(scenario.startsWith("running-delegated")
                 ? { createdBy: "agent", creationSource: "mcp" }
-                : scenario === "running-resume"
+                : usageLimitResume
                   ? { createdBy: "agent", creationSource: "server" }
                   : { createdBy: "user" }),
               ...(scenario === "starting-scheduled" ? { scheduledTaskId: "scheduled-task" } : {}),
@@ -836,13 +858,19 @@ it.effect.each([
       }
     }
     // The unsent auto-resume gets a fresh request id so the limit worker sends it again.
-    if (scenario === "running-resume") {
+    if (usageLimitResume) {
       const rearmed = command.events.find((event) => event.type === "thread.metadata-updated");
       assert.equal(
         rearmed?.type === "thread.metadata-updated"
           ? rearmed.payload.limitRecovery?.requestId
           : null,
         command.commandId,
+      );
+      assert.equal(
+        rearmed?.type === "thread.metadata-updated"
+          ? rearmed.payload.limitRecovery?.requestedBy
+          : null,
+        workflowRecovery,
       );
     }
   }).pipe(Effect.provide(layer));

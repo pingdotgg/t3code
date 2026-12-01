@@ -493,6 +493,7 @@ export const OrchestrationV2ProviderCapabilities = Schema.Struct({
 export type OrchestrationV2ProviderCapabilities = typeof OrchestrationV2ProviderCapabilities.Type;
 
 export const OrchestrationV2LimitRecovery = Schema.Struct({
+  requestedBy: Schema.optional(Schema.Literals(["scheduler", "explicit"])),
   requestId: Schema.optional(CommandId),
   runId: RunId,
   resetAt: IsoDateTime,

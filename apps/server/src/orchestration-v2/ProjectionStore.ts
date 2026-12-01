@@ -2,6 +2,11 @@ import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwarene
 import { applyOrchestrationV2ThreadVisit, pendingGuestMessageCount } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
+import {
+  LIMIT_RECOVERY_ARM_ID_PREFIX,
+  LIMIT_RECOVERY_RECONCILE_ID_PREFIX,
+  LIMIT_RECOVERY_RESUME_ID_PREFIX,
+} from "./LimitRecoveryRequest.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -5101,6 +5106,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ),
     );
 
+    const workflowLimitRecoveryCanResume = sql`
+      (
+        json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1
+        OR COALESCE(
+          json_extract(t.payload_json, '$.limitRecovery.requestedBy') = 'explicit',
+          json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE ${LIMIT_RECOVERY_ARM_ID_PREFIX + "%"}
+            AND json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE ${LIMIT_RECOVERY_RECONCILE_ID_PREFIX + "%"}
+            AND json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE ${LIMIT_RECOVERY_RESUME_ID_PREFIX + "%"},
+          1
+        )
+      )
+    `;
+
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const rows = yield* sql<{
@@ -5168,11 +5186,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
                 AND json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
                 AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
-                -- A workflow step keeps explicit recovery choices; scheduler arms carry limit-arm IDs.
-                AND (
-                  json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1
-                  OR json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE 'limit-arm:%'
-                )
+                AND ${workflowLimitRecoveryCanResume}
                 AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
                 AND (
                   json_extract(t.payload_json, '$.snoozedUntil') IS NULL
@@ -5254,13 +5268,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           FROM (
             SELECT json_extract(payload_json, '$.limitRecovery.resetAt') AS reset_at,
               json_extract(payload_json, '$.snoozedUntil') AS snoozed_until
-            FROM orchestration_v2_projection_threads
+            FROM orchestration_v2_projection_threads t
             WHERE deleted_at IS NULL
               AND json_extract(payload_json, '$.limitRecovery.autoResume') = 1
-              AND (
-                json_extract(payload_json, '$.lineage.workflowStep') IS NOT 1
-                OR json_extract(payload_json, '$.limitRecovery.requestId') NOT LIKE 'limit-arm:%'
-              )
+              AND ${workflowLimitRecoveryCanResume}
           )
         `;
         const wakes = [rows[0]?.reset_ms, rows[0]?.snooze_ms].filter(
