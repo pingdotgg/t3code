@@ -40,7 +40,7 @@ import { SHARED_REFUSAL, aborted } from "../lead/Audience.ts";
 import { KinEventQueue } from "../lead/KinEventQueue.ts";
 import { finishPersonJoin, onPersonJoined } from "../lead/ChatSharing.ts";
 import { KinStop } from "../lead/KinStop.ts";
-import { outsideStamp, stampEvent } from "../lead/OutsideContent.ts";
+import { outsideStamp, stampEvent, storedStamp } from "../lead/OutsideContent.ts";
 import { privateTo } from "../connections/privateTurn.ts";
 import { teamAgent } from "../lead/LeadAccess.ts";
 import { resolveLead } from "../lead/LeadMemory.ts";
@@ -1109,6 +1109,10 @@ const make = Effect.gen(function* () {
     );
   }, guarded("KinTeam.say"));
 
+  /** The outside stamp the turn's own wake carried, which its pass hands on. */
+  const turnStamp = (orgId: KinOrgId, turn: StoredTurn) =>
+    turn.eventId === null ? Effect.undefined : storedStamp(orgId, turn.eventId).pipe(access);
+
   const wakeupEnded = Effect.fn("KinTeam.wakeupEnded")(
     function* (input: {
       readonly orgId: KinOrgId;
@@ -1149,7 +1153,12 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const row = yield* read(input.orgId, discussionId);
             if (row === undefined || row.turn === null || row.turn.said) return;
-            yield* settle(input.orgId, row, Turns.afterPass(row.d, input.agentId));
+            // A pass says nothing, but its turn read what woke it: the next speaker starts from it.
+            const outside =
+              (yield* outsideStamp({ orgId: input.orgId, wakeupId: input.wakeupId }).pipe(
+                access,
+              )) ?? (yield* turnStamp(input.orgId, row.turn));
+            yield* settle(input.orgId, row, Turns.afterPass(row.d, input.agentId), { outside });
           }),
         );
     },
@@ -1216,7 +1225,9 @@ const make = Effect.gen(function* () {
               !row.turn.said &&
               (found.eventState === "expired" || found.eventState === "failed")
             )
-              yield* settle(found.orgId, row, Turns.afterPass(row.d, row.turn.agentId));
+              yield* settle(found.orgId, row, Turns.afterPass(row.d, row.turn.agentId), {
+                outside: yield* turnStamp(found.orgId, row.turn),
+              });
           }),
         );
     },
