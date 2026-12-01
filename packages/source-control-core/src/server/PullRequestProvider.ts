@@ -283,6 +283,7 @@ export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   readonly autoMergeEnabled?: boolean;
   readonly autoMergeMethod?: PullRequestMergeMethod;
   readonly workflowApprovalsRequired?: number;
+  readonly mergeBlocked?: boolean;
   readonly mergeQueueRemoval?: PullRequestMergeQueueRemoval;
 }
 
