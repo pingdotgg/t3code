@@ -184,7 +184,7 @@ function backOffSilentRoute(previous: SilentRoute | undefined, now: bigint): Sil
   const failures = (previous?.failures ?? 0) + 1;
   const delayMs = Math.min(
     SILENT_ROUTE_BACKOFF_MAX_MS,
-    BETTER_ROUTE_CHECK_INTERVAL_MS * 2 ** failures,
+    BETTER_ROUTE_CHECK_INTERVAL_MS * 2 ** (failures - 1),
   );
   return { failures, until: now + BigInt(delayMs) * 1_000_000n };
 }

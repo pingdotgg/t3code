@@ -2747,11 +2747,11 @@ describe("EnvironmentSupervisor routes", () => {
           (state) => state.phase === "connected" && state.generation === 1,
         );
 
-        // After the connect's own check, checked at 0, 2 and 6 minutes instead of every minute.
+        // After the connect's own check, checked at 0, 1, 3 and 7 minutes instead of every minute.
         for (let minute = 0; minute < 10; minute += 1) {
           yield* TestClock.adjust("60 seconds");
         }
-        expect(yield* Ref.get(lanChecks)).toBe(4);
+        expect(yield* Ref.get(lanChecks)).toBe(5);
 
         yield* Ref.set(lanReachable, true);
         yield* harness.wake(reason);
