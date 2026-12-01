@@ -406,7 +406,10 @@ export function terminalThemeFromApp(mountElement?: HTMLElement | null): Ghostty
   };
 }
 
-function terminalSelectionLineRange(position: { start: { y: number }; end: { y: number } }): {
+export function terminalSelectionLineRange(position: {
+  start: { y: number };
+  end: { y: number };
+}): {
   lineStart: number;
   lineEnd: number;
 } {
