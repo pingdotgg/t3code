@@ -122,14 +122,23 @@ export interface KinPage<Row> {
  * arrives meanwhile is remembered and costs a single read afterwards, however many arrived.
  * Tasks, clients and projects are each one of these.
  */
-export function createKinPagedList<Filter extends { readonly text: string }, Row>(options: {
+export function createKinPagedList<
+  Filter extends { readonly text: string },
+  Row,
+  Page extends KinPage<Row> = KinPage<Row>,
+>(options: {
   readonly initial: Filter;
   readonly sameFilter: (a: Filter, b: Filter) => boolean;
   /** Reads one page of `filter`, from `cursor` when given. */
   readonly read: (
     filter: Filter,
     page: { readonly limit: number; readonly cursor?: string },
-  ) => Promise<AtomCommandResult<KinPage<Row>, unknown>>;
+  ) => Promise<AtomCommandResult<Page, unknown>>;
+  /**
+   * A page the list took, as it takes it, so what came beside it shows with its rows; null when
+   * the host refused the read, so nothing beside the rows outlives them.
+   */
+  readonly took?: (filter: Filter, cursor: string | undefined, page: Page | null) => void;
   /** What makes two rows the same one. */
   readonly idOf: (row: Row) => string;
   readonly onChange: (state: KinPagedListState<Filter, Row>) => void;
@@ -194,13 +203,15 @@ export function createKinPagedList<Filter extends { readonly text: string }, Row
     let seq: number | null = null;
     let total = 0;
     do {
+      const from = next ?? undefined;
       const result = await options.read(filter, {
         limit: KIN_WORK_PAGE,
-        ...(next === null ? {} : { cursor: next }),
+        ...(from === undefined ? {} : { cursor: from }),
       });
       if (mine !== generation) return;
       if (!AsyncResult.isSuccess(result)) {
         const failed = squashAtomCommandFailure(result);
+        if (kinWorkDenied(failed)) options.took?.(filter, from, null);
         // Rows read for other words can't stand in for these, so only the same filter's stay up,
         // and only through a failure that may pass: a refusal means they are no longer theirs.
         if (shownFor !== null && sameFilter(shownFor, state.filter) && !kinWorkDenied(failed))
@@ -211,6 +222,7 @@ export function createKinPagedList<Filter extends { readonly text: string }, Row
         }
         return afterRead();
       }
+      options.took?.(filter, from, result.value);
       records = append(records, result.value.rows);
       next = result.value.nextCursor;
       total = result.value.total;
@@ -314,9 +326,11 @@ export function createKinPagedList<Filter extends { readonly text: string }, Row
       const mine = ++generation;
       running = true;
       set({ loadingMore: true, moreFailed: false });
+      const from = cursor;
       const result = await options.read(state.filter, { limit: KIN_WORK_PAGE, cursor });
       if (mine !== generation) return;
       if (AsyncResult.isSuccess(result)) {
+        options.took?.(state.filter, from, result.value);
         cursor = result.value.nextCursor;
         set({
           records: append(state.records, result.value.rows),
@@ -424,9 +438,19 @@ export function createKinListEntries<Filter extends { readonly text: string }>(o
   readonly schedule: (run: () => void, ms: number) => () => void;
   /** The entries the host sent whole lately (`KinWorkLive.rows`); null from an older host. */
   readonly rows: () => KinWorkRows | null;
+  /** A page the list took, with what came beside it; null when the host refused the read. */
+  readonly took?: (
+    input: Pick<KinWorkListInput, "cursor">,
+    filter: Filter,
+    value: Omit<KinWorkListResult, "rows"> | null,
+  ) => void;
 }) {
   const follow = kinWorkPageFollower(options.rows);
-  const list = createKinPagedList<Filter, KinRecord>({
+  const list = createKinPagedList<
+    Filter,
+    KinRecord,
+    Omit<KinWorkListResult, "rows"> & KinPage<KinRecord>
+  >({
     initial: options.initial,
     sameFilter: options.sameFilter,
     idOf: (record) => record.recordId,
@@ -443,6 +467,8 @@ export function createKinListEntries<Filter extends { readonly text: string }>(o
         }),
       ),
     catchUp: (state) => follow.catchUp(state.records),
+    took: (filter, cursor, page) =>
+      options.took?.(cursor === undefined ? {} : { cursor }, filter, page),
   });
   return {
     ...list,
@@ -658,10 +684,10 @@ export function createKinWorkFollowedRead(options: {
 }
 
 /** A host's answer as a page, whatever it calls its rows. */
-export function mapPage<A, Row>(
+export function mapPage<A, Row, Page extends KinPage<Row> = KinPage<Row>>(
   result: AtomCommandResult<A, unknown>,
-  page: (value: A) => KinPage<Row>,
-): AtomCommandResult<KinPage<Row>, unknown> {
+  page: (value: A) => Page,
+): AtomCommandResult<Page, unknown> {
   return AsyncResult.isSuccess(result)
     ? AsyncResult.success(page(result.value))
     : AsyncResult.failure(result.cause);

@@ -208,16 +208,16 @@ export function makeKinMoneyHooks<R, ER>(app: KinHookApp<R, ER>, uses: KinMoneyU
         query: (filter) => ({ ...kinListQuery(orgId, list, filter), ...extras }),
         onChange: setState,
         schedule,
-        read: async (input, filter) => {
-          const result = await runKinCommand(registry, kinClient.workList, {
-            environmentId,
-            input,
-          });
-          if (AsyncResult.isSuccess(result) && result.value.totals !== undefined)
-            setTotals({ filter, totals: result.value.totals });
-          if (AsyncResult.isSuccess(result))
-            setBeside((before) => kinListBeside(before, filter, input, result.value));
-          return result;
+        read: (input) => runKinCommand(registry, kinClient.workList, { environmentId, input }),
+        // Only a page the list takes speaks for it: an older answer landing late changes nothing.
+        took: (input, filter, value) => {
+          if (value === null) {
+            setTotals(null);
+            setBeside(null);
+            return;
+          }
+          if (value.totals !== undefined) setTotals({ filter, totals: value.totals });
+          setBeside((before) => kinListBeside(before, filter, input, value));
         },
         rows: () =>
           registry

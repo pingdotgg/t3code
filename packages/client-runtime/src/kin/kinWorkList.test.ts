@@ -353,6 +353,31 @@ describe("createKinWorkList", () => {
 });
 
 describe("createKinListEntries", () => {
+  it("hands on what came beside a page only once the list takes it, and nothing after a refusal", async () => {
+    const waiting: Array<(result: AtomCommandResult<KinWorkListResult, unknown>) => void> = [];
+    const took: Array<number | null> = [];
+    const entries = createKinListEntries({
+      initial: { text: "" },
+      sameFilter: (a, b) => a.text === b.text,
+      query: () => ({ orgId, list: "invoices", partyTotals: true }),
+      read: () => new Promise((resolve) => waiting.push(resolve)),
+      onChange: () => {},
+      schedule: () => () => {},
+      rows: () => null,
+      took: (_input, _filter, value) => took.push(value === null ? null : value.seq),
+    });
+    entries.start();
+    entries.refresh();
+    waiting[1]!(AsyncResult.success(page(1, 1, 1, 2)));
+    await vi.waitFor(() => expect(took).toEqual([2]));
+    // The older answer lands late: the list doesn't take it, so its figures go nowhere.
+    waiting[0]!(AsyncResult.success(page(1, 1, 1, 1)));
+    entries.refresh();
+    const refused = new KinChatError({ reason: "not_allowed", message: "Not yours." });
+    waiting[2]!(AsyncResult.failure(Cause.fail(refused)));
+    await vi.waitFor(() => expect(took).toEqual([2, null]));
+  });
+
   it("holds a quotes page through a task or invoice changing, and reads again for a quote", async () => {
     let rows = kinWorkRowsStart(7);
     const asked: Array<KinWorkListInput> = [];
