@@ -50,8 +50,8 @@ import {
 } from "./workflowPane.logic";
 
 const COPY_PATH = "copy-path";
-// Room for the filters and run in addition to the reference panel's own minimum.
-const RUN_COLUMNS_MIN_WIDTH = 600;
+const RUN_LIST_MIN_WIDTH = 224;
+const RUN_COLUMNS_MIN_WIDTH = RUN_LIST_MIN_WIDTH + PREVIEW_PANEL_MIN_WIDTH;
 const THREE_COLUMNS_MIN_WIDTH = RUN_COLUMNS_MIN_WIDTH + PREVIEW_PANEL_MIN_WIDTH;
 
 // The editor brings the code view's highlighter with it, which the run list has no use for.
@@ -150,6 +150,7 @@ export function WorkflowsPage() {
   const paneOpen = pane.pane !== undefined;
   const shownTab = activeWorkflowPaneTab(pane);
   const showListBesideReference = extraWide && roomForThreeColumns;
+  const compactReference = paneOpen && !showListBesideReference;
   const observeColumns = (row: HTMLDivElement) => {
     const measure = () => setRoomForThreeColumns(row.clientWidth >= THREE_COLUMNS_MIN_WIDTH);
     measure();
@@ -163,8 +164,15 @@ export function WorkflowsPage() {
       run: runId,
       ...toggleWorkflowPaneTab(runId === search.run ? pane : {}, tab),
     });
-  const selectRun = (runId: string | null) =>
+  const selectRun = (runId: string | null) => {
+    if (compactReference && wide && (runId === null || runId === search.run)) {
+      const panels = useRightPanelStore.getState();
+      if (runId === null) panels.close(WORKFLOWS_PANEL_REF);
+      else panels.show(WORKFLOWS_PANEL_REF);
+      return;
+    }
     select({ ...env, ...(runId === null ? {} : { run: runId }) });
+  };
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const runPanel = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, WORKFLOWS_PANEL_REF),
@@ -396,7 +404,7 @@ export function WorkflowsPage() {
               onOpenDefinitions={() => openDefinitions(null)}
               environmentId={environmentId}
               selectedRunId={search.run ?? null}
-              compactReference={paneOpen && !showListBesideReference}
+              compactReference={compactReference}
               shownTab={shownTab}
               onSelect={selectRun}
               onOpenThread={(runId, thread) =>
