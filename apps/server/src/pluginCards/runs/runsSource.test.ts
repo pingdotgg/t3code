@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { ThreadId, type PluginDispatchReadiness, type PluginRunMessage } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -38,7 +39,11 @@ const pair = (slug: string, fields: Record<string, unknown> = {}) => ({
 
 const withHeartbeat = (slug: string, minutesAgo: number, fields: Record<string, unknown> = {}) =>
   pair(slug, {
-    arm: { last_heartbeat_at: new Date(Date.parse(NOW) - minutesAgo * 60_000).toISOString() },
+    arm: {
+      last_heartbeat_at: DateTime.formatIso(
+        DateTime.subtract(DateTime.makeUnsafe(NOW), { minutes: minutesAgo }),
+      ),
+    },
     cadence: { heartbeat_minutes: 30 },
     ...fields,
   });

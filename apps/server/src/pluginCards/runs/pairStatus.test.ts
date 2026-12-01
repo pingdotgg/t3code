@@ -252,43 +252,44 @@ describe("derivePairFlags", () => {
   const HEARTBEAT = "2026-11-28T20:00:00.000Z";
   const HEARTBEAT_MS = Date.parse(HEARTBEAT);
   const minutes = (count: number) => count * 60_000;
-  const record = (overrides: Partial<PairRecord> = {}): PairRecord => ({
-    slug: "slug-a",
-    dir: "/home/user/repo",
-    state: "running",
-    stateReason: null,
-    stateAt: null,
-    admission: "open",
-    incarnation: 1,
-    spendCeilingUsd: null,
-    checkinsPath: null,
-    donePath: null,
-    updatedAt: HEARTBEAT,
-    closedAt: null,
-    lastHeartbeatAt: HEARTBEAT,
-    heartbeatMinutes: 30,
-    roles: {
-      driver: {
-        sessionId: null,
-        paneId: null,
-        socket: null,
-        incarnation: 0,
-        model: null,
-        name: null,
-        previous: [],
+  const record = (overrides: { [K in keyof PairRecord]?: PairRecord[K] | undefined } = {}) =>
+    ({
+      slug: "slug-a",
+      dir: "/home/user/repo",
+      state: "running",
+      stateReason: null,
+      stateAt: null,
+      admission: "open",
+      incarnation: 1,
+      spendCeilingUsd: null,
+      checkinsPath: null,
+      donePath: null,
+      updatedAt: HEARTBEAT,
+      closedAt: null,
+      lastHeartbeatAt: HEARTBEAT,
+      heartbeatMinutes: 30,
+      roles: {
+        driver: {
+          sessionId: null,
+          paneId: null,
+          socket: null,
+          incarnation: 0,
+          model: null,
+          name: null,
+          previous: [],
+        },
+        supervisor: {
+          sessionId: null,
+          paneId: null,
+          socket: null,
+          incarnation: 0,
+          model: null,
+          name: null,
+          previous: [],
+        },
       },
-      supervisor: {
-        sessionId: null,
-        paneId: null,
-        socket: null,
-        incarnation: 0,
-        model: null,
-        name: null,
-        previous: [],
-      },
-    },
-    ...overrides,
-  });
+      ...overrides,
+    }) as PairRecord;
   const raws = (pair: PairRecord, nowMs: number) =>
     derivePairFlags(pair, nowMs).map((flag) => flag.raw);
 
