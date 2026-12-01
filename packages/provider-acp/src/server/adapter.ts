@@ -220,17 +220,24 @@ function sendPromptWhenIdle<A>(
   turn: { readonly interrupted: boolean; readonly finalized: boolean },
   prompt: () => Effect.Effect<A, EffectAcpErrors.AcpError>,
   superseded: () => boolean = () => false,
+  stoppedValue?: A,
 ): Effect.Effect<A, EffectAcpErrors.AcpError> {
   // A Stop or a prompt-steer can land during the wait, so both are rechecked before each resend.
   const stopped = () => turn.interrupted || turn.finalized || superseded();
-  return prompt().pipe(
+  return Effect.suspend(() =>
+    stopped() && stoppedValue !== undefined ? Effect.succeed(stoppedValue) : prompt(),
+  ).pipe(
     Effect.catchIf(
       (error) => isAgentBusyPromptError(error) && !stopped(),
       (error) =>
         Effect.sleep(ACP_BUSY_PROMPT_RETRY_INTERVAL).pipe(
           Effect.andThen(
             Effect.suspend(() =>
-              stopped() ? Effect.fail(error) : sendPromptWhenIdle(turn, prompt, superseded),
+              stopped()
+                ? stoppedValue === undefined
+                  ? Effect.fail(error)
+                  : Effect.succeed(stoppedValue)
+                : sendPromptWhenIdle(turn, prompt, superseded, stoppedValue),
             ),
           ),
         ),
@@ -933,6 +940,9 @@ export interface AcpAdapterV2Options {
   };
   readonly testHooks?: {
     readonly onDeferredFinalizeScheduled?: (debounce: Duration.Input) => Effect.Effect<void>;
+    /** Suspends the start fiber right before `session/prompt` is handed to the runtime. */
+    readonly beforePromptDispatch?: () => Effect.Effect<void>;
+    readonly afterPromptFork?: () => Effect.Effect<void>;
     /** `cancelAfterPromptStarts`: Stop is holding `session/cancel` until the prompt starts. */
     readonly onCancelHeld?: () => Effect.Effect<void>;
     readonly afterPromptWireSettled?: () => Effect.Effect<void>;
@@ -2012,6 +2022,16 @@ interface ActiveAcpTurn {
   workAccepted: boolean;
   /** Settles with the turn's latest prompt; a prompt-steer replaces a settled one. */
   promptWireSettled: Deferred.Deferred<void, never>;
+  /** Completed once `session/prompt` is the runtime's active prompt. */
+  readonly promptDispatched: Deferred.Deferred<void, never>;
+  /**
+   * Set immediately before the prompt fiber is forked. A start fiber
+   * interrupted from that point on may have already put the prompt on the
+   * wire, so the interrupt cleanup must send `session/cancel` rather than
+   * assume nothing was dispatched.
+   */
+  promptForked: boolean;
+
   /** Opens on the first dispatch of the current unsettled prompt or its replacement. */
   promptDispatched: Deferred.Deferred<void, never>;
   /** Frees the runtime for the next prompt while the agent still holds this one's response. */
@@ -3520,7 +3540,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 agentRequests.clear();
                 yield* Ref.set(wakeBuffer, []);
                 yield* Ref.set(continuationRequested, false);
-                yield* cancelPendingRuntimeRequests();
+                yield* cancelPendingRuntimeRequestsUnderPermit();
                 for (const tool of held.tools.values()) {
                   const status = toolStatus(tool.status);
                   if (status === "pending" || status === "running" || status === "waiting") {
@@ -3552,7 +3572,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               agentRequests.clear();
               yield* Ref.set(wakeBuffer, []);
               yield* Ref.set(continuationRequested, false);
-              yield* cancelPendingRuntimeRequests();
+              yield* cancelPendingRuntimeRequestsUnderPermit();
               const context = yield* Ref.get(activeTurn);
               if (context !== null) {
                 if (!context.finalized && !context.interrupted) {
@@ -7705,6 +7725,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         });
 
         const beginUserInputRequest = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          request: AcpAdapterV2UserInputRequest,
+          generation: number,
+          transportRequestId: string,
+        ) {
           makeRequest: (context: ActiveAcpTurn) => Effect.Effect<AcpAdapterV2UserInputRequest>,
           generation: number,
           transportRequestId: string,
@@ -7843,10 +7868,23 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
             return yield* runRuntimeCallbackAtGeneration(
               generation,
+              Effect.gen(function* () {
+                const context = yield* Ref.get(activeTurn);
+                if (context === null || context.interrupted || context.finalized) return null;
+                return yield* beginUserInputRequest(
+                  context,
+                  yield* request,
+                  generation,
+                  transportRequestId,
+                );
+              }),
               beginUserInputRequest(makeRequest, generation, transportRequestId),
             ).pipe(
               Effect.flatMap((pending) => {
                 if (Option.isNone(pending)) return Effect.never;
+                if (pending.value === null) {
+                  return Effect.succeed({ answers: null, acknowledgeNativeResponse: Effect.void });
+                }
                 const { answers, requestId, transportRequestId } = pending.value;
                 return Deferred.await(answers).pipe(
                   Effect.flatMap((result) =>
@@ -7887,7 +7925,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ),
         );
 
-        const cancelPendingRuntimeRequests = Effect.fnUntraced(function* (
+        const cancelPendingRuntimeRequestsUnderPermit = Effect.fnUntraced(function* (
           options: { readonly stopMcpCalls: boolean } = { stopMcpCalls: true },
         ) {
           const waiting = turnAttached;
@@ -7946,6 +7984,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             { concurrency: 1, discard: true },
           );
         });
+
+        const cancelPendingRuntimeRequests = (options?: { readonly stopMcpCalls: boolean }) =>
+          runtimeCallbackPermit.withPermit(cancelPendingRuntimeRequestsUnderPermit(options));
 
         const mutateCarryoverSubagentStatus = Effect.fnUntraced(function* (
           subagent: ActiveAcpSubagent,
@@ -8637,9 +8678,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const admitted = yield* runRuntimeCallbackAtGeneration(
                 handlerGeneration,
                 Effect.gen(function* () {
-                  const context = followsAgentWorkState
-                    ? yield* Ref.get(activeTurn)
-                    : yield* activeContext;
+                  const context = yield* Ref.get(activeTurn);
+                  if (
+                    context?.interrupted ||
+                    context?.finalized ||
+                    (context === null && !followsAgentWorkState)
+                  ) {
+                    return { _tag: "Cancelled" as const };
+                  }
                   const disposition = dispositionFor(
                     context?.input.runtimePolicy ?? latestRuntimePolicy,
                     policyRequest(
@@ -8668,10 +8714,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           : ({ outcome: { outcome: "selected", optionId } } as const),
                     };
                   }
+                  if (context === null) return { _tag: "Cancelled" as const };
                   return {
                     _tag: "Pending" as const,
                     pending: yield* beginApprovalRequest(
-                      yield* activeContext,
+                      context,
                       params,
                       handlerGeneration,
                       transportRequestId,
@@ -8681,6 +8728,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               );
               if (Option.isNone(admitted)) {
                 return yield* Effect.never;
+              }
+              if (admitted.value._tag === "Cancelled") {
+                return { outcome: { outcome: "cancelled" } } as const;
               }
               if (admitted.value._tag === "Immediate") {
                 const response = admitted.value.response;
@@ -9194,7 +9244,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       { discard: true },
                     );
                   }
-                  yield* cancelPendingRuntimeRequests();
+                  yield* cancelPendingRuntimeRequestsUnderPermit();
                   if (previousScope !== undefined) {
                     yield* Scope.close(previousScope, Exit.void).pipe(
                       Effect.catchCause((cause) =>
@@ -10235,7 +10285,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               yield* quarantineNativeTransportAtGeneration(generation);
               yield* advanceRuntimeCallbackGeneration;
               yield* requireRuntimeRestart;
-              yield* cancelPendingRuntimeRequests();
+              yield* cancelPendingRuntimeRequestsUnderPermit();
               yield* terminalizeOpenForegroundTools(context, "failed");
               // Bounded: it runs under the transition permit that Stop and the next turn wait on.
               const checkPromptOutcome = context.inactivityOutcomeCheck;
@@ -10811,6 +10861,23 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           );
         };
 
+        // A cancelled start/restart effect interrupts this fiber mid-flight,
+        // which neither cancels the agent nor finalizes the turn. Finalize as
+        // interrupted; cancel best effort once the prompt may be on the wire.
+        const finalizeInterruptedStart = Effect.fnUntraced(function* () {
+          const context = yield* Ref.get(activeTurn);
+          if (context === null || context.finalized) return;
+          context.interrupted = true;
+          yield* cancelPendingRuntimeRequests();
+          if (
+            (context.promptForked || (yield* Deferred.isDone(context.promptDispatched))) &&
+            (yield* promptStillRunsAfterHold(context))
+          ) {
+            yield* runtime.cancel.pipe(Effect.ignore);
+          }
+          yield* finalizeTurn(context, "interrupted");
+        });
+
         const startTurnUnlocked = Effect.fn("AcpAdapterV2.startTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) {
             yield* awaitRuntimeTeardown();
@@ -11008,6 +11075,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               workAccepted: false,
               promptWireSettled,
               promptDispatched,
+              promptForked: false,
               foregroundIdle: yield* Deferred.make<void>(),
               promptSequence: 0,
               outcomeResumed: false,
@@ -11184,7 +11252,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               dispatched: context.promptDispatched,
               released: context.foregroundIdle,
             };
-            context.promptSentAt = yield* Clock.currentTimeMillis;
             if (promptInactivityTimeoutMillis !== undefined) {
               context.inactivityOutcomeCheck = checkPromptOutcome;
               context.inactivityWatchdog = yield* watchPromptInactivity(
@@ -11207,14 +11274,33 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     sequence: ++context.appContextSequence,
                   }
                 : undefined;
+            yield* options.testHooks?.beforePromptDispatch?.() ?? Effect.void;
+            // The cancel hold runs from the runtime's registration of the prompt, so
+            // time spent handing it over cannot shorten the hold.
+            yield* Effect.gen(function* () {
+              yield* Deferred.await(context.promptDispatched);
+              context.promptSentAt = yield* Clock.currentTimeMillis;
+            }).pipe(Effect.forkIn(sessionScope));
+            // Set before the fork: an interrupt processed at the fork's own
+            // suspension point can no longer recall the prompt, so the cleanup
+            // must treat it as dispatched from here on.
+            context.promptForked = true;
             yield* followPrompt(
               context,
               (superseded) =>
                 compactSession === undefined
                   ? sendPromptWhenIdle(
                       context,
-                      () => runtime.prompt({ prompt: promptParts!.prompt }, promptOptions),
+                      () =>
+                        runtime.prompt(
+                          { prompt: promptParts!.prompt },
+                          {
+                            ...promptOptions,
+                            stopped: () => context.interrupted || context.finalized || superseded(),
+                          },
+                        ),
                       superseded,
+                      { stopReason: "cancelled" } satisfies EffectAcpSchema.PromptResponse,
                     )
                   : Deferred.succeed(context.promptDispatched, undefined).pipe(
                       Effect.andThen(compactSession.compact(runtime, requestedSessionId)),
@@ -11230,9 +11316,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 compactSession,
               },
             ).pipe(Effect.forkIn(sessionScope));
+            yield* options.testHooks?.afterPromptFork?.() ?? Effect.void;
           },
           (effect, turnInput) =>
             effect.pipe(
+              // Runs while the transition permit is still held: the dying
+              // start fiber owns `activeTurn` until this cleanup finalizes it.
+              Effect.onInterrupt(() => finalizeInterruptedStart()),
               Effect.mapError(
                 (cause) =>
                   new ProviderAdapter.ProviderAdapterTurnStartError({
@@ -11258,6 +11348,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const steerWithPrompt = Effect.fn("AcpAdapterV2.steerWithPrompt")(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2SteerInput,
         ) {
+          const decline = () =>
+            new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+              driver,
+              providerThreadId: turnInput.providerThread.id,
+              providerTurnId: turnInput.providerTurnId,
+            });
           const isNativeSlashCommand = turnInput.message.text.trimStart().startsWith("/");
           const text = yield* providerMessageTextWithAttachmentPaths({
             text: turnInput.message.text,
@@ -11269,7 +11365,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             text,
             turnInput.message.attachments,
           );
-          const dispatch = yield* runtimeTransitionPermit.withPermit(
+          const [dispatched, context, promptFiber] = yield* runtimeTransitionPermit.withPermit(
+            
+            const dispatch = yield* runtimeTransitionPermit.withPermit(
             Effect.gen(function* () {
               const context = yield* Ref.get(activeTurn);
               if (
@@ -11278,10 +11376,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 context.interrupted ||
                 context.providerTurnId !== turnInput.providerTurnId
               ) {
-                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver,
-                  detail: `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
-                });
+                return yield* decline();
               }
               const generation = yield* Ref.get(runtimeCallbackGeneration);
               const checkPromptOutcome =
@@ -11363,7 +11458,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     }
                   }
                   const releasedForSteer = context.foregroundIdle;
-                  yield* followPrompt(
+                  const promptFiber = yield* followPrompt(
                     context,
                     (superseded) =>
                       sendPromptWhenIdle(
@@ -11371,9 +11466,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         () =>
                           runtime.prompt(
                             { prompt: steerPrompt },
-                            { dispatched, released: releasedForSteer },
+                            {
+                              dispatched,
+                              released: releasedForSteer,
+                              stopped: () =>
+                                context.interrupted || context.finalized || superseded(),
+                            },
                           ),
                         superseded,
+                        { stopReason: "cancelled" } satisfies EffectAcpSchema.PromptResponse,
                       ),
                     {
                       generation,
@@ -11384,9 +11485,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     },
                   ).pipe(Effect.forkIn(sessionScope));
                   yield* Deferred.succeed(released, undefined);
-                  return true;
+                  return promptFiber;
                 }),
               );
+              if (Option.isNone(steered) || steered.value === false) {
+                return yield* decline();
+              }
+              return [dispatched, context, steered.value] as const;
+            }),
+          );
+          yield* Effect.raceFirst(Deferred.await(dispatched), Fiber.await(promptFiber));
+          if (!(yield* Deferred.isDone(dispatched))) return yield* decline();
+          // A wake run sent no prompt, so its inactivity watchdog waits for this one.
+          yield* Deferred.succeed(context.promptDispatched, undefined);
               if (!Option.contains(steered, true)) return undefined;
               const promptDispatched = context.promptDispatched;
               // The provider prompt lives on if its caller stops waiting for dispatch.
@@ -11808,7 +11919,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             (effect, turnInput) =>
               effect.pipe(
                 Effect.mapError((cause) =>
-                  cause._tag === "ProviderAdapterSteerRunUnsupportedError"
+                  cause._tag === "ProviderAdapterSteerRunUnsupportedError" ||
+                  cause._tag === "ProviderAdapterSteerDeclinedError"
                     ? cause
                     : new ProviderAdapter.ProviderAdapterSteerRunError({
                         driver,
@@ -11915,7 +12027,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             nativeChildren.clear();
                             yield* quarantineStoppedRun();
                             if (context !== null) context.interrupted = true;
-                            yield* cancelPendingRuntimeRequests();
+                            yield* cancelPendingRuntimeRequestsUnderPermit();
                             yield* terminalizeCarryoverSubagents(carryover);
                             if (context !== null) {
                               yield* finalizeTurn(context, "interrupted");

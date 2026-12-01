@@ -477,6 +477,7 @@ function makeMockRuntime(input: {
     | ((runtimeOrdinal: number) => Readonly<Record<string, string>>);
   readonly protocolEvents?: Queue.Queue<EffectAcpProtocol.AcpProtocolLogEvent>;
   readonly cancelBehavior?: AcpSessionRuntime.AcpSessionRuntimeOptions["cancelBehavior"];
+  readonly cancelMeta?: AcpSessionRuntime.AcpSessionRuntimeOptions["cancelMeta"];
   // Also opts into replay-idle readiness, which runtimes leave off by default.
   readonly sessionLoadReplayIdleGap?: Duration.Input;
   readonly ownDescendantProcessGroups?: boolean;
@@ -519,6 +520,7 @@ function makeMockRuntime(input: {
         AcpSessionRuntime.layer({
           ...runtimeInput,
           ...(input.cancelBehavior === undefined ? {} : { cancelBehavior: input.cancelBehavior }),
+          ...(input.cancelMeta === undefined ? {} : { cancelMeta: input.cancelMeta }),
           ...(input.sessionLoadReplayIdleGap === undefined
             ? {}
             : {
@@ -1351,7 +1353,7 @@ describe("AcpAdapterV2", () => {
       assert.equal(promptOrdinal, 2, "continuation turn must not dispatch session/prompt");
     }).pipe(Effect.provide(layerTest)),
   );
-  it.live("fails an end_turn the outcome check rejects and restarts before the next turn", () =>
+  it.effect("fails an end_turn the outcome check rejects and restarts before the next turn", () =>
     Effect.gen(function* () {
       const checking = yield* Deferred.make<void>();
       const releaseCheck = yield* Deferred.make<void>();
@@ -1512,8 +1514,10 @@ describe("AcpAdapterV2", () => {
           }),
         }),
       );
-      yield* Deferred.await(cancelled);
+      yield* TestClock.adjust(0);
+      const cancelledDuringCheck = yield* Deferred.isDone(cancelled);
       yield* Deferred.succeed(releaseCheck, undefined);
+      assert.isFalse(cancelledDuringCheck);
       const interruptedEvents = yield* Fiber.join(turn);
       yield* Fiber.join(stop);
       const interrupted = interruptedEvents.at(-1);
@@ -1570,8 +1574,11 @@ describe("AcpAdapterV2", () => {
             mockAgentPath: yield* bundledMockAgentPath,
             wrapRuntime: (runtime) => ({
               ...runtime,
-              prompt: (payload) =>
-                Effect.sync(() => {
+              prompt: (payload, promptOptions) =>
+                Effect.gen(function* () {
+                  if (promptOptions?.dispatched) {
+                    yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                  }
                   promptTexts.push(
                     payload.prompt
                       .flatMap((block) => (block.type === "text" ? [block.text] : []))
@@ -6757,6 +6764,711 @@ describe("AcpAdapterV2", () => {
       assert.equal(delivered?.status, "completed");
       assert.equal(promptCalls, 3);
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("finalizes the turn when the start effect is cancelled mid-start", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const holdBeforePrompt = yield* Deferred.make<void, never>();
+      const reachedBeforePrompt = yield* Deferred.make<void, never>();
+      const instanceId = ProviderInstanceId.make("acp-start-cancelled");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath: yield* bundledMockAgentPath,
+            environment: () => ({}),
+          }),
+        },
+        selfInvocation: yield* resolveSelfInvocation(),
+        testHooks: {
+          beforePromptDispatch: () =>
+            Deferred.succeed(reachedBeforePrompt, undefined).pipe(
+              Effect.andThen(Deferred.await(holdBeforePrompt)),
+            ),
+        },
+      });
+      const threadId = ThreadId.make("thread-acp-start-cancelled");
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-start-cancelled"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const now = yield* DateTime.now;
+      const start = yield* runtime
+        .startTurn(
+          makeTurnInput({ threadId, providerThread, instanceId, runtimePolicy, now, ordinal: 1 }),
+        )
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(reachedBeforePrompt);
+      // Cancelling the in-flight start effect interrupts its fiber, the same
+      // path an interrupt-before-provider-start takes through the effect worker.
+      yield* Fiber.interrupt(start);
+      yield* Deferred.succeed(holdBeforePrompt, undefined);
+      yield* runtime.startTurn(
+        makeTurnInput({ threadId, providerThread, instanceId, runtimePolicy, now, ordinal: 2 }),
+      );
+      const terminals = yield* runtime.events.pipe(
+        Stream.filter((event) => event.type === "turn.terminal"),
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.map((events) =>
+          Array.from(events, (event) => {
+            if (event.type !== "turn.terminal") throw new Error("Expected a turn terminal");
+            return event;
+          }),
+        ),
+      );
+      assert.equal(terminals[0]?.status, "interrupted");
+      assert.equal(terminals[1]?.status, "completed");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("does not dispatch the prompt of a turn interrupted before registration", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const protocolEvents = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
+      const holdPrompt = yield* Deferred.make<void>();
+      const cancelSignalled = yield* Deferred.make<void>();
+      const instanceId = ProviderInstanceId.make("acp-interrupted-before-dispatch");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath: yield* bundledMockAgentPath,
+            environment: () => ({}),
+            protocolEvents,
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              prompt: (payload, options) =>
+                Deferred.await(holdPrompt).pipe(
+                  Effect.andThen(() => runtime.prompt(payload, options)),
+                ),
+              cancel: Deferred.succeed(cancelSignalled, undefined).pipe(
+                Effect.andThen(() => runtime.cancel),
+              ),
+            }),
+          }),
+        },
+        selfInvocation: yield* resolveSelfInvocation(),
+      });
+      const threadId = ThreadId.make("thread-acp-interrupted-before-dispatch");
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-interrupted"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const now = yield* DateTime.now;
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now,
+          messageText: "interrupted prompt",
+        }),
+      );
+      const providerTurnId = idAllocator.derive.providerTurn({
+        driver: ACP_TEST_DRIVER,
+        nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:1"),
+      });
+      const interrupt = yield* runtime
+        .interruptTurn({ providerThread, providerTurnId })
+        .pipe(Effect.forkScoped);
+      // The cancel reaches the runtime while the prompt is still parked
+      // ahead of registration, the race the stopped check must close.
+      yield* Deferred.await(cancelSignalled);
+      yield* Deferred.succeed(holdPrompt, undefined);
+      yield* Fiber.join(interrupt);
+      const firstTerminal = yield* runtime.events.pipe(
+        Stream.filter((event) => event.type === "turn.terminal"),
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.map((events) =>
+          Array.from(events, (event) => {
+            if (event.type !== "turn.terminal") throw new Error("Expected a turn terminal");
+            return event;
+          }),
+        ),
+      );
+      assert.equal(firstTerminal[0]?.status, "interrupted");
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now,
+          ordinal: 2,
+          messageText: "second prompt",
+        }),
+      );
+      const secondTerminal = yield* runtime.events.pipe(
+        Stream.filter((event) => event.type === "turn.terminal"),
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.map((events) =>
+          Array.from(events, (event) => {
+            if (event.type !== "turn.terminal") throw new Error("Expected a turn terminal");
+            return event;
+          }),
+        ),
+      );
+      assert.equal(secondTerminal[0]?.status, "completed");
+      const logged = yield* Queue.takeAll(protocolEvents);
+      const dispatchedPrompts = logged.filter(
+        (event) => event.direction === "outgoing" && rawProtocolMethod(event) === "session/prompt",
+      );
+      assert.equal(dispatchedPrompts.length, 1);
+      assert.isTrue(
+        typeof dispatchedPrompts[0]?.payload === "string" &&
+          dispatchedPrompts[0].payload.includes("second prompt"),
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("starts the cancel hold at prompt handoff", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const beforePrompt = yield* Deferred.make<void>();
+      const releasePrompt = yield* Deferred.make<void>();
+      const protocolEvents = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
+      const cancelHeld = yield* Deferred.make<void>();
+      const cancelCalled = yield* Deferred.make<void>();
+      const instanceId = ProviderInstanceId.make("acp-start-cancel-hold");
+      const threadId = ThreadId.make("thread-acp-start-cancel-hold");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          cancelAfterPromptStarts: { bound: "1 second", isStart: () => false },
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath: yield* bundledMockAgentPath,
+            environment: { T3_ACP_HANG_PROMPT_FOREVER: "1" },
+            protocolEvents,
+            wrapCancel: (cancel) =>
+              Deferred.succeed(cancelCalled, undefined).pipe(Effect.andThen(cancel)),
+          }),
+        },
+        testHooks: {
+          beforePromptDispatch: () =>
+            Deferred.succeed(beforePrompt, undefined).pipe(
+              Effect.andThen(Deferred.await(releasePrompt)),
+            ),
+          afterPromptFork: () => Effect.never,
+          onCancelHeld: () => Deferred.succeed(cancelHeld, undefined).pipe(Effect.asVoid),
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-start-cancel-hold"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const start = yield* runtime
+        .startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+          }),
+        )
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(beforePrompt);
+      yield* TestClock.adjust("2 seconds");
+      yield* Deferred.succeed(releasePrompt, undefined);
+      yield* Stream.fromQueue(protocolEvents).pipe(
+        Stream.filter(
+          (event) =>
+            event.direction === "outgoing" && rawProtocolMethod(event) === "session/prompt",
+        ),
+        Stream.runHead,
+      );
+      const interrupt = yield* Fiber.interrupt(start).pipe(Effect.forkScoped);
+      yield* Deferred.await(cancelHeld);
+      yield* TestClock.adjust("500 millis");
+      assert.isFalse(yield* Deferred.isDone(cancelCalled));
+      yield* TestClock.adjust("500 millis");
+      yield* Deferred.await(cancelCalled);
+      yield* Fiber.join(interrupt);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("measures the cancel hold from the prompt's registration", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const promptReachedRuntime = yield* Deferred.make<void>();
+      const releasePromptToRuntime = yield* Deferred.make<void>();
+      const protocolEvents = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
+      const cancelHeld = yield* Deferred.make<void>();
+      const cancelCalled = yield* Deferred.make<void>();
+      const instanceId = ProviderInstanceId.make("acp-start-cancel-registration");
+      const threadId = ThreadId.make("thread-acp-start-cancel-registration");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          cancelAfterPromptStarts: { bound: "1 second", isStart: () => false },
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath: yield* bundledMockAgentPath,
+            environment: { T3_ACP_HANG_PROMPT_FOREVER: "1" },
+            protocolEvents,
+            wrapCancel: (cancel) =>
+              Deferred.succeed(cancelCalled, undefined).pipe(Effect.andThen(cancel)),
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              prompt: (payload, options) =>
+                Deferred.succeed(promptReachedRuntime, undefined).pipe(
+                  Effect.andThen(Deferred.await(releasePromptToRuntime)),
+                  Effect.andThen(runtime.prompt(payload, options)),
+                ),
+            }),
+          }),
+        },
+        testHooks: {
+          afterPromptFork: () => Effect.never,
+          onCancelHeld: () => Deferred.succeed(cancelHeld, undefined).pipe(Effect.asVoid),
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-start-cancel-registration"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const start = yield* runtime
+        .startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+          }),
+        )
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(promptReachedRuntime);
+      // Time the prompt spends before its registration must not shorten the hold.
+      yield* TestClock.adjust("2 seconds");
+      yield* Deferred.succeed(releasePromptToRuntime, undefined);
+      yield* Stream.fromQueue(protocolEvents).pipe(
+        Stream.filter(
+          (event) =>
+            event.direction === "outgoing" && rawProtocolMethod(event) === "session/prompt",
+        ),
+        Stream.runHead,
+      );
+      const interrupt = yield* Fiber.interrupt(start).pipe(Effect.forkScoped);
+      yield* Deferred.await(cancelHeld);
+      assert.isFalse(yield* Deferred.isDone(cancelCalled));
+      yield* TestClock.adjust("500 millis");
+      assert.isFalse(yield* Deferred.isDone(cancelCalled));
+      yield* TestClock.adjust("500 millis");
+      yield* Deferred.await(cancelCalled);
+      yield* Fiber.join(interrupt);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each(["approval", "elicitation"] as const)(
+    "drains an in-flight %s admission before native start cancellation",
+    (kind) =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const admitting = yield* Deferred.make<void>();
+        const releaseAdmission = yield* Deferred.make<void>();
+        const cancelCalled = yield* Deferred.make<void>();
+        let requestAfterCutoff: Effect.Effect<unknown, EffectAcpErrors.AcpError> = Effect.die(
+          "Expected the mock agent to request input",
+        );
+        let lateResponse: unknown;
+        let startCount = 0;
+        let runtimeCount = 0;
+        const instanceId = ProviderInstanceId.make("acp-start-cancel-admission");
+        const threadId = ThreadId.make("thread-acp-start-cancel-admission");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath: yield* bundledMockAgentPath,
+              cancelBehavior: "wait-for-prompt",
+              environment:
+                kind === "approval"
+                  ? { T3_ACP_EMIT_TOOL_CALLS: "1" }
+                  : { T3_ACP_EMIT_ELICITATION: "1" },
+              wrapRuntime: (runtime) => {
+                runtimeCount += 1;
+                return {
+                  ...runtime,
+                  handleRequestPermission: (handler) =>
+                    runtime.handleRequestPermission((params, context) => {
+                      requestAfterCutoff = handler(params, { ...context, requestId: "late" });
+                      return handler(params, context);
+                    }),
+                  handleElicitation: (handler) =>
+                    runtime.handleElicitation((params, context) => {
+                      requestAfterCutoff = handler(params, { ...context, requestId: "late" });
+                      return handler(params, context);
+                    }),
+                  cancel: Effect.gen(function* () {
+                    yield* Deferred.succeed(cancelCalled, undefined);
+                    lateResponse = yield* requestAfterCutoff;
+                    yield* runtime.cancel;
+                  }),
+                };
+              },
+            }),
+          },
+          testHooks: {
+            afterPromptFork: () => (++startCount === 1 ? Effect.never : Effect.void),
+            onNativeResponseLifecycle: (event) =>
+              event.type === "registered"
+                ? Deferred.succeed(admitting, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseAdmission)),
+                  )
+                : Effect.void,
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-start-cancel-admission"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const startTurn = (ordinal: number) =>
+          DateTime.now.pipe(
+            Effect.flatMap((now) =>
+              runtime.startTurn(
+                makeTurnInput({
+                  threadId,
+                  providerThread,
+                  instanceId,
+                  runtimePolicy,
+                  now,
+                  ordinal,
+                }),
+              ),
+            ),
+          );
+        const start = yield* startTurn(1).pipe(Effect.forkScoped);
+        yield* Deferred.await(admitting);
+        const interrupt = yield* Fiber.interrupt(start).pipe(Effect.forkScoped);
+        yield* TestClock.adjust(0);
+        const cancelledBeforeAdmission = yield* Deferred.isDone(cancelCalled);
+        yield* Deferred.succeed(releaseAdmission, undefined);
+        assert.isFalse(cancelledBeforeAdmission);
+        yield* Fiber.join(interrupt);
+        assert.deepEqual(
+          lateResponse,
+          kind === "approval" ? { outcome: { outcome: "cancelled" } } : { action: "cancel" },
+        );
+        const events = yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runCollect,
+        );
+        assert.deepEqual(
+          events.flatMap((event) =>
+            event.type === "runtime_request.updated" ? [event.runtimeRequest.status] : [],
+          ),
+          ["pending", "cancelled"],
+        );
+        const terminal = events.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" && terminal.status, "interrupted");
+        yield* startTurn(2);
+        assert.equal(runtimeCount, 1);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each(["interrupt", "wait-for-prompt"] as const)(
+    "replaces the runtime when a registered prompt fails to cancel during start (%s)",
+    (cancelBehavior) =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const natives: Array<AcpSessionRuntime.AcpSessionRuntime["Service"]> = [];
+        const cancelMeta: NonNullable<EffectAcpSchema.CancelNotification["_meta"]> = {
+          get circular() {
+            return cancelMeta;
+          },
+        };
+        const instanceId = ProviderInstanceId.make("acp-start-cancel-failed");
+        const threadId = ThreadId.make("thread-acp-start-cancel-failed");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath: yield* bundledMockAgentPath,
+              cancelBehavior,
+              cancelMeta,
+              environment: (ordinal) =>
+                ordinal === 1 ? { T3_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG: "execute" } : {},
+              wrapRuntime: (runtime) => {
+                natives.push(runtime);
+                return runtime;
+              },
+            }),
+          },
+          selfInvocation: yield* resolveSelfInvocation(),
+          testHooks: { afterPromptFork: () => (natives.length === 1 ? Effect.never : Effect.void) },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-start-cancel-failed"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const cancelWhileIdle = yield* natives[0]!.cancel.pipe(Effect.flip);
+        assert.equal(cancelWhileIdle._tag, "AcpProtocolParseError");
+
+        const now = yield* DateTime.now;
+        const startTurn = (ordinal: number) =>
+          runtime.startTurn(
+            makeTurnInput({ threadId, providerThread, instanceId, runtimePolicy, now, ordinal }),
+          );
+        const start = yield* startTurn(1).pipe(Effect.forkScoped);
+        yield* runtime.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.nativeItemRef?.nativeId === "tracked-tool-call",
+          ),
+          Stream.runHead,
+        );
+        assert.lengthOf(natives, 1);
+        yield* Fiber.interrupt(start);
+        yield* startTurn(2);
+        assert.lengthOf(natives, 2);
+
+        const terminals = yield* runtime.events.pipe(
+          Stream.filter((event) => event.type === "turn.terminal"),
+          Stream.take(2),
+          Stream.runCollect,
+        );
+        assert.deepEqual(
+          terminals.map((event) => (event.type === "turn.terminal" ? event.status : undefined)),
+          ["interrupted", "completed"],
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each(["superseded", "stopped", "failed"] as const)(
+    "declines a %s steer that never dispatched",
+    (outcome) =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const instanceId = ProviderInstanceId.make("acp-steer-superseded-wait");
+        const threadId = ThreadId.make("thread-acp-steer-superseded-wait");
+        const steerOneAttempted = yield* Deferred.make<void>();
+        const cancelCalled = yield* Deferred.make<void>();
+        const holdInitialPrompt = yield* Deferred.make<
+          EffectAcpSchema.PromptResponse,
+          EffectAcpErrors.AcpError
+        >();
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            steersWithPrompt: () => true,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              wrapCancel: (cancel) =>
+                Deferred.succeed(cancelCalled, undefined).pipe(Effect.andThen(cancel)),
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                prompt: (payload, promptOptions) =>
+                  Effect.gen(function* () {
+                    const text = payload.prompt
+                      .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                      .join("\n");
+                    if (text.includes("steer one")) {
+                      // Park the first steer in the busy retry so the second
+                      // steer can supersede it. A refusal is not a registration,
+                      // so nothing settles the dispatched wait for this attempt.
+                      yield* Deferred.succeed(steerOneAttempted, undefined);
+                      return yield* EffectAcpErrors.AcpRequestError.internalError(
+                        outcome === "failed"
+                          ? "Prompt failed before registration"
+                          : "Agent is already processing. Use steer() or followUp() to queue messages.",
+                      );
+                    }
+                    if (promptOptions?.dispatched) {
+                      yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                    }
+                    if (text.includes("steer two")) {
+                      return { stopReason: "end_turn" as const };
+                    }
+                    return yield* Deferred.await(holdInitialPrompt);
+                  }),
+              }),
+            }),
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-steer-superseded-wait"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const now = yield* DateTime.now;
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now,
+            messageText: "Start turn 1",
+          }),
+        );
+        const providerTurnId = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:1"),
+        });
+        const steer = (ordinal: number, text: string) =>
+          runtime.steerTurn({
+            threadId,
+            runId: RunId.make(`run:${threadId}:${ordinal}`),
+            providerThread,
+            providerTurnId,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make(`steer-${ordinal}`),
+              text,
+              attachments: [],
+            },
+            appContext: [],
+          });
+        const firstSteer = yield* steer(1, "steer one").pipe(Effect.forkScoped);
+        yield* Deferred.await(steerOneAttempted);
+        if (outcome === "superseded") yield* steer(2, "steer two");
+        const interrupt =
+          outcome === "stopped"
+            ? yield* runtime
+                .interruptTurn({ providerThread, providerTurnId })
+                .pipe(Effect.forkScoped)
+            : undefined;
+        if (interrupt !== undefined) yield* Deferred.await(cancelCalled);
+        if (outcome !== "failed") yield* TestClock.adjust("2 seconds");
+        const error = yield* Fiber.join(firstSteer).pipe(Effect.flip);
+        assert.equal(error._tag, "ProviderAdapterSteerDeclinedError");
+        if (interrupt !== undefined) yield* Fiber.join(interrupt);
+        const terminal = Option.getOrThrow(
+          yield* runtime.events.pipe(
+            Stream.filter((event) => event.type === "turn.terminal"),
+            Stream.runHead,
+          ),
+        );
+        if (terminal.type !== "turn.terminal") return yield* Effect.die("Expected a turn terminal");
+        const expected = { superseded: "completed", stopped: "interrupted", failed: "failed" };
+        assert.equal(terminal.status, expected[outcome]);
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("sends no more prompts once a follow-up waiting on a busy agent is stopped", () =>
