@@ -70,10 +70,12 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
 );
 
 export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
-  RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorizationOptions;
+  RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorizationOptions & {
+    readonly routeOrder?: ConnectionDriver.RouteOrder;
+  };
 
 export function layerWithOptions(options: ConnectionLayerOptions) {
-  const layerDriver = ConnectionDriver.layer.pipe(
+  const layerDriver = ConnectionDriver.layerWithRouteOrder(options.routeOrder ?? "responsive").pipe(
     Layer.provide(Layer.mergeAll(ConnectionResolver.layer, RpcSession.layer(options))),
   );
   const layerRegistry = EnvironmentRegistry.layer.pipe(Layer.provide(layerDriver));

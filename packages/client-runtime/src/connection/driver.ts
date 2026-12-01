@@ -59,6 +59,8 @@ export type RouteCheck = "answered" | "silent" | "unchecked";
  */
 export type RoutePreflight = "ready" | "refused" | "unprepared" | "silent" | "unchecked";
 
+export type RouteOrder = "responsive" | "saved";
+
 const ROUTE_CHECK_TIMEOUT_MS = 2_500;
 // Preferred direct routes share one head start, so a relay connection does not
 // wait the full probe timeout for a LAN the device has already left. A route
@@ -87,6 +89,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
   connectRoute: (
     route: ConnectionRoute,
   ) => Effect.Effect<RouteConnection, ConnectionAttemptError, R | Scope.Scope>,
+  routeOrder: RouteOrder = "responsive",
 ) {
   const routes = usableRoutes(entry);
   const attemptScope = yield* Scope.Scope;
@@ -124,15 +127,19 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
     return { ...result.success, refusedRouteIds };
   }
   const checks = yield* Effect.forEach(routes, (route) => Effect.forkChild(checkRoute(route)));
-  const headStart = yield* Effect.forkChild(Effect.sleep(ROUTE_CHECK_HEAD_START_MS));
+  const headStart =
+    routeOrder === "responsive"
+      ? yield* Effect.forkChild(Effect.sleep(ROUTE_CHECK_HEAD_START_MS))
+      : undefined;
   const silent: Array<{ readonly route: ConnectionRoute; readonly index: number }> = [];
+  const stillSilent: typeof silent = [];
   for (const [index, route] of routes.entries()) {
-    const check = yield* Effect.raceFirst(
-      Fiber.join(checks[index]!),
-      Fiber.join(headStart).pipe(Effect.as<RouteCheck>("silent")),
-    );
+    const checked = Fiber.join(checks[index]!);
+    const check = yield* headStart === undefined
+      ? checked
+      : Effect.raceFirst(checked, Fiber.join(headStart).pipe(Effect.as<RouteCheck>("silent")));
     if (check === "silent") {
-      silent.push({ route, index });
+      (headStart === undefined ? stillSilent : silent).push({ route, index });
       continue;
     }
     const result = yield* attempt(route);
@@ -140,7 +147,6 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
     // An incompatible server is the same server on every route.
     if (result.failure.reason === "unsupported") return yield* result.failure;
   }
-  const stillSilent: typeof silent = [];
   while (silent.length > 0) {
     const { candidate, position, check } = yield* Effect.raceAllFirst(
       silent.map((candidate, position) =>
@@ -203,8 +209,7 @@ export const preflightRoute = (
     ),
   );
 
-/** @public */
-export const make = Effect.gen(function* () {
+const makeWithRouteOrder = Effect.fnUntraced(function* (routeOrder: RouteOrder) {
   const resolver = yield* ConnectionResolver.ConnectionResolver;
   const sessions = yield* RpcSession.RpcSessionFactory;
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
@@ -294,6 +299,7 @@ export const make = Effect.gen(function* () {
         }
         return { prepared, session } satisfies RouteConnection;
       }),
+      routeOrder,
     );
   });
 
@@ -308,4 +314,7 @@ export const make = Effect.gen(function* () {
   return ConnectionDriver.of({ connect, preflight, checkHost });
 });
 
-export const layer = Layer.effect(ConnectionDriver, make);
+/** @public */
+export const make = makeWithRouteOrder("responsive");
+export const layerWithRouteOrder = (routeOrder: RouteOrder) =>
+  Layer.effect(ConnectionDriver, makeWithRouteOrder(routeOrder));
